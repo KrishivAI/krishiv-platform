@@ -553,6 +553,7 @@ mod tests {
             created_at: now,
             operation: None,
             results: Vec::new(),
+            results_kept: Vec::new(),
         }
     }
 

@@ -43,7 +43,8 @@ pub(crate) fn absolute(path: &str) -> Result<&str, Refusal> {
 }
 
 /// The folder that the helper of a put or a get starts in: the sandbox's home for a relative path, which is how a caller
-/// names a file without knowing where the backend put the home. Such a path only goes down.
+/// names a file without knowing where the backend put the home. Such a path only goes down, and the helper follows no
+/// link on it.
 fn folder<'a>(agent: &'a Agent, path: &str) -> Result<&'a Path, Refusal> {
     if path.starts_with('/') {
         return absolute(path).map(|_| Path::new("/"));
@@ -110,7 +111,17 @@ impl Helper {
         })
     }
 
-    /// For the files of the sandbox: the same limits as user code has. A relative path is one in `cwd`.
+    /// For one file at `path`, as a caller named it. One in the home needs no identity file, so its helper reads none.
+    fn file(agent: &Agent, path: &str) -> Result<Self, Refusal> {
+        let cwd = folder(agent, path)?;
+        if path.starts_with('/') {
+            Self::files(agent, cwd)
+        } else {
+            Self::start(agent, &[], agent.config().limits.clone(), cwd)
+        }
+    }
+
+    /// For the files of the sandbox: the same limits as user code has.
     fn files(agent: &Agent, cwd: &Path) -> Result<Self, Refusal> {
         let mut limits = agent.config().limits.clone();
         limits.read.push(agent.config().identity_dir.clone());
@@ -148,7 +159,7 @@ pub(crate) async fn put(
     writer: &Writer,
     put: PutFile,
 ) -> Result<(), Failed> {
-    let mut helper = Helper::files(agent, folder(agent, &put.path)?)?;
+    let mut helper = Helper::file(agent, &put.path)?;
     match put_through(&mut helper, reader, put).await {
         Ok(()) => Ok(writer.send(&DataReply::Done).await?),
         Err(e) => {
@@ -229,7 +240,7 @@ pub(crate) async fn get(
     get: GetFile,
 ) -> Result<(), Failed> {
     let mut left = get.max_size;
-    let mut helper = Helper::files(agent, folder(agent, &get.path)?)?;
+    let mut helper = Helper::file(agent, &get.path)?;
     helper.send(&DataRequest::Get(get)).await?;
     loop {
         let reply = answer(&mut helper, reader).await?;

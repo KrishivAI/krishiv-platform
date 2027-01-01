@@ -6,3 +6,9 @@
 SET lock_timeout = '5s';
 
 ALTER TABLE sandboxes ADD COLUMN results jsonb NOT NULL DEFAULT '[]';
+
+-- The names of those that are kept. A write that was given up on can still reach the store: a file there whose name is
+-- not in this list is no result.
+ALTER TABLE sandboxes ADD COLUMN results_kept text[] NOT NULL DEFAULT '{}';
+-- The manager's own transactions write it.
+GRANT UPDATE (results_kept) ON sandboxes TO krishiv_platform_xorg;

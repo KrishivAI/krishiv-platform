@@ -113,6 +113,8 @@ pub struct Row {
     pub operation: Option<OperationId>,
     /// The files of its task to keep when its code has ended.
     pub results: Vec<ResultFile>,
+    /// The names of those that are kept.
+    pub results_kept: Vec<FileName>,
 }
 
 impl Row {
@@ -150,6 +152,7 @@ impl Row {
             stop: self.stop,
             problem: self.problem.clone(),
             finished_at: self.finished_at,
+            results: self.results_kept.clone(),
         }
     }
 }
@@ -170,7 +173,7 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
                (extract(epoch FROM last_activity_at) * 1000000)::bigint AS "last_activity_at!", idle_limit_s,
                (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS "hard_limit_at!", hard_limit_is_deadline,
                (extract(epoch FROM created_at) * 1000000)::bigint AS "created_at!", operation_id,
-               results::text AS "results!"
+               results::text AS "results!", results_kept
            FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3"#,
         key.org.as_uuid(),
         key.workspace.as_uuid(),
@@ -230,6 +233,14 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
         created_at: time(r.created_at)?,
         operation: r.operation_id.map(OperationId::from_uuid),
         results: parse_results(&r.results)?,
+        results_kept: r
+            .results_kept
+            .iter()
+            .map(|name| {
+                name.parse()
+                    .map_err(|_| unreadable("results_kept", "a name"))
+            })
+            .collect::<Result<_, _>>()?,
     }))
 }
 

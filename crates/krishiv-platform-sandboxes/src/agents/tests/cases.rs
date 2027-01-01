@@ -450,6 +450,8 @@ async fn a_file_goes_in_whole_and_in_pieces() {
             (open.version, &open.sandbox),
             (VERSION, &sandbox().to_string())
         );
+        // What the manager gives the agent in the first control connection.
+        assert_eq!(open.control, Some(key(1).credential(sandbox())));
         assert_eq!(
             requests[1],
             DataRequest::Put(PutFile {

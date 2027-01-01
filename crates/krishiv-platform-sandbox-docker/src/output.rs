@@ -4,7 +4,8 @@
 //!
 //! The engine gives a log from a second on, as a row of entries that each have a time, and keeps its newest part
 //! only. So a place is a second and how many entries since then were read; a digest of them shows whether the engine
-//! still has them all. An entry is a line, or a part of one longer than 16 KiB. All parts of a line have the time of
+//! still has them all. The agent prints a note of its own before it starts anything, so a log that begins with another
+//! line has lost its oldest part before the first read. An entry is a line, or a part of one longer than 16 KiB. All parts of a line have the time of
 //! the first, so a place starts no later than a line whose end was not read yet.
 //!
 //! Entries with the same time and the same bytes cannot be told apart: when the engine drops one of those and adds
@@ -23,6 +24,8 @@ use crate::engine::{Engine, EngineError};
 /// How many seconds before the newest entry a place starts, at least. The engine takes standard output and standard error in
 /// two rows, so an entry can come after one that is a little younger.
 const SLACK: i64 = 1;
+/// How each note of the agent begins. It writes one when it starts, before any code of the task runs.
+const AGENT_NOTE: &[u8] = b"krishiv-sandboxd: ";
 
 /// How far a log was read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -187,6 +190,12 @@ impl Pass {
             Skip::UpTo(place) => at > place.last,
             Skip::Nothing => true,
         };
+        if matches!(self.skip, Skip::Nothing)
+            && self.last.is_none()
+            && !text.starts_with(AGENT_NOTE)
+        {
+            self.pieces.lose();
+        }
         // The end of a line whose parts came before has nothing of its own.
         if new && !text.is_empty() {
             let line = OutputLine {
@@ -436,6 +445,21 @@ mod tests {
         assert_eq!(end(&third).since, newest.as_second() - SLACK);
         let (none, all) = read(&log, after(&third)).unwrap();
         assert!(all && none.is_empty());
+    }
+
+    #[test]
+    fn a_first_read_after_the_engine_dropped_entries_shows_the_loss() {
+        let whole = [entry(0, "krishiv-sandboxd: ready\n"), entry(1, "a\n")];
+        let (got, _) = read(&whole, Skip::Nothing).unwrap();
+        assert!(got.iter().all(|piece| !piece.lost));
+        let (got, _) = read(&whole[1..], Skip::Nothing).unwrap();
+        assert_eq!(texts(&got), ["a"]);
+        assert!(got[0].lost);
+        // It is said once.
+        let (rest, _) = read(&[entry(1, "a\n"), entry(2, "b\n")], after(&got)).unwrap();
+        assert_eq!(texts(&rest), ["b"]);
+        assert!(!rest[0].lost);
+        assert_eq!(read(&[], Skip::Nothing), Ok((Vec::new(), true)));
     }
 
     #[test]

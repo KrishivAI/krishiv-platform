@@ -95,7 +95,8 @@ pub enum Endpoint {
         /// The URI name of the callers that may use the control channel.
         control: String,
         /// The URI name of the callers that may use the data channel. Nobody may without one. The same name as
-        /// `control` where the platform itself puts a task's files in: such a sandbox has no other caller.
+        /// `control` where the platform itself puts a task's files in: such a sandbox has no other caller, and that one
+        /// shows the control credential there too.
         /// The agent does not know what the sandbox is for, so the backend refuses one name for both elsewhere.
         data: Option<String>,
         /// Whether a caller may connect from the agent's own address or a loopback one. User code in a sandbox can do

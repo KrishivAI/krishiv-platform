@@ -37,7 +37,7 @@ const MANAGED = {
 };
 
 pagePictures([
-  { name: "catalog", path: "/w/acme/catalog", ready: "Catalog", at: NOW },
+  { name: "catalog", path: "/w/acme/catalog", ready: "Data", at: NOW },
   {
     name: "catalog-schema",
     path: "/w/acme/catalog/main/sales",

@@ -13,6 +13,7 @@
   import { keepsVersions, lookupQuery, nameParts } from "#lib/catalog/objects.ts";
   import { objectQuery } from "#lib/catalog/queries.ts";
   import { MY_FILES, placesOf, placesQuery } from "#lib/files/places.ts";
+  import DataHead from "#lib/frame/DataHead.svelte";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/filespage.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -72,7 +73,7 @@
   <title>{chosen ? (parts.at(-1) ?? "") : f.menuFiles()} · {inWorkspace(ws)}{f.productName()}</title>
 </svelte:head>
 <div class="k-page">
-  <div class="k-page-head"><h1>{f.menuFiles()}</h1></div>
+  <DataHead {ws} current="files" />
   {#if listed}
     <nav class="row places" aria-label={sh.listPlaces()}>
       <a href={resolve("/(app)/w/[ws]/files/shared-with-me", { ws })}>{sh.withMe()}</a>

@@ -12,9 +12,9 @@ const MONITOR = {
 
 test("my queries first: the live block on top, a failure names its error class", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Queries");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
   // No introduction: whose queries these are and what the columns count is in the help.
-  await page.getByRole("button", { name: "Help: Queries" }).click();
+  await page.getByRole("button", { name: "Help: Activity" }).click();
   await expect(page.getByText("You see your own queries. Data read is what a query read from storage.")).toBeVisible();
   await page.keyboard.press("Escape");
   // No Monitor: no Person filter, and every read asks for the caller's own id.
@@ -49,7 +49,7 @@ test("my queries first: the live block on top, a failure names its error class",
 
 test("with Monitor: everyone's, the running one with its time; Cancel only on my own statement's", async ({ page }) => {
   const stubs = await open(page, "/w/acme/queries", MONITOR);
-  await page.getByRole("button", { name: "Help: Queries" }).click();
+  await page.getByRole("button", { name: "Help: Activity" }).click();
   await expect(page.getByText("You see your own queries, and everyone's on computes you can monitor.")).toBeVisible();
   await page.keyboard.press("Escape");
   await page.getByLabel("Person").selectOption("everyone");

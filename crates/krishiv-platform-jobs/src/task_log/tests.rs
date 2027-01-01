@@ -281,3 +281,28 @@ async fn a_full_log_says_so_once() -> TestResult {
     );
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_closing_line_is_stored_once_and_another_outcome_goes_behind_it() -> TestResult {
+    let store = Memory::default();
+    for _ in 0..2 {
+        log(&store).close(&End::Succeeded, CLOSE_WITHIN).await;
+    }
+    assert_eq!(store.messages()?, ["the task succeeded"]);
+    let why = |class: &str| {
+        End::Failed(Failure {
+            class: class.to_owned(),
+            message: "why".to_owned(),
+        })
+    };
+    for class in ["A", "A", "B"] {
+        log(&store).close(&why(class), CLOSE_WITHIN).await;
+    }
+    assert_eq!(store.messages()?, ["the task succeeded", "why", "why"]);
+    // A writer with lines of its own closes behind them.
+    let more = log(&store);
+    more.line(&info("one"));
+    more.close(&why("B"), CLOSE_WITHIN).await;
+    assert_eq!(store.messages()?[3..], ["one", "why"]);
+    Ok(())
+}

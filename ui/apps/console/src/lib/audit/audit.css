@@ -54,6 +54,10 @@
   color: var(--muted);
   font-size: 13px;
 }
+/* On its own line, so a narrow column never breaks the two names into each other. */
+.au-through {
+  display: block;
+}
 .au-times {
   display: inline-block;
 }

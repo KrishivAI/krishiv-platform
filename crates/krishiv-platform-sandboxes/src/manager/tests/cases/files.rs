@@ -5,6 +5,7 @@
 use krishiv_platform_api::sandboxes::{
     HomePath, InputFile, MAX_FILE_COUNT, MAX_FILES, MAX_RESULT, MAX_RESULT_COUNT, ResultFile,
 };
+use krishiv_sandbox_protocol::FileName;
 
 use super::*;
 
@@ -68,6 +69,25 @@ async fn the_files_are_in_before_the_command_starts_each_of_them_once() -> TestR
     Ok(())
 }
 
+/// The owner can lose the access while the sandbox is made.
+#[tokio::test]
+async fn no_file_goes_in_for_an_owner_who_may_no_longer_run_it() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    bench.world.state().identity = Some(IdentityError::Refused);
+    let mut request = bench.task();
+    request.files = files(&["a"])?;
+    let key = request.key();
+    manager.create(request).await?;
+    bench.until(&manager, key, SandboxState::Stopping).await?;
+    assert_eq!(bench.world.said(), ["bootstrap"]);
+    assert!(bench.world.state().home.is_empty());
+    bench.advance(61);
+    pass(&manager).await?;
+    assert_eq!(manager.get(key).await?.stop, Some(StopReason::Admin));
+    Ok(())
+}
+
 #[tokio::test]
 async fn what_a_task_left_is_kept_before_its_sandbox_goes() -> TestResult {
     let bench = Bench::new().await?;
@@ -115,7 +135,9 @@ async fn what_a_task_left_is_kept_before_its_sandbox_goes() -> TestResult {
         bench.world.state().kept,
         kept(&[("run.json", "1234"), ("empty", "")])
     );
-    assert_ne!(other.get(key).await?.state, SandboxState::Destroyed);
+    let view = other.get(key).await?;
+    assert_ne!(view.state, SandboxState::Destroyed);
+    assert_eq!(names(&view), ["run.json", "empty"]);
 
     // The sandbox was not destroyed, so all of it is done again. What is kept stays.
     bench
@@ -133,6 +155,33 @@ async fn what_a_task_left_is_kept_before_its_sandbox_goes() -> TestResult {
         bench.world.state().kept,
         kept(&[("run.json", "1234"), ("empty", ""), ("lost.json", "l")])
     );
+    assert_eq!(names(&view), ["run.json", "empty", "lost.json"]);
+    Ok(())
+}
+
+fn names(view: &SandboxView) -> Vec<&str> {
+    view.results.iter().map(FileName::as_str).collect()
+}
+
+/// The store has the file, but nobody heard so in time. The sandbox ends without it, and its caller is not told of it.
+#[tokio::test]
+async fn a_result_whose_write_ran_out_of_time_is_not_named() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let mut request = bench.task();
+    request.results = vec![result("a", "a")?, result("late", "late")?];
+    let key = bench.start(&manager, request).await?;
+    {
+        let mut state = bench.world.state();
+        state.home.insert("a".to_owned(), b"a".to_vec());
+        state.home.insert("late".to_owned(), b"l".to_vec());
+        state.keep_hangs = Some("late");
+    }
+    end(&bench, &manager).await?;
+    let view = manager.get(key).await?;
+    assert_eq!(view.state, SandboxState::Destroyed);
+    assert!(bench.world.state().kept.contains_key("load/late"));
+    assert_eq!(names(&view), ["a"]);
     Ok(())
 }
 

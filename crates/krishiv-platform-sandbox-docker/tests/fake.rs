@@ -1074,11 +1074,12 @@ async fn the_output_goes_on_behind_its_place_and_is_complete_once_the_container_
             .map(|line| String::from_utf8_lossy(&line.text).into_owned())
             .collect()
     };
+    print(0, "krishiv-sandboxd: ready");
     print(1, "one");
     print(2, "two");
     let first = backend.output(&made, None).await.expect("output");
-    assert_eq!(texts(&first), ["one", "two"]);
-    assert!(!first.complete);
+    assert_eq!(texts(&first), ["krishiv-sandboxd: ready", "one", "two"]);
+    assert!(!first.complete && first.pieces.iter().all(|piece| !piece.lost));
     let place = first.pieces.last().map(|piece| piece.next.clone());
 
     print(3, "three");
