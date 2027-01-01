@@ -160,7 +160,10 @@ async function screenProblems(page: Page): Promise<string[]> {
     if (pages.length === 0) out.push("no page to measure");
     for (const el of pages) {
       const r = el.getBoundingClientRect();
-      const area = el.parentElement?.getBoundingClientRect();
+      let around = el.parentElement;
+      // An element with `display: contents` has no box of its own.
+      while (around && getComputedStyle(around).display === "contents") around = around.parentElement;
+      const area = around?.getBoundingClientRect();
       if (!area) continue;
       const left = r.left - area.left;
       const right = area.right - r.right;
