@@ -6,7 +6,7 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("livewizard", { "en-XA": () => import("./livewizard.en-XA.json") });
 
-export const title = (values: { name: string | number }): string => msg("livewizard", "title", "Copy tables from {name}", values);
+export const title = (values: { name: string | number }): string => msg("livewizard", "title", "Copy live changes from {name}", values);
 export const titleTopic = (values: { name: string | number }): string => msg("livewizard", "titleTopic", "Copy a topic from {name}", values);
 export const lead = (): string => msg("livewizard", "lead", "This makes a pipeline. Nothing is copied until you deploy it.");
 export const other = (): string => msg("livewizard", "other", "This connection has no live changes");
@@ -47,5 +47,5 @@ export const make = (): string => msg("livewizard", "make", "Make the pipeline")
 export const making = (): string => msg("livewizard", "making", "Making the pipeline");
 export const start = (): string => msg("livewizard", "start", "Copy live changes");
 export const startBody = (): string => msg("livewizard", "startBody", "A pipeline copies tables of this database and then keeps them up to date.");
-export const startDo = (): string => msg("livewizard", "startDo", "Copy tables");
+export const startDo = (): string => msg("livewizard", "startDo", "Choose tables");
 export const startTopic = (): string => msg("livewizard", "startTopic", "Copy a topic");

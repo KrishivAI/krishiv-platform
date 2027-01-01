@@ -57,17 +57,17 @@ test("without the routes nothing leads to the wizard, and its address has no pag
   test.skip(LIVE_CHANGES_SERVED, "they are served");
   await open(page, POSTGRES, "/w/acme/catalog/__connections/con_crm?tab=changes");
   await expect(page.getByRole("list", { name: "Replication slots" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Copy tables" })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Choose tables" })).toHaveCount(0);
   await page.goto(WIZARD);
   await expect(make(page)).toHaveCount(0);
-  await expect(page.getByRole("heading", { name: "Copy tables from crm_pg" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "Copy live changes from crm_pg" })).toHaveCount(0);
 });
 
 test("tables of a database: what is missing, the check that must pass, then the files", async ({ page }) => {
   test.skip(!LIVE_CHANGES_SERVED, LATER);
   const stubs = await open(page, POSTGRES, "/w/acme/catalog/__connections/con_crm?tab=changes");
-  await page.getByRole("link", { name: "Copy tables" }).click();
-  await expect(page.getByRole("heading", { name: "Copy tables from crm_pg" })).toBeVisible();
+  await page.getByRole("link", { name: "Choose tables" }).click();
+  await expect(page.getByRole("heading", { name: "Copy live changes from crm_pg" })).toBeVisible();
   await expect(field(page, "Pipeline name")).toHaveValue("crm_pg live");
   await make(page).click();
   await expect(field(page, "Tables")).toBeFocused();
