@@ -28,7 +28,9 @@ export const runFinishedIn = (values: { time: string | number }): string => msg(
 export const runFinished = (): string => msg("activity-rows", "runFinished", "Finished");
 export const runFailedAfter = (values: { time: string | number }): string => msg("activity-rows", "runFailedAfter", "Failed after {time}", values);
 export const runFailed = (): string => msg("activity-rows", "runFailed", "Failed");
+export const runTimedOutAfter = (values: { time: string | number }): string => msg("activity-rows", "runTimedOutAfter", "Stopped after {time}, it took too long", values);
 export const runTimedOut = (): string => msg("activity-rows", "runTimedOut", "Stopped, it took too long");
+export const runStoppedAfter = (values: { time: string | number }): string => msg("activity-rows", "runStoppedAfter", "Stopped after {time}", values);
 export const runStopped = (): string => msg("activity-rows", "runStopped", "Stopped");
 export const runSkipped = (): string => msg("activity-rows", "runSkipped", "Skipped");
 export const alertTrue = (values: { what: string | number }): string => msg("activity-rows", "alertTrue", "Alert, {what}", values);

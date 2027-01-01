@@ -23,6 +23,7 @@
     noteTitle,
     path,
     href,
+    callable = false,
     children,
     onInsert,
   }: {
@@ -42,6 +43,8 @@
     path?: readonly string[];
     /** The row's page; the row is a link when given. */
     href?: string;
+    /** The row is a function, which may share its name with a table. */
+    callable?: boolean;
     children?: Snippet;
     onInsert?: (text: string) => void;
   } = $props();
@@ -59,7 +62,7 @@
   const onPath = $derived(
     href !== undefined && path !== undefined && tree.at !== undefined && path.every((p, i) => tree.at?.[i] === p),
   );
-  const here = $derived(onPath && tree.at?.length === path?.length);
+  const here = $derived(onPath && tree.at?.length === path?.length && (tree.kind === "function") === callable);
   // Opened once, when the page moves to or below this row: a node the reader closes afterwards stays closed.
   $effect(() => {
     if (onPath && children !== undefined) untrack(() => tree.expanded.add(key));

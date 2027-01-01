@@ -26,10 +26,25 @@ import { finishedQuery, liveQuery } from "#lib/queries/queries.ts";
 import { keys } from "#lib/query.ts";
 import { REQUEST_EVENTS, requestsQuery } from "#lib/requests/queries.ts";
 import { capabilitiesQuery, meQuery } from "#lib/session.ts";
-import { alertRow, horizon, proposalRow, queryRow, requestRow, rowKey, runRow, type Source } from "./rows.ts";
-import { runsQuery } from "./runs-query.ts";
+import {
+  alertRow,
+  horizon,
+  proposalRow,
+  queryRow,
+  queuedFrom,
+  requestRow,
+  rowKey,
+  runRow,
+  runsOf,
+  type Source,
+} from "./rows.ts";
+import { goingRunsQuery, runsQuery } from "./runs-query.ts";
 import type { ActivityTab, Asked } from "./tabs.ts";
 
+/** How often the runs are read again while none goes on, so that a new one shows. */
+const QUIET_POLL_MS = 30_000;
+/** More runs in progress than this take several answers to read, so they are read less often. */
+const MANY_RUNS = 1000;
 /** Pages read without being asked where the ones before hold no row to show, or are in no order of time. */
 const PAGES_ALONE = 5;
 
@@ -73,7 +88,17 @@ export function activityReads(
     enabled: has("runs"),
     placeholderData: keepPreviousData,
     refetchInterval: (q: { state: { data?: { pages: { items: Run[] }[] } } }) =>
-      q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : false,
+      q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : QUIET_POLL_MS,
+  }));
+  // Needed only where one page does not hold every run. It goes on once the last page is read: a run it found may be
+  // in none of them yet.
+  const aside = $derived(has("runs") && !o.asked.run.state && (runs.hasNextPage || (runs.data?.pages.length ?? 0) > 1));
+  const goingRuns = createQuery(() => ({
+    ...goingRunsQuery(o.ws, o.asked.run),
+    enabled: aside,
+    staleTime: 0,
+    refetchInterval: (q: { state: { data?: Run[] } }) =>
+      (q.state.data?.length ?? 0) > MANY_RUNS ? QUIET_POLL_MS : LIVE_POLL_MS,
   }));
   const alerts = createInfiniteQuery(() => ({ ...alertsQuery(o.ws, o.asked.mine), enabled: has("alerts") }));
   const requests = createInfiniteQuery(() => ({ ...requestsQuery(o.ws), enabled: known && has("requests") }));
@@ -95,13 +120,23 @@ export function activityReads(
 
   const all = <T>(on: boolean, list: { data?: { pages: { items: T[] }[] } | undefined }): T[] =>
     on ? (list.data?.pages ?? []).flatMap((p) => p.items) : [];
+  const pagedRuns = $derived(all(has("runs"), runs));
+  const runsNow = $derived(aside ? (goingRuns.data ?? []) : []);
+  const allRuns = $derived(
+    goingRuns.dataUpdatedAt > runs.dataUpdatedAt ? runsOf(pagedRuns, runsNow) : runsOf(runsNow, pagedRuns),
+  );
+  // A read that failed holds nothing back: what it lacks is said above the list, with a button to read it again.
   const sources = $derived<Record<string, Source>>({
     queries: {
       // A query that ended between the two reads is in both: the newer read, of those that run, still has it.
       rows: [...liveQueries, ...endedQueries.filter((q) => !going.has(q.key))].map((q) => queryRow(q, locale())),
-      more: endedQueries.length > 0 && finished.hasNextPage,
+      more: endedQueries.length > 0 && finished.hasNextPage && !finished.isError,
     },
-    runs: { rows: all(has("runs"), runs).map((r) => runRow(r, locale())), more: has("runs") && runs.hasNextPage },
+    runs: {
+      rows: allRuns.map((r) => runRow(r, locale())),
+      more: has("runs") && runs.hasNextPage && !runs.isError,
+      to: queuedFrom(pagedRuns),
+    },
     // In no order of time: they are read to their end, or as far as the page goes by itself.
     alerts: {
       rows: all(has("alerts"), alerts)
@@ -111,11 +146,11 @@ export function activityReads(
     },
     requests: {
       rows: all(has("requests"), requests).map((r) => requestRow(r, me.data?.id)),
-      more: has("requests") && requests.hasNextPage,
+      more: has("requests") && requests.hasNextPage && !requests.isError,
     },
     proposals: {
       rows: all(asksChanges, proposals).map((p) => proposalRow(p, o.now)),
-      more: asksChanges && proposals.hasNextPage,
+      more: asksChanges && proposals.hasNextPage && !proposals.isError,
     },
   });
   const from = $derived(horizon(Object.values(sources)));
@@ -149,6 +184,26 @@ export function activityReads(
       void client.invalidateQueries({ queryKey: keys.queryList(o.ws, "finished", { f: filters, ids }) });
   });
 
+  // The same for a run: the pages may have been read before it was queued, and then hold it in no state.
+  let seenRuns: { key: string; rows: Set<string> } | undefined;
+  let stale = $state(false);
+  $effect(() => {
+    if (!aside || !goingRuns.data) return void (seenRuns = undefined);
+    const key = JSON.stringify([o.ws, o.asked.run]);
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- made anew each time, never changed
+    const rows = new Set(goingRuns.data.map((r) => r.id));
+    const before = seenRuns?.key === key ? seenRuns.rows : undefined;
+    seenRuns = { key, rows };
+    if (before && ended(before, rows)) stale = true;
+  });
+  // After what is being read, never in its place: that would throw away the page "Show more" asked for, and with runs
+  // that end often a slow read would never be done.
+  $effect(() => {
+    if (!stale || runs.isFetching) return;
+    stale = false;
+    if (has("runs")) void runs.refetch({ cancelRefetch: false });
+  });
+
   const lists = $derived([
     { id: "queries", on: ready && showsFinished(filters), list: finished, title: m.queriesFailed },
     { id: "runs", on: has("runs"), list: runs, title: m.runsFailed },
@@ -171,6 +226,9 @@ export function activityReads(
     ),
     ...(ready && live.isError && !finished.isError
       ? [{ id: "live", title: m.queriesFailed(), error: live.error, retry: () => live.refetch() }]
+      : []),
+    ...(aside && goingRuns.isError && !runs.isError
+      ? [{ id: "going", title: m.runsFailed(), error: goingRuns.error, retry: () => goingRuns.refetch() }]
       : []),
   ]);
   /** Nothing is read without these two: the whole page fails with them. */
@@ -213,8 +271,17 @@ export function activityReads(
     older() {
       for (const { id, on, list } of lists) {
         const own = sources[id];
-        if (on && list.hasNextPage && !list.isFetchingNextPage && (!own?.more || horizon([own]) >= from))
+        if (
+          on &&
+          list.hasNextPage &&
+          !list.isError &&
+          !list.isFetchingNextPage &&
+          (!own?.more || horizon([own]) >= from)
+        ) {
+          // The next page takes the place of a read of them all, which is then still to be done.
+          if (id === "runs" && list.isFetching) stale = true;
           void list.fetchNextPage();
+        }
       }
     },
   };
