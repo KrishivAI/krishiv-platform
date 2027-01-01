@@ -29,6 +29,19 @@ A `session` sandbox can run one server, such as the program that holds a noteboo
 - Code in the sandbox can give a false report. That holds off neither a stop nor the sandbox's time limit.
 - When the server ends, the sandbox ends.
 
+## The kernel image
+
+Each release builds an image for the Python kernel of a notebook, for amd64 and arm64. Nothing uses it yet. It holds
+CPython 3.13 and two separate environments, so that a cell can neither import nor change what connects the kernel to the
+platform: one for the connection, one for the cells. Python runs as an ordinary user, and the image is read-only; the home
+and `/tmp` can be written to.
+
+- The cells' environment holds the kernel (`ipykernel`) and what it needs, no data packages. The Krishiv client for
+  `spark` is not in it yet.
+- There is no debugger.
+- There is no `pip`, so a cell cannot install packages.
+- Common shell programs are there (`bash`, `ls`, `grep`, `sed`, `awk`, `tar`), but no compiler, `git`, `curl` or Perl.
+
 ## Files of a task
 
 What asks for a `task` sandbox can hand it files and name files to keep. No job task type does either yet.

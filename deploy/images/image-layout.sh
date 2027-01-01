@@ -11,8 +11,8 @@
 #             name keep only the matching files of that package, and its documents (the license)
 #   fixes     the list of security updates, in the line format of base-fixes.txt; debs may name a folder that already
 #             holds the .debs, which are checked the same way
-#   unwanted  a regular expression of paths left out of every package
 #   unowned   a regular expression of paths no package owns that go in
+#   unwanted  a regular expression of paths left out of both
 #   crane, epoch, out
 # Needs jq, dpkg-deb, curl, sha256sum, tar, gzip and readelf (binutils).
 # shellcheck disable=SC2154 # the variables above are the sourcing script's
@@ -134,7 +134,7 @@ cut_base() {
     [ -f "$list" ] || list="$db/var/lib/dpkg/info/$pkg:$arch.list"
     usr_merged < "$list" | kept_files "$pkg"
   done > "$work/want"
-  { grep -E "$unowned" "$work/have" || true; } >> "$work/want"
+  { grep -E "$unowned" "$work/have" || true; } | { grep -vE "$unwanted" || true; } >> "$work/want"
   # What dpkg lists and the base does not hold (documents it left out) is skipped. Folders end in / in the base's
   # listing, so they are not taken either; tar makes them.
   LC_ALL=C sort -u "$work/want" | LC_ALL=C comm -12 - "$work/have" > "$work/take"
