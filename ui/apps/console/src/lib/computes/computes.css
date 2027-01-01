@@ -87,7 +87,6 @@ dialog.k-confirm::backdrop {
     min-height: 44px;
   }
 }
-
 /* Workload: a group sits under its parent, 20 px a level (at most 6 levels drawn); a count at its limit is bold. */
 .c-depth {
   display: inline-block;

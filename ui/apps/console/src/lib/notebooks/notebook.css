@@ -177,8 +177,7 @@
   font-family: var(--font-mono);
   font-size: 13px;
 }
-.nb-text.is-stderr,
-.nb-text.is-err {
+.nb-text.is-stderr {
   color: var(--err);
 }
 .nb-item.is-notstored,

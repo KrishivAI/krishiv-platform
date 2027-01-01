@@ -105,6 +105,9 @@ export class PythonKernel {
   #requests: Record<string, string> = {};
   /** Cell id -> its latest `execute_request`: only that one's reply ends the cell's run. */
   #latest: Record<string, string> = {};
+  /** Cell id -> the run that the kernel has, while a newer one of the cell still waits: it shows again when that one is
+   *  taken back. `id`: its request, when this page sent it. */
+  #earlier: Record<string, { id: string | undefined; run: CellRun }> = {};
   /** Runs that wait for the kernel to start; one the person takes back leaves and is not sent. */
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- not shown on the page
   #starters = new Set<string>();
@@ -155,6 +158,10 @@ export class PythonKernel {
    */
   async run(cellId: string, code: string): Promise<boolean> {
     const req = executeRequest(this.#client, cellId, code);
+    const [before, last] = [this.runs[cellId], this.#latest[cellId]];
+    const has = last !== undefined && !this.#starters.has(last) && this.#conn && !this.#conn.waits(last);
+    if (before?.state === "running" || (before?.state === "waiting" && has))
+      this.#earlier[cellId] = { id: last, run: before };
     this.#requests[req.header.msg_id] = cellId;
     this.#latest[cellId] = req.header.msg_id;
     this.ranSource[req.header.msg_id] = code;
@@ -199,8 +206,13 @@ export class PythonKernel {
   #forget(msgId: string): void {
     const cell = this.#requests[msgId];
     if (cell === undefined || this.#latest[cell] !== msgId) return;
+    const earlier = this.#earlier[cell];
+    delete this.#earlier[cell];
     delete this.#latest[cell];
     delete this.runs[cell];
+    if (!earlier) return;
+    this.runs[cell] = earlier.run;
+    if (earlier.id !== undefined) this.#latest[cell] = earlier.id;
   }
 
   /**
@@ -237,6 +249,8 @@ export class PythonKernel {
       const cell = this.#requests[id];
       if (cell !== undefined && this.#latest[cell] === id) {
         this.runs[cell] = { state: "unknown", count: this.runs[cell]?.count };
+      } else if (cell !== undefined && this.#earlier[cell]?.id === id) {
+        this.#earlier[cell].run = { state: "unknown", count: this.#earlier[cell].run.count };
       }
       this.#end(id, false);
     }
@@ -250,6 +264,7 @@ export class PythonKernel {
   /** No run goes on (the kernel stopped, restarted or went): each waiting or running cell says aborted. */
   #abortRuns(keepCounts: boolean): void {
     this.stopsLater = false;
+    this.#earlier = {};
     for (const [id, r] of Object.entries(this.runs)) {
       if (r.state === "waiting" || r.state === "running")
         this.runs[id] = keepCounts ? { state: "aborted", count: r.count } : { state: "aborted" };
@@ -446,23 +461,28 @@ export class PythonKernel {
     if (!cell) return;
     if (t === "execute_input" || t === "krishiv_execution_start") {
       const count = typeof m.content.execution_count === "number" ? m.content.execution_count : undefined;
-      this.runs[cell] = {
+      const run: CellRun = {
         state: "running",
         count: count ?? this.runs[cell]?.count,
         started: startOf(this.runs[cell], m.header.date),
       };
+      this.runs[cell] = run;
+      if (parent !== undefined && this.#latest[cell] === parent) delete this.#earlier[cell];
+      else if (this.#earlier[cell]) this.#earlier[cell].run = run;
       this.#running[cell] = n?.execution ?? parent;
     } else if (t === "execute_reply") {
       const status = m.content.status;
-      const prev = this.runs[cell];
+      const endOf = (prev: CellRun | undefined): CellRun => ({
+        state: status === "ok" ? "ok" : status === "aborted" ? "aborted" : "error",
+        count: typeof m.content.execution_count === "number" ? m.content.execution_count : prev?.count,
+        ms: prev?.started === undefined ? undefined : Math.max(0, Date.now() - prev.started),
+      });
+      const earlier = this.#earlier[cell];
       // Only the cell's latest request ends its run: an earlier one's reply says nothing of a newer run.
       if (parent === undefined || this.#latest[cell] === parent) {
-        this.runs[cell] = {
-          state: status === "ok" ? "ok" : status === "aborted" ? "aborted" : "error",
-          count: typeof m.content.execution_count === "number" ? m.content.execution_count : prev?.count,
-          ms: prev?.started === undefined ? undefined : Math.max(0, Date.now() - prev.started),
-        };
-      }
+        this.runs[cell] = endOf(this.runs[cell]);
+        delete this.#earlier[cell];
+      } else if (earlier && (earlier.id === undefined || earlier.id === parent)) earlier.run = endOf(earlier.run);
       if (parent !== undefined) this.#end(parent, status === "ok");
     }
     if (n) {

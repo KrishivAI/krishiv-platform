@@ -467,9 +467,6 @@
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: var(--space-3);
 }
-.jb-grid--3 {
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-}
 /* Opened at one step, it stands under the top bar and not behind it. */
 .jb-form-task,
 .jb-statement {

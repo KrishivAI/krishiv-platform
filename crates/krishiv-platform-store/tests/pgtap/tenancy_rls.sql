@@ -163,6 +163,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000a1'', ''x'', ''watched'', '
          '''active'', gen_random_uuid())',
          'updated_at = now()', false, NULL, false, NULL),
+        ('connection_tasks', 'org_id', 'workspace',
+         'INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id, '
+         'secret_version, connection_version, deadline, created_by) VALUES ({org}, {ws}, gen_random_uuid(), '
+         'gen_random_uuid(), ''test'', ''{}'', ''password'', gen_random_uuid(), 1, 1, now(), gen_random_uuid())',
+         'deadline = now()', false, NULL, false, NULL),
         ('storage_credentials', 'org_id', 'workspace',
          'INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, '
          'created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''x'', ''aws'', ''{}'', '
@@ -698,6 +703,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('org_quotas', 'org_id', 'organization',
          'INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) VALUES ({org}, gen_random_uuid(), ''other'', 1, ''vcpus'')',
          'version = 2', false, NULL, false, NULL),
+        -- One row for the organization, which the fixture already holds.
+        ('org_mail', 'org_id', 'organization',
+         'INSERT INTO org_mail (org_id) VALUES ({org}) ON CONFLICT (org_id) DO UPDATE SET version = org_mail.version + 1',
+         'day_count = 1', false, NULL, false, NULL),
         ('org_settings', 'org_id', 'organization',
          'INSERT INTO org_settings (org_id, key, value) VALUES ({org}, ''other'', ''x'')',
          'value = ''renamed''', false, NULL, false, NULL),
@@ -1339,6 +1348,10 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by)
     SELECT org_id, workspace_id, gen_random_uuid(), id, 'shop', 'watched', 'active', created_by FROM connections;
+    INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id,
+                                  secret_version, connection_version, deadline, created_by)
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'test', '{}', 'password', gen_random_uuid(), 1, 1, now(),
+           created_by FROM connections;
     INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by)
     SELECT org_id, workspace_id, gen_random_uuid(), 'spare', 'spare', kind, owner_id, 'db:5432/spare', created_by
     FROM connections;
@@ -1415,6 +1428,8 @@ BEGIN
     FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_quotas (org_id, id, quota, limit_value, unit)
     SELECT tap_tests.id(o), gen_random_uuid(), 'compute_vcpus', 8, 'vcpus' FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO org_mail (org_id, host, port, encryption, from_address, from_name)
+    SELECT tap_tests.id(o), 'mail.example', 25, 'none', 'a@example.com', '' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_settings (org_id, key, value)
     SELECT tap_tests.id(o), 'sign_in.methods', 'password_and_second_step' FROM unnest(ARRAY['a', 'b']) AS o;
     -- The agents module: per organization an agent `ga`, `gb` with a credential and a suspension, per workspace its

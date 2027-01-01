@@ -67,7 +67,8 @@ export function runGraph(
     (t.after ?? [])
       .filter((from) => known.has(from))
       .map((from): GraphEdge => {
-        const branch = t.when?.[from];
+        // A step may be named `constructor`, which every object has.
+        const branch = t.when && Object.hasOwn(t.when, from) ? t.when[from] : undefined;
         const label = branch === undefined ? {} : { label: branch ? run.branchTrue() : run.branchFalse() };
         return { from, to: t.key, ...label };
       }),

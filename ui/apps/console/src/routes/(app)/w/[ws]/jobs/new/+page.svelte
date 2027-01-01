@@ -21,6 +21,7 @@
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { emptyJobForm, emptyTrigger, type JobFormValues } from "#lib/jobs/form.ts";
   import JobForm from "#lib/jobs/JobForm.svelte";
+  import LeaveGuard from "#lib/jobs/LeaveGuard.svelte";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { followOwnZone } from "#lib/jobs/own-zone.svelte.ts";
   import { loadPart } from "#lib/nav.ts";
@@ -100,6 +101,7 @@
   {/if}
 {/snippet}
 
+<LeaveGuard {changed} {saved} />
 <JobForm
   bind:values
   {ws}
@@ -110,9 +112,7 @@
   cancel={list}
   {...from ? { notes: file, start: { step: "main", statement: 1 } } : {}}
   unchosen={computes.isPending ? undefined : own}
-  {changed}
   busy={create.isPending}
-  {saved}
   error={create.error}
   onsubmit={() => create.mutateAsync({ to: ws, v: $state.snapshot(values) })}
 />

@@ -3,7 +3,7 @@
 // The Data page: the tables by schema, and one beside the list, or as a page of its own on a phone.
 import { expect, test, type Page } from "@playwright/test";
 import { axe, open, refusal } from "./catalog-page";
-import { FILES_PAGE, GRANTS, nextPoll, NO_VOLUMES, runningClock, stubApi, type Overrides } from "./stubs";
+import { FILES_PAGE, GRANTS, nextPoll, NO_VOLUMES, OBJECTS, runningClock, stubApi, type Overrides } from "./stubs";
 import { TABLE_HISTORY } from "./table-history";
 import { fitsEverywhere } from "./widths";
 
@@ -51,6 +51,18 @@ test("a table opens beside the list, and closing it leads back to its row", asyn
   await expect(page).toHaveURL(LIST);
   await expect(details(page)).toHaveCount(0);
   await expect(row(page)).toBeFocused();
+});
+
+test("the tree marks the open table, not a function of the same name", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { items } = OBJECTS.sch_sales as { items: object[] };
+  const both = [...items, { ...items[0], id: "fn_order", kind: "function" }];
+  await open(page, LIST, { ...TABLE, [`GET ${W}/schemas/sch_sales/objects`]: { json: { items: both } } });
+  await row(page).click();
+  const tree = page.getByRole("tree");
+  await expect(tree.getByRole("link", { name: "order", exact: true })).toHaveCount(2);
+  await expect(tree.locator("a[aria-current=page]")).toHaveCount(1);
+  await expect(tree.locator("a[aria-current=page]")).toHaveAttribute("href", `${LIST}/main/sales/order`);
 });
 
 test("on a phone a table is a page of its own, and back leads to the list", async ({ page }) => {

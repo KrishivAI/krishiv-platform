@@ -60,6 +60,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/table_loads/recover.rs",
         ".cross_organization()",
     ),
+    // A data plane that asks for a connection's task names no organization: the oldest waiting tasks, and the task an
+    // instance has claimed, are found by id in every organization, and whether there is one organization only is
+    // counted. Each task is then read and ended in its own workspace.
+    (
+        "crates/krishiv-platform-catalog/src/connections/tasks.rs",
+        ".cross_organization()",
+    ),
     (
         "crates/krishiv-platform-store/src/outbox/relay.rs",
         ".position()",
@@ -74,6 +81,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // gives is a bound `$n`, never statement text.
     (
         "crates/krishiv-platform-pipelines/src/pipelines.rs",
+        "AssertSqlSafe",
+    ),
+    // The check before a pipeline starts again after a restore holds the constant condition `MEMBER_MAY_RUN`; the
+    // pipeline's id is a bound `$1`, never statement text.
+    (
+        "crates/krishiv-platform-store/src/restore/pipelines.rs",
         "AssertSqlSafe",
     ),
     // The deploy of a pipeline and its settling read a version through a constant column list or a constant `SELECT`;

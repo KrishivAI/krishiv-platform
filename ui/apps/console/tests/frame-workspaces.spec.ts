@@ -20,7 +20,7 @@ test("/ opens the workspace used last", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "beta"));
   await page.goto("/");
   await expect(page).toHaveURL(/\/w\/beta$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
   await expect
     .poll(() => stubs.sent.map((s) => s.path))
     .toContain("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities");
@@ -117,14 +117,15 @@ test.describe("one workspace or several", () => {
   const LIST = "GET /api/v1/org/workspaces";
   const ONE = { json: { items: [WORKSPACE] } };
   const PAGE = `/org/workspaces/${WORKSPACE.id}`;
-  const admin = (page: Page) => page.getByRole("navigation", { name: "Settings" });
+  const SETTINGS = "/w/acme/settings";
+  const settings = (page: Page) => page.getByRole("main");
 
   test("with one, the settings have no Workspaces, its pages are not found and the address still opens it", async ({
     page,
   }) => {
     const stubs = await stubApi(page, { [LIST]: ONE });
-    await page.goto("/org/people");
-    await expect(admin(page).getByRole("link", { name: "People" })).toBeVisible();
+    await page.goto(SETTINGS);
+    await expect(settings(page).getByRole("link", { name: "People" })).toBeVisible();
     // The list is answered: what is absent below is absent because of it.
     await stubs.idle();
     await expect(page.getByRole("link", { name: "Workspaces" })).toHaveCount(0);
@@ -140,9 +141,10 @@ test.describe("one workspace or several", () => {
     await expect(page.locator("body")).not.toContainText(/\bacme\b/);
   });
 
-  test("the same role in two workspaces is listed twice while the list of workspaces is unread", async ({ page }) => {
+  test("a role in two workspaces is counted while the list of workspaces is unread", async ({ page }) => {
     const workspaces = WORKSPACES.items.map(({ id, name }) => ({ id, name, role: "admin" }));
-    const [person] = PEOPLE.items;
+    // Not the caller: whose own two workspaces already say that there are several.
+    const [, person] = PEOPLE.items;
     const [team] = TEAMS.items;
     if (!person || !team) throw new Error("the stubs hold a person and a team");
     await stubApi(page, {
@@ -150,28 +152,31 @@ test.describe("one workspace or several", () => {
       "GET /api/v1/org/teams": { json: { items: [{ ...team, workspaces }] } },
       [`GET /api/v1/org/teams/${team.id}`]: { json: { ...team, workspaces } },
     });
-    for (const path of ["/org/people", "/org/teams", `/org/teams/${team.id}`]) {
+    const main = page.getByRole("main");
+    const held = [main.getByRole("listitem").getByText("Admin, +1", { exact: true }), 1] as const;
+    for (const [path, unread, named] of [
+      ["/org/people", held, ["acme: Admin, +1"]],
+      [`/org/teams/${team.id}`, [main.getByText(/^Role in /), 2] as const, ["Role in acme", "Role in beta"]],
+    ] as const) {
       let release = () => {};
-      const held = new Promise<void>((r) => (release = r));
+      const wait = new Promise<void>((r) => (release = r));
       const hold = async (route: Route) => {
-        await held;
+        await wait;
         await route.fallback();
       };
       await page.route(/\/api\/v1\/org\/workspaces(\?|$)/, hold);
       await page.goto(path);
-      const main = page.getByRole("main");
-      await expect(main.getByRole("listitem").getByText("Admin", { exact: true })).toHaveCount(2);
+      await expect(unread[0]).toHaveCount(unread[1]);
       release();
-      await expect(main.getByText("acme: Admin", { exact: true })).toBeVisible();
-      await expect(main.getByText("beta: Admin", { exact: true })).toBeVisible();
+      for (const text of named) await expect(main.getByText(text, { exact: true })).toBeVisible();
       await page.unroute(/\/api\/v1\/org\/workspaces(\?|$)/);
     }
   });
 
   test("with two, the settings have Workspaces and the names are shown", async ({ page }) => {
     await stubApi(page);
-    await page.goto("/org/people");
-    await admin(page).getByRole("link", { name: "Workspaces" }).click();
+    await page.goto(SETTINGS);
+    await settings(page).getByRole("link", { name: "Workspaces" }).click();
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Workspaces");
     await expect(page.getByRole("main").getByRole("link", { name: "acme" })).toBeVisible();
     await page.goto("/w/acme/catalog");
@@ -183,13 +188,20 @@ test.describe("one workspace or several", () => {
   });
 
   test("a list with a next page, or one that cannot be read, hides nothing", async ({ page }) => {
-    const overrides: Overrides = { [LIST]: { json: { items: [WORKSPACE], next_page_token: "p2" } } };
+    const overrides: Overrides = {
+      [LIST]: {
+        json: (params: URLSearchParams) =>
+          params.get("page_token") === "p2" ? { items: [] } : { items: [WORKSPACE], next_page_token: "p2" },
+      },
+    };
     await stubApi(page, overrides);
-    await page.goto("/org/people");
-    await expect(admin(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
+    await page.goto(SETTINGS);
+    await expect(settings(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
+    // Without the list no workspace opens; the organization's own page does.
     overrides[LIST] = { status: 403, json: {} };
-    await page.reload();
-    await expect(admin(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
-    await expect(page.getByRole("columnheader", { name: "Workspaces" })).toBeVisible();
+    await page.goto("/org");
+    await expect(settings(page).getByRole("link", { name: "Workspaces" })).toBeVisible();
+    await page.goto("/org/people");
+    await expect(page.getByRole("list", { name: "People" }).getByText("acme: Admin")).toBeVisible();
   });
 });

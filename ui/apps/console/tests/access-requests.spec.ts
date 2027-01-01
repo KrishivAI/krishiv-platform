@@ -343,6 +343,30 @@ servedTest("a list that was not read to its end does not say that somebody else 
   await expect(side.getByRole("button", { name: "Decline" })).toBeVisible();
 });
 
+servedTest("a refused answer is no longer offered once the whole list does not have the request", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: { status: 409, json: ERROR("KRISHIV_CONFLICT") },
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  pages[`GET ${REQUESTS}`] = { json: { items: [], truncated: true } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(side.getByRole("alert")).toContainText("The answer was not sent");
+  await expect(side.getByRole("button", { name: "Decline" })).toBeVisible();
+  pages[`GET ${REQUESTS}`] = { json: { items: [] } };
+  await back();
+  await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
+  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+  // A later read that does not reach the end of the list takes nothing of that back.
+  const other = asked("arq_9", "notebook/nb_other", "pump-health", ["READ"]);
+  pages[`GET ${REQUESTS}`] = { json: { items: [other], truncated: true } };
+  await back();
+  await expect(row(page, "pump-health")).toBeVisible();
+  await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
+  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+});
+
 servedTest("a request changed after an answer that was refused gives only what it asks for now", async ({ page }) => {
   const pages: Overrides = {
     ...ACCESS_REQUESTS_PAGE,
@@ -363,6 +387,28 @@ servedTest("a request changed after an answer that was refused gives only what i
   const approve = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/arq_1:approve"));
   await side.getByRole("button", { name: "Give access" }).click();
   expect((await approve).postDataJSON()).toEqual({ verbs: ["READ"] });
+});
+
+servedTest("once a request was seen changed, the one answered before does not come back", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: { status: 409, json: ERROR("KRISHIV_CONFLICT") },
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  pages[`GET ${REQUESTS}`] = { json: { items: [], truncated: true } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(side.getByRole("alert")).toContainText("The answer was not sent");
+  const now = { ...asked("arq_1", "notebook/nb_health", "fleet-health", ["READ"]), version: 2 };
+  pages[`GET ${REQUESTS}`] = { json: { items: [now] } };
+  await back();
+  await expect(side).not.toContainText("Run fleet-health");
+  // The next read does not reach it.
+  pages[`GET ${REQUESTS}`] = { json: { items: [], truncated: true } };
+  await back();
+  await expect(row(page, "Ravi Shah asks to read fleet-health")).toHaveCount(0);
+  await expect(side).not.toContainText("Run fleet-health");
+  await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
 });
 
 servedTest(

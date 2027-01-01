@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The pages of Tables, with the tree of everything the person may use in the section at the left. The tree stays as
-     it is while pages change. -->
+     it is while pages change. The page of a table or another object has the window to itself, and its way back leads to
+     the schema with the tree. -->
 <script lang="ts">
   import { page } from "$app/state";
   import type { Snippet } from "svelte";
@@ -16,7 +17,8 @@
     if (parts[0] === "__database") return parts.slice(1);
     return parts[0]?.startsWith(PAGE_PREFIX) ? [] : parts;
   });
+  const ws = $derived(page.params.ws ?? "");
 </script>
 
-<DataTree ws={page.params.ws ?? ""} {at} kind={page.url.searchParams.get("kind") ?? undefined} />
+{#if at.length <= 2}<DataTree {ws} {at} />{/if}
 {@render children()}

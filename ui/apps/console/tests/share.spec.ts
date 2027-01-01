@@ -150,7 +150,7 @@ test("several people are added at once; the one that fails stays picked and is n
     { [TABLE]: view(ENG) },
     { refuse: (_, change) => change.grantee === ANALYTICS.id },
   );
-  const search = dialog(page).getByRole("searchbox", { name: "Person, team, service principal or agent" });
+  const search = dialog(page).getByRole("searchbox", { name: "Person, team, service account or agent" });
   await dialog(page).getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog(page).getByText("Choose who to share with.")).toBeVisible();
   await search.fill("data");

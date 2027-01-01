@@ -119,6 +119,8 @@
     draftAsked,
     draftTurn,
     changeJobsMade,
+    forgetJob,
+    jobOfQuery,
     draftValues,
     endDraft,
     givenValues,
@@ -307,10 +309,11 @@
   // The jobs made here, by the path of the query they were made from.
   let jobs = $derived(jobsMade(person, ws));
   $effect(() => onJobsMade(() => (jobs = jobsMade(person, ws))));
-  const made = $derived(jobs[file]);
+  const idOf = (w: string, path: string): string | undefined => ids[`${w}\n${path}`];
+  // A saved query has its job also where its workspace got another name since.
+  const made = $derived(jobs[file] ?? jobOfQuery(person, idOf(ws, file)));
   const changeJobs = (w: string, change: (held: Jobs) => Jobs): void => changeJobsMade(person, w, change);
 
-  const idOf = (w: string, path: string): string | undefined => ids[`${w}\n${path}`];
   /** What a query's values are kept under in `givenValues`: a file has no id. */
   const valuesKey = (w: string, path: string): string => idOf(w, path) ?? `${w}\n${path}`;
 
@@ -326,6 +329,17 @@
     if (!shows || editor?.read().doc !== asked.sql) return;
     // Another workspace has the name of this page by now: the query opens where it was saved.
     if (at !== w) {
+      ids[`${at}\n${path}`] = query.id;
+      if (values) givenValues[query.id] = values;
+      // Its job goes with it, also one that is still being made.
+      const job = jobs[from];
+      if (job) {
+        changeJobs(w, (held) => withoutJob(held, from));
+        changeJobs(at, (held) => withJob(held, path, { ...job, query: query.id }));
+      }
+      for (const other of asks)
+        if (other.ws === w && other.from === from && (from !== DRAFT || other.turn === asked.turn))
+          Object.assign(other, { ws: at, from: path, query: query.id });
       if (from === DRAFT) {
         a?.drop();
         endDraft(w);
@@ -582,7 +596,7 @@
   /** Reads a saved query afresh: the text shown is the one its next save goes over. */
   async function readQuery(w: string, path: string, name: string, target: { io?: SaveIo }) {
     const [{ savedQueryQuery, sqlOf }, { readQuery: readText }] = await Promise.all([
-      loadPart(() => import("#lib/dashboards/edit-queries.ts")),
+      loadPart(() => import("#lib/dashboards/saved.ts")),
       loadPart(() => import("#lib/alerts/query.ts")),
     ]);
     const found = await client.fetchQuery({ ...savedQueryQuery(w, name), staleTime: 0 });
@@ -603,6 +617,8 @@
     ids[`${w}\n${path}`] = found.id;
     // The job of a query that had this name before runs that one's text.
     if ((jobsMade(person, w)[path]?.query ?? found.id) !== found.id) changeJobs(w, (held) => withoutJob(held, path));
+    // By its id the query has one from before its workspace got this name.
+    else if (w === ws) jobs = jobsMade(person, w);
     const { parameters } = readText(found.document);
     let values: QueryValues | undefined;
     if (parameters.length > 0) {
@@ -1068,7 +1084,7 @@
         cancelling = false;
         return;
       }
-      const st = await runStatement(ws, p.text, p.compute, undefined, p.tag, p.parameters);
+      const st = await runStatement(ws, p.text, p.compute, { tag: p.tag, parameters: p.parameters });
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);
       runId = st.id;
@@ -1175,7 +1191,8 @@
 {#snippet job(made: Made)}
   <Lazy load={() => import("#lib/sql/ScheduledJob.svelte")}>
     {#snippet children(ScheduledJob)}
-      <ScheduledJob {ws} {made} ongone={() => changeJobs(ws, (held) => withoutJob(held, file))} />
+      <!-- Each job has its own line: what one says when it is gone is not said of the next. -->
+      {#key made.job}<ScheduledJob {ws} {made} ongone={() => forgetJob(person, ws, file, made)} />{/key}
     {/snippet}
   </Lazy>
 {/snippet}

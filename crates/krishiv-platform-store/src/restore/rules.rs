@@ -91,6 +91,10 @@ pub const RULES: &[TableRule] = &[
     table("pipeline_checks", Rule::Delete).restore(&[
         "DELETE FROM pipeline_checks",
     ]),
+    // A task is over in under a minute; one that was open at the backup has nobody left who runs it.
+    table("connection_tasks", Rule::Delete).restore(&[
+        "DELETE FROM connection_tasks",
+    ]),
     table("compute_start_queue", Rule::Delete).restore(&[
         "DELETE FROM compute_start_queue",
     ]),
@@ -466,6 +470,7 @@ pub const RULES: &[TableRule] = &[
     table("org_audit_records", Rule::Keep),
     table("org_grants", Rule::Keep),
     table("org_keys", Rule::Keep),
+    table("org_mail", Rule::Keep),
     table("org_quotas", Rule::Keep),
     table("org_retention_settings", Rule::Keep),
     table("org_role_bindings", Rule::Keep),

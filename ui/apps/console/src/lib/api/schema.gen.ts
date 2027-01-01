@@ -4894,6 +4894,126 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/settings/agents": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** The workspace's settings for agents and MCP. */
+    get: operations["get_agent_settings"];
+    /** Sets all of the workspace's settings for agents and MCP. A limit left out is the platform's default. */
+    put: operations["update_agent_settings"];
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/alert-events": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert. */
+    get: operations["list_alert_events"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/cdc/slots": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Lists the replication slots of the connections that the caller sees, by name. */
+    get: operations["list_cdc_slots"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}/slots": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Watches a replication slot that someone else made on the connection's source. The platform reads it and never drops it. Needs MANAGE on the connection. */
+    post: operations["watch_cdc_slot"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}/slots/{slot}": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    post?: never;
+    /** Stops watching a slot. The slot stays in the source. Refused for a slot that the platform made. Needs MANAGE on the connection. */
+    delete: operations["unwatch_cdc_slot"];
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/connections/{con}:cdc-script": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Writes the SQL that the source's admin runs before a change stream: the role, its grants and the publication. The platform never runs it. Needs MANAGE on the connection. */
+    post: operations["cdc_setup_script"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/usage/size-advice": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Which computes of a workspace look too small or too large for their queries. */
+    get: operations["get_size_advice"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -5712,6 +5832,8 @@ export interface components {
     UsageForecast: {
       /** @description The sizes that ran this month and have no rate. */
       cost_missing_sizes: string[];
+      /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+      currency?: string | null;
       /**
        * Format: int64
        * @description The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.
@@ -7480,6 +7602,11 @@ export interface components {
        *     control characters.
        */
       query_tag?: string | null;
+      /**
+       * @description The statement may only read, whatever you may do: one that would change anything is refused and changes
+       *     nothing.
+       */
+      read_only?: boolean;
     };
     /** @enum {string} */
     StatementState: "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -7973,12 +8100,14 @@ export interface components {
         [key: string]: string;
       };
     };
-    /** @description A run in a job's strip of recent runs. Not yet in the jobs routes: the console's proposal. */
+    /** @description A run in a job's strip of recent runs. */
     RunBrief: {
       id: string;
       state: string;
       /** Format: date-time */
       queued_at: string;
+      /** Format: date-time */
+      ended_at?: string | null;
     };
     /** @description A job as the API answers it. */
     Job: {
@@ -8010,10 +8139,9 @@ export interface components {
        * @description The row's version (TA4.5), also the `ETag`; `PATCH` and `DELETE` take it in `If-Match`.
        */
       version: number;
+      last_ended_run?: components["schemas"]["RunBrief"] | null;
       /** @description The last 10 runs, newest first, for the jobs list strip. Not yet in the jobs routes: the console's proposal. */
       recent_runs?: components["schemas"]["RunBrief"][];
-      /** @description The state its latest ended run ended in, skipped ones aside: the run that ended last, which need not be the one queued last nor one of `recent_runs`. Null when none has ended. `failing=` and `last_result=` go by it. */
-      last_result?: string | null;
     };
     /** @description A principal as a job names it. */
     JobPrincipal: {
@@ -8991,6 +9119,8 @@ export interface components {
     };
     /** @description `POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller. */
     RunDashboard: {
+      /** @description Only while the compute runs: a stopped compute is not started, and each panel says that it did not run. */
+      only_running?: boolean;
       /** @description Only these panels, by `id`; every panel when absent. */
       panels?: string[] | null;
       /**
@@ -9008,6 +9138,12 @@ export interface components {
       variables?: {
         [key: string]: string;
       };
+      /**
+       * Format: int64
+       * @description Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one, whichever
+       *     it is, when absent.
+       */
+      version?: number | null;
     };
     /** @description The answer of a run: what each panel reads its rows from. */
     DashboardRun: {
@@ -11868,6 +12004,406 @@ export interface components {
      * @enum {string}
      */
     ParameterType: "string" | "long" | "double" | "boolean" | "date" | "timestamp";
+    /** @description `GET /w/{ws}/settings/agents`. */
+    AgentSettingsAnswer: {
+      /**
+       * Format: int64
+       * @description How long a proposal waits for a person.
+       */
+      approval_expiry_seconds: number;
+      default_mcp_compute?: components["schemas"]["ComputeId"] | null;
+      /** @description The defaults of every agent of the workspace. */
+      defaults: components["schemas"]["Limits"];
+      /** @description Which data tools it serves. */
+      mcp_data_tools: components["schemas"]["McpDataTools"];
+      /** @description Whether the workspace's MCP address answers at all. */
+      mcp_enabled: boolean;
+      /**
+       * Format: int64
+       * @description A person's tool calls at once.
+       */
+      person_max_calls_at_once?: number | null;
+      /**
+       * Format: int64
+       * @description A person's tool calls a minute.
+       */
+      person_tool_calls_per_minute?: number | null;
+      /**
+       * Format: int64
+       * @description For `If-Match`; 0 while nothing was set.
+       */
+      version: number;
+    };
+    /** @description The limits of an agent, or a workspace's defaults. `None`: not set here. */
+    Limits: {
+      /**
+       * Format: int64
+       * @description Memory of the agent's queries together; past it new ones wait.
+       */
+      agent_memory_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Tool calls at once.
+       */
+      max_calls_at_once?: number | null;
+      /**
+       * Format: int64
+       * @description Queries at once on one compute.
+       */
+      max_concurrent?: number | null;
+      /**
+       * Format: int64
+       * @description Seconds one query may run. The session cannot raise it.
+       */
+      max_query_seconds?: number | null;
+      /**
+       * Format: int64
+       * @description Queries that may wait on one compute.
+       */
+      max_queued?: number | null;
+      /**
+       * Format: int64
+       * @description Bytes one query may return, over every protocol.
+       */
+      max_result_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Rows one query may return, over every protocol.
+       */
+      max_result_rows?: number | null;
+      /**
+       * Format: int64
+       * @description Bytes one query may scan.
+       */
+      max_scan_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Memory of one query.
+       */
+      per_query_memory_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description Bytes scanned in a period. Charged when a query ends, so it is a budget and no cap on one query.
+       */
+      scan_budget_bytes?: number | null;
+      scan_budget_period?: components["schemas"]["BudgetPeriod"] | null;
+      /**
+       * Format: int64
+       * @description Tool calls a minute.
+       */
+      tool_calls_per_minute?: number | null;
+    };
+    /** @description The period of a scan budget. */
+    BudgetPeriod: ("hour" | "day") | string;
+    /** @description Which data tools the platform MCP serves. */
+    McpDataTools: ("on" | "metadata_only" | "off") | string;
+    /**
+     * @description A compute id.
+     * @example cmp_01jde6x3rgf8xsrbaebxn7q34x
+     */
+    ComputeId: string;
+    /** @description `PUT /w/{ws}/settings/agents`, the whole state, with `If-Match`. */
+    AgentSettings: {
+      /**
+       * Format: int64
+       * @description How long a proposal waits for a person.
+       */
+      approval_expiry_seconds: number;
+      default_mcp_compute?: components["schemas"]["ComputeId"] | null;
+      /** @description The limits of an agent, or a workspace's defaults. `None`: not set here. */
+      defaults: {
+        /**
+         * Format: int64
+         * @description Memory of the agent's queries together; past it new ones wait.
+         */
+        agent_memory_bytes?: number | null;
+        /**
+         * Format: int64
+         * @description Tool calls at once.
+         */
+        max_calls_at_once?: number | null;
+        /**
+         * Format: int64
+         * @description Queries at once on one compute.
+         */
+        max_concurrent?: number | null;
+        /**
+         * Format: int64
+         * @description Seconds one query may run. The session cannot raise it.
+         */
+        max_query_seconds?: number | null;
+        /**
+         * Format: int64
+         * @description Queries that may wait on one compute.
+         */
+        max_queued?: number | null;
+        /**
+         * Format: int64
+         * @description Bytes one query may return, over every protocol.
+         */
+        max_result_bytes?: number | null;
+        /**
+         * Format: int64
+         * @description Rows one query may return, over every protocol.
+         */
+        max_result_rows?: number | null;
+        /**
+         * Format: int64
+         * @description Bytes one query may scan.
+         */
+        max_scan_bytes?: number | null;
+        /**
+         * Format: int64
+         * @description Memory of one query.
+         */
+        per_query_memory_bytes?: number | null;
+        /**
+         * Format: int64
+         * @description Bytes scanned in a period. Charged when a query ends, so it is a budget and no cap on one query.
+         */
+        scan_budget_bytes?: number | null;
+        scan_budget_period?: ("hour" | "day") | null;
+        /**
+         * Format: int64
+         * @description Tool calls a minute.
+         */
+        tool_calls_per_minute?: number | null;
+      };
+      /**
+       * @description Which data tools it serves.
+       * @enum {string}
+       */
+      mcp_data_tools: "on" | "metadata_only" | "off";
+      /** @description Whether the workspace's MCP address answers at all. */
+      mcp_enabled: boolean;
+      /**
+       * Format: int64
+       * @description A person's tool calls at once.
+       */
+      person_max_calls_at_once?: number | null;
+      /**
+       * Format: int64
+       * @description A person's tool calls a minute.
+       */
+      person_tool_calls_per_minute?: number | null;
+    };
+    /** @description The computes of a workspace that have advice. */
+    SizeAdvice: {
+      /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+      currency?: string | null;
+      /** @description The first day looked at, in UTC. */
+      from: string;
+      /**
+       * @description One item for each compute with advice, by name. A compute that is not here has no advice, which does not say
+       *     that its size is right.
+       */
+      items: components["schemas"]["ComputeSizeAdvice"][];
+      /** @description The last day looked at, in UTC. */
+      to: string;
+    };
+    /** @description The advice on one compute. */
+    ComputeSizeAdvice: {
+      /** @description The size to change to. */
+      advised_size: string;
+      /** @description The compute. */
+      compute_id: string;
+      /** @description Its name. */
+      compute_name: string;
+      /**
+       * Format: int64
+       * @description The number of queries at a time that Auto last lowered the compute to in the window, for want of memory; null
+       *     when it did not. A larger size can run more at a time again.
+       */
+      concurrency_lowered_to?: number | null;
+      /** @description Whether that is larger or smaller. */
+      direction: components["schemas"]["SizeDirection"];
+      /**
+       * Format: int64
+       * @description What the larger size costs more in 30 days with the same running time, in the smallest unit of the currency.
+       *     Null without a rate for both sizes, and for a smaller size.
+       */
+      extra_cost?: number | null;
+      /** @description The figures behind it. */
+      figures: components["schemas"]["SizeFigures"];
+      /** @description Why. */
+      reason: components["schemas"]["SizeReason"];
+      /**
+       * Format: int64
+       * @description How long the compute ran in the window, in seconds.
+       */
+      running_seconds: number;
+      /**
+       * Format: int64
+       * @description The most that the smaller size saves in 30 days like the window, in the smallest unit of the currency. A smaller
+       *     compute can run longer for the same work. Null without a rate for both sizes, and for a larger size.
+       */
+      saving?: number | null;
+      /** @description Its size. */
+      size: string;
+    };
+    /** @description Why a size is advised. */
+    SizeReason: ("out_of_memory" | "spill" | "low_use") | string;
+    /** @description The figures behind an advice. */
+    SizeFigures: {
+      /**
+       * Format: int64
+       * @description The CPU time of a member's busiest minute, in milliseconds of 60,000 for each core. Only with the advice to go
+       *     smaller.
+       */
+      busiest_minute_cpu_ms?: number | null;
+      /**
+       * Format: int64
+       * @description The days on which a query spilled or was aborted out of memory.
+       */
+      days_short_of_memory: number;
+      /**
+       * Format: int64
+       * @description The days of the window with queries.
+       */
+      days_with_queries: number;
+      /**
+       * Format: int64
+       * @description The queries that were aborted out of memory.
+       */
+      out_of_memory_aborts: number;
+      /**
+       * Format: int64
+       * @description The most memory that queries running together on a member could have used: the sum of their peaks. Only with
+       *     the advice to go smaller.
+       */
+      peak_memory_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description The queries with figures that ended in the window.
+       */
+      queries: number;
+      /**
+       * Format: int64
+       * @description The queries that spilled.
+       */
+      spilled_queries: number;
+    };
+    /** @description Which way the advised size is. */
+    SizeDirection: ("larger" | "smaller") | string;
+    /** @description The script. */
+    CdcScript: {
+      /** @description One transaction. The admin puts a password in it where it says so. */
+      script: string;
+    };
+    /** @description What the script sets up. */
+    CdcScriptRequest: {
+      /** @description Whether the script makes the role. `true` unless given; `false` when an earlier stream's script made it. */
+      new_role?: boolean | null;
+      /** @description Who makes the publication. `provided` unless given. */
+      publication?: components["schemas"]["PublicationOwner"];
+      /** @description The publication's name. */
+      publication_name: string;
+      /** @description The role that follows changes. It is never the role that the connection queries with. */
+      role: string;
+      /** @description Where the source runs. `self_managed` unless given. */
+      service?: components["schemas"]["SourceService"];
+      /** @description The tables to follow: 1 to 1000. */
+      tables: components["schemas"]["CdcTable"][];
+    };
+    /** @description A table of the source, with each name exactly as the source stores it. */
+    CdcTable: {
+      /** @description Its schema. */
+      schema: string;
+      /** @description Its name. */
+      table: string;
+    };
+    /**
+     * @description Where the source runs.
+     * @enum {string}
+     */
+    SourceService: "self_managed" | "amazon_rds" | "other";
+    /**
+     * @description Who makes the publication.
+     * @enum {string}
+     */
+    PublicationOwner: "provided" | "managed";
+    /** @description A replication slot of a source that the platform keeps an eye on. */
+    CdcSlot: {
+      /** @description Whether a reader was connected at the last check. */
+      active?: boolean | null;
+      /** @description When the slot was last checked. */
+      checked_at?: string | null;
+      /** @description The connection of its source. */
+      connection_id: string;
+      /** @description When it was recorded. */
+      created_at: string;
+      /** @description Its id. */
+      id: string;
+      /** @description Why the last check failed, if it did. */
+      last_check_error?: string | null;
+      /** @description `managed` for a slot that the platform made, `watched` for one that someone else made. */
+      origin: string;
+      /** @description The publication it is read with, when the platform knows it. */
+      publication?: string | null;
+      /**
+       * Format: int64
+       * @description The bytes of write-ahead log that the source keeps for it.
+       */
+      retained_wal_bytes?: number | null;
+      /**
+       * Format: int64
+       * @description The bytes that can still be written before the source drops the log that the slot needs.
+       */
+      safe_wal_size?: number | null;
+      /** @description Its name in the source. */
+      slot_name: string;
+      /** @description Where it is in its life. */
+      state: string;
+      /**
+       * Format: int64
+       * @description The source's limit on the log kept for a slot, in bytes.
+       */
+      wal_bound?: number | null;
+      /**
+       * Format: int64
+       * @description The bytes of log written per second, from the last checks.
+       */
+      wal_rate?: number | null;
+      /** @description What Postgres says of the slot's log: `reserved`, `extended`, `unreserved` or `lost`. */
+      wal_status?: string | null;
+    };
+    /** @description A slot to watch. */
+    WatchCdcSlot: {
+      /** @description The slot's name in the source: 1 to 63 lower-case letters, digits and underscores. */
+      slot_name: string;
+    };
+    /** @description `GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules. */
+    AlertEventItem: {
+      /**
+       * @description The numbers the rule compared, by kind, none for an alert; `null` when the caller may not read them (a table's need `READ`,
+       *     and no row filter or column mask that applies to the caller).
+       */
+      figures?: Record<string, never> | null;
+      /** @description When (RFC 3339). */
+      fired_at: string;
+      /**
+       * Format: int64
+       * @description The event's id.
+       */
+      id: number;
+      /** @description What was found, such as `table_late`, `table_volume_drop`, `table_small_load`, or `chart` for an alert. */
+      kind: string;
+      /** @description When it ended, `null` while it is open. */
+      resolved_at?: string | null;
+      /** @description The rule that fired; the table's own id for a table rule, the alert's for an alert. `null` when it is a subject the caller may not see. */
+      rule_id?: string | null;
+      /** @description The rule's name (`Late`, `Volume drop` or `Small load` for a table rule, the alert's name for an alert), `null` as `rule_id` is. */
+      rule_name?: string | null;
+      /** @description `true` when the caller may not see the subject: the event is listed without what would name it. */
+      subject_hidden: boolean;
+      /** @description What the event is about, `null` when the caller may not see it. */
+      subject_id?: string | null;
+      /**
+       * @description What `subject_id` names: `table`, or for an alert `alert` (its condition triggered) or `alert_run_as` (who it
+       *     runs as may not run it).
+       */
+      subject_kind: string;
+    };
   };
   responses: never;
   parameters: never;
@@ -27302,6 +27838,367 @@ export interface operations {
         };
         content: {
           "application/json": components["schemas"]["Pipeline"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_agent_settings: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The settings. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentSettingsAnswer"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  update_agent_settings: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["AgentSettings"];
+      };
+    };
+    responses: {
+      /** @description The settings as they are now. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["AgentSettingsAnswer"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_alert_events: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order fired_at, id. */
+        page_token?: string;
+        /** @description Only the events of this rule id; for a table's freshness and volume rules, the table's id. */
+        rule?: string;
+        /** @description Only events that are still open, or only resolved ones. */
+        state?: "open" | "resolved";
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of events. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["AlertEventItem"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description No such securable, or the caller cannot see it. */
+      404: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_cdc_slots: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order slot_name, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The slots. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["CdcSlot"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  watch_cdc_slot: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["WatchCdcSlot"];
+      };
+    };
+    responses: {
+      /** @description It is watched. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CdcSlot"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  unwatch_cdc_slot: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        slot: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description It is no longer watched. */
+      204: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  cdc_setup_script: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        con: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CdcScriptRequest"];
+      };
+    };
+    responses: {
+      /** @description The script. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["CdcScript"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  get_size_advice: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The advice. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SizeAdvice"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

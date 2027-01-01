@@ -45,6 +45,7 @@ krishiv-platform-mcp = { workspace = true }
 krishiv-platform-git = { workspace = true }
 krishiv-platform-kernel-relay = { workspace = true }
 krishiv-platform-notebooks = { workspace = true }
+krishiv-platform-mail = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-pipelines = { workspace = true }
 krishiv-platform-projects = { workspace = true }
@@ -107,6 +108,8 @@ tokio = { workspace = true, features = [
 ] }
 tonic = { workspace = true, features = ["channel", "tls-aws-lc"] }
 tower = { workspace = true, features = ["util"] }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
 url = { workspace = true }
 
 [lints]

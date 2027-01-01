@@ -8,7 +8,8 @@
 //!   sandbox's content: the values a task leaves behind ([`ControlReply::Values`]), at most [`MAX_VALUES`] bytes and
 //!   only when asked for. Whoever asks treats them as untrusted input.
 //! - The **data channel** belongs to the data-plane role that uses the sandbox: a command with its input and output,
-//!   and files ([`DataRequest`], [`DataReply`]). One connection carries one operation.
+//!   and files ([`DataRequest`], [`DataReply`]). One connection carries one operation. A task has no such role. There
+//!   the sandbox manager may be let in, for the files the command starts with and those it leaves.
 //!
 //! The two sets of frames share no kind byte, so a content operation sent on the control channel (or the reverse)
 //! does not decode: it is [`FrameError::WrongChannel`], whatever the credential was.

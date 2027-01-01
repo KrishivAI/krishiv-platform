@@ -6,19 +6,17 @@ import type { QueryClient } from "@tanstack/svelte-query";
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
-import * as m from "#lib/i18n/gen/frame.ts";
-import { leaveSession } from "#lib/session-over.ts";
+import * as user from "#lib/i18n/gen/usermenu.ts";
 import { applyTheme, asTheme, type Theme } from "#lib/theme.ts";
-import { maySignOut, whileStill } from "#lib/unsaved.ts";
 
 export function themeLabel(t: Theme): string {
   switch (t) {
     case "light":
-      return m.themeLight();
+      return user.themeLight();
     case "dark":
-      return m.themeDark();
+      return user.themeDark();
     default:
-      return m.themeSystem();
+      return user.themeSystem();
   }
 }
 
@@ -51,8 +49,15 @@ export async function signOut(
   failed: (error: Error | undefined) => void,
 ): Promise<void> {
   failed(undefined);
-  if (!maySignOut()) return;
+  let leave: () => void;
   try {
+    // Loaded by the sign-out alone: every page lists what the menu and the palette load at once.
+    const [{ maySignOut, whileStill }, { leaveSession }] = await Promise.all([
+      import("#lib/unsaved.ts"),
+      import("#lib/session-over.ts"),
+    ]);
+    leave = leaveSession;
+    if (!maySignOut()) return;
     await whileStill(async () => {
       try {
         if (everywhere) await api.POST("/api/v1/me/sessions:revoke-all");
@@ -66,5 +71,5 @@ export async function signOut(
     return;
   }
   client.clear();
-  leaveSession();
+  leave();
 }

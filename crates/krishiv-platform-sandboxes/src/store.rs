@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::record_operation_end;
 use krishiv_platform_api::operation::{self, Outcome, Scope};
 use krishiv_platform_api::sandboxes::{
-    CreateSandbox, SandboxKey, SandboxOwner, SandboxProblem, StopReason,
+    CreateSandbox, RequestedBy, SandboxKey, SandboxOwner, SandboxProblem, StopReason,
 };
 use krishiv_platform_sandbox_backend::{Profile, SandboxRef};
 use krishiv_platform_store::records::audit::{
@@ -27,7 +27,7 @@ use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use krishiv_platform_types::{
     ApiError, ComputeId, ErrorCode, OperationId, OrgId, PlatformId, SandboxId, WorkspaceId,
 };
-use krishiv_sandbox_protocol::End;
+use krishiv_sandbox_protocol::{End, FileName};
 use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -96,13 +96,13 @@ pub async fn insert(
         r#"INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, compute_id,
                cpu_millis, memory_bytes, disk_bytes, network_policy, state_since, lease_until, last_activity_at,
                idle_limit_s, hard_limit_at, hard_limit_is_deadline, check_at, claim_owner, claim_until, claim_epoch,
-               created_at, updated_at)
+               created_at, updated_at, results)
            VALUES ($1, $2, $3, $4, $5, $6::text::jsonb, $7, $8, $9, $10, $11::text::jsonb,
                to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0),
                to_timestamp($12::bigint / 1000000.0), $14, to_timestamp($15::bigint / 1000000.0), $16,
                to_timestamp($12::bigint / 1000000.0), $17,
                to_timestamp(($12::bigint + $18::bigint) / 1000000.0), 1,
-               to_timestamp($12::bigint / 1000000.0), to_timestamp($12::bigint / 1000000.0))
+               to_timestamp($12::bigint / 1000000.0), to_timestamp($12::bigint / 1000000.0), $19::text::jsonb)
            ON CONFLICT DO NOTHING"#,
         key.org.as_uuid(),
         key.workspace.as_uuid(),
@@ -122,6 +122,7 @@ pub async fn insert(
         new.deadline,
         new.manager,
         micros(CLAIM)?,
+        row::results(&request.results).to_string(),
     )
     .execute(&mut *tx)
     .await?
@@ -718,6 +719,38 @@ impl Fenced {
         Ok(())
     }
 
+    /// Writes down that the results `names` are kept too.
+    ///
+    /// # Errors
+    /// [`StoreError`].
+    pub async fn kept(&mut self, names: Vec<FileName>) -> Result<(), StoreError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let key = self.row.key;
+        let run = match row::parse_requested_by(&self.row.requested_by)? {
+            RequestedBy::Run { run, .. } => Some(run),
+            RequestedBy::Route { attempt, .. } | RequestedBy::Ingest { attempt, .. } => {
+                Some(attempt.run)
+            }
+            RequestedBy::Notebook(_) | RequestedBy::GitOperation { .. } => None,
+        };
+        let words: Vec<String> = names.iter().map(|n| n.as_str().to_owned()).collect();
+        sqlx::query!(
+            "UPDATE sandboxes SET results_kept = results_kept || $4::text[], results_run = $5
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.org.as_uuid(),
+            key.workspace.as_uuid(),
+            key.id.as_uuid(),
+            &words,
+            run.map(|run| run.as_uuid()),
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        self.row.results_kept.extend(names);
+        Ok(())
+    }
+
     /// Moves the sandbox to the state `event` leads to. A stop gets its audit record in the same transaction.
     ///
     /// # Errors
@@ -921,7 +954,9 @@ pub async fn active(store: &Store) -> Result<Vec<(Profile, String, u64)>, StoreE
 }
 
 /// Deletes up to `limit` rows that were over before `before`, and answers how many it deleted. A row that still holds
-/// a local user stays. The metered intervals stay. Nothing is deleted while the install is held after a restore.
+/// a local user stays, and so does one that names kept results, until the logs of its run are deleted: the results are
+/// beside them, and only the row tells them from a write that came too late. The metered intervals stay. Nothing is deleted while the
+/// install is held after a restore.
 ///
 /// # Errors
 /// [`StoreError`]; the rows deleted before it stay deleted.
@@ -932,9 +967,14 @@ pub async fn delete_old(store: &Store, before: Timestamp, limit: i64) -> Result<
         return Ok(0);
     }
     let old = sqlx::query!(
-        "SELECT org_id, workspace_id, id FROM sandboxes
+        "SELECT org_id, workspace_id, id FROM sandboxes s
          WHERE state IN ('destroyed', 'refused') AND local_uid IS NULL
              AND state_since < to_timestamp($1::bigint / 1000000.0)
+             AND (results_run IS NULL OR NOT EXISTS (
+                 SELECT FROM runs r
+                 WHERE r.org_id = s.org_id AND r.workspace_id = s.workspace_id
+                     AND r.id = s.results_run
+                     AND r.logs_removed_at IS NULL))
          ORDER BY state_since LIMIT $2",
         before.as_microsecond(),
         limit,

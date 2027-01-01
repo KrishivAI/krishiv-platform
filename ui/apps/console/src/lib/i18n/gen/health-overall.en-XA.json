@@ -1,0 +1,8 @@
+{
+  "overallOk": "[Évérýthîñg çhéçkéd îš wörkîñg. ··········]",
+  "overallAttention": "[Šöméthîñg ñéédš áttéñtîöñ. ·········]",
+  "overallFailing": "[Šöméthîñg háš fáîléd. ·······]",
+  "overallUnavailable": "[Ñöthîñg çöüld bé réád, šö thé štáté îš ñöt kñöwñ. ··················]",
+  "overallOther": "[Štáté: {state} ····]",
+  "overallPartial": "[Ñöt évérý párt çöüld bé réád. ··········]"
+}

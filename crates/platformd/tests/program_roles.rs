@@ -69,6 +69,37 @@ fn the_relay_role_reaches_its_two_notebook_routes_only() -> Result<(), String> {
     Ok(())
 }
 
+/// The role `external` holds connections open to customers' databases: it takes a connection's tasks, and nothing else.
+/// No other caller takes one, for the answer holds a password.
+#[test]
+fn the_external_role_alone_takes_the_tasks_of_connections() -> Result<(), String> {
+    let table = platformd::route_table().map_err(|p| format!("{p:?}"))?;
+    let tasks = [
+        "/internal/v1/external/tasks:claim",
+        "/internal/v1/external/tasks/{op}:resolve",
+        "/internal/v1/external/tasks/{op}:finish",
+    ];
+    let mut seen = 0;
+    for caller in every_caller(Uuid::nil(), Uuid::nil(), Uuid::nil(), Uuid::nil()) {
+        let external = matches!(&caller, InternalCaller::Program(p) if p.program == Program::Dataplane && p.role == "external");
+        seen += usize::from(external);
+        let admitted = |path: &str| {
+            let mut entries = table.entries().iter().filter(|e| e.path == path);
+            entries.any(|e| e.callers.iter().any(|kind| kind.admits(&caller)))
+        };
+        for path in tasks {
+            assert_eq!(admitted(path), external, "{path} for {caller:?}");
+        }
+        if external {
+            let all = table.entries().iter();
+            let all = all.filter(|e| e.callers.iter().any(|kind| kind.admits(&caller)));
+            assert_eq!(all.map(|e| e.path).collect::<Vec<_>>(), tasks);
+        }
+    }
+    assert_eq!(seen, 1);
+    Ok(())
+}
+
 #[test]
 fn platformd_bootstraps_no_role() {
     assert!(Program::Platformd.bootstrap_roles().is_empty());
