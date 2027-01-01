@@ -16,8 +16,8 @@ use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use super::engine::{ActAs, CANCEL_CALL, Progress, RELEASE_CALL, StatementEngine, Target};
 use crate::statement_history::keep_error;
 use crate::statements::{
-    End, ErrorDetail, HeldOperation, OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Owner, Reattach,
-    Reattached,
+    End, ErrorDetail, HeldOperation, KeptSession, OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Owner,
+    Reattach, Reattached,
 };
 
 /// [`Reattach`] by a [`StatementEngine`]'s progress.
@@ -130,6 +130,26 @@ impl Reattach for EngineReattach {
             tokio::spawn(async move {
                 let _ = tokio::time::timeout(CANCEL_CALL, engine.cancel(&target)).await;
                 let _ = tokio::time::timeout(RELEASE_CALL, engine.release(&target)).await;
+            });
+        }
+    }
+
+    fn close(&self, sessions: Vec<KeptSession>) {
+        for s in sessions {
+            let engine = Arc::clone(&self.engine);
+            tokio::spawn(async move {
+                let target = Target {
+                    member_id: s.member_id,
+                    address: s.address,
+                    principal: s.person,
+                    session_id: s.session_id,
+                    // The call names the session only.
+                    operation_id: s.session_id,
+                    mode: s.mode,
+                    engine_handle: None,
+                    act_as: None,
+                };
+                let _ = tokio::time::timeout(RELEASE_CALL, engine.close_kept(&target)).await;
             });
         }
     }

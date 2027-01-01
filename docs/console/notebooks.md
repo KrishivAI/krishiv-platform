@@ -39,8 +39,18 @@ Keys follow Jupyter. With a cell selected, not its text:
 The compute picker lists the computes you may use and shows the price per hour while the chosen one runs. With no
 compute shared with you, ask a workspace admin for one. See [computes and cost](computes-and-cost.md).
 
-Each SQL cell runs as a statement of its own. Settings, `USE` and temporary views last for that cell only. To use
-them in a query, put both in one Python cell with `spark.sql`.
+The SQL cells of your session of a notebook share one session on the compute. It is yours alone: another person who
+opens the notebook has their own, and your right to use the compute is checked for every cell.
+
+| From one SQL cell to the next | |
+|---|---|
+| The catalog and schema you set with `USE` | Kept |
+| Settings (`SET`) and temporary views | Not kept. To use them in a query, put both in one Python cell with `spark.sql` |
+| Variables of the Python kernel | Not shared with SQL cells |
+
+The catalog and schema are gone when the notebook's session ends, after two hours without a cell, when the compute
+restarts, when you choose another compute, and when your right to write on the compute changes. If a cell finds its
+session gone, it does not run and says so: run your `USE` cell again, then that cell.
 
 ## Python kernel
 

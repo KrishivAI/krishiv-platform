@@ -88,6 +88,10 @@ pub const RULES: &[TableRule] = &[
     table("notebook_presence", Rule::Delete).restore(&[
         "DELETE FROM notebook_presence",
     ]),
+    // The engines' sessions are not in a backup.
+    table("notebook_engine_sessions", Rule::Delete).restore(&[
+        "DELETE FROM notebook_engine_sessions",
+    ]),
     table("pipeline_checks", Rule::Delete).restore(&[
         "DELETE FROM pipeline_checks",
     ]),

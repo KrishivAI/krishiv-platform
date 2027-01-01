@@ -796,6 +796,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', '
          'gen_random_uuid(), gen_random_uuid())',
          'last_used_at = now()', false, NULL, false, NULL),
+        ('notebook_engine_sessions', 'org_id', 'workspace',
+         'INSERT INTO notebook_engine_sessions (org_id, workspace_id, id, notebook_session_id, person_id, compute_id) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''00000000-0000-4000-8000-0000000000c1'', '
+         'gen_random_uuid())',
+         'let_go_at = now()', false, NULL, false, NULL),
         ('notebook_kernels', 'org_id', 'workspace',
          'INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no) '
          'VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), '
@@ -1582,6 +1587,9 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('p' || o), gen_random_uuid(), gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO notebook_engine_sessions (org_id, workspace_id, id, notebook_session_id, person_id, compute_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), gen_random_uuid(), tap_tests.id('p' || o), gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no)
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), gen_random_uuid(), gen_random_uuid(), tap_tests.id('p' || o),

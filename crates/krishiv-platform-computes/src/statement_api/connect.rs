@@ -530,6 +530,15 @@ impl StatementEngine for ConnectEngine {
         })
     }
 
+    fn close_kept<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Ok(client) = self.client(target) {
+                // Not answered: the engine ends the idle session itself.
+                let _ = client.release_session(self.owned(target).ids()).await;
+            }
+        })
+    }
+
     fn submit_load<'a>(
         &'a self,
         target: &'a Target,

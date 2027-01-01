@@ -54,7 +54,7 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::Clock as _;
 use krishiv_platform_types::{
-    ApiError, ComputeId, PlatformId, StatementId, SupportId, WorkspaceId,
+    ApiError, ComputeId, NotebookSessionId, PlatformId, StatementId, SupportId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -99,6 +99,11 @@ struct Script {
     /// The trace each cancel was asked in.
     cancel_traces: Vec<Option<TraceContext>>,
     released: Vec<Target>,
+    /// The kept sessions opened, and those ended.
+    opened: Vec<Target>,
+    closed: Vec<Target>,
+    /// The engine's id and whether the position was sent, for each submit in a kept session.
+    kept_submits: Vec<(String, bool)>,
     page_cursors: Vec<Option<String>>,
     /// The result types each page read was given.
     page_types: Vec<Option<ResultTypes>>,
@@ -170,6 +175,29 @@ impl StatementEngine for Engine {
         })
     }
 
+    fn open_kept<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<String, NoAnswer>> {
+        Box::pin(async move {
+            self.script().opened.push(target.clone());
+            Ok(engine_id(target.session_id))
+        })
+    }
+
+    fn submit_kept<'a>(
+        &'a self,
+        submission: &'a Submission,
+        server_id: &'a str,
+        moves: bool,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        self.script()
+            .kept_submits
+            .push((server_id.to_owned(), moves));
+        self.submit(submission)
+    }
+
+    fn close_kept<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, ()> {
+        Box::pin(async move { self.script().closed.push(target.clone()) })
+    }
+
     fn submit_load<'a>(
         &'a self,
         _: &'a Target,
@@ -230,6 +258,11 @@ impl StatementEngine for Engine {
             answer.ok_or_else(|| NoAnswer("down".into()))
         })
     }
+}
+
+/// The scripted engine's own id of a kept session.
+fn engine_id(session_id: Uuid) -> String {
+    format!("server-{session_id}")
 }
 
 /// The router's access check in front of every route: what it was asked, and a refusal to answer when set.
@@ -3526,5 +3559,430 @@ async fn an_alerts_statement_is_cancelled_without_a_record_of_a_person() -> Test
         "a repeat asks nothing"
     );
     assert_eq!(audit(&w).await?, Vec::<Value>::new());
+    Ok(())
+}
+
+/// A running notebook session of `person` on the compute.
+async fn notebook_session(
+    w: &World,
+    person: Uuid,
+    compute_id: Uuid,
+) -> Result<Uuid, Box<dyn Error>> {
+    let id = Uuid::now_v7();
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query(
+        "INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id, last_used_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, to_timestamp($7::bigint / 1000000.0))",
+    )
+    .bind(w.key.org_id)
+    .bind(w.key.workspace_id)
+    .bind(id)
+    .bind(person)
+    .bind(Uuid::new_v4())
+    .bind(compute_id)
+    .bind(w.clock.now().as_microsecond())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// Runs `change` with the notebook session's id as `$1`.
+async fn change_session(w: &World, session: Uuid, change: &'static str) -> TestResult {
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query(change).bind(session).execute(&mut *tx).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The ids of the notebook session's engine sessions, and whether each was let go, the oldest first.
+async fn engine_sessions(w: &World, session: Uuid) -> Result<Vec<(Uuid, bool)>, Box<dyn Error>> {
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    let rows = sqlx::query_as(
+        "SELECT id, let_go_at IS NOT NULL FROM notebook_engine_sessions WHERE notebook_session_id = $1 \
+         ORDER BY created_at",
+    )
+    .bind(session)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(rows)
+}
+
+/// A SQL cell of the notebook session.
+fn cell(session: Uuid, text: &str) -> Value {
+    json!({
+        "text": text,
+        "compute": "etl",
+        "wait_timeout": 0,
+        "notebook_session_id": NotebookSessionId::from_uuid(session).to_string(),
+    })
+}
+
+/// Runs a cell to its end and answers its state.
+async fn run_cell(w: &World, body: Value, key: &str) -> Result<Value, Box<dyn Error>> {
+    let (status, body) = w.run(body, Some(key)).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let ended = w
+        .state_until(&id_of(&body)?, |b| {
+            b["state"] != "pending" && b["state"] != "running"
+        })
+        .await?;
+    w.tasks_ended().await?;
+    Ok(ended)
+}
+
+/// A world with a serving member whose statements succeed, and a notebook session of its caller.
+async fn with_notebook(label: &str) -> Result<(World, Uuid, Uuid), Box<dyn Error>> {
+    let w = World::new(label).await?;
+    let member_id = serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: Some(1) });
+    let session = notebook_session(&w, w.principal, w.key.compute_id).await?;
+    Ok((w, member_id, session))
+}
+
+/// The cell did not run and says that the session it relied on is gone.
+fn assert_session_gone(ended: &Value, class: &str) {
+    assert_eq!(ended["state"], "failed", "{ended}");
+    assert_eq!(class_of(ended), Some(class), "{ended}");
+    let text = ended["error"].to_string();
+    assert!(text.contains("This cell did not run"), "{ended}");
+    assert!(text.contains("USE"), "{ended}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_cells_of_one_notebook_session_share_an_engine_session() -> TestResult {
+    let (w, member_id, session) = with_notebook("nbshare").await?;
+    for (key, text) in [("c1", "USE main.sales"), ("c2", "SELECT 1")] {
+        let ended = run_cell(&w, cell(session, text), key).await?;
+        assert_eq!(ended["state"], "succeeded", "{ended}");
+    }
+    let kept = engine_sessions(&w, session).await?;
+    assert_eq!(kept.len(), 1);
+    assert!(!kept[0].1);
+    {
+        let script = w.engine.script();
+        assert_eq!(script.opened.len(), 1, "opened by the first cell only");
+        assert_eq!(script.opened[0].principal, w.principal);
+        assert_eq!(script.opened[0].member_id, member_id);
+        assert_eq!(script.submitted.len(), 2);
+        assert!(
+            script
+                .submitted
+                .iter()
+                .all(|s| s.target.session_id == kept[0].0)
+        );
+        // No position asked: nothing undoes the cell's own USE.
+        let id = engine_id(kept[0].0);
+        assert_eq!(script.kept_submits, vec![(id.clone(), false), (id, false)]);
+    }
+
+    // A statement outside the notebook has a session of its own.
+    let ended = run_cell(&w, select("SELECT 1"), "plain").await?;
+    assert_eq!(ended["state"], "succeeded", "{ended}");
+    let script = w.engine.script();
+    assert_ne!(script.submitted[2].target.session_id, kept[0].0);
+    assert_eq!(script.kept_submits.len(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cells_position_is_sent_when_it_changes_only() -> TestResult {
+    let (w, _, session) = with_notebook("nbposition").await?;
+    for (key, catalog) in [("c1", "main"), ("c2", "main"), ("c3", "other")] {
+        let mut body = cell(session, "SELECT 1");
+        body["catalog"] = json!(catalog);
+        run_cell(&w, body, key).await?;
+    }
+    let moves: Vec<bool> = w
+        .engine
+        .script()
+        .kept_submits
+        .iter()
+        .map(|(_, moves)| *moves)
+        .collect();
+    assert_eq!(moves, vec![true, false, true]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn another_person_or_notebook_never_gets_the_session() -> TestResult {
+    let (w, _, session) = with_notebook("nbother").await?;
+    run_cell(&w, cell(session, "USE main.sales"), "c1").await?;
+
+    // Another person, who may run on the compute and knows the notebook session's id.
+    let other = Uuid::new_v4();
+    let uri = format!("/api/v1/w/{}/statements", w.ws());
+    let body = cell(session, "SELECT current_schema()");
+    let (status, answer) = w
+        .call("POST", &uri, Some(body), Some(other), Some("x"))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
+    // An id of nobody's session answers the same.
+    let unknown = cell(Uuid::now_v7(), "SELECT current_schema()");
+    let (status, none) = w
+        .call("POST", &uri, Some(unknown), Some(other), Some("y"))
+        .await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{none}");
+    assert_eq!(answer["error"]["message"], none["error"]["message"]);
+    w.tasks_ended().await?;
+    assert_eq!(w.engine.script().submitted.len(), 1);
+
+    // The other person's own session, and the caller's session of another notebook.
+    let theirs = notebook_session(&w, other, w.key.compute_id).await?;
+    let (status, answer) = w
+        .call(
+            "POST",
+            &uri,
+            Some(cell(theirs, "SELECT 1")),
+            Some(other),
+            Some("z"),
+        )
+        .await?;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    w.tasks_ended().await?;
+    let second = notebook_session(&w, w.principal, w.key.compute_id).await?;
+    run_cell(&w, cell(second, "SELECT 1"), "c2").await?;
+    let script = w.engine.script();
+    let used: std::collections::HashSet<Uuid> = script
+        .submitted
+        .iter()
+        .map(|s| s.target.session_id)
+        .collect();
+    assert_eq!(used.len(), 3, "three sessions");
+    assert_eq!(script.submitted[1].target.principal, other);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_right_taken_away_between_two_cells_holds_in_the_next() -> TestResult {
+    let (w, _, session) = with_notebook("nbright").await?;
+    run_cell(&w, cell(session, "USE main.sales"), "c1").await?;
+    w.access
+        .0
+        .lock()
+        .map_err(|_| "poisoned")?
+        .insert(w.key.compute_id, RunDecision::Hidden);
+    let (status, body) = w.run(cell(session, "SELECT 1"), Some("c2")).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    w.tasks_ended().await?;
+    assert_eq!(w.engine.script().submitted.len(), 1);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_changed_right_to_write_starts_a_new_session() -> TestResult {
+    let (w, _, session) = with_notebook("nbmode").await?;
+    w.engine.script().takes_writes = true;
+    let may_write = |yes: bool| -> TestResult {
+        w.access
+            .0
+            .lock()
+            .map_err(|_| "poisoned")?
+            .insert(w.key.compute_id, RunDecision::Allowed { may_write: yes });
+        Ok(())
+    };
+    may_write(true)?;
+    run_cell(&w, cell(session, "USE main.sales"), "c1").await?;
+    assert_eq!(w.engine.script().opened[0].mode, SessionMode::Write);
+    may_write(false)?;
+    let ended = run_cell(&w, cell(session, "INSERT INTO t VALUES (1)"), "c2").await?;
+    assert_session_gone(&ended, "INVALID_HANDLE.SESSION_CHANGED");
+    assert_eq!(w.engine.script().submitted.len(), 1, "never sent");
+    let ended = run_cell(&w, cell(session, "SELECT 1"), "c3").await?;
+    assert_eq!(ended["state"], "succeeded", "{ended}");
+    let script = w.engine.script();
+    assert_eq!(script.submitted[1].target.mode, SessionMode::Read);
+    assert_ne!(
+        script.submitted[0].target.session_id,
+        script.submitted[1].target.session_id
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_replaced_member_fails_one_cell_with_a_clear_message() -> TestResult {
+    let (w, old, session) = with_notebook("nbmember").await?;
+    run_cell(&w, cell(session, "USE main.sales"), "c1").await?;
+    set_member_state(&w, old, "stopped").await?;
+    let new = member(&w, "running").await?;
+    let ended = run_cell(&w, cell(session, "SELECT 1"), "c2").await?;
+    assert_session_gone(&ended, "INVALID_HANDLE.SESSION_CHANGED");
+    assert_eq!(w.engine.script().submitted.len(), 1, "never sent");
+
+    let ended = run_cell(&w, cell(session, "SELECT 1"), "c3").await?;
+    assert_eq!(ended["state"], "succeeded", "{ended}");
+    assert_eq!(w.engine.script().submitted[1].target.member_id, new);
+    let kept = engine_sessions(&w, session).await?;
+    let let_go: Vec<bool> = kept.iter().map(|(_, gone)| *gone).collect();
+    assert_eq!(let_go, vec![true, false]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cells_stay_on_the_member_that_holds_the_session() -> TestResult {
+    let (w, first, session) = with_notebook("nbstay").await?;
+    run_cell(&w, cell(session, "USE main.sales"), "c1").await?;
+    member(&w, "running").await?;
+    let ended = run_cell(&w, cell(session, "SELECT 1"), "c2").await?;
+    assert_eq!(ended["state"], "succeeded", "{ended}");
+    assert_eq!(w.engine.script().submitted[1].target.member_id, first);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_the_engine_lost_fails_one_cell_and_runs_nothing_again() -> TestResult {
+    for (label, class) in [
+        ("nbchanged", "INVALID_HANDLE.SESSION_CHANGED"),
+        ("nbclosed", "INVALID_HANDLE.SESSION_CLOSED"),
+    ] {
+        let (w, _, session) = with_notebook(label).await?;
+        run_cell(&w, cell(session, "USE main.sales"), "c1").await?;
+        w.engine
+            .script()
+            .submits
+            .push_back(Submitted::Refused(failure(class, "the engine's words")));
+        let ended = run_cell(&w, cell(session, "SELECT 1"), "c2").await?;
+        assert_session_gone(&ended, class);
+        assert!(!ended.to_string().contains("the engine's words"), "{ended}");
+        assert_eq!(w.engine.script().submitted.len(), 2, "sent once");
+        // The same key answers the same end and sends nothing.
+        let (status, again) = w.run(cell(session, "SELECT 1"), Some("c2")).await?;
+        assert_eq!(status, StatusCode::OK, "{again}");
+        assert_eq!(again["state"], "failed", "{again}");
+        w.tasks_ended().await?;
+        assert_eq!(w.engine.script().submitted.len(), 2);
+
+        let ended = run_cell(&w, cell(session, "SELECT 1"), "c3").await?;
+        assert_eq!(ended["state"], "succeeded", "{ended}");
+        assert_eq!(w.engine.script().opened.len(), 2);
+    }
+    Ok(())
+}
+
+/// Against the fake engine, which checks the session's own id as the engine does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restarted_engine_is_found_out_by_its_session_id() -> TestResult {
+    let (w, fake) = on_fake("nbrestart", 20).await?;
+    let session = notebook_session(&w, w.principal, w.key.compute_id).await?;
+    for key in ["c1", "c2"] {
+        let ended = run_cell(&w, cell(session, "SELECT 1"), key).await?;
+        assert_eq!(ended["state"], "succeeded", "{ended}");
+    }
+    let before = fake.lock().executes.len();
+    fake.lock().restart();
+    let ended = run_cell(&w, cell(session, "SELECT 1"), "c3").await?;
+    assert_eq!(ended["state"], "failed", "{ended}");
+    assert!(
+        ended.to_string().contains("This cell did not run"),
+        "{ended}"
+    );
+    assert!(fake.lock().ops.is_empty(), "nothing ran after the restart");
+    assert!(
+        fake.lock().executes.len() <= before + 1,
+        "asked at most once"
+    );
+    let ended = run_cell(&w, cell(session, "SELECT 1"), "c4").await?;
+    assert_eq!(ended["state"], "succeeded", "{ended}");
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_move_to_another_compute_starts_a_new_session() -> TestResult {
+    let (w, _, session) = with_notebook("nbmove").await?;
+    run_cell(&w, cell(session, "USE main.sales"), "c1").await?;
+    // The notebook names another compute now: a cell for the old one has no session there.
+    change_session(
+        &w,
+        session,
+        "UPDATE notebook_sessions SET compute_id = gen_random_uuid() WHERE id = $1",
+    )
+    .await?;
+    let (status, body) = w.run(cell(session, "SELECT 1"), Some("c2")).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(w.engine.script().submitted.len(), 1);
+
+    // The kept session is another compute's: the next cell lets it go and starts its own.
+    change_session(
+        &w,
+        session,
+        "UPDATE notebook_sessions SET compute_id = (SELECT id FROM computes LIMIT 1) WHERE id = $1",
+    )
+    .await?;
+    change_session(
+        &w,
+        session,
+        "UPDATE notebook_engine_sessions SET compute_id = gen_random_uuid() WHERE notebook_session_id = $1",
+    )
+    .await?;
+    let ended = run_cell(&w, cell(session, "SELECT 1"), "c3").await?;
+    assert_eq!(ended["state"], "succeeded", "{ended}");
+    let kept = engine_sessions(&w, session).await?;
+    let let_go: Vec<bool> = kept.iter().map(|(_, gone)| *gone).collect();
+    assert_eq!(let_go, vec![true, false]);
+    assert_eq!(w.engine.script().submitted[1].target.session_id, kept[1].0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn two_first_cells_at_once_get_one_session() -> TestResult {
+    let (w, _, session) = with_notebook("nbtwo").await?;
+    let (a, b) = tokio::join!(
+        w.run(cell(session, "SELECT 1"), Some("a")),
+        w.run(cell(session, "SELECT 2"), Some("b")),
+    );
+    for (status, body) in [a?, b?] {
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+    w.tasks_ended().await?;
+    let kept = engine_sessions(&w, session).await?;
+    assert_eq!(kept.len(), 1);
+    assert!(!kept[0].1);
+    let script = w.engine.script();
+    assert_eq!(script.submitted.len(), 2);
+    assert!(
+        script
+            .submitted
+            .iter()
+            .all(|s| s.target.session_id == kept[0].0)
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_ended_or_idle_notebook_session_runs_no_cell_and_still_answers_a_repeat() -> TestResult {
+    let (w, _, session) = with_notebook("nbended").await?;
+    run_cell(&w, cell(session, "SELECT 1"), "c1").await?;
+    change_session(
+        &w,
+        session,
+        "UPDATE notebook_sessions SET ended_at = now() WHERE id = $1",
+    )
+    .await?;
+    let (status, body) = w.run(cell(session, "SELECT 1"), Some("c2")).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (status, body) = w.run(cell(session, "SELECT 1"), Some("c1")).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["state"], "succeeded", "{body}");
+    // The key with another text is another request, as ever.
+    let (status, body) = w.run(cell(session, "SELECT 2"), Some("c1")).await?;
+    assert!(status.is_client_error(), "{body}");
+    assert_eq!(body["error"]["code"], "idempotency_mismatch", "{body}");
+
+    let idle = notebook_session(&w, w.principal, w.key.compute_id).await?;
+    w.clock.advance(SignedDuration::from_secs(2 * 3600 + 1));
+    let (status, body) = w.run(cell(idle, "SELECT 1"), Some("c3")).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    w.tasks_ended().await?;
+    assert_eq!(w.engine.script().submitted.len(), 1);
     Ok(())
 }

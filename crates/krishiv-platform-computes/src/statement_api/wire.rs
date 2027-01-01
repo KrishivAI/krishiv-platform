@@ -44,8 +44,10 @@ pub struct RunRequest {
     /// Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
     #[serde(default)]
     pub wait_timeout: Option<u32>,
-    /// The caller's running notebook session on the compute: statements naming it share one engine session, so
-    /// `USE`, `SET` and temporary views last between them.
+    /// The caller's running notebook session on the compute: its statements run in one engine session, so the
+    /// catalog and schema a `USE` set last for the next ones. Nothing else of a statement lasts. A change between
+    /// statements with `read_only` and statements that may write ends that session: the first statement after it is
+    /// refused and was not run.
     #[serde(default)]
     pub notebook_session_id: Option<String>,
 }

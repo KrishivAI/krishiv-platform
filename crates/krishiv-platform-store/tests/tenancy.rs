@@ -733,6 +733,8 @@ const NOTEBOOK_WORKSPACE_ROWS: &str = "\
     VALUES ({org}, {ws}, gen_random_uuid(), {p}, gen_random_uuid(), gen_random_uuid()); \
     INSERT INTO notebook_kernels (org_id, workspace_id, id, session_id, file_id, person_id, language, kernel_no) \
     SELECT org_id, workspace_id, gen_random_uuid(), id, file_id, person_id, 'python', 1 FROM notebook_sessions; \
+    INSERT INTO notebook_engine_sessions (org_id, workspace_id, id, notebook_session_id, person_id, compute_id) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, person_id, compute_id FROM notebook_sessions; \
     INSERT INTO notebook_presence (org_id, workspace_id, file_id) VALUES ({org}, {ws}, gen_random_uuid()); \
     INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) \
     VALUES ({org}, {ws}, gen_random_uuid(), 'o', gen_random_uuid(), {p})";
@@ -925,6 +927,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("managed_objects", "org_id", "applied = '{}'"),
     ("notebook_sessions", "org_id", "last_used_at = now()"),
     ("notebook_kernels", "org_id", "outputs_lost = true"),
+    ("notebook_engine_sessions", "org_id", "let_go_at = now()"),
     ("notebook_presence", "org_id", "generation = 1"),
     ("notebook_snapshots", "org_id", "object = 'renamed'"),
     ("webhook_endpoints", "org_id", "version = 2"),

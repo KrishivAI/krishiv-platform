@@ -9,7 +9,7 @@ use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{StoreError, TenantTx};
 use uuid::Uuid;
 
-use super::{End, mode};
+use super::{End, KeptSession, mode};
 // The names the documentation links to.
 #[cfg(doc)]
 use super::{
@@ -100,6 +100,10 @@ pub trait Reattach: Send + Sync {
     /// Cancels `run_query` statements the housekeeping ended ([`MCP_LIFE`]) and frees their sessions. Returns at
     /// once and is best effort, as [`Self::release`].
     fn stop(&self, _ended: Vec<HeldOperation>) {}
+
+    /// Ends engine sessions that notebook sessions kept and that no statement uses any more. Returns at once and is
+    /// best effort, as [`Self::release`]. By default nothing, for a process with no engine.
+    fn close(&self, _sessions: Vec<KeptSession>) {}
 }
 
 /// A [`Reattach`] that finds nothing: every `pending` row past the window ends [`OUTCOME_UNKNOWN`]. For a process

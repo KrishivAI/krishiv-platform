@@ -170,6 +170,12 @@ pub trait StatementEngine: Send + Sync {
         self.submit(submission)
     }
 
+    /// Ends the kept session `target` names, whose `operation_id` counts for nothing. Best effort, as
+    /// [`Self::release`].
+    fn close_kept<'a>(&'a self, _target: &'a Target) -> BoxFuture<'a, ()> {
+        Box::pin(async {})
+    }
+
     /// Opens (or finds) `target`'s session, a table load's ([`SessionMode::Load`] of the plan's step), and submits
     /// the load under `target.operation_id`. As [`Self::submit`], not bounded by its caller.
     fn submit_load<'a>(

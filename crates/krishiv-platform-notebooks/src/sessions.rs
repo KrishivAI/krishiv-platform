@@ -461,8 +461,7 @@ impl Notebooks {
             sqlx::query(concat!(
                 "UPDATE notebook_sessions SET compute_id = $2, last_used_at = GREATEST(last_used_at, ",
                 at!("$3"),
-                "), version = version + 1, connect_session_id = NULL, connect_server_id = NULL, ",
-                "connect_member_id = NULL, connect_mode = NULL, connect_position = NULL WHERE id = $1"
+                "), version = version + 1 WHERE id = $1"
             ))
             .bind(session)
             .bind(compute.id)

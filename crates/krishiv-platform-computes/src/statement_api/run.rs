@@ -219,16 +219,31 @@ pub(super) async fn begin(
     let owner = &allowed.owner;
     // The row first, so a repeat finds it; the gate's refusal then ends it with the refusal's class, which a
     // repeat answers.
+    let now = api.clock.now();
     let session_id = match run.notebook_session {
         None => Uuid::now_v7(),
-        Some(notebook) => kept::session_of(&api.store, owner, notebook, allowed.id)
-            .await
-            .map_err(store_internal)?
-            .ok_or_else(|| {
-                invalid("This notebook has no running session on this compute. Start its session again.")
-            })?,
+        Some(notebook) => {
+            match kept::session_of(&api.store, owner, notebook, allowed.id, now)
+                .await
+                .map_err(store_internal)?
+            {
+                Some(id) => id,
+                // A repeat of a cell that ran before the notebook session ended still gets its answer.
+                None => {
+                    let (key, hash) = (&run.key, &run.request_hash);
+                    return match statements::stored(&api.store, owner, &Origin::Console, key, hash)
+                        .await
+                    {
+                        Ok(Some(row)) => Ok(row),
+                        Ok(None) => Err(invalid(
+                            "This notebook has no running session on this compute. Start its session again.",
+                        )),
+                        Err(e) => Err(not_inserted(e)),
+                    };
+                }
+            }
+        }
     };
-    let now = api.clock.now();
     let new = NewStatement {
         id: Uuid::now_v7(),
         origin: Origin::Console,
@@ -244,17 +259,7 @@ pub(super) async fn begin(
     let row = match statements::insert(&api.store, owner, &new).await {
         Ok(Inserted::New) => console_row(api, owner, new.id).await?,
         Ok(Inserted::Repeat(row)) => *row,
-        Err(StatementError::KeyMismatch) => {
-            return Err(HttpError(ApiError::new(
-                ErrorCode::IdempotencyMismatch,
-                "This Idempotency-Key was used with another request.",
-            )));
-        }
-        // Only an MCP statement is counted.
-        Err(StatementError::TooManyAtOnce) => {
-            return Err(internal("a console statement met the MCP limit"));
-        }
-        Err(StatementError::Store(e)) => return Err(store_internal(e)),
+        Err(e) => return Err(not_inserted(e)),
     };
 
     let text = RunText {
@@ -267,6 +272,19 @@ pub(super) async fn begin(
     };
     go_on(api, owner, allowed.outside, &row, text, now).await?;
     Ok(row)
+}
+
+/// The answer to a console statement whose row was not written.
+fn not_inserted(e: StatementError) -> HttpError {
+    match e {
+        StatementError::KeyMismatch => HttpError(ApiError::new(
+            ErrorCode::IdempotencyMismatch,
+            "This Idempotency-Key was used with another request.",
+        )),
+        // Only an MCP statement is counted.
+        StatementError::TooManyAtOnce => internal("a console statement met the MCP limit"),
+        StatementError::Store(e) => store_internal(e),
+    }
 }
 
 /// What a submit sends.
@@ -573,9 +591,9 @@ impl Task {
                         engine_handle: self.row.engine_handle.clone(),
                         act_as: ActAs::on(act_as_statement, self.row.id, self.row.created_at),
                     };
-                    kept::prefer_member(&self.api, &self.owner, &mut target).await;
+                    kept::prefer_member(&self.api, &self.owner, &self.row, &mut target).await;
                     // Before `mode`, which opens the new statement's session.
-                    self.make_room(&target, act_as_statement).await;
+                    self.make_room(&target, target.act_as.is_some()).await;
                     if let Some(mode) = self.mode(&target).await {
                         target.mode = mode;
                         self.submit(target).await;

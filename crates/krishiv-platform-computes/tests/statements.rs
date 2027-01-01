@@ -13,10 +13,11 @@ use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
 use krishiv_platform_computes::start::{AskError, Asked, Outside, ask_stop};
 use krishiv_platform_computes::statements::{
     self, End, ErrorDetail, FOLLOW_BATCH, FOLLOW_EVERY, ForStatement, HOUSEKEEPING_PERIOD,
-    HeldOperation, Inserted, MCP_LIFE, MEMBER_LOST, NOT_RUN, NewStatement, NoReattach, NotRun,
-    OUTCOME_UNKNOWN, Origin, Owner, PENDING_BATCH, RESUBMIT_WINDOW, RESULT_LIFE, Reattach,
-    Reattached, STATEMENT_TIME_LIMIT, Sqlstate, Statement, StatementError, StatementHousekeeping,
-    StatementState, Submitting, TIME_LIMIT, TIME_LIMIT_MESSAGE, statements_work,
+    HeldOperation, Inserted, KeptSession, KeptSessionSweep, MCP_LIFE, MEMBER_LOST, NOT_RUN,
+    NewStatement, NoReattach, NotRun, OUTCOME_UNKNOWN, Origin, Owner, PENDING_BATCH,
+    RESUBMIT_WINDOW, RESULT_LIFE, Reattach, Reattached, STATEMENT_TIME_LIMIT, Sqlstate, Statement,
+    StatementError, StatementHousekeeping, StatementState, Submitting, TIME_LIMIT,
+    TIME_LIMIT_MESSAGE, statements_work,
 };
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::LoadStep;
@@ -167,7 +168,7 @@ async fn read(db: &TestDb, o: &Owner, id: Uuid) -> Result<Statement, Box<dyn Err
 }
 
 /// Runs the housekeeping work as the loop would, step by step until done.
-async fn housekeeping(db: &TestDb, work: &StatementHousekeeping, now: Timestamp) -> TestResult {
+async fn housekeeping(db: &TestDb, work: &impl Work, now: Timestamp) -> TestResult {
     for _ in 0..20 {
         let mut tx = db.store.cross_organization().await?;
         let step = work.run(&mut tx, now).await?;
@@ -1090,6 +1091,7 @@ struct Follows {
     asked: std::sync::Mutex<Vec<HeldOperation>>,
     released: std::sync::Mutex<Vec<HeldOperation>>,
     cancelled: std::sync::Mutex<Vec<HeldOperation>>,
+    closed: std::sync::Mutex<Vec<KeptSession>>,
 }
 
 impl Reattach for Follows {
@@ -1113,6 +1115,12 @@ impl Reattach for Follows {
     fn cancel(&self, timed_out: Vec<HeldOperation>) {
         if let Ok(mut cancelled) = self.cancelled.lock() {
             cancelled.extend(timed_out);
+        }
+    }
+
+    fn close(&self, sessions: Vec<KeptSession>) {
+        if let Ok(mut closed) = self.closed.lock() {
+            closed.extend(sessions);
         }
     }
 }
@@ -1820,5 +1828,128 @@ async fn open_rows_end_at_the_time_limit_from_submission_and_are_cancelled() -> 
         (ended.state, ended.error_class.as_deref()),
         (StatementState::Failed, Some(TIME_LIMIT))
     );
+    Ok(())
+}
+
+/// A notebook session on the compute, ended or not, with an engine session on `member`; the engine session's id.
+async fn kept_session(
+    db: &TestDb,
+    k: &ComputeKey,
+    member: Uuid,
+    (ended, let_go, moved): (bool, bool, bool),
+) -> Result<Uuid, Box<dyn Error>> {
+    let (notebook, person, id) = (Uuid::now_v7(), Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = db.store.workspace(k.org_id, k.workspace_id).await?;
+    sqlx::query(
+        "INSERT INTO notebook_sessions (org_id, workspace_id, id, person_id, file_id, compute_id, ended_at) \
+         VALUES ($1, $2, $3, $4, gen_random_uuid(), CASE WHEN $6 THEN gen_random_uuid() ELSE $5 END, \
+                 CASE WHEN $7 THEN now() END)",
+    )
+    .bind(k.org_id)
+    .bind(k.workspace_id)
+    .bind(notebook)
+    .bind(person)
+    .bind(k.compute_id)
+    .bind(moved)
+    .bind(ended)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO notebook_engine_sessions (org_id, workspace_id, id, notebook_session_id, person_id, compute_id, \
+                                               member_id, server_id, mode, let_go_at) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, 'server-1', 'write', CASE WHEN $8 THEN now() END)",
+    )
+    .bind(k.org_id)
+    .bind(k.workspace_id)
+    .bind(id)
+    .bind(notebook)
+    .bind(person)
+    .bind(k.compute_id)
+    .bind(member)
+    .bind(let_go)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(id)
+}
+
+/// The engine sessions the workspace still has, sorted.
+async fn kept_ids(db: &TestDb, k: &ComputeKey) -> Result<Vec<Uuid>, Box<dyn Error>> {
+    let mut tx = db.store.workspace(k.org_id, k.workspace_id).await?;
+    let ids = sqlx::query_scalar("SELECT id FROM notebook_engine_sessions ORDER BY id")
+        .fetch_all(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(ids)
+}
+
+#[tokio::test]
+async fn the_sweep_ends_the_engine_sessions_of_notebooks_that_are_over() -> TestResult {
+    let db = TestDb::new().await?;
+    let (one, two) = (
+        compute(&db, "nbsweep1").await?,
+        compute(&db, "nbsweep2").await?,
+    );
+    let live = member(&db, &one, "running").await?;
+    let gone = member(&db, &one, "stopped").await?;
+    let other = member(&db, &two, "running").await?;
+    let mut stay = vec![
+        kept_session(&db, &one, live, (false, false, false)).await?,
+        // Its member is gone, but its notebook lives: the next cell must learn that the state is lost.
+        kept_session(&db, &one, gone, (false, false, false)).await?,
+    ];
+    stay.sort_unstable();
+    let mut closed = vec![
+        kept_session(&db, &one, live, (true, false, false)).await?,
+        kept_session(&db, &one, live, (false, true, false)).await?,
+        kept_session(&db, &one, live, (false, false, true)).await?,
+        kept_session(&db, &two, other, (true, false, false)).await?,
+    ];
+    closed.sort_unstable();
+    // Deleted, with no engine left to tell.
+    kept_session(&db, &one, gone, (true, false, false)).await?;
+
+    let follows = Arc::new(Follows::default());
+    let sweep = KeptSessionSweep::new(follows.clone());
+    housekeeping(&db, &sweep, at(0)?).await?;
+    assert_eq!(kept_ids(&db, &one).await?, stay);
+    assert!(kept_ids(&db, &two).await?.is_empty());
+    let told = follows
+        .closed
+        .lock()
+        .map(|mut c| std::mem::take(&mut *c))
+        .unwrap_or_default();
+    assert!(told.iter().all(|s| s.address == "127.0.0.1:15003"));
+    assert!(told.iter().all(|s| s.mode == SessionMode::Write));
+    let mut ids: Vec<Uuid> = told.iter().map(|s| s.session_id).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, closed);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweep_waits_for_the_statements_of_a_session() -> TestResult {
+    let db = TestDb::new().await?;
+    let k = compute(&db, "nbsweep3").await?;
+    let live = member(&db, &k, "running").await?;
+    let id = kept_session(&db, &k, live, (true, true, false)).await?;
+    let o = owner(&k, Uuid::new_v4());
+    let t0 = at(0)?;
+    let mut s = new_statement(&k, "cell", 1, t0);
+    s.session_id = id;
+    statements::insert(&db.store, &o, &s).await?;
+    statements::submitted(&db.store, &o, s.id, live, None, t0).await?;
+
+    let follows = Arc::new(Follows::default());
+    let sweep = KeptSessionSweep::new(follows.clone());
+    housekeeping(&db, &sweep, t0).await?;
+    assert_eq!(kept_ids(&db, &k).await?, vec![id]);
+
+    statements::finish(&db.store, &o, s.id, &End::Succeeded, t0).await?;
+    let rows = StatementHousekeeping::new(follows.clone());
+    housekeeping(&db, &rows, t0.checked_add(RESULT_LIFE)?).await?;
+    housekeeping(&db, &sweep, t0).await?;
+    assert!(kept_ids(&db, &k).await?.is_empty());
+    assert!(follows.closed.lock().is_ok_and(|c| c.len() == 1));
     Ok(())
 }

@@ -18322,6 +18322,13 @@
             "description": "The compute's name.",
             "type": "string"
           },
+          "notebook_session_id": {
+            "description": "The caller's running notebook session on the compute: its statements run in one engine session, so the\ncatalog and schema a `USE` set last for the next ones. Nothing else of a statement lasts. A change between\nstatements with `read_only` and statements that may write ends that session: the first statement after it is\nrefused and was not run.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "parameters": {
             "additionalProperties": {},
             "description": "The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a\nvalue (never spliced into the text). Not with `positional_parameters`.",

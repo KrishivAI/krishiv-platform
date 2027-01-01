@@ -5,5 +5,6 @@
 pub(super) const ROWS: &[(&str, &str)] = &tables![
     "notebook_presence",
     "notebook_kernels" whole,
+    "notebook_engine_sessions" whole,
     "notebook_sessions" whole,
 ];

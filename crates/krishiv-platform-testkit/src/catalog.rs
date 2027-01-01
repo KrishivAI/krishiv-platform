@@ -881,7 +881,28 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     ("sign_in_steps", &["org_id", "principal_id", "expires_at"]),
     (
         "notebook_sessions",
-        &["org_id", "workspace_id", "id", "last_used_at", "ended_at"],
+        &[
+            "org_id",
+            "workspace_id",
+            "id",
+            "compute_id",
+            "last_used_at",
+            "ended_at",
+        ],
+    ),
+    (
+        "notebook_engine_sessions",
+        &[
+            "org_id",
+            "workspace_id",
+            "id",
+            "notebook_session_id",
+            "person_id",
+            "compute_id",
+            "member_id",
+            "mode",
+            "let_go_at",
+        ],
     ),
     (
         "notebook_kernels",

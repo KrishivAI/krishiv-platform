@@ -13162,6 +13162,13 @@ export interface components {
             /** @description The compute's name. */
             compute: string;
             /**
+             * @description The caller's running notebook session on the compute: its statements run in one engine session, so the
+             *     catalog and schema a `USE` set last for the next ones. Nothing else of a statement lasts. A change between
+             *     statements with `read_only` and statements that may write ends that session: the first statement after it is
+             *     refused and was not run.
+             */
+            notebook_session_id?: string | null;
+            /**
              * @description The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a
              *     value (never spliced into the text). Not with `positional_parameters`.
              */

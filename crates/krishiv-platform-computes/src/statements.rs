@@ -39,10 +39,12 @@ use crate::start_queue::{self, EndedAs};
 use crate::statement_history::{Ends, record_ends};
 
 mod held;
+mod kept_sweep;
 
 use held::HeldRow;
 pub use held::{HeldOperation, NoReattach, Reattach, Reattached};
 pub(crate) use held::{appends_in_scope, open_in_scope};
+pub use kept_sweep::{KeptSession, KeptSessionSweep};
 
 /// How long after the row's commit a repeat may submit again with the same ids (well inside the engine's 30
 /// min memory of an operation id).
@@ -600,7 +602,48 @@ pub async fn insert(
         tx.commit().await?;
         return Ok(Inserted::New);
     }
-    let raw = sqlx::query_as!(
+    let stored = stored_in(
+        &mut tx,
+        owner,
+        &s.origin,
+        &s.idempotency_key,
+        &s.request_hash,
+    )
+    .await?
+    .ok_or_else(|| {
+        StoreError::Refused("console_statements: a key held by no row it can read".to_owned())
+    })?;
+    tx.commit().await?;
+    Ok(Inserted::Repeat(Box::new(stored)))
+}
+
+/// The owner's statement that holds `key` in `origin`, for a repeat that cannot be inserted any more. `None`: no row
+/// holds it.
+///
+/// # Errors
+/// [`StatementError::KeyMismatch`] when it was another request, or the database.
+pub(crate) async fn stored(
+    store: &Store,
+    owner: &Owner,
+    origin: &Origin,
+    key: &str,
+    request_hash: &[u8; 32],
+) -> Result<Option<Statement>, StatementError> {
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    let stored = stored_in(&mut tx, owner, origin, key, request_hash).await?;
+    tx.commit().await?;
+    Ok(stored)
+}
+
+/// [`stored`] in the caller's transaction.
+async fn stored_in(
+    tx: &mut TenantTx,
+    owner: &Owner,
+    origin: &Origin,
+    key: &str,
+    request_hash: &[u8; 32],
+) -> Result<Option<Statement>, StatementError> {
+    let Some(raw) = sqlx::query_as!(
         Raw,
         "SELECT org_id, workspace_id, id, owner_principal, origin, jti, compute_id, member_id, session_id, \
                 operation_id, writes, engine_handle, page_cursor, result_types, request_hash, state, error_class, error, \
@@ -615,20 +658,19 @@ pub async fn insert(
         owner.org_id,
         owner.workspace_id,
         owner.principal,
-        s.origin.word(),
-        s.origin.jti().unwrap_or(""),
-        s.idempotency_key,
+        origin.word(),
+        origin.jti().unwrap_or(""),
+        key,
     )
-    .fetch_optional(&mut *tx)
+    .fetch_optional(&mut **tx)
     .await?
-    .ok_or_else(|| {
-        StoreError::Refused("console_statements: a key held by no row it can read".to_owned())
-    })?;
-    tx.commit().await?;
-    if raw.request_hash != s.request_hash {
+    else {
+        return Ok(None);
+    };
+    if raw.request_hash != *request_hash {
         return Err(StatementError::KeyMismatch);
     }
-    Ok(Inserted::Repeat(Box::new(raw.statement()?)))
+    Ok(Some(raw.statement()?))
 }
 
 /// Writes a statement `pending` in the caller's transaction. `false`: the key has a row, and nothing is written. The
@@ -1553,10 +1595,13 @@ impl std::fmt::Debug for StatementHousekeeping {
 }
 
 /// The statements' work, registered by every process that runs the housekeeping loop (as the records area's
-/// `records_work`): one [`StatementHousekeeping`] with the engine's reattach.
+/// `records_work`): a [`StatementHousekeeping`] and a [`KeptSessionSweep`] with the engine's reattach.
 #[must_use]
 pub fn statements_work(reattach: Arc<dyn Reattach>) -> Vec<Arc<dyn Work>> {
-    vec![Arc::new(StatementHousekeeping::new(reattach))]
+    vec![
+        Arc::new(StatementHousekeeping::new(Arc::clone(&reattach))),
+        Arc::new(KeptSessionSweep::new(reattach)),
+    ]
 }
 
 impl StatementHousekeeping {
