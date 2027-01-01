@@ -12,8 +12,11 @@
     main = false,
   }: { url: string; label: string; /** The window's one main button. */ main?: boolean } = $props();
   let copied = $state(false);
-  // Backward: a field too narrow for the link shows its start, so that one sees what it is.
-  const select = (at: HTMLInputElement) => at.setSelectionRange(0, at.value.length, "backward");
+  function select(at: HTMLInputElement) {
+    at.select();
+    // A field too narrow for the link shows its start, so that one sees what it is. The browser scrolls after the focus.
+    requestAnimationFrame(() => (at.scrollLeft = 0));
+  }
   async function copy() {
     try {
       await navigator.clipboard.writeText(url);

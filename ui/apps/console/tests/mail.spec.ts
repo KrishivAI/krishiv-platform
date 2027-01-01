@@ -301,6 +301,7 @@ test("without a mail server, or with the link asked for, a reset names no addres
 });
 
 test("a reset whose email failed says so, and the link is the way", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await open(
     page,
     {
@@ -317,6 +318,14 @@ test("a reset whose email failed says so, and the link is the way", async ({ pag
   await expect(done.getByRole("alert")).toContainText("The email was not sent");
   await expect(done.getByRole("alert")).toContainText(
     "The sign-in is reset, so send this link to Priya Shah yourself.",
+  );
+  // Selected, and too long for a phone: its start shows.
+  const link = done.getByRole("textbox", { name: "Reset link for Priya Shah" });
+  await expect(link).toBeFocused();
+  expect(await link.evaluate((at: HTMLInputElement) => at.scrollWidth > at.clientWidth)).toBe(true);
+  await expect.poll(() => link.evaluate((at: HTMLInputElement) => at.scrollLeft)).toBe(0);
+  expect(await link.evaluate((at: HTMLInputElement) => (at.selectionEnd ?? 0) - (at.selectionStart ?? 0))).toBe(
+    RESET_CODE.url.length,
   );
 });
 
