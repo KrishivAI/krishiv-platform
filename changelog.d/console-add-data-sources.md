@@ -1,0 +1,1 @@
+- Added: console: Add data names Postgres and Kafka among its sources, and says that this release cannot read them yet.

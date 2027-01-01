@@ -14,8 +14,16 @@ export const fileLimits = (): string => msg("add-data", "fileLimits", "CSV, JSON
 export const chooseFile = (): string => msg("add-data", "chooseFile", "Choose a file");
 export const volumeFile = (): string => msg("add-data", "volumeFile", "File in a volume");
 export const volumeFileLine = (): string => msg("add-data", "volumeFileLine", "Load a file that is already here");
+export const postgresLine = (): string => msg("add-data", "postgresLine", "Read a database where it is");
 export const s3 = (): string => msg("add-data", "s3", "Files in Amazon S3");
 export const notYet = (): string => msg("add-data", "notYet", "Not in this release");
+export const fromKind = (values: { kind: string | number }): string => msg("add-data", "fromKind", "Read from {kind}", values);
+export const connections = (): string => msg("add-data", "connections", "Connections");
+export const newConnection = (): string => msg("add-data", "newConnection", "New connection");
+export const moreConnections = (): string => msg("add-data", "moreConnections", "Show more connections");
+export const noConnection = (values: { kind: string | number }): string => msg("add-data", "noConnection", "No {kind} connection yet", values);
+export const noConnectionBody = (): string => msg("add-data", "noConnectionBody", "A connection keeps the address and how to sign in. Krishiv never writes to your database.");
+export const noConnectionAsk = (): string => msg("add-data", "noConnectionAsk", "Ask the person who runs Krishiv to make one.");
 export const notAFile = (values: { name: string | number }): string => msg("add-data", "notAFile", "{name} cannot be loaded. Choose a CSV, JSON or Parquet file.", values);
 export const tooLarge = (): string => msg("add-data", "tooLarge", "The file is larger than 5 GB.");
 export const fileTitle = (): string => msg("add-data", "fileTitle", "Add a file");

@@ -44,6 +44,8 @@
     type WriteMode,
   } from "#lib/catalog/newtable.ts";
   import { lookupQuery, nameParts } from "#lib/catalog/objects.ts";
+  import { kindName } from "#lib/catalog/connectors.ts";
+  import { FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
   import { cellText } from "#lib/sql/cells.ts";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { runsSql, toChoose } from "#lib/computes/only.ts";
@@ -56,6 +58,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
   import Field from "#lib/ui/Field.svelte";
@@ -93,6 +96,11 @@
   /** The volume's id, which a load names. */
   let volId: string | undefined;
   let fileError = $state<string>();
+  /** The kind of source asked for, which the address names (`?from=`). Only what a database can be used for is offered:
+      reading it in place. Nothing reads a Kafka connection yet. */
+  const SOURCES: readonly string[] = FOREIGN_CATALOGS_SERVED ? ["postgres"] : [];
+  const source = $derived(SOURCES.find((kind) => kind === page.url.searchParams.get("from")));
+  const connections = () => import("./SourceConnections.svelte");
   let sending = $state<number>();
   let upload: AbortController | undefined;
   /** Its bytes are all there and the volume makes the file of them: too late to stop. */
@@ -527,11 +535,12 @@
       if (unknown || writeRun.isError) return m.unknownTitle();
       return over ? m.failedTitle() : m.loadingTitle();
     }
+    if (step === "start" && source) return m.fromKind({ kind: kindName(source) });
     return step === "start" ? m.title() : step === "file" ? m.fileTitle() : m.checkColumns();
   });
   /** One step back on this page, by its own address; a click with a key held opens that as any link does. */
   const stepBack = (go: () => void) => ({
-    href: resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__new-table" }),
+    href: startHref,
     label: m.title(),
     onclick: (e: MouseEvent) => {
       if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
@@ -539,11 +548,13 @@
       go();
     },
   });
-  const back = $derived(
-    step === "start" || asSent || writeId !== undefined
+  const startHref = $derived(resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__new-table" }));
+  const back = $derived.by(() => {
+    if (step === "start" && source) return { href: startHref, label: m.title() };
+    return step === "start" || asSent || writeId !== undefined
       ? { href: resolve("/(app)/w/[ws]/catalog", { ws }), label: m.data() }
-      : stepBack(step === "file" ? another : toFile),
-  );
+      : stepBack(step === "file" ? another : toFile);
+  });
   function toFile() {
     step = "file";
     void keepFocus();
@@ -592,6 +603,12 @@
   <div class="ad-page" bind:this={root}>
     <PageHead {title} {back} />
     {#if writeId !== undefined}{@render load()}
+    {:else if step === "start" && source}
+      {#key source}
+        <Lazy load={connections} loading={Loading}>
+          {#snippet children(SourceConnections)}<SourceConnections {ws} kind={source} />{/snippet}
+        </Lazy>
+      {/key}
     {:else if step === "start"}{@render start()}
     {:else if step === "file"}{@render file()}
     {:else}{@render columns()}{/if}
@@ -625,6 +642,14 @@
         line={m.volumeFileLine()}
         href={resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: "" })}
       />
+      <ListRow
+        icon="db"
+        name={kindName("postgres")}
+        line={FOREIGN_CATALOGS_SERVED ? m.postgresLine() : undefined}
+        href={FOREIGN_CATALOGS_SERVED ? `${startHref}?from=postgres` : undefined}
+        end={FOREIGN_CATALOGS_SERVED ? undefined : m.notYet()}
+      />
+      <ListRow icon="db" name={kindName("kafka")} end={m.notYet()} />
       <ListRow icon="db" name={m.s3()} end={m.notYet()} />
     </ul>
   </div>
