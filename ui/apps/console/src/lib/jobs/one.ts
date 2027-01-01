@@ -22,16 +22,19 @@ const orGone =
         client.setQueryData(of.queryKey, null);
         // Nor do the lists read before show it, nor a job's other address; after a 403 nothing of the workspace does.
         // When that part cannot be loaded, all of it is read anew.
-        import("#lib/jobs/unlist.ts")
-          .then((m) =>
-            error.status === 403 ? m.forgetAll(client, ws, before !== null) : m.unlist(client, ws, at, before?.id),
-          )
-          .catch(() =>
-            client.resetQueries({
+        void import("#lib/jobs/unlist.ts")
+          .then((m) => () => {
+            if (error.status === 403) m.forgetAll(client, ws, before !== null, of.queryKey);
+            else void m.unlist(client, ws, at, before?.id);
+          })
+          .catch(() => () => {
+            void client.resetQueries({
               queryKey: ["w", ws, "run"],
-              predicate: ({ state }) => (state.data === undefined ? state.fetchStatus !== "idle" : state.data !== null),
-            }),
-          );
+              predicate: ({ state }) => state.data != null || state.fetchStatus !== "idle",
+            });
+          })
+          // Once this read has ended: it would else be one on its way, and be sent anew for good.
+          .then((act) => setTimeout(act));
       }
       throw error;
     }

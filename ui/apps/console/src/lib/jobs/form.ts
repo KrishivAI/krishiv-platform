@@ -309,6 +309,12 @@ export function afterChoices(v: JobFormValues, i: number): string[] {
   return v.tasks.flatMap((t, j) => (!later.has(j) && KEY.test(t.key.trim()) ? [t.key.trim()] : []));
 }
 
+/** What a loop's list is read from, when it is a value of a step it follows and not written in the job. */
+export const listFrom = (of: TaskValues["saved"]) => {
+  const items = of?.items as { task: string } | readonly string[] | null | undefined;
+  return items && "task" in items ? items : undefined;
+};
+
 /**
  * Lets the `after` lists follow renamed keys. A task whose key another task has too (or whose new key is still the
  * one by which another is known) keeps its old place in the lists until that is corrected, so a typing mistake never
@@ -328,6 +334,9 @@ export function settleKeys(v: JobFormValues): void {
   for (const t of v.tasks) {
     t.after = t.after.map((k) => to.get(k) ?? k);
     if (t.when) t.when = Object.fromEntries(Object.entries(t.when).map(([k, on]) => [to.get(k) ?? k, on]));
+    // A loop's list may be a value of a step it follows.
+    const from = listFrom(t.saved);
+    if (from) t.saved = { ...t.saved!, items: { ...from, task: to.get(from.task) ?? from.task } };
   }
   for (const t of moved) t.known = key(t);
 }
