@@ -677,54 +677,118 @@ test("a schedule goes to the workspace its window was opened in, when the name g
   expect(new Set(looked.map((s) => s.path))).toEqual(new Set([`${WS}/lookup`]));
 });
 
-test("a query is saved in the workspace its window was opened in, when the name goes to another one", async ({
-  page,
-}) => {
-  const stubs = await stubApi(page);
-  await page.clock.setFixedTime(new Date(NOW));
-  await statements(page, {});
-  const writes = await savedQueries(page, {});
-  await page.goto("/w/acme/sql");
-  await typeSql(page, SQL);
-  await actions(page).getByRole("button", { name: "Save", exact: true }).click();
-  const dialog = page.getByRole("dialog");
-  await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
-  // Acme is the other one now. The first try's 404 makes the page look the names up anew.
-  const [acme, beta] = WORKSPACES.items;
-  const items = [
-    { ...acme, name: "acme-old" },
-    { ...beta, name: "acme" },
-  ];
-  await page.route(
-    (url) => url.pathname === "/api/v1/org/workspaces",
-    (route) => route.fulfill({ json: { items } }),
-  );
-  const posts: string[] = [];
-  await page.route(
-    (url) => url.pathname.endsWith("/saved-queries"),
-    (route) => {
-      if (route.request().method() !== "POST") return route.fallback();
-      posts.push(new URL(route.request().url()).pathname);
-      if (posts.length > 1) return route.fallback();
-      return route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } });
-    },
-  );
-  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
-  const go = dialog.locator("footer .k-btn--primary");
-  await go.click();
-  await expect(dialog.getByRole("alert")).toBeVisible();
-  await go.click();
-  await expect(dialog).toHaveCount(0);
-  // It opens where it was saved, and its edits go there too.
-  await expect(page).toHaveURL(new RegExp(`/w/${acme?.id ?? ""}/sql/query(:|%3A)${NAME}$`));
-  await expect(heading(page)).toHaveText(TITLE);
-  await typeSql(page, "SELECT 2");
-  await expect.poll(() => writes.length).toBe(2);
-  const list = `${WS}/saved-queries`;
-  expect(posts).toEqual([list, list]);
-  const all = stubs.sent.filter((s) => s.path.includes("/saved-queries"));
-  expect(all.filter((s) => s.method !== "GET" && !s.path.startsWith(list))).toEqual([]);
-});
+for (const then of ["goes to another one", "can no longer be looked up"]) {
+  test(`a query is saved in the workspace its window was opened in, when the name ${then}`, async ({ page }) => {
+    const stubs = await stubApi(page);
+    await page.clock.setFixedTime(new Date(NOW));
+    await statements(page, {});
+    const writes = await savedQueries(page, {});
+    await page.goto("/w/acme/sql");
+    await typeSql(page, SQL);
+    await actions(page).getByRole("button", { name: "Save", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
+    // Acme is the other one now. The first try's 404 makes the page look the names up anew.
+    const [acme, beta] = WORKSPACES.items;
+    const items = [
+      { ...acme, name: "acme-old" },
+      { ...beta, name: "acme" },
+    ];
+    await page.route(
+      (url) => url.pathname === "/api/v1/org/workspaces",
+      (route) =>
+        route.fulfill(
+          then === "goes to another one"
+            ? { json: { items } }
+            : { status: 400, json: { error: { code: "internal", message: "no" } } },
+        ),
+    );
+    const posts: string[] = [];
+    await page.route(
+      (url) => url.pathname.endsWith("/saved-queries"),
+      (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        posts.push(new URL(route.request().url()).pathname);
+        if (posts.length > 1) return route.fallback();
+        return route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } });
+      },
+    );
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    const go = dialog.locator("footer .k-btn--primary");
+    await go.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await go.click();
+    await expect(dialog).toHaveCount(0);
+    // It opens where it was saved, and its edits go there too.
+    await expect(page).toHaveURL(new RegExp(`/w/${acme?.id ?? ""}/sql/query(:|%3A)${NAME}$`));
+    await expect(heading(page)).toHaveText(TITLE);
+    await typeSql(page, "SELECT 2");
+    await expect.poll(() => writes.length).toBe(2);
+    const list = `${WS}/saved-queries`;
+    expect(posts).toEqual([list, list]);
+    const all = stubs.sent.filter((s) => s.path.includes("/saved-queries"));
+    expect(all.filter((s) => s.method !== "GET" && !s.path.startsWith(list))).toEqual([]);
+  });
+}
+
+for (const when of ["made before", "answered after"]) {
+  test(`a new query saved after its workspace's name went to another one keeps its job, ${when} the save`, async ({
+    page,
+  }) => {
+    await stubApi(page, { ...SCHEDULING });
+    await page.clock.setFixedTime(new Date(NOW));
+    await statements(page, {});
+    const writes = await savedQueries(page, {});
+    const jobs = await hold(page, "POST", `${WS}/jobs`);
+    if (when === "made before") jobs.answer();
+    await page.goto("/w/acme/sql");
+    await typeSql(page, SQL);
+    const schedule = actions(page).getByRole("button", { name: "Schedule" });
+    await schedule.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+    await dialog.getByRole("radio", { name: "Only check" }).check();
+    await dialog.getByRole("button", { name: "Schedule" }).click();
+    await expect.poll(() => jobs.count.asked).toBe(1);
+    const link = page.getByRole("link", { name: "Monday to Friday, 06:30" });
+    if (when === "made before") await expect(link).toBeVisible();
+    else await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+
+    await actions(page).getByRole("button", { name: "Save", exact: true }).click();
+    await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
+    const [acme, beta] = WORKSPACES.items;
+    const items = [
+      { ...acme, name: "acme-old" },
+      { ...beta, name: "acme" },
+    ];
+    await page.route(
+      (url) => url.pathname === "/api/v1/org/workspaces",
+      (route) => route.fulfill({ json: { items } }),
+    );
+    // A 404 makes the page look the names up anew.
+    let refused = false;
+    await page.route(
+      (url) => url.pathname.endsWith("/saved-queries"),
+      (route) => {
+        if (route.request().method() !== "POST" || refused) return route.fallback();
+        refused = true;
+        return route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } });
+      },
+    );
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    const go = dialog.locator("footer .k-btn--primary");
+    await go.click();
+    await expect(dialog.getByRole("alert")).toBeVisible();
+    await go.click();
+    await expect(page).toHaveURL(new RegExp(`/w/${acme?.id ?? ""}/sql/query(:|%3A)${NAME}$`));
+    await expect(heading(page)).toHaveText(TITLE);
+    jobs.answer();
+    await expect(link).toBeVisible();
+    await expect(schedule).toHaveCount(0);
+    expect(writes).toHaveLength(1);
+  });
+}
 
 test("a schedule is not made when no workspace has the name of the page", async ({ page }) => {
   const stubs = await stubApi(page, { ...SCHEDULING });
@@ -1439,6 +1503,38 @@ for (const [from, path] of [
   });
 }
 
+test("an open window cannot be used while the command palette signs the person out", async ({ page }) => {
+  await stubApi(page);
+  await statements(page, {});
+  const writes = await savedQueries(page, {});
+  page.on("dialog", (d) => void d.accept());
+  const { held, open: answer } = gate();
+  let asked = 0;
+  await page.route("**/api/v1/auth/sign-out", async (route) => {
+    asked++;
+    await held;
+    await route.fulfill({ status: 500, json: { error: { code: "internal", message: "failed" } } });
+  });
+  await page.goto("/w/acme/sql");
+  await typeSql(page, SQL);
+  await actions(page).getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Save the query" });
+  await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
+  const go = await dialog.locator("footer .k-btn--primary").boundingBox();
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("Sign out");
+  await page.getByRole("option", { name: "Sign out", exact: true }).click();
+  await expect.poll(() => asked).toBe(1);
+  await page.mouse.click((go?.x ?? 0) + (go?.width ?? 0) / 2, (go?.y ?? 0) + (go?.height ?? 0) / 2);
+  await settle(page);
+  expect(writes).toEqual([]);
+  // Still signed in: the window is as it was, and saves.
+  answer();
+  await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue(TITLE);
+  await dialog.locator("footer .k-btn--primary").click();
+  await expect.poll(() => writes.length).toBe(1);
+});
+
 test("the browser asks before it drops a new query that no file holds, whatever page shows", async ({ page }) => {
   await stubApi(page);
   await statements(page, {});
@@ -1487,6 +1583,50 @@ test("a save does not try another name for the person who signed in in another t
   await expect(page.getByRole("textbox", { name: "SQL statement" })).not.toContainText("market.trades");
   await settle(page);
   expect(writes).toHaveLength(1);
+});
+
+test("a save is not made for the person who signed in while its workspace was looked up", async ({ page }) => {
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {};
+  await page.clock.setFixedTime(new Date(NOW));
+  await stubApi(page, answers);
+  await statements(page, {});
+  const writes = await savedQueries(page, {});
+  await page.goto("/w/acme/sql");
+  await typeSql(page, SQL);
+  // After a 404 the name is looked up anew, as the window opens.
+  const gone = (url: URL) => url.pathname === `${WS}/statements`;
+  await page.route(gone, (route) =>
+    route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
+  );
+  const { held, open: answer } = gate();
+  let asked = 0;
+  await page.route(
+    (url) => url.pathname === "/api/v1/org/workspaces",
+    async (route) => {
+      asked++;
+      await held;
+      return route.fallback();
+    },
+  );
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  const refused = page.waitForResponse((r) => gone(new URL(r.url())) && r.status() === 404);
+  await actions(page).getByRole("button", { name: "Run", exact: true }).click();
+  await refused;
+  await actions(page).getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
+  await expect.poll(() => asked).toBe(1);
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  // The page learns of the other person while the look-up is on its way.
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  const read = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/me");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60 * 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await read;
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).not.toContainText("market.trades");
+  answer();
+  await settle(page);
+  expect(writes).toEqual([]);
 });
 
 test("an edit that waits to be saved is not written for the person who signed in in another tab", async ({ page }) => {

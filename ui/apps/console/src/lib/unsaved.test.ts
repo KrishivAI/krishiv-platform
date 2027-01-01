@@ -21,7 +21,8 @@ it("lets nothing on the page be changed from the sign-out on, and gives it back 
   const focus = vi.fn();
   const inner = { focus, shadowRoot: null } as unknown as Element;
   const activeElement = { shadowRoot: { activeElement: inner } } as unknown as Element;
-  const page = { activeElement, body: { inert: false } };
+  const dialog = { inert: false };
+  const page = { activeElement, body: { inert: false }, querySelectorAll: () => [dialog] };
   const undo = vi.fn();
   // Node calls the listeners in the order they came; a browser calls a capturing one first.
   const start = <T>(end: () => Promise<T>) => {
@@ -32,11 +33,11 @@ it("lets nothing on the page be changed from the sign-out on, and gives it back 
   };
 
   const failing = start(() => Promise.reject(new Error("down")));
-  expect(page.body.inert).toBe(true);
+  expect([page.body.inert, dialog.inert]).toEqual([true, true]);
   failing.press();
   expect(undo).not.toHaveBeenCalled();
   await expect(failing.left).rejects.toThrow("down");
-  expect(page.body.inert).toBe(false);
+  expect([page.body.inert, dialog.inert]).toEqual([false, false]);
   expect(focus).toHaveBeenCalledOnce();
   failing.press();
   expect(undo).toHaveBeenCalledOnce();
@@ -50,7 +51,7 @@ it("lets nothing on the page be changed from the sign-out on, and gives it back 
 
 it("stops the browser's own undo while the sign-out runs, and leaves it its other keys", async () => {
   const keys = new EventTarget();
-  const page = { activeElement: null, body: { inert: false } };
+  const page = { activeElement: null, body: { inert: false }, querySelectorAll: () => [] };
   const stopped = (type: string, init: object = {}) =>
     !keys.dispatchEvent(Object.assign(new Event(type, { cancelable: true }), init));
   let fail: (e: Error) => void = () => undefined;
