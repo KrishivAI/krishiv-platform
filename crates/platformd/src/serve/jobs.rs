@@ -53,6 +53,8 @@ pub(super) fn job_loops(
                 python: PythonLaunch::new(store, outlets.volumes),
             }),
             pipelines: pipelines.clone(),
+            // Set once the files routes are open.
+            volume_loads: None,
         }),
         None => {
             log("job_loops", "not started: a run stays queued");

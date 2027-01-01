@@ -283,7 +283,7 @@ pub(crate) async fn callback(
     };
     let opened = session::open(&mut tx, org_id, signed.principal_id, Stage::Full, &origin)
         .await
-        .map_err(|_| internal("the session did not open"))?;
+        .map_err(crate::own::credential_failure)?;
 
     let person = PersonId::from_uuid(signed.principal_id).to_string();
     let provider_text = provider_id.to_string();

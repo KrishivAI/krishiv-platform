@@ -19,8 +19,9 @@ use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, Platf
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
-use super::engine::{ActAs, CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
+use super::engine::{ActAs, SUBMIT_CALL, Submission, Submitted, Target};
 use super::load::LoadPlace;
+use super::lost;
 use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::{
@@ -135,6 +136,17 @@ pub(super) async fn allowed(
     else {
         return Err(HttpError(ApiError::not_found()));
     };
+    decided(api, caller, recorder, workspace_id, (id, name)).await
+}
+
+/// [`allowed`] for a compute that is known by its id.
+pub(super) async fn decided(
+    api: &StatementApi,
+    caller: &Caller,
+    recorder: &Recorder,
+    workspace_id: Uuid,
+    (id, name): (Uuid, String),
+) -> Result<Allowed, HttpError> {
     let may_write = match api
         .access
         .run(caller, recorder, workspace_id, id)
@@ -458,7 +470,8 @@ struct Task {
 impl Task {
     /// Ends the row as never submitted. A store error leaves it to the housekeeping.
     async fn not_run(&self, why: NotRun, at: Timestamp) {
-        let _ = statements::not_run(&self.api.store, &self.owner, self.row.id, why, at).await;
+        let saved = statements::not_run(&self.api.store, &self.owner, self.row.id, why, at).await;
+        lost::unless_saved(self.row.id, saved);
     }
 
     /// Waits for a serving member and submits to it; past the edge, or when the start is off, the row ends
@@ -654,7 +667,7 @@ impl Task {
                         engine_handle,
                         ..submission.target
                     };
-                    let _ = tokio::time::timeout(CANCEL_CALL, api.engine.cancel(&target)).await;
+                    lost::cancel(api.engine.as_ref(), id, &target).await;
                     release(api, &target).await;
                 }
             }

@@ -31,6 +31,7 @@ pub mod init;
 pub mod install_authority;
 mod job_container;
 mod job_grants;
+mod job_ingest;
 mod job_loops;
 mod job_placement;
 mod job_python;

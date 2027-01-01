@@ -44,6 +44,7 @@ mod download;
 mod engine;
 mod housekeeping;
 mod load;
+mod lost;
 mod mcp;
 mod one_query;
 mod params;
@@ -90,7 +91,8 @@ pub use engine::{
 };
 pub use housekeeping::EngineReattach;
 pub use load::{
-    LOAD_START_MAX, LoadEnd, LoadPlace, TableLoad, load_place, load_submitted, run_load,
+    LOAD_START_MAX, LoadEnd, LoadPlace, TableLoad, load_place, load_place_by_id, load_submitted,
+    run_load,
 };
 pub use mcp::{McpRefused, McpRows, McpStatement, ReadFor, run_read_only};
 pub use one_query::is_one_query;

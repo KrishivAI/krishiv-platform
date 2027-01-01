@@ -15,8 +15,10 @@ use krishiv_platform_api::serve::{OpsProbe, bind_unix, ops_entries, ops_router};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Metrics, RouteTable};
 use krishiv_platform_catalog::iceberg::routes::IcebergState;
 use krishiv_platform_catalog::result_shares::source::ShareSource;
+use krishiv_platform_catalog::table_loads::ingest::Ingest;
 use krishiv_platform_catalog::table_loads::route::TableLoads;
 use krishiv_platform_computes::statement_api::StatementApi;
+use krishiv_platform_jobs::ingest_task::VolumeLoads;
 use krishiv_platform_mcp::spool::{DEFAULT_SHARE, Spool};
 use krishiv_platform_notebooks::seams::Contents;
 use krishiv_platform_records::serve::IngestCounters;
@@ -32,6 +34,8 @@ use super::{
 };
 use crate::compute_internal;
 use crate::install_authority::InstallAuthority;
+use crate::job_ingest::JobIngest;
+use crate::job_volumes::JobVolumes;
 use crate::managed::STORAGE_ROOT;
 use crate::mounts::PublicState;
 use crate::programs_tls::ProgramsTls;
@@ -119,11 +123,13 @@ pub(super) fn ops_routes(
     Ok((ready, router))
 }
 
-/// The router with the files routes, their worker and the notebook files' bytes; the last two only with a store.
+/// The router with the files routes, their worker and the notebook files' bytes, these two only with a store, and what
+/// `ingest` tasks load with, where the computes read the files.
 type FilesRoutes = (
     ApiRouter<PublicState>,
     Option<VolumeCopies>,
     Option<Arc<dyn Contents>>,
+    Option<Arc<dyn VolumeLoads>>,
 );
 
 /// The volumes' files routes, the shared results read from `shares` and, with `loads`, the table loads from them;
@@ -143,7 +149,7 @@ pub(super) async fn files_routes(
                 crate::object_store::URL
             ),
         );
-        return Ok((router, None, None));
+        return Ok((router, None, None, None));
     };
     log("volumes", &format!("files on {volumes}"));
     let Mounted {
@@ -152,15 +158,21 @@ pub(super) async fn files_routes(
         sources,
         contents,
     } = Box::pin(volumes.mount(router, store, shares)).await?;
-    let router = match sources.zip(loads) {
+    let (router, volume_loads) = match sources.zip(loads) {
         Some((files, (statements, iceberg_state, access))) => {
+            let volume_loads: Arc<dyn VolumeLoads> = Arc::new(JobIngest {
+                ingest: Ingest::new(iceberg_state.clone(), Arc::clone(&files)),
+                statements: statements.clone(),
+                volumes: JobVolumes::new(store.clone()),
+            });
             let runner = StatementLoads::new(statements, store.clone());
             let loads = TableLoads::new(iceberg_state, files, Arc::new(runner), access);
-            table_loads::mount(router, &loads).await?
+            let router = table_loads::mount(router, &loads).await?;
+            (router, Some(volume_loads))
         }
-        None => router,
+        None => (router, None),
     };
-    Ok((router, Some(copies), Some(contents)))
+    Ok((router, Some(copies), Some(contents), volume_loads))
 }
 
 /// The folder the MCP's tool calls are spooled in; `None` when it is not configured.

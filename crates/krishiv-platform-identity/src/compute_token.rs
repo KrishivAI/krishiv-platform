@@ -35,7 +35,7 @@ use uuid::Uuid;
 
 use crate::authn::Signed;
 use crate::own::{self, Context};
-use crate::routes::{AuthApi, commit, internal, store_failure};
+use crate::routes::{AuthApi, commit, not_signed, store_failure};
 use crate::signer::Signer;
 use crate::workspace::{self, ComputeToken};
 
@@ -154,7 +154,9 @@ async fn answer(api: &AuthApi, context: &Context, place: &Place) -> Result<Respo
             SystemTime::from(api.now()),
             context.signed.expires_at,
         )
-        .map_err(|_| internal("a token of the workspace audience could not be signed"))?;
+        .map_err(not_signed(
+            "a token of the workspace audience could not be signed",
+        ))?;
     let mut tx = api
         .store()
         .workspace(caller.org_id, workspace_id)

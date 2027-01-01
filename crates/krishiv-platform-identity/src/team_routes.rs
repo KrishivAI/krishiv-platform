@@ -311,8 +311,9 @@ async fn create(
         record(&context, tx, &org::TEAM_CREATE, &made, &[]).await?;
         let tag = tag(&made)?;
         let location = format!("/api/v1/org/teams/{}", made.id);
-        let body = serde_json::to_value(&made)
-            .map_err(|_| internal("the team cannot be written as JSON"))?;
+        let body = serde_json::to_value(&made).map_err(crate::routes::bad_json(
+            "the team cannot be written as JSON",
+        ))?;
         let stored = StoredAnswer::new(StatusCode::CREATED, body)
             .location(location)
             .etag(tag.text());
@@ -511,8 +512,9 @@ async fn add_member(
             .map_err(refusal)?;
         record_member(&context, tx, &org::TEAM_MEMBER_ADD, org_id, id, &added, &[]).await?;
         let location = format!("/api/v1/org/teams/{id}/members/{}", added.id);
-        let body = serde_json::to_value(&added)
-            .map_err(|_| internal("the team member cannot be written as JSON"))?;
+        let body = serde_json::to_value(&added).map_err(crate::routes::bad_json(
+            "the team member cannot be written as JSON",
+        ))?;
         let stored = StoredAnswer::new(StatusCode::CREATED, body).location(location);
         idempotency::store_answer(tx, reservation.as_ref(), &stored)
             .await

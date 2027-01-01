@@ -42,6 +42,7 @@
 //! `krishiv.installauthority.v1`, a version step (read N, write N+1).
 
 use krishiv_platform_http::internal::Program;
+use krishiv_platform_types::log::Cause;
 use std::fs::{self, DirBuilder, OpenOptions};
 use std::io::{self, Write as _};
 use std::os::unix::fs::{
@@ -220,6 +221,22 @@ pub enum AuthorityError {
 }
 
 impl AuthorityError {
+    /// What failed, for the log: no path, no name and no library's text, which are in the error's own.
+    pub(crate) fn cause(&self) -> Cause {
+        match self {
+            Self::Io { source, .. } => Cause::new("the key file: ").io_kind(source.kind()),
+            Self::Corrupt { .. } => Cause::new("the key file is not one this program reads"),
+            Self::Open { .. } => Cause::new("the key file is open to others than its owner"),
+            Self::Missing { .. } => Cause::new("the key file is not there"),
+            Self::Expired { what, .. } => Cause::new("expired: ").words(what),
+            Self::NotYetValid { what, .. } => Cause::new("not valid yet: ").words(what),
+            Self::OtherRoot { .. } => Cause::new("the directory holds another authority"),
+            Self::Build(e) => Cause::new("could not be built: ").length_of(e),
+            Self::ListenerName { .. } => Cause::new("a member has a listener's name"),
+            Self::NotIssuable { .. } => Cause::new("the program is not issued a certificate"),
+        }
+    }
+
     /// Whether [`Authority::renew`] mends it: an issuing certificate has ended or is not valid yet (one signed while
     /// the clock was ahead), and the root is valid.
     #[must_use]

@@ -38,7 +38,8 @@ The platform sends each statement of an attempt at most once. When a statement e
 
 Once the platform starts a query, every error of that query is certain, because a query writes nothing. If the engine's
 answer that starts a query cannot be confirmed, the outcome is unknown. An error of a write is certain only when it
-comes before the commit, such as a syntax error or a missing column. For any other error of a write the platform does not guess.
+comes before the commit, such as a syntax error, a missing column, or an `UPDATE`, `DELETE` or `MERGE` that the engine
+does not support. For any other error of a write the platform does not guess.
 
 ## When the outcome is not known
 

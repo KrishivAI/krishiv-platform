@@ -45,7 +45,7 @@ use crate::org;
 use crate::own::{
     Context, ListQuery, Paging, may_change, next_token, open, paging, session_required, signed,
 };
-use crate::routes::{commit, internal, store_failure};
+use crate::routes::{bad_json, commit, store_failure};
 use crate::service_principal;
 use crate::service_principal_routes::PRINCIPAL_DEACTIVATED;
 use crate::trust_rule::{
@@ -296,7 +296,7 @@ pub(crate) async fn create(
             warning: checked.warning.map(str::to_owned),
         };
         let json = serde_json::to_value(&created)
-            .map_err(|_| internal("the trust rule cannot be written as JSON"))?;
+            .map_err(bad_json("the trust rule cannot be written as JSON"))?;
         let stored = StoredAnswer::new(StatusCode::CREATED, json);
         idempotency::store_answer(tx, reservation.as_ref(), &stored)
             .await

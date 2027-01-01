@@ -39,6 +39,7 @@ use super::engine::{
     Progress, Queried, Submission, Submitted, Target,
 };
 use super::housekeeping::end_of;
+use super::lost;
 use super::read::release;
 use super::rows::{self, RowError};
 use super::session_mode::{ENGINE_NOT_READ_ONLY, OPERATION_CANCELED, READ_ONLY};
@@ -839,7 +840,8 @@ impl Work {
             _ => end,
         };
         let now = self.api.clock.now();
-        let _ = statements::finish(&self.api.store, &self.owner, self.id, end, now).await;
+        let saved = statements::finish(&self.api.store, &self.owner, self.id, end, now).await;
+        lost::unless_saved(self.id, saved);
     }
 
     const fn nothing_in_time(&self) -> McpRows {

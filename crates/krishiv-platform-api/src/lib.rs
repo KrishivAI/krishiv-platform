@@ -51,7 +51,7 @@ pub use krishiv_platform_http::{KeptBudget, TraceContext};
 pub(crate) use krishiv_platform_http::{caller, extract, respond, route};
 pub use krishiv_platform_http::{internal, openapi, trace, workspace_token};
 
-pub use db::{database_cause, not_a_workspace_id, store_cause, store_error, time_text};
+pub use db::{database_cause, json_cause, not_a_workspace_id, store_cause, store_error, time_text};
 pub use krishiv_platform_http::{
     AnswerCause, ApiForm, ApiJson, ApiQuery, Audit, BODY_LIMIT, CSRF_HEADER, Caller, CallerClient,
     CallerService, CallerSession, CallerToken, CapScope, ClientIds, Credential,

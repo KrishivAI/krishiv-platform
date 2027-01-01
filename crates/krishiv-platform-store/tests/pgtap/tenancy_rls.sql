@@ -422,6 +422,15 @@ LANGUAGE sql IMMUTABLE AS $fn$
          '_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind, job_version_id) SELECT '
          '{org}, {ws}, id, ''a'', 0, 1, ''pending'', ''sql'', gen_random_uuid() FROM r',
          'executor_ref = ''renamed''', false, NULL, false, NULL),
+        ('ingest_streams', 'org_id', 'workspace',
+         'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
+         'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
+         'ndom_uuid(), ''queued'', ''manual'', gen_random_uuid()) RETURNING id), a AS (INSERT INTO task_attempts'
+         ' (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind, job_version_id) SEL'
+         'ECT {org}, {ws}, id, ''a'', 0, 1, ''pending'', ''ingest'', gen_random_uuid() FROM r) INSERT INTO inges'
+         't_streams (org_id, workspace_id, run_id, task_key, repair_pass, attempt, stream, state, query_id) SEL'
+         'ECT {org}, {ws}, id, ''a'', 0, 1, ''t'', ''running'', gen_random_uuid() FROM r',
+         'state = ''renamed''', false, NULL, false, NULL),
         ('task_values', 'org_id', 'workspace',
          'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
          'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
@@ -1278,6 +1287,9 @@ BEGIN
                                job_version_id)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 'a', 0, 1, 'pending', 'sql',
            tap_tests.id('jobv_' || w)
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO ingest_streams (org_id, workspace_id, run_id, task_key, repair_pass, attempt, stream, state, query_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 'a', 0, 1, 't', 'running', gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 'a', 'n', '1', 1

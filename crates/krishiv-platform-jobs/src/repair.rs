@@ -280,7 +280,7 @@ impl Jobs {
             tasks_exist(&source.definition, chosen)?;
         }
         let parameters = serde_json::to_value(&source.parameters)
-            .map_err(|_| internal("run parameters do not serialize"))?;
+            .map_err(crate::errors::bad_json("run parameters do not serialize"))?;
         let reopen = Reopen {
             version: source.version,
             definition: &source.definition,
@@ -316,7 +316,8 @@ impl Jobs {
             .ok_or_else(|| internal("the run just repaired is not found"))?;
         let answer = StoredAnswer::new(
             StatusCode::ACCEPTED,
-            serde_json::to_value(&run).map_err(|_| internal("a run does not serialize"))?,
+            serde_json::to_value(&run)
+                .map_err(crate::errors::bad_json("a run does not serialize"))?,
         );
         Ok(answer)
     }
@@ -418,8 +419,9 @@ async fn source(
         .ok_or_else(|| internal("a job has a version that is missing"))?;
     // The run keeps its values; a parameter the version added has its default.
     let mut parameters: BTreeMap<String, String> =
-        serde_json::from_value(row.try_get("parameters").map_err(sql_error)?)
-            .map_err(|_| internal("stored run parameters do not parse"))?;
+        serde_json::from_value(row.try_get("parameters").map_err(sql_error)?).map_err(
+            crate::errors::bad_json("stored run parameters do not parse"),
+        )?;
     for (name, default) in &definition.parameters {
         parameters
             .entry(name.clone())

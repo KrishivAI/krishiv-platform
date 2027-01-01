@@ -14,6 +14,8 @@
 //!   to record tells the two apart.
 //! - **Both records name the token** the call was sent with: a refusal by a token's scope may be of a principal who
 //!   holds the privilege.
+//! - **A write a compute made names its work**: the compute, and the statement (`query_id`) or the job and its run
+//!   (`details.job_id`, `details.run_id`) that ran there, when only one was open ([`crate::iceberg::cap::CalledFor`]).
 //! - **A table's create** is recorded when the table goes live, in the swap's transaction: a stage that never commits is
 //!   no table and leaves nothing.
 //! - A property's key and value are the customer's own text: a record and an event hold only how many changed.
@@ -36,7 +38,7 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 use crate::api::wire::dotted;
-use crate::iceberg::cap::Sent;
+use crate::iceberg::cap::{OpenWork, Sent};
 use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::store::{CatalogRow, SchemaRow, TableRow, Writer};
 use crate::iceberg::views::ViewRow;
@@ -268,6 +270,13 @@ pub(crate) async fn done_by(
         Committer::Work(_) => (None, None),
     };
     let id = subject.id.to_string();
+    let work = sent.called_for.and_then(|c| c.work);
+    let run = match work {
+        Some(OpenWork::Run { job, run }) => {
+            Some([("job_id", job.to_string()), ("run_id", run.to_string())])
+        }
+        Some(OpenWork::Statement(_)) | None => None,
+    };
     let texts: Vec<(&str, String)> = by
         .work()
         .map(|name| ("actor", name.to_owned()))
@@ -277,8 +286,17 @@ pub(crate) async fn done_by(
                 .iter()
                 .map(|(k, v)| (*k, v.as_str().map_or_else(|| v.to_string(), str::to_owned))),
         )
+        .chain(run.into_iter().flatten())
         .collect();
     let details: Vec<(&str, &str)> = texts.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let compute = sent
+        .called_for
+        .and_then(|c| c.compute)
+        .map(|c| c.to_string());
+    let statement = match work {
+        Some(OpenWork::Statement(id)) => Some(id.to_string()),
+        Some(OpenWork::Run { .. }) | None => None,
+    };
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
         RecordTable::Workspace,
@@ -297,6 +315,8 @@ pub(crate) async fn done_by(
     });
     record.details = &details;
     fill(&mut record, token.as_deref(), sent, support_id);
+    record.compute_id = compute.as_deref();
+    record.query_id = statement.as_deref();
     write_record(tx, &record).await?;
 
     let Some(event) = act.event() else {

@@ -272,8 +272,9 @@ async fn create(
         record(&context, tx, &org::OIDC_PROVIDER_CREATE, &created).await?;
         let tag = tag(&created)?;
         let location = location(&created);
-        let json = serde_json::to_value(&created)
-            .map_err(|_| internal("the oidc provider cannot be written as JSON"))?;
+        let json = serde_json::to_value(&created).map_err(crate::routes::bad_json(
+            "the oidc provider cannot be written as JSON",
+        ))?;
         let stored = StoredAnswer::new(StatusCode::CREATED, json)
             .location(location)
             .etag(tag.text());
@@ -405,8 +406,9 @@ async fn test(
         let tx = attempt.tx();
         let checks = probed?;
         record(&context, tx, &org::OIDC_PROVIDER_TEST, &provider).await?;
-        let body = serde_json::to_value(ProviderTest { checks })
-            .map_err(|_| internal("the provider test cannot be written as JSON"))?;
+        let body = serde_json::to_value(ProviderTest { checks }).map_err(
+            crate::routes::bad_json("the provider test cannot be written as JSON"),
+        )?;
         let stored = StoredAnswer::new(StatusCode::OK, body);
         idempotency::store_answer(tx, reservation.as_ref(), &stored)
             .await

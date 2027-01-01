@@ -27,13 +27,13 @@ use crate::volumes::load_copy::{LoadAt, LoadCopyError, LoadSource};
 pub(super) const PREVIEW_ROWS: u16 = 1_000;
 
 /// How long the engine may take to begin: a stopped compute starts first.
-const START_TIME: Duration = Duration::from_secs(4 * 60);
+pub(super) const START_TIME: Duration = Duration::from_secs(4 * 60);
 
 /// How long a preview may run once begun.
-const PREVIEW_TIME: Duration = Duration::from_secs(10 * 60);
+pub(super) const PREVIEW_TIME: Duration = Duration::from_secs(10 * 60);
 
 /// How long a write may run once begun.
-const WRITE_TIME: Duration = Duration::from_secs(60 * 60);
+pub(super) const WRITE_TIME: Duration = Duration::from_secs(60 * 60);
 
 /// The waits before each try of a change that must not be lost to one failed query, in milliseconds.
 const TRIES: [u64; 3] = [0, 250, 2_000];
@@ -45,7 +45,7 @@ pub(super) const UNKNOWN_CLASS: &str = "KRISHIV_LOAD_OUTCOME_UNKNOWN";
 pub(super) const STOPPED_CLASS: &str = "KRISHIV_LOAD_INTERRUPTED";
 
 /// A load that failed in the engine without a class of its own.
-const FAILED_CLASS: &str = "KRISHIV_LOAD_FAILED";
+pub(super) const FAILED_CLASS: &str = "KRISHIV_LOAD_FAILED";
 
 /// An accepted load.
 pub(super) struct Job {
@@ -187,7 +187,7 @@ impl Loads {
                 }
             }
             Work::Create(to) => {
-                let ids = (job.workspace_id, job.operation_id);
+                let ids = (job.workspace_id, Some(job.operation_id));
                 let made =
                     table::create(&self.state, job.caller, &job.cap, ids, to, &job.support_id)
                         .await?;
@@ -291,8 +291,8 @@ impl Loads {
         rows: Option<u64>,
     ) -> Result<Done, ApiError> {
         let of = (job.caller.org_id, job.workspace_id);
-        if rows != Some(0)
-            && table::look(&self.state, of, table, job.operation_id, after).await == Look::Absent
+        let key = job.operation_id.to_string();
+        if rows != Some(0) && table::look(&self.state, of, table, &key, after).await == Look::Absent
         {
             return Err(unknown(Cause::new(
                 "the engine says the load is done, and the table does not have it",
@@ -313,7 +313,8 @@ impl Loads {
         end: EngineEnd,
     ) -> Result<Done, ApiError> {
         let of = (job.caller.org_id, job.workspace_id);
-        let look = table::look(&self.state, of, table, job.operation_id, after).await;
+        let key = job.operation_id.to_string();
+        let look = table::look(&self.state, of, table, &key, after).await;
         judged(look, end).map(|()| Done {
             table: Some(table),
             rows: None,
@@ -322,7 +323,7 @@ impl Loads {
 }
 
 /// The judgement of [`Loads::by_key`].
-fn judged(look: Look, end: EngineEnd) -> Result<(), ApiError> {
+pub(super) fn judged(look: Look, end: EngineEnd) -> Result<(), ApiError> {
     match (look, end) {
         (Look::Here, _) | (_, EngineEnd::Succeeded { .. }) => Ok(()),
         // Nothing was sent to the engine, or the engine has let go of the load: no commit can follow.
@@ -424,7 +425,7 @@ fn failure(error: ApiError, support_id: &str) -> Value {
     shown
 }
 
-fn copy_error(error: LoadCopyError) -> ApiError {
+pub(super) fn copy_error(error: LoadCopyError) -> ApiError {
     let Some(class) = error.class() else {
         return match error {
             LoadCopyError::Absent => ApiError::new(

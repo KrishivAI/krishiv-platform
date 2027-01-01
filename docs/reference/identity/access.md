@@ -194,8 +194,8 @@ write:
 | A token with the scope `read` or `run`, whoever holds it | read only |
 
 - **A session that only reads** refuses writing, creating and dropping objects, `GRANT` and `REVOKE` with the class
-  `KRISHIV_STATEMENT_READ_ONLY`. An operator gets one too on a compute whose engine takes no writes: one before 0.4.0, or
-  one started before the platform was upgraded. Restart such a compute.
+  `KRISHIV_STATEMENT_READ_ONLY`. An operator gets one too on a compute whose engine takes no writes: one before 0.4.0,
+  where neither a role nor a restart helps, or one started before the platform was upgraded, which a restart cures.
 - **Either session** refuses a file path (`` SELECT * FROM parquet.`/…` ``), `SET` and temporary views. Where writing is
   allowed the class is `KRISHIV_STATEMENT_NOT_ALLOWED`, and client code (a Python function) is refused with it. Each
   statement runs in a session of its own, so a setting or a temporary view would not last to the next statement.

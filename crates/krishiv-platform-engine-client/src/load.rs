@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The plan of a table load: read one file `platformd` copied, cast its columns, and show the first rows or append
-//! them to a table by name.
+//! The plan of a table load: read one file `platformd` copied, cast its columns, and show the first rows, append
+//! them to a table by name, or put them in place of the table's rows.
 //!
 //! **No SQL text.** Each field is a value in the plan, so a name or an option cannot become another statement: names
 //! go out quoted, types come from [`ColumnType`], and the path is the caller's own ([`Source::path`]), never a person's
 //! text.
 //!
-//! **One commit a key.** An append carries the load's id as `krishiv.write.idempotencyKey`, a write option. The engine
+//! **One commit a key.** A write carries the load's key as `krishiv.write.idempotencyKey`, a write option. The engine
 //! writes it into the snapshot's summary ([`IDEMPOTENCY_KEY_SUMMARY`]) and commits nothing when a snapshot of the table
 //! has it, so a repeat under the same key is safe while that snapshot is kept.
 
@@ -18,7 +18,7 @@ use crate::proto::{
     UnresolvedAttribute, WriteOperationV2,
 };
 
-/// The write option that makes an append commit once.
+/// The write option that makes a write commit once.
 pub const IDEMPOTENCY_KEY_OPTION: &str = "krishiv.write.idempotencyKey";
 
 /// Where the engine keeps the key: this property of the snapshot's summary.
@@ -29,6 +29,7 @@ const EVAL_MODE_ANSI: i32 = 2;
 const EVAL_MODE_TRY: i32 = 3;
 
 /// `WriteOperationV2.Mode`.
+const MODE_OVERWRITE: i32 = 2;
 const MODE_APPEND: i32 = 4;
 
 /// What a load's session does. Each step has a session of its own, so a preview never runs in one that may write.
@@ -36,7 +37,7 @@ const MODE_APPEND: i32 = 4;
 pub enum LoadStep {
     /// It shows the file's first rows ([`preview`]).
     Preview,
-    /// It appends the file's rows to a table ([`append`]).
+    /// It writes the file's rows to a table ([`append`], [`replace`]).
     Append,
 }
 
@@ -320,6 +321,28 @@ pub fn append(
     table: &TableName,
     key: &str,
 ) -> Option<LoadPlan> {
+    write_plan(source, columns, table, key, MODE_APPEND)
+}
+
+/// The plan that puts the file's `columns` in place of every row of `table`, in one commit and once under `key`. `None`
+/// as for [`append`].
+#[must_use]
+pub fn replace(
+    source: &Source,
+    columns: &[LoadColumn],
+    table: &TableName,
+    key: &str,
+) -> Option<LoadPlan> {
+    write_plan(source, columns, table, key, MODE_OVERWRITE)
+}
+
+fn write_plan(
+    source: &Source,
+    columns: &[LoadColumn],
+    table: &TableName,
+    key: &str,
+    mode: i32,
+) -> Option<LoadPlan> {
     if columns.is_empty() || key.is_empty() {
         return None;
     }
@@ -335,7 +358,7 @@ pub fn append(
         input: Some(input),
         table_name: name.join("."),
         options: BTreeMap::from([(IDEMPOTENCY_KEY_OPTION.to_owned(), key.to_owned())]),
-        mode: MODE_APPEND,
+        mode,
     };
     Some(LoadPlan {
         step: LoadStep::Append,
@@ -379,6 +402,28 @@ mod tests {
     fn write(load: LoadPlan) -> Option<WriteOperationV2> {
         assert_eq!(load.step(), LoadStep::Append);
         load.into_plan().command?.write_operation_v2
+    }
+
+    #[test]
+    fn a_replace_is_the_same_write_in_overwrite_mode() {
+        let columns = [LoadColumn {
+            name: "id".to_owned(),
+            column_type: ColumnType::BigInt,
+            misfit: Misfit::Fail,
+        }];
+        let table = table("main", "shop", "orders");
+        let added = append(&csv(), &columns, &table, "k").and_then(write);
+        let replaced = replace(&csv(), &columns, &table, "k").and_then(write);
+        assert_eq!(replaced.as_ref().map(|w| w.mode), Some(MODE_OVERWRITE));
+        assert_eq!(
+            replaced,
+            added.map(|w| WriteOperationV2 {
+                mode: MODE_OVERWRITE,
+                ..w
+            })
+        );
+        assert_eq!(replace(&csv(), &[], &table, "k"), None);
+        assert_eq!(replace(&csv(), &columns, &table, ""), None);
     }
 
     #[test]

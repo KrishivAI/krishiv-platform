@@ -329,7 +329,9 @@ pub(crate) async fn issue(
             SystemTime::now(),
             None,
         )
-        .map_err(|_| internal("the access token could not be signed"))?
+        .map_err(crate::routes::not_signed(
+            "the access token could not be signed",
+        ))?
         .token;
     let jti = jti.to_string();
     record_live(&mut tx, org_id, &grant, client, &jti)
@@ -412,7 +414,9 @@ async fn agent_token(
             now,
             Some(ends_by),
         )
-        .map_err(|_| internal("the access token could not be signed"))?;
+        .map_err(crate::routes::not_signed(
+            "the access token could not be signed",
+        ))?;
     let jti = jti.to_string();
     sqlx::query(
         "INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \

@@ -394,8 +394,9 @@ async fn add(
             .record_in_workspace(tx, &MEMBER_ADD, object(&added.id), &[])
             .await?;
         let location = format!("/api/v1/w/{ws}/members/{}", added.id);
-        let body = serde_json::to_value(&added)
-            .map_err(|_| internal("a workspace member cannot be written as JSON"))?;
+        let body = serde_json::to_value(&added).map_err(crate::routes::bad_json(
+            "a workspace member cannot be written as JSON",
+        ))?;
         let stored = StoredAnswer::new(StatusCode::CREATED, body).location(location);
         idempotency::store_answer(tx, reservation.as_ref(), &stored)
             .await

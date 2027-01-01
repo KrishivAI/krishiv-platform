@@ -36,8 +36,7 @@ use crate::credential::recovery;
 use crate::credential::totp::{self, SeedOf};
 use crate::passkey_routes::append_cookie;
 use crate::routes::{
-    AuthApi, Caller, PASSWORD_SIGN_IN_OFF, action, commit, failed_sign_in, internal, signed_in,
-    store_failure,
+    AuthApi, Caller, PASSWORD_SIGN_IN_OFF, action, commit, failed_sign_in, signed_in, store_failure,
 };
 use crate::session::{self, Origin, Stage};
 use crate::sign_in::{self, STEP_COOKIE};
@@ -167,7 +166,7 @@ async fn second_step(
     } else if !totp::is_code(typed) && allowed.recovery {
         recovery::redeem(&mut tx, org_id, principal_id, typed)
             .await
-            .map_err(|_| internal("a credential check failed"))?
+            .map_err(crate::own::credential_failure)?
     } else {
         false
     };
@@ -194,7 +193,7 @@ async fn second_step(
     };
     let session = session::open(&mut tx, org_id, principal_id, Stage::Full, &origin)
         .await
-        .map_err(|_| internal("a session could not be opened"))?;
+        .map_err(crate::own::credential_failure)?;
     let details = [("method", method), ("state", "signed_in")];
     let mut record = AuditRecord::new(
         Uuid::new_v4(),

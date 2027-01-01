@@ -44,7 +44,7 @@ use uuid::Uuid;
 
 use crate::authn::Signed;
 use crate::own::{self, Context};
-use crate::routes::{AuthApi, internal};
+use crate::routes::{AuthApi, not_signed};
 use crate::workspace::{self, StatementToken, StatementTokenRequest};
 
 /// `RUN` on a compute and its statement surface, as `platformd` answers them over the access decision and the
@@ -226,7 +226,7 @@ async fn mint(
             SystemTime::from(api.now()),
             context.signed.expires_at,
         )
-        .map_err(|_| internal("a statement token could not be signed"))?;
+        .map_err(not_signed("a statement token could not be signed"))?;
     Ok(StatementToken {
         token: minted.token,
         expires_at: minted.expires_at.to_string(),

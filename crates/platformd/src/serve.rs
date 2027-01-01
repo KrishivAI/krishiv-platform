@@ -587,7 +587,7 @@ async fn finish(
         queries,
         view_lineage,
         log_retention,
-        job_loops,
+        mut job_loops,
         run_logs,
         pipelines,
         bundle,
@@ -614,8 +614,11 @@ async fn finish(
     )?;
     let loads = with_loads.then(|| (public_state.statements(), iceberg_state.clone(), access));
     let shares = Arc::new(StatementShares::new(public_state.statements()));
-    let (router, copies, contents) =
+    let (router, copies, contents, volume_loads) =
         Box::pin(files_routes(router, &store, volumes, shares, loads)).await?;
+    if let Some(job_loops) = &mut job_loops {
+        job_loops.volume_loads = volume_loads;
+    }
     let (router, context) = features::proposals::mount(router, &store, &iceberg_state)?;
     let router = features::connections::mount(router, config, &store)?;
     let mcp_reads = features::mcp::reads(

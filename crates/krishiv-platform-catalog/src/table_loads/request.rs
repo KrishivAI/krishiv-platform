@@ -293,7 +293,8 @@ pub enum ColumnType {
 
 impl ColumnType {
     /// Reads a type's name, in any case; `None` for a nested type and for any other text.
-    fn parse(text: &str) -> Option<Self> {
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
         let text = text.trim().to_ascii_lowercase();
         Some(match text.as_str() {
             "string" => Self::String,
@@ -316,6 +317,18 @@ impl ColumnType {
                 Self::Decimal { precision, scale }
             }
         })
+    }
+
+    /// The type of an Iceberg schema's name; `None` for one no load writes to, such as `float` or a timestamp without a
+    /// time zone.
+    pub(super) fn of_iceberg(name: &str) -> Option<Self> {
+        match name {
+            "long" => Some(Self::BigInt),
+            "timestamptz" => Some(Self::Timestamp),
+            // Both are Spark's words for another type.
+            "bigint" | "timestamp" => None,
+            other => Self::parse(other),
+        }
     }
 
     /// The type's name in an Iceberg schema.

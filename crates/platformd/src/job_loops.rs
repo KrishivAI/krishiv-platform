@@ -18,6 +18,7 @@ use krishiv_platform_api::sandboxes::SandboxService;
 use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::statement_api::{ConnectEngine, ConnectSessions, KEEP_EVERY};
 use krishiv_platform_jobs::dispatch::Failure;
+use krishiv_platform_jobs::ingest_task::{IngestRunner, VolumeLoads};
 use krishiv_platform_jobs::jobs::Jobs;
 use krishiv_platform_jobs::loops::{Loops, Observe, Report, TaskRunner};
 use krishiv_platform_jobs::model::TaskKind;
@@ -36,6 +37,7 @@ use uuid::Uuid;
 use crate::install_authority::InstallAuthority;
 use crate::job_container::{ContainerLaunch, NoSandboxes, SandboxSlot};
 use crate::job_grants::HeldOnJobs;
+use crate::job_ingest::NoIngest;
 use crate::job_placement::JobPlacement;
 use crate::job_python::PythonLaunch;
 use crate::log_text::log_error;
@@ -62,6 +64,8 @@ pub(crate) struct JobLoops {
     pub sandboxes: Option<TaskSandboxes>,
     /// The pipelines, whose runs are tasks of jobs.
     pub pipelines: Pipelines,
+    /// What `ingest` tasks load with; `None` where the computes do not read the volumes' files.
+    pub volume_loads: Option<Arc<dyn VolumeLoads>>,
 }
 
 /// What the runners of `python` and `container` tasks are made of.
@@ -83,6 +87,8 @@ pub(crate) struct Runners {
     pub sandboxes: Option<TaskSandboxes>,
     /// The pipelines, whose runs are tasks of jobs.
     pub pipelines: Pipelines,
+    /// What `ingest` tasks load with.
+    pub volume_loads: Option<Arc<dyn VolumeLoads>>,
 }
 
 impl JobLoops {
@@ -113,6 +119,7 @@ impl JobLoops {
                 logs: self.logs,
                 sandboxes: self.sandboxes,
                 pipelines: self.pipelines,
+                volume_loads: self.volume_loads,
             },
         )
         .serve(stop)
@@ -153,10 +160,15 @@ pub(crate) fn loops(
         copy,
         Arc::clone(metrics),
     );
+    let volume_loads = runners
+        .volume_loads
+        .unwrap_or_else(|| Arc::new(NoIngest) as Arc<dyn VolumeLoads>);
+    let ingests = IngestRunner::new(store.clone(), volume_loads, copy, Arc::clone(metrics));
     let mut task_runners: Vec<Arc<dyn TaskRunner>> = vec![
         Arc::new(runner),
         Arc::new(child_runs),
         Arc::new(pipeline_runs),
+        Arc::new(ingests),
     ];
     // Without sandboxes the kinds keep a runner: an attempt that nothing claims would wait for ever.
     type Sandboxed = (

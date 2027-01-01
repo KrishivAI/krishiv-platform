@@ -434,8 +434,8 @@ pub(crate) fn principal(id: Uuid, kind: Option<&str>, name: Option<String>) -> J
 
 /// [`Row::recent_runs`] in the API's form.
 fn briefs(text: &str) -> Result<Vec<RunBrief>, ApiError> {
-    let stored: Vec<StoredBrief> =
-        serde_json::from_str(text).map_err(|_| internal("a job's recent runs do not parse"))?;
+    let stored: Vec<StoredBrief> = serde_json::from_str(text)
+        .map_err(crate::errors::bad_json("a job's recent runs do not parse"))?;
     stored
         .into_iter()
         .map(|run| {
@@ -466,7 +466,9 @@ fn names_caller(caller: &Caller, run_as: &str) -> Result<(), ApiError> {
 }
 
 pub(crate) fn stored_definition(text: &str) -> Result<JobDefinition, ApiError> {
-    serde_json::from_str(text).map_err(|_| internal("a stored job definition does not parse"))
+    serde_json::from_str(text).map_err(crate::errors::bad_json(
+        "a stored job definition does not parse",
+    ))
 }
 
 /// The public id of the team `id`.
@@ -1077,7 +1079,7 @@ impl Jobs {
         for ((trigger, upstream), watched) in definition.triggers.iter().zip(upstreams).zip(watched)
         {
             let spec = serde_json::to_value(trigger)
-                .map_err(|_| internal("a trigger does not serialize"))?;
+                .map_err(crate::errors::bad_json("a trigger does not serialize"))?;
             saved.push((trigger, upstream, watched, spec, None::<Followed>));
         }
         // All equal specs take their rows first, then the changed ones what is left of the same folder or job: a trigger
@@ -1166,7 +1168,7 @@ impl Jobs {
             let (next, position) = if on {
                 let spec: Value = row.try_get("spec").map_err(sql_error)?;
                 let trigger: TriggerDefinition = serde_json::from_value(spec)
-                    .map_err(|_| internal("a saved trigger does not read"))?;
+                    .map_err(crate::errors::bad_json("a saved trigger does not read"))?;
                 let position = match trigger {
                     TriggerDefinition::JobFinished { .. }
                     | TriggerDefinition::FileArrived { .. } => {
@@ -1328,7 +1330,8 @@ impl Jobs {
         let location = format!("/api/v1/w/{}/jobs/{}", WorkspaceId::from_uuid(ws), job.id);
         let answer = StoredAnswer::new(
             StatusCode::CREATED,
-            serde_json::to_value(&job).map_err(|_| internal("a job does not serialize"))?,
+            serde_json::to_value(&job)
+                .map_err(crate::errors::bad_json("a job does not serialize"))?,
         )
         .location(location)
         .etag(format!("\"{}\"", job.version));

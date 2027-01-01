@@ -6,7 +6,8 @@
 //!
 //! A load, a preview too, reads its own copy and removes it; this finds what a stopped process left or a failed
 //! removal. Something goes when its operation is older than [`KEEP`] (by the time in the operation's id) and is not
-//! pending or running, or has no row. A name that is not an operation's is left alone and counted.
+//! pending or running, or has no row. The copy of an `ingest` task has the id of its statement, which counts the
+//! same way. A name that is not an id is left alone and counted.
 //!
 //! The scratch folders are on a local disk, so the pass sees those of the process that holds the lease: every
 //! `platformd` that runs loads must have the same managed root, as the `local` compute backend needs anyway.
@@ -217,7 +218,9 @@ impl<B: StorageBackend> LoadSweep<B> {
         let ids: Vec<Uuid> = old.iter().map(|(id, _)| *id).collect();
         let mut tx = self.store.workspace(org_id, workspace_id).await?;
         let live: HashSet<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM operations WHERE id = ANY($1) AND state IN ('pending', 'running')",
+            "SELECT id FROM operations WHERE id = ANY($1) AND state IN ('pending', 'running')
+             UNION
+             SELECT id FROM console_statements WHERE id = ANY($1) AND state IN ('pending', 'running')",
         )
         .bind(&ids)
         .fetch_all(&mut *tx)

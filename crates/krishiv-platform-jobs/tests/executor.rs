@@ -6,8 +6,9 @@
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::executor::{Ended, Executor, Lease};
-use krishiv_platform_jobs::ingest_loads;
-use krishiv_platform_jobs::outcome::End;
+use krishiv_platform_jobs::ingest_loads::{self, FileVersion, Issued};
+use krishiv_platform_jobs::ingest_streams::{self, State, Stream};
+use krishiv_platform_jobs::outcome::{End, Failure};
 use krishiv_platform_loads::definition::Mode;
 use krishiv_platform_loads::load::{Load, Position, Range, Settings, SourceKey};
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -320,17 +321,30 @@ async fn a_load_row_is_written_once_and_only_by_the_holder() -> TestResult {
         lease_epoch: claim.lease_epoch + 1,
         ..claim.clone()
     };
-    assert!(!ingest_loads::issue(&executor, &stale, table, &source, &full).await?);
-    assert!(ingest_loads::issue(&executor, &claim, table, &source, &merge).await?);
-    assert!(ingest_loads::issue(&executor, &claim, table, &source, &full).await?);
+    let file = FileVersion {
+        id: Uuid::from_u128(12),
+        version: "s3".into(),
+    };
+    assert!(!ingest_loads::issue(&executor, &stale, table, &source, &full, Some(&file)).await?);
+    assert!(ingest_loads::issue(&executor, &claim, table, &source, &merge, None).await?);
+    assert!(ingest_loads::issue(&executor, &claim, table, &source, &full, Some(&file)).await?);
     let taken = Load {
         run: Uuid::from_u128(11),
         ..merge.clone()
     };
-    assert!(!ingest_loads::issue(&executor, &claim, table, &source, &taken).await?);
+    assert!(!ingest_loads::issue(&executor, &claim, table, &source, &taken, None).await?);
     assert_eq!(
         ingest_loads::issued(&executor, &claim, table, &source).await?,
-        [full, merge]
+        [
+            Issued {
+                load: full,
+                file: Some(file)
+            },
+            Issued {
+                load: merge,
+                file: None
+            }
+        ]
     );
     let other = SourceKey {
         remote: "public.lines".into(),
@@ -339,6 +353,50 @@ async fn a_load_row_is_written_once_and_only_by_the_holder() -> TestResult {
     assert_eq!(
         ingest_loads::issued(&executor, &claim, table, &other).await?,
         []
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stream_row_follows_one_statement_and_is_written_only_by_the_holder() -> TestResult {
+    let (db, _) = run(json!([sql("a")])).await?;
+    let claim = claim_one(&db).await?;
+    let executor = executor(&db);
+    let stale = Claim {
+        lease_epoch: claim.lease_epoch + 1,
+        ..claim.clone()
+    };
+    let (first, second) = (Uuid::from_u128(1), Uuid::from_u128(2));
+    assert!(!ingest_streams::sending(&executor, &stale, "orders", first).await?);
+    assert!(ingest_streams::sending(&executor, &claim, "orders", first).await?);
+    // A copy that goes on with the attempt sends a new statement in place of the one it cancelled.
+    assert!(ingest_streams::sending(&executor, &claim, "orders", second).await?);
+    assert!(!ingest_streams::ended(&executor, &claim, "orders", first, Ok(Some(3))).await?);
+    assert!(!ingest_streams::ended(&executor, &stale, "orders", second, Ok(Some(3))).await?);
+    assert!(ingest_streams::ended(&executor, &claim, "orders", second, Ok(Some(3))).await?);
+    // What committed stays committed.
+    assert!(!ingest_streams::sending(&executor, &claim, "orders", first).await?);
+    let why = Failure {
+        class: "KRISHIV_INGEST_TARGET_NOT_EMPTY".into(),
+        message: "the table has rows".into(),
+    };
+    assert!(!ingest_streams::ended(&executor, &claim, "orders", second, Err(&why)).await?);
+    assert!(ingest_streams::sending(&executor, &claim, "lines", first).await?);
+    assert!(ingest_streams::ended(&executor, &claim, "lines", first, Err(&why)).await?);
+    assert_eq!(
+        ingest_streams::streams(&executor, &claim).await?,
+        [
+            Stream {
+                name: "lines".into(),
+                query_id: first,
+                state: State::Failed(why),
+            },
+            Stream {
+                name: "orders".into(),
+                query_id: second,
+                state: State::Succeeded { rows: Some(3) },
+            },
+        ]
     );
     Ok(())
 }

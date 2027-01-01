@@ -32,6 +32,7 @@ use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, ETag, HttpError, IfMatch, RouteEntry, page};
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
 use krishiv_platform_store::{TenantTx, ways_in};
+use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
     ServicePrincipalId, SessionId, TokenId,
@@ -373,7 +374,15 @@ pub(crate) fn credential_failure(error: CredentialError) -> HttpError {
         CredentialError::Store(e) => {
             store_failure(&krishiv_platform_store::StoreError::Database(e))
         }
-        _ => internal("a credential operation failed"),
+        CredentialError::PasswordTooLong => internal("a credential: the password is too long"),
+        CredentialError::PasswordTooShort => internal("a credential: the password is too short"),
+        // The two texts are a library's, so the cause has their length only.
+        CredentialError::Hash(e) => {
+            internal(Cause::new("a credential: hashing failed: ").length_of(&e))
+        }
+        CredentialError::Random(e) => {
+            internal(Cause::new("a credential: no random bytes: ").length_of(&e))
+        }
     }
 }
 
@@ -1111,6 +1120,28 @@ mod tests {
         assert_eq!(
             refused.as_ref().map(|e| (e.code(), e.message())),
             Some((ErrorCode::Unauthenticated, "Sign in to continue."))
+        );
+    }
+
+    #[test]
+    fn a_credential_that_failed_says_why_in_its_cause_without_the_librarys_text() {
+        let said = |error| {
+            let HttpError(e) = credential_failure(error);
+            (e.code(), e.cause().map(|c| c.as_str().to_owned()))
+        };
+        assert_eq!(
+            said(CredentialError::Hash("hunter2".to_owned())),
+            (
+                ErrorCode::Internal,
+                Some("a credential: hashing failed: <text, 7 bytes>".to_owned())
+            )
+        );
+        assert_eq!(
+            said(CredentialError::Store(sqlx::Error::PoolTimedOut)),
+            (
+                ErrorCode::Unavailable,
+                Some("database: no connection in time".to_owned())
+            )
         );
     }
 }

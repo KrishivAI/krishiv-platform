@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::condition::{Expression, Reference};
 use crate::cron::{CronError, Schedule};
 use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
-use krishiv_platform_loads::definition::IngestDefinition;
+use krishiv_platform_loads::definition::{IngestDefinition, Mode, SchemaChanges};
 
 /// Most tasks in one job.
 pub const MAX_TASKS: usize = 100;
@@ -539,6 +539,32 @@ pub(crate) fn attempt_key_ok(key: &str) -> bool {
     key_ok(split_item_key(key).map_or(key, |(name, _)| name))
 }
 
+/// What a valid `ingest` task asks for that no task does yet, each with its pointer below `ingest`.
+fn not_loaded_yet(ingest: &IngestDefinition) -> Vec<(String, &'static str)> {
+    let mut found = Vec::new();
+    if ingest.source.connection.is_some() {
+        found.push((
+            "/source/connection".to_owned(),
+            "loads from a connection are not run yet; name a `volume`",
+        ));
+    }
+    for (i, stream) in ingest.streams.iter().enumerate() {
+        if stream.mode == Mode::Append {
+            found.push((
+                format!("/streams/{i}/mode"),
+                "`append` is not run yet; use `full`",
+            ));
+        }
+    }
+    if ingest.schema_changes == SchemaChanges::Rescue {
+        found.push((
+            "/schema_changes".to_owned(),
+            "`rescue` is not available yet; use `add` or `fail`",
+        ));
+    }
+    found
+}
+
 impl JobDefinition {
     /// The retries and backoff seconds of the attempts under `key`: a task's, or for an item its nested task's.
     pub(crate) fn retry_policy(&self, key: &str) -> Option<(u32, u32)> {
@@ -639,13 +665,14 @@ impl JobDefinition {
                     "a file in a volume (`/Volumes/…`); files of a Git folder are not run yet",
                 ));
             }
-            if task.kind == TaskKind::Ingest {
-                problems.push(Problem::at(
-                    format!("/tasks/{i}/kind"),
-                    "`ingest` tasks are not run yet",
-                ));
-            }
             if let Some(ingest) = &task.ingest {
+                problems.extend(
+                    not_loaded_yet(ingest)
+                        .into_iter()
+                        .map(|(pointer, message)| {
+                            Problem::at(format!("/tasks/{i}/ingest{pointer}"), message)
+                        }),
+                );
                 problems.extend(
                     ingest
                         .check()
@@ -991,19 +1018,45 @@ mod tests {
     }
 
     #[test]
-    fn an_ingest_task_is_checked_and_not_run_yet() {
-        let mut task = sql("load", &[]);
-        task.kind = TaskKind::Ingest;
-        task.statements.clear();
-        task.ingest = serde_json::from_value(serde_json::json!({
-            "source": {"connection": "warehouse"},
-            "into": "main",
-            "streams": [{"table": "public.orders", "mode": "full"}],
-        }))
-        .ok();
+    fn an_ingest_task_loads_files_of_a_volume_and_no_connection_yet() {
+        let problems = |ingest: serde_json::Value| {
+            let mut task = sql("load", &[]);
+            task.kind = TaskKind::Ingest;
+            task.statements.clear();
+            task.ingest = serde_json::from_value(ingest).ok();
+            problem_pointers(job(vec![task]))
+        };
+        let file = |mode: &str| serde_json::json!({"table": "orders", "path": "o.csv", "format": "csv", "mode": mode, "cursor": "id"});
         assert_eq!(
-            problem_pointers(job(vec![task])),
-            ["/tasks/0/kind", "/tasks/0/ingest/into"]
+            problems(serde_json::json!({
+                "source": {"volume": "main.raw.drop"},
+                "into": "main.raw",
+                "streams": [{"table": "orders", "path": "o.csv", "format": "csv", "mode": "full"}],
+            })),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            problems(serde_json::json!({
+                "source": {"connection": "warehouse"},
+                "into": "main",
+                "streams": [{"table": "public.orders", "mode": "full"}],
+            })),
+            ["/tasks/0/ingest/source/connection", "/tasks/0/ingest/into"]
+        );
+        let unread = problems(serde_json::json!({
+            "source": {"volume": "main.raw.drop"},
+            "into": "main.raw",
+            "streams": [file("append")],
+            "schema_changes": "rescue",
+        }));
+        assert!(
+            [
+                "/tasks/0/ingest/streams/0/mode",
+                "/tasks/0/ingest/schema_changes"
+            ]
+            .iter()
+            .all(|pointer| unread.iter().any(|p| p == pointer)),
+            "{unread:?}"
         );
     }
 
@@ -1012,10 +1065,7 @@ mod tests {
         let mut task = sql("load", &[]);
         task.kind = TaskKind::Ingest;
         task.statements.clear();
-        assert_eq!(
-            problem_pointers(job(vec![task])),
-            ["/tasks/0/kind", "/tasks/0/ingest"]
-        );
+        assert_eq!(problem_pointers(job(vec![task])), ["/tasks/0/ingest"]);
     }
 
     fn job(tasks: Vec<TaskDefinition>) -> JobDefinition {

@@ -3,7 +3,7 @@
 //! The errors and small request checks that every job route shares.
 
 use axum::Extension;
-use krishiv_platform_api::{Caller, store_error};
+use krishiv_platform_api::{Caller, json_cause, store_error};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, PlatformId as _, WorkspaceId};
 use uuid::Uuid;
@@ -16,6 +16,11 @@ pub(crate) fn internal(cause: impl Into<Cause>) -> ApiError {
         "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
     )
     .with_cause(cause)
+}
+
+/// [`internal`] for a value that is not the JSON it must be: `what`, and the parser's cause after it.
+pub(crate) fn bad_json(what: &'static str) -> impl Fn(serde_json::Error) -> ApiError {
+    move |e| internal(Cause::new(what).words(": ").cause(&json_cause(&e)))
 }
 
 pub(crate) fn sql_error(error: sqlx::Error) -> ApiError {
@@ -65,6 +70,19 @@ mod tests {
             "This did not finish. Try again. If it keeps happening, send the support id to your admin."
         );
         assert_eq!(error.cause().map(Cause::as_str), Some("a cause"));
+    }
+
+    #[test]
+    fn a_value_that_does_not_parse_keeps_the_parsers_cause_without_the_value() {
+        let error = serde_json::from_str::<u32>("\"hunter2\"")
+            .map_err(bad_json("a stored job definition does not parse"))
+            .err();
+        assert_eq!(
+            error.as_ref().and_then(ApiError::cause).map(Cause::as_str),
+            Some(
+                "a stored job definition does not parse: JSON: a value of the wrong shape at line 1 column 9"
+            )
+        );
     }
 
     #[test]

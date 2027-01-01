@@ -28,13 +28,13 @@ use crate::table_loads::request::{Column, Destination};
 use crate::trash::Level;
 
 /// The work's name, for the log of what it does as the platform.
-const WORK: &str = "catalog.table_load";
+pub(super) const WORK: &str = "catalog.table_load";
 
 /// The snapshot summary's entry that holds a load's key.
-const KEY: &str = "krishiv.idempotency-key";
+pub(super) const KEY: &str = "krishiv.idempotency-key";
 
 /// How long one read of a table's metadata may take.
-const READ_TIME: Duration = Duration::from_secs(30);
+pub(super) const READ_TIME: Duration = Duration::from_secs(30);
 
 /// The Iceberg format version of a table made here.
 const FORMAT_VERSION: u8 = 2;
@@ -215,13 +215,13 @@ pub(super) async fn may_append(
     })
 }
 
-/// Makes the empty table `to` as the caller. The operation's progress names it in the transaction that stages it, so
-/// a run that stops here is one the start's recovery can clean up after.
+/// Makes the empty table `to` as the caller. The operation's progress, when the load has one, names it in the
+/// transaction that stages it, so a run that stops here is one the start's recovery can clean up after.
 pub(super) async fn create(
     state: &IcebergState,
     caller: Caller,
     cap: &Cap,
-    (workspace_id, operation_id): (Uuid, Uuid),
+    (workspace_id, operation_id): (Uuid, Option<Uuid>),
     to: &Destination,
     support_id: &str,
 ) -> Result<Made, ApiError> {
@@ -260,13 +260,15 @@ pub(super) async fn create(
     let step = prepare(state, &mut scope, &caller, &schema, row, Some(stage))
         .await
         .map_err(api_error)?;
-    operation::report(
-        &mut scope.tx,
-        OperationScope::Workspace(workspace_id),
-        OperationId::from_uuid(operation_id),
-        Some(&json!({"step": "create_table", "table": table.wire_id(), "names": table.names})),
-    )
-    .await?;
+    if let Some(operation_id) = operation_id {
+        operation::report(
+            &mut scope.tx,
+            OperationScope::Workspace(workspace_id),
+            OperationId::from_uuid(operation_id),
+            Some(&json!({"step": "create_table", "table": table.wire_id(), "names": table.names})),
+        )
+        .await?;
+    }
     scope.tx.commit().await.map_err(|e| api_error(e.into()))?;
     match run(
         state,
@@ -395,12 +397,12 @@ pub(super) async fn look(
     state: &IcebergState,
     of: (Uuid, Uuid),
     table: Uuid,
-    key: Uuid,
+    key: &str,
     after: Option<i64>,
 ) -> Look {
     // A deleted workspace's table is read too: the load may have been committed before the delete.
     match read_history(state, of, WORK, table, READ_TIME).await {
-        Ok(Some(Ok(metadata))) => history(metadata.as_map(), &key.to_string(), after),
+        Ok(Some(Ok(metadata))) => history(metadata.as_map(), key, after),
         _ => Look::Unsure,
     }
 }

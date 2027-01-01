@@ -68,7 +68,7 @@ use crate::iceberg::address::{
     PageToken, Prefix, Warehouse, existing_namespace, levels_of_table, namespace_from_levels,
     namespace_of_table, page_size,
 };
-use crate::iceberg::cap::{Cap, Sent};
+use crate::iceberg::cap::{CalledFor, Cap, Sent};
 use crate::iceberg::commit::route::{
     CHECK_WITHIN, CommitLimits, Commits, WRITE_WITHIN, update_table,
 };
@@ -466,6 +466,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Caught {
                     .get(USER_AGENT)
                     .and_then(|v| v.to_str().ok())
                     .map(Arc::from),
+                called_for: parts.extensions.get::<CalledFor>().copied(),
             },
         })
     }

@@ -532,11 +532,23 @@ impl StatementEngine for ConnectEngine {
     fn release<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, ()> {
         Box::pin(async move {
             lock(&self.0.kept).remove(&target.operation_id);
-            let Ok(client) = self.client(target) else {
-                return;
+            let released = match self.client(target) {
+                Ok(client) => client
+                    .release_session(self.owned(target).ids())
+                    .await
+                    .map_err(no_answer),
+                Err(none) => Err(none),
             };
             // Not answered: the engine frees the idle session itself.
-            let _ = client.release_session(self.owned(target).ids()).await;
+            if let Err(NoAnswer(why)) = released {
+                let cause = Cause::new("operation ")
+                    .plain(&target.operation_id.to_string())
+                    .words(" member ")
+                    .plain(&target.member_id.to_string())
+                    .words(": ")
+                    .cause(&why);
+                tracing::warn!(cause = %cause, "a statement's session was not released");
+            }
         })
     }
 
