@@ -13,3 +13,40 @@ export function maySignOut(
   page.dispatchEvent(leaving);
   return !leaving.defaultPrevented || ask(m.signOutUnsaved());
 }
+
+/** The browser's keys for undo and redo; its other keys (reload, close) stay its own. */
+const isUndo = (e: KeyboardEvent) => (e.ctrlKey || e.metaKey) && /^[zy]$/i.test(e.key);
+
+/** What of the page `whileStill` needs. */
+type Still = Pick<Document, "activeElement"> & { body: { inert: boolean } };
+
+/**
+ * Ends the session with `end` while nothing on the page can be changed: what was typed meanwhile would go without a
+ * question, as the one of `maySignOut` is answered by then. The page stays so until it is left; only a failed `end`
+ * gives it back, with the focus where it was.
+ */
+export async function whileStill<T>(
+  end: () => Promise<T>,
+  page: Still = document,
+  keys: EventTarget = window,
+): Promise<T> {
+  let focus = page.activeElement;
+  while (focus?.shadowRoot?.activeElement) focus = focus.shadowRoot.activeElement;
+  // The page's own keys (undo, save) work without a focus, and so does the browser's undo: it changes the last edited
+  // text wherever the focus is, also in an inert page, and from its menu too.
+  const stop = (e: Event) => {
+    e.stopImmediatePropagation();
+    if (e.type === "beforeinput" || isUndo(e as KeyboardEvent)) e.preventDefault();
+  };
+  const held = ["keydown", "beforeinput"] as const;
+  for (const type of held) keys.addEventListener(type, stop, { capture: true });
+  page.body.inert = true;
+  try {
+    return await end();
+  } catch (e) {
+    for (const type of held) keys.removeEventListener(type, stop, { capture: true });
+    page.body.inert = false;
+    (focus as HTMLElement | null)?.focus();
+    throw e;
+  }
+}

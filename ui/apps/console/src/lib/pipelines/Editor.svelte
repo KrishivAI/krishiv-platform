@@ -3,6 +3,7 @@
 <!-- The pipeline editor: the files, the open file, the datasets of the last check and its problems. A save makes a new
      version of all files; a check and a deploy work on the saved version, so both save first. -->
 <script lang="ts">
+  import { leavesSession } from "#lib/session-over.ts";
   import { onDestroy, tick, untrack } from "svelte";
   import { beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -360,7 +361,8 @@
   let target: URL | null = null;
   let passing = false;
   beforeNavigate(({ willUnload, cancel, to }) => {
-    if (passing || !dirty) return;
+    // After a sign-out the browser must not ask either: the page would stay for whoever is next.
+    if (passing || !dirty || leavesSession(null)) return;
     cancel();
     if (willUnload || !to) return;
     target = to.url;
