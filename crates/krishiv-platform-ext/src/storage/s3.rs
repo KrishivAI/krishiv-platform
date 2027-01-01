@@ -82,14 +82,27 @@ impl Endpoint {
                 reason: "an endpoint has a host and nothing after it",
             });
         }
-        // A client names the host in lower case and leaves the scheme's own port out, and the signature covers what
-        // it sends.
+        // A client names the host in lower case, with no dot after it, and leaves the scheme's own port out; the
+        // signature covers what it sends.
         let host = host.to_ascii_lowercase();
-        let default_port = if scheme == "https" { ":443" } else { ":80" };
-        let host = host.strip_suffix(default_port).unwrap_or(&host);
+        let (name, port) = match host.rsplit_once(':') {
+            Some((name, port)) if port.bytes().all(|b| b.is_ascii_digit()) => (name, Some(port)),
+            _ => (host.as_str(), None),
+        };
+        let name = name.trim_end_matches('.');
+        if name.is_empty() {
+            return Err(StorageError::Config {
+                reason: "an endpoint is http(s)://host[:port]",
+            });
+        }
+        let default_port = if scheme == "https" { "443" } else { "80" };
+        let host = match port.filter(|port| !port.is_empty() && *port != default_port) {
+            Some(port) => format!("{name}:{port}"),
+            None => name.to_owned(),
+        };
         Ok(Self {
             scheme: scheme.to_owned(),
-            host: host.to_owned(),
+            host,
         })
     }
 }

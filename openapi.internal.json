@@ -573,8 +573,11 @@
             "type": "integer"
           },
           "url": {
-            "description": "`GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.",
-            "type": "string"
+            "description": "`GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.\nAbsent for `check`.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "description": "The version's token: what a save names as its base.",
@@ -590,7 +593,6 @@
           }
         },
         "required": [
-          "url",
           "volume",
           "volume_id",
           "path",
@@ -603,7 +605,8 @@
       "NotebookFileVerb": {
         "description": "What the relay asks to do with a notebook's bytes.",
         "enum": [
-          "read"
+          "read",
+          "check"
         ],
         "type": "string",
         "x-krishiv-open": true

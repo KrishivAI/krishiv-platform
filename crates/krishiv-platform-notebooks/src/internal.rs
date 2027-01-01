@@ -88,8 +88,6 @@ impl Notebooks {
         request: &AuthorizeNotebookFile,
         recorder: Recorder,
     ) -> Result<NotebookFileRead, ApiError> {
-        // Reading is the only verb; another one stops compiling here until it has its own check.
-        let NotebookFileVerb::Read = request.verb;
         let file = file_field(&request.file_id)?;
         let presented = self.mint.verify(&request.ticket, self.clock.now())?;
         if presented.file != file {
@@ -117,16 +115,21 @@ impl Notebooks {
         let mut tx = self.tx(&caller, workspace).await?;
         let facts = self.file(&mut tx, &caller, workspace, file).await?;
         tx.commit().await.map_err(store_error)?;
-        let read = self
-            .contents
-            .read_url(
-                &caller,
-                workspace,
-                &facts,
-                URL_SECONDS,
-                &recorder.by(caller),
-            )
-            .await?;
+        // Another verb stops compiling here until it has its own rights check above.
+        let read = match request.verb {
+            NotebookFileVerb::Read => {
+                self.contents
+                    .read_url(
+                        &caller,
+                        workspace,
+                        &facts,
+                        URL_SECONDS,
+                        &recorder.by(caller),
+                    )
+                    .await?
+            }
+            NotebookFileVerb::Check => self.contents.current(&caller, workspace, &facts).await?,
+        };
         Ok(NotebookFileRead {
             url: read.url,
             volume: facts.volume_name,

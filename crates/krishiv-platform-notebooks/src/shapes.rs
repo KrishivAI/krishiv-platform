@@ -257,6 +257,8 @@ pub struct NotebookPresence {
 pub enum NotebookFileVerb {
     /// Read the notebook as it is saved.
     Read,
+    /// Ask which version the notebook is and where, after its bytes were read: no URL, and no download recorded.
+    Check,
 }
 
 /// `POST /internal/v1/notebook-files:authorize`.
@@ -284,7 +286,9 @@ impl std::fmt::Debug for AuthorizeNotebookFile {
 #[derive(Clone, Serialize, ToSchema)]
 pub struct NotebookFileRead {
     /// `GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.
-    pub url: String,
+    /// Absent for `check`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
     /// The volume's full name, `<catalog>.<schema>.<volume>`.
     pub volume: String,
     /// The volume's id.

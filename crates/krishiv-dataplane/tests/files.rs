@@ -210,6 +210,9 @@ async fn the_current_version_is_read_with_the_persons_ticket() {
     assert_eq!(body["ticket"], text);
     assert_eq!(body["verb"], "read");
     assert_eq!(body["file_id"], opened.place.file_id);
+    // The second ask is no second download.
+    assert_eq!(sent(&asked.platformd[1])["verb"], "check");
+    assert_eq!(asked.platformd.len(), 2);
     // The store gets no credential of the person's or the program's.
     let fetched = asked.storage[0].to_ascii_lowercase();
     assert!(fetched.starts_with("get /o?sig=secret "), "{fetched}");
@@ -255,6 +258,7 @@ async fn bytes_of_another_length_are_not_given_the_version() {
 async fn bytes_read_while_another_save_lands_are_not_given_the_version() {
     let mut later = found(NOTEBOOK.len());
     later["version"] = json!("v8");
+    later.as_object_mut().unwrap().remove("url");
     let answers = vec![("200 OK", found(NOTEBOOK.len())), ("200 OK", later)];
     let world = in_turn("overwritten", answers, NOTEBOOK).await;
     let (_, ticket) = ticket();
@@ -266,6 +270,7 @@ async fn bytes_read_while_another_save_lands_are_not_given_the_version() {
 async fn bytes_read_while_the_file_moves_are_not_given_to_it() {
     let mut later = found(NOTEBOOK.len());
     later["path"] = json!("b.ipynb");
+    later.as_object_mut().unwrap().remove("url");
     let answers = vec![("200 OK", found(NOTEBOOK.len())), ("200 OK", later)];
     let world = in_turn("moved", answers, NOTEBOOK).await;
     let (_, ticket) = ticket();
@@ -386,7 +391,10 @@ async fn a_save_that_is_not_committed_has_no_version() {
     ];
     let world = in_turn("lost", answers, "").await;
     let (_, ticket) = editing();
-    let refused = world.files.save(&ticket, "v7", b"{}".to_vec()).await;
+    let refused = world
+        .files
+        .save(&ticket, "v7", NOTEBOOK.as_bytes().to_vec())
+        .await;
     assert_eq!(
         refused.expect_err("lost"),
         FilesError::Changed { by: None, at: None }

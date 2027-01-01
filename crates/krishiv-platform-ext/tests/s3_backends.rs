@@ -2355,6 +2355,13 @@ fn a_public_address_is_signed_as_a_client_sends_it() {
             "https://files.example.com:80",
             "https://files.example.com:80",
         ),
+        ("https://files.example.com./", "https://files.example.com"),
+        (
+            "https://files.example.com.:9000",
+            "https://files.example.com:9000",
+        ),
+        ("https://[::1]:443", "https://[::1]"),
+        ("https://[::1]", "https://[::1]"),
     ] {
         let script = Script::new(vec![]);
         let backend = store(&script).with_public_endpoint(given).unwrap();

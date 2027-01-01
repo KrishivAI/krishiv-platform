@@ -54,7 +54,8 @@ const STORAGE_TIMEOUT: Duration = Duration::from_secs(60);
 /// What `platformd` answers. The URL is a credential, so this is never printed.
 #[derive(Deserialize)]
 struct Authorized {
-    url: String,
+    /// Absent from the answer to `check`.
+    url: Option<String>,
     volume: String,
     volume_id: String,
     path: String,
@@ -189,10 +190,13 @@ impl PlatformdFiles {
         if size > limit.min(MAX_OPENED_BYTES) {
             return Err(FilesError::TooLarge { bytes: size });
         }
+        let url = found
+            .url
+            .ok_or_else(|| unavailable(&Cause::new("platformd gave no URL")))?;
         // The error's text is not logged: it may name the URL.
         let answer = self
             .storage
-            .send(&StorageRequest::get(found.url))
+            .send(&StorageRequest::get(url))
             .await
             .map_err(|_| unavailable(&Cause::new("the storage did not give the notebook")))?;
         // Another length is another version than the token names: the reader asks again.
@@ -203,8 +207,10 @@ impl PlatformdFiles {
         }
         // A URL may name the file's path, which a later save writes over, and after a move another file. So the file
         // is asked for again: the bytes are its own only while it has the same version at the same place (a move keeps
-        // the version).
-        let after: Authorized = self.ask(AUTHORIZE_PATH, &read).await?;
+        // the version). `check` signs no URL and records no second download.
+        let check =
+            json!({ "file_id": file, "verb": "check", "ticket": ticket.presented.reveal() });
+        let after: Authorized = self.ask(AUTHORIZE_PATH, &check).await?;
         if (&after.version, &after.volume_id, &after.path)
             != (&found.version, &found.volume_id, &found.path)
         {

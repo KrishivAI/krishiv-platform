@@ -65,8 +65,8 @@ pub trait Files: Send + Sync + 'static {
 /// A file's current version and where its bytes are read.
 #[derive(Clone)]
 pub struct ContentsRead {
-    /// Reads the bytes with no credentials.
-    pub url: String,
+    /// Reads the bytes with no credentials; `None` from [`Contents::current`].
+    pub url: Option<String>,
     /// The path in the volume.
     pub path: String,
     /// The bytes of the version.
@@ -100,6 +100,15 @@ pub trait Contents: Send + Sync + 'static {
         seconds: u32,
         recorder: &'a Recorder,
     ) -> SeamFuture<'a, ContentsRead>;
+
+    /// The file's current version and path, as [`Contents::read_url`] gives them but with no URL and nothing
+    /// recorded. The same rights are the caller's to check.
+    fn current<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        file: &'a FileFacts,
+    ) -> SeamFuture<'a, ContentsRead>;
 }
 
 /// An install with no store for file bytes.
@@ -115,14 +124,25 @@ impl Contents for NoContents {
         _seconds: u32,
         _recorder: &'a Recorder,
     ) -> SeamFuture<'a, ContentsRead> {
-        Box::pin(async {
-            Err(ApiError::new(
-                ErrorCode::NotReady,
-                "This install has no file storage, so notebooks cannot be opened.",
-            )
-            .with_hint("Ask the person who runs the install to give it an object store."))
-        })
+        Box::pin(async { Err(no_storage()) })
     }
+
+    fn current<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _workspace: Uuid,
+        _file: &'a FileFacts,
+    ) -> SeamFuture<'a, ContentsRead> {
+        Box::pin(async { Err(no_storage()) })
+    }
+}
+
+fn no_storage() -> ApiError {
+    ApiError::new(
+        ErrorCode::NotReady,
+        "This install has no file storage, so notebooks cannot be opened.",
+    )
+    .with_hint("Ask the person who runs the install to give it an object store.")
 }
 
 /// Which compute is asked for.
