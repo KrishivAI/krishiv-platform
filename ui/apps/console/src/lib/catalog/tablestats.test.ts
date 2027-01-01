@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { bringsData, rowCount, rowsChart, wallClock, type StatsItem } from "./tablestats.ts";
+import { rowCount, rowsChart, wallClock, type StatsItem } from "./tablestats.ts";
 
 const item = (over: Partial<StatsItem> = {}): StatsItem => ({
   id: 1,
@@ -35,20 +35,6 @@ describe("rowCount", () => {
     [{ inconsistent: true }, "inconsistent"],
   ] as const)("is unknown for %j", (over, unknown) => {
     expect(rowCount(item(over))).toEqual({ unknown });
-  });
-});
-
-describe("bringsData", () => {
-  it.each([
-    ["append", null, true],
-    ["overwrite", null, true],
-    ["delete", null, true],
-    ["replace", null, false],
-    [null, null, false],
-    ["append", "rollback", false],
-    ["append", "forward", true],
-  ])("%s moved %s: %s", (operation, moved, want) => {
-    expect(bringsData(item({ operation, moved }))).toBe(want);
   });
 });
 

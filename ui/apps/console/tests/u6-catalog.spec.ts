@@ -19,6 +19,7 @@ import {
   NOW,
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
+  SLOTS,
 } from "./stubs";
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
@@ -40,16 +41,15 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order",
     ready: "order",
     longReady: "order",
-    controls: 33,
-    // The last change is a read of its own, answered after the page.
-    part: '[aria-labelledby="o-connected"] li:nth-child(3)',
+    controls: 17,
+    part: ".cols li:nth-child(2)",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {
     path: "/w/acme/catalog/main/sales/sales_metrics?tab=definition",
     ready: "sales_metrics",
     longReady: "sales_metrics",
-    controls: 28,
+    controls: 24,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
   },
@@ -57,7 +57,7 @@ pageGates([
     path: "/w/acme/catalog/main/raw/landing",
     ready: "landing",
     longReady: "landing",
-    controls: 28,
+    controls: 24,
     part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
@@ -138,9 +138,17 @@ pageGates([
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 18 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
+    controls: 19 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
+  },
+  {
+    path: "/w/acme/catalog/__connections/con_crm?tab=changes",
+    ready: "crm_pg",
+    longReady: "crm_pg",
+    controls: 23,
+    part: ".k-list",
+    overrides: SLOTS,
   },
   {
     path: "/w/acme/catalog/__connections/con_crm/edit",
@@ -155,7 +163,7 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 36,
+    controls: 24,
     part: ".sh-people select",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -171,7 +179,7 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order?tab=history",
     ready: "order",
     longReady: "order",
-    controls: 34,
+    controls: 22,
     part: ".db-plot svg",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -185,7 +193,7 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order?tab=health",
     ready: "order",
     longReady: "order",
-    controls: 33,
+    controls: 23,
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
@@ -196,7 +204,7 @@ pageGates([
           path: LINEAGE_PATH,
           ready: "order",
           longReady: "order",
-          controls: 43,
+          controls: 23,
           overrides: lineagePage(NARROW),
         },
       ]

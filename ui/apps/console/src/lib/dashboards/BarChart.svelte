@@ -3,7 +3,7 @@
 <!-- A bar chart in SVG: one band for each row with its name on the left, a bar for each series from zero, and the
      value at the bar's end, so it needs no value axis. A band is the target for the pointer and the arrow keys. -->
 <script lang="ts">
-  import * as m from "#lib/i18n/gen/dashboards.ts";
+  import * as m from "#lib/i18n/gen/dashboards-panel.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Legend from "./Legend.svelte";
   import { MAX_BARS, type ChartData } from "./rows.ts";
@@ -11,7 +11,16 @@
   import { cut, pointText, valueText } from "./text.ts";
   import Tooltip from "./Tooltip.svelte";
 
-  let { data, title }: { data: ChartData; title: string } = $props();
+  let {
+    data,
+    title,
+    lined = false,
+  }: {
+    data: ChartData;
+    title: string;
+    /** As rows with a line between them, each value at the row's end. */
+    lined?: boolean;
+  } = $props();
   let width = $state(0);
   let height = $state(0);
   let read = $state<number | null>(null);
@@ -21,17 +30,23 @@
   const count = $derived(names.length);
   const at = $derived(read === null || count === 0 ? null : Math.min(read, count - 1));
   const many = $derived(data.series.length);
-  const thick = $derived(many === 1 ? 18 : many === 2 ? 14 : 10);
+  const thick = $derived(many === 1 ? (lined ? 16 : 18) : many === 2 ? 14 : 10);
   const group = $derived(many * (thick + 2) - 2);
   // Bands share the panel's height when the bars are few; many bars keep their least band and the panel scrolls.
-  const band = $derived(Math.max(28, group + 10, Math.min(group + 30, Math.floor(height / Math.max(1, count)))));
+  const band = $derived(
+    lined
+      ? Math.max(44, group + 16)
+      : Math.max(28, group + 10, Math.min(group + 30, Math.floor(height / Math.max(1, count)))),
+  );
   // Values stand beside bars of at least 14 px; thinner ones have them in the tooltip and the table.
   const told = $derived(many <= 2);
   const ends = $derived(data.series.map((s) => s.values.slice(0, MAX_BARS)));
   const texts = $derived(ends.map((vs) => vs.map((v) => (v === null ? "" : valueText(v, locale())))));
   const min = $derived(Math.min(0, ...ends.flat().map((v) => v ?? 0)));
   const max = $derived(Math.max(0, ...ends.flat().map((v) => v ?? 0)));
-  const tip = $derived(told ? Math.max(0, ...texts.flat().map((t) => t.length)) * 7.5 + 10 : 4);
+  /** The values stand under each other at the right. */
+  const aside = $derived(lined && many === 1 && min >= 0);
+  const tip = $derived(told ? Math.max(0, ...texts.flat().map((t) => t.length)) * (lined ? 8 : 7.5) + 10 : 4);
   const label = $derived(Math.min(width * 0.38, 200, Math.max(0, ...names.map((n) => Array.from(n).length)) * 7 + 12));
   const from = $derived(label + (min < 0 ? tip : 0));
   const to = $derived(Math.max(from + 8, width - (max > 0 ? tip : 4)));
@@ -91,6 +106,15 @@
       {#each names as n, r (r)}
         <text x="0" y={r * band + band / 2 + 4}>{cut(n, label - 12)}</text>
       {/each}
+      {#if lined}
+        {#each { length: count }, r (r)}<line
+            class="grid"
+            x1="0"
+            x2={width}
+            y1={(r + 1) * band - 0.5}
+            y2={(r + 1) * band - 0.5}
+          />{/each}
+      {/if}
       <line class="grid zero" x1={xOf(0)} x2={xOf(0)} y1="0" y2={count * band} />
       {#each ends as values, i (i)}
         <g class={`s${i + 1}`}>
@@ -101,9 +125,9 @@
               {#if told}
                 <text
                   class="value"
-                  x={xOf(v) + (v < 0 ? -6 : 6)}
+                  x={aside ? width : xOf(v) + (v < 0 ? -6 : 6)}
                   y={y + thick / 2 + 4}
-                  text-anchor={v < 0 ? "end" : "start"}
+                  text-anchor={aside || v < 0 ? "end" : "start"}
                 >
                   {texts[i]?.[r]}
                 </text>

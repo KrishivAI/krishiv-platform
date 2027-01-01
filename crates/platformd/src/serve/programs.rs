@@ -10,6 +10,7 @@ use axum::Router;
 use axum::extract::FromRef;
 use krishiv_platform_api::internal::{CertPrograms, InternalAuth, PeerPrograms, Program};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, Metrics, RouteTable, VERSION};
+use krishiv_platform_catalog::connections::external::{self, External};
 use krishiv_platform_computes::router_records::{self, RouterRecords};
 use krishiv_platform_computes::router_stream::{ROUTER_TABLE, Relay, router_table};
 use krishiv_platform_computes::statement_api::StatementEngine;
@@ -71,8 +72,8 @@ impl FromRef<WithRouter> for RouterRecords {
     }
 }
 
-/// The program-internal router: the MCP statement, read, proposal and activity routes and the notebook relay's
-/// over the store and, with `router`, `krishiv-router`'s routes. Callers are proven by `auth`: on the socket by their peer's user id (this
+/// The program-internal router: the MCP statement, read, proposal and activity routes, the notebook relay's
+/// and the tasks of connections over the store and, with `router`, `krishiv-router`'s routes. Callers are proven by `auth`: on the socket by their peer's user id (this
 /// process's own as `Platformd`, role `platform-mcp`; [`super::PROGRAMS_ROUTER_UID`]'s as `Router`), on the TLS
 /// listener by their client certificate.
 ///
@@ -91,12 +92,14 @@ fn programs_router(
     router: Option<&RouterRoutes>,
     activity: bool,
     notebooks: &Notebooks,
+    connections: &External,
 ) -> Result<Router, ServeError> {
     let mut entries = vec![&VERSION, &STATEMENTS, &READS, &PROPOSALS];
     if activity {
         entries.push(&ACTIVITY);
     }
     entries.extend(notebook_routes::entries());
+    entries.extend(external::entries());
     if router.is_some() {
         entries.push(&ROUTER_TABLE);
         entries.extend(wake_route::entries());
@@ -118,7 +121,7 @@ fn programs_router(
             .mount(&STATEMENTS, run_statement)?
             .mount(&READS, run_read)?
             .mount(&PROPOSALS, run_propose)?;
-        api = notebook_routes::mount(api, notebooks)?;
+        api = external::mount(notebook_routes::mount(api, notebooks)?, connections)?;
         if activity {
             api = api.mount(&ACTIVITY, write_activity)?;
         }
@@ -129,7 +132,7 @@ fn programs_router(
         .mount(&READS, run_read)?
         .mount(&PROPOSALS, run_propose)?
         .mount(&ROUTER_TABLE, router_table)?;
-    api = notebook_routes::mount(api, notebooks)?;
+    api = external::mount(notebook_routes::mount(api, notebooks)?, connections)?;
     if activity {
         api = api.mount(&ACTIVITY, write_activity)?;
     }
@@ -171,6 +174,7 @@ pub(super) fn routers(
     tls_install: Option<Arc<OnceLock<Uuid>>>,
     router: Option<&RouterRoutes>,
     notebooks: &Notebooks,
+    connections: &External,
 ) -> Result<Routers, ServeError> {
     let build = |auth: Arc<dyn InternalAuth>, router, activity| {
         programs_router(
@@ -182,6 +186,7 @@ pub(super) fn routers(
             router,
             activity,
             notebooks,
+            connections,
         )
     };
     let own_uid = rustix::process::geteuid().as_raw();

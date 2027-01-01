@@ -30,7 +30,8 @@
   const me = createQuery(meQuery);
   const mine = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
   const teams = createQuery(() => teamsQuery());
-  // Data is given where the caller is a member too: elsewhere they find none.
+  // Data is given where the caller is a member too: elsewhere they find none. An open window keeps them when a later
+  // read fails; only the button goes then.
   const givePlaces = $derived(mine.data && teams.data ? inBoth(places, placesOf(mine.data, teams.data)) : []);
   let giving = $state(false);
 </script>
@@ -39,11 +40,11 @@
   <section class="k-part" aria-labelledby="{id}-h">
     <div class="k-part-head">
       <h2 id="{id}-h">{m.canUse()}</h2>
-      {#if givePlaces.length > 0}
+      {#if givePlaces.length > 0 && !found.isError}
         <button type="button" class="k-btn k-btn--ghost" onclick={() => (giving = true)}>{m.giveAccess()}</button>
       {/if}
     </div>
-    {#if found.data}
+    {#if found.data && !found.isError}
       <ul class="k-list k-list--facts" aria-labelledby="{id}-h">
         {#each found.data as { workspace: p, member } (p.id)}
           <ListRow
