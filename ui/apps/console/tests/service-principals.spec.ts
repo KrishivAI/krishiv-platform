@@ -422,10 +422,75 @@ test("what an account can use that does not load is said, not shown as nothing",
     [`GET ${ACME}/members`]: { status: 403, json: ERROR("forbidden") },
   });
   const uses = page.getByRole("region", { name: "Can use" });
+  await expect(uses.getByRole("alert")).toBeVisible();
+  await expect(uses.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(uses.getByRole("list")).toHaveCount(0);
   await expect(uses).not.toContainText("Nothing yet");
   await expect(page.getByRole("list", { name: "Role of the service account" })).toContainText("No role yet");
 });
+
+test("when a later read of what an account can use fails, that is said and nothing is given from the earlier list", async ({
+  page,
+}) => {
+  const overrides: Overrides = { "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } } };
+  await runningClock(page);
+  const stubs = await stubApi(page, overrides);
+  await page.goto(PAGE);
+  await stubs.settled();
+  const uses = page.getByRole("region", { name: "Can use" });
+  const link = uses.getByRole("link", { name: "See what it can use" });
+  const give = uses.getByRole("button", { name: "Give access" });
+  await expect(link).toBeVisible();
+  await expect(give).toBeVisible();
+  overrides[`GET ${ACME}/members`] = { status: 403, json: ERROR("forbidden") };
+  await nextPoll(page);
+  await expect(uses.getByRole("alert")).toBeVisible();
+  await expect(give).toHaveCount(0);
+  await expect(link).toHaveCount(0);
+  delete overrides[`GET ${ACME}/members`];
+  await uses.getByRole("button", { name: "Try again" }).click();
+  await expect(link).toBeVisible();
+  await expect(give).toBeVisible();
+  await expect(uses.getByRole("alert")).toHaveCount(0);
+});
+
+for (const change of ["is taken out of its team", "loses its team, which is deleted"] as const)
+  test(`an account that ${change} no longer shows what the team could use`, async ({ page }) => {
+    const superset = { id: SUPERSET, kind: "service_principal", name: "superset" };
+    const member = { id: SUPERSET, principal: superset, name: "superset", added_at: NOW };
+    const team = { id: "team_01jde6x3rgf8xsrbaebxn7q36b", kind: "team", name: "data-eng" };
+    const overrides: Overrides = {
+      "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } },
+      [`GET ${ACME}/members`]: { json: { items: [{ ...member, through: [team] }] } },
+      [`GET /api/v1/org/teams/${team.id}/members`]: { json: { items: [member] } },
+    };
+    await open(page, `/org/service-principals/${SUPERSET}`, overrides);
+    const uses = page.getByRole("list", { name: "Can use" });
+    const openSettings = async (row: string) => {
+      await page.getByRole("link", { name: "Settings", exact: true }).click();
+      await page.getByRole("main").getByRole("link", { name: row, exact: true }).click();
+    };
+    await expect(uses.getByRole("link", { name: "See what it can use" })).toBeVisible();
+    await openSettings("People");
+    await page.getByRole("main").getByRole("link", { name: "Teams", exact: true }).click();
+    await page.getByRole("main").getByRole("link", { name: "data-eng" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("data-eng");
+    overrides[`GET ${ACME}/members`] = { json: { items: [] } };
+    if (change === "is taken out of its team") {
+      await page.getByRole("button", { name: "Remove superset from data-eng" }).click();
+      await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
+      await expect(page.getByRole("status")).toHaveText("Removed superset from data-eng.");
+    } else {
+      await chooseDelete(page, "data-eng");
+      await page.getByRole("dialog").getByRole("button", { name: "Delete" }).click();
+      await expect(page).toHaveURL("/org/teams");
+    }
+    // In the page, not loaded anew: what was read before is still held.
+    await openSettings("Service accounts");
+    await list(page).getByRole("link", { name: "superset" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("superset");
+    await expect(uses).toContainText("Nothing yet");
+  });
 
 test("its tokens are listed with when they end and when they were used", async ({ page }) => {
   await open(page, PAGE);

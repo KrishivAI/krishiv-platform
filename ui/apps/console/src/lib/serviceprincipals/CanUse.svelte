@@ -30,8 +30,11 @@
   const me = createQuery(meQuery);
   const mine = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
   const teams = createQuery(() => teamsQuery());
-  // Data is given where the caller is a member too: elsewhere they find none.
-  const givePlaces = $derived(mine.data && teams.data ? inBoth(places, placesOf(mine.data, teams.data)) : []);
+  // Data is given where the caller is a member too: elsewhere they find none. A list whose last read failed may be
+  // out of date, so nothing is given from it.
+  const givePlaces = $derived(
+    !found.isError && mine.data && teams.data ? inBoth(places, placesOf(mine.data, teams.data)) : [],
+  );
   let giving = $state(false);
 </script>
 
@@ -43,7 +46,7 @@
         <button type="button" class="k-btn k-btn--ghost" onclick={() => (giving = true)}>{m.giveAccess()}</button>
       {/if}
     </div>
-    {#if found.data}
+    {#if found.data && !found.isError}
       <ul class="k-list k-list--facts" aria-labelledby="{id}-h">
         {#each found.data as { workspace: p, member } (p.id)}
           <ListRow
