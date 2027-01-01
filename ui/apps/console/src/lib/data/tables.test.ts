@@ -37,6 +37,8 @@ describe("updatedText", () => {
 test("namesText names each once, and counts what is past the limit", () => {
   expect(namesText(["a", "b", "a"])).toBe("a, b");
   expect(namesText(["a", "b", "c", "d"], 2)).toMatch(/^a, b\b.*2/);
+  expect(namesText(["a", "b", "c", "d"], 2, true)).toBe("a, b and more");
+  expect(namesText([], 2, true)).toBe("");
 });
 
 test("readers are the owner and whom a grant lets read, each once", () => {

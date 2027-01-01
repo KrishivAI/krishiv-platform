@@ -16,6 +16,7 @@
     "one": "{names} and {count} more",
     "other": "{names} and {count} more"
   },
+  "othersOpen": "{names} and more",
   "columns": "Columns",
   "columnName": "Name",
   "columnType": "Type",

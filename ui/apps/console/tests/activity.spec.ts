@@ -3,8 +3,19 @@
 // Activity: one page with the tabs All, Queries, Runs, Alerts and Requests. Which tabs a person gets, that each has its
 // own address, what All puts together, the search and its rows, and the runs of every job.
 import { expect, test, type Page } from "@playwright/test";
-import { alertPages, QUERY } from "./alerts-stubs";
-import { CAPABILITIES, fullRun, JOB_RUNS, MONITORING_OVERRIDES, NOW, queryRow, stubApi, type Overrides } from "./stubs";
+import { alertPages, LATE, QUERY } from "./alerts-stubs";
+import {
+  CAPABILITIES,
+  fullRun,
+  JOB_RUNS,
+  MONITORING_OVERRIDES,
+  nextPoll,
+  NOW,
+  queryRow,
+  runningClock,
+  stubApi,
+  type Overrides,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -156,6 +167,70 @@ test("two queries with the engine's same id open each its own", async ({ page })
   await expect(page.getByRole("main")).toContainText("SELECT 'second'");
   await expect(page.getByRole("main")).not.toContainText("SELECT 'first'");
   expect(new Set(asked)).toEqual(new Set([`cmp-1 ${first.session_id}`, `cmp-2 ${second.session_id}`]));
+});
+
+for (const answer of ["another", "gone"] as const) {
+  test(`an address with the id alone opens the query that is shown, though a newer one has that id (${answer})`, async ({
+    page,
+  }) => {
+    await wide(page);
+    const twin = (compute_id: string, statement_text: string) =>
+      queryRow({
+        query_id: "q_1",
+        state: "finished",
+        compute_id,
+        statement_text,
+        submitted_at: "2026-11-28T17:30:00Z",
+        ended_at: "2026-11-28T17:30:01Z",
+      });
+    const [shown, newer] = [twin("cmp-1", "SELECT 'shown'"), twin("cmp-2", "SELECT 'newer'")];
+    await open(page, "/w/acme/queries", may("queries", "sql"));
+    const asked: string[] = [];
+    await page.route(
+      (url) => url.pathname === `${WS}/queries/q_1`,
+      (route) => {
+        const compute = new URL(route.request().url()).searchParams.get("compute");
+        asked.push(compute ?? "none");
+        // The id alone finds the newest. "gone": even the whole key gets another query's record.
+        const first = asked.length === 1 || (compute === "cmp-1" && answer === "another");
+        return route.fulfill({ json: first ? shown : newer });
+      },
+    );
+    await page.goto("/w/acme/queries?open=query:q_1");
+    const side = page.getByRole("complementary", { name: "Query" });
+    await expect(side).toContainText("SELECT 'shown'");
+    await side.getByRole("button", { name: "Open in SQL" }).click();
+    if (answer === "another") {
+      await expect(page).toHaveURL(/\/w\/acme\/sql/);
+      await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText("SELECT 'shown'");
+    } else {
+      await expect(side).toContainText("It is not here any more");
+      await expect(page).toHaveURL(/\/w\/acme\/queries/);
+    }
+    expect(asked).toEqual(["none", "cmp-1"]);
+  });
+}
+
+test("an alert that may no longer be read shows nothing of what was read before", async ({ page }) => {
+  await wide(page);
+  await runningClock(page);
+  const pages = { ...alertPages(), ...may("alerts", "sql") };
+  const stubs = await stubApi(page, pages);
+  await page.goto("/w/acme/alerts");
+  await stubs.settled();
+  await row(page, "Late orders").getByRole("button").click();
+  const side = page.getByRole("complementary", { name: "Alert" });
+  await expect(side.getByRole("button", { name: "See the rows" })).toBeVisible();
+  pages[`GET ${WS}/alerts/${LATE}`] = {
+    status: 404,
+    json: { error: { code: "not_found", message: "No such alert." } },
+  };
+  // An alert is read again each minute.
+  await nextPoll(page);
+  await nextPoll(page);
+  await expect(side).toContainText("It is not here any more");
+  await expect(side.getByRole("button", { name: "See the rows" })).toHaveCount(0);
+  await expect(side).not.toContainText("Late orders by customer");
 });
 
 test("a query that may no longer be read shows no text, though the list beside still has it", async ({ page }) => {

@@ -36,7 +36,9 @@
     return c?.type === "threshold" && c.reduce === "first" ? what : capital(what, locale());
   }
   const alert = createQuery(() => ({ ...liveAlertQuery(ws, id), retry: false }));
-  const a = $derived(alert.data);
+  // It may be read no longer: then what was read before is not shown either.
+  const gone = $derived(alert.error instanceof ApiError && alert.error.status === 404);
+  const a = $derived(gone ? undefined : alert.data);
   const doc = $derived(a && readAlert(a.document));
   /** The alert has the query's name only. After a change of the query, the name may be another query's. */
   const asIs = $derived(a !== undefined && !a.query_changed);
@@ -69,7 +71,6 @@
     },
     onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
   }));
-  const gone = $derived(alert.error instanceof ApiError && alert.error.status === 404);
 </script>
 
 {#snippet actions()}

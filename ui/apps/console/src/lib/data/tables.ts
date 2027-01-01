@@ -56,9 +56,11 @@ export function tableLine(commits: readonly StatsItem[], now: number, locale?: s
   return amount ?? (when ? m.updated({ when }) : undefined);
 }
 
-/** As many names as are read at a glance, each once, then how many more there are. */
-export function namesText(names: readonly string[], most = 5): string {
+/** As many names as are read at a glance, each once, then how many more there are. `open`: the server has more names than
+ *  these, so their number is not known. */
+export function namesText(names: readonly string[], most = 5, open = false): string {
   const each = [...new Set(names)];
+  if (open && each.length > 0) return m.othersOpen({ names: each.slice(0, most).join(", ") });
   const more = each.length - most;
   return more > 0 ? m.others({ names: each.slice(0, most).join(", "), count: more }) : each.join(", ");
 }

@@ -12,6 +12,7 @@
   } from "@tanstack/svelte-query";
   import { nameOf } from "#lib/access/name.ts";
   import { ApiError } from "#lib/api/client.ts";
+  import { kindName } from "#lib/catalog/kindnames.ts";
   import { capital } from "#lib/format.ts";
   import { title } from "#lib/i18n/gen/activity.ts";
   import * as m from "#lib/i18n/gen/activity-details.ts";
@@ -164,6 +165,8 @@
             <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `pageOf` gives a path of this console -->
             <a href={page}>{(asks ? WANTS[asks] : m.verbOther)({ name: r.name })}</a>
           {:else}{(asks ? WANTS[asks] : m.verbOther)({ name: r.name })}{/if}
+          <!-- A table and a schema can have the same name, and the right to a schema reaches further. -->
+          <span class="muted">{kindName(kindOf(r.object))}</span>
           <!-- Rights that are no level have no word of ours: who answers must still see what they would give. -->
           {#if !asks}<span class="muted">{r.verbs.join(", ")}</span>{/if}
         </dd>

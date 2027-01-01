@@ -17,6 +17,7 @@ export const factCanRead = (): string => msg("data-table", "factCanRead", "Can r
 export const factKind = (): string => msg("data-table", "factKind", "Kind");
 export const factAbout = (): string => msg("data-table", "factAbout", "About");
 export const others = (values: { names: string | number; count: number }): string => plural("data-table", "others", {"one":"{names} and {count} more","other":"{names} and {count} more"} as { other: string }, values);
+export const othersOpen = (values: { names: string | number }): string => msg("data-table", "othersOpen", "{names} and more", values);
 export const columns = (): string => msg("data-table", "columns", "Columns");
 export const columnName = (): string => msg("data-table", "columnName", "Name");
 export const columnType = (): string => msg("data-table", "columnType", "Type");
