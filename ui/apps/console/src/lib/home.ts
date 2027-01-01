@@ -8,7 +8,7 @@ import type { AlertObject } from "#lib/alerts/document.ts";
 import { readAlert } from "#lib/alerts/document.ts";
 import { conditionText } from "#lib/alerts/text.ts";
 import { api, body } from "#lib/api/client.ts";
-import type { components } from "#lib/api/schema.gen.ts";
+import type { components, paths } from "#lib/api/schema.gen.ts";
 import { readDashboard, type Dashboard, type Panel } from "#lib/dashboards/document.ts";
 import { dashboardsKey } from "#lib/dashboards/queries.ts";
 import * as m from "#lib/i18n/gen/home.ts";
@@ -36,16 +36,29 @@ export const homeQuery = (ws: string) => ({
   staleTime: 0,
 });
 
-/** The caller's newest queries, for the names of the recent ones. */
+type Source = NonNullable<NonNullable<paths["/api/v1/w/{ws}/queries"]["get"]["parameters"]["query"]>["source"]>;
+/** What a person sends queries with. `other` is what the platform ran in their name (an alert's look, a table load). */
+const SENT: readonly Source[] = ["sql_editor", "notebook", "bi_tool", "agent"];
+
+/**
+ * The caller's newest queries, for the names of the recent ones. An alert that looks every minute fills a page with its
+ * own queries: then those of each client are read too.
+ */
 export const ownQueriesQuery = (ws: string, me: string | undefined, enabled: boolean) => ({
   // Under `query`, so a `query.state` event refreshes them (keys in query.ts).
   queryKey: ["w", ws, "query", "home", me ?? ""],
-  queryFn: async () =>
-    body(
-      await api.GET("/api/v1/w/{ws}/queries", {
-        params: { path: { ws }, query: { person: me ?? "", page_size: 50 } },
-      }),
-    ).items,
+  queryFn: async (): Promise<QueryRecord[]> => {
+    const read = async (source?: Source) =>
+      body(
+        await api.GET("/api/v1/w/{ws}/queries", {
+          params: { path: { ws }, query: { person: me ?? "", page_size: 50, ...(source && { source }) } },
+        }),
+      );
+    const { items, next_page_token: more } = await read();
+    if (!more || !items.some((q) => q.source === "other")) return items;
+    const sent = (await Promise.all(SENT.map(read))).flatMap((page) => page.items);
+    return [...items, ...sent.filter((q) => !items.some((had) => had.id === q.id))];
+  },
   enabled: enabled && me !== undefined,
   staleTime: 0,
 });
@@ -251,7 +264,8 @@ export function recentRow(item: RecentItem, queries: readonly QueryRecord[]): Re
 /**
  * What the person last worked on, newest first: Home's own answer, then their earlier queries. The same text run again
  * is one row; a query without a record has no name and no page, so it is left out unless none has one. `ran`: the ids of
- * what dashboards ran, which is no work of the person's. A query that only looks like a chart's stays: it may be theirs.
+ * what dashboards ran, which is no work of the person's; nor is what has the source `other`, an alert's look at its
+ * query or a table load, which Home's own answer leaves out too. A query that only looks like a chart's stays: it may be theirs.
  */
 export function continueRows(
   recent: readonly RecentItem[],
@@ -262,7 +276,7 @@ export function continueRows(
   const byId = new Map(queries.map((q) => [recentId(q), q]));
   const earlier = queries.flatMap((q): RecentItem[] => {
     const id = recentId(q);
-    if (known.has(id) || q.phase === "live" || q.job_run_id) return [];
+    if (known.has(id) || q.phase === "live" || q.job_run_id || q.source === "other") return [];
     const at = q.submitted_at ?? q.started_at;
     return at ? [{ kind: "query", id, state: q.state, at }] : [];
   });

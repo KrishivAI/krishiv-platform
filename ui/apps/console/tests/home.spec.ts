@@ -142,6 +142,28 @@ test("a chart's own statement is no work to continue, also on a later visit, and
   await expect(link("q_c1")).toHaveCount(0);
 });
 
+test("an alert that looks every minute does not take the place of the person's work", async ({ page }) => {
+  const ended = { state: "finished", submitted_at: "2026-11-28T17:20:00Z", ended_at: "2026-11-28T17:20:02Z" };
+  const looks = Array.from({ length: 60 }, (_, n) =>
+    queryRow({ ...ended, query_id: `q_a${n}`, statement_text: `SELECT ${n} AS look`, source: "other" }),
+  );
+  const mine = queryRow({
+    ...ended,
+    submitted_at: "2026-11-28T09:00:00Z",
+    query_id: "q_mine",
+    statement_text: "SELECT mine",
+  });
+  await stubApi(page, {
+    ...BUSY_HOME,
+    [at("queries")]: { json: (params: URLSearchParams) => queryList(params, [...looks, mine]) },
+  });
+  await page.goto("/w/acme");
+  await expect(main(page).locator(".db-panel svg").first()).toBeVisible({ timeout: 15_000 });
+  const continued = rows(page, "Continue");
+  await expect(continued.locator('a[href*="/queries/q_mine?"]')).toHaveCount(1);
+  await expect(continued.locator('a[href*="/queries/q_a"]')).toHaveCount(0);
+});
+
 test("a chart's statement that the history has only after the run is known on a later visit", async ({ page }) => {
   const ended = { state: "finished", submitted_at: "2026-11-28T17:20:00Z", ended_at: "2026-11-28T17:20:02Z" };
   const other = queryRow({ ...ended, query_id: "q_c3", statement_id: "stmt_c3", statement_text: "SELECT mine" });

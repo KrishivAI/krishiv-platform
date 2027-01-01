@@ -7,7 +7,7 @@ import type { components } from "#lib/api/schema.gen.ts";
 import type { Cell } from "#lib/sql/cells.ts";
 import { rememberDashboardRuns } from "#lib/prefs.ts";
 import { isTerminal } from "#lib/sql/statement.ts";
-import { REFRESH_MS, type DashboardObject, type DashboardSummary, type Refresh } from "./document.ts";
+import { REFRESH_MS, type DashboardObject, type DashboardSummary, type Refresh, type Source } from "./document.ts";
 import { followRuns } from "./follow.ts";
 import type { Rows } from "./rows.ts";
 
@@ -105,7 +105,8 @@ export const panelStatementQuery = (ws: string, id: string | undefined) => ({
 export const expired = (error: unknown): boolean =>
   error instanceof ApiError && (error.status === 404 || error.status === 410);
 
-/** A panel's rows, up to `most`, then no further page. The rows before them stay until these are there. */
+/** A panel's rows, up to `most`, then no further page. The rows before them stay until these are there; where the
+ * panel can get another source, `keptRows` keeps them. */
 export const panelRowsQuery = (ws: string, id: string | undefined, most: number, enabled: boolean) => ({
   queryKey: [...dashboardsKey(ws), "rows", id ?? "", most] as const,
   queryFn: async (): Promise<Rows> => {
@@ -134,3 +135,27 @@ export const panelRowsQuery = (ws: string, id: string | undefined, most: number,
   refetchOnReconnect: false,
   retry: false,
 });
+
+const sourceKey = (s: Source) => (s.type === "saved_query" ? `query ${s.name}` : s.type);
+
+/**
+ * For a panel that can get another source: its last rows stay while newer ones of the same source are on their way, a
+ * saved query by its name or the SQL of the panel, and never those of another query.
+ */
+export function keptRows() {
+  /** What each statement was first read for. */
+  const ranOf: Record<string, string> = {};
+  return {
+    /** What `panelRowsQuery` keeps for statement `id`, run for `source`. */
+    of(id: string | undefined, source: Source) {
+      const now = sourceKey(source);
+      if (id) ranOf[id] ??= now;
+      return (before: Rows | undefined, last?: { queryKey: readonly unknown[] }) =>
+        ranOf[String(last?.queryKey.at(-2))] === now ? before : undefined;
+    },
+    /** The panel's text is now that of `source`: the rows are its own. */
+    becomes(id: string, source: Source) {
+      ranOf[id] = sourceKey(source);
+    },
+  };
+}

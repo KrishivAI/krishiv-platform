@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- One panel: its title, its rows in its form, when they were read, and its own error. A panel never
-     fails its neighbours. While a newer run is on its way the last rows stay, dimmed. -->
+     fails its neighbours. While a newer run is on its way the last rows of the same query stay, dimmed. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { createQuery } from "@tanstack/svelte-query";
@@ -15,7 +15,7 @@
   import { hasRows, type Panel, type PanelRun } from "./document.ts";
   import type { Lines } from "./flow.ts";
   import { placed } from "./placed.ts";
-  import { expired, NOT_A_READ, panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import { expired, keptRows, NOT_A_READ, panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { chartData, MAX_BARS, MOST, numberData, overTime } from "./rows.ts";
   import { clockText, notAllowed } from "./text.ts";
 
@@ -70,7 +70,11 @@
   const id = $derived(run?.statement_id ?? undefined);
   const statement = createQuery(() => panelStatementQuery(ws, hasRows(panel) ? id : undefined));
   const done = $derived(statement.data?.state === "succeeded");
-  const rows = createQuery(() => panelRowsQuery(ws, id, MOST[panel.viz.type], done && MOST[panel.viz.type] > 0));
+  const kept = keptRows();
+  const rows = createQuery(() => ({
+    ...panelRowsQuery(ws, id, MOST[panel.viz.type], done && MOST[panel.viz.type] > 0),
+    placeholderData: kept.of(id, panel.source),
+  }));
   const title = $derived(panel.title || m.untitled());
   const chart = $derived(panel.viz.type === "line" || panel.viz.type === "bar");
   let table = $state(false);

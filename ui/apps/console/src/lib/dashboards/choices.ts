@@ -57,17 +57,17 @@ export function readRange(text: string | null): Range | null {
   }
   const [from = "", to = "", ...rest] = text.split("/");
   const good = (t: string) => INSTANT.test(t) && isTime(t) && Number.isFinite(Date.parse(t));
-  const before = () => Date.parse(from) - Date.parse(to) || Number(micros(from)) - Number(micros(to));
+  const before = () => Date.parse(from) - Date.parse(to) || Number(finer(from)) - Number(finer(to));
   return rest.length === 0 && good(from) && good(to) && before() < 0 ? { from, to } : null;
 }
 
-/** The three digits after an instant's milliseconds: a `Date` drops them, and the server reads them. */
-const micros = (instant: string) => (/\.\d{3}(\d{1,3})/.exec(instant)?.[1] ?? "").padEnd(3, "0");
+/** The six digits after an instant's milliseconds, which a `Date` drops: the server compares two instants with them. */
+const finer = (instant: string) => (/\.\d{3}(\d{1,6})/.exec(instant)?.[1] ?? "").padEnd(6, "0");
 
-/** An instant of a range in UTC, to the microsecond. */
+/** An instant of a range in UTC, cut to the microsecond as the server does when it runs. */
 export function utcOf(instant: string): string {
   const utc = new Date(instant).toISOString();
-  const more = micros(instant);
+  const more = finer(instant).slice(0, 3);
   return more === "000" ? utc : utc.replace("Z", `${more}Z`);
 }
 

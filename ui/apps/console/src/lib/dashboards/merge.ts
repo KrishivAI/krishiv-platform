@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // Two people's changes to one dashboard as one document. What only one of them changed is taken from that one; where
 // both changed the same thing, mine stays and is named, so that the person can look before the next save.
+import { filtersTitle } from "#lib/i18n/gen/dashboards-edit.ts";
 import { freeName, panelsOf, same, settled, variablesOf, type Raw } from "./edit.ts";
 
 export type Clash = { kind: "setting" | "panel" | "variable"; name: string };
@@ -28,13 +29,26 @@ type Lists = { base: readonly Raw[]; mine: readonly Raw[]; theirs: readonly Raw[
 const shared = (l: Lists, list: readonly Raw[], key: string): unknown[] =>
   list.map((i) => i[key]).filter((k) => [l.base, l.mine, l.theirs].every((one) => one.some((i) => i[key] === k)));
 
-/** `out` in their order where only they put the items in another one; what they do not have comes after. */
-function inOrder(l: Lists, out: readonly Raw[], key: string): Raw[] {
-  const was = shared(l, l.base, key);
-  if (!same(shared(l, l.mine, key), was) || same(shared(l, l.theirs, key), was)) return [...out];
-  const theirs = l.theirs.map((i) => i[key]);
-  const at = (i: Raw) => (theirs.includes(i[key]) ? theirs.indexOf(i[key]) : theirs.length);
-  return out.toSorted((a, b) => at(a) - at(b));
+/**
+ * `out` in the order of the one who changed it: theirs, unless I put the items in another one. What only the other list
+ * has comes before the item it stands before there, or last. `both`: each put them in another order, and mine stays.
+ */
+function inOrder(l: Lists, out: readonly Raw[], key: string): { out: Raw[]; both: boolean } {
+  const [was, ours, other] = [l.base, l.mine, l.theirs].map((list) => shared(l, list, key));
+  const moved = !same(ours, was);
+  const [lead, rest] = moved ? [l.mine, l.theirs] : [l.theirs, l.mine];
+  const has = (k: unknown) => out.some((i) => i[key] === k);
+  const keys = lead.map((i) => i[key]).filter(has);
+  const more = rest.map((i) => i[key]).filter(has);
+  for (const [i, k] of [...more.entries()].reverse()) {
+    if (keys.includes(k)) continue;
+    const next = more[i + 1];
+    keys.splice(next === undefined ? keys.length : keys.indexOf(next), 0, k);
+  }
+  return {
+    out: out.toSorted((a, b) => keys.indexOf(a[key]) - keys.indexOf(b[key])),
+    both: moved && !same(other, was) && !same(ours, other),
+  };
 }
 
 /**
@@ -86,11 +100,13 @@ export function merge(base: Raw, mine: Raw, theirs: Raw): Merged {
   // The filters stand in the order of the list; a panel's place is its grid.
   const lists = { base: variablesOf(base), mine: variablesOf(mine), theirs: variablesOf(theirs) };
   const variables = mergeItems(lists, "name");
+  const order = inOrder(lists, variables.out, "name");
   const name = (v: unknown) => (typeof v === "string" ? v : "");
   return {
-    doc: settled({ ...settings.out, variables: inOrder(lists, variables.out, "name"), panels: panels.out }),
+    doc: settled({ ...settings.out, variables: order.out, panels: panels.out }),
     clashes: [
       ...settings.both.map((key): Clash => ({ kind: "setting", name: key })),
+      ...(order.both ? [{ kind: "setting" as const, name: filtersTitle() }] : []),
       ...panels.both.map((p): Clash => ({ kind: "panel", name: name(p.title) || name(p.id) })),
       ...variables.both.map((v): Clash => ({ kind: "variable", name: name(v.label) || name(v.name) })),
     ],
