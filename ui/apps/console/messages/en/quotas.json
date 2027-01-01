@@ -1,6 +1,6 @@
 {
   "title": "Quotas",
-  "lead": "Limits over every workspace of the organization.",
+  "lead": "Limits on total use.",
   "help": "Only an organization admin can change them. Where your plan sets the quotas, they cannot be changed here.",
   "formLabel": "Organization quotas",
   "compute": "Compute",

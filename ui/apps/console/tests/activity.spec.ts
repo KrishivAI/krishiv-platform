@@ -32,7 +32,7 @@ test("one heading and the tabs a person may see; the tab is the address and Back
   });
   await expect(page).toHaveURL("/w/acme/queries");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
-  await expect(tabs(page).getByRole("link")).toHaveText(["Queries", "Alerts", "Health"]);
+  await expect(tabs(page).getByRole("link")).toHaveText(["Queries", "Alerts", "Health", "Requests"]);
   await tabs(page).getByRole("link", { name: "Health" }).click();
   await expect(page).toHaveURL("/w/acme/monitoring");
   await expect(here(page)).toHaveText("Health");
@@ -42,11 +42,11 @@ test("one heading and the tabs a person may see; the tab is the address and Back
   await expect(here(page)).toHaveText("Queries");
 });
 
-test("with one page left there are no tabs: Activity opens it, under its own name", async ({ page }) => {
+test("with one right left: Activity opens its page, beside the requests that everybody has", async ({ page }) => {
   await open(page, "/w/acme/activity", { ...alertPages(), ...may("alerts") });
   await expect(page).toHaveURL("/w/acme/alerts");
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Alerts");
-  await expect(tabs(page)).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
+  await expect(tabs(page).getByRole("link")).toHaveText(["Alerts", "Requests"]);
 });
 
 test("a person with none of the rights is told so", async ({ page }) => {

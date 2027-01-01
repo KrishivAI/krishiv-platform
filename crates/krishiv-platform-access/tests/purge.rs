@@ -87,6 +87,17 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
             .bind(object_id)
             .execute(&mut *tx)
             .await?;
+            sqlx::query(
+                "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
+                 VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, ARRAY['READ'])",
+            )
+            .bind(org)
+            .bind(workspace)
+            .bind(person)
+            .bind(object_type)
+            .bind(object_id)
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
     }
@@ -104,6 +115,7 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
         for sql in [
             "SELECT object_id FROM grants WHERE workspace_id = $1",
             "SELECT object_id FROM grant_versions WHERE workspace_id = $1",
+            "SELECT object_id FROM access_requests WHERE workspace_id = $1",
         ] {
             let mut ids: Vec<String> = sqlx::query_scalar(sql)
                 .bind(workspace)

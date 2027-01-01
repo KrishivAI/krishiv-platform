@@ -8,6 +8,7 @@
      in phase 1 and is not shown. -->
 <script lang="ts">
   import { COMPUTE_POLICIES_SERVED } from "#lib/compute-policies/served.ts";
+  import PairHead from "#lib/frame/PairHead.svelte";
   import { SECRETS_SERVED } from "#lib/secrets/served.ts";
   import { WEBHOOKS_SERVED } from "#lib/webhooks/served.ts";
   import { goto } from "$app/navigation";
@@ -19,6 +20,7 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import { computesQuery, defaultComputeQuery } from "#lib/computes/queries.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/settings.ts";
   import MaintenancePanel from "#lib/maintenance/MaintenancePanel.svelte";
   import { keys } from "#lib/query.ts";
@@ -36,12 +38,14 @@
   } from "#lib/settings/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import PageHead from "#lib/ui/PageHead.svelte";
   import SaveBar from "#lib/ui/SaveBar.svelte";
   import "#lib/settings/settings.css";
+
+  const sharingPanel = () => import("#lib/settings/SharingPanel.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const caps = createQuery(() => capabilitiesQuery(ws));
@@ -242,7 +246,7 @@
       {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]", { ws })}>{frame.home()}</a>{/snippet}
     </Empty>
   {:else}
-    <PageHead title={m.title()} lead={m.lead({ ws })} help={m.help()}>
+    <PairHead page="settings" side="workspace" title={m.title()} lead={m.lead()} help={m.help()}>
       {#snippet actions()}
         <a class="k-btn" href={resolve("/(app)/w/[ws]/settings/tags", { ws })}>
           <Icon name="layers" />{m.openTags()}
@@ -263,7 +267,7 @@
           </a>
         {/if}
       {/snippet}
-    </PageHead>
+    </PairHead>
     {#if settings.isPending || workspace.isPending}
       <Loading lines={5} />
     {:else if settings.isError || workspace.isError}
@@ -275,11 +279,13 @@
     {:else}
       <form class="stack s-form" aria-label={m.formLabel()} novalidate onsubmit={submit}>
         {#if general}<div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{general}</div>{/if}
-        <fieldset class="stack" disabled={save.isPending}>
+        <fieldset class="k-flow" disabled={save.isPending}>
           <section class="k-panel" aria-labelledby="{id}-g">
             <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
             <div class="k-panel-body stack">
-              {@render input("name", m.name(), m.nameHelp(), changed.includes("name") ? m.nameLinks() : undefined)}
+              {#if severalWorkspaces()}
+                {@render input("name", m.name(), m.nameHelp(), changed.includes("name") ? m.nameLinks() : undefined)}
+              {/if}
               <Field id="{id}-compute" label={m.compute()} help={m.computeHelp()} error={problems.compute}>
                 {#snippet control(at)}
                   <span class="k-select-wrap">
@@ -325,6 +331,9 @@
           />
         {/if}
       </form>
+      <Lazy load={sharingPanel}>
+        {#snippet children(SharingPanel)}<SharingPanel {ws} />{/snippet}
+      </Lazy>
       <MaintenancePanel {ws} />
     {/if}
   {/if}

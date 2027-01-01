@@ -1,8 +1,8 @@
 {
   "title": "People",
   "intro": {
-    "one": "{count} person in the organization.",
-    "other": "{count} people in the organization."
+    "one": "{count} person.",
+    "other": "{count} people."
   },
   "help": "Nobody joins on their own: an admin invites them.",
   "invite": "Invite",
@@ -17,6 +17,7 @@
   "colWorkspaces": "Workspaces and role",
   "colSignIn": "Last sign-in",
   "workspaceRole": "{workspace}: {role}",
+  "roleThrough": "{role}, through {teams}",
   "resend": "Resend",
   "resent": "A new invitation link for {name}. The earlier link no longer works. Copy this one now. It is shown only once.",
   "notPending": "{name} has already accepted the invitation, so there is nothing to resend.",
@@ -81,6 +82,7 @@
   "addTeamsNone": "The organization has no teams yet.",
   "addWorkspace": "Workspace",
   "addWorkspaceNone": "No workspace",
+  "addWorkspaceOnly": "The workspace",
   "addRole": "Role there",
   "joinFailed": {
     "one": "{count} person was added but did not join everything chosen:",
@@ -89,6 +91,8 @@
   "joinFailedLine": "{name} <{email}>: {what}: {reason}",
   "joinTeam": "team {team}",
   "joinWorkspace": "workspace {workspace}",
+  "joinOnlyWorkspace": "the workspace",
+  "joinOnlyRole": "role {role}",
   "joinRole": "role {role} in {workspace}",
   "kindJob": "Job",
   "kindCompute": "Compute",
@@ -113,6 +117,10 @@
   "workspacesLabel": "Workspaces of {name}",
   "noWorkspaces": "Not a member of any workspace in their own right.",
   "workspacesNote": "Roles given here directly; a role through a team shows on the team.",
+  "role": "Role",
+  "viewsOnly": "Role, teams and owned things",
+  "roleLabel": "Role of {name}",
+  "noRole": "No role in their own right.",
   "owned": "Owned",
   "ownedLabel": "Owned by {name}",
   "ownedCount": {
@@ -126,6 +134,11 @@
   "signOutAllTitle": "Sign {name} out everywhere?",
   "signOutAllBody": "Every session of {name} ends, and their CLI tokens stop working. They can sign in again.",
   "signedOutAll": "{name} is signed out everywhere.",
+  "resetSecondStep": "Reset second step",
+  "resetSecondTitle": "Reset the second step for {name}?",
+  "resetSecondBody": "Their passkeys, authenticator app and recovery codes are deleted and every session of theirs ends. Their password stays, and their API tokens keep working: to cut those off too, use Reset sign-in. You get a link, shown once, that they open with their password to set up a new second step.",
+  "resetSecondDone": "Second step reset for {name}. Copy their link now. It is shown only once.",
+  "resetNoPassword": "{name} has no password to keep, so the second step cannot be reset alone. Use Reset sign-in instead.",
   "resetSignIn": "Reset sign-in",
   "resetTitle": "Reset sign-in for {name}?",
   "resetBody": "Their password, passkeys, authenticator app and recovery codes are deleted, every session and token of theirs ends, and you get a link, shown once, for them to set up a new sign-in.",

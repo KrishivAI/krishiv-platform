@@ -16,8 +16,10 @@ use krishiv_platform_api::openapi::{Surface, document};
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_records::queries::{FixedManaged, Queries, mount_queries, query_entries};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PersonId, PlatformId, ServicePrincipalId, StatementId, WorkspaceId};
-use serde_json::Value;
+use krishiv_platform_types::{
+    ComputeId, PersonId, PlatformId, ServicePrincipalId, StatementId, WorkspaceId,
+};
+use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -458,6 +460,55 @@ async fn a_history_rows_tags_source_names_its_client() -> TestResult {
     Ok(())
 }
 
+/// A history row's `query_tag` is the tag of that key, else the one a Spark Connect client's `addTag` string names;
+/// one that breaks the rule for a tag, and a plain tag of the key alone, is none.
+#[tokio::test]
+async fn a_history_rows_query_tag_is_read_from_its_tags() -> TestResult {
+    let f = fixture().await?;
+    let me = f.me();
+    let rows = [
+        (
+            "q_key",
+            json!({"query_tag": "nightly", "query_tag=other": ""}),
+            Some("nightly"),
+        ),
+        (
+            "q_string",
+            json!({"query_tag=b": "", "query_tag=a=1": ""}),
+            Some("a=1"),
+        ),
+        ("q_value", json!({"query_tag=a": "set"}), None),
+        ("q_plain", json!({"query_tag": ""}), None),
+        ("q_long", json!({"query_tag": "x".repeat(129)}), None),
+        ("q_none", json!({"source": "sql_editor"}), None),
+    ];
+    let seeded: Vec<Row> = rows
+        .iter()
+        .enumerate()
+        .map(|(i, (id, ..))| Row::new("cmp_a", id, "finished", &me).ago(i64::try_from(i + 1).ok()))
+        .collect();
+    seed(&f, &seeded).await?;
+    let mut admin = f.db.connect_admin().await?;
+    for (id, tags, _) in &rows {
+        sqlx::query("UPDATE query_history SET tags = $2::text::jsonb WHERE query_id = $1")
+            .bind(id)
+            .bind(tags.to_string())
+            .execute(&mut admin)
+            .await?;
+    }
+    let app = app(&f, Some(f.caller), &[])?;
+    let (status, page) = get(&app, &format!("/api/v1/w/{}/queries", f.ws())).await?;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    let read: Vec<(Option<&str>, Option<&str>)> = page["items"]
+        .as_array()
+        .ok_or("no items")?
+        .iter()
+        .map(|q| (q["query_id"].as_str(), q["query_tag"].as_str()))
+        .collect();
+    assert_eq!(read, rows.each_ref().map(|(id, _, tag)| (Some(*id), *tag)));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_caller_sees_their_own_queries_and_a_managed_computes_and_no_other() -> TestResult {
     let f = fixture().await?;
@@ -495,6 +546,58 @@ async fn a_caller_sees_their_own_queries_and_a_managed_computes_and_no_other() -
         status != StatusCode::OK || ids(&page).is_empty(),
         "{status}: {page}"
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_reported_statement_is_shown_to_those_who_manage_its_compute() -> TestResult {
+    let f = fixture().await?;
+    let me = f.me();
+    seed(
+        &f,
+        &[
+            Row::new("cmp_a", "q_ours", "running", &me).ago(Some(1)),
+            Row::new("cmp_b", "q_told", "running", &me).ago(Some(2)),
+            Row::new("cmp_b", "q_told_ended", "finished", &me).ago(Some(3)),
+        ],
+    )
+    .await?;
+    let mut admin = f.db.connect_admin().await?;
+    for table in ["query_live", "query_history"] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE {table} SET reported_by = 'compute' WHERE compute_id = 'cmp_b'"
+        )))
+        .execute(&mut admin)
+        .await?;
+    }
+    let list = format!("/api/v1/w/{}/queries", f.ws());
+    for (managed, hidden) in [(&[][..], true), (&["cmp_b"][..], false)] {
+        let app = app(&f, Some(f.caller), managed)?;
+        let (_, page) = get(&app, &list).await?;
+        assert_eq!(ids(&page), ["q_ours", "q_told", "q_told_ended"]);
+        let items = page["items"].as_array().ok_or("items")?;
+        for item in items {
+            let told = item["compute_id"] == "cmp_b";
+            assert_eq!(
+                item["reported_by"],
+                if told { "compute" } else { "platform" }
+            );
+            assert_eq!(item["statement_hidden"], told && hidden, "{item}");
+            assert_eq!(item["statement_text"].is_null(), told && hidden, "{item}");
+        }
+        for query in ["q_told", "q_told_ended"] {
+            let (status, record) = get(&app, &format!("{list}/{query}")).await?;
+            assert_eq!(status, StatusCode::OK, "{record}");
+            assert_eq!(record["statement_hidden"], hidden, "{record}");
+            assert_eq!(record["statement_text"].is_null(), hidden, "{record}");
+        }
+        let (_, page) = get(&app, &format!("{list}?reported_by=compute")).await?;
+        assert_eq!(ids(&page), ["q_told", "q_told_ended"]);
+        let (_, page) = get(&app, &format!("{list}?reported_by=platform")).await?;
+        assert_eq!(ids(&page), ["q_ours"]);
+        let (status, _) = get(&app, &format!("{list}?reported_by=engine")).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
     Ok(())
 }
 
@@ -553,6 +656,56 @@ async fn the_detail_is_the_live_row_else_the_newest_ended_one() -> TestResult {
         let (status, body) = get(&app, &format!("/api/v1/w/{ws}/queries/q_2?{bad}")).await?;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
     }
+    Ok(())
+}
+
+/// A failed query's message can quote the data it read: only the principal who ran it gets it, and only in the
+/// single-query read. Rights over the compute show another principal the class, never the message.
+#[tokio::test]
+async fn only_the_principal_who_ran_a_failed_query_reads_its_message() -> TestResult {
+    let f = fixture().await?;
+    let me = f.me();
+    let other = PersonId::from_uuid(Uuid::new_v4());
+    seed(
+        &f,
+        &[
+            Row::new("cmp_a", "q_mine", "failed", &me),
+            Row::new("cmp_a", "q_done", "finished", &me),
+        ],
+    )
+    .await?;
+    let mut admin = f.db.connect_admin().await?;
+    for query in ["q_mine", "q_done"] {
+        sqlx::query(
+            "INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, \
+             error_sqlstate, error_message) VALUES ($1, $2, 'cmp_a', 's1', $3, $4, '22012', 'Division by zero.')",
+        )
+        .bind(f.caller.org_id)
+        .bind(f.workspace)
+        .bind(query)
+        .bind(f.caller.principal_id)
+        .execute(&mut admin)
+        .await?;
+    }
+    let ws = f.ws();
+    let mine = app(&f, Some(f.caller), &[])?;
+    let (status, record) = get(&mine, &format!("/api/v1/w/{ws}/queries/q_mine")).await?;
+    assert_eq!(status, StatusCode::OK, "{record}");
+    assert_eq!(record["error_message"], "Division by zero.", "{record}");
+    assert_eq!(record["error_sqlstate"], "22012", "{record}");
+    let (_, page) = get(&mine, &format!("/api/v1/w/{ws}/queries")).await?;
+    assert!(!page.to_string().contains("Division by zero."), "{page}");
+    let (_, record) = get(&mine, &format!("/api/v1/w/{ws}/queries/q_done")).await?;
+    assert_eq!(record.get("error_message"), None, "{record}");
+    let manager = Caller {
+        org_id: f.caller.org_id,
+        principal_id: other.as_uuid(),
+    };
+    let theirs = app(&f, Some(manager), &["cmp_a"])?;
+    let (status, record) = get(&theirs, &format!("/api/v1/w/{ws}/queries/q_mine")).await?;
+    assert_eq!(status, StatusCode::OK, "{record}");
+    assert_eq!(record.get("error_message"), None, "{record}");
+    assert_eq!(record.get("error_sqlstate"), None, "{record}");
     Ok(())
 }
 
@@ -630,9 +783,10 @@ async fn a_query_names_the_statement_that_ran_it() -> TestResult {
     .await?;
     sqlx::query(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, session_id, \
-         operation_id, idempotency_key, request_hash, state, error_class, created_at, finished_at, expires_at) \
+         operation_id, idempotency_key, request_hash, state, error_class, created_at, finished_at, expires_at, \
+         query_tag) \
          VALUES ($1, $2, $3, $4, 'console', $5, $6, $7, 'k', decode(repeat('00', 32), 'hex'), 'failed', \
-         'DIVIDE_BY_ZERO', now(), now(), now() + interval '1 hour')",
+         'DIVIDE_BY_ZERO', now(), now(), now() + interval '1 hour', 'nightly')",
     )
     .bind(f.caller.org_id)
     .bind(f.workspace)
@@ -699,6 +853,21 @@ async fn a_query_names_the_statement_that_ran_it() -> TestResult {
         })
         .collect();
     named.sort_by_key(|(_, id, _)| id.is_null());
+    let tagged: Vec<(&Value, &Value)> = page["items"]
+        .as_array()
+        .ok_or("no items")?
+        .iter()
+        .filter(|q| q.get("query_tag").is_some())
+        .map(|q| (&q["statement_id"], &q["query_tag"]))
+        .collect();
+    assert_eq!(
+        tagged,
+        [(
+            &Value::from(StatementId::from_uuid(statement).to_string()),
+            &Value::from("nightly")
+        )],
+        "a live row has its statement's tag: {page}"
+    );
     let want = StatementId::from_uuid(statement).to_string();
     let want_mcp = StatementId::from_uuid(mcp_statement).to_string();
     // a live row has no tags, so its source is its statement's origin.
@@ -742,6 +911,23 @@ async fn a_query_names_the_statement_that_ran_it() -> TestResult {
     .await?;
     assert_eq!(status, StatusCode::OK, "{one}");
     assert_eq!(one["statement_id"], want.as_str());
+    // The id the computes list gives names the same compute as the UUID its records hold.
+    let public = ComputeId::from_uuid(compute);
+    let (status, same) = get(
+        &app,
+        &format!("/api/v1/w/{ws}/queries/{operation}?compute={public}&session={session}"),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{same}");
+    assert_eq!(same["statement_id"], want.as_str());
+    let mut listed = Vec::new();
+    for id in [compute.to_string(), public.to_string()] {
+        let (status, page) = get(&app, &format!("/api/v1/w/{ws}/queries?compute={id}")).await?;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert_ne!(page["items"], json!([]), "{id}: {page}");
+        listed.push(page["items"].clone());
+    }
+    assert_eq!(listed[0], listed[1]);
     Ok(())
 }
 
@@ -830,6 +1016,7 @@ fn the_entries_make_a_public_document_with_their_filters() -> Result<(), String>
             "status",
             "compute",
             "source",
+            "reported_by",
             "from",
             "to"
         ]

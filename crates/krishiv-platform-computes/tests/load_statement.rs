@@ -120,6 +120,7 @@ impl StatementEngine for Engine {
                 next_cursor: None,
                 oversized_row: false,
                 types: None,
+                arrow: Vec::new(),
             }))
         })
     }
@@ -165,10 +166,7 @@ impl StatementAccess for Unasked {
         Box::pin(async { Err(ApiError::not_found()) })
     }
 
-    fn outside<'a>(
-        &'a self,
-        _caller: &'a krishiv_platform_api::Caller,
-    ) -> BoxFuture<'a, Result<Outside, ApiError>> {
+    fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(async { Err(ApiError::not_found()) })
     }
 }

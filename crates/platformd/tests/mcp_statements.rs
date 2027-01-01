@@ -379,6 +379,7 @@ impl Fixture {
             max_bytes: None,
             max_seconds: None,
             allow_heavy: false,
+            form: None,
         }
     }
 
@@ -1019,8 +1020,10 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         programs_socket: Some(socket.to_owned()),
         compute_internal: None,
         programs_tls: None,
+        router: None,
         sandboxes: None,
         authority_dir: None,
+        root_key: None,
         computes: None,
         storage_root: None,
         samples_dir: None,
@@ -1029,6 +1032,7 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })

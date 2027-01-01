@@ -10,7 +10,10 @@ use krishiv_platform_engine_client::admin::{
 };
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::load::{Format, LoadStep, Source, preview};
-use krishiv_platform_engine_client::proto::{AdminSession, ExecutePlanResponse, ResourceGroup};
+use krishiv_platform_engine_client::proto::{
+    AdminSession, ExecutePlanResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_RUNNING,
+    ResourceGroup,
+};
 use krishiv_platform_engine_client::{
     AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
     ParamValue, Parameters, Release, SessionMode, Version, is_query,
@@ -34,6 +37,7 @@ const IDS: Ids<'static> = Ids {
     mode: SessionMode::Read,
     assertion: None,
     observed: None,
+    traceparent: None,
 };
 
 async fn ids_of(stream: tonic::codec::Streaming<ExecutePlanResponse>) -> Vec<Result<String, Code>> {
@@ -48,6 +52,20 @@ fn refused(r: Result<impl std::fmt::Debug, CallError>) -> Result<EngineError, Bo
         Err(CallError::Engine(e)) => Ok(e),
         other => Err(format!("expected an engine error, got {other:?}").into()),
     }
+}
+
+/// The engine reads the trace from the call's metadata; a call no request waits for carries none, and a value that is
+/// no header value costs the trace, never the statement.
+#[tokio::test]
+async fn a_submit_carries_the_trace_of_its_request() -> TestResult {
+    let (fake, client) = serve().await?;
+    let sent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0b1902b7-01";
+    for traceparent in [Some(sent), None, Some("not\na header")] {
+        let ids = Ids { traceparent, ..IDS };
+        drop(client.execute_sql(ids, "SELECT 1", true).await?);
+    }
+    assert_eq!(fake.lock().traces, [Some(sent.to_owned()), None, None]);
+    Ok(())
 }
 
 #[tokio::test]
@@ -527,6 +545,45 @@ async fn the_admin_calls_list_every_open_session_and_end_one() -> TestResult {
     assert!(admin.kill_session("s-3", "r-1").await?);
     assert_eq!(ids(admin.open_sessions().await?), ["s-1", "s-5"]);
     assert!(!admin.kill_session("s-9", "r-2").await?);
+    Ok(())
+}
+
+/// The cancel of a query stops the one of the session it names. `false` is the engine's own answer that it has none;
+/// anything else that is not its answer is no answer.
+#[tokio::test]
+async fn a_query_is_cancelled_by_its_session_and_id() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    let client = EngineClient::connect_lazy(&address.to_string(), None)?;
+    drop(client.execute_sql(IDS, "RUNNING", true).await?);
+    let (session, query) = (IDS.session_id, IDS.operation_id);
+    let state = || fake.lock().ops.get(query).map(|o| o.state);
+    assert!(!admin.cancel_query("another", query).await?);
+    assert!(!admin.cancel_query(session, "another").await?);
+    assert_eq!(state(), Some(OPERATION_STATE_RUNNING));
+
+    fake.lock().no_cancel_route = true;
+    let unserved = admin.cancel_query(session, query).await;
+    assert!(
+        matches!(unserved, Err(CallError::NoAnswer(_))),
+        "{unserved:?}"
+    );
+    assert_eq!(state(), Some(OPERATION_STATE_RUNNING));
+    fake.lock().no_cancel_route = false;
+
+    assert!(admin.cancel_query(session, query).await?);
+    assert_eq!(state(), Some(OPERATION_STATE_CANCELLED));
+    // It has ended.
+    assert!(!admin.cancel_query(session, query).await?);
+
+    let ids = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-00000000000e",
+        ..IDS
+    };
+    drop(client.execute_sql(ids, "RUNNING", true).await?);
+    fake.lock().cancel_unanswered = true;
+    let lost = admin.cancel_query(session, ids.operation_id).await;
+    assert!(matches!(lost, Err(CallError::NoAnswer(_))), "{lost:?}");
     Ok(())
 }
 

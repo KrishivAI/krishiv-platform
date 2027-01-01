@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! [`ConnectEngine`] against a real `krishiv server`: mutual TLS, act-as, and the engine's own answers. Ignored by
-//! default (CI has no engine binary); run it with the `openssl` command on the path and
+//! default; nightly's `real-engine` job runs it. By hand, run it with the `openssl` command on the path and
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run --run-ignored only -E 'binary(real_engine)'`.
 
 use std::error::Error;
@@ -11,6 +11,8 @@ use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
 use std::time::Duration;
 
+use krishiv_platform_computes::backend::MemberId;
+use krishiv_platform_computes::local::{AdminProbe, Identity, ReadyProbe, server_name};
 use krishiv_platform_computes::resource_groups::{document, in_force};
 use krishiv_platform_computes::settings::{Limits, Profile};
 use krishiv_platform_computes::statement_api::{
@@ -129,6 +131,15 @@ fn group_file(dir: &Path) -> PathBuf {
 async fn start_with(
     groups: Option<&serde_json::Value>,
 ) -> Result<(Server, ConnectEngine), Box<dyn Error>> {
+    start_named(groups, "member.test", None).await
+}
+
+/// [`start_with`] with the server's certificate for `name`, started with `member_id` when given (CM-E1).
+async fn start_named(
+    groups: Option<&serde_json::Value>,
+    host: &str,
+    member_id: Option<Uuid>,
+) -> Result<(Server, ConnectEngine), Box<dyn Error>> {
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let dir = std::env::temp_dir().join(format!("krishiv-real-engine-{}", Uuid::now_v7()));
     std::fs::create_dir(&dir)?;
@@ -153,7 +164,7 @@ async fn start_with(
             "1",
         ],
     )?;
-    leaf(&dir, "member", "DNS:member.test")?;
+    leaf(&dir, "member", &format!("DNS:{host}"))?;
     leaf(&dir, "platform", "URI:spiffe://test/platform")?;
     leaf(&dir, "manager", "URI:spiffe://test/manager")?;
     let free = || TcpListener::bind("127.0.0.1:0").and_then(|l| l.local_addr());
@@ -185,6 +196,11 @@ async fn start_with(
     ] {
         command.args(["--conf", &conf]);
     }
+    if let Some(id) = member_id {
+        command
+            .arg("--conf")
+            .arg(format!("krishiv.server.memberId={id}"));
+    }
     if let Some(groups) = groups {
         let file = group_file(&dir);
         std::fs::write(&file, groups.to_string())?;
@@ -199,7 +215,7 @@ async fn start_with(
             ca_pem: read("ca.pem")?,
             cert_pem: read(&format!("{name}.pem"))?,
             key_pem: read(&format!("{name}.key"))?.into(),
-            domain: "member.test".to_owned(),
+            domain: host.to_owned(),
         })
     };
     let (tls, manager) = (of("platform")?, of("manager")?);
@@ -248,6 +264,7 @@ fn submission(server: &Server, text: &str) -> Submission {
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     }
 }
 
@@ -272,6 +289,49 @@ const ACCEPTED: Submitted = Submitted::Accepted {
     engine_handle: None,
 };
 const LONG: Duration = Duration::from_secs(20);
+
+/// What the readiness probe reads from `server` once it is ready.
+async fn probed(
+    probe: &AdminProbe,
+    server: &Server,
+    member: MemberId,
+) -> Result<Identity, Box<dyn Error>> {
+    for _ in 0..300 {
+        if let Some(identity) = probe.probe(server.admin, member).await {
+            return Ok(identity);
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let log = std::fs::read_to_string(server.dir.join("log"))?;
+    Err(format!("the server was never ready: {log}").into())
+}
+
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn a_member_is_known_with_and_without_the_member_id_setting() -> TestResult {
+    let member = MemberId(Uuid::now_v7());
+    let probe_of = |server: &Server| {
+        let tls = server.tls.clone();
+        AdminProbe::new(Arc::new(move |_| {
+            let tls = tls.clone();
+            Box::pin(async move { Some(tls) })
+        }))
+    };
+    let known = Identity {
+        member: Some(member),
+    };
+
+    // Started with no id: an engine that reports ids answers an empty one.
+    let (server, _engine) = start_named(None, &server_name(member), None).await?;
+    let probe = probe_of(&server).with_unnamed_members();
+    assert_eq!(probed(&probe, &server, member).await?, known);
+    drop(server);
+
+    // Started with its id, the report itself names it.
+    let (server, _engine) = start_named(None, &server_name(member), Some(member.0)).await?;
+    assert_eq!(probed(&probe_of(&server), &server, member).await?, known);
+    Ok(())
+}
 
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
@@ -915,7 +975,17 @@ async fn parameters_are_bound_as_values() -> TestResult {
     let shown = format!("{rows:?}");
     assert!(shown.contains("\"a\"") && shown.contains("true"), "{shown}");
 
-    // The session that may write binds them the same way.
+    let unbound = submission(&server, "SELECT :missing");
+    let outcome = run(&engine, &unbound).await?;
+    assert_eq!(outcome.class(), "UNBOUND_SQL_PARAMETER", "{outcome:?}");
+    Ok(())
+}
+
+/// The session that may write binds them the same way.
+#[tokio::test]
+#[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE) and openssl"]
+async fn parameters_are_bound_as_values_in_a_session_that_writes() -> TestResult {
+    let (server, engine) = start().await?;
     let writing = Submission {
         parameters: Parameters::Positional(vec![ParamValue::String("DROP TABLE t".to_owned())]),
         ..submission_in(&server, SessionMode::Write, "SELECT ? AS s")
@@ -926,7 +996,7 @@ async fn parameters_are_bound_as_values() -> TestResult {
     let shown = format!("{rows:?}");
     assert!(shown.contains("DROP TABLE t"), "{shown}");
 
-    let unbound = submission(&server, "SELECT :missing");
+    let unbound = submission_in(&server, SessionMode::Write, "SELECT :missing");
     let outcome = run(&engine, &unbound).await?;
     assert_eq!(outcome.class(), "UNBOUND_SQL_PARAMETER", "{outcome:?}");
     Ok(())

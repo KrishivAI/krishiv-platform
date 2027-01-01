@@ -145,7 +145,7 @@
   }
 </script>
 
-<form class="stack s-form" aria-label={m.scheduleForm()} novalidate onsubmit={submit} bind:this={form}>
+<form class="stack s-form k-measure" aria-label={m.scheduleForm()} novalidate onsubmit={submit} bind:this={form}>
   {#if general}<BackupRefusal text={general.text} hint={general.hint} />{/if}
   <fieldset class="stack" disabled={busy}>
     <section class="k-panel" aria-labelledby="{id}-s">
@@ -183,14 +183,17 @@
         </Field>
         <Field id="{id}-timezone" label={m.zone()} error={problems.timezone}>
           {#snippet control(at)}
-            <select
-              class="k-select"
-              {...at}
-              value={shown.timezone}
-              onchange={(e) => set({ timezone: e.currentTarget.value })}
-            >
-              {#each zones as zone (zone)}<option value={zone}>{zone}</option>{/each}
-            </select>
+            <span class="k-select-wrap">
+              <select
+                class="k-select"
+                {...at}
+                value={shown.timezone}
+                onchange={(e) => set({ timezone: e.currentTarget.value })}
+              >
+                {#each zones as zone (zone)}<option value={zone}>{zone}</option>{/each}
+              </select>
+              <Icon name="cd" small />
+            </span>
           {/snippet}
         </Field>
         <Field id="{id}-keep" label={m.keep()} help={m.keepHelp()} error={problems.keep}>
@@ -213,15 +216,20 @@
           error={problems.target}
         >
           {#snippet control(at)}
-            <select
-              class="k-select"
-              {...at}
-              value={shown.target}
-              onchange={(e) => set({ target: e.currentTarget.value })}
-            >
-              {#if !target}<option value={shown.target}>{m.targetGone({ name: targetText(shown.target) })}</option>{/if}
-              {#each schedule.targets as t (t.name)}<option value={t.name}>{targetText(t.name)}</option>{/each}
-            </select>
+            <span class="k-select-wrap">
+              <select
+                class="k-select"
+                {...at}
+                value={shown.target}
+                onchange={(e) => set({ target: e.currentTarget.value })}
+              >
+                {#if !target}<option value={shown.target}>
+                    {m.targetGone({ name: targetText(shown.target) })}
+                  </option>{/if}
+                {#each schedule.targets as t (t.name)}<option value={t.name}>{targetText(t.name)}</option>{/each}
+              </select>
+              <Icon name="cd" small />
+            </span>
           {/snippet}
         </Field>
       </div>

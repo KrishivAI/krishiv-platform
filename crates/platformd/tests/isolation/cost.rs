@@ -18,6 +18,10 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/w/{ws}/budgets", Class::Workspace),
     ("/api/v1/w/{ws}/budgets/{budget}", Class::Budget),
     ("/api/v1/w/{ws}/budgets/{budget}/status", Class::Budget),
+    ("/api/v1/w/{ws}/usage/forecast", Class::WorkspaceFigures),
+    // This world has no queries, so its answer has no items; `krishiv-platform-cost/tests/size_advice.rs` checks that
+    // the computes of another organization are not in an answer that has some.
+    ("/api/v1/w/{ws}/usage/size-advice", Class::WorkspaceFigures),
 ];
 
 /// The other organization's budget is absent by its id, under either workspace, for every method; it stays as it was.

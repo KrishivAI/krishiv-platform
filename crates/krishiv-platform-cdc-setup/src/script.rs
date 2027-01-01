@@ -163,6 +163,32 @@ mod tests {
     }
 
     #[test]
+    fn only_the_added_tables_are_granted_and_published() -> Result<(), Box<dyn Error>> {
+        let added = [
+            TableName::new("shop", "items")?,
+            TableName::new("archive", "items")?,
+            TableName::new("shop", "returns")?,
+        ];
+        let mut all = vec![TableName::new("public", "orders")?];
+        all.extend(added.clone());
+        let stream = stream(all)?;
+        let script = add_tables(&stream, &added);
+        let tables = r#""shop"."items", "archive"."items", "shop"."returns""#;
+        assert!(script.starts_with("BEGIN;\n"));
+        assert!(script.contains(r#"GRANT USAGE ON SCHEMA "archive", "shop" TO "cdc";"#));
+        assert!(script.contains(&format!("GRANT SELECT ON {tables} TO \"cdc\";")));
+        assert!(script.ends_with(&format!(
+            "ALTER PUBLICATION \"sales\" ADD TABLE {tables};\nCOMMIT;\n"
+        )));
+        assert!(!script.contains("orders"));
+        // The guard comes before the change it guards.
+        let at = |text: &str| script.find(text).ok_or_else(|| text.to_owned());
+        assert!(at("RAISE EXCEPTION")? < at("ALTER PUBLICATION")?);
+        assert_eq!(add_tables(&stream, &[]), "");
+        Ok(())
+    }
+
+    #[test]
     fn a_name_cannot_end_the_guard() -> Result<(), Box<dyn Error>> {
         let stream = stream(vec![TableName::new("public", "x$krishiv$; DROP TABLE y")?])?;
         let script = setup(&stream, false);

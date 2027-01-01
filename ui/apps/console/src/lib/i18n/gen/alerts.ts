@@ -7,9 +7,9 @@ import { msg, plural, register } from "../runtime.svelte";
 register("alerts", { "en-XA": () => import("./alerts.en-XA.json") });
 
 export const title = (): string => msg("alerts", "title", "Alerts");
-export const intro = (values: { ws: string | number }): string => msg("alerts", "intro", "Alerts in {ws} that you can see.", values);
+export const intro = (): string => msg("alerts", "intro", "Alerts in this workspace that you can see.");
 export const rules = (): string => msg("alerts", "rules", "An alert runs a saved query and says whether its condition holds.");
-export const notScheduled = (): string => msg("alerts", "notScheduled", "Alerts are not checked on a schedule yet. Open one to evaluate it.");
+export const notNotified = (): string => msg("alerts", "notNotified", "Alerts do not send messages yet. Open one to see its state.");
 export const newAlert = (): string => msg("alerts", "newAlert", "New alert");
 export const noRightCreate = (): string => msg("alerts", "noRightCreate", "You cannot create alerts in this workspace.");
 export const filterMine = (): string => msg("alerts", "filterMine", "Mine only");

@@ -45,7 +45,8 @@ use crate::project::{
 };
 use crate::record::By;
 use crate::routes::{CREATE, DELETE, PATCH, UNDELETE};
-use crate::seams::Storage;
+use crate::runs::{RUN_ACTIVE, Working};
+use crate::seams::{Calendar, Checker, Storage};
 use crate::storage::StorageUri;
 
 /// The class of a name that another pipeline of the workspace has.
@@ -62,8 +63,9 @@ pub const MAX_PIPELINES: i64 = 500;
 pub const MAX_STORED_BYTES: i64 = 512 * 1024 * 1024;
 const MAX_DESCRIPTION: usize = 1_024;
 
-const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.storage_uri, p.owner_principal, \
+const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.mode, p.storage_uri, p.owner_principal, \
      o.kind AS owner_kind, o.name AS owner_name, p.current_version_id, v.number, p.version, \
+     p.engine_state, \
      (extract(epoch FROM p.created_at) * 1000000)::bigint AS created_us, \
      (extract(epoch FROM p.updated_at) * 1000000)::bigint AS updated_us, \
      (extract(epoch FROM p.deleted_at) * 1000000)::bigint AS deleted_us \
@@ -104,8 +106,8 @@ pub(crate) struct ListQuery {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct PageQuery {
-    page_size: Option<u32>,
-    page_token: Option<PageToken>,
+    pub(crate) page_size: Option<u32>,
+    pub(crate) page_token: Option<PageToken>,
 }
 
 /// One pipeline as the database has it.
@@ -114,6 +116,7 @@ pub(crate) struct Row {
     pub(crate) name: String,
     pub(crate) description: String,
     pub(crate) managed_by: String,
+    pub(crate) mode: String,
     pub(crate) storage: String,
     pub(crate) owner: Uuid,
     pub(crate) owner_kind: Option<String>,
@@ -121,6 +124,8 @@ pub(crate) struct Row {
     pub(crate) current: Uuid,
     pub(crate) number: i32,
     pub(crate) version: i64,
+    /// `active`, `paused`, `stopped` or `awaiting_owner`; none before the first deploy.
+    pub(crate) engine_state: Option<String>,
     pub(crate) created_us: i64,
     pub(crate) updated_us: i64,
     pub(crate) deleted_us: Option<i64>,
@@ -133,6 +138,7 @@ impl Row {
             name: row.try_get("name")?,
             description: row.try_get("description")?,
             managed_by: row.try_get("managed_by")?,
+            mode: row.try_get("mode")?,
             storage: row.try_get("storage_uri")?,
             owner: row.try_get("owner_principal")?,
             owner_kind: row.try_get("owner_kind")?,
@@ -140,13 +146,14 @@ impl Row {
             current: row.try_get("current_version_id")?,
             number: row.try_get("number")?,
             version: row.try_get("version")?,
+            engine_state: row.try_get("engine_state")?,
             created_us: row.try_get("created_us")?,
             updated_us: row.try_get("updated_us")?,
             deleted_us: row.try_get("deleted_us")?,
         })
     }
 
-    fn answer(self) -> Result<Pipeline, ApiError> {
+    pub(crate) fn answer(self) -> Result<Pipeline, ApiError> {
         let owner = principal(self.owner, self.owner_kind.as_deref(), self.owner_name);
         Ok(Pipeline {
             id: PipelineId::from_uuid(self.id).to_string(),
@@ -154,7 +161,9 @@ impl Row {
             description: self.description,
             storage: self.storage,
             managed_by: self.managed_by,
+            mode: self.mode,
             current_version: number_of(self.number)?,
+            state: self.engine_state,
             run_as: owner.clone(),
             owner,
             created_at: time_text(self.created_us)?,
@@ -215,6 +224,13 @@ pub struct Pipelines {
     most_stored: i64,
     /// Absent where no engine can be asked: a deploy is then refused.
     pub(crate) deploys: Option<Deploys>,
+    /// Absent where no engine can run anything: a run is then refused.
+    pub(crate) runs: Option<Working>,
+    /// Absent where nothing reads a schedule: one is then refused.
+    pub(crate) calendar: Option<Arc<dyn Calendar>>,
+    /// Absent where checks cannot be measured: each is then stored as not measured.
+    pub(crate) checker: Option<Arc<dyn Checker>>,
+    pub(crate) events: Option<crate::feed::Events>,
 }
 
 impl fmt::Debug for Pipelines {
@@ -233,7 +249,18 @@ impl Pipelines {
             storage,
             most_stored: MAX_STORED_BYTES,
             deploys: None,
+            runs: None,
+            calendar: None,
+            checker: None,
+            events: None,
         }
+    }
+
+    /// The same, with the checks of runs measured by `checker`.
+    #[must_use]
+    pub fn with_checker(mut self, checker: Arc<dyn Checker>) -> Self {
+        self.checker = Some(checker);
+        self
     }
 
     /// The same with at most `bytes` of files in a workspace, in place of [`MAX_STORED_BYTES`].
@@ -528,6 +555,40 @@ impl Pipelines {
         Ok(())
     }
 
+    /// The pipeline, as its `GET` route answers it to this caller.
+    ///
+    /// # Errors
+    ///
+    /// `not_found` for a pipeline that is not there or that the caller may not read.
+    pub async fn read_one(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        pipeline: &str,
+    ) -> Result<Pipeline, ApiError> {
+        self.get(caller, ws, pipeline).await
+    }
+
+    /// One page of the pipelines this caller may read, as the list route answers it.
+    ///
+    /// # Errors
+    ///
+    /// A page size or page token that is not valid, and a failure of the store.
+    pub async fn read_page(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        page_size: Option<u32>,
+        page_token: Option<PageToken>,
+    ) -> Result<Page<Pipeline>, ApiError> {
+        let query = ListQuery {
+            page_size,
+            page_token,
+            ..ListQuery::default()
+        };
+        self.list(caller, ws, &query, None).await
+    }
+
     pub(crate) async fn get(
         &self,
         caller: &Caller,
@@ -795,6 +856,25 @@ impl Pipelines {
             .map_err(|HttpError(e)| e)?;
         not_by_project(&row)?;
         *held = Some(self.free_of_deploys(row.id).await?);
+        // A run starts under the lock of this row, so none can start before the deletion is committed.
+        let runs: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM updates WHERE org_id = $1 AND workspace_id = $2 AND pipeline_id = $3 \
+               AND ended_at IS NULL)",
+        )
+        .bind(caller.org_id)
+        .bind(ws)
+        .bind(row.id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        if runs {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "This pipeline has a run that is not over.",
+            )
+            .with_class(RUN_ACTIVE, None)
+            .with_hint("Stop the run, or wait for its end, then delete the pipeline."));
+        }
         sqlx::query(
             "UPDATE pipelines SET deleted_at = now(), deleted_by = $2, version = version + 1, updated_at = now() \
              WHERE id = $1",
@@ -939,7 +1019,12 @@ impl Pipelines {
                 .with_class(NOT_FOUND, None)
                 .with_hint("List the versions of the pipeline to see their numbers.")
         };
-        let number: i32 = number.parse().map_err(|_| no_version())?;
+        // Only the number as the list writes it: `+1` and `01` name no version.
+        let number = number
+            .parse::<i32>()
+            .ok()
+            .filter(|n| n.to_string() == number)
+            .ok_or_else(no_version)?;
         let text = format!("{VERSION_SELECT} AND v.number = $2");
         let found = sqlx::query(sqlx::AssertSqlSafe(text))
             .bind(row.id)
@@ -1244,7 +1329,7 @@ fn record_version(version: i64) -> Result<u64, ApiError> {
 }
 
 /// The answer of a `POST`, kept for a retry under its key.
-fn stored(
+pub(crate) fn stored(
     status: StatusCode,
     pipeline: &Pipeline,
     ws: Uuid,

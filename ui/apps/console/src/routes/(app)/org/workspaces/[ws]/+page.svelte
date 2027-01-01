@@ -165,6 +165,7 @@
   {:else}
     {#snippet actions()}
       <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]", { ws: w.name })}>{m.open()}</a>
+      <a class="k-btn" href={resolve("/(app)/w/[ws]/access", { ws: w.name })}>{frame.areaOrganization()}</a>
       <MoreMenu name={w.name}>
         {#snippet items(close)}
           <button
@@ -213,63 +214,65 @@
       </dl>
     </div>
 
-    {#if inside.enabled && !denied(members.error)}
-      <section class="k-panel ws-part" aria-labelledby="{id}-m">
-        <div class="k-panel-head">
-          <h2 id="{id}-m">{m.members()}</h2>
-          {#if members.data}
-            <a class="ws-all" href={resolve("/(app)/w/[ws]/access", { ws: w.name })}>
-              {m.membersAll({ count: members.data.length })}
-            </a>
-          {/if}
-        </div>
-        <div class="k-panel-body">
-          {#if members.isPending}
-            <Loading lines={2} />
-          {:else if members.isError}
-            <ErrorState read error={members.error} onRetry={() => members.refetch()} />
-          {:else if members.data.length === 0}
-            <p class="muted">{m.membersNone()}</p>
-          {:else}
-            <ul class="ws-list">
-              {#each members.data.slice(0, SHOWN) as member (member.id)}
-                <li><span>{member.name}</span><span class="muted">{kindWord(member.principal.kind)}</span></li>
-              {/each}
-            </ul>
-          {/if}
-        </div>
-      </section>
-    {/if}
+    <div class="k-flow ws-parts">
+      {#if inside.enabled && !denied(members.error)}
+        <section class="k-panel" aria-labelledby="{id}-m">
+          <div class="k-panel-head">
+            <h2 id="{id}-m">{m.members()}</h2>
+            {#if members.data}
+              <a class="ws-all" href={resolve("/(app)/w/[ws]/access", { ws: w.name })}>
+                {m.membersAll({ count: members.data.length })}
+              </a>
+            {/if}
+          </div>
+          <div class="k-panel-body">
+            {#if members.isPending}
+              <Loading lines={2} />
+            {:else if members.isError}
+              <ErrorState read error={members.error} onRetry={() => members.refetch()} />
+            {:else if members.data.length === 0}
+              <p class="muted">{m.membersNone()}</p>
+            {:else}
+              <ul class="ws-list">
+                {#each members.data.slice(0, SHOWN) as member (member.id)}
+                  <li><span>{member.name}</span><span class="muted">{kindWord(member.principal.kind)}</span></li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        </section>
+      {/if}
 
-    {#if inside.enabled && !denied(computes.error)}
-      <section class="k-panel ws-part" aria-labelledby="{id}-c">
-        <div class="k-panel-head">
-          <h2 id="{id}-c">{m.computes()}</h2>
-          {#if computes.data}
-            <a class="ws-all" href={resolve("/(app)/w/[ws]/computes", { ws: w.name })}>{m.computesAll()}</a>
-          {/if}
-        </div>
-        <div class="k-panel-body">
-          {#if computes.isPending}
-            <Loading lines={2} />
-          {:else if computes.isError}
-            <ErrorState read error={computes.error} onRetry={() => computes.refetch()} />
-          {:else if lasting.length === 0}
-            <p class="muted">{m.computesNone()}</p>
-          {:else}
-            <ul class="ws-list">
-              {#each lasting.slice(0, SHOWN) as c (c.id)}
-                {@const view = stateView(c.state)}
-                <li>
-                  <a href={resolve("/(app)/w/[ws]/computes/[compute]", { ws: w.name, compute: c.id })}>{c.name}</a>
-                  <span class={badgeClass(view.tone)}>{view.word}</span>
-                </li>
-              {/each}
-            </ul>
-          {/if}
-        </div>
-      </section>
-    {/if}
+      {#if inside.enabled && !denied(computes.error)}
+        <section class="k-panel" aria-labelledby="{id}-c">
+          <div class="k-panel-head">
+            <h2 id="{id}-c">{m.computes()}</h2>
+            {#if computes.data}
+              <a class="ws-all" href={resolve("/(app)/w/[ws]/computes", { ws: w.name })}>{m.computesAll()}</a>
+            {/if}
+          </div>
+          <div class="k-panel-body">
+            {#if computes.isPending}
+              <Loading lines={2} />
+            {:else if computes.isError}
+              <ErrorState read error={computes.error} onRetry={() => computes.refetch()} />
+            {:else if lasting.length === 0}
+              <p class="muted">{m.computesNone()}</p>
+            {:else}
+              <ul class="ws-list">
+                {#each lasting.slice(0, SHOWN) as c (c.id)}
+                  {@const view = stateView(c.state)}
+                  <li>
+                    <a href={resolve("/(app)/w/[ws]/computes/[compute]", { ws: w.name, compute: c.id })}>{c.name}</a>
+                    <span class={badgeClass(view.tone)}>{view.word}</span>
+                  </li>
+                {/each}
+              </ul>
+            {/if}
+          </div>
+        </section>
+      {/if}
+    </div>
 
     {#if opened > 0}
       <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
@@ -305,8 +308,7 @@
 </div>
 
 <style>
-  .ws-part {
-    max-width: 45rem;
+  .ws-parts {
     margin-bottom: var(--space-6);
   }
   .ws-all {

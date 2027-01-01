@@ -2,7 +2,7 @@
 # Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-tenancy"
-description = "Krishiv Platform tenancy module: workspace lifecycle and workspace settings handlers"
+description = "Krishiv Data Platform tenancy module: workspace lifecycle and workspace settings handlers"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

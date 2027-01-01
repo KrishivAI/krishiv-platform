@@ -9,7 +9,8 @@
   import { tick } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
-  import { organizationQuery } from "#lib/frame/admin.ts";
+  import PairHead from "#lib/frame/PairHead.svelte";
+  import { organizationQuery } from "#lib/frame/organization.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/orgsettings.ts";
   import Analytics from "#lib/org/Analytics.svelte";
@@ -20,7 +21,6 @@
   import Loading from "#lib/states/Loading.svelte";
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import PageHead from "#lib/ui/PageHead.svelte";
   import SaveBar from "#lib/ui/SaveBar.svelte";
 
   const org = createQuery(() => organizationQuery());
@@ -130,7 +130,7 @@
   <title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
 <div class="k-page">
-  <PageHead title={m.title()} lead={m.lead()} help={m.help()} />
+  <PairHead page="settings" side="org" title={m.title()} lead={m.lead()} help={m.help()} />
   {#if org.isPending}
     <Loading lines={4} />
   {:else if forbidden}
@@ -147,7 +147,7 @@
           </div>
         </div>
       {/if}
-      <fieldset class="stack" disabled={busy}>
+      <fieldset class="k-flow" disabled={busy}>
         <section class="k-panel" aria-labelledby="{id}-g">
           <div class="k-panel-head"><h2 id="{id}-g">{m.general()}</h2></div>
           <div class="k-panel-body stack">

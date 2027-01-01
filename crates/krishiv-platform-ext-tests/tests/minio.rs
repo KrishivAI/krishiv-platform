@@ -3,8 +3,9 @@
 //! The storage isolation tests on a real MinIO (3, 7 and 11), and the `StorageBackend` suite on the `static` and
 //! `sts` backends. A missing MinIO fails these tests (see the `minio` module).
 
+use krishiv_platform_ext::storage::sigv4::Method;
 use krishiv_platform_ext::storage::{
-    AccessMode, Caller, KeyGrant, StorageBackend, StsBackend, VendedKey,
+    AccessMode, Caller, CopyRequest, KeyGrant, Prefix, StorageBackend, StsBackend, VendedKey,
 };
 use krishiv_platform_ext_tests::http::{TcpTransport, put_to};
 use krishiv_platform_ext_tests::minio::{Minio, Unkept};
@@ -137,6 +138,34 @@ async fn a_part_url_takes_only_the_signed_bytes() -> Result<(), Error> {
     ensure(got == body, format!("the completed object: {got:?}"))?;
     let over = backend.part_url(&write, &key, &id, &spec, 16 * 60).await;
     ensure(over.is_err(), format!("a URL past 15 minutes: {over:?}"))
+}
+
+/// A `PUT` URL, cut by the `sts` backend for one staging key, takes the bytes whose size and SHA-256 it signs,
+/// once.
+#[tokio::test]
+async fn a_put_url_takes_the_signed_bytes_once() -> Result<(), Error> {
+    use krishiv_platform_ext::storage::{AccessMode, Prefix, checksum};
+    let minio = Minio::new().await?;
+    let backend = minio.sts_backend()?;
+    let staging = "o/o1/w/w1/v/v1/.staging/h4";
+    let (write, key) = (
+        staging_request(AccessMode::Write, staging)?,
+        Prefix::key(staging)?,
+    );
+    let body = b"put bytes";
+    let sha = checksum::full_sha256(body);
+    let url = backend.put_url(&write, &key, 9, &sha, 300).await?;
+    let (other, _) = put_to(&url, b"PUT BYTES").await?;
+    ensure(
+        other == 400,
+        format!("other bytes of its size on the URL: {other}"),
+    )?;
+    let (ok, _) = put_to(&url, body).await?;
+    ensure(ok == 200, format!("the signed bytes on the URL: {ok}"))?;
+    let (again, _) = put_to(&url, body).await?;
+    ensure(again == 412, format!("a second PUT on the URL: {again}"))?;
+    let got = backend.read(&key, 100).await?;
+    ensure(got == body, format!("the object: {got:?}"))
 }
 
 /// Test 11 on both S3 backends (the `sts` one asks MinIO for every mode a caller may have).
@@ -410,6 +439,61 @@ async fn test_7_an_expired_key_is_refused() -> Result<(), Error> {
     tokio::time::sleep(wait.unsigned_abs()).await;
     let got = minio.get(&key, &file).await?;
     ensure(matches!(got, 400 | 403), format!("expired key: HTTP {got}"))
+}
+
+/// The version keeper's two calls on a bucket that keeps versions: every version of every object under a folder is
+/// listed, a delete marker is not one, and a listed version that is no longer current is copied by its id.
+#[tokio::test]
+async fn a_versioned_bucket_lists_old_versions_and_copies_one() -> Result<(), Error> {
+    let minio = Minio::new().await?;
+    let on =
+        b"<VersioningConfiguration><Status>Enabled</Status></VersioningConfiguration>".to_vec();
+    let set = minio
+        .send(
+            minio.root_key(),
+            Method::Put,
+            "",
+            on,
+            &[("versioning", "")],
+            &[],
+        )
+        .await?;
+    status("enable versioning", set.status, 200)?;
+    let key = format!("{V1}/a b+c");
+    minio.put(&key, b"one").await?;
+    minio.put(&key, b"second").await?;
+    let gone = format!("{V1}/gone");
+    minio.put(&gone, b"x").await?;
+    let backend = minio.static_backend()?;
+    backend.delete(&Prefix::key(&gone)?).await?;
+
+    let page = backend.list_versions(&Prefix::folder(V1)?, None).await?;
+    ensure(page.next.is_none(), "one page")?;
+    let listed: Vec<_> = page
+        .versions
+        .iter()
+        .map(|v| (v.key.as_str(), v.size, v.latest))
+        .collect();
+    ensure(
+        listed
+            == [
+                (key.as_str(), 6, true),
+                (key.as_str(), 3, false),
+                (gone.as_str(), 1, false),
+            ],
+        format!("listed {listed:?}"),
+    )?;
+
+    let old = &page.versions[1];
+    let target = format!("{V1}/.versions/f/1");
+    let mut copy = CopyRequest::new(Prefix::key(&key)?, Prefix::key(&target)?);
+    copy.source_version = Some(old.version_id.clone());
+    backend.copy_with(&copy).await?;
+    let kept = backend.stat(&Prefix::key(&target)?).await?;
+    ensure(
+        kept.as_ref().is_some_and(|o| o.size == 3),
+        format!("the copy: {kept:?}"),
+    )
 }
 
 #[tokio::test]

@@ -39,6 +39,9 @@
 //!
 //! **Trust roots** (the `trust_roots` module): `GET /trust-roots.pem`, what a client's one connection trusts.
 //!
+//! **The network allowlist** (the `network` module): the workspace's list, `MANAGE` on the
+//! workspace for all three routes.
+//!
 //! `platformd` mounts these routes once its [`ComputeAccess`] exists over the decision function (ID1-6).
 
 mod act;
@@ -51,8 +54,11 @@ mod enforce;
 mod engine_views;
 mod events;
 mod job;
+mod network;
 mod policies;
+mod queries;
 mod read;
+mod report_tokens;
 mod sessions;
 mod setup;
 mod sizes;
@@ -72,7 +78,7 @@ use krishiv_platform_api::{
     store_cause,
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -97,7 +103,16 @@ pub use engine_views::{
 };
 pub use events::{ComputeEvent, ComputeEventList};
 pub use job::{JobCompute, JobRefused, MOST_JOB_COMPUTES, NewJobCompute, Started};
+pub use network::{
+    KRISHIV_NETWORK_ALLOWLIST_EMPTY_REFUSES_ALL, KRISHIV_NETWORK_ALLOWLIST_INVALID,
+    KRISHIV_NETWORK_ALLOWLIST_VERSION_CONFLICT, NetworkAllowlist, NetworkAllowlistEntry,
+    NetworkAllowlistMode, NetworkAllowlistPut, NetworkAllowlistTest, NetworkAllowlistTested,
+};
 pub use policies::{ComputePolicy, ComputePolicyCreate, ComputePolicyList, ComputePolicyPatch};
+pub use queries::{ComputeQuery, ComputeQueryList, query_cancels_work};
+pub use report_tokens::{
+    CreateReportToken, CreatedReportToken, ReportToken, ReportTokens, ReportsSeen,
+};
 pub use sessions::{ComputeSession, ComputeSessionList, SessionPrincipal};
 pub use setup::{SETUP_COMPUTE, SetupCompute};
 pub use sizes::{ComputeSize, ComputeSizeList};
@@ -141,6 +156,18 @@ pub trait ComputeAccess: Send + Sync {
             }
             Ok(all)
         })
+    }
+
+    /// Removes the grants on a compute that is deleted, in the delete's transaction. The default keeps none, so it
+    /// removes none.
+    fn forget<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _org_id: Uuid,
+        _workspace_id: Uuid,
+        _compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
     }
 
     /// A principal of the caller's organization with its name (a removed one as identity names it).
@@ -520,6 +547,46 @@ pub static CLOSE_SESSION: RouteEntry = RouteEntry::new(
     )],
 });
 
+/// `GET /api/v1/w/{ws}/computes/{compute}/queries`.
+pub static QUERIES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes/{compute}/queries",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.cost(1, 2)
+.lists(&["submitted_at", "session_id", "id"])
+.doc(Doc {
+    operation_id: "list_compute_queries",
+    summary: "The queries running or queued on the compute, oldest first (RUN: the caller's own; MANAGE: everybody's).",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "A page of queries.",
+        schema::<ComputeQueryList>,
+    )],
+});
+
+/// Cancels one query running or queued on a compute (`queries`).
+pub static CANCEL_QUERY: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel",
+    WORKSPACE_USE,
+    Audit::Action("compute.query_cancel"),
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "cancel_compute_query",
+    summary: "Cancels a query running or queued on a compute (RUN: the caller's own; MANAGE: anybody's).",
+    request: None,
+    answers: &[Answer::json(
+        202,
+        "The cancel's operation, whose end says whether the query was cancelled.",
+        schema::<Operation>,
+    )],
+});
+
 /// `GET /api/v1/w/{ws}/computes/{compute}/workload`.
 pub static WORKLOAD: RouteEntry = RouteEntry::new(
     Method::Get,
@@ -556,11 +623,60 @@ pub static TRUST_ROOTS: RouteEntry = RouteEntry::new(
     answers: &[Answer::bytes(200, "The PEM bundle.", trust_roots::PEM)],
 });
 
-/// What the policy routes need: `manage` on the path's workspace.
+/// What the policy and allowlist routes need: `manage` on the path's workspace.
 const WORKSPACE_MANAGE: Credential = Credential::Needs {
     verb: "manage",
     resource_kind: "workspace",
 };
+
+/// `GET /api/v1/w/{ws}/computes/{compute}/report-tokens`.
+pub static REPORT_TOKEN_LIST: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/computes/{compute}/report-tokens",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "list_compute_report_tokens",
+    summary: "The tokens a registered compute reports its queries with (MANAGE), without their text, and what it reported.",
+    request: None,
+    answers: &[Answer::json(200, "The tokens.", schema::<ReportTokens>)],
+});
+
+/// `POST /api/v1/w/{ws}/computes/{compute}/report-tokens`.
+pub static REPORT_TOKEN_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}/report-tokens",
+    WORKSPACE_USE,
+    Audit::Action("compute.report_token_create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_compute_report_token",
+    summary: "Makes a token a registered compute reports its queries with (MANAGE); its text is shown once.",
+    request: Some(schema::<CreateReportToken>),
+    answers: &[Answer::json(
+        201,
+        "The token and its text.",
+        schema::<CreatedReportToken>,
+    )],
+});
+
+/// `DELETE /api/v1/w/{ws}/computes/{compute}/report-tokens/{token}`.
+pub static REPORT_TOKEN_REVOKE: RouteEntry = RouteEntry::new(
+    Method::Delete,
+    "/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}",
+    WORKSPACE_USE,
+    Audit::Action("compute.report_token_revoke"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "revoke_compute_report_token",
+    summary: "Revokes a report token (MANAGE): the next report made with it is refused.",
+    request: None,
+    answers: &[Answer::empty(204, "Revoked.")],
+});
 
 /// `GET /api/v1/w/{ws}/compute-policies`.
 pub static POLICY_LIST: RouteEntry = RouteEntry::new(
@@ -664,6 +780,59 @@ pub static POLICY_DELETE: RouteEntry = RouteEntry::new(
     answers: &[Answer::empty(204, "Deleted.")],
 });
 
+/// `GET /api/v1/w/{ws}/network/allowlist`.
+pub static ALLOWLIST: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/network/allowlist",
+    WORKSPACE_MANAGE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "get_network_allowlist",
+    summary: "The workspace's network allowlist: the mode and the networks that may connect to its computes; \
+              mode `off` and version 0 before the first save.",
+    request: None,
+    answers: &[Answer::json(200, "The list.", schema::<NetworkAllowlist>)],
+});
+
+/// `PUT /api/v1/w/{ws}/network/allowlist`.
+pub static ALLOWLIST_PUT: RouteEntry = RouteEntry::new(
+    Method::Put,
+    "/api/v1/w/{ws}/network/allowlist",
+    WORKSPACE_MANAGE,
+    Audit::Action(network::UPDATE_ACTION),
+)
+.phase(1)
+.versioned(VersionField::Version)
+.doc(Doc {
+    operation_id: "put_network_allowlist",
+    summary: "Replaces the whole network allowlist; open connections are never cut. `If-Match` takes the \
+              `version` (stale: `412`). An empty list in mode `allowlist` needs `confirm: true`.",
+    request: Some(schema::<NetworkAllowlistPut>),
+    answers: &[Answer::json(200, "The list.", schema::<NetworkAllowlist>)],
+});
+
+/// `POST /api/v1/w/{ws}/network/allowlist:test`.
+pub static ALLOWLIST_TEST: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/network/allowlist:test",
+    WORKSPACE_MANAGE,
+    Audit::ReadNotRecorded,
+)
+.phase(1)
+.doc(Doc {
+    operation_id: "test_network_allowlist",
+    summary: "Whether the saved network allowlist lets a public connection from an address in. Changes nothing.",
+    request: Some(schema::<NetworkAllowlistTest>),
+    answers: &[Answer::json(
+        200,
+        "What the list does with the address.",
+        schema::<NetworkAllowlistTested>,
+    )],
+});
+
 /// The routes' entries, for the route table `platformd` assembles.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
@@ -683,6 +852,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &CAPABILITIES,
         &SESSIONS,
         &CLOSE_SESSION,
+        &QUERIES,
+        &CANCEL_QUERY,
         &WORKLOAD,
         &TRUST_ROOTS,
         &POLICY_LIST,
@@ -691,6 +862,12 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &POLICY_GET,
         &POLICY_PATCH,
         &POLICY_DELETE,
+        &ALLOWLIST,
+        &ALLOWLIST_PUT,
+        &ALLOWLIST_TEST,
+        &REPORT_TOKEN_LIST,
+        &REPORT_TOKEN_CREATE,
+        &REPORT_TOKEN_REVOKE,
     ]
 }
 
@@ -719,6 +896,8 @@ where
         .mount(&CAPABILITIES, capabilities::get)?
         .mount(&SESSIONS, sessions::list)?
         .mount(&CLOSE_SESSION, sessions::close)?
+        .mount(&QUERIES, queries::list)?
+        .mount(&CANCEL_QUERY, queries::cancel)?
         .mount(&WORKLOAD, workload::get)?
         .mount(&TRUST_ROOTS, trust_roots::get)?
         .mount(&POLICY_LIST, policies::list)?
@@ -726,7 +905,13 @@ where
         .mount(&POLICY_CREATE, policies::create)?
         .mount(&POLICY_GET, policies::get)?
         .mount(&POLICY_PATCH, policies::patch)?
-        .mount(&POLICY_DELETE, policies::delete)
+        .mount(&POLICY_DELETE, policies::delete)?
+        .mount(&ALLOWLIST, network::get)?
+        .mount(&ALLOWLIST_PUT, network::put)?
+        .mount(&ALLOWLIST_TEST, network::test)?
+        .mount(&REPORT_TOKEN_LIST, report_tokens::list)?
+        .mount(&REPORT_TOKEN_CREATE, report_tokens::create)?
+        .mount(&REPORT_TOKEN_REVOKE, report_tokens::revoke)
 }
 
 fn caller(caught: Option<axum::Extension<Caller>>) -> Result<Caller, HttpError> {

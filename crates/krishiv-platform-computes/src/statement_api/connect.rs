@@ -16,6 +16,9 @@
 //!
 //! The writes group's engine role may also run client code and write outside the workspace's catalogs, which only the
 //! no-paths session refuses: the two always go together ([`groups`]), and the mode is confirmed before every plan.
+//! **A person's agent** reads over the member's Flight SQL instead ([`StatementEngine::agent_query`]): the
+//! platform's MCP server's certificate, one read-only call, no operation to keep or release.
+//!
 //! A table load's session ([`SessionMode::Load`]) has neither refusal. It is no statement's: the client sends no text into
 //! one, and only a load's own row names one ([`crate::statements::submitting`]), which no statement route reads.
 //!
@@ -61,9 +64,12 @@
 //! Every call but the submit is bounded by its caller; the submit ends with its answer or its connection.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use arrow_array::RecordBatch;
+use krishiv_platform_api::trace;
+use krishiv_platform_engine_client::flight::{Named, QueryClient, QueryError};
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{
     CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, Release, SessionMode,
@@ -71,22 +77,32 @@ use krishiv_platform_engine_client::{
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
+use tokio::sync::mpsc;
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::cursor::{PageCursor, Position, position};
 use super::engine::{
-    CancelAnswer, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress, StatementEngine,
-    StatementSigner, Submission, Submitted, Target, own_task,
+    AgentQuery, CancelAnswer, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress,
+    Queried, StatementEngine, StatementSigner, Submission, Submitted, Target, own_task,
 };
 use super::kept::is_kept;
 use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
-    NOT_BY_NAME, NOT_BY_NAME_MESSAGE, POSITION_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE,
-    READ_ONLY_POSITION_MESSAGE, groups,
+    NOT_BY_NAME, NOT_BY_NAME_MESSAGE, OPERATION_CANCELED, POSITION_MESSAGE, READ_ONLY,
+    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, groups,
 };
 use crate::statements::Sqlstate;
+
+use super::engine;
+
+mod keep;
+mod page;
+mod submit;
+
+use keep::OwnedIds;
+pub use page::{PAGE_RESPONSE_BUDGET, PAGE_WAIT};
 
 /// How often `progress` asks again while it waits.
 pub const POLL: Duration = Duration::from_millis(200);
@@ -131,6 +147,8 @@ impl Kept {
 
 struct Inner {
     tls: Option<TlsSource>,
+    /// The platform's MCP server's certificate, per member ([`ConnectEngine::with_agent_tls`]).
+    agent_tls: OnceLock<TlsSource>,
     signer: Option<Arc<dyn StatementSigner>>,
     keep_every: Duration,
     result_life: Duration,
@@ -192,6 +210,7 @@ impl ConnectEngine {
     ) -> Self {
         Self(Arc::new(Inner {
             tls,
+            agent_tls: OnceLock::new(),
             signer,
             keep_every,
             result_life,
@@ -199,6 +218,36 @@ impl ConnectEngine {
             clients: Mutex::new(HashMap::new()),
             kept: Mutex::new(HashMap::new()),
         }))
+    }
+
+    /// Runs [`StatementEngine::agent_query`] over Flight SQL, presenting `tls`'s material: the platform's MCP server's,
+    /// the one caller the member takes an agent's name from. Set once; a second call changes nothing.
+    #[must_use]
+    pub fn with_agent_tls(self, tls: TlsSource) -> Self {
+        let _ = self.0.agent_tls.set(tls);
+        self
+    }
+
+    async fn query(
+        tls: TlsMaterial,
+        address: &str,
+        who: Named<'_>,
+        sql: &str,
+        max_bytes: usize,
+        messages: &mpsc::Sender<Vec<u8>>,
+    ) -> Result<Queried, NoAnswer> {
+        let client = QueryClient::connect_lazy(address, Some(&tls)).map_err(no_answer)?;
+        Ok(match client.query(who, sql, max_bytes, messages).await {
+            Ok(cut) => Queried::Rows { cut },
+            Err(QueryError::TooLarge) => Queried::TooLarge,
+            Err(QueryError::Call(CallError::NotConfirmed(_))) => {
+                Queried::Refused(not_confirmed_failure())
+            }
+            Err(QueryError::Call(CallError::Engine(e))) => {
+                Queried::Refused(platform_words(as_failure(e, ErrorKept::default())))
+            }
+            Err(QueryError::Call(e)) => return Err(no_answer(e)),
+        })
     }
 
     fn client(&self, target: &Target) -> Result<EngineClient, NoAnswer> {
@@ -219,155 +268,6 @@ impl ConnectEngine {
             EngineClient::connect_lazy(address, tls)
         })
         .map_err(no_answer)
-    }
-
-    /// Keeps the operation attached from now on (one task an operation; a use moves its end).
-    fn keep(&self, target: &Target) {
-        let now = Instant::now();
-        let mut kept = lock(&self.0.kept);
-        if let Some(k) = kept.get_mut(&target.operation_id) {
-            k.used = now;
-        } else {
-            let task = Uuid::now_v7();
-            kept.insert(
-                target.operation_id,
-                Kept {
-                    task,
-                    used: now,
-                    ended: None,
-                },
-            );
-            tokio::spawn(self.clone().keep_task(target.clone(), task));
-        }
-    }
-
-    /// Ends the keep that read `read`: forgets the operation, unless it was used since (its end moved, so the keep
-    /// goes on: `false`) or another task keeps it now.
-    fn end_keep(&self, target: &Target, read: Kept) -> bool {
-        let mut kept = lock(&self.0.kept);
-        match kept.get(&target.operation_id) {
-            Some(k) if k.task != read.task => true,
-            Some(k) if k.used > read.used => false,
-            _ => {
-                kept.remove(&target.operation_id);
-                true
-            }
-        }
-    }
-
-    async fn keep_task(self, target: Target, task: Uuid) {
-        let owned = self.owned(&target);
-        loop {
-            tokio::time::sleep(self.0.keep_every).await;
-            let Some(kept) = lock(&self.0.kept)
-                .get(&target.operation_id)
-                .filter(|k| k.task == task)
-                .copied()
-            else {
-                return;
-            };
-            let over = kept.over(self.0.result_life);
-            let Ok(client) = self.client(&target) else {
-                if over && self.end_keep(&target, kept) {
-                    return;
-                }
-                continue;
-            };
-            let bound = self.0.keep_every.max(Duration::from_secs(1));
-            let state = tokio::time::timeout(bound, client.status(owned.ids())).await;
-            let gone = match state {
-                Ok(Ok(OperationState::Running | OperationState::Terminating)) => false,
-                Ok(Ok(OperationState::Succeeded | OperationState::Failed)) => {
-                    // The result's life counts from its end at the earliest, however long ago the last use was.
-                    kept.ended.is_some() && over
-                }
-                Ok(Ok(OperationState::Cancelled | OperationState::Unknown)) => true,
-                // No answer, or a refusal that may pass: ask again, until the result's life is over.
-                Ok(Err(CallError::Engine(ref e))) => session_unknown(e) || over,
-                Ok(Err(
-                    CallError::NoAnswer(_) | CallError::NotConfirmed(_) | CallError::OtherSession,
-                ))
-                | Err(_) => over,
-            };
-            if matches!(
-                state,
-                Ok(Ok(OperationState::Succeeded | OperationState::Failed))
-            ) && let Some(k) = lock(&self.0.kept).get_mut(&target.operation_id)
-            {
-                k.ended.get_or_insert_with(Instant::now);
-            }
-            if gone && self.end_keep(&target, kept) {
-                return;
-            }
-            // The stream is dropped at once; an answer that is an error is read at the next status.
-            let _ = tokio::time::timeout(bound, client.reattach(owned.ids(), None)).await;
-        }
-    }
-}
-
-/// The ids of a call, owned (the client borrows them).
-struct OwnedIds {
-    session: String,
-    operation: String,
-    user: String,
-    mode: SessionMode,
-    assertion: Option<String>,
-}
-
-impl ConnectEngine {
-    /// The ids of `target`'s calls in its own mode.
-    fn owned(&self, target: &Target) -> OwnedIds {
-        self.owned_as(target, target.mode)
-    }
-
-    /// The ids of `target`'s calls in `mode`, with the assertion for `mode`'s groups when the target acts for a
-    /// statement. One that cannot be signed is left out: the member then refuses the statement's catalogs.
-    fn owned_as(&self, target: &Target, mode: SessionMode) -> OwnedIds {
-        let assertion = match (&self.0.signer, target.act_as) {
-            (Some(signer), Some(act_as)) => {
-                signer.assertion(target.member_id, target.principal, groups(mode), act_as)
-            }
-            _ => None,
-        };
-        OwnedIds {
-            session: target.session_id.to_string(),
-            operation: target.operation_id.to_string(),
-            user: target.principal.to_string(),
-            mode,
-            assertion,
-        }
-    }
-}
-
-impl OwnedIds {
-    fn with_operation(&self, operation: Uuid) -> Self {
-        Self {
-            session: self.session.clone(),
-            operation: operation.to_string(),
-            user: self.user.clone(),
-            mode: self.mode,
-            assertion: self.assertion.clone(),
-        }
-    }
-
-    fn ids(&self) -> Ids<'_> {
-        Ids {
-            session_id: &self.session,
-            operation_id: &self.operation,
-            user_id: &self.user,
-            groups: groups(self.mode),
-            mode: self.mode,
-            assertion: self.assertion.as_deref(),
-            observed: None,
-        }
-    }
-
-    /// [`Self::ids`] in the session the engine calls `observed`, when the statement's session is kept.
-    fn observed<'a>(&'a self, observed: Option<&'a str>) -> Ids<'a> {
-        Ids {
-            observed,
-            ..self.ids()
-        }
     }
 }
 
@@ -414,13 +314,50 @@ fn no_answer(e: CallError) -> NoAnswer {
 /// The refusal of a statement whose compute's engine does not confirm its session's mode: its text was not sent
 /// (the client asks first), or its answer was dropped unread.
 fn not_confirmed() -> Submitted {
-    Submitted::Refused(EngineFailure {
+    Submitted::Refused(not_confirmed_failure())
+}
+
+fn not_confirmed_failure() -> EngineFailure {
+    EngineFailure {
         class: ENGINE_NOT_READ_ONLY.to_owned(),
         sqlstate: None,
         start: None,
         stop: None,
         message: ENGINE_NOT_READ_ONLY_MESSAGE.to_owned(),
-    })
+    }
+}
+
+/// The engine's error as a failure, with what it `kept` under the error's id.
+fn as_failure(e: EngineError, kept: ErrorKept) -> EngineFailure {
+    EngineFailure {
+        class: e
+            .class
+            .or(kept.class)
+            .unwrap_or_else(|| "INTERNAL_ERROR".to_owned()),
+        sqlstate: e.sqlstate.as_deref().and_then(Sqlstate::new),
+        start: kept.position.map(|p| p.0),
+        stop: kept.position.map(|p| p.1),
+        message: e.message,
+    }
+}
+
+/// `failure` in the platform's words: a refusal of the session's mode has the platform's own class and message;
+/// one of a place in the engine's files keeps its class.
+fn platform_words(mut failure: EngineFailure) -> EngineFailure {
+    if failure.class == "KRISHIV_MCP_STATEMENT_NOT_ALLOWED" {
+        READ_ONLY.clone_into(&mut failure.class);
+        READ_ONLY_MESSAGE.clone_into(&mut failure.message);
+    } else if failure.class == "KRISHIV_SESSION_MODE_NOT_ALLOWED" {
+        NOT_BY_NAME.clone_into(&mut failure.class);
+        NOT_BY_NAME_MESSAGE.clone_into(&mut failure.message);
+    } else if failure.class == "KRISHIV_SESSION_LIMIT" {
+        SESSION_LIMIT_MESSAGE.clone_into(&mut failure.message);
+    } else if failure.class == "KRISHIV_INSUFFICIENT_PERMISSIONS"
+        && failure.message.contains(" on path '")
+    {
+        NO_PATH_GRANT_MESSAGE.clone_into(&mut failure.message);
+    }
+    failure
 }
 
 /// The session is gone or was never opened (`INVALID_HANDLE.SESSION_NOT_FOUND`, `.SESSION_CLOSED`, ...).
@@ -434,192 +371,25 @@ pub(super) fn session_unknown(e: &EngineError) -> bool {
 const SESSION_LIMIT_MESSAGE: &str = "This compute holds as many sessions of yours as it allows: wait for your \
     running statements and job tasks to end, or cancel some, then run this again.";
 
-/// How many times one page read attaches again after a stream ended early or was taken over.
-const PAGE_ATTACHES: u32 = 4;
-
-/// The engine responses one page reads at most once it has rows (the last may pass it): under the engine's
-/// 10 MiB retry buffer, with room for what the engine sends ahead of a reader, so the last page read can be read
-/// again.
-pub const PAGE_RESPONSE_BUDGET: usize = 4 << 20;
-
-/// How long one page read waits in all for the engine's responses (a running statement's next batch) before it
-/// answers the rows it has, maybe none, with the next page at the same place. A finished result is all held, so its
-/// read never waits that long.
-pub const PAGE_WAIT: Duration = Duration::from_secs(5);
-
-/// What a page read answers for `e`, when the engine no longer holds the result or the position asked for.
-fn result_gone(e: &EngineError) -> Option<PageRead> {
-    if e.is("INVALID_CURSOR.POSITION_NOT_AVAILABLE") {
-        Some(PageRead::PositionGone)
-    } else if e.is("INVALID_HANDLE") || e.is("INVALID_CURSOR.POSITION_NOT_FOUND") {
-        Some(PageRead::Gone)
-    } else {
-        None
-    }
-}
-
 impl ConnectEngine {
-    /// The engine's error as the row's failure: class, SQLSTATE, position and message. The class is the status's,
-    /// or (long parameters leave it out there) the one the engine kept under the `errorId`.
-    /// A refusal of the session's mode has the platform's own class and words; one of a place in the engine's files
-    /// keeps its class.
+    /// The engine's error as the row's failure: class, SQLSTATE, position and message, in the platform's words
+    /// ([`platform_words`]). The class is the status's, or (long parameters leave it out there) the one the engine
+    /// kept under the `errorId`.
     pub(super) async fn failure(
         client: &EngineClient,
         ids: Ids<'_>,
         e: EngineError,
     ) -> EngineFailure {
-        let mut failure = Self::engine_failure(client, ids, e).await;
-        if failure.class == "KRISHIV_MCP_STATEMENT_NOT_ALLOWED" {
-            READ_ONLY.clone_into(&mut failure.class);
-            READ_ONLY_MESSAGE.clone_into(&mut failure.message);
-        } else if failure.class == "KRISHIV_SESSION_MODE_NOT_ALLOWED" {
-            NOT_BY_NAME.clone_into(&mut failure.class);
-            NOT_BY_NAME_MESSAGE.clone_into(&mut failure.message);
-        } else if failure.class == "KRISHIV_SESSION_LIMIT" {
-            SESSION_LIMIT_MESSAGE.clone_into(&mut failure.message);
-        } else if failure.class == "KRISHIV_INSUFFICIENT_PERMISSIONS"
-            && failure.message.contains(" on path '")
-        {
-            NO_PATH_GRANT_MESSAGE.clone_into(&mut failure.message);
-        }
-        failure
-    }
-
-    async fn engine_failure(client: &EngineClient, ids: Ids<'_>, e: EngineError) -> EngineFailure {
         let kept = match &e.error_id {
             Some(id) => client.error_details(ids, id).await.unwrap_or_default(),
             None => ErrorKept::default(),
         };
-        EngineFailure {
-            class: e
-                .class
-                .or(kept.class)
-                .unwrap_or_else(|| "INTERNAL_ERROR".to_owned()),
-            sqlstate: e.sqlstate.as_deref().and_then(Sqlstate::new),
-            start: kept.position.map(|p| p.0),
-            stop: kept.position.map(|p| p.1),
-            message: e.message,
-        }
-    }
-
-    async fn takes_writes_inner(&self, target: &Target) -> Result<bool, NoAnswer> {
-        let client = self.client(target)?;
-        let writes = self.owned_as(target, SessionMode::Write);
-        match client.confirm_mode(writes.ids()).await {
-            Ok(()) => Ok(true),
-            // An engine without the mode; a member that does not know the writes group refuses the caller.
-            Err(CallError::NotConfirmed(_) | CallError::Engine(_)) => Ok(false),
-            Err(e @ (CallError::NoAnswer(_) | CallError::OtherSession)) => Err(no_answer(e)),
-        }
-    }
-
-    /// `kept`: the engine's id of the kept session, and whether to set the submission's position.
-    async fn submit_inner(
-        &self,
-        submission: &Submission,
-        kept: Option<(&str, bool)>,
-    ) -> Result<Submitted, NoAnswer> {
-        let target = &submission.target;
-        let client = self.client(target)?;
-        let owned = self.owned(target);
-        let observed = kept.map(|(server_id, _)| server_id);
-        if kept.is_none_or(|(_, moves)| moves)
-            && let Some(position) =
-                position(submission.catalog.as_deref(), submission.schema.as_deref())
-        {
-            let own = owned.with_operation(Uuid::now_v7());
-            let answered = match &position {
-                Position::Sql(sql) => client.execute_sql(own.observed(observed), sql, false).await,
-                Position::Catalog(name) => {
-                    client
-                        .set_current_catalog(own.observed(observed), name)
-                        .await
-                }
-            };
-            let drained = match answered {
-                Ok(mut stream) => loop {
-                    match stream.message().await {
-                        Ok(Some(_)) => {}
-                        Err(status) => break Err(CallError::from(status)),
-                        Ok(None) => break Ok(()),
-                    }
-                },
-                Err(e) => Err(e),
-            };
-            match drained {
-                Ok(()) => {}
-                Err(CallError::Engine(e)) => {
-                    let mut failure = Self::failure(&client, own.ids(), e).await;
-                    // Its position is in the `USE`, a text the caller never sent.
-                    (failure.start, failure.stop) = (None, None);
-                    match failure.class.as_str() {
-                        "KRISHIV_UNSUPPORTED_FEATURE"
-                            if submission.catalog.is_some() && submission.schema.is_some() =>
-                        {
-                            POSITION_MESSAGE.clone_into(&mut failure.message);
-                        }
-                        READ_ONLY => {
-                            READ_ONLY_POSITION_MESSAGE.clone_into(&mut failure.message);
-                        }
-                        _ => {}
-                    }
-                    return Ok(Submitted::Refused(failure));
-                }
-                Err(CallError::NotConfirmed(_)) => return Ok(not_confirmed()),
-                Err(e) => return Err(no_answer(e)),
-            }
-        }
-        let sent = async {
-            let (text, parameters) = (&submission.text, &submission.parameters);
-            let mut stream = client
-                .execute_sql_with(owned.observed(observed), text, parameters, true)
-                .await?;
-            Ok(stream.message().await.map(|_| ())?)
-        };
-        self.submitted(target, &client, &owned, sent.await).await
-    }
-
-    async fn submit_load_inner(&self, t: &Target, load: LoadPlan) -> Result<Submitted, NoAnswer> {
-        let client = self.client(t)?;
-        let owned = self.owned(t);
-        let sent = async {
-            let mut stream = client.execute_load(owned.ids(), load).await?;
-            Ok(stream.message().await.map(|_| ())?)
-        };
-        self.submitted(t, &client, &owned, sent.await).await
-    }
-
-    /// What the engine's first message says of a submitted operation.
-    async fn submitted(
-        &self,
-        target: &Target,
-        client: &EngineClient,
-        owned: &OwnedIds,
-        first: Result<(), CallError>,
-    ) -> Result<Submitted, NoAnswer> {
-        match first {
-            Ok(()) => {
-                self.keep(target);
-                Ok(Submitted::Accepted {
-                    engine_handle: None,
-                })
-            }
-            Err(CallError::Engine(e)) if e.is("INVALID_HANDLE.OPERATION_ALREADY_EXISTS") => {
-                Ok(Submitted::Known)
-            }
-            Err(CallError::Engine(e)) if e.is("INVALID_HANDLE.OPERATION_ABANDONED") => {
-                Ok(Submitted::Abandoned)
-            }
-            Err(CallError::Engine(e)) => Ok(Submitted::Refused(
-                Self::failure(client, owned.ids(), e).await,
-            )),
-            Err(CallError::NotConfirmed(_)) => Ok(not_confirmed()),
-            Err(e) => Err(no_answer(e)),
-        }
+        platform_words(as_failure(e, kept))
     }
 
     /// The failed operation's error: reattaches replay what the engine holds and end with it. An engine that no
     /// longer has it (the operation was abandoned or released since) still said `FAILED`: [`ERROR_LOST`].
+    /// An operation that a cancel stopped can end `FAILED` with [`OPERATION_CANCELED`]: that one is cancelled.
     async fn failed(&self, client: &EngineClient, owned: &OwnedIds) -> Result<Progress, NoAnswer> {
         let mut last: Option<String> = None;
         let error = loop {
@@ -649,6 +419,9 @@ impl ConnectEngine {
             Some(CallError::Engine(e)) if e.is("INVALID_CURSOR.DISCONNECTED") => Err(NoAnswer(
                 "another stream of the operation was attached".into(),
             )),
+            // The cancel won over the statement's end, and the engine recorded it as the error: nothing failed. A
+            // killed or limited query has another class.
+            Some(CallError::Engine(e)) if e.is(OPERATION_CANCELED) => Ok(Progress::Cancelled),
             Some(CallError::Engine(e)) if !e.is("INVALID_HANDLE") && !e.is("INVALID_CURSOR") => Ok(
                 Progress::Failed(Self::failure(client, owned.ids(), e).await),
             ),
@@ -693,166 +466,6 @@ impl ConnectEngine {
         }
     }
 
-    async fn page_inner(
-        &self,
-        target: &Target,
-        cursor: Option<&str>,
-        known: Option<&ResultTypes>,
-        limits: PageLimits,
-    ) -> Result<PageRead, NoAnswer> {
-        let start = match cursor {
-            None => PageCursor {
-                after: None,
-                skip: 0,
-            },
-            Some(token) => match PageCursor::parse(token) {
-                Some(c) => c,
-                None => return Ok(PageRead::Gone),
-            },
-        };
-        let client = self.client(target)?;
-        let page_wait = self.0.page_wait.min(limits.wait);
-        // A read is a use: the result's life counts from it.
-        self.keep(target);
-        let owned = self.owned(target);
-        let mut last = start.after;
-        let mut skip = start.skip;
-        let mut filling = Filling::default();
-        let mut read_bytes = 0usize;
-        let mut attaches = 0;
-        // Only the time spent waiting for the engine counts, not converting what it sent.
-        let mut waited = Duration::ZERO;
-        // The result's schema comes once, in its first response: read here only by a page that starts there.
-        let mut read_types: Option<ResultTypes> = None;
-        let page = |filling: Filling, next: Option<PageCursor>, types: Option<ResultTypes>| {
-            Ok(PageRead::Page(Page {
-                columns: filling.columns.unwrap_or_default(),
-                rows: filling.rows,
-                next_cursor: next.map(|c| c.token()),
-                oversized_row: filling.oversized_row,
-                types,
-            }))
-        };
-        'attach: loop {
-            attaches += 1;
-            let attach = client.reattach(owned.ids(), last.as_deref());
-            let attached = if attaches == 1 {
-                // The first attach is the read itself: the caller's bound ends it, and that is no answer.
-                attach.await
-            } else {
-                // A later one takes from the page's wait, so a slow engine cannot hold back the rows it has sent.
-                let patience = filling.patience(limits, page_wait.saturating_sub(waited));
-                let asked = Instant::now();
-                let attached = tokio::time::timeout(patience, attach).await;
-                waited += asked.elapsed();
-                let Ok(attached) = attached else {
-                    let next = PageCursor {
-                        after: last.clone(),
-                        skip,
-                    };
-                    return page(filling, Some(next), read_types);
-                };
-                attached
-            };
-            let mut stream = match attached {
-                Ok(stream) => stream,
-                Err(CallError::Engine(e)) => match stream_error(&e, attaches)? {
-                    Some(answer) => return Ok(answer),
-                    None => continue 'attach,
-                },
-                Err(e) => return Err(no_answer(e)),
-            };
-            loop {
-                // A full page waits for nothing more: it takes only a response the stream already has (the end of
-                // the result, so a last page names no next one).
-                let patience = filling.patience(limits, page_wait.saturating_sub(waited));
-                let asked = Instant::now();
-                let message = tokio::time::timeout(patience, stream.message()).await;
-                waited += asked.elapsed();
-                let Ok(message) = message else {
-                    // Nothing more yet: the rows so far, the next page from here.
-                    let next = PageCursor {
-                        after: last.clone(),
-                        skip,
-                    };
-                    return page(filling, Some(next), read_types);
-                };
-                let response = match message {
-                    Ok(Some(r)) => r,
-                    Ok(None) if attaches < PAGE_ATTACHES => continue 'attach,
-                    Ok(None) => {
-                        return Err(NoAnswer(
-                            "the engine ended the result's stream before its end".into(),
-                        ));
-                    }
-                    Err(status) => match CallError::from(status) {
-                        CallError::Engine(e) => match stream_error(&e, attaches)? {
-                            Some(answer) => return Ok(answer),
-                            None => continue 'attach,
-                        },
-                        e => return Err(no_answer(e)),
-                    },
-                };
-                if response.result_complete.is_some() {
-                    return page(filling, None, read_types);
-                }
-                if !filling.rows.is_empty() && read_bytes >= PAGE_RESPONSE_BUDGET {
-                    let next = PageCursor {
-                        after: last.clone(),
-                        skip: 0,
-                    };
-                    return page(filling, Some(next), read_types);
-                }
-                read_bytes = read_bytes.saturating_add(response.size());
-                if let Some(schema) = &response.schema {
-                    read_types = Some(ResultTypes::of(schema));
-                }
-                let Some(batch) = response.arrow_batch else {
-                    last = Some(response.response_id);
-                    continue;
-                };
-                if filling.full(limits) && batch.row_count > 0 {
-                    // A full page reads only to see whether the result ends here: a batch with rows is the next
-                    // page's, not decoded for this one (a batch that says it has none is decoded, as any other).
-                    let next = PageCursor {
-                        after: last.clone(),
-                        skip,
-                    };
-                    return page(filling, Some(next), read_types);
-                }
-                // Decoding and converting rows is CPU work: off the async workers.
-                let types = read_types.clone().or_else(|| known.cloned());
-                let mut taking = std::mem::take(&mut filling);
-                let (taken, stop) = tokio::task::spawn_blocking(move || {
-                    let stop = taking.take(&batch.data, types.as_ref(), skip, limits);
-                    (taking, stop)
-                })
-                .await
-                .map_err(|e| {
-                    NoAnswer(
-                        Cause::new("a page's conversion did not finish: ")
-                            .length_of(&e.to_string()),
-                    )
-                })?;
-                filling = taken;
-                match stop {
-                    Err(e) => return row_failed(e),
-                    Ok(Some(Stop::TooLarge(bytes))) => return Ok(PageRead::RowTooLarge { bytes }),
-                    Ok(Some(Stop::Full(k))) => {
-                        let next = PageCursor {
-                            after: last.clone(),
-                            skip: k,
-                        };
-                        return page(filling, Some(next), read_types);
-                    }
-                    Ok(None) => {}
-                }
-                last = Some(response.response_id);
-                skip = 0;
-            }
-        }
-    }
-
     async fn cancel_inner(&self, target: &Target) -> Result<CancelAnswer, NoAnswer> {
         let client = self.client(target)?;
         let owned = self.owned(target);
@@ -875,128 +488,6 @@ impl ConnectEngine {
             Err(CallError::Engine(e)) if session_unknown(&e) => Ok(CancelAnswer::Unknown),
             Err(e) => Err(no_answer(e)),
         }
-    }
-}
-
-/// What an engine error met while reading a page answers; `Ok(None)`: attach again (the stream was taken over,
-/// and attaches are left), no answer once they are not. A result the engine no longer holds is gone; any other
-/// error of the engine's is the operation's own (it failed or was cancelled while its pages were read):
-/// [`PageRead::Ended`], so the route asks the operation's end, never "no answer".
-fn stream_error(e: &EngineError, attaches: u32) -> Result<Option<PageRead>, NoAnswer> {
-    if let Some(gone) = result_gone(e) {
-        return Ok(Some(gone));
-    }
-    if e.is("INVALID_CURSOR.DISCONNECTED") {
-        return if attaches < PAGE_ATTACHES {
-            Ok(None)
-        } else {
-            Err(NoAnswer(
-                "the result's stream was taken over at every attach".into(),
-            ))
-        };
-    }
-    Ok(Some(PageRead::Ended(
-        e.class
-            .clone()
-            .unwrap_or_else(|| format!("gRPC {:?}", e.code)),
-    )))
-}
-
-/// A page as it fills: its columns (the first batch's), rows, their bytes, and whether its one row is over the
-/// page's bytes.
-#[derive(Debug, Default)]
-struct Filling {
-    columns: Option<Vec<super::engine::Column>>,
-    rows: Vec<Vec<serde_json::Value>>,
-    bytes: u64,
-    oversized_row: bool,
-}
-
-/// Where [`Filling::take`] stopped inside a batch.
-#[derive(Debug, PartialEq, Eq)]
-enum Stop {
-    /// The page is full before row `k` of the batch: the next page starts there.
-    Full(usize),
-    /// The page's first row is over the row limit.
-    TooLarge(u64),
-}
-
-impl Filling {
-    /// No row fits any more, not even the smallest of these columns.
-    fn full(&self, limits: PageLimits) -> bool {
-        !self.fits(self.smallest_row(), limits)
-    }
-
-    /// Whether a row of `size` bytes fits: under the row cap, and within the bytes unless it is the first.
-    fn fits(&self, size: u64, limits: PageLimits) -> bool {
-        self.rows.len() < usize::try_from(limits.rows).unwrap_or(usize::MAX)
-            && (self.rows.is_empty() || self.bytes.saturating_add(size) <= limits.bytes)
-    }
-
-    /// The fewest bytes a row of these columns takes as JSON: the brackets, a byte a value, the commas between.
-    fn smallest_row(&self) -> u64 {
-        let columns = self.columns.as_ref().map_or(0, Vec::len);
-        let columns = u64::try_from(columns).unwrap_or(u64::MAX);
-        columns
-            .saturating_mul(2)
-            .saturating_sub(1)
-            .saturating_add(2)
-    }
-
-    /// How long the page still waits for the engine, `left` of its wait: a full one waits for nothing.
-    fn patience(&self, limits: PageLimits, left: Duration) -> Duration {
-        if self.full(limits) {
-            Duration::ZERO
-        } else {
-            left
-        }
-    }
-
-    /// Converts the batch's rows from `skip` on until the page is full; rows before the skip and after the page
-    /// cost nothing, however many the batch has. `Some` where it stopped inside the batch.
-    fn take(
-        &mut self,
-        data: &[u8],
-        types: Option<&ResultTypes>,
-        skip: usize,
-        limits: PageLimits,
-    ) -> Result<Option<Stop>, RowError> {
-        let mut decoded = rows::decode(data, types)?;
-        let end = decoded.len();
-        self.columns
-            .get_or_insert(std::mem::take(&mut decoded.columns));
-        for k in skip..end {
-            // Before the conversion: a row the page cannot take is the next page's, and so is its error.
-            if self.full(limits) {
-                return Ok(Some(Stop::Full(k)));
-            }
-            let Some(converted) = decoded.row(k) else {
-                break;
-            };
-            let (row, size) = converted?;
-            if size > limits.row_bytes {
-                return Ok(Some(if self.rows.is_empty() {
-                    Stop::TooLarge(size)
-                } else {
-                    Stop::Full(k)
-                }));
-            }
-            if !self.fits(size, limits) {
-                return Ok(Some(Stop::Full(k)));
-            }
-            self.oversized_row = size > limits.bytes;
-            self.bytes = self.bytes.saturating_add(size);
-            self.rows.push(row);
-        }
-        Ok(None)
-    }
-}
-
-/// A row the page cannot show is a definite answer naming its type; a batch that does not read is no answer.
-fn row_failed(e: RowError) -> Result<PageRead, NoAnswer> {
-    match e {
-        RowError::NotShown(what) => Ok(PageRead::NotShown(what)),
-        RowError::Broken(cause) => Err(NoAnswer(cause)),
     }
 }
 
@@ -1085,931 +576,22 @@ impl StatementEngine for ConnectEngine {
     fn cancel<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<CancelAnswer, NoAnswer>> {
         Box::pin(self.cancel_inner(target))
     }
+
+    fn agent_query<'a>(
+        &'a self,
+        member_id: Uuid,
+        address: &'a str,
+        who: Named<'a>,
+        sql: &'a str,
+        max_bytes: usize,
+        messages: mpsc::Sender<Vec<u8>>,
+    ) -> Option<AgentQuery<'a>> {
+        let source = self.0.agent_tls.get()?;
+        Some(Box::pin(async move {
+            Self::query(source(member_id)?, address, who, sql, max_bytes, &messages).await
+        }))
+    }
 }
 
 #[cfg(test)]
-mod tests {
-    use std::collections::HashMap;
-    use std::time::Duration;
-
-    use krishiv_platform_engine_client::fake::{self, Fake, Op};
-    use krishiv_platform_engine_client::proto::{
-        OPERATION_STATE_CANCELLED, OPERATION_STATE_SUCCEEDED,
-    };
-    use krishiv_platform_engine_client::{CallError, EngineClient, TlsMaterial};
-    use uuid::Uuid;
-
-    use crate::statement_api::PAGE_WAIT;
-
-    use super::{
-        CLIENT_IDLE, ConnectEngine, Filling, Instant, Kept, Mutex, NoAnswer, PageLimits, PageRead,
-        Progress, ResultTypes, RowError, StatementEngine, Stop, Submission, Target, cached, lock,
-    };
-
-    const KEEP: Duration = Duration::from_millis(50);
-    const LIFE: Duration = Duration::from_secs(2);
-    const WAIT: Duration = Duration::from_millis(300);
-
-    async fn running() -> Result<(Fake, ConnectEngine, Target), Box<dyn std::error::Error>> {
-        running_waiting(WAIT).await
-    }
-
-    /// [`running`] with the engine's page wait `wait`.
-    async fn running_waiting(
-        wait: Duration,
-    ) -> Result<(Fake, ConnectEngine, Target), Box<dyn std::error::Error>> {
-        let (fake, address) = fake::serve().await?;
-        let target = Target {
-            member_id: Uuid::now_v7(),
-            address: address.to_string(),
-            principal: Uuid::now_v7(),
-            session_id: Uuid::now_v7(),
-            operation_id: Uuid::now_v7(),
-            mode: krishiv_platform_engine_client::SessionMode::Read,
-            engine_handle: None,
-            act_as: None,
-        };
-        let engine = ConnectEngine::with(None, None, KEEP, LIFE, wait);
-        let submission = Submission {
-            target: target.clone(),
-            text: "RUNNING".to_owned(),
-            catalog: None,
-            schema: None,
-            parameters: Default::default(),
-        };
-        engine.submit(&submission).await?;
-        Ok((fake, engine, target))
-    }
-
-    fn set(fake: &Fake, target: &Target, state: i32) {
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            op.state = state;
-        }
-    }
-
-    #[tokio::test]
-    async fn a_result_lives_from_its_end_however_long_ago_its_last_use()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let (fake, engine, target) = running().await?;
-        tokio::time::sleep(LIFE * 2).await;
-        set(&fake, &target, OPERATION_STATE_SUCCEEDED);
-        tokio::time::sleep(KEEP * 3).await;
-        assert!(lock(&engine.0.kept).contains_key(&target.operation_id));
-        assert_eq!(
-            engine.progress(&target, Duration::ZERO).await?,
-            Progress::Succeeded { row_count: None }
-        );
-        // Then the keep ends by itself, and leaves the session to the row's removal.
-        for _ in 0..100 {
-            if lock(&engine.0.kept).is_empty() {
-                break;
-            }
-            tokio::time::sleep(KEEP).await;
-        }
-        assert!(lock(&engine.0.kept).is_empty());
-        assert!(fake.lock().released_sessions.is_empty());
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_cancel_on_the_engines_side_is_answered_as_one()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let (fake, engine, target) = running().await?;
-        set(&fake, &target, OPERATION_STATE_CANCELLED);
-        tokio::time::sleep(KEEP * 4).await;
-        assert!(lock(&engine.0.kept).is_empty());
-        assert_eq!(
-            engine.progress(&target, Duration::ZERO).await?,
-            Progress::Cancelled
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_keep_that_is_always_refused_ends() -> Result<(), Box<dyn std::error::Error>> {
-        let (fake, engine, target) = running().await?;
-        fake.lock().refuse_status = true;
-        tokio::time::sleep(KEEP * 3).await;
-        assert!(
-            lock(&engine.0.kept).contains_key(&target.operation_id),
-            "not yet"
-        );
-        tokio::time::sleep(LIFE * 2).await;
-        assert!(lock(&engine.0.kept).is_empty());
-        Ok(())
-    }
-
-    #[test]
-    fn a_keep_ends_unless_used_since_and_never_another_tasks() {
-        let engine = ConnectEngine::with(None, None, KEEP, LIFE, WAIT);
-        let target = Target {
-            member_id: Uuid::nil(),
-            address: "127.0.0.1:1".to_owned(),
-            principal: Uuid::nil(),
-            session_id: Uuid::nil(),
-            operation_id: Uuid::nil(),
-            mode: krishiv_platform_engine_client::SessionMode::Read,
-            engine_handle: None,
-            act_as: None,
-        };
-        let read = Kept {
-            task: Uuid::now_v7(),
-            used: Instant::now(),
-            ended: None,
-        };
-        let used = Kept {
-            used: read.used + KEEP,
-            ..read
-        };
-        let insert = |k| lock(&engine.0.kept).insert(target.operation_id, k);
-        insert(used);
-        assert!(!engine.end_keep(&target, read), "used since the read");
-        assert!(engine.end_keep(&target, used));
-        assert!(lock(&engine.0.kept).is_empty());
-        let other = Kept {
-            task: Uuid::now_v7(),
-            ..used
-        };
-        insert(other);
-        assert!(engine.end_keep(&target, read), "the old task ends");
-        assert!(
-            !lock(&engine.0.kept).is_empty(),
-            "the new one's entry stays"
-        );
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn a_keep_whose_client_cannot_be_built_ends() {
-        let source: super::TlsSource = std::sync::Arc::new(|_| Ok(material("not PEM")));
-        let engine = ConnectEngine::with(Some(source), None, KEEP, LIFE, WAIT);
-        engine.keep(&Target {
-            member_id: Uuid::nil(),
-            address: "127.0.0.1:1".to_owned(),
-            principal: Uuid::nil(),
-            session_id: Uuid::nil(),
-            operation_id: Uuid::nil(),
-            mode: krishiv_platform_engine_client::SessionMode::Read,
-            engine_handle: None,
-            act_as: None,
-        });
-        tokio::time::sleep(LIFE / 2).await;
-        assert!(!lock(&engine.0.kept).is_empty());
-        tokio::time::sleep(LIFE).await;
-        assert!(lock(&engine.0.kept).is_empty());
-    }
-
-    #[tokio::test]
-    async fn the_source_is_asked_for_the_targets_member_and_its_refusal_is_the_answer() {
-        let asked = std::sync::Arc::new(Mutex::new(Vec::new()));
-        let seen = std::sync::Arc::clone(&asked);
-        let source: super::TlsSource = std::sync::Arc::new(move |member| {
-            lock(&seen).push(member);
-            Err(NoAnswer("no program certificate".into()))
-        });
-        let engine = ConnectEngine::with(Some(source), None, KEEP, LIFE, WAIT);
-        let member = Uuid::new_v4();
-        let target = Target {
-            member_id: member,
-            address: "127.0.0.1:1".to_owned(),
-            principal: Uuid::nil(),
-            session_id: Uuid::nil(),
-            operation_id: Uuid::nil(),
-            mode: krishiv_platform_engine_client::SessionMode::Read,
-            engine_handle: None,
-            act_as: None,
-        };
-        let answer = engine.cancel(&target).await;
-        assert_eq!(
-            answer,
-            Err(NoAnswer("no program certificate".into())),
-            "no call is made without the material"
-        );
-        assert_eq!(*lock(&asked), vec![member]);
-        assert!(lock(&engine.0.clients).is_empty(), "no client was built");
-    }
-
-    fn material(cert: &str) -> TlsMaterial {
-        TlsMaterial {
-            ca_pem: String::new(),
-            cert_pem: cert.to_owned(),
-            key_pem: String::new().into(),
-            domain: "member".to_owned(),
-        }
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn renewed_material_replaces_a_client_and_an_idle_one_is_dropped() -> Result<(), CallError>
-    {
-        let built = std::cell::Cell::new(0);
-        let mut clients = HashMap::new();
-        let get = |clients: &mut HashMap<_, _>, address: &str, cert: &str| {
-            cached(clients, address, Some(material(cert)), |tls| {
-                assert!(tls.is_some_and(|t| t.cert_pem == cert));
-                built.set(built.get() + 1);
-                EngineClient::connect_lazy("127.0.0.1:1", None)
-            })
-            .map(|_| built.get())
-        };
-        assert_eq!(get(&mut clients, "a", "old")?, 1);
-        assert_eq!(get(&mut clients, "a", "old")?, 1, "the cached one");
-        assert_eq!(get(&mut clients, "a", "new")?, 2, "renewed");
-        assert_eq!(get(&mut clients, "a", "new")?, 2);
-        tokio::time::advance(CLIENT_IDLE / 2).await;
-        assert_eq!(get(&mut clients, "b", "new")?, 3);
-        assert_eq!(clients.len(), 2);
-        tokio::time::advance(CLIENT_IDLE / 2).await;
-        assert_eq!(get(&mut clients, "b", "new")?, 3);
-        assert!(!clients.contains_key("a"), "idle");
-        Ok(())
-    }
-
-    /// One engine batch: an IPC stream of `n` rows, `id` from `first`, `text` `"x"` repeated `width` times.
-    fn batch(first: i64, n: i64, width: usize) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
-        use arrow_array::{ArrayRef, Int64Array, RecordBatch, StringArray};
-        use arrow_schema::{DataType, Field, Schema};
-        let schema = std::sync::Arc::new(Schema::new(vec![
-            Field::new("id", DataType::Int64, false),
-            Field::new("text", DataType::Utf8, true),
-        ]));
-        let ids: ArrayRef = std::sync::Arc::new(Int64Array::from_iter_values(first..first + n));
-        let texts: ArrayRef = std::sync::Arc::new(StringArray::from_iter_values(
-            (0..n).map(|_| "x".repeat(width)),
-        ));
-        let batch = RecordBatch::try_new(std::sync::Arc::clone(&schema), vec![ids, texts])?;
-        let mut out = Vec::new();
-        let mut writer = arrow_ipc::writer::StreamWriter::try_new(&mut out, &schema)?;
-        writer.write(&batch)?;
-        writer.finish()?;
-        drop(writer);
-        Ok(out)
-    }
-
-    /// A succeeded operation whose responses are these batches (`(first id, rows, text width)`), then the end.
-    async fn result(
-        batches: &[(i64, i64, usize)],
-    ) -> Result<(Fake, ConnectEngine, Target), Box<dyn std::error::Error>> {
-        use krishiv_platform_engine_client::proto::{
-            ArrowBatch, ExecutePlanResponse, ResultComplete,
-        };
-        let (fake, engine, target) = running().await?;
-        let mut responses = Vec::new();
-        for (k, (first, n, width)) in batches.iter().enumerate() {
-            responses.push(ExecutePlanResponse {
-                response_id: format!("r{k}"),
-                arrow_batch: Some(ArrowBatch {
-                    row_count: *n,
-                    data: batch(*first, *n, *width)?,
-                    start_offset: None,
-                }),
-                ..ExecutePlanResponse::default()
-            });
-        }
-        responses.push(ExecutePlanResponse {
-            response_id: "end".to_owned(),
-            result_complete: Some(ResultComplete {}),
-            ..ExecutePlanResponse::default()
-        });
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            op.state = OPERATION_STATE_SUCCEEDED;
-            op.responses = responses;
-        }
-        Ok((fake, engine, target))
-    }
-
-    const ROWS_2: PageLimits = PageLimits {
-        rows: 2,
-        bytes: 1 << 20,
-        row_bytes: 2 << 20,
-        wait: PAGE_WAIT,
-    };
-
-    fn ids(read: &PageRead) -> (Vec<String>, Option<String>) {
-        match read {
-            PageRead::Page(p) => (
-                p.rows
-                    .iter()
-                    .map(|r| r.first().map(ToString::to_string).unwrap_or_default())
-                    .collect(),
-                p.next_cursor.clone(),
-            ),
-            other => (vec![format!("{other:?}")], None),
-        }
-    }
-
-    /// The rows from the cursor `next` to the end of the result. A full page sees the end only when its response is
-    /// there already, so a test follows the cursors and never asserts that a full page names none.
-    async fn rest(
-        engine: &ConnectEngine,
-        target: &Target,
-        mut next: Option<String>,
-        limits: PageLimits,
-    ) -> Result<Vec<String>, NoAnswer> {
-        let mut all = Vec::new();
-        for _ in 0..10 {
-            let Some(cursor) = next else {
-                return Ok(all);
-            };
-            let (rows, after) = ids(&engine.page(target, Some(&cursor), None, limits).await?);
-            all.extend(rows);
-            next = after;
-        }
-        Err(NoAnswer("the cursors do not end".into()))
-    }
-
-    #[tokio::test]
-    async fn pages_are_cut_on_row_boundaries_inside_batches_and_can_be_read_again()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let (_fake, engine, target) = result(&[(0, 3, 1), (3, 3, 1)]).await?;
-        let first = engine.page(&target, None, None, ROWS_2).await?;
-        let PageRead::Page(page) = &first else {
-            return Err(format!("{first:?}").into());
-        };
-        assert_eq!(
-            page.columns
-                .iter()
-                .map(|c| (c.name.as_str(), c.type_name.as_str(), c.nullable))
-                .collect::<Vec<_>>(),
-            [("id", "bigint", false), ("text", "string", true)]
-        );
-        assert_eq!(
-            page.rows[0],
-            [serde_json::json!("0"), serde_json::json!("x")]
-        );
-        assert!(!page.oversized_row);
-        let (rows, next) = ids(&first);
-        assert_eq!(
-            (rows, next.as_deref()),
-            (vec!["\"0\"".into(), "\"1\"".into()], Some("2."))
-        );
-        let second = engine.page(&target, next.as_deref(), None, ROWS_2).await?;
-        let (rows, next2) = ids(&second);
-        assert_eq!(
-            (rows, next2.as_deref()),
-            (vec!["\"2\"".into(), "\"3\"".into()], Some("1.r0"))
-        );
-        assert_eq!(
-            engine.page(&target, next.as_deref(), None, ROWS_2).await?,
-            second,
-            "read again"
-        );
-        assert_eq!(
-            rest(&engine, &target, next2, ROWS_2).await?,
-            ["\"4\"", "\"5\""],
-            "the cursors end with the result"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn pages_cut_at_batch_ends_pass_an_empty_batch_and_end()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let (_fake, engine, target) = result(&[(0, 2, 1), (2, 0, 1), (2, 2, 1)]).await?;
-        let (rows, next) = ids(&engine.page(&target, None, None, ROWS_2).await?);
-        assert_eq!(rows, ["\"0\"", "\"1\""]);
-        assert_eq!(
-            rest(&engine, &target, next, ROWS_2).await?,
-            ["\"2\"", "\"3\""],
-            "the empty batch adds no row"
-        );
-        Ok(())
-    }
-
-    #[test]
-    fn a_full_page_converts_no_row_of_the_next_one() -> Result<(), Box<dyn std::error::Error>> {
-        use arrow_array::{ArrayRef, RecordBatch, TimestampMicrosecondArray};
-        let times: ArrayRef =
-            std::sync::Arc::new(TimestampMicrosecondArray::from(vec![0, 1, i64::MAX]));
-        let batch = RecordBatch::try_from_iter([("t", times)])?;
-        let mut data = Vec::new();
-        let mut writer = arrow_ipc::writer::StreamWriter::try_new(&mut data, &batch.schema())?;
-        writer.write(&batch)?;
-        writer.finish()?;
-        drop(writer);
-        let mut page = Filling::default();
-        assert_eq!(page.take(&data, None, 0, ROWS_2), Ok(Some(Stop::Full(2))));
-        assert_eq!(page.rows.len(), 2, "the rows before the one it cannot show");
-        let next = Filling::default().take(&data, None, 2, ROWS_2);
-        assert!(matches!(next, Err(RowError::NotShown(_))), "{next:?}");
-        Ok(())
-    }
-
-    #[test]
-    fn a_page_is_full_once_its_smallest_row_does_not_fit() {
-        let column = |name: &str| super::super::engine::Column {
-            name: name.to_owned(),
-            type_name: "int".to_owned(),
-            nullable: true,
-        };
-        // The smallest row of two columns is `[1,2]`.
-        let page = |bytes| Filling {
-            columns: Some(vec![column("a"), column("b")]),
-            rows: vec![vec![]],
-            bytes,
-            oversized_row: false,
-        };
-        let limits = PageLimits {
-            rows: 10,
-            bytes: 100,
-            row_bytes: 100,
-            wait: PAGE_WAIT,
-        };
-        assert!(!page(95).full(limits));
-        assert!(page(96).full(limits));
-        assert!(!Filling::default().full(PageLimits { bytes: 0, ..limits }));
-    }
-
-    #[tokio::test]
-    async fn an_attach_the_engine_stalls_does_not_hold_back_the_rows_read()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let (fake, engine, target) = result(&[(0, 1, 1), (1, 1, 1)]).await?;
-        {
-            // The first stream ends after `r0`; the attach after it is never answered.
-            let mut st = fake.lock();
-            st.stalled_after = Some("r0".to_owned());
-            if let Some(op) = st.ops.get_mut(&target.operation_id.to_string()) {
-                op.responses.truncate(1);
-            }
-        }
-        let limits = PageLimits { rows: 10, ..ROWS_2 };
-        let read = engine.page(&target, None, None, limits);
-        let (rows, next) = ids(&tokio::time::timeout(Duration::from_secs(30), read).await??);
-        assert_eq!(
-            (rows, next.as_deref()),
-            (vec!["\"0\"".to_owned()], Some("0.r0"))
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_row_over_the_page_bytes_is_a_page_alone_and_one_over_the_row_limit_is_refused()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let limits = PageLimits {
-            rows: 100,
-            bytes: 100,
-            row_bytes: 1000,
-            wait: PAGE_WAIT,
-        };
-        let (_fake, engine, target) =
-            result(&[(0, 1, 10), (1, 1, 500), (2, 1, 10), (3, 1, 2000)]).await?;
-        let (rows, next) = ids(&engine.page(&target, None, None, limits).await?);
-        assert_eq!((rows.len(), next.as_deref()), (1, Some("0.r0")));
-        let big = engine.page(&target, next.as_deref(), None, limits).await?;
-        let PageRead::Page(page) = &big else {
-            return Err(format!("{big:?}").into());
-        };
-        assert!(page.oversized_row);
-        assert_eq!(
-            (page.rows.len(), page.next_cursor.as_deref()),
-            (1, Some("0.r1"))
-        );
-        let (rows, next) = ids(&engine.page(&target, Some("0.r1"), None, limits).await?);
-        assert_eq!(
-            (rows.len(), next.as_deref()),
-            (1, Some("0.r2")),
-            "stops before the huge row"
-        );
-        assert!(matches!(
-            engine.page(&target, next.as_deref(), None, limits).await?,
-            PageRead::RowTooLarge { bytes } if bytes > 2000
-        ));
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_result_the_engine_no_longer_holds_is_gone() -> Result<(), Box<dyn std::error::Error>>
-    {
-        let (fake, engine, target) = result(&[(0, 3, 1)]).await?;
-        assert_eq!(
-            engine
-                .page(&target, Some("0.nowhere"), None, ROWS_2)
-                .await?,
-            PageRead::Gone
-        );
-        assert_eq!(
-            engine.page(&target, Some("not ours"), None, ROWS_2).await?,
-            PageRead::Gone
-        );
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            op.released = true;
-        }
-        assert_eq!(
-            engine.page(&target, None, None, ROWS_2).await?,
-            PageRead::Gone
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn pages_read_forward_within_the_response_budget_and_an_earlier_one_dropped_is_position_gone()
-    -> Result<(), Box<dyn std::error::Error>> {
-        // Twenty responses of one 1 MiB row each, under the engine's 10 MiB retry buffer.
-        let batches: Vec<_> = (0..20).map(|k| (k, 1, 1 << 20)).collect();
-        let (fake, engine, target) = result(&batches).await?;
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            op.retry_buffer = Some(10 << 20);
-        }
-        let limits = PageLimits {
-            rows: 10_000,
-            bytes: 64 << 20,
-            row_bytes: 2 << 20,
-            wait: PAGE_WAIT,
-        };
-        let (rows, next) = ids(&engine.page(&target, None, None, limits).await?);
-        assert_eq!(
-            (rows.len(), next.as_deref()),
-            (4, Some("0.r3")),
-            "a page stops at the budget, not at its rows or bytes"
-        );
-        let second = engine.page(&target, next.as_deref(), None, limits).await?;
-        let (rows, next2) = ids(&second);
-        assert_eq!(
-            (rows, next2.as_deref()),
-            (
-                vec![
-                    "\"4\"".into(),
-                    "\"5\"".into(),
-                    "\"6\"".into(),
-                    "\"7\"".into()
-                ],
-                Some("0.r7")
-            )
-        );
-        let third = engine.page(&target, next2.as_deref(), None, limits).await?;
-        assert_eq!(ids(&third).0.len(), 4);
-        assert_eq!(
-            engine.page(&target, next2.as_deref(), None, limits).await?,
-            third,
-            "the last page is read again"
-        );
-        assert_eq!(
-            engine.page(&target, None, None, limits).await?,
-            PageRead::PositionGone,
-            "the first page's responses were dropped"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_running_statements_page_answers_the_rows_it_has_after_the_wait()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use krishiv_platform_engine_client::proto::{
-            ArrowBatch, ExecutePlanResponse, ResultComplete,
-        };
-        let response = |id: &str, first: i64, n: i64| -> Result<_, Box<dyn std::error::Error>> {
-            Ok(ExecutePlanResponse {
-                response_id: id.to_owned(),
-                arrow_batch: Some(ArrowBatch {
-                    row_count: n,
-                    data: batch(first, n, 1)?,
-                    start_offset: None,
-                }),
-                ..ExecutePlanResponse::default()
-            })
-        };
-        let (fake, engine, target) = running().await?;
-        let op_id = target.operation_id.to_string();
-        let edit = |f: &mut dyn FnMut(&mut Op)| {
-            if let Some(op) = fake.lock().ops.get_mut(&op_id) {
-                f(op);
-            }
-        };
-        edit(&mut |op| {
-            op.open = true;
-            op.responses.clear();
-        });
-        let limits = PageLimits {
-            rows: 10_000,
-            bytes: 64 << 20,
-            row_bytes: 2 << 20,
-            wait: PAGE_WAIT,
-        };
-        let started = Instant::now();
-        let (rows, next) = ids(&engine.page(&target, None, None, limits).await?);
-        assert_eq!(
-            (rows.len(), next.as_deref()),
-            (0, Some("0.")),
-            "nothing yet"
-        );
-        assert!(started.elapsed() >= WAIT, "it waited for a response");
-
-        let first = response("r0", 0, 2)?;
-        edit(&mut |op| op.responses.push(first.clone()));
-        let (rows, next) = ids(&engine.page(&target, next.as_deref(), None, limits).await?);
-        assert_eq!(
-            (rows.len(), next.as_deref()),
-            (2, Some("0.r0")),
-            "the rows so far, the next page after them"
-        );
-
-        let second = response("r1", 2, 1)?;
-        edit(&mut |op| {
-            op.responses.push(second.clone());
-            op.responses.push(ExecutePlanResponse {
-                response_id: "end".to_owned(),
-                result_complete: Some(ResultComplete {}),
-                ..ExecutePlanResponse::default()
-            });
-            op.state = OPERATION_STATE_SUCCEEDED;
-        });
-        let (rows, next) = ids(&engine.page(&target, next.as_deref(), None, limits).await?);
-        assert_eq!((rows, next), (vec!["\"2\"".to_owned()], None), "the end");
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_finished_results_page_does_not_wait() -> Result<(), Box<dyn std::error::Error>> {
-        use krishiv_platform_engine_client::proto::{ExecutePlanResponse, ResultComplete};
-        // A long wait, so a slow runner cannot pass the bound: only a page that waits for nothing does.
-        let (fake, engine, target) =
-            open_after_one_batch_waiting(1, Duration::from_secs(120)).await?;
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            op.responses.push(ExecutePlanResponse {
-                response_id: "end".to_owned(),
-                result_complete: Some(ResultComplete {}),
-                ..ExecutePlanResponse::default()
-            });
-        }
-        let limits = PageLimits { rows: 10, ..ROWS_2 };
-        let read = engine.page(&target, None, None, limits);
-        let (rows, next) = ids(&tokio::time::timeout(Duration::from_secs(60), read).await??);
-        assert_eq!((rows, next), (vec!["\"0\"".to_owned()], None));
-        Ok(())
-    }
-
-    /// An open stream whose operation answered `r0` (`n` rows) and runs on.
-    async fn open_after_one_batch(
-        n: i64,
-    ) -> Result<(Fake, ConnectEngine, Target), Box<dyn std::error::Error>> {
-        open_after_one_batch_waiting(n, WAIT).await
-    }
-
-    /// [`open_after_one_batch`] with the engine's page wait `wait`.
-    async fn open_after_one_batch_waiting(
-        n: i64,
-        wait: Duration,
-    ) -> Result<(Fake, ConnectEngine, Target), Box<dyn std::error::Error>> {
-        use krishiv_platform_engine_client::proto::{ArrowBatch, ExecutePlanResponse};
-        let (fake, engine, target) = running_waiting(wait).await?;
-        let r0 = ExecutePlanResponse {
-            response_id: "r0".to_owned(),
-            arrow_batch: Some(ArrowBatch {
-                row_count: n,
-                data: batch(0, n, 1)?,
-                start_offset: None,
-            }),
-            ..ExecutePlanResponse::default()
-        };
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            op.open = true;
-            op.responses = vec![r0];
-        }
-        Ok((fake, engine, target))
-    }
-
-    #[tokio::test]
-    async fn a_page_full_at_a_batch_end_answers_without_waiting_for_the_next()
-    -> Result<(), Box<dyn std::error::Error>> {
-        // A long wait, so a slow runner cannot pass the bound: only a page that waits for nothing does.
-        let (fake, engine, target) =
-            open_after_one_batch_waiting(2, Duration::from_secs(30)).await?;
-        let started = Instant::now();
-        let (rows, next) = ids(&engine.page(&target, None, None, ROWS_2).await?);
-        assert_eq!((rows.len(), next.as_deref()), (2, Some("0.r0")));
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "a full page waited {:?}",
-            started.elapsed()
-        );
-
-        // A batch that is ready when the page is full is the next page's: answered at once, read by the next.
-        drop((fake, engine));
-        let (fake, engine, target) =
-            open_after_one_batch_waiting(2, Duration::from_secs(30)).await?;
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            let mut r1 = op.responses[0].clone();
-            r1.response_id = "r1".to_owned();
-            if let Some(b) = r1.arrow_batch.as_mut() {
-                b.data = batch(2, 2, 1)?;
-            }
-            op.responses.push(r1);
-        }
-        let started = Instant::now();
-        let (rows, next) = ids(&engine.page(&target, None, None, ROWS_2).await?);
-        assert_eq!((rows.len(), next.as_deref()), (2, Some("0.r0")));
-        let (rows, _) = ids(&engine.page(&target, next.as_deref(), None, ROWS_2).await?);
-        assert_eq!(rows.len(), 2, "the next page reads the ready batch");
-        assert!(
-            started.elapsed() < Duration::from_secs(5),
-            "a full page waited {:?}",
-            started.elapsed()
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn an_operation_that_fails_while_its_pages_are_read_is_ended_not_no_answer()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let (fake, engine, target) = open_after_one_batch(2).await?;
-        let (rows, next) = ids(&engine.page(&target, None, None, ROWS_2).await?);
-        assert_eq!((rows.len(), next.as_deref()), (2, Some("0.r0")));
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            op.error = Some(("DIVIDE_BY_ZERO".to_owned(), "22012".to_owned()));
-            op.open = false;
-        }
-        assert_eq!(
-            engine.page(&target, next.as_deref(), None, ROWS_2).await?,
-            PageRead::Ended("DIVIDE_BY_ZERO".to_owned())
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_batch_that_is_not_arrow_is_no_answer() -> Result<(), Box<dyn std::error::Error>> {
-        let (fake, engine, target) = result(&[(0, 1, 1)]).await?;
-        if let Some(b) = fake
-            .lock()
-            .ops
-            .get_mut(&target.operation_id.to_string())
-            .and_then(|op| op.responses.first_mut())
-            .and_then(|r| r.arrow_batch.as_mut())
-        {
-            b.data = vec![1, 2, 3];
-        }
-        let answer = engine.page(&target, None, None, ROWS_2).await;
-        assert!(
-            matches!(&answer, Err(NoAnswer(m)) if m.as_str().contains("not an Arrow IPC stream")),
-            "{answer:?}"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn the_first_page_reads_the_results_types_and_later_pages_use_the_kept_ones()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use krishiv_platform_engine_client::proto::{
-            DataType, ExecutePlanResponse, StringType, StructField, StructType,
-        };
-        let (fake, engine, target) = result(&[(0, 2, 1), (2, 2, 1)]).await?;
-        let field = |name: &str, collation: &str| StructField {
-            name: name.to_owned(),
-            data_type: Some(Box::new(DataType {
-                string: Some(StringType {
-                    collation: collation.to_owned(),
-                }),
-                ..DataType::default()
-            })),
-        };
-        let schema = DataType {
-            r#struct: Some(StructType {
-                fields: vec![field("id", ""), field("text", "UTF8_LCASE")],
-            }),
-            ..DataType::default()
-        };
-        let expected = ResultTypes::of(&schema);
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            op.responses.insert(
-                0,
-                ExecutePlanResponse {
-                    response_id: "schema".to_owned(),
-                    schema: Some(schema),
-                    ..ExecutePlanResponse::default()
-                },
-            );
-        }
-        let type_of = |read: &PageRead| match read {
-            PageRead::Page(p) => (
-                p.columns.get(1).map(|c| c.type_name.clone()),
-                p.types.clone(),
-            ),
-            _ => (None, None),
-        };
-        let first = engine.page(&target, None, None, ROWS_2).await?;
-        assert_eq!(
-            type_of(&first),
-            (
-                Some("string collate UTF8_LCASE".to_owned()),
-                Some(expected.clone())
-            )
-        );
-        let (_, next) = ids(&first);
-        // A later page starts past the schema: without the kept types its columns read as their Arrow types.
-        let bare = engine.page(&target, next.as_deref(), None, ROWS_2).await?;
-        assert_eq!(type_of(&bare), (Some("string".to_owned()), None));
-        let kept = engine
-            .page(&target, next.as_deref(), Some(&expected), ROWS_2)
-            .await?;
-        assert_eq!(
-            type_of(&kept),
-            (Some("string collate UTF8_LCASE".to_owned()), None)
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_type_the_page_does_not_show_is_named_not_no_answer()
-    -> Result<(), Box<dyn std::error::Error>> {
-        use arrow_array::types::IntervalDayTime;
-        use arrow_array::{ArrayRef, IntervalDayTimeArray, RecordBatch};
-        let (fake, engine, target) = result(&[(0, 1, 1)]).await?;
-        let a: ArrayRef =
-            std::sync::Arc::new(IntervalDayTimeArray::from(vec![IntervalDayTime::new(1, 2)]));
-        let batch = RecordBatch::try_from_iter([("i", a)])?;
-        let mut data = Vec::new();
-        let mut writer = arrow_ipc::writer::StreamWriter::try_new(&mut data, &batch.schema())?;
-        writer.write(&batch)?;
-        writer.finish()?;
-        drop(writer);
-        if let Some(b) = fake
-            .lock()
-            .ops
-            .get_mut(&target.operation_id.to_string())
-            .and_then(|op| op.responses.first_mut())
-            .and_then(|r| r.arrow_batch.as_mut())
-        {
-            b.data = data;
-        }
-        let answer = engine.page(&target, None, None, ROWS_2).await?;
-        assert!(
-            matches!(&answer, PageRead::NotShown(m) if m.as_str().contains("Interval(DayTime)")),
-            "{answer:?}"
-        );
-        Ok(())
-    }
-
-    /// The response ids the reattaches resumed after (a keep's attach, from the start, is not one).
-    fn resumes(fake: &Fake) -> Vec<String> {
-        fake.lock().reattaches.iter().flatten().cloned().collect()
-    }
-
-    /// Sets the error each attach of the operation ends with, after its first response.
-    fn fail_attaches(fake: &Fake, target: &Target, class: &str) {
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            op.error = Some((class.to_owned(), "HY000".to_owned()));
-        }
-    }
-
-    #[tokio::test]
-    async fn a_disconnected_stream_is_attached_again_from_its_last_response()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let (fake, engine, target) = result(&[(0, 1, 1), (1, 1, 1)]).await?;
-        fail_attaches(&fake, &target, "INVALID_CURSOR.DISCONNECTED");
-        let limits = PageLimits { rows: 10, ..ROWS_2 };
-        assert_eq!(
-            ids(&engine.page(&target, None, None, limits).await?),
-            (vec!["\"0\"".into(), "\"1\"".into()], None)
-        );
-        assert_eq!(
-            resumes(&fake),
-            ["r0", "r1"],
-            "each attach resumes after the last batch read"
-        );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn a_stream_that_keeps_breaking_or_ending_early_is_no_answer_a_lost_one_gone_an_error_ended()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let limits = PageLimits { rows: 10, ..ROWS_2 };
-        let five = [(0, 1, 1), (1, 1, 1), (2, 1, 1), (3, 1, 1), (4, 1, 1)];
-        let (fake, engine, target) = result(&five).await?;
-        fail_attaches(&fake, &target, "INVALID_CURSOR.DISCONNECTED");
-        let answer = engine.page(&target, None, None, limits).await;
-        assert!(matches!(answer, Err(NoAnswer(_))), "{answer:?}");
-        assert_eq!(
-            resumes(&fake),
-            ["r0", "r1", "r2"],
-            "four attaches, then no answer"
-        );
-
-        let (fake, engine, target) = result(&[(0, 1, 1), (1, 1, 1)]).await?;
-        // The operation's own error is an answer: the route asks its end.
-        fail_attaches(&fake, &target, "DIVIDE_BY_ZERO");
-        assert_eq!(
-            engine.page(&target, None, None, limits).await?,
-            PageRead::Ended("DIVIDE_BY_ZERO".to_owned())
-        );
-
-        let (fake, engine, target) = result(&[(0, 1, 1), (1, 1, 1)]).await?;
-        fail_attaches(&fake, &target, "INVALID_HANDLE.OPERATION_NOT_FOUND");
-        assert_eq!(
-            engine.page(&target, None, None, limits).await?,
-            PageRead::Gone
-        );
-
-        let (fake, engine, target) = result(&[(0, 1, 1)]).await?;
-        if let Some(op) = fake.lock().ops.get_mut(&target.operation_id.to_string()) {
-            op.responses.pop();
-        }
-        let answer = engine.page(&target, None, None, limits).await;
-        assert!(
-            matches!(&answer, Err(NoAnswer(m)) if m.as_str().contains("before its end")),
-            "{answer:?}"
-        );
-        assert_eq!(
-            resumes(&fake),
-            ["r0", "r0", "r0"],
-            "four attaches, then no answer"
-        );
-        Ok(())
-    }
-}
+mod tests;

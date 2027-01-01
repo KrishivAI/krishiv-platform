@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The store-free part of the Krishiv Platform HTTP frame (`api.md` sections 1 to 3): route table entries as
+//! The store-free part of the Krishiv Data Platform HTTP frame (`api.md` sections 1 to 3): route table entries as
 //! data ([`RouteEntry`], [`RouteTable`]), the one error shape on every answer ([`HttpError`], [`frame`]), the
 //! extractors ([`ApiJson`], [`ApiQuery`], [`IfMatch`]), the request's [`Caller`], the internal listeners'
 //! callers ([`internal`]) and the OpenAPI pieces ([`openapi`]).
@@ -31,8 +31,8 @@ pub use respond::{
     answered_error, frame, new_support_id, unmatched_route,
 };
 pub use route::{
-    Audit, Credential, DEFAULT_SQL_STATEMENTS, Listener, Method, OwnErrors, PathShape, QueryKind,
-    QueryParam, RouteEntry, RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED, STATE_CHANGING_GETS,
-    Stability, Stage, TextParam, VersionField,
+    Audit, AuditedQuery, Credential, DEFAULT_SQL_STATEMENTS, Listener, Method, OwnErrors,
+    PathShape, QueryKind, QueryParam, RouteEntry, RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED,
+    STATE_CHANGING_GETS, Stability, Stage, TextParam, VersionField,
 };
 pub use trace::{KeptBudget, TraceContext};

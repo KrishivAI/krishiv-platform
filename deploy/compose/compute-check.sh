@@ -8,9 +8,10 @@
 #   TOKEN=<personal token> compute-check.sh [--restored] [WAIT_SECONDS]
 #
 # With the token scan-token.sh printed: finds the setup's workspace, waits for its `default` compute to run, installs
-# the sample data, then runs `SELECT count(*) FROM samples.tpch.nation` on that compute and wants 25. One line per
-# step; exit 1 with one line on stderr at the first that fails. `--restored`: the install was put back from a backup
-# (restore-check.sh), so its compute is stopped and is started here, and the sample data must be there already. The token goes to curl from a file, never argv.
+# the sample data, then runs `SELECT count(*) FROM samples.tpch.nation` on that compute and wants 25, and `SELECT *
+# FROM samples.tpch.customer LIMIT 10` and wants 10 rows. One line per step; exit 1 with one line on stderr at the
+# first that fails. `--restored`: the install was put back from a backup (restore-check.sh), so its compute is stopped
+# and is started here, and the sample data must be there already. The token goes to curl from a file, never argv.
 set -eu
 
 fail() {
@@ -87,22 +88,30 @@ if [ -z "$restored" ]; then
   echo 'compute-check: the sample data is installed'
 fi
 
-call POST "/api/v1/w/$ws/statements" \
-  '{"text":"SELECT count(*) FROM samples.tpch.nation","compute":"default","wait_timeout":30}'
-want 200 'POST statements'
-id=$(jq -er '.id' "$tmp/out") || fail 'the statement has no id'
-end=$(($(date +%s) + wait))
-while :; do
-  state=$(jq -r '.state' "$tmp/out")
-  case $state in pending | running) ;; *) break ;; esac
-  [ "$(date +%s)" -lt "$end" ] || fail "the statement is still $state after $wait s"
-  sleep 2
-  call GET "/api/v1/w/$ws/statements/$id"
-  want 200 'GET statement'
-done
-[ "$state" = succeeded ] || fail "the statement $state: $(jq -c '.error' "$tmp/out")"
-call GET "/api/v1/w/$ws/statements/$id/result"
-want 200 'GET result'
+# run_sql TEXT: runs the statement on the default compute and leaves its first result page in $tmp/out.
+run_sql() {
+  call POST "/api/v1/w/$ws/statements" "$(jq -cn --arg t "$1" '{text: $t, compute: "default", wait_timeout: 30}')"
+  want 200 'POST statements'
+  id=$(jq -er '.id' "$tmp/out") || fail 'the statement has no id'
+  end=$(($(date +%s) + wait))
+  while :; do
+    state=$(jq -r '.state' "$tmp/out")
+    case $state in pending | running) ;; *) break ;; esac
+    [ "$(date +%s)" -lt "$end" ] || fail "$1 is still $state after $wait s"
+    sleep 2
+    call GET "/api/v1/w/$ws/statements/$id"
+    want 200 'GET statement'
+  done
+  [ "$state" = succeeded ] || fail "$1 $state: $(jq -c '.error' "$tmp/out")"
+  call GET "/api/v1/w/$ws/statements/$id/result"
+  want 200 'GET result'
+}
+run_sql 'SELECT count(*) FROM samples.tpch.nation'
 rows=$(jq -c '.rows' "$tmp/out")
 [ "$(printf '%s' "$rows" | tr -cd '0-9\n')" = 25 ] || fail "count(*) FROM samples.tpch.nation answered $rows, not 25"
 echo 'compute-check: SELECT count(*) FROM samples.tpch.nation = 25 on the default compute'
+# The first query many people type: every column of a table.
+run_sql 'SELECT * FROM samples.tpch.customer LIMIT 10'
+n=$(jq -r '.rows | length' "$tmp/out")
+[ "$n" = 10 ] || fail "SELECT * FROM samples.tpch.customer LIMIT 10 answered $n rows, not 10"
+echo 'compute-check: SELECT * FROM samples.tpch.customer LIMIT 10 = 10 rows on the default compute'

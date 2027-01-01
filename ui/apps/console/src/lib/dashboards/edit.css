@@ -12,7 +12,7 @@
 
 .de-layout {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) max(320px, var(--w-side));
   gap: 24px;
   align-items: start;
 }
@@ -22,7 +22,7 @@
 .de-side {
   position: sticky;
   top: 16px;
-  max-height: calc(100dvh - var(--topbar-h) - 32px);
+  max-height: calc(100dvh - var(--topbar-h) - var(--bar-b) - 32px);
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);

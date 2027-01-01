@@ -12,8 +12,9 @@ use axum::http::HeaderMap;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
-use krishiv_platform_api::{ApiJson, Caller, CapScope, HttpError, TokenCap};
+use krishiv_platform_api::{ApiJson, Caller, CapScope, HttpError, TokenCap, TraceContext, trace};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
+use krishiv_platform_store::cost_tags;
 use krishiv_platform_types::{
     ApiError, ComputeId, ErrorCode, HiddenObject, NotebookSessionId, PlatformId,
 };
@@ -33,6 +34,7 @@ use crate::claims::ComputeKey;
 use crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED;
 use crate::refusal::GateRefusal;
 use crate::start::{AskError, AskedStart, Outside};
+use crate::statement_history::keep_error;
 use crate::statements::{
     self, End, ErrorDetail, Inserted, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, RESUBMIT_WINDOW, Statement, StatementError,
@@ -57,6 +59,15 @@ pub(super) async fn run(
         return Err(invalid("The statement's text is empty."));
     }
     let parameters = params::parse(request.wire_parameters().map_err(invalid)?).map_err(invalid)?;
+    if request
+        .query_tag
+        .as_deref()
+        .is_some_and(|tag| !cost_tags::is_value(tag))
+    {
+        return Err(invalid(
+            "The query_tag is 1 to 128 characters, none of them a control character.",
+        ));
+    }
     let notebook_session = request
         .notebook_session_id
         .as_deref()
@@ -79,6 +90,7 @@ pub(super) async fn run(
             catalog: request.catalog,
             schema: request.schema,
             parameters,
+            query_tag: request.query_tag,
             only_reads,
             notebook_session,
         },
@@ -155,7 +167,7 @@ pub(super) async fn allowed(
             )));
         }
     };
-    let outside = api.access.outside(caller).await.map_err(HttpError)?;
+    let outside = api.access.outside(caller.org_id).await.map_err(HttpError)?;
     let owner = Owner {
         org_id: caller.org_id,
         workspace_id,
@@ -185,6 +197,8 @@ pub(super) struct NewRun {
     pub(super) schema: Option<String>,
     /// The text's parameters, checked.
     pub(super) parameters: Parameters,
+    /// The query's tag, checked.
+    pub(super) query_tag: Option<String>,
     /// Whether it only reads, whatever its owner may: its session is then never one that writes.
     pub(super) only_reads: bool,
     /// The caller's notebook session, whose cells share one engine session ([`kept`]).
@@ -198,12 +212,11 @@ pub(super) async fn begin(
     run: NewRun,
 ) -> Result<Statement, HttpError> {
     let owner = &allowed.owner;
-    let (workspace_id, compute_id) = (owner.workspace_id, allowed.id);
     // The row first, so a repeat finds it; the gate's refusal then ends it with the refusal's class, which a
     // repeat answers.
     let session_id = match run.notebook_session {
         None => Uuid::now_v7(),
-        Some(notebook) => kept::session_of(&api.store, owner, notebook, compute_id)
+        Some(notebook) => kept::session_of(&api.store, owner, notebook, allowed.id)
             .await
             .map_err(store_internal)?
             .ok_or_else(|| {
@@ -214,11 +227,12 @@ pub(super) async fn begin(
     let new = NewStatement {
         id: Uuid::now_v7(),
         origin: Origin::Console,
-        compute_id,
+        compute_id: allowed.id,
         session_id,
         operation_id: Uuid::now_v7(),
         idempotency_key: run.key,
         request_hash: run.request_hash,
+        query_tag: run.query_tag,
         may_write: allowed.may_write && !run.only_reads,
         created_at: now,
     };
@@ -238,34 +252,64 @@ pub(super) async fn begin(
         Err(StatementError::Store(e)) => return Err(store_internal(e)),
     };
 
+    let text = RunText {
+        text: run.text,
+        catalog: run.catalog,
+        schema: run.schema,
+        parameters: run.parameters,
+        may_write: new.may_write,
+    };
+    go_on(api, owner, allowed.outside, &row, text, now).await?;
+    Ok(row)
+}
+
+/// What a submit sends.
+pub(super) struct RunText {
+    /// The text.
+    pub(super) text: String,
+    /// The session's current catalog.
+    pub(super) catalog: Option<String>,
+    /// The session's current schema.
+    pub(super) schema: Option<String>,
+    /// The text's parameters, checked.
+    pub(super) parameters: Parameters,
+    /// Whether it may write.
+    pub(super) may_write: bool,
+}
+
+/// A committed row's way on: the start gate, then its submit in a task of its own. A refusal ends the row and is the
+/// answer.
+pub(super) async fn go_on(
+    api: &StatementApi,
+    owner: &Owner,
+    outside: Outside,
+    row: &Statement,
+    run: RunText,
+    now: Timestamp,
+) -> Result<(), HttpError> {
     // A repeat submits only while the window has more left than a submit's bound: past that edge it neither
     // asks the gate (which may write a start) nor submits; it answers the row.
     if row.may_submit(now) && submit_edge(row.created_at).is_some_and(|edge| now < edge) {
         let compute = ComputeKey {
             org_id: owner.org_id,
-            workspace_id,
-            compute_id,
+            workspace_id: owner.workspace_id,
+            compute_id: row.compute_id,
         };
-        match statements::start_for_statement(
-            &api.store,
-            &compute,
-            &allowed.outside,
-            &api.admission,
-        )
-        .await
+        match statements::start_for_statement(&api.store, &compute, &outside, &api.admission).await
         {
             Ok(_) => {
                 let task = Task {
                     api: api.clone(),
                     owner: *owner,
                     compute,
-                    outside: allowed.outside,
+                    outside,
                     row: row.clone(),
                     text: run.text,
                     catalog: run.catalog,
                     schema: run.schema,
                     parameters: run.parameters,
-                    may_write: allowed.may_write && !run.only_reads,
+                    trace: trace::current(),
+                    may_write: run.may_write,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -338,8 +382,7 @@ pub(super) async fn begin(
             Err(AskError::NotRunning) => return Err(internal(crate::start::STOPPED)),
         }
     }
-
-    Ok(row)
+    Ok(())
 }
 
 /// The request's `Idempotency-Key` (the frame's middleware checked its form), or a fresh one.
@@ -360,10 +403,10 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, HttpError> {
     }
 }
 
-/// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema and the parameters
-/// as sent (only when there are some, so a request without any hashes as it did before parameters were taken).
-/// The wait is not part of it (a repeat may wait another time). A token that only reads is: a repeat with a token of
-/// another scope is another request, never the first one run in the other mode.
+/// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema, and the parameters
+/// and the tag as sent (each only when there is one, so a request without any hashes as it did before they were
+/// taken). The wait is not part of it (a repeat may wait another time). A token that only reads is: a repeat with a
+/// token of another scope is another request, never the first one run in the other mode.
 fn request_hash(request: &RunRequest, compute_id: Uuid, only_reads: bool) -> [u8; 32] {
     let mut canonical = serde_json::json!({
         "text": request.text,
@@ -393,6 +436,9 @@ fn request_hash(request: &RunRequest, compute_id: Uuid, only_reads: bool) -> [u8
                 "positional_parameters".to_owned(),
                 serde_json::Value::Array(positional.clone()),
             );
+        }
+        if let Some(tag) = &request.query_tag {
+            map.insert("query_tag".to_owned(), tag.as_str().into());
         }
     }
     // A map of JSON values always serialises.
@@ -457,6 +503,8 @@ struct Task {
     catalog: Option<String>,
     schema: Option<String>,
     parameters: Parameters,
+    /// The trace of the request, taken before the task leaves it.
+    trace: Option<TraceContext>,
 }
 
 impl Task {
@@ -627,6 +675,7 @@ impl Task {
             catalog: self.catalog,
             schema: self.schema,
             parameters: self.parameters,
+            trace: self.trace,
         };
         // Not bounded: this task outlives its request, and an answer later than [`SUBMIT_CALL`] (an analysis against a
         // slow catalog) still says how the row goes on. A row that moved on meanwhile is guarded below.
@@ -678,12 +727,10 @@ impl Task {
                 }
             }
             Ok(Submitted::Refused(failure)) => {
-                let end = End::Failed {
-                    error: Some(failure.detail()),
-                    class: failure.class.clone(),
-                };
+                let end = failure.end();
                 // Before the row's end, which a waiting call or a state read answers with it.
                 api.refusals.remember(id, &failure);
+                keep_error(&api.store, owner, id, &failure).await;
                 let ended =
                     statements::end_pending(&api.store, owner, id, &end, now, Unsubmitted::Any)
                         .await;

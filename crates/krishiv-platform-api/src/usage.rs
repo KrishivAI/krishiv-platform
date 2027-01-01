@@ -20,6 +20,7 @@
 
 mod cost;
 
+use krishiv_platform_types::Currency;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -111,6 +112,13 @@ const USAGE_PARAMS: &[TextParam] = &[
 #[must_use]
 pub fn usage_entries() -> Vec<&'static RouteEntry> {
     vec![&GET_USAGE]
+}
+
+/// What the running time `sizes` (microseconds by compute size) costs at `rates`, rounded down as [`GET_USAGE`] rounds
+/// it; `None` without a rate for each size that ran.
+#[must_use]
+pub fn cost_of(rates: &BTreeMap<String, u64>, sizes: &BTreeMap<String, i64>) -> Option<i64> {
+    cost::price(rates, sizes, std::iter::empty()).total
 }
 
 /// The query parameters.
@@ -306,6 +314,20 @@ pub struct NotMetered {
     pub name: String,
 }
 
+/// What the engine of a registered compute reported of its own queries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct ReportedByCompute {
+    /// The compute (`cmp_...`).
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// The queries it reported that ended in the range.
+    pub queries: i64,
+    /// Their CPU time in nanoseconds, as reported. Null when no query has one.
+    #[schema(value_type = Option<i64>)]
+    pub cpu_ns: Option<i64>,
+}
+
 /// The answer of `GET /api/v1/w/{ws}/usage`.
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct UsageBody {
@@ -334,6 +356,9 @@ pub struct UsageBody {
     /// Cost of the range, as in `totals`. The groups' costs add up to it, those that were left out included.
     #[schema(value_type = Option<i64>)]
     pub cost: Option<i64>,
+    /// What `cost` is in, as three capital letters; null when the operator set no currency.
+    #[schema(value_type = Option<String>)]
+    pub currency: Option<Currency>,
     /// Whether no hour of the range changes any more. A late record is then counted in a later hour.
     pub is_final: bool,
     /// How idle time is known.
@@ -348,6 +373,9 @@ pub struct UsageBody {
     pub other_keys: Vec<String>,
     /// The registered computes, whose running time is in no figure; empty for a caller who is no admin.
     pub not_metered_computes: Vec<NotMetered>,
+    /// What registered computes reported of their queries in the range. The platform did not check it: no other figure,
+    /// total, cost or budget has it. Empty for a caller who is no admin.
+    pub reported_by_computes: Vec<ReportedByCompute>,
     /// The sizes whose cores are not known, since no list has them.
     pub cores_missing_sizes: Vec<String>,
     /// The sizes that ran and have no rate.
@@ -471,6 +499,7 @@ pub struct Usage {
     clock: Arc<dyn Clock>,
     admin: Arc<dyn HoldsCheck>,
     rates: Arc<BTreeMap<String, u64>>,
+    currency: Option<Currency>,
 }
 
 impl std::fmt::Debug for Usage {
@@ -488,6 +517,7 @@ impl Usage {
             clock,
             admin,
             rates: Arc::default(),
+            currency: None,
         }
     }
 
@@ -496,6 +526,13 @@ impl Usage {
     #[must_use]
     pub fn rates(mut self, rates: BTreeMap<String, u64>) -> Self {
         self.rates = Arc::new(rates);
+        self
+    }
+
+    /// With the currency those costs are in, which the answer names.
+    #[must_use]
+    pub fn currency(mut self, currency: Option<Currency>) -> Self {
+        self.currency = currency;
         self
     }
 
@@ -560,10 +597,15 @@ impl Usage {
         let read = usage::usage(&mut tx, reach, &grouping)
             .await
             .map_err(store_error)?;
-        let not_metered = if admin {
-            usage::not_metered(&mut tx).await.map_err(store_error)?
+        let (not_metered, reported) = if admin {
+            (
+                usage::not_metered(&mut tx).await.map_err(store_error)?,
+                usage::reported(&mut tx, from, to)
+                    .await
+                    .map_err(store_error)?,
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         tx.rollback().await.map_err(store_error)?;
         let priced = cost::price(
@@ -587,6 +629,7 @@ impl Usage {
             compute_hours: totals.compute_hours,
             core_hours: totals.core_hours,
             cost: totals.cost,
+            currency: self.currency,
             is_final: ended && !read.is_open,
             idle_basis: IdleBasis::Inferred,
             wall_share: (read.attributed_us > 0)
@@ -600,6 +643,15 @@ impl Usage {
                 .map(|(id, name)| NotMetered {
                     id: ComputeId::from_uuid(id).to_string(),
                     name,
+                })
+                .collect(),
+            reported_by_computes: reported
+                .into_iter()
+                .map(|r| ReportedByCompute {
+                    id: ComputeId::from_uuid(r.id).to_string(),
+                    name: r.name,
+                    queries: r.queries,
+                    cpu_ns: r.cpu_ns,
                 })
                 .collect(),
             cores_missing_sizes: read.totals.unknown_sizes,

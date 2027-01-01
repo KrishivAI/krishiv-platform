@@ -3,28 +3,46 @@
 //! The member's admin service (`krishiv.admin.v1`, gRPC on the engine's admin port), for the compute manager: the
 //! readiness probe's two calls (`GetReadiness`, `/readyz`'s answer; `GetVersion`), the idle stop's `ListQueries`,
 //! the limits' `GetResourceGroupConfig` and `ReplaceResourceGroupConfig`, the agent sweeper's and the sessions list's
-//! `ListSessions` and `KillSession`, and the workload view's `ListResourceGroups`. The channel and its TLS are the statement path's ([`TlsMaterial`]: `platformd`'s program
+//! `ListSessions` and `KillSession`, and the workload view's `ListResourceGroups`,
+//! and the runs of pipelines (`GetPipeline`, `RunPipeline`, `GetPipelineRun`, `ListPipelineRuns`, `StopPipeline`,
+//! `ResumePipeline`). The cancel of one query is the engine's console route on the same port, as `CancelQuery` takes no
+//! session and a query id is unique only within one. The channel and its TLS are the statement path's ([`TlsMaterial`]: `platformd`'s program
 //! certificate presented, the member's server certificate checked under the install root and the member's own
 //! name). No act-as metadata: the program certificate calls as itself.
 
 use http::uri::PathAndQuery;
+use http_body_util::{BodyExt as _, Limited};
+use tonic::body::Body;
 use tonic::client::Grpc;
 use tonic::transport::Channel;
+use tower_service::Service as _;
 
 use krishiv_platform_types::log::Cause;
 
 use crate::client::{CallError, EngineError, MAX_RESPONSE, TlsMaterial, endpoint, no_value};
 use crate::codec::ProstCodec;
 use crate::proto::{
-    AdminSession, GetReadinessRequest, GetReadinessResponse, GetResourceGroupConfigRequest,
-    GetResourceGroupConfigResponse, GetVersionRequest, GetVersionResponse, KillSessionRequest,
-    KillSessionResponse, ListQueriesRequest, ListQueriesResponse, ListResourceGroupsRequest,
+    AdminQuery, AdminSession, GetPipelineRequest, GetPipelineResponse, GetPipelineRunRequest,
+    GetPipelineRunResponse, GetReadinessRequest, GetReadinessResponse,
+    GetResourceGroupConfigRequest, GetResourceGroupConfigResponse, GetVersionRequest,
+    GetVersionResponse, KillSessionRequest, KillSessionResponse, ListPipelineRunsRequest,
+    ListPipelineRunsResponse, ListQueriesRequest, ListQueriesResponse, ListResourceGroupsRequest,
     ListResourceGroupsResponse, ListSessionsRequest, ListSessionsResponse, MEMBER_ID_REVISION,
-    ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse,
+    PIPELINES_REVISION, Pipeline, PipelineRun, PipelineStateRequest, PipelineStateResponse,
+    ReplaceResourceGroupConfigRequest, ReplaceResourceGroupConfigResponse, RunPipelineRequest,
+    RunPipelineResponse,
 };
 
 const SERVICE: &str = "/krishiv.admin.v1.AdminService/";
 
+/// The engine console's queries; one is cancelled at `<id>/cancel?session=<session>`.
+const QUERIES_PATH: &str = "/api/internal/queries/";
+/// The error of a cancel of a query that the session does not run (any more).
+const NOT_RUNNING: &str = "not_running";
+/// The longest answer of a cancel that is read.
+const CANCEL_ANSWER: usize = 64 << 10;
+/// The page size of [`AdminClient::queries`].
+const QUERIES_PAGE: i32 = 1_000;
 /// The page size of `ListQueries`: one query is enough to say the member is busy.
 const BUSY_PAGE: i32 = 1;
 
@@ -33,6 +51,9 @@ const SESSIONS_PAGE: i32 = 1_000;
 
 /// What the engine answers for a session it does not hold.
 const NO_SESSION: &str = "INVALID_HANDLE.SESSION_NOT_FOUND";
+
+/// What the engine answers for a pipeline or a run it does not have, or that the caller may not see.
+pub const NO_PIPELINE: &str = "KRISHIV_PIPELINE_NOT_FOUND";
 
 /// The class of a request the admin service cannot read: of a list, a page token it did not write.
 pub const INVALID_REQUEST: &str = "KRISHIV_ADMIN_INVALID_REQUEST";
@@ -70,6 +91,28 @@ fn refused(status: tonic::Status) -> CallError {
     })
 }
 
+/// `text` as one part of a path or of a query string.
+fn encoded(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b'~') {
+            out.push(char::from(byte));
+        } else {
+            out.push_str(&format!("%{byte:02X}"));
+        }
+    }
+    out
+}
+
+/// The answer of a call about a pipeline, or `None` where the engine has no such pipeline or run.
+fn there<T>(answer: Result<T, CallError>) -> Result<Option<T>, CallError> {
+    match answer {
+        Ok(answer) => Ok(Some(answer)),
+        Err(CallError::Engine(e)) if e.is(NO_PIPELINE) => Ok(None),
+        Err(e) => Err(e),
+    }
+}
+
 /// The member's resource groups, as `GetResourceGroupConfig` answers them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GroupConfig {
@@ -92,6 +135,14 @@ pub struct Version {
     /// The member id the engine reports: `None` below [`MEMBER_ID_REVISION`] (the field does not exist there);
     /// from it, the text it answered, empty included.
     pub member_id: Option<String>,
+}
+
+impl Version {
+    /// Whether the engine has the pipeline calls.
+    #[must_use]
+    pub const fn has_pipelines(&self) -> bool {
+        self.admin_v1_revision >= PIPELINES_REVISION
+    }
 }
 
 /// One member's admin client. Cloning shares the channel.
@@ -181,10 +232,87 @@ impl AdminClient {
                 "ListQueries",
                 ListQueriesRequest {
                     page_size: BUSY_PAGE,
+                    page_token: String::new(),
                 },
             )
             .await?;
         Ok(!answer.queries.is_empty())
+    }
+
+    /// `ListQueries`, every page: the running and queued queries of everybody the engine serves.
+    ///
+    /// # Errors
+    /// As [`Self::open_sessions`].
+    pub async fn queries(&self) -> Result<Vec<AdminQuery>, CallError> {
+        let mut queries = Vec::new();
+        let mut page_token = String::new();
+        loop {
+            let page: ListQueriesResponse = self
+                .unary(
+                    "ListQueries",
+                    ListQueriesRequest {
+                        page_size: QUERIES_PAGE,
+                        page_token: page_token.clone(),
+                    },
+                )
+                .await?;
+            if !page.next_page_token.is_empty() && page.next_page_token == page_token {
+                return Err(CallError::NoAnswer(Cause::new(
+                    "ListQueries repeated its page token",
+                )));
+            }
+            queries.extend(page.queries);
+            if page.next_page_token.is_empty() {
+                return Ok(queries);
+            }
+            page_token = page.next_page_token;
+        }
+    }
+
+    /// Cancels the running or queued query `query_id` of the session `session_id`, and no other session's. Whether it
+    /// was there to cancel.
+    ///
+    /// # Errors
+    /// [`CallError::NoAnswer`] when there is no answer, or another one than the two of this route: an engine without
+    /// the route answers with a success status too.
+    pub async fn cancel_query(&self, session_id: &str, query_id: &str) -> Result<bool, CallError> {
+        const WHAT: &str = "the cancel of a query";
+        let failed = |e: &dyn std::fmt::Display| CallError::NoAnswer(no_value(WHAT, &e));
+        let request = http::Request::post(format!(
+            "{QUERIES_PATH}{}/cancel?session={}",
+            encoded(query_id),
+            encoded(session_id)
+        ))
+        .body(Body::empty())
+        .map_err(|e| failed(&e))?;
+        let mut channel = self.channel.clone();
+        std::future::poll_fn(|cx| channel.poll_ready(cx))
+            .await
+            .map_err(|e| CallError::NoAnswer(no_value("connect", &e)))?;
+        let answer = channel.call(request).await.map_err(|e| failed(&e))?;
+        let status = answer.status();
+        let body = Limited::new(answer.into_body(), CANCEL_ANSWER)
+            .collect()
+            .await
+            .map_err(|e| failed(&e))?
+            .to_bytes();
+        let said: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
+        let field = |name: &str| said.get(name);
+        if status == http::StatusCode::OK
+            && field("cancelled").and_then(serde_json::Value::as_bool) == Some(true)
+        {
+            Ok(true)
+        } else if status == http::StatusCode::NOT_FOUND
+            && field("error").and_then(serde_json::Value::as_str) == Some(NOT_RUNNING)
+        {
+            Ok(false)
+        } else {
+            Err(CallError::NoAnswer(
+                Cause::new(WHAT)
+                    .words(": another answer than this route's, HTTP status ")
+                    .plain(status.as_str()),
+            ))
+        }
     }
 
     /// `ListSessions`, every page: the open sessions of everybody the engine serves.
@@ -279,6 +407,118 @@ impl AdminClient {
         }
     }
 
+    /// `GetPipeline`: the pipeline, or `None` where the member has none of that id.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn pipeline(&self, pipeline_id: &str) -> Result<Option<Pipeline>, CallError> {
+        let answer: Result<GetPipelineResponse, CallError> = self
+            .unary(
+                "GetPipeline",
+                GetPipelineRequest {
+                    pipeline_id: pipeline_id.to_owned(),
+                },
+            )
+            .await;
+        Ok(there(answer)?.and_then(|answer| answer.pipeline))
+    }
+
+    /// `RunPipeline`: queues a run and answers with its id.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer: a run may have been queued then.
+    pub async fn run_pipeline(&self, ask: RunPipelineRequest) -> Result<String, CallError> {
+        let answer: RunPipelineResponse = self.unary("RunPipeline", ask).await?;
+        Ok(answer.run_id)
+    }
+
+    /// `GetPipelineRun`: the run, or `None` where the member has no record of it.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn pipeline_run(
+        &self,
+        pipeline_id: &str,
+        run_id: &str,
+    ) -> Result<Option<PipelineRun>, CallError> {
+        let answer: Result<GetPipelineRunResponse, CallError> = self
+            .unary(
+                "GetPipelineRun",
+                GetPipelineRunRequest {
+                    pipeline_id: pipeline_id.to_owned(),
+                    run_id: run_id.to_owned(),
+                },
+            )
+            .await;
+        Ok(there(answer)?.and_then(|answer| answer.run))
+    }
+
+    /// `ListPipelineRuns`: the newest `page_size` runs of the pipeline, newest first.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn newest_pipeline_runs(
+        &self,
+        pipeline_id: &str,
+        page_size: i32,
+    ) -> Result<Vec<PipelineRun>, CallError> {
+        let answer: ListPipelineRunsResponse = self
+            .unary(
+                "ListPipelineRuns",
+                ListPipelineRunsRequest {
+                    pipeline_id: pipeline_id.to_owned(),
+                    page_size,
+                    page_token: String::new(),
+                },
+            )
+            .await?;
+        Ok(answer.runs)
+    }
+
+    /// `StopPipeline`: a run at work ends before its next dataset, and none starts until [`Self::resume_pipeline`].
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn stop_pipeline(
+        &self,
+        pipeline_id: &str,
+        request_id: &str,
+    ) -> Result<(), CallError> {
+        self.pipeline_state("StopPipeline", pipeline_id, request_id)
+            .await
+    }
+
+    /// `ResumePipeline`: lets a stopped pipeline run again.
+    ///
+    /// # Errors
+    /// The engine's refusal of the call, or no answer.
+    pub async fn resume_pipeline(
+        &self,
+        pipeline_id: &str,
+        request_id: &str,
+    ) -> Result<(), CallError> {
+        self.pipeline_state("ResumePipeline", pipeline_id, request_id)
+            .await
+    }
+
+    async fn pipeline_state(
+        &self,
+        method: &'static str,
+        pipeline_id: &str,
+        request_id: &str,
+    ) -> Result<(), CallError> {
+        let _: PipelineStateResponse = self
+            .unary(
+                method,
+                PipelineStateRequest {
+                    pipeline_id: pipeline_id.to_owned(),
+                    request_id: request_id.to_owned(),
+                },
+            )
+            .await?;
+        Ok(())
+    }
+
     /// `GetResourceGroupConfig`: the resource groups in force.
     ///
     /// # Errors
@@ -315,5 +555,17 @@ impl AdminClient {
         let answer: ReplaceResourceGroupConfigResponse =
             self.unary("ReplaceResourceGroupConfig", request).await?;
         Ok(answer.etag)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn an_id_stays_one_part_of_the_address() {
+        assert_eq!(super::encoded("a-Z_0.~"), "a-Z_0.~");
+        assert_eq!(
+            super::encoded("a/../b?c=d&e#f% é"),
+            "a%2F..%2Fb%3Fc%3Dd%26e%23f%25%20%C3%A9"
+        );
     }
 }

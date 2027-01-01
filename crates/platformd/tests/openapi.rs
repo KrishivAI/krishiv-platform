@@ -11,6 +11,7 @@
 //!
 //! The generator's own rules are tested in `krishiv-platform-api`'s `tests/openapi.rs`.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 
 use krishiv_platform_api::openapi::{Surface, document, document_text};
@@ -31,13 +32,72 @@ fn check(surface: Surface, file: &str) -> Result<(), String> {
     let committed =
         std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
     if committed == text {
-        Ok(())
-    } else {
-        Err(format!(
-            "{file} is not what the route table and the API types generate; regenerate it with \
-             `{BLESS}=1 cargo nextest run -p platformd --test openapi` and commit it"
-        ))
+        return Ok(());
     }
+    let differs = differences(&committed, &text)?;
+    Err(format!(
+        "{file} is not what the route table and the API types generate; regenerate it with \
+         `{BLESS}=1 cargo nextest run -p platformd --test openapi` and commit it. What differs: {}. In a merge \
+         queue run, the pull request that changed these must merge main and regenerate \
+         (`.github/scripts/sync-main.sh`).",
+        if differs.is_empty() {
+            "the text outside the operations and schemas".to_owned()
+        } else {
+            differs.join(", ")
+        }
+    ))
+}
+
+/// The operations (`get /api/v1/me`) and schemas (`schema Me`) that differ between the committed document and the
+/// generated one, so a stale file says which change it misses.
+fn differences(committed: &str, generated: &str) -> Result<Vec<String>, String> {
+    let parts = |text: &str| -> Result<BTreeMap<String, serde_json::Value>, String> {
+        let doc: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+        let mut parts = BTreeMap::new();
+        for (path, item) in doc["paths"].as_object().into_iter().flatten() {
+            for (method, op) in item.as_object().into_iter().flatten() {
+                parts.insert(format!("{method} {path}"), op.clone());
+            }
+        }
+        for (name, schema) in doc["components"]["schemas"]
+            .as_object()
+            .into_iter()
+            .flatten()
+        {
+            parts.insert(format!("schema {name}"), schema.clone());
+        }
+        Ok(parts)
+    };
+    let (old, new) = (parts(committed)?, parts(generated)?);
+    let mut out = Vec::new();
+    for (name, part) in &new {
+        match old.get(name) {
+            None => out.push(format!("{name} (missing from the file)")),
+            Some(before) if before != part => out.push(format!("{name} (changed)")),
+            Some(_) => {}
+        }
+    }
+    out.extend(
+        old.keys()
+            .filter(|name| !new.contains_key(*name))
+            .map(|name| format!("{name} (only in the file)")),
+    );
+    Ok(out)
+}
+
+#[test]
+fn a_stale_document_names_what_differs() -> Result<(), String> {
+    let committed =
+        r#"{"paths": {"/a": {"get": 1, "put": 1}}, "components": {"schemas": {"A": 1}}}"#;
+    let generated = r#"{"paths": {"/a": {"get": 2}}, "components": {"schemas": {"A": 1, "B": 1}}}"#;
+    let expected = [
+        "get /a (changed)",
+        "schema B (missing from the file)",
+        "put /a (only in the file)",
+    ];
+    assert_eq!(differences(committed, generated)?, expected);
+    assert!(differences(committed, committed)?.is_empty());
+    Ok(())
 }
 
 #[test]
@@ -170,6 +230,8 @@ const SPEC_ROUTES: &[(&str, &str)] = &[
     ("get", "/api/v1/me/sessions"),
     ("delete", "/api/v1/me/sessions/{session}"),
     ("post", "/api/v1/me/sessions:revoke-all"),
+    ("get", "/api/v1/me/notices"),
+    ("post", "/api/v1/me/notices/{notice}:dismiss"),
     ("get", "/api/v1/me/credentials"),
     ("delete", "/api/v1/me/credentials/{credential}"),
     ("post", "/api/v1/me/credentials/passkey:begin"),

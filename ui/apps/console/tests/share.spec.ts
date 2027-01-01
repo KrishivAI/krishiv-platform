@@ -6,7 +6,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { ME, NOW, OBJECT_ORDER, stubApi, WS_MEMBERS, type Overrides } from "./stubs";
+import { ME, NOW, OBJECT_ORDER, stubApi, WORKSPACE, WORKSPACES, WS_MEMBERS, type Overrides } from "./stubs";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const PAGE = "/w/acme/catalog/main/sales/order";
@@ -163,6 +163,10 @@ test("several people are added at once; the one that fails stays picked and is n
     .check();
   await expect(dialog(page).getByRole("checkbox", { name: /^Asha Rao/ })).toBeChecked();
   const access = dialog(page).getByRole("combobox", { name: "Access", exact: true });
+  // Who gets what is said before it is shared.
+  await expect(access).toHaveAccessibleDescription(
+    "What Asha Rao and analytics will get: Open and read, including the last results.",
+  );
   await expect(access).toHaveValue("view");
   await access.selectOption("edit");
   await dialog(page).getByRole("button", { name: "Share", exact: true }).click();
@@ -320,6 +324,21 @@ test("Copy link leaves the open dialog out of the address, and shows it without 
   await expect(dialog(page).getByLabel("The link could not be copied.")).toHaveValue(/\/order\?kind=table$/);
 });
 
+for (const [several, words] of [
+  [false, "from the workspace"],
+  [true, "from acme"],
+] as const) {
+  test(`access given on the workspace is ${words} with ${several ? "two workspaces" : "one"}`, async ({ page }) => {
+    const items = several ? WORKSPACES.items : [WORKSPACE];
+    await open(
+      page,
+      { [TABLE]: [row(ENG, "READ", { inherited_from: `workspace/${WORKSPACE.id}` })] },
+      { overrides: { "GET /api/v1/org/workspaces": { json: { items } } } },
+    );
+    await expect(dialog(page).getByText(words)).toBeVisible();
+  });
+}
+
 test("the dialog passes axe and fits a phone", async ({ page }) => {
   await open(page, {
     [TABLE]: [
@@ -399,6 +418,20 @@ test("Shared by me filters by kind and names who has it", async ({ page }) => {
   await expect(page.getByText("Nothing of this kind")).toBeVisible();
   await expect(page).toHaveURL(/shared-by-me\?kind=volume$/);
   expect(asked(stubs)).toEqual(["?direction=by_me", "?direction=by_me&kind=volume"]);
+});
+
+test("on a phone a share is two lines, and the kind filter opens with one button", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await list(page, "by", { json: { items: [given("g1", TABLE, "main.sales.order", "READ", ASHA)] } }, "?kind=table");
+  const row = page.getByRole("region", { name: "Shared by me" }).locator("tbody tr");
+  await expect(row).toContainText("data-eng");
+  expect((await row.boundingBox())?.height).toBeLessThan(90);
+  const kind = page.getByRole("combobox", { name: "Kind" });
+  await expect(kind).toBeHidden();
+  await page.getByRole("button", { name: "Filters (1)" }).click();
+  await expect(kind).toHaveValue("table");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
 
 test("a list in parts says so of an access without a level; a share that ends leaves the list", async ({ page }) => {

@@ -18,7 +18,8 @@
   import FilterRow from "#lib/ui/FilterRow.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
-  import { kindWord, listRows, memberPagesQuery, ROLES, roleWord, type Row, rolesQuery, type Who } from "./model.ts";
+  import { kindWord } from "./members.ts";
+  import { listRows, memberPagesQuery, ROLES, roleWord, type Row, rolesQuery, type Who } from "./model.ts";
 
   let { ws, who }: { ws: string; who: Who } = $props();
   const client = useQueryClient();
@@ -128,12 +129,14 @@
 {/if}
 {#if setRole.isError}
   <ErrorState
+    heading={2}
     error={setRole.error}
     title={m.roleFailed({ name: setRole.variables?.row.name ?? "", reason: reason(setRole.error) })}
   />
 {/if}
 {#if leave.isError}
   <ErrorState
+    heading={2}
     error={leave.error}
     title={m.removeFailed({ name: leave.variables?.name ?? "", reason: reason(leave.error) })}
   />
@@ -152,11 +155,11 @@
 {#if members.isPending || roles.isPending}
   <Loading lines={4} />
 {:else if members.isError && !members.isFetchNextPageError}
-  <ErrorState read error={members.error} onRetry={() => members.refetch()} />
+  <ErrorState heading={2} read error={members.error} onRetry={() => members.refetch()} />
 {:else if roles.isError}
-  <ErrorState read error={roles.error} onRetry={() => roles.refetch()} />
+  <ErrorState heading={2} read error={roles.error} onRetry={() => roles.refetch()} />
 {:else if shown.length === 0 && debounced !== "" && !members.hasNextPage}
-  <Empty title={m.noneMatchTitle()} body={m.noneMatchBody()} icon="users">
+  <Empty heading={2} title={m.noneMatchTitle()} body={m.noneMatchBody()} icon="users">
     {#snippet actions()}<button class="k-btn" onclick={() => (search = "")}>{m.clearFilters()}</button>{/snippet}
   </Empty>
 {:else if shown.length === 0 && !members.hasNextPage}
@@ -167,9 +170,9 @@
     class="k-grid-wrap"
     tabindex="0"
     role="region"
-    aria-label={who === "groups" ? m.groupsLabel({ ws }) : m.membersLabel({ ws })}
+    aria-label={who === "groups" ? m.groupsLabel() : m.membersLabel()}
   >
-    <table class="k-grid k-grid--cards">
+    <table class="k-grid k-grid--cards a-members">
       <thead>
         <tr>
           <th>{m.colMember()}</th>
@@ -193,8 +196,11 @@
             </td>
             <td data-label={m.colKind()}>{kindWord(r.kind)}</td>
             <td data-label={m.colRole()}>
-              {#if r.orgAdmin || !r.member}
+              {#if r.orgAdmin || !r.member || r.through.length > 0}
                 {roleWord(r.orgAdmin ? "org_admin" : r.role)}
+                {#if r.through.length > 0}
+                  <span class="a-email">{m.throughGroups({ groups: r.through.join(", ") })}</span>
+                {/if}
               {:else}
                 <span class="k-select-wrap">
                   <select
@@ -216,8 +222,8 @@
                 {/if}
               {/if}
             </td>
-            <td data-label={m.colActions()}>
-              {#if r.member}
+            <td class="a-act" data-label={m.colActions()}>
+              {#if r.member && r.through.length === 0}
                 <MoreMenu name={r.name}>
                   {#snippet items(close)}
                     <button
@@ -230,7 +236,7 @@
                         leaveOpen = true;
                       }}
                     >
-                      {m.removeFrom({ ws })}
+                      {m.removeFrom()}
                     </button>
                   {/snippet}
                 </MoreMenu>
@@ -258,7 +264,7 @@
     {#snippet children(Confirm)}
       <Confirm
         bind:open={leaveOpen}
-        title={m.removeTitle({ name: r.name, ws })}
+        title={m.removeTitle({ name: r.name })}
         action={m.remove()}
         danger
         busy={leave.isPending}
@@ -284,7 +290,7 @@
           setRole.mutate(change);
         }}
       >
-        <p>{m.ownRoleBody({ ws })}</p>
+        <p>{m.ownRoleBody()}</p>
       </Confirm>
     {/snippet}
   </Lazy>

@@ -67,12 +67,15 @@ pub fn wall_ports(
         programs_socket: _,
         mcp_spool_dir: _,
         programs_tls,
+        // Its routes are served on the program listeners above; it opens none of its own.
+        router: _,
         computes,
         object_store: _,
         console_dir: _,
         forwarded: _,
         console_url: _,
         authority_dir: _,
+        root_key: _,
         storage_root: _,
         samples_dir: _,
         limits: _,
@@ -84,6 +87,7 @@ pub fn wall_ports(
         // It opens no listener: it only says where backups are written.
         backup: _,
         jobs: _,
+        compute: _,
     } = config;
     let listeners = [
         ("public", Some(public)),
@@ -159,11 +163,14 @@ mod tests {
             programs_socket: None,
             mcp_spool_dir: None,
             programs_tls: None,
+            router: None,
             compute_internal: compute_internal.map(|address| address.parse().unwrap()),
             authority_dir: None,
+            root_key: None,
             sandboxes: None,
             computes: None,
             jobs: JobSettings::default(),
+            compute: Default::default(),
             storage_root: None,
             samples_dir: None,
             egress: Egress::default(),

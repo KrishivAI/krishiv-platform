@@ -20,6 +20,9 @@ pub enum NameError {
     /// the script before running it, so it must look like what it does.
     #[error("a name cannot have control or text-direction characters")]
     Hidden,
+    /// Postgres reads the name in a `GRANT` as something other than one role, or keeps it for its own roles.
+    #[error("a role cannot be public or start with pg_")]
+    Reserved,
 }
 
 /// One name, exactly as the source stores it: `Orders` is not `orders`.
@@ -43,6 +46,19 @@ impl Identifier {
             return Err(NameError::Hidden);
         }
         Ok(Self(name))
+    }
+
+    /// Checks the name of a role that a script grants to.
+    ///
+    /// # Errors
+    /// [`NameError`] as for [`Identifier::new`], or [`NameError::Reserved`] for `public`, which means every role
+    /// even in quotes, and for a `pg_` name.
+    pub fn role(name: impl Into<String>) -> Result<Self, NameError> {
+        let role = Self::new(name)?;
+        if role.0 == "public" || role.0.starts_with("pg_") {
+            return Err(NameError::Reserved);
+        }
+        Ok(role)
     }
 
     /// The name itself, unquoted.
@@ -123,6 +139,27 @@ mod tests {
         assert_eq!(Identifier::new("o'b")?.literal(), "'o''b'");
         assert_eq!(Identifier::new(r"o\'b")?.literal(), r"E'o\\''b'");
         Ok(())
+    }
+
+    #[test]
+    fn a_role_is_not_public_nor_one_of_postgres_own() {
+        for reserved in ["public", "pg_monitor", "pg_"] {
+            assert_eq!(Identifier::role(reserved), Err(NameError::Reserved));
+        }
+        // Quoted, these are ordinary roles: the comparison keeps the case.
+        for ordinary in ["Public", "PG_reader", "cdc_public"] {
+            assert!(Identifier::role(ordinary).is_ok(), "{ordinary}");
+        }
+        assert_eq!(Identifier::role(""), Err(NameError::Empty));
+    }
+
+    #[test]
+    fn a_table_is_refused_for_either_of_its_names() {
+        assert_eq!(TableName::new("", "orders"), Err(NameError::Empty));
+        assert_eq!(
+            TableName::new("public", "a".repeat(64)),
+            Err(NameError::TooLong)
+        );
     }
 
     #[test]

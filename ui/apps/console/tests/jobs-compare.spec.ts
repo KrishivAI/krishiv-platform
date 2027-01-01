@@ -4,6 +4,7 @@
 // pair with no difference, and the states (nothing to compare, the same run, a run that is gone, one that still moves,
 // a deleted job).
 import { expect, test, type Page } from "@playwright/test";
+import { arrowsOf } from "./arrows";
 import { COMPARE_PAGE, fullRun, JOB_RUNS, NOW, stubApi, type Overrides } from "./stubs";
 
 const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -28,6 +29,7 @@ test("211 worked, 212 failed: the page names the changed statement", async ({ pa
   await expect(page).toHaveURL(/\/compare\?a=run_211&b=run_212$/);
   await expect(page.getByLabel("Run A", { exact: true })).toHaveValue("run_211");
   await expect(page.getByLabel("Run B", { exact: true })).toHaveValue("run_212");
+  expect(await arrowsOf(page.getByLabel("Run A", { exact: true }))).toBe(1);
   await expect(page.getByRole("status")).toContainText(
     "Different: the outcome, the job version, the definition, the parameters, and the results of 2 tasks.",
   );

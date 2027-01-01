@@ -4,7 +4,7 @@
 // ceremony and shows a first enrolment's recovery codes once; removing the last second step is the server's 409,
 // said as such; sign out everywhere asks once, then lands on the sign-in page.
 import { expect, test, type Page } from "@playwright/test";
-import { ONE_TIME_CODES_SERVED } from "../src/lib/auth/served.ts";
+import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "../src/lib/auth/served.ts";
 import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey } from "./auth-helpers";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { CREDENTIALS, NOW, stubApi, type Overrides } from "./stubs";
@@ -38,11 +38,9 @@ test("the page shows the person, their sign-in, passkeys and sessions, this brow
   const signIn = page.getByRole("region", { name: "Sign-in" });
   await expect(signIn.getByRole("definition")).toHaveText([
     /^Set Sep 1, 2026\s*Change password$/,
-    ...(ONE_TIME_CODES_SERVED
-      ? [
-          /^On, added Sep 1, 2026\s*Remove$/,
-          /^8 codes left\s*Each code signs you in once if you lose your phone or passkey\.$/,
-        ]
+    ...(AUTHENTICATOR_APP_SERVED ? [/^On, added Sep 1, 2026\s*Remove$/] : []),
+    ...(RECOVERY_CODES_SERVED
+      ? [/^8 codes left\s*Each code signs you in once if you lose your phone or passkey\.$/]
       : []),
   ]);
   const passkeys = page.getByRole("region", { name: "Your passkeys" }).getByRole("row");
@@ -127,7 +125,7 @@ test("removing the last second step says to add another first", async ({ page })
   await page.getByRole("dialog", { name: "Remove YubiKey 5C?" }).getByRole("button", { name: "Remove" }).click();
   await expect(
     page.getByText(
-      ONE_TIME_CODES_SERVED
+      AUTHENTICATOR_APP_SERVED
         ? "This is your last second step. Add another passkey or an authenticator app first"
         : "This is your last passkey. Add another one first, then remove this one.",
     ),
@@ -157,7 +155,7 @@ test("Add a passkey runs the ceremony, and shows recovery codes only where they 
   );
   expect(finish).toEqual({ challenge_id: "ch-passkey", credential: { id: "new-passkey", type: "public-key" } });
   const codes = page.getByRole("dialog", { name: "Your recovery codes" });
-  if (ONE_TIME_CODES_SERVED) {
+  if (RECOVERY_CODES_SERVED) {
     await fitsEverywhere(page, codes, { modal: true });
     await expect(codes.getByRole("listitem")).toHaveCount(10);
     await codes.getByRole("button", { name: "I have saved them" }).click();
@@ -167,12 +165,14 @@ test("Add a passkey runs the ceremony, and shows recovery codes only where they 
 });
 
 test("no second step is added until the dialog for its recovery codes has loaded", async ({ page }) => {
-  test.skip(!ONE_TIME_CODES_SERVED, "this release takes no one-time codes");
+  test.skip(!RECOVERY_CODES_SERVED, "this release takes no one-time codes");
   await standInPasskey(page);
   const chunks = await refuseNewChunks(page);
   const stubs = await open(page, {
     "GET /api/v1/me/credentials": { json: { items: CREDENTIALS.items.filter((c) => c.kind !== "totp") } },
   });
+  // The section with the area's pages is a part of its own: it has loaded before the next one fails.
+  await expect(page.getByRole("navigation", { name: "Your account" }).getByRole("link").first()).toBeVisible();
   chunks.failing = true;
   await page.getByRole("button", { name: "Add a passkey" }).click();
   await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
@@ -190,7 +190,7 @@ test("no second step is added until the dialog for its recovery codes has loaded
 });
 
 test("Set up an authenticator app shows the key and sends the code with its challenge", async ({ page }) => {
-  test.skip(!ONE_TIME_CODES_SERVED, "this release takes no one-time codes");
+  test.skip(!AUTHENTICATOR_APP_SERVED, "this release takes no one-time codes");
   const stubs = await open(page, {
     "GET /api/v1/me/credentials": { json: { items: CREDENTIALS.items.filter((c) => c.kind !== "totp") } },
   });
@@ -305,6 +305,27 @@ test("a password change checks the new one twice, says a wrong current one, then
   await expect.poll(() => sent(stubs, "GET", "/api/v1/me/sessions").length).toBeGreaterThan(sessionReads);
 });
 
+test("a password change where the organization signs in without passwords says so, and keeps what was typed", async ({
+  page,
+}) => {
+  await open(page);
+  await answerWith(page, "POST", "/api/v1/me/credentials/password:change", {
+    status: 403,
+    json: ERROR("password_sign_in_off"),
+  });
+  await page.getByRole("button", { name: "Change password" }).click();
+  const dialog = page.getByRole("dialog", { name: "Change your password" });
+  const next = dialog.getByLabel("New password", { exact: true });
+  await dialog.getByLabel("Current password").fill("the old password");
+  await next.fill("a long new password");
+  await dialog.getByLabel("New password again").fill("a long new password");
+  await dialog.getByRole("button", { name: "Change password" }).click();
+  await expect(dialog.getByText("Your organization signs in without passwords.")).toBeVisible();
+  await expect(next).toHaveAttribute("aria-invalid", "true");
+  await expect(next).toBeFocused();
+  await expect(next).toHaveValue("a long new password");
+});
+
 test("a password refused after Cancel is not said when the dialog opens again", async ({ page }) => {
   await open(page);
   let answer = () => {};
@@ -365,7 +386,8 @@ test("a theme the server refuses goes back, and says why", async ({ page }) => {
 
 test("Sign out ends one other session", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Sign out Safari on iPhone at 192.0.2.44" }).click();
+  await page.getByRole("button", { name: "More actions: Safari on iPhone at 192.0.2.44" }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Safari on iPhone at 192.0.2.44 signed out.");
   expect(sent(stubs, "DELETE", "/api/v1/me/sessions/ses_01jde6x3rgf8xsrbaebxn7q34c")).toHaveLength(1);
 });

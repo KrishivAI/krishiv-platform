@@ -6,25 +6,53 @@
 # the same numbers each time. CodSpeed compares a pull request with main and reports the change on the pull request
 # (the `CodSpeed Performance Analysis` check). Not part of `gates-ready`. GitHub-hosted only: no secret, the upload
 # authenticates with the job's OIDC token, and nothing runs on vps2.
-# A draft pull request skips the job; marking it ready for review starts it.
+# Runs on every push to main, and on a ready pull request that changes a benchmark crate (`scope`) or has the label
+# `perf`: adding the label starts it. A failed run on main opens an issue, or comments on the open one (`report`).
 name: codspeed
 on:
   push:
     branches: [main]
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, labeled]
   # CodSpeed starts it by hand to measure older commits of main.
   workflow_dispatch:
 permissions: {}
 concurrency:
   # By PR number: a merged PR's late run has `refs/heads/main` as its ref and would cancel main's measurement.
-  group: codspeed-${{ github.event.pull_request.number || github.ref }}
+  # Another label than `perf` gets a group of its own, so it cancels no measurement.
+  group: codspeed-${{ github.event.pull_request.number || github.ref }}${{ github.event.action == 'labeled' && github.event.label.name != 'perf' && format('-{0}', github.run_id) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_TERM_COLOR: always
 jobs:
+  scope:
+    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false && (github.event.action != 'labeled' || github.event.label.name == 'perf')
+    runs-on: ubuntu-latest
+    permissions:
+      pull-requests: read
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.scope.outputs.run }}
+    steps:
+      - name: benchmark crates or the label perf
+        id: scope
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          LABELLED: ${{ contains(github.event.pull_request.labels.*.name, 'perf') }}
+        run: |
+          set -euo pipefail
+          run=true
+          if [ -n "$PR" ] && [ "$LABELLED" != true ]; then
+            files=$(gh api --paginate "repos/$REPO/pulls/$PR/files" --jq '.[] | .filename, (.previous_filename // empty)')
+            grep -E '^crates/(krishiv-router|krishiv-platform-(catalog|computes|identity))/(src/|benches/|Cargo\.toml$)|^\.github/workflows/codspeed\.yml$' <<<"$files" || run=false
+          fi
+          echo "run=$run" | tee -a "$GITHUB_OUTPUT"
+
   benchmarks:
-    if: github.event_name != 'pull_request' || github.event.pull_request.draft == false
+    needs: scope
+    if: needs.scope.outputs.run == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -37,11 +65,35 @@ jobs:
           persist-credentials: false
       - name: cargo-codspeed
         # renovate: datasource=crate depName=cargo-codspeed
-        run: cargo install cargo-codspeed --locked --version 6.1.0
+        run: cargo install cargo-codspeed --locked --version 6.2.0
       - name: build the benchmarks
         run: cargo codspeed build -m simulation --locked -p krishiv-router -p krishiv-platform-catalog -p krishiv-platform-computes -p krishiv-platform-identity --features krishiv-platform-computes/bench
       - name: run the benchmarks
-        uses: CodSpeedHQ/action@ca909ca8b60401c041f627a1d9117aa90dce9524 # v5.8.1
+        uses: CodSpeedHQ/action@01e9a8a1ba73bc29137fe35fcee980e6c565fe16 # v5.8.3
         with:
           mode: simulation
           run: cargo codspeed run
+
+  report:
+    # No pull request shows a failed run on main.
+    needs: [scope, benchmarks]
+    if: failure() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 5
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: '.github/scripts/report-failure.sh "codspeed: failed on main"'

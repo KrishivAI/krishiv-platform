@@ -9,28 +9,43 @@
   import { endText } from "#lib/access/ends.ts";
   import { nameOf } from "#lib/access/name.ts";
   import { api, body } from "#lib/api/client.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
+  import { kindResult } from "#lib/i18n/gen/kinds.ts";
   import * as m from "#lib/i18n/gen/share.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
+  import FilterRow from "#lib/ui/FilterRow.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import { shareKeys } from "./keys.ts";
   import { kindOf } from "./levels.ts";
   import { shares } from "./people.ts";
+  import { resultList } from "./resultList.ts";
   import SharedHead from "./SharedHead.svelte";
   import { kindName, levelWord, pageOf, SHARED_KINDS } from "./words.ts";
 
   let { direction }: { direction: "with_me" | "by_me" } = $props();
-  const id = $props.id();
   const ws = $derived(page.params.ws ?? "");
   const mine = $derived(direction === "by_me");
+  /** The day a share was made: with the time as well, a phone row takes a third line. */
+  const day = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
   const title = $derived(mine ? m.byMe() : m.withMe());
-  const kind = $derived(SHARED_KINDS.find((k) => k === page.url.searchParams.get("kind")) ?? "");
+  // A shared result is no grant: it has its own list, shown with the grants of every kind or alone.
+  const RESULT = "result";
+  const kind = $derived([...SHARED_KINDS, RESULT].find((k) => k === page.url.searchParams.get("kind")) ?? "");
+  const onlyResults = $derived(kind === RESULT);
+
+  const resultTable = () => import("./ResultShares.svelte");
+  const results = createInfiniteQuery(() => resultList(ws, direction, kind === "" || onlyResults));
+  const resultRows = $derived(results.data?.pages.flatMap((p) => p.items) ?? []);
 
   const list = createInfiniteQuery(() => ({
     queryKey: shareKeys.shared(ws, direction, kind),
+    enabled: !onlyResults,
     queryFn: async ({ pageParam }) =>
       body(
         await api.GET("/api/v1/w/{ws}/shared", {
@@ -65,19 +80,26 @@
   }
 </script>
 
-<svelte:head><title>{title} · {ws} · {f.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{f.productName()}</title></svelte:head>
 <div class="k-page">
   <SharedHead {ws} open={direction} help={mine ? m.byMeHelp() : m.withMeHelp()} />
-  <div class="row kinds">
-    <label for="{id}-k">{m.listKind()}</label>
-    <span class="k-select-wrap">
-      <select id="{id}-k" class="k-select" value={kind} onchange={(e) => choose(e.currentTarget.value)}>
+  <FilterRow label={m.filtersLabel()} set={kind ? 1 : 0}>
+    <label class="k-filter">
+      <span>{m.listKind()}</span>
+      <select class="k-select" value={kind} onchange={(e) => choose(e.currentTarget.value)}>
         <option value="">{m.listAll()}</option>
         {#each SHARED_KINDS as k (k)}<option value={k}>{kindName(k)}</option>{/each}
-      </select><Icon name="cd" small />
-    </span>
-  </div>
-  {#if list.isPending}
+        <option value={RESULT}>{kindResult()}</option>
+      </select>
+    </label>
+  </FilterRow>
+  {#if onlyResults}
+    {#if results.isPending}
+      <Loading lines={4} />
+    {:else if results.isSuccess && resultRows.length === 0 && !results.hasNextPage}
+      <Empty title={m.resultsNone()} body={mine ? m.resultsNoneByMe() : m.resultsNoneWithMe()} icon="users" />
+    {/if}
+  {:else if list.isPending || (rows.length === 0 && results.isLoading)}
     <Loading lines={4} />
   {:else if list.isError && !list.isFetchNextPageError}
     <ErrorState read error={list.error} onRetry={() => list.refetch()} />
@@ -86,7 +108,7 @@
       <!-- A long name makes the list scroll sideways on a small screen: the keyboard scrolls it too. -->
       <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
       <div class="k-grid-wrap" tabindex="0" role="region" aria-label={title}>
-        <table class="k-grid k-grid--cards">
+        <table class="k-grid k-grid--rows">
           <thead>
             <tr>
               <th scope="col">{m.listName()}</th>
@@ -105,7 +127,7 @@
                   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- built by addressOf -->
                   {#if href}<a {href}>{s.name}</a>{:else}{s.name}{/if}
                 </td>
-                <td data-label={m.listKind()}>{kindName(kindOf(s.object))}</td>
+                <td>{kindName(kindOf(s.object))}</td>
                 <td class="wraps" data-label={mine ? m.listTo() : m.listFrom()}>
                   <span>
                     {nameOf(mine ? s.who : s.by)}
@@ -114,14 +136,14 @@
                     {/if}
                   </span>
                 </td>
-                <td class="wraps" data-label={m.level()}>
+                <td class="state wraps">
                   <span>
                     {#if partial && s.level !== "manage"}{m.levelSoFar({ level: access })}{:else}{access}{/if}
                     {#if s.creates.length > 0}{m.creates({ kinds: s.creates.map(kindName).join(", ") })}{/if}
                     {#if s.until}<span class="muted">{m.until({ when: endText(s.until) })}</span>{/if}
                   </span>
                 </td>
-                <td data-label={m.listAt()}><time datetime={s.at}>{endText(s.at)}</time></td>
+                <td data-label={m.listAt()}><time datetime={s.at}>{day.format(new Date(s.at))}</time></td>
               </tr>
             {/each}
           </tbody>
@@ -129,6 +151,8 @@
       </div>
     {:else if list.hasNextPage || truncated}
       <Empty title={m.listNoneSoFar()} body={m.listNoneSoFarBody()} icon="users" />
+    {:else if resultRows.length > 0 || results.hasNextPage}
+      <!-- Only results are shared: their table, below, is the list. -->
     {:else if kind}
       <Empty title={m.listNoneOfKind()} body={m.listNoneOfKindBody()} icon="users" />
     {:else}
@@ -146,12 +170,21 @@
     {/if}
     <More {list} label={m.listMore()} />
   {/if}
+  {#if kind === "" || onlyResults}
+    {#if results.isError && !results.isFetchNextPageError}
+      <ErrorState read title={m.resultsFailed()} error={results.error} onRetry={() => results.refetch()} />
+    {:else if resultRows.length > 0}
+      <Lazy load={resultTable}>
+        {#snippet children(ResultShares)}
+          <ResultShares {ws} {mine} rows={resultRows} />
+        {/snippet}
+      </Lazy>
+    {/if}
+    <More list={results} label={m.resultsMore()} />
+  {/if}
 </div>
 
 <style>
-  .kinds {
-    margin-block-end: var(--space-4);
-  }
   /* A person's name and an access with its end date take a second line before the list has to scroll. */
   .wraps {
     white-space: normal;

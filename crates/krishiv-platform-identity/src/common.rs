@@ -60,6 +60,7 @@ pub const ANSWER_NOT_STORED: &[&str] = &[
     "add_totp_begin",
     "add_totp_finish",
     "create_agent_credential",
+    "create_compute_report_token",
     "create_compute_token",
     "create_my_token",
     "create_service_token",
@@ -69,6 +70,7 @@ pub const ANSWER_NOT_STORED: &[&str] = &[
     "regenerate_my_recovery_codes",
     "reinvite_person",
     "reset_person_credentials",
+    "reset_person_second_step",
 ];
 
 /// The `operationId`s of the authenticated `POST` routes whose request body carries a secret (a password, a

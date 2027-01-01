@@ -11,11 +11,8 @@ export const ICONS = {
     ["circle", { cx: "11", cy: "11", r: "7" }],
     ["path", { d: "M20 20l-3.5-3.5" }],
   ],
+  pause: [["path", { d: "M9 6v12M15 6v12" }]],
   plus: [["path", { d: "M12 5v14M5 12h14" }]],
-  help: [
-    ["circle", { cx: "12", cy: "12", r: "9" }],
-    ["path", { d: "M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.2v.1" }],
-  ],
   cd: [["path", { d: "M6 9l6 6 6-6" }]],
   cr: [["path", { d: "M9 6l6 6-6 6" }]],
   dash: [

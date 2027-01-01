@@ -6,8 +6,10 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("admin", { "en-XA": () => import("./admin.en-XA.json") });
 
-export const title = (values: { organization: string | number }): string => msg("admin", "title", "Admin · {organization}", values);
-export const backToWorkspace = (values: { ws: string | number }): string => msg("admin", "backToWorkspace", "Back to {ws}", values);
+export const overview = (): string => msg("admin", "overview", "Overview");
+export const sideWorkspace = (): string => msg("admin", "sideWorkspace", "Workspace");
+export const sideInstallation = (): string => msg("admin", "sideInstallation", "Installation");
+export const sides = (): string => msg("admin", "sides", "What the page is about");
 export const people = (): string => msg("admin", "people", "People");
 export const teams = (): string => msg("admin", "teams", "Teams");
 export const servicePrincipals = (): string => msg("admin", "servicePrincipals", "Service principals");
@@ -19,3 +21,4 @@ export const quotas = (): string => msg("admin", "quotas", "Quotas");
 export const flags = (): string => msg("admin", "flags", "Feature flags");
 export const audit = (): string => msg("admin", "audit", "Audit");
 export const system = (): string => msg("admin", "system", "System health");
+export const general = (): string => msg("admin", "general", "General");

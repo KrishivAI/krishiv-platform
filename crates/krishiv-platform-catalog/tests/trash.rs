@@ -548,6 +548,59 @@ async fn a_catalog_cascade_drop_and_undrop_and_a_foreign_catalog_is_hard() -> Te
 }
 
 #[tokio::test]
+async fn a_dropped_metric_view_comes_back_within_seven_days_and_is_purged_after_them() -> TestResult
+{
+    let db = TestDb::new().await?;
+    let w = workspace(&db).await?;
+    let now = Timestamp::now();
+    let trash = Trash::default();
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    let id = object(&mut tx, &w, w.schema, "metric_view", "mv").await?;
+    sqlx::query(
+        "INSERT INTO metric_views (org_id, workspace_id, object_id, yaml, spec_version, source_type, source_text, \
+         source_ids, resolved_in, parse_options, fields, schema_json, created_by_statement, created_by) \
+         VALUES ($1, $2, $3, 'version: 0.1', '0.1', 'asset', 's', '{}', '{}', '{}', '{\"dimensions\": [], \"measures\": []}', '{}', $3, $4)",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .bind(id)
+    .bind(w.owner)
+    .execute(&mut *tx)
+    .await?;
+    // The plan's longer period is not a metric view's.
+    trash
+        .drop_object(&mut tx, id, w.owner, now, DAY * 30)
+        .await?;
+    let due = now.checked_add(OPEN_EDITION_PERIOD)?;
+    let dropped = state(&mut tx, "objects", id).await?;
+    assert_eq!(dropped.and_then(|d| d.1), Some(micros(due)));
+    let later = now.checked_add(DAY * 6)?;
+    trash.undrop_object(&mut tx, id, None, later).await?;
+    let live = state(&mut tx, "objects", id).await?;
+    assert_eq!(live.map(|l| (l.0, l.1)), Some((None, None)));
+    trash.drop_object(&mut tx, id, w.owner, later, DAY).await?;
+    tx.commit().await?;
+
+    purge(
+        &db,
+        &trash,
+        later.checked_add(OPEN_EDITION_PERIOD + PURGE_MARGIN)?,
+    )
+    .await?;
+    let mut tx = db.store.workspace(w.org, w.ws).await?;
+    assert_eq!(state(&mut tx, "objects", id).await?, None);
+    let rows: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM metric_views WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(w.org)
+    .bind(w.ws)
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(rows, 0);
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_purge_deletes_rows_only_kinds_and_holds_objects_with_files() -> TestResult {
     let db = TestDb::new().await?;
     let a = workspace(&db).await?;

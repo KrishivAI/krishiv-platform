@@ -9,7 +9,7 @@ use krishiv_platform_types::{PersonId, PlatformId as _, ServicePrincipalId, Team
 use serde_json::json;
 use uuid::Uuid;
 
-use super::{Area, Run, TestResult, World, leaves_its_records, text, to, with};
+use super::{Area, As, Run, TestResult, World, leaves_its_records, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "access",
@@ -30,13 +30,16 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 18] = [
+const OPERATIONS: [&str; 21] = [
     "add_grants",
     "add_member",
     "add_org_grants",
+    "approve_access_request",
     "assign_tag",
+    "create_access_request",
     "create_tag",
     "create_tag_policy",
+    "decline_access_request",
     "delete_tag",
     "delete_tag_policy",
     "explain_access",
@@ -94,11 +97,50 @@ async fn tags(run: &mut Run<'_>) -> TestResult {
     )
     .await?;
     run.made("unassign_tag", to(&on)).await?;
+    requests(run, &tag).await?;
     let mask = json!({"kind": "mask", "expression": "NULL"});
     let policy = run.made("create_tag_policy", with(&tag, mask)).await?;
     let policy = format!("{tag}/{}", text(&policy, "id")?);
     run.made("delete_tag_policy", to(&policy)).await?;
     run.made("delete_tag", to(&tag)).await?;
+    Ok(())
+}
+
+/// A person who sees the tag asks to read it, twice: one request is approved, the other declined.
+async fn requests(run: &mut Run<'_>, tag: &str) -> TestResult {
+    let home = run.w.home();
+    let (nia, hers) = run.w.nia().await?;
+    // The caller of a run outlives this call; a test may leak the token.
+    let hers: &'static str = hers.leak();
+    let (asha, nia) = (run.who, PersonId::from_uuid(nia).to_string());
+    let the_tag = format!("tag/{tag}");
+    for object in [&format!("workspace/{home}"), &the_tag] {
+        run.made(
+            "add_grants",
+            with(
+                "",
+                json!({"object": object, "grantee": nia, "verbs": ["USE"]}),
+            ),
+        )
+        .await?;
+    }
+    let ask = |verb: &str| with("", json!({"object": the_tag, "verbs": [verb]}));
+    let verbs = json!({"verbs": ["READ"]});
+    run.fails("create_access_request", ask("READ")).await?;
+    run.who = As::Token(hers);
+    let request = run.made("create_access_request", ask("READ")).await?;
+    let request = text(&request, "id")?;
+    run.who = asha;
+    run.made("approve_access_request", with(&request, verbs.clone()))
+        .await?;
+    run.fails("approve_access_request", with(&request, verbs))
+        .await?;
+    run.who = As::Token(hers);
+    let request = run.made("create_access_request", ask("WRITE")).await?;
+    let request = text(&request, "id")?;
+    run.who = asha;
+    run.made("decline_access_request", to(&request)).await?;
+    run.fails("decline_access_request", to(&request)).await?;
     Ok(())
 }
 

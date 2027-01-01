@@ -181,9 +181,11 @@ impl World {
             console_url: "https://console.krishiv.test".to_owned(),
             programs_socket: None,
             programs_tls: None,
+            router: None,
             compute_internal: None,
             sandboxes: None,
             authority_dir: None,
+            root_key: None,
             computes: None,
             storage_root: None,
             samples_dir: None,
@@ -194,6 +196,7 @@ impl World {
             backup: platformd::backup::targets::BackupSettings::default(),
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
+            compute: Default::default(),
         })
     }
 

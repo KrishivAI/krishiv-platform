@@ -311,7 +311,8 @@ impl Jobs {
             .await
             .map_err(sql_error)?;
         }
-        let run = Self::find_run(tx, id)
+        let run = self
+            .find_run(tx, id)
             .await?
             .ok_or_else(|| internal("the run just repaired is not found"))?;
         let answer = StoredAnswer::new(
@@ -331,7 +332,7 @@ async fn settle_open_sessions(
     accepted: bool,
 ) -> Result<(), ApiError> {
     let open = "r.org_id = $2 AND r.workspace_id = $3 AND r.id = $1 \
-                AND a.org_id = r.org_id AND a.workspace_id = r.workspace_id AND a.run_id = r.id AND a.repair_pass < r.repair_pass AND a.task_key = ANY(r.repair_set) \
+                AND a.org_id = r.org_id AND a.workspace_id = r.workspace_id AND a.run_id = r.id AND a.repair_pass < r.repair_pass AND split_part(a.task_key, '.', 1) = ANY(r.repair_set) \
                 AND a.engine_session_id IS NOT NULL AND a.session_closed_at IS NULL AND a.close_waived_at IS NULL";
     if accepted {
         sqlx::query(sqlx::AssertSqlSafe(format!(

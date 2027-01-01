@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The read tools the platform itself answers: `query_history`, `list_computes` and `get_compute`.
+//! The read tools the platform itself answers: `query_history`, `list_computes`, `get_compute`, `list_pipelines`
+//! and `get_pipeline`.
 //!
 //! The role holds no data. It sends a verified call to [`READS`] on the program-internal listener, where
 //! `platformd` checks that the token is still live and answers as the principal the token names, with the rules of
@@ -23,12 +24,18 @@ use crate::internal::{BackendFuture, CALLERS, StatementBackends};
 use crate::statement::{StatementRequest, uint_arg};
 
 /// The tools [`READS`] answers.
-pub const READ_TOOLS: [&str; 6] = [
+pub const READ_TOOLS: [&str; 12] = [
+    "describe_table",
     "get_compute",
+    "get_pipeline",
     "get_table_context",
+    "list_catalogs",
     "list_computes",
+    "list_pipelines",
+    "list_tables",
     "list_verified_queries",
     "query_history",
+    "search_tables",
     "search_terms",
 ];
 
@@ -42,6 +49,24 @@ const MAX_TEXT: usize = 4096;
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(tag = "tool", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Read {
+    /// The catalogs the principal sees.
+    ListCatalogs {},
+    /// The tables and views of one schema.
+    ListTables {
+        /// `schema` or `catalog.schema`; without it the default schema.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        namespace: Option<String>,
+    },
+    /// The tables and views whose name matches.
+    SearchTables {
+        /// `*` matches any text.
+        pattern: String,
+    },
+    /// The columns of one table or view.
+    DescribeTable {
+        /// `table`, `schema.table` or `catalog.schema.table`.
+        table: String,
+    },
     /// The queries the principal may see, newest first.
     QueryHistory {
         /// Only queries with this status.
@@ -99,7 +124,24 @@ pub enum Read {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         page_token: Option<String>,
     },
+    /// The pipelines the principal may read, a page at a time.
+    ListPipelines {
+        /// Most items to return.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        limit: Option<u32>,
+        /// The `next_page_token` of the previous answer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_token: Option<String>,
+    },
+    /// One pipeline.
+    GetPipeline {
+        /// The pipeline's id or name.
+        pipeline: String,
+    },
 }
+
+/// The most sample rows `describe_table` accepts.
+const MAX_SAMPLE_ROWS: u64 = 20;
 
 impl Read {
     /// The read a tool call asks for. Unknown arguments are refused, as `run_query` refuses them.
@@ -111,7 +153,13 @@ impl Read {
             "query_history" => &["limit", "page_token", "status"],
             "list_computes" => &["limit", "page_token"],
             "get_compute" => &["compute"],
+            "list_pipelines" => &["limit", "page_token"],
+            "get_pipeline" => &["pipeline"],
             "get_table_context" => &["table"],
+            "list_catalogs" => &[],
+            "list_tables" => &["namespace"],
+            "search_tables" => &["pattern"],
+            "describe_table" => &["sample_rows", "table"],
             "list_verified_queries" => &["limit", "page_token", "query", "table"],
             "search_terms" => &["limit", "page_token", "query"],
             _ => return Err(format!("`{tool}` is not a read tool")),
@@ -125,10 +173,40 @@ impl Read {
                 None => Err("`compute` is required: a compute's id or name".to_owned()),
             };
         }
+        if tool == "get_pipeline" {
+            return match text_arg(args, "pipeline")? {
+                Some(pipeline) => Ok(Self::GetPipeline { pipeline }),
+                None => Err("`pipeline` is required: a pipeline's id or name".to_owned()),
+            };
+        }
         if tool == "get_table_context" {
             return match text_arg(args, "table")? {
                 Some(table) => Ok(Self::GetTableContext { table }),
                 None => Err("`table` is required: `catalog.schema.table`".to_owned()),
+            };
+        }
+        if tool == "list_catalogs" {
+            return Ok(Self::ListCatalogs {});
+        }
+        if tool == "list_tables" {
+            return Ok(Self::ListTables {
+                namespace: text_arg(args, "namespace")?,
+            });
+        }
+        if tool == "search_tables" {
+            return match text_arg(args, "pattern")? {
+                Some(pattern) => Ok(Self::SearchTables { pattern }),
+                None => Err("`pattern` is required: a table name, `*` matches any text".to_owned()),
+            };
+        }
+        if tool == "describe_table" {
+            // The server reads the rows themselves, as a statement; here the number is only checked.
+            if uint_arg(args, "sample_rows")?.is_some_and(|n| n > MAX_SAMPLE_ROWS) {
+                return Err(format!("`sample_rows` is at most {MAX_SAMPLE_ROWS}"));
+            }
+            return match text_arg(args, "table")? {
+                Some(table) => Ok(Self::DescribeTable { table }),
+                None => Err("`table` is required: a table's name".to_owned()),
             };
         }
         let limit = match uint_arg(args, "limit")? {
@@ -141,6 +219,9 @@ impl Read {
         let page_token = text_arg(args, "page_token")?;
         if tool == "list_computes" {
             return Ok(Self::ListComputes { limit, page_token });
+        }
+        if tool == "list_pipelines" {
+            return Ok(Self::ListPipelines { limit, page_token });
         }
         if tool == "search_terms" {
             return match text_arg(args, "query")? {
@@ -228,6 +309,7 @@ impl ReadRequest {
             max_bytes: None,
             max_seconds: None,
             allow_heavy: false,
+            form: None,
         }
     }
 }
@@ -324,6 +406,25 @@ mod tests {
 
     fn parse(tool: &str, args: &Value) -> Result<Read, String> {
         Read::parse(tool, args.as_object().unwrap_or(&Map::new()))
+    }
+
+    #[test]
+    fn the_pipeline_tools_read_their_arguments() {
+        assert_eq!(
+            parse("list_pipelines", &json!({"limit": 2})),
+            Ok(Read::ListPipelines {
+                limit: Some(2),
+                page_token: None
+            })
+        );
+        assert_eq!(
+            parse("get_pipeline", &json!({"pipeline": "daily"})),
+            Ok(Read::GetPipeline {
+                pipeline: "daily".into()
+            })
+        );
+        assert!(parse("get_pipeline", &json!({})).is_err());
+        assert!(parse("get_pipeline", &json!({"compute": "x"})).is_err());
     }
 
     #[test]

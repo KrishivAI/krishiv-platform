@@ -1,0 +1,13 @@
+{
+  "expiredTitle": "[Thîš réšült háš éxpîréd ········]",
+  "expiredBody": "[Å réšült îš képt för áñ höür áftér îtš lášt págé wáš réád. Rüñ thé štátéméñt ágáîñ tö šéé ît. ····································]",
+  "goneTitle": "[Thé çömpüté ñö löñgér höldš théšé röwš ··············]",
+  "goneBody": "[Rüñ thé štátéméñt ágáîñ tö šéé îtš réšült. ···············]",
+  "fileMissingTitle": "[Thîš fîlé îš ñöt îñ ýöür fîléš ··········]",
+  "fileMissingBody": "[Ît máý hávé bééñ mövéd ör délétéd. Štárt á ñéw qüérý, ör fîñd ît îñ Fîléš. ····························]",
+  "pageGone": "[Thé çömpüté ñö löñgér höldš thé ñéxt röwš. Rüñ thé štátéméñt ágáîñ tö réád thém. ······························]",
+  "pageFailed": "[Thé ñéxt röwš çöüld ñöt bé réád. ···········]",
+  "stateCancelled": "[Çáñçélléd ··]",
+  "cancelledBody": "[Thé štátéméñt wáš çáñçélléd béföré ît fîñîšhéd. ·················]",
+  "stoppedByBudget": "[Štöppéd: thé büdgét \"{name}\" îš üšéd üp för {month}. ···················]"
+}

@@ -3,7 +3,9 @@
   "python": "Python SDK",
   "typescript": "TypeScript SDK",
   "orchestrators": "Airflow, Dagster and Prefect",
+  "dbt": "dbt",
   "projects": "Projects as code",
   "webhooks": "Webhooks",
-  "terraform": "OpenTofu and Terraform"
+  "terraform": "OpenTofu and Terraform",
+  "extensions": "Extending the platformd binary"
 }

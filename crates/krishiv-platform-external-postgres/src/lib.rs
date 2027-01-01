@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform's one client for a customer's Postgres. Our own database is the store's, through `sqlx`;
+//! Krishiv Data Platform's one client for a customer's Postgres. Our own database is the store's, through `sqlx`;
 //! nothing here reaches it.
 //!
 //! `tokio-postgres` answers whatever sign-in the server asks for: it sends the password itself when asked for

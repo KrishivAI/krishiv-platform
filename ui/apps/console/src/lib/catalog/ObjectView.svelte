@@ -3,8 +3,10 @@
 <!-- An object's page under its head: its facts, then its tabs, each filled only by what the API answers. Overview has
      the comment, changed on the version shown (If-Match; a 412 is "Changed since you opened it"), the first rows of a
      sample, run only when asked, and what the object is connected to. The other views are a chunk each. The tab is
-     kept in the address (`?tab=`). -->
+     kept in the address (`?tab=`). Lineage (LineageView, its own chunk) and Rename and Drop (ObjectActions, its own
+     chunk) are for tables and views, once `LINEAGE_SERVED`. -->
 <script lang="ts">
+  import { onDestroy } from "svelte";
   import { ago } from "#lib/ago.ts";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -28,20 +30,36 @@
   import { addressOf } from "./address.ts";
   import { CERTIFIABLE } from "./certification.ts";
   import { queryable } from "./kindnames.ts";
-  import { branchable, HAS_COLUMNS, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import { branchable, HAS_COLUMNS, HAS_LINEAGE, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
   import { isDefined } from "./definition.ts";
   import { metricDefinition } from "./metricview.ts";
+  import { LINEAGE_SERVED } from "./served.ts";
+  import type { DropAnswer } from "#lib/lineage/lineage.ts";
   import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
   import { rowCount, statsQuery } from "./tablestats.ts";
 
-  let { ws, id }: { ws: string; id: string } = $props();
+  let { ws, id, ondropped }: { ws: string; id: string; ondropped?: () => void } = $props();
 
   const client = useQueryClient();
-  const object = createQuery(() => ({ ...objectQuery(ws, id), retry: false }));
+  // What the drop answered. The object itself is gone, so its page is not read again.
+  let dropped = $state.raw<DropAnswer>();
+  const object = createQuery(() => ({ ...objectQuery(ws, id), enabled: dropped === undefined, retry: false }));
   const o = $derived(object.data);
   const owner = createQuery(() => ownerQuery(ws, o));
   const isMetricView = $derived(o?.kind === "metric_view");
   const isTable = $derived(o?.kind === "table");
+
+  const hasLineage = $derived(LINEAGE_SERVED && HAS_LINEAGE.includes(o?.kind ?? ""));
+  // The page is told of a drop only while this view is on it: a late answer says nothing about the object shown then.
+  let left = false;
+  onDestroy(() => (left = true));
+  function gone(answer: DropAnswer, schema: string) {
+    dropped = answer;
+    if (!left) ondropped?.();
+    // Whatever was read of the workspace's objects is read again when it is next shown; the open list now.
+    void client.invalidateQueries({ queryKey: ["w", ws, "object"], refetchType: "none" });
+    void client.invalidateQueries({ queryKey: keys.objects(ws, schema) });
+  }
 
   const LABELS = {
     files: m.tabFiles,
@@ -52,6 +70,7 @@
     history: m.tabHistory,
     health: t.tabHealth,
     branches: m.tabBranches,
+    lineage: m.tabLineage,
     grants: m.tabGrants,
     details: m.tabDetails,
   };
@@ -67,6 +86,7 @@
     history: isTable,
     health: isTable,
     branches: isTable && branchable(o?.details),
+    lineage: hasLineage,
     grants: true,
     details: true,
   });
@@ -180,7 +200,10 @@
   const healthView = () => import("./HealthView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
   const certificationNote = () => import("./CertificationNote.svelte");
-  const grantsView = () => import("./GrantsView.svelte");
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
+  const lineageView = () => import("#lib/lineage/LineageView.svelte");
+  const droppedView = () => import("#lib/lineage/Dropped.svelte");
+  const objectActions = () => import("#lib/lineage/ObjectActions.svelte");
 </script>
 
 {#snippet timeAgo(iso: string)}
@@ -188,12 +211,25 @@
 {/snippet}
 {#snippet updatedAgo()}{@render timeAgo(updated)}{/snippet}
 
-{#if object.isPending}
+{#if dropped}
+  <Lazy load={droppedView} loading={Loading}>
+    {#snippet children(Dropped)}
+      {#if dropped}<Dropped {ws} {dropped} />{/if}
+    {/snippet}
+  </Lazy>
+{:else if object.isPending}
   <Loading />
 {:else if object.isError}
   <ReadError {ws} error={object.error} onRetry={() => object.refetch()} />
 {:else if o}
   <div aria-busy={owner.isLoading}><Facts items={facts} /></div>
+  {#if hasLineage}
+    <Lazy load={objectActions} loading={Loading}>
+      {#snippet children(ObjectActions)}
+        <ObjectActions {ws} {o} ondropped={(answer) => gone(answer, o.schema_id)} />
+      {/snippet}
+    </Lazy>
+  {/if}
   <Tabs label={m.tabsLabel()} {tabs} current={tab} drops={["prefix"]} />
 
   <section class="o-panel" aria-label={LABELS[tab]()}>
@@ -345,6 +381,14 @@
           <BranchesView {ws} table={{ id: o.id, name: o.full_name }} />
         {/snippet}
       </Lazy>
+    {:else if tab === "lineage"}
+      <Lazy load={lineageView} loading={Loading}>
+        {#snippet children(LineageView)}
+          {#key o.id}
+            <LineageView {ws} object={o} columns={(o.columns ?? []).map((c) => c.name)} />
+          {/key}
+        {/snippet}
+      </Lazy>
     {:else if tab === "sample"}
       <Lazy load={sampleView} loading={Loading}>
         {#snippet children(SampleView)}
@@ -352,9 +396,9 @@
         {/snippet}
       </Lazy>
     {:else}
-      <Lazy load={grantsView} loading={Loading}>
-        {#snippet children(GrantsView)}
-          <GrantsView {ws} object="{o.kind}/{o.id}" />
+      <Lazy load={accessTab} loading={Loading}>
+        {#snippet children(AccessTab)}
+          <AccessTab {ws} object="{o.kind}/{o.id}" name={o.full_name} />
         {/snippet}
       </Lazy>
     {/if}
@@ -378,6 +422,11 @@
       grid-template-columns: minmax(0, 1fr) 280px;
     }
   }
+  @container (min-width: 1100px) {
+    .o-cols {
+      grid-template-columns: minmax(0, 1fr) var(--w-side);
+    }
+  }
   .o-end {
     margin-left: auto;
   }
@@ -399,7 +448,7 @@
   .o-comment {
     display: grid;
     gap: var(--space-2);
-    max-width: 40rem;
+    max-width: var(--w-form);
   }
   .o-actions {
     display: flex;

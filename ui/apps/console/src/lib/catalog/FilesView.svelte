@@ -47,6 +47,7 @@
     name,
     fullName,
     versioned,
+    emptyBody,
   }: {
     ws: string;
     vol: string;
@@ -55,6 +56,8 @@
     fullName: string;
     /** Whether the volume keeps versions of its files. */
     versioned: boolean;
+    /** What a folder without files says, in place of the usual hint. */
+    emptyBody?: string;
   } = $props();
 
   const client = useQueryClient();
@@ -358,7 +361,7 @@
       {/snippet}
     </Empty>
   {:else if rows === 0 && !list.hasNextPage}
-    <Empty title={m.filesEmptyTitle()} body={m.filesEmptyBody()} icon="db" />
+    <Empty title={m.filesEmptyTitle()} body={emptyBody ?? m.filesEmptyBody()} icon="db" />
   {:else}
     <div class="k-grid-wrap">
       <table class="k-grid k-grid--rows f-table" aria-label={tabFiles()}>

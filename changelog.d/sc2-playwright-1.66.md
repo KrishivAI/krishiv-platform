@@ -1,0 +1,1 @@
+- Internal: the console browser tests run on Playwright 1.66.1.

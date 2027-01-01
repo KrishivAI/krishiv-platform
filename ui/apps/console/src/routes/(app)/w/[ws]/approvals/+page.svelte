@@ -25,10 +25,11 @@
   import { PROPOSAL_EVENTS, proposalsQuery } from "#lib/approvals/queries.ts";
   import { badgeClass } from "#lib/computes/model.ts";
   import AreaHead from "#lib/frame/AreaHead.svelte";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/approvals.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import { shownUrl } from "#lib/shown-url.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -84,9 +85,9 @@
   }
 </script>
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <AreaHead {ws} entry="access" current="approvals" title={m.title()} lead={m.intro()} help={m.rules()} />
+  <AreaHead {ws} entry="requests" current="approvals" title={m.title()} lead={m.intro()} help={m.rules()} />
 
   <div class="p-filters">
     <div class="p-chips" role="group" aria-label={m.filterLabel()}>

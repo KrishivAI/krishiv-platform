@@ -1,8 +1,8 @@
 {
   "title": "Alerts",
-  "intro": "Alerts in {ws} that you can see.",
+  "intro": "Alerts in this workspace that you can see.",
   "rules": "An alert runs a saved query and says whether its condition holds.",
-  "notScheduled": "Alerts are not checked on a schedule yet. Open one to evaluate it.",
+  "notNotified": "Alerts do not send messages yet. Open one to see its state.",
   "newAlert": "New alert",
   "noRightCreate": "You cannot create alerts in this workspace.",
   "filterMine": "Mine only",

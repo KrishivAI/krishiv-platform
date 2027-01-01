@@ -12,8 +12,15 @@
 # (`POST /api/v1/auth/setup`, an organization admin), enrols a passkey (scan-passkey.py: the restricted session
 # becomes a full one) and with that console session makes one personal token (`POST /api/v1/me/tokens`, scope
 # `write`). It prints the token's secret and nothing else on stdout; the link,
-# the password and the session never leave this process (curl reads them from stdin or files under mktemp).
+# the password and the session never leave this process (curl reads them from stdin or files under mktemp), but for
+# the files below.
 # With PASSWORD_FILE set, the password is also written there (this user only), for restore-check.sh to sign in with.
+# With SESSION_FILE set, the console session is written there (this user only) as JSON, for first-query-check.sh.
+# With JOB_TOKEN_FILE set, it also makes what a CI client of the job API needs (docs/developers/orchestrators.md):
+# the service principal `job-check`, a member of the setup's workspace with the role `admin`; one SQL job
+# `job-check` (`SELECT 1` on the default compute); and a service token with scope `run`, limited to that workspace,
+# whose secret is written to that file (this user only), and the workspace's id to that name plus `.workspace`.
+# job-check.sh runs the job with them. If that part fails, the token is still printed and those files are not left.
 # `--recover` is for an install that has people and nobody who can sign in, as after a restore: the link is a recover
 # link, and the person one more admin of the organization that is there.
 # Exit 1 with one line on stderr when a step fails. For a scan's own install only: never point it at a real one.
@@ -77,8 +84,9 @@ console() {
   out=$1
   path=$2
   body=$3
+  method=${4:-POST}
   printf 'Cookie: %s\n' "$cookie" >"$tmp/cookie.head"
-  curl -sS -o "$tmp/$out" -D "$tmp/$out.head" -w '%{http_code}' -H "@$tmp/cookie.head" -H "Origin: $origin" \
+  curl -sS -X "$method" -o "$tmp/$out" -D "$tmp/$out.head" -w '%{http_code}' -H "@$tmp/cookie.head" -H "Origin: $origin" \
     -H 'X-Krishiv-Csrf: 1' -H 'Content-Type: application/json' --data-binary "$body" "$base$path"
 }
 answered() { printf '%s answered %s: %s' "$1" "$2" "$(jq -r '.error.code? // empty' "$tmp/$3" 2>/dev/null)"; }
@@ -97,4 +105,42 @@ status=$(console token.json /api/v1/me/tokens '{"name":"release-scan","scope":"w
   || fail 'POST /api/v1/me/tokens did not answer'
 [ "$status" = 201 ] || fail "$(answered 'POST /api/v1/me/tokens' "$status" token.json)"
 secret=$(jq -er '.secret' "$tmp/token.json") || fail 'POST /api/v1/me/tokens gave no secret'
+if [ -n "${SESSION_FILE:-}" ]; then
+  # Through the environment, as the password above.
+  value="${cookie#krishiv_session=}" origin="$origin" jq -n '{origin: env.origin, cookie: env.value}' >"$SESSION_FILE" \
+    || fail 'cannot write SESSION_FILE'
+fi
+
+# made WANT WHAT FILE PATH BODY [METHOD]: a console call that must answer WANT.
+made() {
+  expected=$1
+  what=$2
+  shift 2
+  status=$(console "$@") || fail "$what did not answer"
+  [ "$status" = "$expected" ] || fail "$(answered "$what" "$status" "$1")"
+}
+# job_setup: a subshell, so a `fail` in it ends the job's setup only and the admin token is still printed.
+job_setup() (
+  printf 'Authorization: Bearer %s\n' "$secret" >"$tmp/bearer.head"
+  status=$(curl -sS -o "$tmp/ws.json" -w '%{http_code}' -H "@$tmp/bearer.head" "$base/api/v1/org/workspaces") \
+    || fail 'GET workspaces did not answer'
+  [ "$status" = 200 ] || fail "$(answered 'GET workspaces' "$status" ws.json)"
+  ws=$(jq -er '.items[0].id' "$tmp/ws.json") || fail 'no workspace after setup'
+  made 201 'POST service-principals' sp.json /api/v1/org/service-principals '{"name":"job-check"}'
+  sp=$(jq -er '.id' "$tmp/sp.json") || fail 'POST service-principals gave no id'
+  made 201 'POST members' member.json "/api/v1/w/$ws/members" "$(sp="$sp" jq -n '{principal: env.sp}')"
+  made 200 'PUT role-bindings' roles.json "/api/v1/w/$ws/role-bindings/$sp" '{"roles":["admin"]}' PUT
+  made 201 'POST jobs' job.json "/api/v1/w/$ws/jobs" \
+    '{"name":"job-check","definition":{"compute":"shared:default","tasks":[{"key":"one","kind":"sql","statements":["SELECT 1"]}]}}'
+  made 201 'POST service-principals tokens' sp-token.json "/api/v1/org/service-principals/$sp/tokens" \
+    "$(ws="$ws" jq -n '{name: "job-check", scope: "run", workspaces: [env.ws]}')"
+  jq -er '.secret' "$tmp/sp-token.json" >"$JOB_TOKEN_FILE" || fail 'the service token has no secret'
+  printf '%s\n' "$ws" >"$JOB_TOKEN_FILE.workspace"
+)
+if [ -n "${JOB_TOKEN_FILE:-}" ]; then
+  job_setup || {
+    rm -f -- "$JOB_TOKEN_FILE" "$JOB_TOKEN_FILE.workspace"
+    printf 'scan-token: the job-check setup failed; job-check.sh has no token\n' >&2
+  }
+fi
 printf '%s\n' "$secret"

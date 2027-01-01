@@ -67,7 +67,7 @@
       <select class="k-select" id="{uid}-{key}" value={now} onchange={(event) => set(event.currentTarget.value)}>
         {#each options as [value, text] (value)}<option {value}>{text}</option>{/each}
       </select>
-      <Icon name="down" small />
+      <Icon name="cd" small />
     </span>
   </div>
 {/snippet}

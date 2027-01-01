@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The SQL page: running, selecting, cancelling and typing in the editor.
+import { expect, test } from "@playwright/test";
+import { fitsEverywhere } from "./widths";
+import { COMPUTES } from "./stubs";
+import { statement, type Script, open, typeSql, gate } from "./sql-page";
+
+test("a query runs on the picked compute and its rows show in the grid", async ({ page }) => {
+  const calls = await open(page);
+  await expect(
+    page.getByRole("toolbar", { name: "Query actions" }).getByRole("button", { name: /default/ }),
+  ).toBeVisible();
+  await typeSql(page, "SELECT * FROM samples.fleet.devices");
+  await page.keyboard.press("ControlOrMeta+Enter");
+
+  const grid = page.getByRole("region", { name: "Result rows" });
+  await expect(grid.getByRole("row")).toHaveCount(4);
+  await expect(grid.getByRole("columnheader")).toHaveText([
+    "#",
+    "device_idstring",
+    "regionstring",
+    "late_readingsbigint",
+  ]);
+  await expect(grid.getByRole("row").nth(3).getByRole("cell")).toHaveText([
+    "3",
+    "dev-03302",
+    "ap-south",
+    "9223372036854775807",
+  ]);
+  await expect(grid.getByRole("row").nth(2).getByRole("cell").nth(2)).toHaveText("null");
+  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
+
+  const run = calls.find((c) => c.method === "POST");
+  expect(run?.body).toEqual({ text: "SELECT * FROM samples.fleet.devices", compute: "default", wait_timeout: 0 });
+  expect(run?.headers["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
+  const read = calls.find((c) => c.path.startsWith("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-1/result"));
+  expect(read?.headers["accept"]).toBe("application/json");
+});
+
+test("with text selected, Run sends only the selection", async ({ page }) => {
+  const calls = await open(page);
+  await typeSql(page, "SELECT 1;\nSELECT 2");
+  await page.keyboard.press("Shift+Home");
+  const runButton = page.getByRole("button", { name: "Run selection" });
+  await expect(runButton).toBeVisible();
+  await runButton.click();
+  await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
+  expect(calls.find((c) => c.method === "POST")?.body?.text).toBe("SELECT 2");
+});
+
+test("a statement that a budget stopped names the budget and its month", async ({ page }) => {
+  await open(page, {
+    state: () => statement("cancelled", { stopped_by_budget: { name: "Whole workspace", month: "2026-12" } }),
+  });
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText('Stopped: the budget "Whole workspace" is used up for December 2026.')).toBeVisible();
+  await expect(page.getByText("The statement was cancelled before it finished.")).toHaveCount(0);
+});
+
+test("Cancel reaches the API within 1 s and the run ends cancelled", async ({ page }) => {
+  let state = statement("running", { stage: "Reading samples.fleet.readings" });
+  const calls = await open(page, {
+    state: () => state,
+    cancel: () => (state = statement("cancelled")),
+  });
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("status").getByText("Reading samples.fleet.readings")).toBeVisible();
+  const cancel = page.getByRole("button", { name: "Cancel" });
+  const clicked = Date.now();
+  await cancel.click();
+  await expect(page.getByText("The statement was cancelled before it finished.")).toBeVisible();
+  const sent = calls.find((c) => c.path.endsWith(":cancel"));
+  expect(sent).toBeDefined();
+  expect((sent?.at ?? Infinity) - clicked).toBeLessThan(1000);
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toBeEnabled();
+});
+
+test("a starting compute is named with its start time", async ({ page }) => {
+  await open(page, { state: () => statement("pending", { compute_start_seconds: 20 }) });
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("status").getByText("Starting default, about 20 s")).toBeVisible();
+});
+
+test("Cancel while a run is being sent cancels that run once it has an id, not the last one", async ({ page }) => {
+  let n = 0;
+  const script: Script = {
+    run: () => statement("running", { id: `st-${++n}` }),
+    state: () => statement("succeeded", { row_count: 3 }),
+  };
+  const calls = await open(page, script);
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText("Succeeded")).toBeVisible();
+  const g = gate();
+  script.holdRun = g.held;
+  script.state = () => statement("running", { id: "st-2" });
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const cancel = page.getByRole("button", { name: /^Cancel/ });
+  await cancel.click();
+  await expect(cancel).toBeDisabled(); // "Cancelling…" until the run's id arrives and its cancel answers
+  await page.waitForTimeout(300);
+  expect(calls.filter((c) => c.path.endsWith(":cancel"))).toEqual([]);
+  g.open();
+  await expect
+    .poll(() => calls.filter((c) => c.path.endsWith(":cancel")).map((c) => c.path))
+    .toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-2:cancel"]);
+});
+
+test("a statement without rows says it is done", async ({ page }) => {
+  await open(page, {
+    state: () => statement("succeeded", { statement_kind: "command", elapsed_ms: 220 }),
+  });
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByText("Statement done in 220 ms. This statement returns no rows.")).toBeVisible();
+});
+
+test("without a compute the editor is read-only and there is no Run", async ({ page }) => {
+  await open(page, {}, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: [] } } });
+  await expect(page.getByRole("heading", { name: "No compute to run on" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveAttribute("aria-readonly", "true");
+});
+
+test("a run goes to the compute chosen in the toolbar's picker", async ({ page }) => {
+  const calls = await open(page);
+  const bar = page.getByRole("toolbar", { name: "Query actions" });
+  await bar.getByRole("button", { name: /default/ }).click();
+  await page.getByRole("menuitemradio", { name: /etl-m/ }).click();
+  await expect(bar.getByRole("button", { name: /etl-m/ })).toBeVisible();
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect.poll(() => calls.find((c) => c.method === "POST")?.body?.compute).toBe("etl-m");
+  expect(COMPUTES.items.some((c) => c.name === "etl-m")).toBe(true);
+});
+
+test("typing over a selection of several lines breaks no policy and keeps the text right", async ({ page }) => {
+  const violations: string[] = [];
+  page.on("console", (m) => {
+    if (m.text().includes("Content Security Policy")) violations.push(m.text());
+  });
+  await open(page);
+  await typeSql(page, "SELECT 1\nFROM t\nWHERE x");
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.type("y");
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveText("y");
+  await page.keyboard.press("Enter");
+  await page.keyboard.type("b");
+  await page.keyboard.press("Shift+ArrowUp");
+  await page.keyboard.type("z");
+  // Shift+Up from the end of "b" selects from the end of "y": the line break and "b" give way to "z".
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveText("yz");
+  expect(violations).toEqual([]);
+});
+
+test("a query tag is sent with the run, and a blank one is not", async ({ page }) => {
+  const calls = await open(page);
+  const toolbar = page.getByRole("toolbar", { name: "Query actions" });
+  const run = toolbar.getByRole("button", { name: /^Run/ });
+  await typeSql(page, "SELECT 1");
+  await page.getByRole("textbox", { name: "Query tag" }).fill(" nightly ");
+  await fitsEverywhere(page, toolbar);
+  await run.click();
+  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
+  await page.getByRole("textbox", { name: "Query tag" }).fill("  ");
+  await run.click();
+  await expect.poll(() => calls.filter((c) => c.method === "POST").length).toBe(2);
+  expect(calls.filter((c) => c.method === "POST").map((c) => c.body)).toEqual([
+    { text: "SELECT 1", compute: "default", wait_timeout: 0, query_tag: "nightly" },
+    { text: "SELECT 1", compute: "default", wait_timeout: 0 },
+  ]);
+});

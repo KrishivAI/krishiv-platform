@@ -18,6 +18,9 @@ use axum::middleware::Next;
 use axum::response::Response;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
+use krishiv_platform_api::alert_statement::{
+    AlertStatement, AlertStatements, Progress as AlertProgress,
+};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::statement_read::{
@@ -29,13 +32,15 @@ use krishiv_platform_api::statement_start::{
 use krishiv_platform_api::task_session::{OpenAnswer, TaskSession, TaskSessions as _};
 use krishiv_platform_api::{
     ApiRouter, Caller, CapScope, FrameConfig, Listener, RouteEntry, RouteTable, TokenCap,
+    TraceContext, trace,
 };
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
     self, CancelAnswer, Column, ConnectEngine, ConnectSessions, EngineFailure, KEEP_EVERY,
-    NoAnswer, PAGE_GONE, Page, PageLimits, PageRead, Progress, ResultTypes, RunDecision,
-    StatementAccess, StatementApi, StatementEngine, Submission, Submitted, TYPE_NOT_SHOWN, Target,
+    NO_COLUMNS, NOT_FINISHED, NoAnswer, PAGE_GONE, Page, PageLimits, PageRead, Progress,
+    ResultTypes, RunDecision, START_GONE, StatementAccess, StatementApi, StatementEngine,
+    Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
 };
 use krishiv_platform_computes::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
@@ -48,7 +53,9 @@ use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::Clock as _;
-use krishiv_platform_types::{ApiError, ComputeId, PlatformId, StatementId, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, PlatformId, StatementId, SupportId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -89,6 +96,8 @@ struct Script {
     refuse_writes_that_only_read: bool,
     submitted: Vec<Submission>,
     cancelled: Vec<Target>,
+    /// The trace each cancel was asked in.
+    cancel_traces: Vec<Option<TraceContext>>,
     released: Vec<Target>,
     page_cursors: Vec<Option<String>>,
     /// The result types each page read was given.
@@ -211,6 +220,7 @@ impl StatementEngine for Engine {
             let (answer, hold) = {
                 let mut script = self.script();
                 script.cancelled.push(target.clone());
+                script.cancel_traces.push(trace::current());
                 (script.cancel, script.hold_cancel.clone())
             };
             if let Some((has_it, answers)) = hold {
@@ -291,7 +301,7 @@ impl StatementAccess for Access {
         Box::pin(async { Ok(()) })
     }
 
-    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+    fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(async { Ok(CLEAR) })
     }
 }
@@ -694,6 +704,7 @@ fn page(rows: usize, next: Option<&str>) -> PageRead {
         next_cursor: next.map(str::to_owned),
         oversized_row: false,
         types: None,
+        arrow: Vec::new(),
     })
 }
 
@@ -1161,6 +1172,31 @@ async fn a_repeat_answers_the_row_and_another_request_is_a_mismatch() -> TestRes
     Ok(())
 }
 
+/// The statement runs in a task of its own, after its request may be answered: the submit still has the request's
+/// trace, whose id is the support id the caller got.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_submit_has_the_trace_of_its_request() -> TestResult {
+    let w = World::new("stmtapitrace").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: Some(1) });
+    let request = Request::post(format!("/api/v1/w/{}/statements", w.ws()))
+        .header("x-test-org", w.key.org_id.to_string())
+        .header("x-test-principal", w.principal.to_string())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(select("SELECT 1").to_string()))?;
+    let response = w.app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let support_id = response.headers()["x-request-id"].to_str()?.to_owned();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+    let id = id_of(&serde_json::from_slice(&body)?)?;
+    w.state_until(&id, |b| b["state"] == "succeeded").await?;
+
+    let submitted = w.engine.script().submitted.clone();
+    let trace = submitted[0].trace.ok_or("the submit has no trace")?;
+    assert_eq!(trace.trace_id.to_string(), support_id);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn parameters_reach_the_submit_and_are_part_of_the_request() -> TestResult {
     let w = World::new("stmtapiparam").await?;
@@ -1229,6 +1265,43 @@ async fn parameters_reach_the_submit_and_are_part_of_the_request() -> TestResult
             ParamValue::Null(ParamType::Void),
         ]))
     );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_query_tag_is_kept_and_is_part_of_the_request() -> TestResult {
+    let w = World::new("stmtapitag").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+    let with = |tag: Value| json!({"text": "SELECT 1", "compute": "etl", "query_tag": tag});
+
+    let (status, first) = w.run(with(json!("nightly")), Some("t")).await?;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    let mut admin = w.db.connect_admin().await?;
+    let kept: Vec<Option<String>> = sqlx::query_scalar("SELECT query_tag FROM console_statements")
+        .fetch_all(&mut admin)
+        .await?;
+    assert_eq!(kept, [Some("nightly".to_owned())]);
+
+    // Under one key the same tag is the same statement, and another tag, or none, is another request.
+    let (status, again) = w.run(with(json!("nightly")), Some("t")).await?;
+    assert_eq!(
+        (status, id_of(&again)?),
+        (StatusCode::OK, id_of(&first)?),
+        "{again}"
+    );
+    for tag in [json!("weekly"), Value::Null] {
+        let (status, other) = w.run(with(tag), Some("t")).await?;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{other}");
+        assert_eq!(other["error"]["code"], "idempotency_mismatch");
+    }
+
+    for tag in [String::new(), "x".repeat(129), "a\nb".to_owned()] {
+        let (status, body) = w.run(with(json!(tag)), None).await?;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{tag:?}: {body}");
+        let message = body["error"]["message"].as_str().unwrap_or_default();
+        assert!(message.contains("query_tag"), "{body}");
+    }
     Ok(())
 }
 
@@ -1702,6 +1775,25 @@ async fn an_engine_error_keeps_its_class_and_never_its_message() -> TestResult {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_cancelled_while_it_is_submitted_is_cancelled() -> TestResult {
+    let w = World::new("stmtapicanc").await?;
+    serving(&w).await?;
+    w.engine
+        .script()
+        .submits
+        .push_back(Submitted::Refused(failure(
+            "OPERATION_CANCELED",
+            "cancelled",
+        )));
+    let (_, body) = w.run(select("SELECT n"), Some("k")).await?;
+    let id = id_of(&body)?;
+    w.state_until(&id, |b| b["state"] == "cancelled").await?;
+    let (_, _, class, error) = w.stored(&id).await?;
+    assert_eq!((class, error), (None, None));
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_statement_that_fails_while_its_pages_are_read_answers_its_failure() -> TestResult {
     let w = World::new("stmtapiended").await?;
     serving(&w).await?;
@@ -1914,6 +2006,33 @@ async fn a_known_operation_is_reattached_and_an_abandoned_one_is_unknown() -> Te
     Ok(())
 }
 
+/// The cancel runs in a task of its own: the engine is still asked in the cancel's own trace, not in the one of the
+/// request that started the statement.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancel_has_the_trace_of_its_request() -> TestResult {
+    let w = World::new("stmtapicanceltrace").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+    let (_, body) = w.run(select("SELECT 1"), None).await?;
+    let id = id_of(&body)?;
+    w.state_until(&id, |b| b["state"] == "running").await?;
+
+    w.engine.script().cancel = Some(CancelAnswer::Cancelled);
+    let request = Request::post(format!("/api/v1/w/{}/statements/{id}:cancel", w.ws()))
+        .header("x-test-org", w.key.org_id.to_string())
+        .header("x-test-principal", w.principal.to_string())
+        .body(Body::empty())?;
+    let response = w.app.clone().oneshot(request).await?;
+    assert_eq!(response.status(), StatusCode::OK);
+    let support_id = response.headers()["x-request-id"].to_str()?.to_owned();
+
+    let asked: Vec<_> = (w.engine.script().cancel_traces.iter())
+        .map(|t| t.map(|t| t.trace_id.to_string()))
+        .collect();
+    assert_eq!(asked, [Some(support_id)]);
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn cancel() -> TestResult {
     let w = World::new("stmtapicancel").await?;
@@ -2084,6 +2203,298 @@ async fn a_cancel_of_an_expired_or_foreign_statement_is_recorded_a_missing_one_i
             &json!(["query.cancel", "allowed", null]),
             &json!(["query.cancel", "denied", "permission_denied"]),
             &json!(["query.cancel", "failed", "KRISHIV_STATEMENT_EXPIRED"]),
+        ]
+    );
+    assert!(all.iter().all(|r| r["object"] == json!(["statement", id])));
+    Ok(())
+}
+
+/// A succeeded statement of the world's person, ready for its pages.
+async fn succeeded(w: &World) -> Result<String, Box<dyn Error>> {
+    serving(w).await?;
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: None });
+    let (_, body) = w.run(select("SELECT n"), Some("k")).await?;
+    let id = id_of(&body)?;
+    w.state_until(&id, |b| b["state"] == "succeeded").await?;
+    Ok(id)
+}
+
+/// `GET …/result?download=<format>` as `who`: the status, the headers, and the body with whether it came whole.
+async fn download(
+    w: &World,
+    id: &str,
+    format: &str,
+    who: Uuid,
+) -> Result<(StatusCode, axum::http::HeaderMap, Vec<u8>, bool), Box<dyn Error>> {
+    let request = Request::builder()
+        .uri(format!(
+            "/api/v1/w/{}/statements/{id}/result?download={format}",
+            w.ws()
+        ))
+        .header("x-test-org", w.key.org_id.to_string())
+        .header("x-test-principal", who.to_string());
+    let response = w.app.clone().oneshot(request.body(Body::empty())?).await?;
+    let (parts, mut body) = response.into_parts();
+    let mut bytes = Vec::new();
+    let mut whole = true;
+    while let Some(frame) =
+        std::future::poll_fn(|cx| http_body::Body::poll_frame(std::pin::Pin::new(&mut body), cx))
+            .await
+    {
+        match frame {
+            Ok(frame) => bytes.extend(frame.into_data().unwrap_or_default()),
+            Err(_) => {
+                whole = false;
+                break;
+            }
+        }
+    }
+    Ok((parts.status, parts.headers, bytes, whole))
+}
+
+/// The records of downloads.
+async fn downloads(w: &World) -> Result<Vec<Value>, Box<dyn Error>> {
+    let mut all = audit(w).await?;
+    all.retain(|r| r["record"][0] == "result.download");
+    Ok(all)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_csv_download_has_every_page_and_leaves_one_record() -> TestResult {
+    let w = World::new("stmtapicsv").await?;
+    let id = succeeded(&w).await?;
+    {
+        let mut script = w.engine.script();
+        script.page_cursors.clear();
+        script.pages.push_back(page(2, Some("c2")));
+        // An empty page in the middle is not the end.
+        script.pages.push_back(page(0, Some("c3")));
+        script.pages.push_back(page(1, None));
+    }
+    let (status, headers, body, whole) = download(&w, &id, "csv", w.principal).await?;
+    assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+    assert!(whole);
+    assert_eq!(String::from_utf8(body)?, "n\r\n0\r\n1\r\n0\r\n");
+    assert_eq!(headers[header::CONTENT_TYPE], "text/csv; charset=utf-8");
+    assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(headers[header::CONTENT_DISPOSITION], "attachment");
+    assert_eq!(
+        w.engine.script().page_cursors,
+        vec![None, Some("c2".to_owned()), Some("c3".to_owned())]
+    );
+    let all = downloads(&w).await?;
+    assert_eq!(all.len(), 1, "{all:#?}");
+    assert_eq!(
+        all[0]["record"],
+        json!(["result.download", "allowed", null])
+    );
+    assert_eq!(all[0]["object"], json!(["statement", id]));
+    assert_eq!(all[0]["details"], json!({"format": "csv"}));
+
+    // A result without rows is its header.
+    w.engine.script().pages.push_back(page(0, None));
+    let (status, _, body, whole) = download(&w, &id, "csv", w.principal).await?;
+    assert_eq!((status, whole), (StatusCode::OK, true));
+    assert_eq!(String::from_utf8(body)?, "n\r\n");
+    let all = downloads(&w).await?;
+    assert_eq!(all[1]["details"], json!({"format": "csv"}));
+
+    // A page read leaves no record.
+    w.engine.script().pages.push_back(page(1, None));
+    assert_eq!(w.result(&id, None).await?.0, StatusCode::OK);
+    assert_eq!(downloads(&w).await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_parquet_download_has_the_engines_types_and_rows() -> TestResult {
+    use arrow_array::cast::AsArray as _;
+    use arrow_array::types::Int64Type;
+    let w = World::new("stmtapiparquet").await?;
+    let id = succeeded(&w).await?;
+    let batch = |values: Vec<i64>| {
+        arrow_array::RecordBatch::try_from_iter([(
+            "n",
+            Arc::new(arrow_array::Int64Array::from(values)) as arrow_array::ArrayRef,
+        )])
+    };
+    let with = |read: PageRead, arrow: Vec<arrow_array::RecordBatch>| match read {
+        PageRead::Page(p) => PageRead::Page(Page { arrow, ..p }),
+        other => other,
+    };
+    {
+        let mut script = w.engine.script();
+        script
+            .pages
+            .push_back(with(page(2, Some("c2")), vec![batch(vec![7, 8])?]));
+        script
+            .pages
+            .push_back(with(page(1, None), vec![batch(vec![9])?]));
+    }
+    let (status, headers, body, whole) = download(&w, &id, "parquet", w.principal).await?;
+    assert_eq!((status, whole), (StatusCode::OK, true));
+    assert_eq!(
+        headers[header::CONTENT_TYPE],
+        "application/vnd.apache.parquet"
+    );
+    let read = |body: Vec<u8>| -> Result<Vec<i64>, Box<dyn Error>> {
+        let mut out = Vec::new();
+        for batch in parquet::arrow::arrow_reader::ParquetRecordBatchReader::try_new(
+            bytes::Bytes::from(body),
+            1024,
+        )? {
+            out.extend(batch?.column(0).as_primitive::<Int64Type>().values());
+        }
+        Ok(out)
+    };
+    assert_eq!(read(body)?, vec![7, 8, 9]);
+
+    // No rows: the schema alone is a whole file.
+    w.engine
+        .script()
+        .pages
+        .push_back(with(page(0, None), vec![batch(Vec::new())?]));
+    let (status, _, body, whole) = download(&w, &id, "parquet", w.principal).await?;
+    assert_eq!((status, whole), (StatusCode::OK, true));
+    assert!(read(body)?.is_empty());
+
+    // No columns: Parquet cannot hold it, and an empty CSV can.
+    let none = || match page(0, None) {
+        PageRead::Page(p) => PageRead::Page(Page {
+            columns: Vec::new(),
+            ..p
+        }),
+        other => other,
+    };
+    w.engine.script().pages.push_back(none());
+    let (status, _, body, _) = download(&w, &id, "parquet", w.principal).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&body)?;
+    assert_eq!(body["error"]["class"], NO_COLUMNS);
+    w.engine.script().pages.push_back(none());
+    let (status, _, body, whole) = download(&w, &id, "csv", w.principal).await?;
+    assert_eq!((status, whole, body.len()), (StatusCode::OK, true, 0));
+    let records: Vec<_> = downloads(&w)
+        .await?
+        .iter()
+        .map(|r| r["record"].clone())
+        .collect();
+    assert_eq!(
+        records,
+        [
+            json!(["result.download", "allowed", null]),
+            json!(["result.download", "allowed", null]),
+            json!(["result.download", "failed", NO_COLUMNS]),
+            json!(["result.download", "allowed", null]),
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_that_cannot_be_finished_is_a_broken_transfer() -> TestResult {
+    let w = World::new("stmtapicut").await?;
+    let id = succeeded(&w).await?;
+    let cut = |times: u32| {
+        let text = w.metrics.render();
+        let line =
+            format!("krishiv_platform_result_download_cut_total{{format=\"csv\"}} {times}\n");
+        assert!(text.contains(&line), "{line} in {text}");
+    };
+    // A later page the compute dropped.
+    w.engine.script().pages.push_back(page(2, Some("c2")));
+    w.engine.script().pages.push_back(PageRead::PositionGone);
+    let (status, _, body, whole) = download(&w, &id, "csv", w.principal).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!whole, "a cut file must not look whole");
+    assert_eq!(String::from_utf8(body)?, "n\r\n0\r\n1\r\n");
+    cut(1);
+
+    // The workspace's limit, passed on a later page: cut; known at the first page: refused before a byte.
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    sqlx::query(
+        "INSERT INTO workspace_settings (org_id, workspace_id, key, value) VALUES ($1, $2, 'results.download_max_rows', '2')",
+    )
+    .bind(w.key.org_id)
+    .bind(w.key.workspace_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    w.engine.script().pages.push_back(page(2, Some("c2")));
+    w.engine.script().pages.push_back(page(1, None));
+    let (status, _, _, whole) = download(&w, &id, "csv", w.principal).await?;
+    assert_eq!((status, whole), (StatusCode::OK, false));
+    cut(2);
+    w.engine.script().pages.push_back(page(3, None));
+    let (status, _, body, _) = download(&w, &id, "csv", w.principal).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let body: Value = serde_json::from_slice(&body)?;
+    assert_eq!(body["error"]["class"], TOO_LARGE);
+    cut(2);
+    w.engine.script().pages.push_back(page(2, None));
+    let (status, _, _, whole) = download(&w, &id, "csv", w.principal).await?;
+    assert_eq!((status, whole), (StatusCode::OK, true), "the limit itself");
+    cut(2);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_download_after_the_compute_dropped_the_first_page_is_refused() -> TestResult {
+    let w = World::new("stmtapidlstart").await?;
+    let id = succeeded(&w).await?;
+    w.engine.script().pages.push_back(PageRead::PositionGone);
+    let (status, _, body, _) = download(&w, &id, "csv", w.principal).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let body: Value = serde_json::from_slice(&body)?;
+    assert_eq!(body["error"]["class"], START_GONE);
+    let all = downloads(&w).await?;
+    let records: Vec<_> = all.iter().map(|r| &r["record"]).collect();
+    assert_eq!(records, [&json!(["result.download", "failed", START_GONE])]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_refused_download_is_recorded_and_a_missing_statement_is_not() -> TestResult {
+    let w = World::new("stmtapidlrefused").await?;
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+    let (_, body) = w.run(select("SELECT n"), Some("k")).await?;
+    let id = id_of(&body)?;
+    let missing = StatementId::from_uuid(Uuid::now_v7()).to_string();
+    let class = |body: &[u8]| -> Result<Value, Box<dyn Error>> {
+        Ok(serde_json::from_slice::<Value>(body)?["error"]["class"].clone())
+    };
+
+    let (status, _, body, _) = download(&w, &id, "csv", w.principal).await?;
+    assert_eq!(status, StatusCode::CONFLICT);
+    assert_eq!(class(&body)?, NOT_FINISHED);
+    for (id, who) in [(&id, Uuid::new_v4()), (&missing, w.principal)] {
+        let (status, ..) = download(&w, id, "csv", who).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    // Neither a format that is none nor a token beside it is an attempt.
+    let (status, ..) = download(&w, &id, "xlsx", w.principal).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, ..) = download(&w, &id, "csv&page_token=c1", w.principal).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    w.engine.script().progress = Some(Progress::Succeeded { row_count: None });
+    w.state_until(&id, |b| b["state"] == "succeeded").await?;
+    w.clock.advance(RESULT_LIFE + SignedDuration::from_secs(10));
+    let (status, _, body, _) = download(&w, &id, "parquet", w.principal).await?;
+    assert_eq!(status, StatusCode::GONE);
+    assert_eq!(class(&body)?, "KRISHIV_STATEMENT_EXPIRED");
+
+    let all = downloads(&w).await?;
+    let records: Vec<_> = all.iter().map(|r| &r["record"]).collect();
+    assert_eq!(
+        records,
+        [
+            &json!(["result.download", "failed", NOT_FINISHED]),
+            &json!(["result.download", "denied", "permission_denied"]),
+            &json!(["result.download", "failed", "KRISHIV_STATEMENT_EXPIRED"]),
         ]
     );
     assert!(all.iter().all(|r| r["object"] == json!(["statement", id])));
@@ -2600,12 +3011,14 @@ async fn a_read_past_its_time_is_cancelled() -> TestResult {
         script.progress = Some(Progress::Running);
         script.cancel = Some(CancelAnswer::Cancelled);
     }
-    let answer = read(&w, Duration::from_secs(2)).await?;
+    let asked = TraceContext::root(SupportId::from_bytes([7; 16])?);
+    let answer = trace::within(asked, read(&w, Duration::from_secs(2))).await?;
     assert_eq!(answer.outcome, ReadOutcome::TimedOut);
     w.state_until(&answer.statement_id.to_string(), |b| {
         b["state"] == "cancelled"
     })
     .await?;
+    assert_eq!(w.engine.script().cancel_traces, [Some(asked)]);
     Ok(())
 }
 
@@ -2662,30 +3075,33 @@ fn readable_rows(fake: &Fake) -> Result<(), Box<dyn Error>> {
 #[tokio::test]
 async fn more_statements_than_the_session_cap_run_and_recent_results_are_read_again() -> TestResult
 {
-    // Room for the 50 results (the running statement's among them), one lineage row's session and one job task.
-    let (w, fake) = on_fake("stmtapicap", 52).await?;
-    // A `lineage` row, the newest of all: it has no session to keep, so it takes none of the 50 places.
-    let (status, body) = w.run(select("SELECT 1"), Some("other")).await?;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    let other = id_of(&body)?;
-    w.state_until(&other, |b| {
-        b["state"] != "pending" && b["state"] != "running"
-    })
-    .await?;
-    let mut tx =
-        w.db.store
-            .workspace(w.key.org_id, w.key.workspace_id)
-            .await?;
-    sqlx::query(
-        "UPDATE console_statements SET origin = 'lineage', expires_at = expires_at + interval '1 day' \
+    // Room for the 50 results (the running statement's among them), the sessions of two other rows and one job task.
+    let (w, fake) = on_fake("stmtapicap", 53).await?;
+    // A `lineage` and an `alert` row, the newest of all: they take none of the 50 places.
+    for origin in ["lineage", "alert"] {
+        let (status, body) = w.run(select("SELECT 1"), Some(origin)).await?;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let other = id_of(&body)?;
+        w.state_until(&other, |b| {
+            b["state"] != "pending" && b["state"] != "running"
+        })
+        .await?;
+        let mut tx =
+            w.db.store
+                .workspace(w.key.org_id, w.key.workspace_id)
+                .await?;
+        sqlx::query(
+            "UPDATE console_statements SET origin = $4, expires_at = expires_at + interval '1 day' \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
-    )
-    .bind(w.key.org_id)
-    .bind(w.key.workspace_id)
-    .bind(other.parse::<StatementId>()?.as_uuid())
-    .execute(&mut *tx)
-    .await?;
-    tx.commit().await?;
+        )
+        .bind(w.key.org_id)
+        .bind(w.key.workspace_id)
+        .bind(other.parse::<StatementId>()?.as_uuid())
+        .bind(origin)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
     let mut ids = Vec::new();
     for n in 0..53 {
         let (status, body) = w.run(select("SELECT 1"), Some(&format!("k{n}"))).await?;
@@ -2739,5 +3155,292 @@ async fn more_statements_than_the_session_cap_run_and_recent_results_are_read_ag
     };
     let opened = sessions.open(&task).await;
     assert!(matches!(opened, OpenAnswer::Open(_)), "{opened:?}");
+    Ok(())
+}
+
+/// An alert's statement over the world's compute, its row committed.
+async fn alert(w: &World, api: &StatementApi) -> Result<AlertStatement, Box<dyn Error>> {
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    let compute = api
+        .compute(&mut tx, w.key.workspace_id, Some("ETL"))
+        .await?;
+    assert_eq!(compute, Some(w.key.compute_id));
+    assert_eq!(
+        api.compute(&mut tx, w.key.workspace_id, Some("absent"))
+            .await?,
+        None
+    );
+    let statement = AlertStatement {
+        id: StatementId::from_uuid(Uuid::now_v7()),
+        org_id: w.key.org_id,
+        workspace_id: w.key.workspace_id,
+        principal: w.principal,
+        compute: w.key.compute_id,
+        statement: StartStatement {
+            text: "SELECT 'marker-4410'".to_owned(),
+            parameters: Parameters::default(),
+        },
+    };
+    api.insert(&mut tx, &statement).await?;
+    tx.commit().await?;
+    Ok(statement)
+}
+
+impl World {
+    fn alerts(&self) -> StatementApi {
+        StatementApi::new(
+            self.db.store.clone(),
+            self.access.clone(),
+            self.engine.clone(),
+            self.clock.clone(),
+        )
+    }
+
+    /// Waits until no task of `api` is left: each holds a clone, so the engine's count is back at `idle`.
+    async fn quiet(&self, idle: usize) -> TestResult {
+        for _ in 0..500 {
+            if Arc::strong_count(&self.engine) <= idle {
+                return Ok(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Err("a detached task did not end".into())
+    }
+
+    async fn look(
+        &self,
+        api: &StatementApi,
+        id: StatementId,
+    ) -> Result<AlertProgress, Box<dyn Error>> {
+        Ok(api.look(self.key.org_id, self.key.workspace_id, id).await?)
+    }
+
+    /// Looks until the statement has ended.
+    async fn alert_end(
+        &self,
+        api: &StatementApi,
+        id: StatementId,
+    ) -> Result<AlertProgress, Box<dyn Error>> {
+        for _ in 0..500 {
+            match self.look(api, id).await? {
+                AlertProgress::Running => tokio::time::sleep(Duration::from_millis(20)).await,
+                ended => return Ok(ended),
+            }
+        }
+        Err("the alert's statement did not end".into())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alerts_statement_runs_to_its_rows_and_no_person_reads_it() -> TestResult {
+    let w = World::new("stmtapialert").await?;
+    serving(&w).await?;
+    let api = w.alerts();
+    let idle = Arc::strong_count(&w.engine);
+    {
+        let mut script = w.engine.script();
+        script.progress = Some(Progress::Succeeded { row_count: None });
+        script.pages = [page(2, Some("1")), page(1, None)].into();
+    }
+    let statement = alert(&w, &api).await?;
+    let id = statement.id;
+    assert_eq!(
+        w.look(&api, id).await?,
+        AlertProgress::Running,
+        "committed, not submitted"
+    );
+    api.submit(statement);
+    let AlertProgress::Rows(rows) = w.alert_end(&api, id).await? else {
+        return Err("the alert's statement has no rows".into());
+    };
+    assert_eq!((rows.columns, rows.whole), (vec!["n".to_owned()], true));
+    assert_eq!(rows.rows.len(), 3);
+    {
+        let script = w.engine.script();
+        assert_eq!(script.submitted.len(), 1);
+        assert!(
+            script
+                .submitted
+                .iter()
+                .all(|s| s.target.mode == SessionMode::Read)
+        );
+    }
+
+    // Its own principal finds it by no route.
+    let text = id.to_string();
+    assert_eq!(w.state(&text, 0).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(w.result(&text, None).await?.0, StatusCode::NOT_FOUND);
+    assert_eq!(w.cancel(&text).await?.0, StatusCode::NOT_FOUND);
+
+    // The other way round, a person's statement is no alert's.
+    let (_, body) = w.run(select("SELECT 1"), None).await?;
+    let own: StatementId = id_of(&body)?.parse()?;
+    let expired = AlertProgress::Failed {
+        class: "KRISHIV_STATEMENT_EXPIRED".to_owned(),
+    };
+    assert_eq!(w.look(&api, own).await?, expired);
+    api.cancel(w.key.org_id, w.key.workspace_id, own).await?;
+    assert!(w.engine.script().cancelled.is_empty());
+
+    // Released, it frees its session once, and its rows are read no more.
+    let before = w.engine.script().released.len();
+    for _ in 0..2 {
+        api.release(w.key.org_id, w.key.workspace_id, id);
+        api.release(w.key.org_id, w.key.workspace_id, own);
+    }
+    w.quiet(idle).await?;
+    let released: Vec<_> = w.engine.script().released[before..]
+        .iter()
+        .map(|target| target.session_id)
+        .collect();
+    let session = w.engine.script().submitted[0].target.session_id;
+    assert_eq!(released, [session], "the alert's, and not the person's");
+    assert_eq!(w.look(&api, id).await?, expired);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alerts_row_lives_and_dies_with_the_callers_transaction() -> TestResult {
+    let w = World::new("stmtapialerttx").await?;
+    let api = w.alerts();
+    let idle = Arc::strong_count(&w.engine);
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    let statement = AlertStatement {
+        id: StatementId::from_uuid(Uuid::now_v7()),
+        org_id: w.key.org_id,
+        workspace_id: w.key.workspace_id,
+        principal: w.principal,
+        compute: w.key.compute_id,
+        statement: StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::default(),
+        },
+    };
+    api.insert(&mut tx, &statement).await?;
+    tx.rollback().await?;
+    assert!(matches!(
+        w.look(&api, statement.id).await?,
+        AlertProgress::Failed { .. }
+    ));
+    // Nothing is submitted for a row that is not there.
+    api.submit(statement);
+    w.quiet(idle).await?;
+    assert!(w.engine.script().submitted.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alerts_statement_ends_with_a_class_and_never_the_message() -> TestResult {
+    let w = World::new("stmtapialertfail").await?;
+    let api = w.alerts();
+    // A stopped compute: the gate's refusal.
+    ask_stop(&w.db.store, &w.key, &CLEAR).await?;
+    let statement = alert(&w, &api).await?;
+    let id = statement.id;
+    api.submit(statement);
+    let stopped = AlertProgress::Failed {
+        class: "KRISHIV_COMPUTE_STOPPED".to_owned(),
+    };
+    assert_eq!(w.alert_end(&api, id).await?, stopped);
+
+    let w = World::new("stmtapialerterr").await?;
+    let api = w.alerts();
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Failed(failure("DIVIDE_BY_ZERO", "marker-7319")));
+    let statement = alert(&w, &api).await?;
+    let id = statement.id;
+    assert!(!format!("{statement:?}").contains("marker-4410"));
+    api.submit(statement);
+    let failed = AlertProgress::Failed {
+        class: "DIVIDE_BY_ZERO".to_owned(),
+    };
+    assert_eq!(w.alert_end(&api, id).await?, failed);
+    // Nor does the query record take it.
+    let mut tx =
+        w.db.store
+            .workspace(w.key.org_id, w.key.workspace_id)
+            .await?;
+    let kept: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM query_errors WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(w.key.org_id)
+    .bind(w.key.workspace_id)
+    .fetch_one(&mut *tx)
+    .await?;
+    assert_eq!(kept, 0);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alerts_statement_never_submitted_ends_not_run() -> TestResult {
+    let w = World::new("stmtapialertnotrun").await?;
+    let api = w.alerts();
+    let statement = alert(&w, &api).await?;
+    let id = statement.id;
+    // No member serves: the submit asks for the start and waits for it, past the window.
+    api.submit(statement);
+    let mut asked = false;
+    for _ in 0..500 {
+        asked = matches!(desired(&w).await?.as_str(), "queued" | "running");
+        if asked {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(asked, "the submit asks for the start");
+    starting(&w).await?;
+    w.clock.advance(RESUBMIT_WINDOW);
+    let not_run = AlertProgress::Failed {
+        class: NOT_RUN.to_owned(),
+    };
+    assert_eq!(w.alert_end(&api, id).await?, not_run);
+    assert!(w.engine.script().submitted.is_empty());
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_alerts_statement_is_cancelled_without_a_record_of_a_person() -> TestResult {
+    let w = World::new("stmtapialertcancel").await?;
+    let api = w.alerts();
+    let cancelled = AlertProgress::Failed {
+        class: "KRISHIV_STATEMENT_CANCELLED".to_owned(),
+    };
+    let (org, workspace) = (w.key.org_id, w.key.workspace_id);
+    // Before its submit.
+    let pending = alert(&w, &api).await?.id;
+    api.cancel(org, workspace, pending).await?;
+    assert_eq!(w.look(&api, pending).await?, cancelled);
+
+    serving(&w).await?;
+    w.engine.script().progress = Some(Progress::Running);
+    let statement = alert(&w, &api).await?;
+    let id = statement.id;
+    api.submit(statement);
+    for _ in 0..500 {
+        if !w.engine.script().submitted.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    // No answer from the member: nothing is known, so the evaluator asks again.
+    assert!(api.cancel(org, workspace, id).await.is_err());
+    assert_eq!(w.look(&api, id).await?, AlertProgress::Running);
+    w.engine.script().cancel = Some(CancelAnswer::Cancelled);
+    api.cancel(org, workspace, id).await?;
+    assert_eq!(w.look(&api, id).await?, cancelled);
+    let calls = w.engine.script().cancelled.len();
+    api.cancel(org, workspace, id).await?;
+    assert_eq!(
+        w.engine.script().cancelled.len(),
+        calls,
+        "a repeat asks nothing"
+    );
+    assert_eq!(audit(&w).await?, Vec::<Value>::new());
     Ok(())
 }

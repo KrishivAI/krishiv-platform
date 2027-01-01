@@ -19,12 +19,13 @@ use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry,
 use krishiv_platform_catalog::workspace_names::WorkspaceNames;
 use krishiv_platform_identity::tenancy::{
     ORG, ORG_QUOTAS, ORG_QUOTAS_PUT, ORG_UPDATE, SETTING, SETTING_PUT, WORKSPACE, WORKSPACE_CREATE,
-    WORKSPACE_DELETE, WORKSPACE_RESTORE, WORKSPACE_RETRY, WORKSPACE_UPDATE, WORKSPACES,
+    WORKSPACE_DELETE, WORKSPACE_QUOTA_PUT, WORKSPACE_QUOTAS, WORKSPACE_RESTORE, WORKSPACE_RETRY,
+    WORKSPACE_UPDATE, WORKSPACES,
 };
 use krishiv_platform_sandbox_backend::{AllowedHost, Isolation};
 use krishiv_platform_tenancy::sandbox_settings::{SandboxSettings, sandbox_settings};
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::{PersonId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{PersonId, PlatformId, TeamId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -52,6 +53,8 @@ struct Fixture {
     db: TestDb,
     org: Uuid,
     admin: Caller,
+    /// Mounted as the open build mounts it: one workspace per install.
+    single: bool,
 }
 
 struct Answer {
@@ -88,7 +91,12 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok(Fixture { db, org, admin })
+    Ok(Fixture {
+        db,
+        org,
+        admin,
+        single: false,
+    })
 }
 
 impl Fixture {
@@ -174,6 +182,8 @@ impl Fixture {
             &WORKSPACE_RETRY,
             &SETTING,
             &SETTING_PUT,
+            &WORKSPACE_QUOTAS,
+            &WORKSPACE_QUOTA_PUT,
         ])
         .map_err(|p| format!("{p:?}"))?;
         let clock = Arc::new(ManualClock::at(Timestamp::now()));
@@ -182,9 +192,13 @@ impl Fixture {
             .idempotency(Idempotency::new(self.db.store.clone(), clock))
             .authenticate(Extension(caller));
         let names: Arc<dyn CatalogNames> = Arc::new(WorkspaceNames);
-        let router = krishiv_platform_tenancy::mount(router, &names)
-            .and_then(|r| r.finish(self.db.store.clone(), FrameConfig::default()))
-            .map_err(|e| format!("{e:?}"))?;
+        let router = (if self.single {
+            krishiv_platform_tenancy::mount_single
+        } else {
+            krishiv_platform_tenancy::mount
+        })(router, &names)
+        .and_then(|r| r.finish(self.db.store.clone(), FrameConfig::default()))
+        .map_err(|e| format!("{e:?}"))?;
         Ok(router)
     }
 
@@ -866,6 +880,88 @@ async fn a_put_makes_version_1_then_raises_it_and_a_stale_tag_is_412() -> TestRe
     Ok(())
 }
 
+#[tokio::test]
+async fn a_quota_is_set_by_an_admin_over_the_default_and_the_setting() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let member = f.member().await?;
+    f.join(member, ws).await?;
+    let base = format!("/api/v1/w/{}/quotas", WorkspaceId::from_uuid(ws));
+    let who = PersonId::from_uuid(member.principal_id).to_string();
+    let default = format!("{base}/personal_storage/default");
+    let own = format!("{base}/personal_storage/{who}");
+
+    let first = f
+        .call(
+            f.admin,
+            "PUT",
+            &default,
+            Some(json!({"limit": 100})),
+            Some("\"0\""),
+        )
+        .await?;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.body);
+    assert_eq!(first.etag.as_deref(), Some("\"1\""));
+    let list = f.call(member, "GET", &base, None, None).await?;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.body);
+    let quotas = list.body["quotas"].as_array().ok_or("no quotas")?;
+    // The default and the caller, who has no row of its own.
+    assert_eq!(quotas.len(), 2, "{}", list.body);
+    assert_eq!(quotas[1]["holder"], who.as_str());
+    assert_eq!(quotas[1]["limit"], 100);
+    assert_eq!(quotas[1]["in_use"], 0);
+    assert_eq!(quotas[1]["state"], "ok");
+    assert_eq!(quotas[1]["version"], 0);
+
+    let set = f
+        .call(f.admin, "PUT", &own, Some(json!({"limit": 0})), None)
+        .await?;
+    assert_eq!(set.body["limit"], 0, "{}", set.body);
+    assert_eq!(set.body["state"], "exceeded");
+    let stale = f
+        .call(
+            f.admin,
+            "PUT",
+            &own,
+            Some(json!({"limit": 5})),
+            Some("\"0\""),
+        )
+        .await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    // The same limit again is no change.
+    let again = f
+        .call(f.admin, "PUT", &own, Some(json!({"limit": 0})), None)
+        .await?;
+    assert_eq!(again.body["version"], 1);
+
+    let by_member = f
+        .call(member, "PUT", &own, Some(json!({"limit": 5})), None)
+        .await?;
+    assert_eq!(
+        by_member.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        by_member.body
+    );
+    let negative = f
+        .call(f.admin, "PUT", &own, Some(json!({"limit": -1})), None)
+        .await?;
+    assert_eq!(negative.status, StatusCode::BAD_REQUEST);
+    for url in [
+        format!("{base}/queries_in_flight/default"),
+        format!(
+            "{base}/personal_storage/{}",
+            PersonId::from_uuid(Uuid::new_v4())
+        ),
+    ] {
+        let missing = f
+            .call(f.admin, "PUT", &url, Some(json!({"limit": 1})), None)
+            .await?;
+        assert_eq!(missing.status, StatusCode::NOT_FOUND, "{url}");
+    }
+    Ok(())
+}
+
 /// A first write of a key raced by another: the other's insert is held open while the `PUT` runs, then commits.
 async fn raced_put(
     f: &Fixture,
@@ -921,7 +1017,9 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
         ("compute.default", Value::Null),
         ("schema.personal_quota_bytes", json!(100_000_000_000_i64)),
         ("results.download_max_rows", json!(1_000_000)),
-        ("statement.read_threshold_bytes", json!(10_000_000_000_i64)),
+        ("results.sharing_enabled", json!(true)),
+        ("owner_team.default", Value::Null),
+        ("owner_team.required", json!(false)),
     ] {
         let read = f
             .call(f.admin, "GET", &setting(ws, key), None, None)
@@ -937,6 +1035,12 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
         ),
         ("compute.default", Value::Null, StatusCode::OK),
         ("compute.default", json!("default"), StatusCode::BAD_REQUEST),
+        ("results.sharing_enabled", json!(false), StatusCode::OK),
+        (
+            "results.sharing_enabled",
+            json!("yes"),
+            StatusCode::BAD_REQUEST,
+        ),
         ("schema.personal_quota_bytes", Value::Null, StatusCode::OK),
         (
             "schema.personal_quota_bytes",
@@ -949,12 +1053,10 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
             StatusCode::BAD_REQUEST,
         ),
         ("results.download_max_rows", json!(5000), StatusCode::OK),
-        ("statement.read_threshold_bytes", json!(0), StatusCode::OK),
-        (
-            "statement.read_threshold_bytes",
-            json!("10 GB"),
-            StatusCode::BAD_REQUEST,
-        ),
+        ("owner_team.required", json!(true), StatusCode::OK),
+        ("owner_team.required", json!("yes"), StatusCode::BAD_REQUEST),
+        ("owner_team.default", Value::Null, StatusCode::OK),
+        ("owner_team.default", json!("data"), StatusCode::BAD_REQUEST),
     ] {
         let put = f
             .call(
@@ -970,6 +1072,123 @@ async fn the_phase_1_keys_have_their_shapes_and_defaults() -> TestResult {
             assert_eq!(put.body["value"], value, "{key}");
         }
     }
+    Ok(())
+}
+
+/// The state and end reason of the workspace's one shared result.
+async fn share(f: &Fixture, ws: Uuid) -> Result<(String, Option<String>), Box<dyn Error>> {
+    let mut tx = f.db.store.workspace(f.org, ws).await?;
+    Ok(
+        sqlx::query_as("SELECT state, end_reason FROM result_shares")
+            .fetch_one(&mut *tx)
+            .await?,
+    )
+}
+
+/// A shared result of the admin in the workspace.
+async fn insert_share(f: &Fixture, ws: Uuid) -> TestResult {
+    let mut tx = f.db.store.workspace(f.org, ws).await?;
+    sqlx::query(
+        "INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
+         VALUES ($1, $2, gen_random_uuid(), $3, gen_random_uuid(), 't', now() + interval '1 day')",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(f.admin.principal_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// A deleted workspace's shares end, another's do not, and a restore brings none back.
+#[tokio::test]
+async fn deleting_a_workspace_ends_its_shared_results_for_good() -> TestResult {
+    let f = fixture().await?;
+    let (sales, ops) = (
+        f.create_active("sales").await?,
+        f.create_active("ops").await?,
+    );
+    for ws in [sales, ops] {
+        insert_share(&f, ws).await?;
+    }
+    let ended = ("ended".to_owned(), Some("workspace_closed".to_owned()));
+    let deleted = f.call(f.admin, "DELETE", &path(sales), None, None).await?;
+    assert!(deleted.status.is_success(), "{}", deleted.body);
+    assert_eq!(share(&f, sales).await?, ended);
+    let restore = format!("{}:restore", path(sales));
+    let restored = f.call(f.admin, "POST", &restore, None, None).await?;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.body);
+    assert_eq!(restored.body["state"], "active");
+    assert_eq!(share(&f, sales).await?, ended);
+    assert_eq!(share(&f, ops).await?, ("copying".to_owned(), None));
+    Ok(())
+}
+
+#[tokio::test]
+async fn switching_sharing_off_ends_the_workspaces_shared_results_for_good() -> TestResult {
+    let f = fixture().await?;
+    let (sales, ops) = (
+        f.create_active("sales").await?,
+        f.create_active("ops").await?,
+    );
+    for ws in [sales, ops] {
+        insert_share(&f, ws).await?;
+    }
+    // On: nothing ends. Off: this workspace's share, not the other's. On again: it stays ended.
+    let copying = ("copying".to_owned(), None);
+    let ended = ("ended".to_owned(), Some("switched_off".to_owned()));
+    for (tag, value, expected) in [
+        ("\"0\"", true, &copying),
+        ("\"1\"", false, &ended),
+        ("\"2\"", true, &ended),
+    ] {
+        let put = f
+            .call(
+                f.admin,
+                "PUT",
+                &setting(sales, "results.sharing_enabled"),
+                Some(json!({ "value": value })),
+                Some(tag),
+            )
+            .await?;
+        assert_eq!(put.status, StatusCode::OK, "{}", put.body);
+        assert_eq!(&share(&f, sales).await?, expected, "{tag}");
+        assert_eq!(share(&f, ops).await?, copying, "{tag}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_default_owner_team_is_a_team_of_the_organization() -> TestResult {
+    let f = fixture().await?;
+    let ws = f.create_active("sales").await?;
+    let team = Uuid::new_v4();
+    let mut tx = f.db.store.organization(f.org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key) VALUES ($1, $2, 'team', 'Data', 'data')",
+    )
+    .bind(f.org)
+    .bind(team)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let uri = setting(ws, "owner_team.default");
+    let given = json!({"value": TeamId::from_uuid(team).to_string()});
+    let set = f
+        .call(f.admin, "PUT", &uri, Some(given.clone()), None)
+        .await?;
+    assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+    assert_eq!(set.body["value"], given["value"]);
+    // A person's id and the id of nothing name no team; the setting stays as it was.
+    for id in [f.admin.principal_id, Uuid::new_v4()] {
+        let bad = json!({"value": TeamId::from_uuid(id).to_string()});
+        let refused = f.call(f.admin, "PUT", &uri, Some(bad), None).await?;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+        assert_eq!(refused.body["error"]["details"][0]["field"], "value");
+    }
+    let read = f.call(f.admin, "GET", &uri, None, None).await?;
+    assert_eq!(read.body["value"], given["value"]);
     Ok(())
 }
 
@@ -1055,12 +1274,15 @@ async fn a_setting_refuses_a_bad_shape_an_unknown_key_and_a_creating_workspace()
         .await?;
     assert_eq!(bad.status, StatusCode::BAD_REQUEST);
     assert_eq!(bad.body["error"]["details"][0]["field"], "value");
-    for method in ["GET", "PUT"] {
-        let body = (method == "PUT").then(|| json!({"value": true}));
-        let unknown = f
-            .call(f.admin, method, &setting(ws, "colour"), body, None)
-            .await?;
-        assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{method}");
+    // `statement.read_threshold_bytes` was on the list while nothing read it.
+    for key in ["colour", "statement.read_threshold_bytes"] {
+        for method in ["GET", "PUT"] {
+            let body = (method == "PUT").then(|| json!({"value": true}));
+            let unknown = f
+                .call(f.admin, method, &setting(ws, key), body, None)
+                .await?;
+            assert_eq!(unknown.status, StatusCode::NOT_FOUND, "{method} {key}");
+        }
     }
     let new = f.create("fresh").await?;
     let creating = f
@@ -2007,5 +2229,67 @@ async fn an_admin_sets_and_removes_the_vcpu_limit_of_the_open_edition_only() -> 
     tx.commit().await?;
     let paid = f.call(f.admin, "PUT", url, Some(eight), None).await?;
     assert_eq!(paid.status, StatusCode::FORBIDDEN, "{}", paid.body);
+    Ok(())
+}
+
+async fn second(f: &Fixture, name: &str) -> Result<Answer, Box<dyn Error>> {
+    f.call(
+        f.admin,
+        "POST",
+        "/api/v1/org/workspaces",
+        Some(json!({ "name": name })),
+        None,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn the_open_build_takes_one_workspace_and_a_deleted_one_makes_room() -> TestResult {
+    let mut f = fixture().await?;
+    f.single = true;
+    let old = f.create_active("sales").await?;
+    let refused = second(&f, "ops").await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert_eq!(
+        f.count("SELECT count(*) FROM workspaces").await?,
+        1,
+        "the refused create left a row"
+    );
+    let deleted = f
+        .call(f.admin, "DELETE", &path(old), None, Some("\"2\""))
+        .await?;
+    assert_eq!(deleted.status, StatusCode::NO_CONTENT, "{}", deleted.body);
+    f.create_active("ops").await?;
+    let restore = format!("{}:restore", path(old));
+    let restored = f.call(f.admin, "POST", &restore, None, None).await?;
+    assert_eq!(restored.status, StatusCode::CONFLICT, "{}", restored.body);
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_creates_that_race_leave_one_workspace_in_the_open_build() -> TestResult {
+    let mut f = fixture().await?;
+    f.single = true;
+    let (a, b) = tokio::join!(second(&f, "a"), second(&f, "b"));
+    let mut statuses = [a?.status, b?.status];
+    statuses.sort();
+    assert_eq!(statuses, [StatusCode::ACCEPTED, StatusCode::CONFLICT]);
+    assert_eq!(f.count("SELECT count(*) FROM workspaces").await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_install_with_two_workspaces_still_reads_both_in_the_open_build() -> TestResult {
+    let mut f = fixture().await?;
+    let first = f.create_active("a").await?;
+    f.create_active("b").await?;
+    f.single = true;
+    let listed = f
+        .call(f.admin, "GET", "/api/v1/org/workspaces", None, None)
+        .await?;
+    assert_eq!(names(&listed.body)?, ["a", "b"]);
+    let by_id = f.call(f.admin, "GET", &path(first), None, None).await?;
+    assert_eq!(by_id.status, StatusCode::OK, "{}", by_id.body);
+    assert_eq!(second(&f, "c").await?.status, StatusCode::CONFLICT);
     Ok(())
 }

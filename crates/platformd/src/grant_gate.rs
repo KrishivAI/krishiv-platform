@@ -18,14 +18,15 @@
 //!
 //! **Policies.** The row filters and column masks that apply to a read come from
 //! [`krishiv_platform_access::policy::read`], for the same path. Nobody is above them: an admin or an owner is
-//! excepted only through a team the policy names.
+//! excepted only through a team the policy names. What copies an object asks for every policy on it instead
+//! ([`Gate::protected`]), whoever is excepted.
 //!
 //! **No view** when the caller does not see the workspace itself: not `active` (rule 1), no membership, role or
 //! grant there, or the workspace is deleted or another organization's. The routes answer it as an absent
 //! warehouse. A token's scope and workspace limit are the routes' own (`krishiv_platform_catalog::iceberg::cap`).
 
 use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Verb as AccessVerb};
-use krishiv_platform_access::policy::read::applied;
+use krishiv_platform_access::policy::read::{applied, reaching};
 use krishiv_platform_access::read::{Children as Held, Read, read_workspace};
 use krishiv_platform_api::Caller;
 use krishiv_platform_catalog::iceberg::gate::{
@@ -83,6 +84,18 @@ impl Gate for GrantGate {
             Ok(applied(tx, workspace_id, caller.principal_id, &path).await?)
         })
     }
+
+    fn protected<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        workspace_id: Uuid,
+        object: Object<'a>,
+    ) -> PolicedFuture<'a> {
+        Box::pin(async move {
+            let path = path(workspace_id, object);
+            Ok(reaching(tx, workspace_id, &path).await?)
+        })
+    }
 }
 
 /// The caller's grants in one workspace, as read for one request.
@@ -115,7 +128,7 @@ fn workspace_node(workspace: Uuid) -> Node {
 }
 
 /// The object's path from the workspace down.
-fn path(workspace: Uuid, object: Object<'_>) -> Vec<Node> {
+pub(crate) fn path(workspace: Uuid, object: Object<'_>) -> Vec<Node> {
     let catalog = |row: &CatalogRow| Node {
         kind: if row.kind == "foreign" {
             NodeKind::ForeignCatalog
@@ -155,6 +168,16 @@ fn path(workspace: Uuid, object: Object<'_>) -> Vec<Node> {
             path.push(node(NodeKind::Schema, schema.id, schema.owner_id));
             path.push(node(NodeKind::View, view.id, view.owner_id));
         }
+        Object::MetricView {
+            catalog: c,
+            schema,
+            id,
+            owner_id,
+        } => {
+            path.push(catalog(c));
+            path.push(node(NodeKind::Schema, schema.id, schema.owner_id));
+            path.push(node(NodeKind::MetricView, id, owner_id));
+        }
     }
     path
 }
@@ -192,7 +215,9 @@ impl View for GrantView {
         let kind = match parent {
             Object::Catalog(_) => NodeKind::Schema,
             Object::Schema { .. } => NodeKind::Table,
-            Object::Table { .. } | Object::View { .. } => return Children::None,
+            Object::Table { .. } | Object::View { .. } | Object::MetricView { .. } => {
+                return Children::None;
+            }
         };
         self.below(parent, kind)
     }

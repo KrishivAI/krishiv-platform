@@ -11,12 +11,12 @@ use std::time::Duration;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::task_session::{
-    EngineAnswer, EngineSession, OpenAnswer, TaskSession, TaskSessions as _, TaskStatement,
+    Capture, EngineAnswer, EngineSession, OpenAnswer, TaskSession, TaskSessions as _, TaskStatement,
 };
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
-    ConnectEngine, ConnectSessions, ENGINE_NOT_READ_ONLY, KEEP_EVERY, RUN_AS_NOT_ALLOWED,
-    RunDecision, StatementAccess, TASK_COMPUTE_GONE,
+    ConnectEngine, ConnectSessions, ENGINE_NOT_READ_ONLY, GraphAnswer, GraphText, KEEP_EVERY,
+    RUN_AS_NOT_ALLOWED, RunDecision, StatementAccess, TASK_COMPUTE_GONE,
 };
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::proto::{OPERATION_STATE_CANCELLED, OPERATION_STATE_RUNNING};
@@ -97,7 +97,7 @@ impl StatementAccess for Access {
         Box::pin(async move { recording })
     }
 
-    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+    fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(async { Err(ApiError::new(ErrorCode::Unavailable, "down")) })
     }
 }
@@ -209,6 +209,23 @@ impl Lab {
             sql,
             parameters: &parameters,
             follow,
+            capture: None,
+        };
+        self.sessions.run(&self.session, statement).await
+    }
+
+    /// [`Lab::run`] following a query whose rows are to be kept.
+    async fn follow_keeping(&self, id: &str, sql: &str) -> EngineAnswer {
+        let parameters = BTreeMap::from([("day".to_owned(), "x".to_owned())]);
+        let statement = TaskStatement {
+            query_id: id,
+            sql,
+            parameters: &parameters,
+            follow: true,
+            capture: Some(Capture {
+                max_rows: 10,
+                max_bytes: 1024,
+            }),
         };
         self.sessions.run(&self.session, statement).await
     }
@@ -327,6 +344,9 @@ async fn a_query_whose_result_is_out_of_reach_says_so() -> TestResult {
             if class == "INVALID_HANDLE.OPERATION_ABANDONED" && message.contains("its result could not be read")),
         "{answer:?}"
     );
+    // Asking for the rows changes nothing: how the query ended is not known, so it is not reported as a success
+    // without output.
+    assert_eq!(lab.follow_keeping("q1", "SELECT 2").await, answer);
     Ok(())
 }
 
@@ -570,6 +590,7 @@ async fn a_refused_identity_reaches_no_engine() -> TestResult {
         sql: INSERT,
         parameters: &parameters,
         follow: false,
+        capture: None,
     };
     let answer = lab.sessions.run(&session, statement).await;
     assert_ne!(answer, EngineAnswer::Done);
@@ -652,5 +673,196 @@ async fn a_cancel_reaches_both_operations_and_a_query_on_an_ended_member_is_defi
     });
     ended?;
     assert_eq!(class(answer), format!("failed {TASK_COMPUTE_GONE}"));
+    Ok(())
+}
+
+/// Checks a graph of two files in a new session.
+async fn check(lab: &Lab) -> GraphAnswer {
+    let files = BTreeMap::from([
+        (
+            "a.sql".to_owned(),
+            "CREATE MATERIALIZED VIEW a AS SELECT 1".to_owned(),
+        ),
+        (
+            "b.sql".to_owned(),
+            "CREATE MATERIALIZED VIEW b AS SELECT 2".to_owned(),
+        ),
+    ]);
+    let graph = GraphText {
+        catalog: Some("main"),
+        schema: Some("sales"),
+        settings: &BTreeMap::from([("spark.sql.ansi.enabled".to_owned(), "true".to_owned())]),
+        storage: "s3://bucket/pipelines/p",
+        files: &files,
+    };
+    lab.sessions.check_graph(&lab.session, graph).await
+}
+
+fn events(messages: &[&str]) -> Vec<String> {
+    messages.iter().map(|m| (*m).to_owned()).collect()
+}
+
+/// How many checks are on record.
+async fn records(lab: &Lab) -> Result<i64, Box<dyn std::error::Error>> {
+    let (org, ws) = (lab.session.org_id, lab.session.workspace_id);
+    let mut tx = lab.db.store.workspace(org, ws).await?;
+    let count = sqlx::query_scalar("SELECT count(*) FROM pipeline_checks")
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.rollback().await?;
+    Ok(count)
+}
+
+/// Puts a check on record under this id, for this long.
+async fn on_record(lab: &Lab, id: Uuid, seconds: f64) -> TestResult {
+    let (org, ws) = (lab.session.org_id, lab.session.workspace_id);
+    let mut tx = lab.db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at) \
+         VALUES ($1, $2, $3, $3, $3, now() + make_interval(secs => $4))",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(id)
+    .bind(seconds)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// How many sessions were opened and how many of them are released.
+fn sessions(lab: &Lab) -> (usize, usize) {
+    let st = lab.fake.lock();
+    (st.sessions.len(), st.released_sessions.len())
+}
+
+#[tokio::test]
+async fn a_graph_is_defined_file_by_file_and_planned_without_a_run() -> TestResult {
+    let lab = Lab::new().await?;
+    lab.fake.lock().pipeline_events = events(&["Plan: {}", "Run is COMPLETED."]);
+    assert_eq!(
+        check(&lab).await,
+        GraphAnswer::Planned(events(&["Plan: {}"]))
+    );
+    let commands = lab.fake.lock().pipelines.clone();
+    let [create, a, b, start] = commands.as_slice() else {
+        return Err(format!("{commands:?}").into());
+    };
+    let create = create.create_dataflow_graph.clone().unwrap_or_default();
+    assert_eq!(create.default_catalog.as_deref(), Some("main"));
+    assert_eq!(create.default_database.as_deref(), Some("sales"));
+    let settings = [("spark.sql.ansi.enabled".to_owned(), "true".to_owned())];
+    assert_eq!(create.sql_conf, settings.into());
+    for (command, path) in [(a, "a.sql"), (b, "b.sql")] {
+        let file = command
+            .define_sql_graph_elements
+            .clone()
+            .unwrap_or_default();
+        assert_eq!(file.dataflow_graph_id.as_deref(), Some("graph-1"));
+        assert_eq!(file.sql_file_path.as_deref(), Some(path));
+        assert!(file.sql_text.is_some_and(|t| t.starts_with("CREATE")));
+    }
+    let start = start.start_run.clone().unwrap_or_default();
+    assert_eq!(start.dry, Some(true), "a check never starts a run");
+    assert_eq!(start.storage.as_deref(), Some("s3://bucket/pipelines/p"));
+    assert_eq!(sessions(&lab).1, 1, "the session is closed");
+    assert_eq!(records(&lab).await?, 0, "no record is left");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_file_is_named_and_the_session_closed() -> TestResult {
+    let lab = Lab::new().await?;
+    lab.fake
+        .lock()
+        .refuse_pipeline
+        .insert("b.sql".to_owned(), "PARSE_SYNTAX_ERROR".to_owned());
+    let GraphAnswer::Refused {
+        class,
+        message,
+        file,
+    } = check(&lab).await
+    else {
+        return Err("not refused".into());
+    };
+    assert_eq!(class, "PARSE_SYNTAX_ERROR");
+    assert_eq!(file.as_deref(), Some("b.sql"));
+    assert!(!message.contains("== SQL"), "{message}");
+    let commands = lab.fake.lock().pipelines.clone();
+    assert!(commands.iter().all(|c| c.start_run.is_none()));
+    assert_eq!(sessions(&lab).1, 1, "the session is closed");
+    assert_eq!(records(&lab).await?, 0, "no record is left");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_plan_is_no_one_files() -> TestResult {
+    let lab = Lab::new().await?;
+    {
+        let mut st = lab.fake.lock();
+        st.pipeline_events = events(&["Plan: {}"]);
+        st.refuse_pipeline
+            .insert(String::new(), "TABLE_OR_VIEW_NOT_FOUND".to_owned());
+    }
+    let answer = check(&lab).await;
+    assert!(
+        matches!(&answer, GraphAnswer::Refused { class, file: None, .. } if class == "TABLE_OR_VIEW_NOT_FOUND"),
+        "{answer:?}"
+    );
+    assert_eq!(sessions(&lab).1, 1, "the session is closed");
+    assert_eq!(records(&lab).await?, 0, "no record is left");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_plan_without_its_end_is_no_answer() -> TestResult {
+    for cut in [true, false] {
+        let lab = Lab::new().await?;
+        {
+            let mut st = lab.fake.lock();
+            st.pipeline_events = events(&["Plan: {}"]);
+            st.cut_pipeline = cut;
+        }
+        assert_eq!(check(&lab).await, GraphAnswer::NoAnswer, "cut: {cut}");
+        assert_eq!(sessions(&lab).1, 1, "the session is closed");
+        assert_eq!(records(&lab).await?, 0, "no record is left");
+    }
+    Ok(())
+}
+
+/// Without its record the catalog would refuse the engine every name, so nothing is sent.
+#[tokio::test]
+async fn a_check_that_cannot_be_recorded_sends_nothing() -> TestResult {
+    let lab = Lab::new().await?;
+    on_record(&lab, lab.session.session_id, 60.0).await?;
+    assert_eq!(check(&lab).await, GraphAnswer::NoAnswer);
+    assert!(lab.fake.lock().pipelines.is_empty());
+    assert_eq!(sessions(&lab).1, 1, "the session is closed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_check_removes_the_records_whose_time_is_over() -> TestResult {
+    let lab = Lab::new().await?;
+    lab.fake.lock().pipeline_events = events(&["Plan: {}", "Run is COMPLETED."]);
+    on_record(&lab, Uuid::now_v7(), -1.0).await?;
+    on_record(&lab, Uuid::now_v7(), 60.0).await?;
+    assert!(matches!(check(&lab).await, GraphAnswer::Planned(_)));
+    assert_eq!(records(&lab).await?, 1, "the other open check stays");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_identity_that_may_not_run_checks_nothing() -> TestResult {
+    let lab = Lab::new().await?;
+    lab.access.answer(Ok(RunDecision::Hidden));
+    let answer = check(&lab).await;
+    assert!(
+        matches!(&answer, GraphAnswer::Refused { class, file: None, .. } if class == RUN_AS_NOT_ALLOWED),
+        "{answer:?}"
+    );
+    assert!(lab.fake.lock().pipelines.is_empty());
+    assert_eq!(lab.access.hidden().len(), 1);
     Ok(())
 }

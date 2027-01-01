@@ -26,7 +26,7 @@ use super::wire::{
     AlertEventItem, BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer,
     DroppedList, LookupAnswer, Maintenance, MaintenanceUpdate, MuteAnswer, ObjectItem, ObjectPatch,
     PurgeAnswer, RenameRequest, SchemaCreate, SchemaItem, SearchAnswer, TableHealth, TableStats,
-    UndropAnswer, UndropRequest,
+    UndropAnswer, UndropRequest, VolumeCreate,
 };
 
 /// Any member of the workspace; the handler decides on the securable.
@@ -569,7 +569,7 @@ pub static ALERT_EVENTS: RouteEntry = RouteEntry::new(
     summary: "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event \
               whose subject the caller may not see is in the list without the subject and its figures, with \
               `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask \
-              that applies to the caller.",
+              that applies to the caller. An alert's event is named to who may read the alert.",
     request: None,
     answers: &[
         Answer::json(200, "A page of events.", page_of::<AlertEventItem>),
@@ -923,6 +923,31 @@ pub static SCHEMA_CREATE: RouteEntry = RouteEntry::new(
         SYSTEM_OR_DENIED,
         NOT_VISIBLE,
         Answer::empty(409, "A live schema of the catalog has this name."),
+    ],
+});
+
+/// `POST /api/v1/w/{ws}/schemas/{sch}/volumes`.
+pub static VOLUME_CREATE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/schemas/{sch}/volumes",
+    WS_USE,
+    Audit::Action("object.create"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "create_volume",
+    summary: "CREATE VOLUME in a schema of a managed catalog. Needs `CREATE VOLUME` on the schema, with `USE` on \
+              its parents.",
+    request: Some(schema::<VolumeCreate>),
+    answers: &[
+        Answer::json(201, "The new volume.", schema::<ObjectItem>),
+        Answer::empty(
+            400,
+            "The name or the comment is not one a volume takes, or the catalog takes no managed volume.",
+        ),
+        SYSTEM_OR_DENIED,
+        NOT_VISIBLE,
+        Answer::empty(409, "A live volume of the schema has this name."),
     ],
 });
 

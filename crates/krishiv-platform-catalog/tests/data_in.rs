@@ -42,6 +42,8 @@ use uuid::Uuid;
     reason = "the journey puts bytes in the store by its part URLs only (`Folder::put`, `Folder::remove`)"
 )]
 mod common;
+#[path = "common/holds.rs"]
+mod holds;
 
 use common::{Folder, TestResult, Vol, volume};
 
@@ -274,7 +276,11 @@ impl Journey {
                 org_id: v.org,
                 principal_id: v.person,
             }));
-        let files = Files::new(v.db.store.clone(), Arc::clone(&store));
+        let files = Files::new(
+            v.db.store.clone(),
+            Arc::clone(&store),
+            Arc::new(holds::HoldsAll),
+        );
         let app = mount_files(router, &files)?.finish((), FrameConfig::default())?;
         Ok(Self {
             v,
@@ -584,11 +590,11 @@ async fn j15_delete_undelete_and_move_keep_the_file() -> TestResult {
     Ok(())
 }
 
-/// DI-1 week 1: a new workspace has `__notebook_outputs`, `__git_repositories` and `__system_logs` in
-/// `system.__workspace`, none listed or grantable; the migration makes them for every existing workspace.
+/// DI-1 week 1: a new workspace has `__notebook_outputs`, `__git_repositories`, `__shared_results` and
+/// `__system_logs` in `system.__workspace`, none listed or grantable; the migration makes them for every existing workspace.
 #[test]
 #[ignore = "T5 DI-1: hidden volumes not made"]
-fn every_workspace_has_its_three_hidden_volumes() -> TestResult {
+fn every_workspace_has_its_four_hidden_volumes() -> TestResult {
     not_built("creation hook step and migration")
 }
 

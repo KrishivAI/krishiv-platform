@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# The Kubernetes tests (kubernetes.yml: the chart install on kind) on every push to main: the merge queue
+# does not run them (owner, 2026-12-27). `report` opens an issue when they fail, or comments on the open one. A workflow of
+# its own, because a called workflow may not ask for a permission (`issues`) that ci.yml does not grant.
+name: kubernetes-main
+on:
+  push:
+    branches: [main]
+
+# Of several merges in a row, the run in progress finishes and only the newest commit waits behind it.
+concurrency:
+  group: kubernetes-main
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  kubernetes:
+    uses: ./.github/workflows/kubernetes.yml
+    permissions:
+      contents: read
+
+  report:
+    # No pull request shows a failed run on main.
+    needs: [kubernetes]
+    if: failure() && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 5
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: open or update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: '.github/scripts/report-failure.sh "kubernetes: failed on main"'

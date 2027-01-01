@@ -1,0 +1,11 @@
+[project]
+name = "krishiv-platform-mcp-clients"
+version = "0.0.0"
+description = "INT-P3: the LangChain and LlamaIndex MCP clients sign in to the platform and call a read tool"
+requires-python = ">=3.11"
+dependencies = ["langchain-mcp-adapters==0.3.2", "llama-index-tools-mcp==0.4.8", "mcp==1.30.0"]
+
+[tool.uv]
+# llama-index-core depends on pillow, which has an advisory with no fixed release
+# (GHSA-rr9w-vmjp-9cg9). This client calls a tool and reads no image, so leave it out.
+exclude-dependencies = ["pillow"]

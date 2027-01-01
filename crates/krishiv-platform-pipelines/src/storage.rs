@@ -192,6 +192,17 @@ mod tests {
     }
 
     #[test]
+    fn a_child_is_one_folder_below() {
+        let root = StorageUri::parse("s3a://l/a/").unwrap();
+        let child = root.child("b").unwrap();
+        assert_eq!(child.as_str(), "s3://l/a/b");
+        assert!(root.overlaps(&child));
+        for name in ["..", ".", "b%2fc", "b?c"] {
+            assert!(root.child(name).is_err(), "{name:?}");
+        }
+    }
+
+    #[test]
     fn the_parents_end_with_the_folder() {
         assert_eq!(
             StorageUri::parse("s3://l/a/b").unwrap().and_parents(),

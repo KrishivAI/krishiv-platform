@@ -6,14 +6,16 @@
      they are the path). The state is read every 2 s; Cancel is there from the first
      moment; the rows are read a page at a time as the grid scrolls, up to the console's hold. Without a compute the
      person may use, the editor is read-only and Run is absent. A
-     finished run shows its cost when the install prices computes. The text is a file of My files: `/w/{ws}/sql/{file}`
+     finished run shows its cost when the install prices computes, and its whole result downloads as CSV or Parquet. The text is a file of My files: `/w/{ws}/sql/{file}`
      opens one, every edit is written 2 s after the last keystroke, and a new query becomes "Untitled.sql" (or the first
      free "Untitled n.sql") on its first save, the address following it. A file someone else saved since it was opened
      stops the saving until the person opens their version or saves theirs as a copy. A
      finished result has tabs: Results (the grid), Plan (the query record's plan, read
      when the tab opens) and Messages (the statement's steps and figures). File tabs over the editor hold the open
      files (and the new query); the list and the tab that showed are remembered per workspace, so `/w/{ws}/sql`
-     opens that tab again; a closed tab comes back with the reopen button or Alt Shift T. -->
+     opens that tab again; a closed tab comes back with the reopen button or Alt Shift T. `?line=` (and `column=`) puts
+     the cursor there once the file is open. "…" shares the text of the query and starts a job with a saved file. Under
+     1024 px the catalog is a drawer. -->
 <script module lang="ts">
   // The new query's autosave per workspace while it has no file yet, kept beside `drafts`: a first save still in
   // flight when the person leaves the page (or the workspace) and comes back must not be followed by a second
@@ -28,6 +30,7 @@
 <script lang="ts">
   import "#lib/sql/sql.css";
   import { tick, untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import { beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -39,11 +42,13 @@
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { badgeClass, COMPUTE_STOPPED, price, stoppedRun } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
-  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
-  import StoppedRun from "#lib/computes/StoppedRun.svelte";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import type { Snippet } from "svelte";
   import { loadPart } from "#lib/nav.ts";
   import { keys } from "#lib/query.ts";
   import {
@@ -60,6 +65,8 @@
     EMPTY_PAGE_PAUSE_MS,
     HOLD_ROWS,
     nextPageRead,
+    rowsLine,
+    placeOf,
     resultProblem,
     isTerminal,
     progressText,
@@ -71,6 +78,7 @@
   import { Autosave, encodePath, pathProblem, tabName, type SaveState } from "#lib/sql/saved.ts";
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
+  import { workspaceIdQuery } from "#lib/session.ts";
   import { rememberSqlSide, rememberSqlTabs, sqlSideOpen, sqlTabs } from "#lib/prefs.ts";
   import CatalogTree from "#lib/catalog/CatalogTree.svelte";
   import type { QueryRecord } from "#lib/queries/model.ts";
@@ -82,13 +90,18 @@
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
+  import Loading from "#lib/states/Loading.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const client = useQueryClient();
   const live = getLive();
   $effect(() => live?.watch(["compute.state"]));
 
+  const workspaceId = createQuery(() => workspaceIdQuery(ws));
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
@@ -97,10 +110,24 @@
   const cost = $derived(price(sizes.data?.items.find((z) => z.name === compute?.size)));
 
   let editor = $state<SqlEditor>();
-  // The catalog side: a tree row's name goes in at the cursor; open or closed is remembered. Under 768 px it stacks
-  // above the editor (sql.css) and starts closed until the person opens it.
+  // The catalog side: a tree row's name goes in at the cursor; open or closed is remembered. Under 1024 px it is a
+  // drawer over the page, which only its button opens.
   const starter = () => (touch() ? m.starterTouch() : m.starter());
-  let side = $state(sqlSideOpen(window.matchMedia("(max-width: 767px)").matches));
+  const narrow = new MediaQuery("(max-width: 1023px)");
+  let side = $state(sqlSideOpen(false));
+  let drawerOpen = $state(false);
+  let drawer = $state<HTMLDialogElement>();
+  $effect(() => {
+    if (drawerOpen) drawer?.showModal();
+  });
+  $effect(() => {
+    if (!narrow.current) drawerOpen = false;
+  });
+  // Closed first: the closing gives the focus back to the button, and the editor takes it from there.
+  function insertFromDrawer(text: string): void {
+    drawer?.close();
+    editor?.insert(text);
+  }
   let showSide = $state<HTMLButtonElement>();
   let hideSide = $state<HTMLButtonElement>();
   // The button pressed goes away with the side it toggled: the focus moves to the one that replaces it.
@@ -111,6 +138,24 @@
     (side ? hideSide : showSide)?.focus();
   }
   let hasSelection = $state(false);
+
+  // Sharing gives the text alone: a result is read from its compute, and a query's record is its runner's.
+  let sharing = $state(false);
+  let shareText = $state("");
+  let shared = $state<"copied" | "failed">();
+  function share(): void {
+    shareText = editor?.read().doc ?? "";
+    shared = undefined;
+    sharing = true;
+  }
+  async function copyShared(): Promise<void> {
+    try {
+      await navigator.clipboard.writeText(shareText);
+      shared = "copied";
+    } catch {
+      shared = "failed";
+    }
+  }
 
   // The tab's file: `file` is the route's path in My files, "" for a new query.
   const file = $derived(page.params.file ?? "");
@@ -134,6 +179,11 @@
   // The file tabs: paths of My files in order, `DRAFT` for the new query. A workspace's first address
   // without a file opens the tab that showed last time, unless it names a table to start from (`?from=`).
   const given = $derived(file === DRAFT ? startText(page.url.searchParams.get("from") ?? "") : undefined);
+  // The line an address names: a link from a failed task or a check.
+  const place = $derived(placeOf(page.url.searchParams));
+  function toPlace(): void {
+    if (place) editor?.mark(place.line, place.column, true);
+  }
   let tabs = $state<string[]>([]);
   let closed = $state<string[]>([]);
   let tabsWs: string | undefined;
@@ -295,6 +345,12 @@
       if (token !== openToken) return;
       save.opened(f, r.text, r.token);
       editor.replace(r.text);
+      if (place) {
+        // The editor takes the cursor only once it may be written in.
+        opening = false;
+        await tick();
+        if (token === openToken) toPlace();
+      }
     } catch (e) {
       if (token !== openToken) return;
       if (e instanceof ApiError && e.status === 404) missing = true;
@@ -310,6 +366,16 @@
     openedKey = key;
     const [w, f] = [ws, file];
     untrack(() => void open(w, f));
+  });
+
+  // Another line of the file that is open already. A file still opening goes to its line itself.
+  // Read as text: another change of the address (a tab, a panel) is not another line, and must not move the cursor.
+  const placeKey = $derived(place && `${place.line}:${place.column ?? ""}`);
+  $effect(() => {
+    if (!placeKey) return;
+    untrack(() => {
+      if (!opening && file !== "" && save?.path === file) toPlace();
+    });
   });
 
   // Run again from Queries may add to this workspace's new query while it shows here: the editor read `drafts`
@@ -436,6 +502,7 @@
   type Pending = {
     text: string;
     compute: string;
+    tag?: string;
     from: { line: number; column: number };
     again?: boolean;
     /** `docVersion` of the editor text it was read from. */
@@ -443,6 +510,7 @@
   };
   // The statement the last run sent: "Run again" on an expired result sends it, not the editor's text as it is now.
   let lastRun = $state.raw<Pending>();
+  let queryTag = $state("");
   // Run pressed before the computes were read: the statement as it was then, sent once the compute is known.
   let early = $state.raw<Omit<Pending, "compute">>();
   // The panel shows a query of the history, not a run of this page: only its masked text is known, so its text can
@@ -458,6 +526,7 @@
     runToken++;
     runId = undefined;
     lastRun = undefined;
+    queryTag = "";
     early = undefined;
     reopened = undefined;
     callError = undefined;
@@ -478,6 +547,8 @@
         ? failureBody(s.error)
         : undefined,
   );
+  // Loaded when a run meets a stopped compute: the page stays inside its size budget (U5).
+  const stoppedRunPart = () => import("#lib/computes/StoppedRun.svelte");
   const stopped = $derived(stoppedRun(runError, lastRun?.compute === compute?.name ? compute : null));
   // The listed state may be older than the refusal.
   $effect(() => {
@@ -498,6 +569,19 @@
   const columns = $derived(pages.find((p) => p.columns.length > 0)?.columns ?? []);
   const problem = $derived(readable && result.error ? resultProblem(result.error, running) : undefined);
   const oversized = $derived(pages.some((p) => p.oversized_row));
+  // The statement whose whole result can be downloaded: finished, with columns, and still held by its compute. The
+  // server refuses a running, cancelled or expired one, and a statement without a result has nothing to write. The
+  // link needs the workspace's id, so there is no menu before it is known.
+  const downloadId = $derived(
+    workspaceId.data !== undefined &&
+      readable &&
+      !running &&
+      columns.length > 0 &&
+      problem !== "gone" &&
+      problem !== "expired"
+      ? runId
+      : undefined,
+  );
 
   // The last row the grid shows; the next page is read when it nears the end of the rows read so far.
   let lastVisible = $state(-1);
@@ -570,6 +654,7 @@
       const { text, selection } = runText(r.doc, r.selection);
       const read = {
         text,
+        tag: queryTag,
         from: selection ? { line: r.selectionLine, column: r.selectionColumn } : { line: 0, column: 0 },
         version: docVersion,
       };
@@ -651,7 +736,7 @@
     cancelling = false;
     cancelQueued = undefined;
     try {
-      const st = await runStatement(ws, p.text, p.compute);
+      const st = await runStatement(ws, p.text, p.compute, undefined, p.tag);
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);
       runId = st.id;
@@ -701,18 +786,23 @@
   const waitsOn = $derived(failedCompute(s, usable.data?.items ?? []));
   const doneLine = $derived.by(() => {
     if (!s) return "";
-    const rows = m.rowsIn({ count: s.row_count ?? held.rows.length, time });
+    const rows = rowsLine({
+      rowCount: s.row_count,
+      held: held.rows.length,
+      ended: pages.length > 0 && !result.hasNextPage,
+      time,
+    });
     const read = s.bytes_read != null ? ` ${m.readBytes({ bytes: dataBytes(s.bytes_read, locale()) })}` : "";
     const cost = costText(s);
     return `${rows}${read}${cost ? ` ${cost}.` : ""}`;
   });
 </script>
 
-<svelte:head><title>{m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page k-page--full">
   <h1 class="sr-only">{m.title()}</h1>
   <div class="sqlx">
-    {#if side}
+    {#if side && !narrow.current}
       <aside class="sqlx-side" aria-label={m.catalogTreeLabel()}>
         <div class="sqlx-side-h">
           <span>{m.catalogTreeLabel()}</span>
@@ -729,6 +819,27 @@
         <CatalogTree {ws} onInsert={(text) => editor?.insert(text)} />
       </aside>
     {/if}
+    {#if drawerOpen}
+      <dialog
+        bind:this={drawer}
+        class="sqlx-drawer"
+        aria-label={m.catalogTreeLabel()}
+        onclose={() => (drawerOpen = false)}
+      >
+        <header>
+          <h2>{m.catalogTreeLabel()}</h2>
+          <button
+            type="button"
+            class="k-btn k-btn--icon k-btn--ghost"
+            aria-label={m.closeCatalog()}
+            onclick={() => drawer?.close()}
+          >
+            <Icon name="x" />
+          </button>
+        </header>
+        <CatalogTree {ws} onInsert={insertFromDrawer} />
+      </dialog>
+    {/if}
     <section class="sqlx-work" aria-label={m.title()}>
       <FileTabs
         {tabs}
@@ -739,7 +850,16 @@
         onReopen={reopenFile}
       />
       <div class="sqlx-bar" role="toolbar" aria-label={m.toolbar()}>
-        {#if !side}
+        {#if narrow.current}
+          <button
+            type="button"
+            class="k-btn k-btn--sm k-btn--ghost"
+            aria-haspopup="dialog"
+            onclick={() => (drawerOpen = true)}
+          >
+            {m.showCatalog()}
+          </button>
+        {:else if !side}
           <button
             type="button"
             class="k-btn k-btn--sm k-btn--ghost"
@@ -771,6 +891,15 @@
             </button>
           {/if}
           <ComputePicker {ws} compact />
+          <input
+            class="k-input sqlx-tag hide-phone"
+            bind:value={queryTag}
+            maxlength="128"
+            placeholder={m.queryTag()}
+            aria-label={m.queryTag()}
+            title={m.queryTagHint()}
+            autocomplete="off"
+          />
           {#if cost}<span class="cost hide-phone">{m.priceLine({ price: cost })}</span>{/if}
         {:else}
           <span class="sqlx-note">{m.readOnlyNote()}</span>
@@ -787,27 +916,58 @@
             <button class="k-btn k-btn--sm" onclick={() => void save?.flush()}>{m.saveAgain()}</button>
           {/if}
         </span>
+        {#if !fileBlocked}
+          <MoreMenu name={file === "" ? m.newQuery() : tabName(file)}>
+            {#snippet items(close)}
+              <button
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  share();
+                }}
+              >
+                {m.shareQuery()}
+              </button>
+              {#if file !== ""}
+                {@const to = `${resolve("/(app)/w/[ws]/jobs/new", { ws })}?file=${encodeURIComponent(file)}`}
+                {@const written = saveState === "saved" || saveState === "unserved"}
+                {@const held = () => {
+                  close();
+                  // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved above, with the file as its query
+                  void goto(to);
+                }}
+                <!-- Opened in a new tab, no leave of this page writes the text first: it is written as the menu opens,
+                     and there is no address to open until it is. Chosen before that, the move waits for the write. -->
+                <!-- eslint-disable svelte/no-navigation-without-resolve -- `to` is resolved above -->
+                <a
+                  role="menuitem"
+                  tabindex="-1"
+                  href={written ? to : undefined}
+                  onclick={written ? undefined : held}
+                  onkeydown={written ? undefined : (e) => e.key === "Enter" && held()}
+                  {@attach () => untrack(() => void save?.flush())}
+                >
+                  {m.schedule()}
+                </a>
+                <!-- eslint-enable svelte/no-navigation-without-resolve -->
+              {/if}
+            {/snippet}
+          </MoreMenu>
+        {/if}
       </div>
-      {#if stuck}
-        <div class="sqlx-conflict" role="alert" aria-labelledby="sqlx-stuck-t">
-          <p id="sqlx-stuck-t" class="sqlx-ask-t">{stuck.saving ? m.heldSlowTitle() : m.heldTitle()}</p>
-          <p>{stuck.saving ? m.heldSlowBody({ name: tabName(file) }) : m.heldBody({ name: tabName(file) })}</p>
-          <div class="sqlx-ask-a">
-            <button class="k-btn" onclick={leave}>{m.leaveUnsaved()}</button>
-          </div>
-        </div>
-      {/if}
-      {#if saveState === "conflict"}
-        <div class="sqlx-conflict" role="alert" aria-labelledby="sqlx-conflict-t">
-          <p id="sqlx-conflict-t" class="sqlx-ask-t">{m.changedTitle()}</p>
-          <p>{m.changedBody({ name: tabName(file) })}</p>
-          <div class="sqlx-ask-a">
-            <button class="k-btn" onclick={() => void open(ws, file, true).then(() => editor?.focus())}>
-              {m.openTheirs()}
-            </button>
-            <button class="k-btn k-btn--primary" onclick={() => void save?.saveCopy()}>{m.saveCopy()}</button>
-          </div>
-        </div>
+      {#if stuck || saveState === "conflict"}
+        <Lazy load={() => import("#lib/sql/SaveProblem.svelte")}>
+          {#snippet children(SaveProblem)}
+            <SaveProblem
+              name={tabName(file)}
+              {stuck}
+              conflict={saveState === "conflict"}
+              onleave={leave}
+              ontheirs={() => void open(ws, file, true).then(() => editor?.focus())}
+              oncopy={() => void save?.saveCopy()}
+            />
+          {/snippet}
+        </Lazy>
       {/if}
 
       <div class="sqlx-split" id="sqlx-file-panel" role="tabpanel" aria-labelledby="sqlx-ftab-{tabs.indexOf(file)}">
@@ -823,13 +983,12 @@
 
         <div class="sqlx-res">
           {#if missing}
-            <Empty icon="folder" title={m.fileMissingTitle()} body={m.fileMissingBody()}>
-              {#snippet actions()}
-                <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}>
-                  {m.newQuery()}
-                </a>
-              {/snippet}
-            </Empty>
+            {#snippet toNew()}
+              <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}>
+                {m.newQuery()}
+              </a>
+            {/snippet}
+            {@render goneState("file", toNew)}
           {:else if offer}
             <Refused {ws} {offer} heading={2} />
           {:else if openError}
@@ -839,7 +998,13 @@
           {:else if noCompute}
             <Empty icon="cpu" title={m.noComputeTitle()} body={m.noComputeBody()} />
           {:else if stopped && runError}
-            <StoppedRun {ws} compute={stopped} failure={runError} onStarted={() => void run(lastRun)} />
+            {@const compute = stopped}
+            {@const failure = runError}
+            <Lazy load={stoppedRunPart} loading={Loading}>
+              {#snippet children(StoppedRun)}
+                <StoppedRun {ws} {compute} {failure} onStarted={() => void run(lastRun)} />
+              {/snippet}
+            </Lazy>
           {:else if callError}
             <SqlError error={callError} onRetry={reopened ? undefined : run} />
           {:else if early && usable.isError}
@@ -859,24 +1024,14 @@
             {@render progress()}
             {@render noRows()}
           {:else if s?.state === "failed"}
-            <div class="sqlx-failed">
-              <SqlError error={new ApiError(422, s.error && failureBody(s.error))} title={m.failedTitle()} />
-              {#if failedAt}
-                {@const line = failedAt.line}
-                <p class="sqlx-at">
-                  <span>
-                    {failedAt.column ? m.failedAt({ line, column: failedAt.column }) : m.failedAtLine({ line })}
-                  </span>
-                  {#if inEditor}
-                    <button class="k-btn k-btn--sm" onclick={() => editor?.mark(line, failedAt.column, true)}>
-                      {m.goToLine({ line })}
-                    </button>
-                  {/if}
-                </p>
-              {/if}
-            </div>
+            {@const why = s.error && failureBody(s.error)}
+            <Lazy load={() => import("#lib/sql/Failed.svelte")}>
+              {#snippet children(Failed)}
+                <Failed {why} at={failedAt} {inEditor} ongo={(line, column) => editor?.mark(line, column, true)} />
+              {/snippet}
+            </Lazy>
           {:else if s?.state === "cancelled" && held.rows.length === 0}
-            {@render cancelled()}
+            {@render goneState("cancelled")}
           {:else if s && command}
             <p class="sqlx-ok" role="status">
               <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span><span>
@@ -886,17 +1041,16 @@
               </span>
             </p>
           {:else if problem === "expired"}
-            <Empty icon="hist" title={m.expiredTitle()} body={m.expiredBody()}>
-              {#snippet actions()}
-                {#if reopened}
-                  {@render runAgain()}
-                {:else}
-                  <button class="k-btn k-btn--primary" onclick={() => void run(lastRun)} disabled={!compute}>
-                    {m.runAgain()}
-                  </button>
-                {/if}
-              {/snippet}
-            </Empty>
+            {#snippet again()}
+              {#if reopened}
+                {@render runAgain()}
+              {:else}
+                <button class="k-btn k-btn--primary" onclick={() => void run(lastRun)} disabled={!compute}>
+                  {m.runAgain()}
+                </button>
+              {/if}
+            {/snippet}
+            {@render goneState("expired", again)}
           {:else if problem && problem !== "wait" && held.rows.length === 0}
             {@render noRows()}
           {:else if s}
@@ -904,20 +1058,44 @@
             {#if busy}
               {@render progress()}
             {:else if s.state === "cancelled"}
-              {@render cancelled()}
+              {@render goneState("cancelled")}
             {:else}
-              <p class="sqlx-ok" role="status" aria-live="polite">
-                <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span>
-                <span>{doneLine}</span>
-              </p>
+              <div class="sqlx-done">
+                <p class="sqlx-ok" role="status" aria-live="polite">
+                  <span class="k-badge k-badge--ok">{m.stateSucceeded()}</span>
+                  <span>{doneLine}</span>
+                </p>
+                {#if downloadId}
+                  {@const id = downloadId}
+                  {#await loadPart(() => import("#lib/sql/Downloads.svelte")) then { default: Downloads }}
+                    <Downloads workspace={workspaceId.data} statement={id} {file} />
+                  {:catch}{/await}
+                {/if}
+              </div>
+              <!-- The download's time limit as a line, not a title: touch and keyboard reach it too. -->
+              {#if downloadId}
+                {#await loadPart(() => import("#lib/sql/Downloads.svelte")) then { default: Downloads }}
+                  <Downloads note />
+                {:catch}{/await}
+              {/if}
             {/if}
-            <ResultTabs {ws} statement={s} truncated={held.truncated} {oversized}>
+            <ResultTabs
+              {ws}
+              statement={s}
+              truncated={held.truncated}
+              {oversized}
+              rows={{ columns, rows: held.rows, more: held.truncated || result.hasNextPage }}
+            >
               {#snippet results()}
                 {#if held.truncated}
                   <p class="sqlx-note">
                     {m.truncated({ rows: fmtCount.format(HOLD_ROWS) })}
                     {#if busy}
                       {m.truncatedRunning()}
+                    {:else if downloadId}
+                      {#await loadPart(() => import("#lib/sql/Downloads.svelte")) then { default: Downloads }}
+                        <Downloads all workspace={workspaceId.data} statement={downloadId} {file} />
+                      {:catch}{/await}
                     {/if}
                   </p>
                 {/if}
@@ -931,26 +1109,13 @@
                     onVisible={(last) => (lastVisible = last)}
                   />
                 {/if}
-                {#if problem === "gone"}
-                  <p class="sqlx-note" role="alert">
-                    {m.pageGone()}
-                    {@render runAgain()}
-                  </p>
-                {:else if problem === "notShown"}
-                  <p class="sqlx-note" role="alert">
-                    {m.pageFailed()}
-                    {result.error instanceof ApiError ? result.error.body?.message : ""}
-                  </p>
-                {:else if problem === "failed" && !result.isFetching}
-                  <p class="sqlx-note" role="alert">
-                    {m.pageFailed()}
-                    <button class="k-btn k-btn--sm" onclick={readOn}>{m.retry()}</button>
-                  </p>
+                {#if problem === "gone" || problem === "notShown" || (problem === "failed" && !result.isFetching)}
+                  {@render goneState(problem === "gone" ? "next" : "unread", nextRows)}
                 {:else if running}
                   <!-- One note that stays while pages come: "loading" would flicker at each read. -->
                   {#if result.hasNextPage && !held.truncated}<p class="sqlx-note">{m.rowsSoFar()}</p>{/if}
                 {:else if readable && (result.isFetching || problem === "wait")}
-                  <p class="sqlx-note" role="status">{m.loadingMore()}</p>
+                  <p class="sqlx-note" role="status">{held.rows.length > 0 ? m.loadingMore() : m.loadingRows()}</p>
                 {/if}
               {/snippet}
             </ResultTabs>
@@ -981,11 +1146,13 @@
   </div>
 {/snippet}
 
-{#snippet cancelled()}
-  <p class="sqlx-ok" role="status">
-    <span class="k-badge">{m.stateCancelled()}</span><span>{m.cancelledBody()}</span>
+<FormDialog bind:open={sharing} title={m.shareQuery()} action={m.shareCopy()} onsubmit={() => void copyShared()}>
+  <p>{m.shareBody()}</p>
+  <textarea class="k-textarea sqlx-share" rows="8" readonly aria-label={m.shareText()} value={shareText}></textarea>
+  <p role="status">
+    {#if shared === "copied"}{m.shareCopied()}{:else if shared === "failed"}{m.shareCopyFailed()}{/if}
   </p>
-{/snippet}
+</FormDialog>
 
 {#snippet runAgain()}
   {#if reopened}
@@ -999,10 +1166,29 @@
   {/if}
 {/snippet}
 
+{#snippet goneState(what: "file" | "expired" | "rows" | "next" | "unread" | "cancelled", actions?: Snippet)}
+  <Lazy load={() => import("#lib/sql/Gone.svelte")}>
+    {#snippet children(Gone)}
+      <Gone {what} {actions} stoppedByBudget={s?.stopped_by_budget} />
+    {/snippet}
+  </Lazy>
+{/snippet}
+
+<!-- What to do, or why, when the rows after the shown ones cannot be read. -->
+{#snippet nextRows()}
+  {#if problem === "gone"}
+    {@render runAgain()}
+  {:else if problem === "failed"}
+    <button class="k-btn k-btn--sm" onclick={readOn}>{m.retry()}</button>
+  {:else}
+    {result.error instanceof ApiError ? result.error.body?.message : ""}
+  {/if}
+{/snippet}
+
 <!-- Why no row of the result can be shown, while it runs or after. -->
 {#snippet noRows()}
   {#if problem === "gone"}
-    <Empty icon="hist" title={m.goneTitle()} body={m.goneBody()} actions={runAgain} />
+    {@render goneState("rows", runAgain)}
   {:else if problem === "notShown"}
     <SqlError error={result.error} />
   {:else if problem === "failed"}

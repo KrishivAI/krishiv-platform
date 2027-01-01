@@ -101,6 +101,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "DELETE",
         why: "housekeeping's removal of operations finished 7 days ago (TA4.8; API1-1)",
     },
+    XorgGrant {
+        table: "notices",
+        privilege: "DELETE",
+        why: "housekeeping's removal of notices 90 days old, or dismissed 30 days ago (api.md section 3)",
+    },
     // Records (REC-A, `tenancy.md` section 5 "Who deletes rows" (a) and (d)): the cross-organization role writes
     // these under one holder's settings.
     XorgGrant {
@@ -148,7 +153,33 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "org_audit_denial_counts",
         privilege: "DELETE",
         why: "the denial sweep's delete of a past minute's counters (audit section 5.4)",
-    }, // The computes' reconcile loop (CM-T4, `computes.md` section 6.1): it writes one compute at a time under
+    },
+    XorgGrant {
+        table: "compute_report_positions",
+        privilege: "INSERT",
+        why: "a compute's delivery: a new event ring (CO-1)",
+    },
+    XorgGrant {
+        table: "compute_report_positions",
+        privilege: "UPDATE",
+        why: "a compute's delivery: the ring's position moves with its records (CO-1)",
+    },
+    XorgGrant {
+        table: "compute_report_state",
+        privilege: "INSERT",
+        why: "a compute's first delivery: the counters of its limits (CO-1)",
+    },
+    XorgGrant {
+        table: "compute_report_state",
+        privilege: "UPDATE",
+        why: "a compute's delivery: the counters of its limits (CO-1)",
+    },
+    XorgGrant {
+        table: "compute_report_tokens",
+        privilege: "UPDATE (last_used_at)",
+        why: "a compute's delivery marks its token's use (CO-1)",
+    },
+    // The computes' reconcile loop (CM-T4, `computes.md` section 6.1): it writes one compute at a time under
     // that compute's settings.
     XorgGrant {
         table: "compute_claims",
@@ -264,6 +295,11 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "compute_members",
         privilege: "UPDATE (ready_at)",
         why: "the reconcile loop's member transitions and observations (computes.md sections 3, 6.1)",
+    },
+    XorgGrant {
+        table: "compute_members",
+        privilege: "UPDATE (records_buffer_full)",
+        why: "the records writer marks a member whose collector buffer is full (OP1-e)",
     },
     XorgGrant {
         table: "compute_members",
@@ -389,6 +425,26 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
     },
     XorgGrant {
         table: "console_statements",
+        privilege: "UPDATE (cancel_copied_at)",
+        why: "the copy of a budget's cancel into the query's record (CO-1)",
+    },
+    XorgGrant {
+        table: "console_statements",
+        privilege: "UPDATE (cancel_detail)",
+        why: "a statement that ends without its budget's cancel, by the loop: the trigger empties the mark (CO-1)",
+    },
+    XorgGrant {
+        table: "console_statements",
+        privilege: "UPDATE (cancel_marked_at)",
+        why: "a statement that ends without its budget's cancel, by the loop: the trigger empties the mark (CO-1)",
+    },
+    XorgGrant {
+        table: "console_statements",
+        privilege: "UPDATE (cancel_reason)",
+        why: "a statement that ends without its budget's cancel, by the loop: the trigger empties the mark (CO-1)",
+    },
+    XorgGrant {
+        table: "console_statements",
         privilege: "UPDATE (error)",
         why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
     },
@@ -411,6 +467,21 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         table: "console_statements",
         privilege: "UPDATE (updated_at)",
         why: "the statement housekeeping loop: a pending row past the resubmit window, a running one whose member is gone (computes.md section 10, HQ1-1)",
+    },
+    XorgGrant {
+        table: "result_shares",
+        privilege: "UPDATE (state)",
+        why: "the sweep of shared results: a copy that ran too long fails, a share past its end ends",
+    },
+    XorgGrant {
+        table: "result_shares",
+        privilege: "UPDATE (end_reason)",
+        why: "the same sweep: why the share failed or ended",
+    },
+    XorgGrant {
+        table: "result_shares",
+        privilege: "UPDATE (ended_at)",
+        why: "the same sweep: when the share failed or ended",
     },
     // The secrets' store's key rotation (CT-T6s; the secrets' store note, sections 5 and 7.2), per organization.
     XorgGrant {

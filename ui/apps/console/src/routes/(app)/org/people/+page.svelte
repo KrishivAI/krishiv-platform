@@ -15,6 +15,7 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/people.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import {
@@ -57,6 +58,8 @@
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
+  const several = $derived(severalWorkspaces() === true);
+
   const list = createQuery(() => peopleQuery());
   $effect(() => getLive()?.watch(PEOPLE_TEAM_EVENTS));
   const me = createQuery(meQuery);
@@ -93,7 +96,8 @@
   let failed = $state<{ person: NewPerson; reason: string }[]>([]);
   // Teams, a workspace and its role for everyone the add takes: sent after each `201`, since `NewPerson` carries
   // none of them. A person added whose membership failed is listed apart.
-  const teamList = createQuery(() => ({ ...teamsQuery(), enabled: formOpen }));
+  // The list reads the teams too: a role held through a team is not in the person's own row.
+  const teamList = createQuery(() => teamsQuery());
   // The caller's own row names every workspace they hold a role in, and their teams: only a workspace's admin adds
   // members there (adminWorkspaces), so those are the workspaces offered, however many the organization has.
   const myRow = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: formOpen && me.data !== undefined }));
@@ -105,7 +109,7 @@
   // What is chosen under "More options" is named beside it, closed or open: it stays for the next people invited.
   const joinSet = $derived([
     ...(teamList.data ?? []).filter((t) => joinTeams.includes(t.id)).map((t) => t.name),
-    ...wsChoices.filter((w) => w.id === joinWs).map((w) => w.name),
+    ...wsChoices.filter((w) => w.id === joinWs).map((w) => (several ? w.name : m.addWorkspaceOnly())),
   ]);
   let joinFailed = $state<{ person: NewPerson; what: string; reason: string }[]>([]);
   let copied = $state<string | undefined>();
@@ -156,7 +160,7 @@
               );
             }
           } catch (e) {
-            unjoined.push({ person, what: joinStepWord(step), reason: reason(e) });
+            unjoined.push({ person, what: joinStepWord(step, several), reason: reason(e) });
             // A role needs the membership: after a failed join, the workspace's role is not tried.
             if (step.kind === "workspace") break;
           }
@@ -369,7 +373,7 @@
     <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
   {/if}
   {#if actionError}
-    {@const refused = refusal(actionError.error, actionError.name)}
+    {@const refused = refusal(actionError.error, actionError.name, { named: several })}
     {#if refused}
       <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
     {:else}
@@ -421,13 +425,14 @@
               <th>{m.colName()}</th>
               <th>{m.colState()}</th>
               <th>{m.colTeams()}</th>
-              <th class="wide">{m.colWorkspaces()}</th>
+              <th class="wide">{several ? m.colWorkspaces() : m.role()}</th>
               <th>{m.colSignIn()}</th>
               <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
             </tr>
           </thead>
           <tbody>
             {#each shown as p (p.id)}
+              {@const roles = workspaceRoles(p, teamList.data, several)}
               {@const tone = stateTone(p.state)}
               {@const self = p.id === me.data?.id}
               <tr>
@@ -440,7 +445,9 @@
                           {m.youAfterName()}
                         </span>{/if}
                     </span>
-                    <span class="p-email">{p.email}</span>
+                    <span class="p-email">
+                      {#each p.email.split(/(?=@)/) as part, i (i)}<wbr />{part}{/each}
+                    </span>
                   </span>
                 </td>
                 <td class="state">
@@ -452,10 +459,10 @@
                   </span>
                 </td>
                 <td data-label={m.colTeams()}>{teamsText(p)}</td>
-                <td class="wide" data-label={m.colWorkspaces()}>
-                  {#if p.workspaces.length > 0}
+                <td class="wide" data-label={several ? m.colWorkspaces() : m.role()}>
+                  {#if roles.length > 0}
                     <ul class="p-roles">
-                      {#each workspaceRoles(p) as w (w)}<li>{w}</li>{/each}
+                      {#each roles as w (w.id)}<li>{w.text}</li>{/each}
                     </ul>
                   {/if}
                 </td>
@@ -593,12 +600,15 @@
             <div class="p-join-ws">
               <div class="k-field">
                 <label for="{id}-ws">{m.addWorkspace()}</label>
-                <select id="{id}-ws" class="k-select" bind:value={joinWs} disabled={wsPending}>
-                  <option value="">{m.addWorkspaceNone()}</option>
-                  {#each wsChoices as w (w.id)}
-                    <option value={w.id}>{w.name}</option>
-                  {/each}
-                </select>
+                <span class="k-select-wrap">
+                  <select id="{id}-ws" class="k-select" bind:value={joinWs} disabled={wsPending}>
+                    <option value="">{m.addWorkspaceNone()}</option>
+                    {#each wsChoices as w (w.id)}
+                      <option value={w.id}>{several ? w.name : m.addWorkspaceOnly()}</option>
+                    {/each}
+                  </select>
+                  <Icon name="cd" small />
+                </span>
                 {#if myRow.isError}
                   <ErrorState error={myRow.error} />
                 {/if}
@@ -606,11 +616,14 @@
               {#if joinWs !== ""}
                 <div class="k-field">
                   <label for="{id}-role">{m.addRole()}</label>
-                  <select id="{id}-role" class="k-select" bind:value={joinRole}>
-                    {#each ADD_ROLES as r (r)}
-                      <option value={r}>{addRoleWord(r)}</option>
-                    {/each}
-                  </select>
+                  <span class="k-select-wrap">
+                    <select id="{id}-role" class="k-select" bind:value={joinRole}>
+                      {#each ADD_ROLES as r (r)}
+                        <option value={r}>{addRoleWord(r)}</option>
+                      {/each}
+                    </select>
+                    <Icon name="cd" small />
+                  </span>
                 </div>
               {/if}
             </div>

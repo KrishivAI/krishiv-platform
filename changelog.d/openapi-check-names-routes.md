@@ -1,0 +1,1 @@
+- Internal: a stale `openapi.json` fails its test with the operations and schemas that differ, and the merge queue runs the Rust tests in four shards.

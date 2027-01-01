@@ -31,7 +31,8 @@
     valuesOf,
     valueWord,
   } from "#lib/flags/model.ts";
-  import { organizationQuery } from "#lib/frame/admin.ts";
+  import { organizationQuery } from "#lib/frame/organization.ts";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/flags.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import "#lib/people/people.css";
@@ -58,7 +59,10 @@
   const f = $derived(one.data);
   const status = $derived(one.error instanceof ApiError ? one.error.status : undefined);
   const shipped = $derived(valueWord(f?.declared_default ?? false));
-  const names = $derived(workspaces.data?.items ?? []);
+  // The only workspace has no name on any page.
+  const names = $derived(
+    (workspaces.data?.items ?? []).map(({ id, name }) => ({ id, name: severalWorkspaces() ? name : m.theWorkspace() })),
+  );
   const reason = (e: unknown) => (e instanceof ApiError ? e.message : String(e));
 
   // One form at a time: the default and the description, or one place's value. `base` is the flag as it was when the
@@ -483,10 +487,13 @@
             {#snippet notice()}{@render problem(f)}{/snippet}
             <ui.Field label={m.defaultValue()} help={m.defaultHelp()}>
               {#snippet control(at)}
-                <select class="k-select" {...at} bind:value={chosen}>
-                  <option value={null}>{m.asShipped({ value: shipped })}</option>
-                  {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
-                </select>
+                <span class="k-select-wrap">
+                  <select class="k-select" {...at} bind:value={chosen}>
+                    <option value={null}>{m.asShipped({ value: shipped })}</option>
+                    {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
+                  </select>
+                  <Icon name="cd" small />
+                </span>
               {/snippet}
             </ui.Field>
             <ui.Field label={m.description()} help={m.descriptionHelp()} error={descriptionError}>
@@ -508,17 +515,23 @@
             {#if !rule}
               <ui.Field label={m.place()}>
                 {#snippet control(at)}
-                  <select class="k-select" {...at} bind:value={place}>
-                    {#each places as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
-                  </select>
+                  <span class="k-select-wrap">
+                    <select class="k-select" {...at} bind:value={place}>
+                      {#each places as p (p.id)}<option value={p.id}>{p.name}</option>{/each}
+                    </select>
+                    <Icon name="cd" small />
+                  </span>
                 {/snippet}
               </ui.Field>
             {/if}
             <ui.Field label={m.value()}>
               {#snippet control(at)}
-                <select class="k-select" {...at} bind:value={chosen}>
-                  {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
-                </select>
+                <span class="k-select-wrap">
+                  <select class="k-select" {...at} bind:value={chosen}>
+                    {#each valuesOf(f) as v (v)}<option value={v}>{valueWord(v)}</option>{/each}
+                  </select>
+                  <Icon name="cd" small />
+                </span>
               {/snippet}
             </ui.Field>
             {#key opened}

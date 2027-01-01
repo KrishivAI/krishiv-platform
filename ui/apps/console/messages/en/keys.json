@@ -1,0 +1,17 @@
+{
+  "keysTitle": "Keyboard shortcuts",
+  "keysSearch": "Search, go to a page or run a command",
+  "keysOr": "or",
+  "keysMove": "Move in a menu or a list",
+  "keysOpen": "Open the marked entry",
+  "keysClose": "Close a menu or a dialog",
+  "keysShow": "Show this list",
+  "keysTyping": "A single key does nothing while you type in a field.",
+  "keysDone": "Close",
+  "keyCtrlK": "Ctrl K",
+  "keyCommandK": "Command K",
+  "keyUp": "Up arrow",
+  "keyDown": "Down arrow",
+  "keyEnter": "Enter",
+  "keyEsc": "Esc"
+}

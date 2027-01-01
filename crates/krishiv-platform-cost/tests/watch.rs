@@ -136,10 +136,72 @@ impl Fixture {
         Ok(())
     }
 
+    /// Runs `sql` with the budget's id as `$1`, in the workspace.
+    async fn set(&self, sql: &'static str) -> TestResult {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org, self.key.workspace)
+            .await?;
+        sqlx::query(sql).bind(self.key.id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Lets the budget stop queries.
+    async fn cancels(&self) -> TestResult {
+        self.set("UPDATE budgets SET on_exceeded = 'cancel_queries' WHERE id = $1")
+            .await
+    }
+
+    /// Moves the first evaluation that found the budget over five minutes back.
+    async fn five_minutes_later(&self) -> TestResult {
+        self.set(
+            "UPDATE budget_stops SET over_since = over_since - interval '5 minutes' WHERE budget_id = $1",
+        )
+        .await
+    }
+
+    /// The month of the budget's stop and whether it is confirmed and valid now.
+    async fn stop(&self) -> Result<Option<(String, bool)>, Box<dyn Error>> {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org, self.key.workspace)
+            .await?;
+        Ok(sqlx::query_as(
+            "SELECT month::text, confirmed_at IS NOT NULL AND coalesce(valid_until > now(), false) \
+             FROM budget_stops WHERE budget_id = $1",
+        )
+        .bind(self.key.id)
+        .fetch_optional(&mut *tx)
+        .await?)
+    }
+
+    /// The types of the events in the outbox.
+    async fn sent(&self) -> Result<Vec<String>, Box<dyn Error>> {
+        let events = self.events().await?;
+        Ok(events.into_iter().map(|(kind, _, _)| kind).collect())
+    }
+
+    /// Evaluates twice, five minutes apart, a budget that is over and stops queries: a confirmed stop.
+    async fn stopping(&self, today: &str) -> TestResult {
+        self.cancels().await?;
+        self.evaluate(today).await?;
+        self.five_minutes_later().await?;
+        self.evaluate(today).await?;
+        let stop = self.stop().await?;
+        if !matches!(stop, Some((_, true))) {
+            return Err(format!("a confirmed stop: {stop:?}").into());
+        }
+        Ok(())
+    }
+
     fn job(&self) -> BudgetWatch {
         let sizes = Sizes {
             cores: [("S".to_owned(), 4)].into(),
             rates: [("S".to_owned(), 10)].into(),
+            steps: Vec::new(),
         };
         BudgetWatch::new(self.db.store.clone(), sizes)
     }
@@ -438,5 +500,215 @@ async fn an_unusual_day_says_so_once() -> TestResult {
         return Err(format!("one event: {events:?}").into());
     };
     assert_eq!(data["title"], "Budget all: 2026-12-09 was unusual");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_budget_stops_queries_only_from_its_whole_amount() -> TestResult {
+    let f = Fixture::new("workspace", "", "core_hours").await?;
+    f.cancels().await?;
+    // 11 cores for 9 hours: 99 of 100.
+    f.ran("2026-12-08", "S", 11, 9).await?;
+    f.evaluate("2026-12-10").await?;
+    assert_eq!(f.stop().await?, None);
+    f.ran("2026-12-09", "S", 1, 1).await?;
+    f.evaluate("2026-12-10").await?;
+    assert_eq!(f.stop().await?, Some(("2026-12-01".to_owned(), false)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_budget_that_only_alerts_never_stops_anything() -> TestResult {
+    let f = Fixture::new("workspace", "", "core_hours").await?;
+    f.ran("2026-12-09", "S", 4, 30).await?;
+    f.evaluate("2026-12-10").await?;
+    assert_eq!(f.stop().await?, None);
+    let events = f.events().await?;
+    let text = events.first().ok_or("an event")?.2["text"].to_string();
+    assert!(text.contains("Nothing was stopped."), "{text}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_alert_says_that_queries_are_stopped_only_once_the_whole_amount_is_used() -> TestResult {
+    let f = Fixture::new("workspace", "", "core_hours").await?;
+    f.cancels().await?;
+    f.set("UPDATE budgets SET thresholds = '{50,100}', forecast = false, anomaly = false WHERE id = $1")
+        .await?;
+    // 60 of 100: the alert of 50% stops nothing.
+    f.ran("2026-12-08", "S", 10, 6).await?;
+    f.evaluate("2026-12-10").await?;
+    // 120 of 100.
+    f.ran("2026-12-09", "S", 10, 6).await?;
+    f.evaluate("2026-12-10").await?;
+    let texts: Vec<String> = f
+        .events()
+        .await?
+        .iter()
+        .map(|(_, _, data)| data["text"].to_string())
+        .collect();
+    let [half, whole] = texts.as_slice() else {
+        return Err(format!("two events: {texts:?}").into());
+    };
+    assert!(half.contains("Nothing is stopped yet."), "{half}");
+    assert!(whole.contains("are stopped soon."), "{whole}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_is_confirmed_by_a_second_evaluation_minutes_later() -> TestResult {
+    let f = Fixture::new("workspace", "", "core_hours").await?;
+    f.cancels().await?;
+    f.ran("2026-12-09", "S", 4, 30).await?;
+    assert_eq!(f.evaluate("2026-12-10").await?, 1, "the threshold");
+    assert_eq!(f.evaluate("2026-12-10").await?, 0, "seconds later");
+    assert_eq!(f.stop().await?, Some(("2026-12-01".to_owned(), false)));
+
+    f.five_minutes_later().await?;
+    assert_eq!(f.evaluate("2026-12-10").await?, 1, "confirmed");
+    assert_eq!(f.stop().await?, Some(("2026-12-01".to_owned(), true)));
+    assert_eq!(f.evaluate("2026-12-10").await?, 0, "it says so once");
+    let events = f.events().await?;
+    let [_, (kind, 2, data)] = events.as_slice() else {
+        return Err(format!("two events: {events:?}").into());
+    };
+    assert_eq!(kind, "budget.stop_started");
+    assert_eq!(
+        (&data["spent"], &data["amount"], &data["month"]),
+        (&120.into(), &100.into(), &"2026-12".into())
+    );
+
+    // An evaluation makes it hold again after a pause.
+    f.set("UPDATE budget_stops SET valid_until = now() - interval '1 minute' WHERE budget_id = $1")
+        .await?;
+    assert_eq!(f.stop().await?, Some(("2026-12-01".to_owned(), false)));
+    assert_eq!(f.evaluate("2026-12-10").await?, 0);
+    assert_eq!(f.stop().await?, Some(("2026-12-01".to_owned(), true)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn two_replicas_confirm_a_stop_once() -> TestResult {
+    let f = Fixture::new("workspace", "", "core_hours").await?;
+    f.cancels().await?;
+    f.ran("2026-12-09", "S", 4, 30).await?;
+    f.evaluate("2026-12-10").await?;
+    f.five_minutes_later().await?;
+    let (one, two) = (f.job(), f.job());
+    let today: Date = "2026-12-10".parse()?;
+    let (a, b) = tokio::join!(
+        one.evaluate_one(f.key, today),
+        two.evaluate_one(f.key, today)
+    );
+    assert_eq!(a? + b?, 1);
+    assert_eq!(
+        f.sent().await?,
+        ["budget.threshold_crossed", "budget.stop_started"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_hour_that_is_put_right_stops_nothing() -> TestResult {
+    let f = Fixture::new("workspace", "", "core_hours").await?;
+    f.cancels().await?;
+    f.ran("2026-12-09", "S", 4, 30).await?;
+    f.evaluate("2026-12-10").await?;
+    f.set("UPDATE usage_day_sums SET quantity_us = quantity_us / 2 WHERE $1::uuid IS NOT NULL")
+        .await?;
+    assert_eq!(f.evaluate("2026-12-10").await?, 0);
+    assert_eq!(f.stop().await?, None);
+    assert_eq!(f.sent().await?, ["budget.threshold_crossed"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_ends_with_its_counts_when_the_budget_is_no_longer_over() -> TestResult {
+    let f = Fixture::new("workspace", "", "core_hours").await?;
+    f.ran("2026-12-09", "S", 4, 30).await?;
+    f.stopping("2026-12-10").await?;
+    f.set(
+        "UPDATE budget_stops SET cancelled = 3, failed = 1, not_cancellable = 2, last_cancel_at = now() \
+         WHERE budget_id = $1",
+    )
+    .await?;
+    f.set("UPDATE usage_day_sums SET quantity_us = quantity_us / 2 WHERE $1::uuid IS NOT NULL")
+        .await?;
+    assert_eq!(f.evaluate("2026-12-10").await?, 1);
+    assert_eq!(f.stop().await?, None);
+    let events = f.events().await?;
+    let (kind, seq, data) = events.last().ok_or("an event")?;
+    assert_eq!((kind.as_str(), *seq), ("budget.stop_ended", 3));
+    assert_eq!(data["reason"], "not_over");
+    assert_eq!(
+        (
+            &data["cancelled"],
+            &data["failed"],
+            &data["not_cancellable"]
+        ),
+        (&3.into(), &1.into(), &2.into())
+    );
+    assert!(data["stopping_since"].is_string() && data["last_cancel_at"].is_string());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_stop_ends_with_its_month() -> TestResult {
+    let f = Fixture::new("workspace", "", "core_hours").await?;
+    f.ran("2026-11-29", "S", 4, 30).await?;
+    f.stopping("2026-11-30").await?;
+    assert_eq!(f.evaluate("2026-12-01").await?, 1);
+    assert_eq!(f.stop().await?, None);
+    let events = f.events().await?;
+    let (kind, _, data) = events.last().ok_or("an event")?;
+    assert_eq!(kind, "budget.stop_ended");
+    assert_eq!(
+        (&data["reason"], &data["month"]),
+        (&"month_ended".into(), &"2026-11".into())
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_month_before_alerts_but_stops_nothing() -> TestResult {
+    let f = Fixture::new("workspace", "", "core_hours").await?;
+    f.cancels().await?;
+    f.ran("2026-11-30", "S", 4, 30).await?;
+    assert_eq!(f.evaluate("2026-12-02").await?, 1);
+    assert_eq!(f.sent().await?, ["budget.threshold_crossed"]);
+    let events = f.events().await?;
+    let [(_, _, data)] = events.as_slice() else {
+        return Err(format!("one event: {events:?}").into());
+    };
+    let text = data["text"].to_string();
+    assert!(text.contains("nothing is stopped for it now"), "{text}");
+    assert_eq!(f.stop().await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_cost_that_cannot_be_worked_out_ends_the_stop() -> TestResult {
+    let f = Fixture::new("workspace", "", "cost").await?;
+    f.ran("2026-12-08", "S", 4, 50).await?;
+    f.stopping("2026-12-10").await?;
+    f.ran("2026-12-09", "L", 64, 1).await?;
+    f.evaluate("2026-12-10").await?;
+    assert_eq!(f.stop().await?, None);
+    assert!(f.sent().await?.contains(&"budget.stop_ended".to_owned()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_scope_that_is_gone_stops_nothing_and_its_alert_says_so() -> TestResult {
+    let compute = Uuid::new_v4().to_string();
+    let f = Fixture::new("compute", &compute, "core_hours").await?;
+    f.cancels().await?;
+    f.ran("2026-12-09", "S", 4, 30).await?;
+    f.evaluate("2026-12-10").await?;
+    assert_eq!(f.stop().await?, None);
+    let events = f.events().await?;
+    let text = events.first().ok_or("an event")?.2["text"].to_string();
+    assert!(text.contains("Nothing is stopped: "), "{text}");
+    assert!(!text.contains("stopped soon"), "{text}");
     Ok(())
 }

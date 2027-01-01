@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "krishiv-platform-testkit"
-description = "Krishiv Platform test harness: a real Postgres with the five roles and a migrated database per test (test-only)"
+description = "Krishiv Data Platform test harness: a real Postgres with the five roles and a migrated database per test (test-only)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -36,6 +36,11 @@ async function open(page: Page, overrides: Overrides = {}) {
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
 const row = (page: Page, name: string) => page.getByRole("rowgroup", { name });
+/** Picks an action of a budget's menu. */
+async function fromMenu(page: Page, name: string, action: "Edit" | "Delete") {
+  await page.getByRole("button", { name: `More actions: ${name}` }).click();
+  await page.getByRole("menuitem", { name: action }).click();
+}
 const alertsOf = (page: Page, name: string) => page.getByRole("list", { name: `Alerts of ${name}` });
 
 async function newBudget(page: Page) {
@@ -48,7 +53,7 @@ async function newBudget(page: Page) {
 test("each budget says what it counts and how its month stands", async ({ page }) => {
   await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Budgets");
-  await expect(page.getByText("Budgets alert; they do not stop work.")).toBeVisible();
+  await expect(page.getByText("Budgets alert, and can stop running queries.")).toBeVisible();
   await expect(page.getByRole("columnheader")).toHaveText(["Name", "Used this month", "Forecast", "State", "Actions"]);
   await expect(page.locator(".bu-grid tbody")).toHaveCount(4);
 
@@ -69,6 +74,12 @@ test("each budget says what it counts and how its month stands", async ({ page }
   await expect(tag).toContainText("Tag project = nightly");
   await expect(tag.locator(".k-badge")).toHaveText(["Tag not declared", "On its way over"]);
   await expect(tag).toContainText("Reaches the amount on Nov 30, 2026");
+});
+
+test("a month that has used less than 1 core hour does not say 0", async ({ page }) => {
+  const now = BUDGET_STATUS.find((s) => s.budget_id === TEAM.id);
+  await open(page, { [`GET ${API}/${TEAM.id}/status`]: { json: { ...now, spent: 0 } } });
+  await expect(row(page, "Team data-eng")).toContainText("Less than 1 core hour of 2,000 core hours");
 });
 
 test("a size with no rate leaves the use unknown, with no figure and no bar", async ({ page }) => {
@@ -105,7 +116,7 @@ test("a press on a row opens its alerts, and one on its buttons does not", async
   await expect(alertsOf(page, "Nightly project")).toBeVisible();
   await tag.getByText("Tag project = nightly").click();
   await expect(alertsOf(page, "Nightly project")).toHaveCount(0);
-  await tag.getByRole("button", { name: "Delete Nightly project" }).click();
+  await fromMenu(page, "Nightly project", "Delete");
   await page.getByRole("dialog").getByRole("button", { name: "Cancel" }).click();
   await expect(alertsOf(page, "Nightly project")).toHaveCount(0);
 });
@@ -115,7 +126,7 @@ test("a member reads the budgets and their alerts, with nothing to change them",
   await expect(page.getByRole("columnheader")).toHaveText(["Name", "Used this month", "Forecast", "State"]);
   await page.getByRole("button", { name: "Alerts: 4, of Nightly project" }).click();
   await expect(alertsOf(page, "Nightly project")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^(New budget|Edit|Delete)/ })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^(New budget|More actions)/ })).toHaveCount(0);
   await fitsEverywhere(page, page.getByRole("region", { name: "Budgets" }));
 });
 
@@ -123,8 +134,13 @@ test("what a month is and where alerts show is said on a press", async ({ page }
   await open(page);
   const help = page.getByText("A month is a calendar month in UTC.");
   await expect(help).toBeHidden();
-  await page.locator('summary[aria-label="About budgets"]').click();
+  await page.getByRole("button", { name: "Help: Budgets" }).click();
   await expect(help).toBeVisible();
+  // The help lies over the page, so each is checked by itself.
+  const panel = page.getByRole("dialog", { name: "Help: Budgets" });
+  await fitsEverywhere(page, panel);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeHidden();
   await fitsEverywhere(page, page.locator(".k-page"));
 });
 
@@ -225,7 +241,7 @@ test("a change names its version; one made meanwhile is said, and its values are
   const at = `${API}/${TEAM.id}`;
   const overrides: Overrides = { [`PATCH ${at}`]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, overrides);
-  await page.getByRole("button", { name: "Edit Team data-eng" }).click();
+  await fromMenu(page, "Team data-eng", "Edit");
   const form = page.getByRole("form", { name: "Edit Team data-eng" });
   await expect(form.getByLabel("Name")).toBeFocused();
   await expect(form.getByText("Team data-eng", { exact: true })).toBeVisible();
@@ -249,7 +265,7 @@ test("a change names its version; one made meanwhile is said, and its values are
   await form.getByLabel("Amount for a month").fill("2500");
   await form.getByRole("button", { name: "Save" }).click();
   await expect(form).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Edit Team data-eng" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "More actions: Team data-eng" })).toBeFocused();
   const sent = sentTo(stubs, "PATCH", at);
   expect(await Promise.all(sent.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"', '"4"']);
   expect(sent[1]?.request.postDataJSON()).toEqual({
@@ -264,13 +280,13 @@ test("a change names its version; one made meanwhile is said, and its values are
 test("Delete asks first, and the row goes", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, overrides);
-  await page.getByRole("button", { name: "Delete Team data-eng" }).click();
+  await fromMenu(page, "Team data-eng", "Delete");
   const ask = page.getByRole("dialog", { name: "Delete the budget Team data-eng?" });
   await fitsEverywhere(page, ask, { modal: true });
   await ask.getByRole("button", { name: "Cancel" }).click();
   expect(sentTo(stubs, "DELETE", `${API}/${TEAM.id}`)).toHaveLength(0);
   overrides[`GET ${API}`] = { json: { items: BUDGETS.items.filter((b) => b.id !== TEAM.id) } };
-  await page.getByRole("button", { name: "Delete Team data-eng" }).click();
+  await fromMenu(page, "Team data-eng", "Delete");
   await ask.getByRole("button", { name: "Delete" }).click();
   await expect(row(page, "Team data-eng")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "New budget" })).toBeFocused();
@@ -317,4 +333,88 @@ test("a status that fails leaves the other budgets alone", async ({ page }) => {
   await open(page, { [`GET ${API}/bud_all/status`]: { status: 500, json: ERROR("internal") } });
   await expect(row(page, "Whole workspace").getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(row(page, "Team data-eng").locator(".k-badge")).toHaveText("Over");
+});
+
+/** The workspace's budget used up and stopping queries. */
+const ALL = `${API}/bud_all`;
+const STOPPING: Overrides = {
+  [`GET ${API}`]: {
+    json: { items: BUDGETS.items.map((b) => (b.id === "bud_all" ? { ...b, on_exceeded: "cancel_queries" } : b)) },
+  },
+  [`GET ${ALL}/status`]: {
+    json: {
+      ...BUDGET_STATUS[3],
+      spent: 12_400,
+      stopping_since: "2026-11-26T15:30:00Z",
+      cancelled: 14,
+      failed: 1,
+      not_cancellable: 2,
+      last_cancel_at: "2026-11-27T08:05:00Z",
+      without_statement: 3,
+      no_progress: ["etl-m"],
+    },
+  },
+};
+
+test("a budget that stops queries says since when, how many, and what it cannot stop", async ({ page }) => {
+  await open(page, STOPPING);
+  const all = row(page, "Whole workspace");
+  await expect(all).toContainText("Stops running queries when it is used up.");
+  await expect(all).toContainText(/has stopped running queries since Nov 26, 2026, 3:30\sPM UTC/);
+  await expect(all).toContainText("Queries stopped: 14");
+  await expect(all).toContainText("Queries that could not be stopped: 1");
+  await expect(all).toContainText("Left running because they load data: 2");
+  await expect(all).toContainText("which it cannot stop: 3");
+  await expect(all).toContainText("do not say what their queries use: etl-m.");
+  await expect(row(page, "Team data-eng")).not.toContainText("Stops running queries");
+  await fitsEverywhere(page, all);
+});
+
+test("stopping queries is asked for, with a warning when the budget is used up already", async ({ page }) => {
+  const stubs = await open(page, { [`GET ${ALL}/status`]: { json: { ...BUDGET_STATUS[3], spent: 12_400 } } });
+  await fromMenu(page, "Whole workspace", "Edit");
+  const form = page.getByRole("form", { name: "Edit Whole workspace" });
+  const stops = form.getByLabel("Stop running queries when it is used up");
+  await expect(stops).not.toBeChecked();
+  await expect(form.getByText("it is not a hard limit")).toBeVisible();
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await stops.check();
+  await expect(form.getByRole("alert")).toContainText("This budget is used up already.");
+  await form.getByLabel("Amount for a month").fill("20000");
+  await expect(form.getByRole("alert")).toHaveCount(0);
+  await form.getByRole("button", { name: "Save" }).click();
+  await expect(form).toHaveCount(0);
+  expect(sentTo(stubs, "PATCH", ALL)[0]?.request.postDataJSON()).toMatchObject({
+    amount: 20_000,
+    on_exceeded: "cancel_queries",
+  });
+});
+
+test("only a budget of the workspace or a compute offers to stop queries", async ({ page }) => {
+  await open(page);
+  const form = await newBudget(page);
+  const stops = form.getByLabel("Stop running queries when it is used up");
+  const counts = form.getByLabel("What it counts");
+  await expect(stops).toBeVisible();
+  await counts.selectOption({ label: "One cost tag" });
+  await expect(stops).toHaveCount(0);
+  await counts.selectOption({ label: "One team" });
+  await expect(stops).toHaveCount(0);
+  await counts.selectOption({ label: "One compute" });
+  await expect(stops).toBeVisible();
+});
+
+test("the Usage page names a budget that stops queries, and is quiet otherwise", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  const overrides = { ...STOPPING };
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/usage");
+  await stubs.settled();
+  await expect(page.getByText("because these budgets are used up: Whole workspace.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "See the budgets" })).toHaveAttribute("href", PAGE);
+  overrides[`GET ${API}`] = { status: 403, json: ERROR("forbidden") };
+  await page.reload();
+  await stubs.settled();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Usage");
+  await expect(page.getByRole("link", { name: "See the budgets" })).toHaveCount(0);
 });

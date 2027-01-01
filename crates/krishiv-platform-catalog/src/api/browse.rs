@@ -29,6 +29,7 @@ use std::time::Duration;
 use axum::Extension;
 use axum::extract::{Path, RawQuery};
 use axum::response::{IntoResponse, Response};
+use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::IdempotentRequest;
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
@@ -52,7 +53,7 @@ use super::trash_gate::{Children, Need, Step, TrashGate, TrashRights};
 use super::trash_routes::{LOCK_WAIT, failure, id_of, internal};
 use super::wire::{
     CatalogCreate, CatalogItem, CommitItem, LookupAnswer, LookupItem, ObjectItem, ObjectPatch,
-    RenameRequest, SchemaCreate, SchemaItem, SecurableKind, dotted,
+    RenameRequest, SchemaCreate, SchemaItem, SecurableKind, VolumeCreate, dotted,
 };
 use super::{columns, routes};
 use crate::Name;
@@ -89,6 +90,8 @@ pub struct BrowseRoutes {
     files: Arc<dyn Commits>,
     clock: Arc<dyn Clock>,
     trash: Trash,
+    /// Who may read the workspace's alerts; without it only an alert's creator sees its events' subject.
+    holds: Option<Arc<dyn HoldsCheck>>,
 }
 
 /// A `commit_log` row: its number, snapshot and time, and the principal or the work that committed.
@@ -197,6 +200,9 @@ macro_rules! objects {
         )
     };
 }
+
+// Declared here: it uses the macro above.
+pub mod agent;
 
 /// The live objects with one of the ids `$1`.
 const OBJECTS_BY_IDS: &str = objects!("AND o.id = ANY($1)");
@@ -484,6 +490,16 @@ impl BrowseRoutes {
             files,
             clock: Arc::new(SystemClock),
             trash: Trash::default(),
+            holds: None,
+        }
+    }
+
+    /// The same routes, showing the alerts' events to whoever `holds` says may read alerts.
+    #[must_use]
+    pub fn with_holds(self, holds: Arc<dyn HoldsCheck>) -> Self {
+        Self {
+            holds: Some(holds),
+            ..self
         }
     }
 
@@ -1432,6 +1448,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::SCHEMA_CREATE,
         &routes::SCHEMA_PATCH,
         &routes::SCHEMA_DELETE,
+        &routes::VOLUME_CREATE,
         &routes::OBJECT_DELETE,
         &routes::OBJECT_RENAME,
     ]
@@ -1773,6 +1790,7 @@ where
         )?;
     }
     let (catalog, create, rename) = (browse.clone(), browse.clone(), browse.clone());
+    let volume = browse.clone();
     router
         .mount(
             &routes::CATALOG_CREATE,
@@ -1822,6 +1840,33 @@ where
                     };
                     let done = create.create_schema(&write, body).await;
                     create
+                        .answered(done, &caller, workspace, id, &recorder)
+                        .await
+                })
+                .await
+            },
+        )?
+        .mount(
+            &routes::VOLUME_CREATE,
+            move |caller: Who,
+                  recorder: Recorder,
+                  Path((ws, id)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  ApiJson(body): ApiJson<VolumeCreate>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let workspace = workspace_of(&ws).map_err(HttpError)?;
+                let id = id_of(&id).map_err(HttpError)?;
+                apart(async move {
+                    let write = writes::Write {
+                        caller: &caller,
+                        workspace,
+                        id,
+                        entry: &routes::VOLUME_CREATE,
+                        recorder: &recorder,
+                        reservation: reservation.as_ref(),
+                    };
+                    let done = volume.create_volume(&write, body).await;
+                    volume
                         .answered(done, &caller, workspace, id, &recorder)
                         .await
                 })

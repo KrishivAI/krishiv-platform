@@ -24,7 +24,7 @@ use krishiv_platform_catalog::samples::manifest_out::manifest_list;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{PlatformId, WorkspaceId};
+use krishiv_platform_types::{AlertId, PlatformId, WorkspaceId};
 use platformd::trash::browse_routes;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -710,6 +710,22 @@ async fn a_metric_views_definition_takes_read_and_names_only_the_sources_the_cal
         json!([{"id": table.to_string(), "full_name": "main.sales.Orders"}])
     );
     assert!(!read.to_string().contains(&hidden.to_string()), "{read}");
+
+    // A rename keeps the id and the definition.
+    let path = format!("objects/{metric}:rename");
+    let (status, _, body) = w
+        .write(
+            w.boss,
+            "POST",
+            &path,
+            None,
+            Some(&json!({"name": "revenue"})),
+        )
+        .await?;
+    assert_eq!(status, 200, "{body}");
+    let renamed = w.ok(w.boss, &format!("objects/{metric}")).await?;
+    assert_eq!(renamed["full_name"], "main.sales.revenue");
+    assert_eq!(renamed["details"], full["details"]);
 
     // The object's deletion takes the row with it.
     w.run(
@@ -1551,6 +1567,101 @@ async fn the_alert_events_come_newest_first_and_name_only_what_the_caller_sees()
 }
 
 #[tokio::test]
+async fn an_alerts_events_name_it_only_to_who_may_read_the_alert() -> TestResult {
+    let w = world().await?;
+    let alert = AlertId::from_uuid(Uuid::new_v4());
+    w.run(
+        "INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, \
+                             query_version, created_by) \
+         VALUES ($1, $2, $3, 'few_orders', '{}', $3, $3, '{}', 1, $3)",
+        alert.as_uuid(),
+    )
+    .await?;
+    for (subject, at) in [("alert", 1), ("alert_run_as", 2)] {
+        w.run(
+            &format!(
+                "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                           subject_id, figures) \
+                 SELECT $1, $2, '{alert}', name, 'chart', '2026-01-0{at}T00:00:00Z', '{subject}', '{alert}', '{{}}' \
+                 FROM alerts WHERE id = $3"
+            ),
+            alert.as_uuid(),
+        )
+        .await?;
+    }
+    let of_alert = format!("alert-events?rule={alert}");
+
+    // A member who may not read it learns that something fired, not what.
+    let seen = w.ok(w.reader, "alert-events").await?;
+    assert_eq!(seen["items"].as_array().map(Vec::len), Some(2));
+    for event in seen["items"].as_array().into_iter().flatten() {
+        assert_eq!(event["subject_hidden"], true, "{event}");
+        for key in ["rule_id", "rule_name", "subject_id", "figures"] {
+            assert_eq!(event[key], Value::Null, "{event}");
+        }
+    }
+    assert_eq!(w.ok(w.reader, &of_alert).await?["items"], json!([]));
+
+    // Its creator reads it, and so does an admin of the workspace.
+    w.role(w.boss, "admin").await?;
+    let creator = "UPDATE alerts SET created_by = $3 WHERE org_id = $1 AND workspace_id = $2";
+    w.run(creator, w.reader).await?;
+    for who in [w.reader, w.boss] {
+        let seen = w.ok(who, &of_alert).await?;
+        assert_eq!(seen["items"][0]["subject_kind"], "alert_run_as");
+        assert_eq!(seen["items"][1]["subject_kind"], "alert");
+        for event in seen["items"].as_array().into_iter().flatten() {
+            assert_eq!(event["subject_hidden"], false, "{event}");
+            assert_eq!(event["rule_name"], "few_orders", "{event}");
+            assert_eq!(event["rule_id"], alert.to_string(), "{event}");
+            assert_eq!(event["subject_id"], alert.to_string(), "{event}");
+        }
+    }
+
+    // On one list, page by page, the reader sees their own alert and nothing of somebody else's.
+    let other = AlertId::from_uuid(Uuid::new_v4());
+    w.run(
+        "INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, \
+                             query_version, created_by) \
+         VALUES ($1, $2, $3, 'secret_plan', '{}', $3, $3, '{}', 1, $3)",
+        other.as_uuid(),
+    )
+    .await?;
+    w.run(
+        &format!(
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                       subject_id, figures) \
+             SELECT $1, $2, '{other}', name, 'chart', '2026-01-03T00:00:00Z', 'alert', '{other}', '{{}}' \
+             FROM alerts WHERE id = $3"
+        ),
+        other.as_uuid(),
+    )
+    .await?;
+    let mut names = Vec::new();
+    let mut path = "alert-events?page_size=1".to_owned();
+    loop {
+        let seen = w.ok(w.reader, &path).await?;
+        names.push(seen["items"][0]["rule_name"].clone());
+        let Some(token) = seen["next_page_token"].as_str() else {
+            break;
+        };
+        path = format!("alert-events?page_size=1&page_token={token}");
+    }
+    assert_eq!(
+        names,
+        [json!(null), json!("few_orders"), json!("few_orders")]
+    );
+    // An alert the reader may not read and one that does not exist give the same answer.
+    let unknown = AlertId::from_uuid(Uuid::new_v4());
+    let answer = |id: AlertId| format!("alert-events?page_size=1&rule={id}");
+    assert_eq!(
+        w.ok(w.reader, &answer(other)).await?,
+        w.ok(w.reader, &answer(unknown)).await?
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_comment_changes_by_version_and_leaves_a_record_and_an_event() -> TestResult {
     let w = world().await?;
     let table = w.table("2.json").await?;
@@ -1991,6 +2102,65 @@ async fn a_schema_is_created_with_the_create_right_and_a_taken_name_is_a_conflic
             "schema.create allowed",
             "schema.create denied",
             "schema.created 1"
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_volume_is_created_with_the_create_right_and_a_taken_name_is_a_conflict() -> TestResult {
+    let w = world().await?;
+    w.enter().await?;
+    let path = format!("schemas/{}/volumes", w.schema);
+    let body = json!({"name": "Raw", "comment": "landing", "versions": true});
+    assert_eq!(
+        w.write(w.reader, "POST", &path, None, Some(&body)).await?.0,
+        403
+    );
+    w.grant_create(w.reader, "volume", "schema", w.schema)
+        .await?;
+    let (status, _, made) = w.write(w.reader, "POST", &path, None, Some(&body)).await?;
+    assert_eq!(status, 201, "{made}");
+    assert_eq!(
+        (&made["kind"], &made["full_name"], &made["comment"]),
+        (
+            &json!("volume"),
+            &json!("main.sales.Raw"),
+            &json!("landing")
+        )
+    );
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let (kind, location, versions): (String, String, bool) =
+        sqlx::query_as("SELECT kind, location, versions FROM volumes")
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    assert_eq!((kind.as_str(), versions), ("managed", true));
+    let prefix = format!("o/{}/w/{}/c/{}/v/", w.org, w.ws, w.catalog);
+    assert!(
+        location.starts_with(&prefix) && location.ends_with('/'),
+        "{location}"
+    );
+    let again = w
+        .write(w.reader, "POST", &path, None, Some(&json!({"name": "raw"})))
+        .await?;
+    assert_eq!(again.0, 409, "{}", again.2);
+    let bad = w
+        .write(
+            w.boss,
+            "POST",
+            &path,
+            None,
+            Some(&json!({"name": "x".repeat(300)})),
+        )
+        .await?;
+    assert_eq!(bad.0, 400, "{}", bad.2);
+    assert_eq!(
+        w.traces().await?,
+        [
+            "object.create allowed",
+            "object.create denied",
+            "object.created 1"
         ]
     );
     Ok(())

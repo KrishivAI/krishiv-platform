@@ -120,7 +120,7 @@ for arch in amd64 arm64; do
     --env "KRISHIV_PG_RESTORE=$pg_bin/pg_restore" \
     -l "io.krishiv.engine.image=$engine_image" \
     -l org.opencontainers.image.title=platformd \
-    -l "org.opencontainers.image.description=Krishiv platform daemon" \
+    -l "org.opencontainers.image.description=Krishiv Data Platform daemon" \
     -l org.opencontainers.image.source=https://github.com/KrishivAI/krishiv-platform \
     -l org.opencontainers.image.licenses=AGPL-3.0-only \
     -l "org.opencontainers.image.version=$version" \

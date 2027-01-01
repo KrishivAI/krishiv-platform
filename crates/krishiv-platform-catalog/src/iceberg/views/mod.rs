@@ -283,7 +283,7 @@ pub(crate) async fn create_view(
 }
 
 /// Whether the organization may write now (its plan, a freeze), read again in the write's transaction.
-async fn admitted(
+pub(crate) async fn admitted(
     state: &IcebergState,
     caller: &krishiv_platform_api::Caller,
     scope: &mut Scope,

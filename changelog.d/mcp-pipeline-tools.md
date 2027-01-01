@@ -1,0 +1,1 @@
+- Added: MCP tools `list_pipelines` and `get_pipeline` read the pipelines you may see (preview).

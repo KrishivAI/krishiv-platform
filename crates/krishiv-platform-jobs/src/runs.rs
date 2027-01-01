@@ -45,14 +45,16 @@ use sqlx::postgres::PgRow;
 use uuid::Uuid;
 
 use crate::api::{Attempt, Job, Run, RunEvent, RunJob, attempt_state_text, run_state_text};
-use crate::definition::key_ok;
+use crate::definition::{JobDefinition, attempt_key_ok};
 use crate::jobs::{
     JobFilter, Jobs, KRISHIV_JOB_LIMIT_EXCEEDED, Target, WORKSPACE_USE, after_of, bad_field,
     internal, job_of, object_body, parameters_fit, principal, signed_in, sql_error,
     stored_definition, with_etag, workspace_of,
 };
+use crate::managed::RUN_OF_THE_USER;
 use crate::metrics::RunEnd;
 use crate::model::{RunState, TaskKind, TriggerKind, WaitReason};
+use crate::new_run::{self, Start};
 use crate::outcome;
 use crate::record::By;
 use crate::repair::REPAIR_RUN;
@@ -283,6 +285,7 @@ pub(crate) const OWN_RUNS: &str =
 
 /// The columns [`attempt_of`] reads.
 pub(crate) const ATTEMPT_COLUMNS: &str = "task_key, task_kind, repair_pass, attempt, state, query_ids, error_class, \
+     CASE task_kind WHEN 'run_job' THEN executor_ref END AS child_ref, \
      (extract(epoch FROM started_at) * 1000000)::bigint AS started_us, \
      (extract(epoch FROM ended_at) * 1000000)::bigint AS ended_us";
 
@@ -294,6 +297,7 @@ pub(crate) fn attempt_of(r: &PgRow) -> Result<Attempt, ApiError> {
     let repair_pass: i32 = r.try_get("repair_pass").map_err(get)?;
     let attempt: i32 = r.try_get("attempt").map_err(get)?;
     let state: String = r.try_get("state").map_err(get)?;
+    let child: Option<String> = r.try_get("child_ref").map_err(get)?;
     Ok(Attempt {
         id: format!("{repair_pass}.{attempt}.{task_key}"),
         task_key,
@@ -304,6 +308,9 @@ pub(crate) fn attempt_of(r: &PgRow) -> Result<Attempt, ApiError> {
         attempt: number(attempt)?,
         state: attempt_state_text(&state).to_owned(),
         query_ids: r.try_get("query_ids").map_err(get)?,
+        child_run_id: child
+            .and_then(|c| c.parse().ok())
+            .map(|id| RunId::from_uuid(id).to_string()),
         error_class: r.try_get("error_class").map_err(get)?,
         started_at: optional_time(r.try_get("started_us").map_err(get)?)?,
         ended_at: optional_time(r.try_get("ended_us").map_err(get)?)?,
@@ -368,6 +375,8 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         queued_at: time_text(queued)?,
         started_at: optional_time(r.try_get("started_us").map_err(get)?)?,
         ended_at: optional_time(r.try_get("ended_us").map_err(get)?)?,
+        cost: None,
+        currency: None,
     };
     Ok((run, queued))
 }
@@ -405,8 +414,85 @@ fn idempotency_key(headers: &HeaderMap) -> Option<String> {
         .map(str::to_owned)
 }
 
+/// A manual run to insert.
+pub(crate) struct ManualRun<'a> {
+    /// The job's organization and workspace.
+    pub(crate) holder: Holder,
+    /// Who the run's first event names.
+    pub(crate) actor: Actor,
+    pub(crate) job_id: Uuid,
+    pub(crate) job_name: &'a str,
+    pub(crate) version_id: Uuid,
+    pub(crate) actor_principal: Uuid,
+    pub(crate) run_as: Uuid,
+    pub(crate) parameters: BTreeMap<String, String>,
+    pub(crate) key: Option<&'a str>,
+}
+
+/// Admits and inserts a manual run of `definition`, with its first event and its root attempts.
+pub(crate) async fn create_run(
+    tx: &mut TenantTx,
+    new: ManualRun<'_>,
+    definition: &JobDefinition,
+) -> Result<Uuid, ApiError> {
+    let (org, ws) = (new.holder.org_id, new.holder.workspace_id);
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT pg_advisory_xact_lock({ADMISSION})"
+    )))
+    .bind(new.job_id)
+    .execute(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    let row = new_run::NewRun {
+        org_id: org,
+        workspace_id: ws,
+        job_id: new.job_id,
+        job_name: new.job_name,
+        job_version_id: new.version_id,
+        run_as: new.run_as,
+        parameters: serde_json::to_value(&new.parameters)
+            .map_err(|_| internal("run parameters do not serialize"))?,
+        start: Start::Manual {
+            actor: new.actor_principal,
+            idempotency_key: new.key,
+        },
+    };
+    let id = new_run::insert(tx, row)
+        .await
+        .map_err(store_error)?
+        .ok_or_else(|| internal("a run started by hand was not inserted"))?;
+    // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
+    let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE} \
+         AND trigger_kind <> 'backfill'"
+    )))
+    .bind(new.job_id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    if active > MAX_ACTIVE_RUNS {
+        return Err(ApiError::new(
+            ErrorCode::QuotaExceeded,
+            "A job has at most 50 active runs.",
+        )
+        .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
+        .with_hint("Wait for a run to end, or cancel one."));
+    }
+    let detail = json!({
+        "state": RunState::Queued.as_str(),
+        "trigger_kind": TriggerKind::Manual.as_str(),
+    });
+    event(tx, &new.holder, new.actor, id, "run.state", detail)
+        .await
+        .map_err(store_error)?;
+    insert_root_attempts(tx, org, ws, id, new.version_id, definition)
+        .await
+        .map_err(sql_error)?;
+    Ok(id)
+}
+
 /// The parameters of a run: the definition's defaults with `overrides`; an unknown name is refused.
-fn parameters_of(
+pub(crate) fn parameters_of(
     defaults: &BTreeMap<String, String>,
     overrides: BTreeMap<String, String>,
 ) -> Result<BTreeMap<String, String>, ApiError> {
@@ -529,69 +615,18 @@ impl Jobs {
         } else {
             let definition = stored_definition(&row.definition)?;
             let parameters = parameters_of(&definition.parameters, body.parameters)?;
-            sqlx::query(sqlx::AssertSqlSafe(format!(
-                "SELECT pg_advisory_xact_lock({ADMISSION})"
-            )))
-            .bind(row.id)
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-            let id = Uuid::now_v7();
-            let id: Uuid = sqlx::query_scalar(
-            "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
-                               actor_principal, run_as_principal, parameters, idempotency_key, queued_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, clock_timestamp()) \
-             RETURNING id",
-        )
-        .bind(caller.org_id)
-        .bind(ws)
-        .bind(id)
-        .bind(row.id)
-        .bind(&row.name)
-        .bind(row.version_id)
-        .bind(RunState::Queued.as_str())
-        .bind(TriggerKind::Manual.as_str())
-        .bind(caller.principal_id)
-        .bind(row.run_as)
-        .bind(serde_json::to_value(&parameters).map_err(|_| internal("run parameters do not serialize"))?)
-        .bind(key)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(sql_error)?;
-            // Under the admission lock: two calls, or a call and a fire, do not both take the last place.
-            let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-                "SELECT count(*) FROM runs WHERE job_id = $1 AND state IN {ACTIVE} \
-                 AND trigger_kind <> 'backfill'"
-            )))
-            .bind(row.id)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-            if active > MAX_ACTIVE_RUNS {
-                return Err(ApiError::new(
-                    ErrorCode::QuotaExceeded,
-                    "A job has at most 50 active runs.",
-                )
-                .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
-                .with_hint("Wait for a run to end, or cancel one."));
-            }
-            let detail = json!({
-                "state": RunState::Queued.as_str(),
-                "trigger_kind": TriggerKind::Manual.as_str(),
-            });
-            event(
-                tx,
-                &holder(caller, ws),
-                actor(caller),
-                id,
-                "run.state",
-                detail,
-            )
-            .await
-            .map_err(store_error)?;
-            insert_root_attempts(tx, caller.org_id, ws, id, row.version_id, &definition)
-                .await
-                .map_err(sql_error)?;
+            let new = ManualRun {
+                holder: holder(caller, ws),
+                actor: actor(caller),
+                job_id: row.id,
+                job_name: &row.name,
+                version_id: row.version_id,
+                actor_principal: caller.principal_id,
+                run_as: row.run_as,
+                parameters,
+                key,
+            };
+            let id = create_run(tx, new, &definition).await?;
             let run = RunId::from_uuid(id).to_string();
             let trigger = TriggerKind::Manual.as_str();
             let details = [("run_id", run.as_str()), ("trigger", trigger)];
@@ -599,7 +634,8 @@ impl Jobs {
                 .await?;
             id
         };
-        let run = Self::find_run(tx, run_id)
+        let run = self
+            .find_run(tx, run_id)
             .await?
             .ok_or_else(|| internal("the run just inserted is not found"))?;
         let location = format!("/api/v1/w/{}/runs/{}", WorkspaceId::from_uuid(ws), run.id);
@@ -612,7 +648,12 @@ impl Jobs {
         Ok(answer)
     }
 
-    pub(crate) async fn find_run(tx: &mut TenantTx, run: Uuid) -> Result<Option<Run>, ApiError> {
+    /// The run as a change answers it: with the operator's currency, and without its cost.
+    pub(crate) async fn find_run(
+        &self,
+        tx: &mut TenantTx,
+        run: Uuid,
+    ) -> Result<Option<Run>, ApiError> {
         let text = format!("{RUN_SELECT} WHERE r.id = $1");
         let found = sqlx::query(sqlx::AssertSqlSafe(text))
             .bind(run)
@@ -621,7 +662,12 @@ impl Jobs {
             .map_err(sql_error)?;
         found
             .as_ref()
-            .map(|r| run_of(r).map(|(run, _)| run))
+            .map(|r| {
+                run_of(r).map(|(run, _)| Run {
+                    currency: self.currency,
+                    ..run
+                })
+            })
             .transpose()
     }
 
@@ -763,7 +809,8 @@ impl Jobs {
         let (cancelled, end) = outcome::cancel(tx, &holder(caller, ws), actor(caller), id)
             .await
             .map_err(store_error)?;
-        let run = Self::find_run(tx, id)
+        let run = self
+            .find_run(tx, id)
             .await?
             .ok_or_else(|| internal("the run just cancelled is not found"))?;
         if cancelled {
@@ -816,7 +863,7 @@ impl Jobs {
             }
         };
         let only = self.reach(&caller, "read", ws).await?;
-        let mut text = format!("{RUN_SELECT} WHERE true");
+        let mut text = format!("{RUN_SELECT} WHERE {RUN_OF_THE_USER}");
         let mut n = 0;
         let mut next = || {
             n += 1;
@@ -878,10 +925,12 @@ impl Jobs {
             .await
             .map_err(store_error)?;
         let rows = sql.fetch_all(&mut *tx).await.map_err(sql_error)?;
-        tx.rollback().await.map_err(store_error)?;
         let mut runs = rows.iter().map(run_of).collect::<Result<Vec<_>, _>>()?;
         let more = runs.len() > room(size);
         runs.truncate(room(size));
+        self.add_costs(&mut tx, runs.iter_mut().map(|(run, queued)| (run, *queued)))
+            .await?;
+        tx.rollback().await.map_err(store_error)?;
         let token = runs.last().filter(|_| more).and_then(|(run, queued)| {
             let id = run.id.parse::<RunId>().ok()?;
             Some(encode(
@@ -935,9 +984,9 @@ impl Jobs {
         let id = run.parse::<RunId>().map_err(|_| run_not_found(run))?;
         let only = self.reach(caller, "read", ws).await?;
         let text = if only.is_some() {
-            format!("{RUN_SELECT} WHERE {OWN_RUNS} AND r.id = $3")
+            format!("{RUN_SELECT} WHERE {OWN_RUNS} AND {RUN_OF_THE_USER} AND r.id = $3")
         } else {
-            format!("{RUN_SELECT} WHERE r.id = $1")
+            format!("{RUN_SELECT} WHERE {RUN_OF_THE_USER} AND r.id = $1")
         };
         let mut sql = sqlx::query(sqlx::AssertSqlSafe(text));
         if let Some((me, granted)) = only {
@@ -961,6 +1010,14 @@ impl Jobs {
             .await
             .map_err(store_error)?;
         let mut found = self.readable_run(&mut tx, &caller, ws, run).await?;
+        // A run that is read is one this release parses the time of.
+        let queued = found
+            .queued_at
+            .parse::<jiff::Timestamp>()
+            .map_err(|_| internal("a stored time is out of range"))?
+            .as_microsecond();
+        self.add_costs(&mut tx, std::iter::once((&mut found, queued)))
+            .await?;
         let stored: Option<Value> =
             sqlx::query_scalar("SELECT trigger_ref FROM runs WHERE id = $1")
                 .bind(
@@ -1022,7 +1079,7 @@ impl Jobs {
                 _ => None,
             }
             .and_then(|(p, t, a)| Some((p?, t, a?)))
-            .filter(|(_, task, _)| key_ok(task))
+            .filter(|(_, task, _)| attempt_key_ok(task))
             .map(Some)
             .ok_or_else(|| bad_field("page_token", "is not valid"))?,
         };

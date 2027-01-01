@@ -14,7 +14,7 @@ use krishiv_platform_types::ApiError;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
-/// The future [`CatalogNames::named`] answers with.
+/// The future [`CatalogNames::named`] and [`CatalogNames::made`] answer with.
 pub type NamedFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send + 'a>>;
 
 /// A workspace's name as it was just written.
@@ -30,6 +30,19 @@ pub struct WorkspaceNamed<'a> {
     pub old_key: Option<&'a str>,
     /// The `name_key` it has now.
     pub new_key: &'a str,
+}
+
+/// A workspace that was just made.
+#[derive(Debug, Clone, Copy)]
+pub struct WorkspaceMade<'a> {
+    /// The organization.
+    pub org_id: Uuid,
+    /// The workspace.
+    pub workspace_id: Uuid,
+    /// The name as the caller wrote it.
+    pub name: &'a str,
+    /// Who made it.
+    pub owner_id: Uuid,
 }
 
 /// The catalog's part of a workspace's name.
@@ -50,6 +63,14 @@ pub trait CatalogNames: Send + Sync + 'static {
         conn: &'a mut PgConnection,
         named: WorkspaceNamed<'a>,
     ) -> NamedFuture<'a>;
+
+    /// The hook of a workspace's create: makes its default catalogs (`catalog.md` section 4.1) in the create's own
+    /// transaction, of the organization or of that workspace, **after** the workspace's row is written. The
+    /// transaction is left scoped to the organization or the workspace as it was.
+    ///
+    /// # Errors
+    /// The store's failure. The caller rolls back.
+    fn made<'a>(&'a self, conn: &'a mut PgConnection, made: WorkspaceMade<'a>) -> NamedFuture<'a>;
 }
 
 impl fmt::Debug for dyn CatalogNames {

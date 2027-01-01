@@ -5,6 +5,7 @@
 // not shown whole, or past its time; both pages and both dialogs at every screen size, light and dark.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
+import { NOT_LOADED, refuseChunkWith } from "./chunks";
 import { CAPABILITIES, nextPoll, runningClock, stubApi, type Overrides } from "./stubs";
 import { APPLIED, FAILED, LATE, PAYLOAD, PROPOSALS, WAITING_DELETE, WAITING_UPDATE } from "./stubs-proposals";
 import { fitsEverywhere } from "./widths";
@@ -35,10 +36,16 @@ test("the menu leads to what waits, and the lists hold what was decided and what
   await open(page, "/w/acme", {
     [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "approvals"] } },
   });
-  // The entry says how many wait; the requests are a tab of the Access page.
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Access" }).click();
-  await page.getByRole("navigation", { name: "Access" }).getByRole("link", { name: "Requests" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Access");
+  // The requests are a tab of Activity, apart from Settings: whoever manages one object answers here too.
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Activity" }).click();
+  await page.getByRole("navigation", { name: "Activity" }).getByRole("link", { name: "Requests" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Requests");
+  await expect(page).toHaveURL(/\/w\/acme\/access\?tab=requests$/);
+  // The second tab of the same entry: what agents proposed, with how many wait.
+  await page
+    .getByRole("navigation", { name: "Requests" })
+    .getByRole("link", { name: /^Requests/ })
+    .click();
   await expect(page).toHaveURL(/\/w\/acme\/approvals$/);
   await expect(rows(page, "Waiting")).toHaveCount(2);
   const first = rows(page, "Waiting").first();
@@ -54,6 +61,23 @@ test("the menu leads to what waits, and the lists hold what was decided and what
   await button(page, "Expired").click();
   await expect(rows(page, "Expired")).toHaveCount(1);
   await expect(rows(page, "Expired").getByRole("link")).toHaveAttribute("href", new RegExp(LATE));
+});
+
+test("the dialog's code does not load: the list is there to read, and nothing can be decided before a reload", async ({
+  page,
+}) => {
+  const chunks = await refuseChunkWith(page, "ap-payload");
+  await open(page, LIST);
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
+  expect(chunks.refused).toBeGreaterThan(0);
+  await expect(rows(page, "Waiting")).toHaveCount(2);
+  const buttons = rows(page, "Waiting").getByRole("button");
+  await expect(buttons).toHaveCount(4);
+  for (const b of await buttons.all()) await expect(b).toBeDisabled();
+  chunks.failing = false;
+  await page.getByRole("button", { name: "Reload", exact: true }).click();
+  await expect(buttons.first()).toBeEnabled();
+  await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
 });
 
 test("the list stays in the address: a reload and Back from a proposal open the same one", async ({ page }) => {

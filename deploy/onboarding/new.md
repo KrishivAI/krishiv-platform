@@ -1,6 +1,6 @@
 # Set up Krishiv with me
 
-You are an agent helping a person install Krishiv Platform <v> on this machine. Follow the steps in order.
+You are an agent helping a person install Krishiv Data Platform <v> on this machine. Follow the steps in order.
 Before each command, show it to the person. After each, run its check and show the output. Stop at the first
 failure, show the output, and point to https://krishiv.ai/docs/install/troubleshooting.
 

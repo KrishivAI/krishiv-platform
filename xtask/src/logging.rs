@@ -56,11 +56,11 @@ fn check_source(text: &str) -> Result<Vec<Finding>, String> {
     Ok(findings)
 }
 
-fn is_punct(token: Option<&TokenTree>, wanted: char) -> bool {
+pub(crate) fn is_punct(token: Option<&TokenTree>, wanted: char) -> bool {
     matches!(token, Some(TokenTree::Punct(p)) if p.as_char() == wanted)
 }
 
-fn line_of(token: &TokenTree) -> usize {
+pub(crate) fn line_of(token: &TokenTree) -> usize {
     token.span().start().line
 }
 
@@ -189,7 +189,7 @@ fn is_arrow(tokens: &[TokenTree], at: usize) -> bool {
 /// but a comparison in an arm's body without braces (`=> a < b,`) runs the skip on to the next `;` or brace, which
 /// skips the next arm unread. An item with a comma before its body at depth 0 (`impl X where A: B, C: D { .. }`)
 /// ends at that comma and its test-only body is read: a false finding at worst, never a missed one.
-fn past_item(tokens: &[TokenTree], mut at: usize) -> usize {
+pub(crate) fn past_item(tokens: &[TokenTree], mut at: usize) -> usize {
     let mut angles = 0_usize;
     while let Some(token) = tokens.get(at) {
         at += 1;

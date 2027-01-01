@@ -7,7 +7,8 @@ description: "Restore a Krishiv install from a backup: try it first, put it in p
 This page puts an install back to a backup. [Install: Backups](../reference/install.md#backups) sets the backups up.
 
 You need three things: the backup's id, the **kit** that `backup init` wrote, and an install of the same minor version
-as the one that made the backup, at the same patch version or a later one. `GET /api/v1/org/system/backups` lists the ids; the backup's folder in the store,
+as the one that made the backup, at the same patch version or a later one. The console lists the ids under
+**Admin → System health → Backups**, and so does `GET /api/v1/org/system/backups`; the backup's folder in the store,
 `_krishiv_backups/<installation id>/<backup id>/`, works in place of the id.
 
 ## What a backup brings back
@@ -64,8 +65,8 @@ Both are destroyed after you end the hold. These things go on:
 - a request to stop a sandbox from before the restore is accepted, but its operation stays running until you end the
   hold.
 
-**API tokens, agent credentials and OAuth consents are suspended**, because the backup cannot know which of them were
-revoked after it was made. Make new ones; a suspended one never works again. With `--keep-tokens`
+**API tokens, agent credentials, compute report tokens and OAuth consents are suspended**, because the backup cannot
+know which of them were revoked after it was made. Make new ones; a suspended one never works again. With `--keep-tokens`
 they stay, and a token that was revoked after the backup works again.
 
 **Repeat the access changes made since the backup.** A member, role or grant that was removed after it is back, and
@@ -73,6 +74,7 @@ nothing can tell you which. The audit log of the old database has them. Look at 
 
 - **passwords** are those of the time of the backup: change again each one that was changed because it leaked;
 - **sign-in providers** and **trust rules** that were removed or changed since are back as they were;
+- **network allowlists** and their entries that were removed or changed since are back as they were: remove them again;
 - **agent suspensions** and **legal holds** that were set since are gone: set them again;
 - **the record of storage keys** that were handed out ends at the backup: keys handed out since are not in it.
 

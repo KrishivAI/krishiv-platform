@@ -58,8 +58,10 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         programs_socket: None,
         compute_internal: None,
         programs_tls: None,
+        router: None,
         sandboxes: None,
         authority_dir: None,
+        root_key: None,
         computes: None,
         storage_root: None,
         samples_dir: None,
@@ -68,6 +70,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })

@@ -26,6 +26,8 @@ export default defineConfig({
     sveltekit({
       ...(testParts && { files: { routes: "src/parts" }, outDir: ".svelte-kit-parts" }),
       preprocess: vitePreprocess(),
+      // The class that scopes a component's styles, shorter than Svelte's own: it is in every one of their selectors.
+      compilerOptions: { cssHash: ({ hash, css }) => `s-${hash(css).slice(0, 4)}` },
       adapter: adapter({ pages: out, assets: out, fallback: "fallback.html", strict: true }),
       // TA5.3: the console's version is the platform's release, so the new-release check can say "reload".
       version: { name: process.env.KRISHIV_PLATFORM_VERSION ?? "0.0.0-dev", pollInterval: 3_600_000 },
@@ -55,9 +57,15 @@ export default defineConfig({
                 {
                   name: "frame",
                   priority: 2,
-                  test: /[\\/](kit[\\/]src[\\/]runtime[\\/](client[\\/]client|app[\\/](state|paths|env)[\\/]index)\.js|svelte-query[\\/]dist[\\/]context\.js|lib[\\/](frame-query|nav|prefs|api[\\/]client|i18n[\\/]runtime\.svelte)\.ts)$/,
+                  test: /[\\/](kit[\\/]src[\\/]runtime[\\/](client[\\/]client|app[\\/](state|paths|env)[\\/]index)\.js|svelte-query[\\/]dist[\\/]context\.js|lib[\\/](frame-query|frame[\\/]several\.svelte|nav|prefs|api[\\/]client|i18n[\\/]runtime\.svelte)\.ts)$/,
                 },
                 { name: "page", priority: 1, test: /[\\/](ErrorState\.svelte|createQuery\.js)$/ },
+                // The styles inside the pages' components in one sheet: apart, most were a few hundred bytes and
+                // compressed badly. They are scoped to their component, so loading them all changes no other page.
+                {
+                  name: "scoped",
+                  test: /[\\/]src[\\/](routes[\\/].*\+page|lib[\\/](?!ui[\\/](?!flow))[^\\/]+[\\/].*)\.svelte\?.*lang\.css$/,
+                },
               ],
             },
           },

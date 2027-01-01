@@ -2,7 +2,7 @@
 # Copyright 2026 Krishiv AI
 [package]
 name = "krishiv-platform-cost"
-description = "Krishiv Platform cost module: declared cost tag keys, budget evaluation"
+description = "Krishiv Data Platform cost module: declared cost tag keys, budget evaluation"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,6 +12,7 @@ publish = false
 
 [dependencies]
 axum = { workspace = true }
+futures-util = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-store = { workspace = true }

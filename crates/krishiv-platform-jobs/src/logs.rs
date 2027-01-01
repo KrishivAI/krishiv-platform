@@ -42,6 +42,7 @@ use uuid::Uuid;
 use crate::api::{LogLine, LogPage};
 use crate::jobs::{Jobs, WORKSPACE_USE, bad_field, internal, signed_in, sql_error, workspace_of};
 use crate::model::AttemptState;
+use crate::output::{GET_TASK_OUTPUT, mount_output};
 use crate::scheduler::{AttemptKey, Holder};
 use crate::task_log::{Chunk, LogKey, LogStore, LogStoreError};
 
@@ -96,7 +97,7 @@ pub static GET_RUN_LOGS: RouteEntry = RouteEntry::new(
 /// Every route of this module.
 #[must_use]
 pub fn log_entries() -> Vec<&'static RouteEntry> {
-    vec![&GET_RUN_LOGS]
+    vec![&GET_RUN_LOGS, &GET_TASK_OUTPUT]
 }
 
 /// How many streams a copy serves at once.
@@ -145,13 +146,24 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The route's query.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct LogsQuery {
+pub(crate) struct LogsQuery {
     task: Option<String>,
-    repair_pass: Option<u32>,
-    attempt: Option<u32>,
+    pub(crate) repair_pass: Option<u32>,
+    pub(crate) attempt: Option<u32>,
     after: Option<u64>,
     #[serde(default)]
     follow: bool,
+}
+
+impl LogsQuery {
+    /// A query that names only an attempt.
+    pub(crate) fn of_attempt(repair_pass: Option<u32>, attempt: Option<u32>) -> Self {
+        Self {
+            repair_pass,
+            attempt,
+            ..Self::default()
+        }
+    }
 }
 
 /// What the database says about an attempt.
@@ -317,12 +329,12 @@ fn count(bytes: usize) -> u64 {
     u64::try_from(bytes).unwrap_or(u64::MAX)
 }
 
-fn unavailable() -> ApiError {
+pub(crate) fn unavailable() -> ApiError {
     ApiError::new(ErrorCode::Unavailable, "The log cannot be read right now.")
         .with_hint("Retry later.")
 }
 
-fn log_store_error(_logged_by_the_store: LogStoreError) -> ApiError {
+pub(crate) fn log_store_error(_logged_by_the_store: LogStoreError) -> ApiError {
     unavailable().with_cause(Cause::new("the task logs' store failed"))
 }
 
@@ -414,8 +426,16 @@ impl RunLogs {
         .into_response())
     }
 
+    pub(crate) fn jobs(&self) -> &Jobs {
+        &self.0.jobs
+    }
+
+    pub(crate) fn store(&self) -> Option<Arc<dyn LogStore>> {
+        self.0.store.clone()
+    }
+
     /// The attempt the query names, when the caller may read the run.
-    async fn attempt(
+    pub(crate) async fn attempt(
         &self,
         caller: &Caller,
         ws: Uuid,
@@ -435,7 +455,7 @@ impl RunLogs {
             .map_err(|_| internal("a run that was read has no id"))?
             .as_uuid();
         // A key no definition can have is no attempt's, and a NUL in it is no text for the database.
-        let found = if crate::definition::key_ok(task) {
+        let found = if crate::definition::attempt_key_ok(task) {
             sqlx::query(
                 "SELECT repair_pass, attempt FROM task_attempts \
                  WHERE org_id = $1 AND workspace_id = $2 AND run_id = $3 AND task_key = $4 \
@@ -727,6 +747,7 @@ pub fn mount_logs<S>(router: ApiRouter<S>, logs: &RunLogs) -> Result<ApiRouter<S
 where
     S: Clone + Send + Sync + 'static,
 {
+    let router = mount_output(router, logs)?;
     let logs = logs.clone();
     router.mount(
         &GET_RUN_LOGS,

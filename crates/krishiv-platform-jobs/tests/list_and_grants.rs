@@ -256,6 +256,35 @@ fn job(name: &str) -> Value {
 }
 
 #[tokio::test]
+async fn the_list_is_filtered_by_the_compute_of_the_current_version() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = f.app(Uuid::new_v4())?;
+    for (name, compute) in [
+        ("default", None),
+        ("shared", Some("shared:etl")),
+        ("longer", Some("shared:etl_eu")),
+    ] {
+        let mut body = job(name);
+        if let Some(compute) = compute {
+            body["definition"]["compute"] = json!(compute);
+        }
+        let (status, body) = app.send("POST", "/jobs", Some(body)).await?;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+    }
+    assert_eq!(app.names("?compute=shared:etl").await?, ["shared"]);
+    assert_eq!(app.names("?compute=auto").await?, ["default"]);
+    assert_eq!(
+        app.names("?compute=shared:none").await?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        app.names("?compute=shared:etl&q=long").await?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_list_is_searched_by_name_and_filtered_by_result_and_pause() -> TestResult {
     let f = Fixture::new().await?;
     let app = f.app(Uuid::new_v4())?;

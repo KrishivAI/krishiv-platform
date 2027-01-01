@@ -1,10 +1,10 @@
 ---
-description: "The console's Computes, Compute policies, Usage and Budgets pages: create and run a compute, limit what people may create, see who used what, and get an alert when a month's use passes an amount."
+description: "The console's Computes, Compute policies, Usage and Budgets pages: create and run a compute, limit what people may create, see who used what, and get an alert or stop queries when a month's use passes an amount."
 ---
 
 # Computes and cost
 
-A compute is a Krishiv engine that runs your statements. **Computes** in the console shows the ones you may use,
+A compute is an engine server that runs your statements. **Computes** in the console shows the ones you may use,
 **Usage** shows what ran on them, and **Budgets** compares a month's use with an amount you set.
 
 ## The list of computes
@@ -81,6 +81,22 @@ machine, drivers cannot reach a compute yet; see [What an install starts](../ref
 
 The [access model](../reference/identity/access.md) explains the verbs and roles.
 
+## Queries running on a compute
+
+The API lists what runs or waits on a compute now, the oldest first, whichever client sent it:
+`GET /api/v1/w/{ws}/computes/{compute}/queries`. You need `RUN` on the compute and see your own queries. With `MANAGE`
+you see everybody's. The text has `?` in place of every value, your own queries' too, as in the query
+history, and a long one may be cut. When the values cannot be told apart, the whole text is `?`. Queries that have
+ended are in the query history.
+
+`POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel` cancels one of them: your own with
+`RUN`, anybody's with `MANAGE`. A query id is unique only within its session, so name the session the list gives for
+it: a query of another session with the same id runs on. The answer is an operation. Read it to see how the cancel
+ended: `succeeded` when the query no longer runs, `failed` when it may still run. The audit log records who asked for
+the cancel and how it ended. The query's own client gets the engine's error `KRISHIV_QUERY_KILLED`.
+
+The compute must be running, and the platform must run it. The console has no page for this yet.
+
 ## Compute policies
 
 A policy limits the computes that a team, a person or a service principal may own. Workspace admins set them under
@@ -110,6 +126,13 @@ before it. They keep running until someone changes or stops them.
 last month, in UTC. Workspace admins see everyone's use. Others see their own queries, and the unused time of the
 computes that their teams own.
 
+The top of the page is always about this month, whatever period you choose. If the workspace has a budget of its own,
+it shows what was used, what is expected by the end of the month, and the budget. A warning names each budget you can
+see that is over or on its way over. The page checks the first 50 budgets; **Budgets** has them all.
+
+Below it, one line names what grew most in the last 7 full days against the 7 days before. There is no line when the
+growth is small, when the week before had no use, or when figures of either week are missing.
+
 You can group by person, agent, job, compute, team, day or cost tag. An organization admin declares the cost tags, up
 to 10, with `PUT /api/v1/org/cost-tags`.
 
@@ -118,15 +141,49 @@ to 10, with `PUT /api/v1/org/cost-tags`.
 - Hours are kept for 35 days. For a period that starts earlier the page shows the queries without hours, and it cannot
   group them by team or cost tag.
 - The figures of the last hours can still change.
+- On a wide screen, a bar in each row compares it with the highest row, for the figure you chose. There is none when you
+  group by day.
+- **Search by name** hides the other rows. **Download** saves all rows as a CSV file, also the hidden ones. When there
+  are more groups than the page lists, the file has only the listed ones and its name ends in `-partial`.
+- **Unknown person** is someone the platform has no name for. Their id is below it.
 
-> **Draft.** Cost needs a rate for each compute size, and `platformd` has no setting for rates yet. Until then the
-> pages show hours and no cost, and a budget can only be in core hours.
+Workspace admins also see **Expected cost this month**, an estimate of what the workspace's computes will have cost
+when the month ends: the cost so far, plus the median daily cost of the last 7 days for each day left. It is the same
+rule as the forecast on **Budgets**. It appears once the month has enough days to work it out, and only when the install has a cost
+rate for every size that ran. If a rate is missing, the page names the sizes. The API gives the same figure with
+`GET /api/v1/w/{ws}/usage/forecast`.
+
+The operator sets the currency and the cost of one hour of each compute size
+([cost rates](../reference/settings.md#cost-rates)). The console shows cost in the currency's smallest unit (cents
+for euros) and does not name the currency yet; the API's answers do, in `currency`. Cost is at the rates set now, so
+changing a rate changes past figures too. A figure that used a size with no rate has no cost. Without rates the pages
+show hours only, and a budget can only be in core hours.
+
+### Advice on compute sizes
+
+`GET /api/v1/w/{ws}/usage/size-advice` names the computes that look too small or too large for the queries of the last
+14 full days, in UTC. Only workspace admins can ask. It changes nothing: you decide, and you change the size yourself.
+
+| Advice | When |
+|---|---|
+| The next larger size | On at least 3 of the days, a query spilled to disk or was stopped because it ran out of memory |
+| The next smaller size | No query spilled, ran out of memory or waited 1 second or longer for its turn, and the queries that ran together would use at most 70% of the smaller size's memory and CPU |
+
+- Each advice has the figures behind it. With a [cost rate](../reference/settings.md#cost-rates) for both sizes it also
+  says what the change saves at most, or costs, in 30 days. A smaller compute can take longer for the same work.
+- A compute that is not in the answer has no advice. That does not mean that its size is right.
+- There is no advice for a compute with fewer than 100 queries or queries on fewer than 5 days, with figures missing
+  for more than 5% of its queries, that had another size in those days, or that ran a pipeline. The same goes for
+  registered and serverless computes, the computes of job runs, and a workspace that keeps its query history for less
+  than 14 days.
+- The advice counts the memory that the engine reports for a query. Python functions run in processes of their own, and
+  what they use may not be in that figure: check a compute that runs many of them before you make it smaller.
 
 ## Budgets
 
 **Budgets**, on the Usage page, sets an amount for each calendar month (UTC) and shows how much of it is used. A budget
-only alerts: it never stops a compute or a query. Workspace admins make and change budgets. Others see those of their
-own teams.
+alerts, and it can also stop running queries when it is used up. It never stops a compute. Workspace admins make and
+change budgets. Others see those of their own teams.
 
 | Setting | Values |
 |---|---|
@@ -135,6 +192,9 @@ own teams.
 | Amount | A whole number from 1 to 5,000,000,000 |
 | Alerts at | 1 to 5 percentages of the amount, each from 1 to 1,000 |
 | Also alert | When the month is forecast to end over the amount, or when a day's use is more than twice what is usual for that weekday (the median of the four weeks before) and more than 1% of the amount |
+| When used up | Only alert (the default), or also stop running queries |
+
+**Edit** and **Delete** are in the menu at the end of each budget's row.
 
 What a budget is for and its unit cannot be changed later. Make a new budget instead.
 
@@ -147,3 +207,15 @@ What a budget is for and its unit cannot be changed later. Make a new budget ins
 
 > **Draft.** Alerts are shown on the budget's page, for this month and the last. They are not sent anywhere yet: there
 > are no notification destinations, so look at the page to see them.
+
+### Stop queries when a budget is used up
+
+A budget for the workspace or a compute can stop running queries once its whole amount is used. Alerts at lower
+percentages stop nothing.
+
+- It stops queries started in the console and by agents. It does not stop queries of notebooks and other clients, data
+  loads or jobs. They still count towards the budget.
+- It is not a hard limit. Queries usually stop within 20 minutes after the budget is used up. New queries can still
+  start, and they are stopped too.
+- It ends with the month, or as soon as you raise the amount, change the setting back or delete the budget.
+- The person whose query was stopped sees the name of the budget. Each stop is in the audit log.

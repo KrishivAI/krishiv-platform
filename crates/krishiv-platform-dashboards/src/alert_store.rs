@@ -13,6 +13,7 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::alert::Alert;
+use crate::alert_events::{self, Subject};
 use crate::document::{DocumentError, check_name};
 use crate::saved_query::SavedQuery;
 use crate::store::{
@@ -278,6 +279,8 @@ pub async fn update(
             && saved.document.parameters == now.document.parameters
             && saved.document.condition == now.document.condition;
         store_document(conn, at, id, saved, &query, author).await?;
+        // Whoever saved it is who it runs as now.
+        alert_events::close(conn, at, id, Subject::RunAs).await?;
         if !asks_the_same {
             back_to_pending(conn, at, id).await?;
         }
@@ -334,6 +337,9 @@ pub async fn delete(
     .bind(id)
     .execute(&mut *conn)
     .await?;
+    // A deleted alert does not fire.
+    back_to_pending(conn, at, id).await?;
+    alert_events::delete(conn, at, id).await?;
     sqlx::query(
         "UPDATE alert_states SET next_due_at = NULL WHERE org_id = $1 AND workspace_id = $2 AND alert_id = $3",
     )
@@ -417,6 +423,15 @@ pub(crate) async fn live_id(
             .fetch_optional(conn)
             .await?,
     )
+}
+
+/// Locks the live alert `id`, in the workspace of the transaction's row security, until the transaction ends.
+pub(crate) async fn lock_by_id(conn: &mut PgConnection, id: Uuid) -> Result<(), StoreError> {
+    sqlx::query("SELECT id FROM alerts WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// At most `limit` live alerts in the order of their names.
@@ -748,14 +763,14 @@ async fn store_document(
     Ok(())
 }
 
-/// The state of an alert that has not been evaluated as it is now.
+/// The state of an alert that has not been evaluated as it is now. Its events close.
 async fn back_to_pending(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),
     id: Uuid,
 ) -> Result<(), AlertError> {
     sqlx::query(
-        "UPDATE alert_states SET state = 'pending', holds_since = NULL, \
+        "UPDATE alert_states SET state = 'pending', holds_since = NULL, firing = false, \
                 state_since = CASE WHEN state = 'pending' THEN state_since ELSE now() END \
          WHERE org_id = $1 AND workspace_id = $2 AND alert_id = $3",
     )
@@ -764,6 +779,7 @@ async fn back_to_pending(
     .bind(id)
     .execute(&mut *conn)
     .await?;
+    alert_events::close_all(conn, at, id).await?;
     Ok(())
 }
 

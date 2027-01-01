@@ -4,7 +4,8 @@
 //! server certificate and [`MemberTrust::settings`], `platformd`'s program certificate runs a statement as its
 //! owner, and the member's own server leaf is refused as a client (it is not under the program issuing
 //! certificate). The manager certificate is answered on the admin service and acts for nobody, and no Flight SQL is
-//! served. Ignored by default (a pull request's CI has no engine binary); the nightly `real-engine` job runs it, or by hand
+//! served. It cancels a query by its session and id. `alerts` has the dashboards and the alerts over such a server. Ignored by default (a pull request's CI has
+//! no engine binary); the nightly `real-engine` job runs it, or by hand
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E 'binary(real_engine_authority)'`.
 
 use std::error::Error;
@@ -28,6 +29,9 @@ use krishiv_platform_identity::authority::{
 };
 use platformd::program_engine::tls_source;
 use uuid::Uuid;
+
+#[path = "real_engine_authority/alerts.rs"]
+mod alerts;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -238,6 +242,7 @@ fn submission(server: &Server, text: &str) -> Submission {
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     }
 }
 
@@ -313,6 +318,74 @@ async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_cl
             ))
         ),
         "{alert:?}"
+    );
+    Ok(())
+}
+
+/// The cancel of a query on the admin listener: the one of the session it names, and only that one. With the manager
+/// certificate, which new members are managed with, and the statements certificate, which older ones are.
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn a_query_is_cancelled_by_its_session_and_id() -> TestResult {
+    let now = SystemTime::now();
+    let authority = Authority::create("install-test", now)?;
+    let program = engine(&authority, &authority.issue_program(ROLE_STATEMENTS, now)?);
+    for (role, trust) in [
+        (ROLE_MANAGER, AdminTrust::Manager),
+        (ROLE_STATEMENTS, AdminTrust::Both),
+    ] {
+        let server = start_with(&authority, MEMBER, now, authority.member_trust(trust)).await?;
+        let cert = authority.issue_program(role, now)?;
+        let admin = AdminClient::connect_lazy(
+            &server.admin.to_string(),
+            Some(&material(&authority, &cert)),
+        )?;
+        cancels(&server, &program, &admin)
+            .await
+            .map_err(|e| format!("{role}: {e}"))?;
+    }
+    Ok(())
+}
+
+async fn cancels(server: &Server, program: &ConnectEngine, admin: &AdminClient) -> TestResult {
+    let long = submission(
+        server,
+        "SELECT count(*) FROM range(0, 4000000) a JOIN range(0, 4000000) b ON a.id + b.id = -1",
+    );
+    assert!(matches!(
+        program.submit(&long).await?,
+        Submitted::Accepted { .. }
+    ));
+    let principal = long.target.principal.to_string();
+    // The engine lists a query shortly after it took it, under its own id of the session.
+    let mut found = None;
+    for _ in 0..100 {
+        found = admin
+            .queries()
+            .await?
+            .into_iter()
+            .find(|q| q.principal == principal);
+        if found.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let found = found.ok_or("the query is not listed")?;
+    let (session, query) = (found.session_id, found.query_id);
+
+    let another = Uuid::new_v4().to_string();
+    assert!(!admin.cancel_query(&another, &query).await?);
+    assert!(!admin.cancel_query(&session, &another).await?);
+    assert_eq!(
+        program.progress(&long.target, Duration::ZERO).await?,
+        Progress::Running
+    );
+    assert!(admin.cancel_query(&session, &query).await?);
+    // The engine's class for a query that an operator stopped.
+    let end = program.progress(&long.target, LONG).await?;
+    assert!(
+        matches!(&end, Progress::Failed(e) if e.class == "KRISHIV_QUERY_KILLED"),
+        "{end:?}"
     );
     Ok(())
 }
@@ -394,27 +467,27 @@ async fn the_manager_certificate_manages_the_member_and_acts_for_nobody() -> Tes
 
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
-async fn a_member_serves_no_flight_sql() -> TestResult {
+async fn a_member_serves_flight_sql_to_the_clients_it_knows() -> TestResult {
     let now = SystemTime::now();
     let authority = Authority::create("install-test", now)?;
     let server = start(&authority, MEMBER, now).await?;
-    // The same member with Flight SQL on: the call runs there, so the refusal comes from the setting.
+    // The same member with Flight SQL off: the call has no service there, so the answer comes from the setting.
     let mut trust = authority.member_trust(AdminTrust::Both);
     let (_, enabled) = trust
         .settings
         .iter_mut()
         .find(|(key, _)| key == "krishiv.flightSql.enabled")
         .ok_or("the member trust does not set Flight SQL")?;
-    "true".clone_into(enabled);
-    let serving = start_with(&authority, MEMBER, now, trust).await?;
-    // Both are clients the engine knows, so the answer is that there is no such service, not a refused caller.
+    "false".clone_into(enabled);
+    let off = start_with(&authority, MEMBER, now, trust).await?;
+    // Both are clients the engine knows, so neither answer is a refused caller.
     for role in [ROLE_STATEMENTS, ROLE_MANAGER] {
         let cert = authority.issue_program(role, now)?;
         let path = "/arrow.flight.protocol.FlightService/ListActions";
         let status = status_of(&authority, &cert, server.address, path).await?;
-        assert_eq!(status, Some(tonic::Code::Unimplemented), "{role}");
-        let status = status_of(&authority, &cert, serving.address, path).await?;
         assert_eq!(status, Some(tonic::Code::Ok), "{role}");
+        let status = status_of(&authority, &cert, off.address, path).await?;
+        assert_eq!(status, Some(tonic::Code::Unimplemented), "{role}");
     }
     Ok(())
 }
@@ -478,6 +551,7 @@ async fn run(engine: &ConnectEngine, target: &Target, text: &str) -> TestResult 
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     };
     let answer = engine.submit(&submission).await?;
     if !matches!(answer, Submitted::Accepted { .. }) {

@@ -16,7 +16,7 @@ failure-output = "immediate-final"
 # queues behind it, with its 60 seconds running. Given every thread, such a test runs with nothing beside it and
 # takes the lock at once (2026-11-29: on vps2, five tests queued past 60 s behind these three).
 [[profile.default.overrides]]
-filter = "test(=a_role_altered_to_bypass_row_security_is_refused) | test(=a_role_granted_another_role_after_migrate_is_refused_at_start) | test(=a_role_that_bypasses_row_security_fails_the_check)"
+filter = "test(=a_role_altered_to_bypass_row_security_is_refused) | test(=a_role_granted_another_role_after_migrate_is_refused_at_start) | test(=a_role_that_bypasses_row_security_fails_the_check) | test(=a_backup_role_that_cannot_log_in_is_named)"
 threads-required = "num-test-threads"
 
 # Every database test shares one Postgres cluster. Run side by side past what the cluster serves, the tests with

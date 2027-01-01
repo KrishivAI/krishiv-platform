@@ -32,7 +32,7 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{AdminTrust, ComputeId, PlatformId as _, WorkspaceId};
 use platformd::compute_specs::{
     ADMIN_TRUST, COMPUTE_ID_KEY, CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine,
-    PlatformSpecs, admin_tls,
+    PlatformSpecs, RESULT_CACHE_KEY, admin_tls,
 };
 use platformd::install_authority::ProgramCertificates;
 use serde_json::{Map, Value};
@@ -84,6 +84,7 @@ fn specs(certificates: &ProgramCertificates, member_id: bool) -> PlatformSpecs {
             catalogs: false,
             access_check: false,
             statements: false,
+            pipelines: false,
         },
         SizeList::open_default(),
         certificates.clone(),
@@ -171,6 +172,7 @@ async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestRes
                     catalogs: false,
                     access_check,
                     statements: false,
+                    pipelines: false,
                 },
                 SizeList::open_default(),
                 certificates.clone(),
@@ -234,6 +236,7 @@ async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
             catalogs: false,
             access_check: false,
             statements: false,
+            pipelines: false,
         },
         SizeList::open_default(),
         certificates()?,
@@ -266,6 +269,7 @@ async fn a_member_named_like_the_program_listener_gets_no_certificate() -> TestR
             catalogs: false,
             access_check: false,
             statements: false,
+            pipelines: false,
         },
         SizeList::open_default(),
         certificates()?,
@@ -368,6 +372,34 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
 }
 
 #[tokio::test]
+async fn only_a_sql_computes_members_start_with_the_result_cache_on() -> TestResult {
+    let specs = specs(&certificates()?, false);
+    let row = member(Uuid::new_v4(), None, None);
+    for profile in Profile::ALL {
+        let on = if profile == Profile::Sql {
+            "true"
+        } else {
+            "false"
+        };
+        let compute = ComputeRow {
+            profile,
+            ..compute(local::KIND)
+        };
+        let config = specs
+            .member_spec(&key(), &compute, &row)
+            .await?
+            .engine_config;
+        let set: Vec<&str> = config
+            .iter()
+            .filter(|(k, _)| k == RESULT_CACHE_KEY)
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(set, [on], "{profile:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_renewed_authority_changes_a_running_members_trust_version_and_files() -> TestResult {
     let now = SystemTime::now();
     let dir = std::env::temp_dir().join(format!("platformd-specs-{}", Uuid::new_v4()));
@@ -458,6 +490,8 @@ async fn a_member_is_configured_with_the_trust_its_row_records() -> TestResult {
             ComputeId::from_uuid(key.compute_id)
         );
         expected.push((COMPUTE_ID_KEY.to_owned(), name));
+        // A compute with the SQL profile starts its sessions with the result cache on (`computes.md` section 8.1).
+        expected.push((RESULT_CACHE_KEY.to_owned(), "true".to_owned()));
         expected.sort();
         assert_eq!(spec.engine_config, expected, "{recorded:?}");
     }
@@ -669,6 +703,11 @@ async fn a_member_declares_its_workspaces_live_catalogs_in_its_managed_folder() 
         get("krishiv.io.local.allowedRoots"),
         Some(format!("{}/o/{org}/w/{ws}/", storage.display()).as_str())
     );
+    assert_eq!(
+        get("krishiv.pipeline.managedStorageRoot"),
+        None,
+        "an engine that is not said to take it refuses it at start"
+    );
     assert!(
         workspace_folder.is_dir(),
         "the engine refuses an allowed root that is not an existing folder: made before the spec names it"
@@ -729,6 +768,7 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
         catalogs: true,
         access_check: false,
         statements,
+        pipelines: statements,
     };
     let made = |statements| -> Result<PlatformSpecs, Box<dyn Error>> {
         Ok(PlatformSpecs::new(
@@ -774,6 +814,11 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
             .find(|(key, _)| key == k)
             .map(|(_, v)| v.as_str())
     };
+    // The folder that the pipeline routes keep the workspace's own pipelines in.
+    assert_eq!(
+        get("krishiv.pipeline.managedStorageRoot"),
+        Some(format!("file://{}/o/{org}/w/{ws}/_pipelines", storage.display()).as_str())
+    );
     let assertion = "krishiv.auth.impersonation.assertion";
     assert_eq!(
         get(&format!("{assertion}.issuer")),

@@ -146,6 +146,18 @@ async fn a_log_lies_in_the_workspaces_own_volume_and_no_chunk_is_written_twice()
         first.attempt.run_id
     ));
     assert_eq!(std::fs::read(stored)?, b"bcd\n");
+    // The output lies beside the chunks, is written once and is no chunk.
+    assert_eq!(logs.read_output(&first).await?, None);
+    assert_eq!(
+        logs.write_output(&first, b"{}".to_vec()).await?,
+        Wrote::Written
+    );
+    assert_eq!(
+        logs.write_output(&first, b"[]".to_vec()).await?,
+        Wrote::Exists
+    );
+    assert_eq!(logs.read_output(&first).await?, Some(b"{}".to_vec()));
+    assert_eq!(logs.chunks(&first).await?.len(), 2);
 
     // Another attempt of the run has a log of its own.
     let mut second = first.clone();
@@ -272,6 +284,7 @@ async fn an_old_runs_logs_go_and_a_younger_runs_and_a_held_organizations_stay() 
     ];
     for key in old.iter().chain(&kept) {
         logs.write(key, 0, b"a\n".to_vec()).await?;
+        logs.write_output(key, b"{}".to_vec()).await?;
     }
     hold(&db, held).await?;
     let mut conn = db.connect_admin().await?;
@@ -283,9 +296,11 @@ async fn an_old_runs_logs_go_and_a_younger_runs_and_a_held_organizations_stay() 
     assert_eq!(removal(&db, &work).await?, 4);
     for key in &old {
         assert!(logs.chunks(key).await?.is_empty());
+        assert_eq!(logs.read_output(key).await?, None);
         assert!(marked(&db, key).await?);
     }
     for key in &kept {
+        assert!(logs.read_output(key).await?.is_some());
         assert_eq!(logs.chunks(key).await?.len(), 1);
         assert!(!marked(&db, key).await?);
     }

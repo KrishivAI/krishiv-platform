@@ -6,7 +6,7 @@
 //! refused). The sample is installed into that folder from a TPC-H bundle;
 //! the member's token file holds a compute-internal token minted by the platform's `Signer`, and the listener
 //! checks it with the production verifier (`PlatformKeys` holding that signer's key), so the whole J6-E4 chain
-//! runs. Ignored by default (CI has no engine binary or `tpchgen-cli`); run it with the engine `engine-version.toml`
+//! runs. Ignored by default; nightly's `real-engine` job runs it. By hand, run it with the engine `engine-version.toml`
 //! pins (0.3.2, the released binary, or a build with `--features server,catalog-iceberg-rest`), a database as the other
 //! `platformd` tests take one, and `tpchgen-cli` on the path:
 //!
@@ -16,7 +16,7 @@
 //! ```
 //!
 //! The engine's ports are picked by binding and dropping `127.0.0.1:0`; another process can take one in between.
-//! Fine for an ignored local test; let the engine pick its ports before this runs in CI.
+//! Nightly runs these tests one at a time, which keeps that rare; the engine cannot pick its own ports yet.
 
 use std::error::Error;
 use std::io::Write as _;
@@ -60,16 +60,21 @@ use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use krishiv_platform_records::serve::IngestService;
+use krishiv_platform_collector::buffer::{Buffer, DEFAULT_CAPACITY};
+use krishiv_platform_collector::run::{Collector, DEFAULT_BATCH_LINES, Step};
+use krishiv_platform_records::serve::{InProcess, IngestService};
+use krishiv_platform_records::write::Member;
 
 use crate::access_check::SessionAccess;
 use crate::compute_internal::{ICEBERG_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
+mod history;
 mod job_loops;
 mod load_route;
 mod loads;
+mod pipeline_checks;
 mod task_sessions;
 mod writes;
 
@@ -339,6 +344,11 @@ async fn start(
         ),
     ];
     for (key, value) in tls.into_iter().chain(trust).chain(settings) {
+        // The key of an object store is the server's own: it is given in the environment.
+        if key.starts_with("AWS_") {
+            command.env(key, value);
+            continue;
+        }
         // The backend's stand-ins: the client CA file and the member's token file.
         let value = if key.ends_with(".token") {
             token.clone()
@@ -420,6 +430,7 @@ async fn run_at(
         catalog: catalog.map(str::to_owned),
         schema: schema.map(str::to_owned),
         parameters: Default::default(),
+        trace: None,
     };
     submit(authority, server, &submission).await
 }
@@ -796,8 +807,51 @@ impl Lab {
             catalog: None,
             schema: None,
             parameters: Default::default(),
+            trace: None,
         };
         submit(&self.authority, &self.server, &submission).await
+    }
+
+    /// The lab's one compute.
+    async fn compute(&self) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let id =
+            sqlx::query_scalar("SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2")
+                .bind(self.org)
+                .bind(self.ws)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        Ok(id)
+    }
+
+    /// The member's event file, read to its end by its collector into records ingest.
+    async fn ingest_events(&self, compute: Uuid) -> TestResult {
+        let member = Member {
+            org_id: self.org,
+            workspace_id: self.ws,
+            compute_id: compute.to_string(),
+            member_id: self.member.to_string(),
+        };
+        let service = IngestService::new(self.db.store.clone(), Arc::default());
+        let post = InProcess::new(service, member, tokio::runtime::Handle::current());
+        let buffer = self.base.0.join("records.buffer");
+        let prefix = self.base.0.join("engine/events/ev");
+        tokio::task::spawn_blocking(move || {
+            let buffer = Buffer::open(buffer, DEFAULT_CAPACITY).map_err(|e| e.to_string())?;
+            let mut collector = Collector::new(prefix, buffer, post, DEFAULT_BATCH_LINES);
+            for _ in 0..100 {
+                let now = jiff::Timestamp::now().as_microsecond();
+                match collector.finish(now).map_err(|e| e.to_string())? {
+                    Step::Finished => return Ok(()),
+                    Step::Retry { .. } => std::thread::sleep(Duration::from_millis(100)),
+                    _ => {}
+                }
+            }
+            Err("the event file was not read to its end".to_owned())
+        })
+        .await??;
+        Ok(())
     }
 
     fn log(&self) -> String {

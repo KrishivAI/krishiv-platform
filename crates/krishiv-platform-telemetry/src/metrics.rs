@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod sandbox;
 
@@ -87,6 +87,8 @@ pub enum Label {
     State,
     /// The kind of trigger that started a run.
     Trigger,
+    /// The file format of a download.
+    Format,
     /// The step of a repeated operation that failed, a word of a closed list.
     Step,
 }
@@ -110,6 +112,7 @@ impl Label {
             Self::Knob => "knob",
             Self::State => "state",
             Self::Trigger => "trigger",
+            Self::Format => "format",
             Self::Step => "step",
         }
     }
@@ -178,6 +181,15 @@ pub static AGENT_SESSIONS_ENDED: MetricDef = MetricDef {
     labels: &[],
     help: "Engine sessions the platform ended because the agent they ran as, or for, is suspended or removed. \
            Sessions opened with a token from before the suspension; such tokens last 15 minutes at most.",
+};
+
+/// Failed steps of the secrets' hourly key rotations.
+pub static SECRET_ROTATION_FAILURES: MetricDef = MetricDef {
+    name: "krishiv_platform_secrets_rotation_failures_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Steps of the secrets' hourly key rotations that failed: an organization's key not replaced or not moved to \
+           the current root key, or a workspace's data keys not moved twice in a row. The log names which.",
 };
 
 /// Product-analytics events that were not written.
@@ -318,6 +330,24 @@ pub static AUTO_STEP_ERRORS: MetricDef = MetricDef {
            compute); the other computes' steps go on, and the compute's next step is a minute later.",
 };
 
+/// The bytes of result downloads.
+pub static RESULT_DOWNLOAD_BYTES: MetricDef = MetricDef {
+    name: "krishiv_platform_result_download_bytes_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Format],
+    help: "Bytes of statement results this process sent as files, by `format` (`csv` or `parquet`).",
+};
+
+/// The result downloads cut short.
+pub static RESULT_DOWNLOAD_CUT: MetricDef = MetricDef {
+    name: "krishiv_platform_result_download_cut_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Format],
+    help: "Downloads of a statement's result this process ended before the file was whole, by `format`: a later page \
+           could not be read, or the result has more rows than the workspace's `results.download_max_rows`. The \
+           client sees a broken transfer. One the client itself ended is not in it.",
+};
+
 /// Job runs that ended.
 pub static JOBS_RUNS: MetricDef = MetricDef {
     name: "krishiv_platform_jobs_runs_total",
@@ -407,6 +437,15 @@ pub static RECORDS_OUT_OF_WINDOW: MetricDef = MetricDef {
     help: "Records not stored for their time, by `reason`: `records_too_old` or `records_clock_ahead`.",
 };
 
+/// Records posts from a collector that had stopped reading because its buffer was full.
+pub static RECORDS_COLLECTOR_BUFFER_FULL: MetricDef = MetricDef {
+    name: "krishiv_platform_records_collector_buffer_full_total",
+    kind: MetricKind::Counter,
+    labels: &[],
+    help: "Accepted records posts from a collector whose buffer is full, so it has stopped reading \
+           (`krishiv_collector_buffer_full`).",
+};
+
 /// What a copy's records ingest counted since it started, for `/metrics`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RecordsIngest {
@@ -434,6 +473,8 @@ pub struct RecordsIngest {
     pub too_old: u64,
     /// Records past the window.
     pub clock_ahead: u64,
+    /// Accepted posts from a collector whose buffer is full.
+    pub buffer_full: u64,
 }
 
 /// Statement token exchanges refused by a rate limit.
@@ -482,6 +523,38 @@ pub static COMPUTE_ORPHAN_FAILURES: MetricDef = MetricDef {
            why.",
 };
 
+/// Alert evaluations that were kept.
+pub static ALERT_EVALUATIONS: MetricDef = MetricDef {
+    name: "krishiv_platform_dashboards_alert_evaluations_total",
+    kind: MetricKind::Counter,
+    labels: &[Label::Result],
+    help: "Evaluations of alerts on saved queries, counted by the copy that recorded them; `result` is the alert's \
+           state after it: `ok` (the condition does not hold, or not for long enough yet), `triggered`, `no_data` or \
+           `error` (the query failed, or the alert may not run it). One whose alert changed meanwhile is not in it.",
+};
+
+/// How late alert evaluations started.
+pub static ALERT_START_DELAY: MetricDef = MetricDef {
+    name: "krishiv_platform_dashboards_alert_start_delay_seconds",
+    kind: MetricKind::Histogram,
+    labels: &[],
+    help: "Seconds from the time an alert was due to the start of its evaluation. The evaluator looks every 10 \
+           seconds, so up to 10 is usual. An alert that may not run starts nothing and is not in it.",
+};
+
+/// The alerts that fire.
+pub static ALERTS_FIRING: MetricDef = MetricDef {
+    name: "krishiv_platform_dashboards_alerts_firing",
+    kind: MetricKind::Gauge,
+    labels: &[],
+    help: "Alerts of the install that triggered and whose condition no evaluation has seen end. One copy of \
+           `platformd` evaluates at a time and reports the whole install's number; a copy that has not evaluated \
+           for a minute reports none. During a change of copies two may report it: take the maximum, not the sum.",
+};
+
+/// How long [`ALERTS_FIRING`] is reported after it was counted.
+const FIRING_HOLDS: Duration = Duration::from_secs(60);
+
 /// Every metric, in the order the text and the reference show them.
 pub static CATALOGUE: &[&MetricDef] = &[
     &HTTP_REQUESTS,
@@ -493,11 +566,13 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &SANDBOX_STOPS,
     &SANDBOX_ORPHANS,
     &AGENT_SESSIONS_ENDED,
+    &SECRET_ROTATION_FAILURES,
     &PRODUCT_EVENTS_DROPPED,
     &SNAPSHOT_COUNTS_UNREADABLE,
     &RECORDS_BATCHES,
     &RECORDS_INGESTED,
     &RECORDS_OUT_OF_WINDOW,
+    &RECORDS_COLLECTOR_BUFFER_FULL,
     &ICEBERG_COMMIT_CONFLICTS,
     &START_SLOTS,
     &STARTS_QUEUED,
@@ -508,6 +583,8 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &AUTO_DECISIONS,
     &AUTO_HELD,
     &AUTO_STEP_ERRORS,
+    &RESULT_DOWNLOAD_BYTES,
+    &RESULT_DOWNLOAD_CUT,
     &JOBS_RUNS,
     &JOBS_RUN_DURATION,
     &JOBS_DISPATCH_LATENCY,
@@ -519,6 +596,9 @@ pub static CATALOGUE: &[&MetricDef] = &[
     &COMPUTE_GROUP_ERRORS,
     &COMPUTE_ORPHANS,
     &COMPUTE_ORPHAN_FAILURES,
+    &ALERT_EVALUATIONS,
+    &ALERT_START_DELAY,
+    &ALERTS_FIRING,
 ];
 
 /// The method and the code of a series, under its route template (a matched path the router names, so never a
@@ -619,10 +699,12 @@ pub struct Metrics {
     authority: Mutex<InstallAuthority>,
     sandboxes: Mutex<sandbox::Sandboxes>,
     agent_sessions_ended: AtomicU64,
+    secret_rotations_failed: AtomicU64,
     product_events_dropped: AtomicU64,
     starts: Mutex<Starts>,
     jobs: Mutex<JobSeries>,
     auto: Mutex<AutoCounts>,
+    downloads: Mutex<Downloads>,
     records: Mutex<RecordsIngest>,
     exchanges_limited: Mutex<BTreeMap<&'static str, u64>>,
     /// By step and reason.
@@ -633,6 +715,14 @@ pub struct Metrics {
     orphan_failures: Mutex<BTreeMap<&'static str, u64>>,
     /// By reason.
     access_refused: Mutex<BTreeMap<&'static str, u64>>,
+    alerts: Mutex<Alerts>,
+}
+
+/// The downloads of results, by format.
+#[derive(Debug, Clone, Default)]
+struct Downloads {
+    bytes: BTreeMap<&'static str, u64>,
+    cut: BTreeMap<&'static str, u64>,
 }
 
 /// What Auto's loop counted.
@@ -643,6 +733,16 @@ struct AutoCounts {
     /// By reason.
     held: BTreeMap<&'static str, u64>,
     failed: u64,
+}
+
+/// The series of the alerts' evaluator.
+#[derive(Debug, Clone, Default)]
+struct Alerts {
+    /// By the state after the evaluation.
+    evaluations: BTreeMap<&'static str, u64>,
+    start_delay: Distribution,
+    /// The number, and when it was counted.
+    firing: Option<(u64, Instant)>,
 }
 
 /// The install authority's series.
@@ -671,6 +771,25 @@ impl Metrics {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn alerts(&self) -> MutexGuard<'_, Alerts> {
+        self.alerts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts an alert's evaluation that was kept, by the state after it.
+    pub fn alert_evaluated(&self, state: &'static str) {
+        *self.alerts().evaluations.entry(state).or_default() += 1;
+    }
+
+    /// Counts the start of an alert's evaluation, `late` after the alert was due.
+    pub fn alert_started(&self, late: Duration) {
+        self.alerts().start_delay.observe(late.as_secs_f64());
+    }
+
+    /// Sets how many alerts of the install fire now.
+    pub fn alerts_firing(&self, count: u64) {
+        self.alerts().firing = Some((count, Instant::now()));
+    }
+
     /// Counts a failed renewal of the install authority, by why it failed.
     pub fn install_authority_renewal_failed(&self, result: &'static str) {
         *self.authority().failures.entry(result).or_default() += 1;
@@ -694,6 +813,12 @@ impl Metrics {
     pub fn agent_sessions_ended(&self, sessions: u64) {
         self.agent_sessions_ended
             .fetch_add(sessions, Ordering::Relaxed);
+    }
+
+    /// Counts failed steps of the secrets' key rotations.
+    pub fn secret_rotations_failed(&self, steps: u64) {
+        self.secret_rotations_failed
+            .fetch_add(steps, Ordering::Relaxed);
     }
 
     /// Counts product-analytics events that were not written.
@@ -765,6 +890,22 @@ impl Metrics {
     /// Counts one step of Auto's that failed.
     pub fn auto_step_failed(&self) {
         self.auto().failed += 1;
+    }
+
+    fn downloads(&self) -> MutexGuard<'_, Downloads> {
+        self.downloads
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Counts `bytes` of a result sent as a file of `format`.
+    pub fn result_download_bytes(&self, format: &'static str, bytes: u64) {
+        *self.downloads().bytes.entry(format).or_default() += bytes;
+    }
+
+    /// Counts one download of `format` that ended before its file was whole.
+    pub fn result_download_cut(&self, format: &'static str) {
+        *self.downloads().cut.entry(format).or_default() += 1;
     }
 
     /// Counts one statement token exchange a rate limit refused, by reason.
@@ -884,6 +1025,12 @@ impl Metrics {
             header(&mut out, def);
             let _ = writeln!(out, "{} {ended}", def.name);
         }
+        let failed = self.secret_rotations_failed.load(Ordering::Relaxed);
+        if failed > 0 {
+            let def = &SECRET_ROTATION_FAILURES;
+            header(&mut out, def);
+            let _ = writeln!(out, "{} {failed}", def.name);
+        }
         let dropped = self.product_events_dropped.load(Ordering::Relaxed);
         if dropped > 0 {
             let def = &PRODUCT_EVENTS_DROPPED;
@@ -956,6 +1103,19 @@ impl Metrics {
             header(&mut out, &AUTO_STEP_ERRORS);
             let _ = writeln!(out, "{} {}", AUTO_STEP_ERRORS.name, auto.failed);
         }
+        let downloads = self.downloads().clone();
+        for (def, counts) in [
+            (&RESULT_DOWNLOAD_BYTES, &downloads.bytes),
+            (&RESULT_DOWNLOAD_CUT, &downloads.cut),
+        ] {
+            if !counts.is_empty() {
+                header(&mut out, def);
+            }
+            for (format, count) in counts {
+                let labels = label_text(def.labels, &[format]);
+                line(&mut out, def.name, &labels, &count.to_string());
+            }
+        }
         let jobs = self.jobs().clone();
         render_jobs(&mut out, &jobs);
         let limited = self
@@ -1003,7 +1163,30 @@ impl Metrics {
                 line(&mut out, def.name, &labels, &count.to_string());
             }
         }
+        self.render_alerts(&mut out);
         out
+    }
+
+    fn render_alerts(&self, out: &mut String) {
+        let alerts = self.alerts().clone();
+        if !alerts.evaluations.is_empty() {
+            let def = &ALERT_EVALUATIONS;
+            header(out, def);
+            for (state, count) in &alerts.evaluations {
+                let labels = label_text(def.labels, &[state]);
+                line(out, def.name, &labels, &count.to_string());
+            }
+        }
+        if alerts.start_delay.count > 0 {
+            let series = std::iter::once(([], &alerts.start_delay));
+            histogram(out, &ALERT_START_DELAY, series);
+        }
+        if let Some((count, counted)) = alerts.firing
+            && counted.elapsed() < FIRING_HOLDS
+        {
+            header(out, &ALERTS_FIRING);
+            line(out, ALERTS_FIRING.name, "", &count.to_string());
+        }
     }
 
     fn render_requests(&self, out: &mut String) {
@@ -1063,6 +1246,10 @@ fn render_records(out: &mut String, r: &RecordsIngest) {
         for (value, count) in series.iter().filter(|(_, count)| *count > 0) {
             number(out, def.name, &label_text(def.labels, &[value]), *count);
         }
+    }
+    if r.buffer_full > 0 {
+        header(out, &RECORDS_COLLECTOR_BUFFER_FULL);
+        number(out, RECORDS_COLLECTOR_BUFFER_FULL.name, "", r.buffer_full);
     }
 }
 
@@ -1180,7 +1367,9 @@ fn number(out: &mut String, name: &str, labels: &str, value: u64) {
 #[must_use]
 pub fn reference() -> String {
     let mut out = String::from(
-        "# Platform metrics\n\n\
+        "---\n\
+         description: \"Every metric platformd and krishiv-dataplane serve, with its type, labels and meaning.\"\n---\n\n\
+         # Platform metrics\n\n\
          Written from the registry in `crates/krishiv-platform-telemetry`; do not edit by hand. `platformd` \
          serves them\nin Prometheus text at `GET /metrics` on its ops listener, and `krishiv-dataplane` those of its own \
          requests;\n`krishiv-router` has no ops listener and serves none.\nA request whose client goes away before the answer is not counted, nor one the forwarded-address rule refuses\n\
@@ -1252,6 +1441,7 @@ mod tests {
             taken: 2,
             applied: 5,
             too_old: 1,
+            buffer_full: 3,
             ..RecordsIngest::default()
         });
         let text = metrics.render();
@@ -1259,6 +1449,7 @@ mod tests {
             "krishiv_platform_records_ingest_batches_total{result=\"taken\"} 2",
             "krishiv_platform_records_ingest_records_total{result=\"applied\"} 5",
             "krishiv_platform_records_out_of_window_total{reason=\"records_too_old\"} 1",
+            "krishiv_platform_records_collector_buffer_full_total 3",
         ] {
             assert!(text.contains(line), "{line} in:\n{text}");
         }
@@ -1294,6 +1485,8 @@ mod tests {
             Label::Reason,
             Label::State,
             Label::Trigger,
+            Label::Knob,
+            Label::Format,
         ]
         .map(Label::name);
         assert_eq!(
@@ -1311,7 +1504,9 @@ mod tests {
                 "class",
                 "reason",
                 "state",
-                "trigger"
+                "trigger",
+                "knob",
+                "format"
             ]
         );
     }
@@ -1453,6 +1648,38 @@ mod tests {
     }
 
     #[test]
+    fn the_alert_series_render_and_an_old_firing_number_does_not() {
+        let metrics = Metrics::new();
+        metrics.alert_evaluated("ok");
+        metrics.alert_evaluated("ok");
+        metrics.alert_evaluated("error");
+        metrics.alert_started(Duration::from_secs(7));
+        metrics.alerts_firing(3);
+        let text = metrics.render();
+        for want in [
+            "krishiv_platform_dashboards_alert_evaluations_total{result=\"ok\"} 2",
+            "krishiv_platform_dashboards_alert_evaluations_total{result=\"error\"} 1",
+            "# TYPE krishiv_platform_dashboards_alert_start_delay_seconds histogram",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"5\"} 0",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"10\"} 1",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_bucket{le=\"+Inf\"} 1",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_sum 7",
+            "krishiv_platform_dashboards_alert_start_delay_seconds_count 1",
+            "# TYPE krishiv_platform_dashboards_alerts_firing gauge",
+            "krishiv_platform_dashboards_alerts_firing 3",
+        ] {
+            assert!(text.lines().any(|line| line == want), "{want} in {text}");
+        }
+        // Another copy evaluates now: this one's number is not the install's any more.
+        let Some(past) = Instant::now().checked_sub(FIRING_HOLDS) else {
+            return;
+        };
+        metrics.alerts().firing = Some((3, past));
+        let text = metrics.render();
+        assert!(!text.contains("alerts_firing"), "{text}");
+    }
+
+    #[test]
     fn the_install_authority_series_render_without_any_request() {
         let metrics = Metrics::new();
         assert_eq!(metrics.render(), "");
@@ -1468,6 +1695,18 @@ mod tests {
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }
+    }
+
+    #[test]
+    fn the_failed_secret_rotations_render_once_one_failed() {
+        let metrics = Metrics::new();
+        metrics.secret_rotations_failed(0);
+        assert_eq!(metrics.render(), "");
+        metrics.secret_rotations_failed(1);
+        metrics.secret_rotations_failed(2);
+        let text = metrics.render();
+        let want = "krishiv_platform_secrets_rotation_failures_total 3";
+        assert!(text.lines().any(|line| line == want), "{want} in {text}");
     }
 
     #[test]
@@ -1509,6 +1748,9 @@ mod tests {
         metrics.auto_decision("idle_timeout", "idle_unused");
         metrics.auto_step_failed();
         metrics.auto_held("pending");
+        metrics.result_download_bytes("csv", 5);
+        metrics.result_download_bytes("csv", 7);
+        metrics.result_download_cut("parquet");
         let text = metrics.render();
         for want in [
             "# TYPE krishiv_platform_auto_held_total counter",
@@ -1517,6 +1759,8 @@ mod tests {
             "krishiv_platform_auto_decisions_total{knob=\"idle_timeout\",reason=\"idle_unused\"} 2",
             "# TYPE krishiv_platform_auto_step_errors_total counter",
             "krishiv_platform_auto_step_errors_total 1",
+            "krishiv_platform_result_download_bytes_total{format=\"csv\"} 12",
+            "krishiv_platform_result_download_cut_total{format=\"parquet\"} 1",
         ] {
             assert!(text.lines().any(|line| line == want), "{want} in {text}");
         }

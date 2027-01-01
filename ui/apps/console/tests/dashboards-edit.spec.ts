@@ -3,7 +3,7 @@
 // DB2-2: the dashboard editor: make one, add panels, place them with the keys and the pointer, filters, undo, and a save
 // that is refused, late or against somebody else's.
 import { expect, test, type Page } from "@playwright/test";
-import { refuseNewChunks } from "./chunks";
+import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
 import { NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
@@ -287,13 +287,31 @@ test("after staying with unsaved changes, resting the pointer on a link whose pa
     if (r.resourceType() === "document") documents.push(new URL(r.url()).pathname);
   });
   chunks.failing = true;
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Computes" }).hover();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Activity" }).hover();
   await expect.poll(() => chunks.refused).toBeGreaterThan(0);
   // A load from the server would start at once: long enough to see one.
   await page.waitForTimeout(500);
   expect(documents).toEqual([]);
   await expect(page).toHaveURL(`${SALES_PAGE}/edit`);
   await expect(title).toHaveValue("Half done");
+});
+
+test("the form of a new dashboard does not load: the list stays, and a reload brings the form", async ({ page }) => {
+  const chunks = await refuseNewChunks(page);
+  await open(page, editPage(), "/w/acme/dashboards");
+  const rows = page.getByRole("region", { name: "List of dashboards" }).locator("tbody tr");
+  await expect(rows).not.toHaveCount(0);
+  chunks.failing = true;
+  await page.getByRole("button", { name: "New dashboard" }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeInViewport();
+  expect(chunks.refused).toBeGreaterThan(0);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dashboards");
+  await expect(rows).not.toHaveCount(0);
+  chunks.failing = false;
+  await page.getByRole("button", { name: "Reload", exact: true }).click();
+  await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
+  await page.getByRole("button", { name: "New dashboard" }).click();
+  await expect(page.getByRole("dialog").getByLabel("Title")).toBeVisible();
 });
 
 test("a phone is sent to the view", async ({ page }) => {
