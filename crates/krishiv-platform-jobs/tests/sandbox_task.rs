@@ -569,6 +569,47 @@ async fn a_task_that_ended_before_it_was_taken_over_keeps_its_outcome_after_the_
     Ok(())
 }
 
+/// The read of the attempt waits for a lock, so how long the attempt runs is known to some seconds only, and the task
+/// ended within them: the database is asked once more.
+#[tokio::test]
+async fn a_slow_answer_of_the_database_does_not_decide_whether_a_task_was_late() -> TestResult {
+    let mut a = python("a");
+    a["timeout_seconds"] = json!(60);
+    let (db, w) = run(json!([a])).await?;
+    let fake = Fake::new(Fate::Ends(End::Exited(0)));
+    let claim = claim_one(&db).await?;
+    let id = new_id();
+    exec(
+        &db,
+        w,
+        &format!(
+            "UPDATE task_attempts SET executor_ref = '{id}', started_at = now() - interval '70 seconds'"
+        ),
+    )
+    .await?;
+    {
+        let mut manager = fake.lock();
+        manager.looks = 0;
+        // A second and a half before the timeout.
+        let mut left = view(id, SandboxState::Running);
+        left.finished_at = Some(jiff::Timestamp::now() - jiff::SignedDuration::from_millis(11_500));
+        manager.sandboxes.insert(id, left);
+    }
+    let mut admin = db.connect_admin().await?;
+    sqlx::raw_sql("BEGIN; LOCK TABLE job_run_events IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut admin)
+        .await?;
+    let release = async {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        sqlx::raw_sql("COMMIT").execute(&mut admin).await
+    };
+    let (left, released) = tokio::join!(drive(&db, &fake, &claim), release);
+    released?;
+    assert_eq!(left, Left::Ended);
+    assert_eq!(first(&db, w).await?, "a 1 succeeded");
+    Ok(())
+}
+
 /// Waits until the fake has made a sandbox.
 async fn created(fake: &Fake) -> TestResult {
     for _ in 0..500 {

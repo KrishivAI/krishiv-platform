@@ -125,6 +125,15 @@ pub(crate) struct Started {
     pub(crate) ended: usize,
 }
 
+/// How long an attempt ran when the database looked, which it did between `sent` and `answered`, times of
+/// [`crate::held::now`].
+#[derive(Debug)]
+pub(crate) struct Asked {
+    pub(crate) running_for: Duration,
+    pub(crate) sent: Duration,
+    pub(crate) answered: Duration,
+}
+
 impl Executor<'_> {
     pub(crate) async fn begin(&self, claim: &Claim) -> Result<TenantTx, StoreError> {
         let holder = &claim.holder;
@@ -338,6 +347,33 @@ impl Executor<'_> {
             query_ids: row.try_get("query_ids")?,
             engine: engine_session(&row)?,
             ended: usize::try_from(ended).map_err(decode)?,
+        })
+    }
+
+    /// How long the attempt of `claim` runs, in a read that does nothing else, so its answer comes soon.
+    pub(crate) async fn running_for(&self, claim: &Claim) -> Result<Asked, StoreError> {
+        let key = &claim.attempt;
+        let mut tx = self.begin(claim).await?;
+        let sent = crate::held::now();
+        let running_for: Option<f64> = sqlx::query_scalar(
+            "SELECT greatest(extract(epoch FROM clock_timestamp() - started_at), 0)::float8 FROM task_attempts \
+             WHERE org_id = $1 AND workspace_id = $2 AND run_id = $3 AND task_key = $4 AND repair_pass = $5 \
+               AND attempt = $6",
+        )
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
+        .bind(key.run_id)
+        .bind(&key.task_key)
+        .bind(stored(key.repair_pass))
+        .bind(stored(key.attempt))
+        .fetch_one(&mut *tx)
+        .await?;
+        let answered = crate::held::now();
+        tx.rollback().await?;
+        Ok(Asked {
+            running_for: Duration::try_from_secs_f64(running_for.unwrap_or(0.0)).map_err(decode)?,
+            sent,
+            answered,
         })
     }
 

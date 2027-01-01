@@ -152,6 +152,21 @@ struct LastLine {
     error_class: Option<String>,
     #[serde(default)]
     closing: bool,
+    /// Of a line of a sandbox's output: the chunk of the newest closing line in front of it.
+    #[serde(default)]
+    closed_at: Option<u64>,
+}
+
+/// What the end of a log says about the line that is to close it.
+enum Closed {
+    /// An earlier writer closed it with the same line.
+    Same,
+    /// An earlier writer closed it with another outcome, and nothing is behind that.
+    Other,
+    /// The newest closing line is in this chunk, with output behind it.
+    At(u64),
+    /// Its last line does not tell.
+    Open,
 }
 
 impl LastLine {
@@ -277,8 +292,12 @@ impl<'a> TaskLog<'a> {
         };
         let within = within.min(CLOSE_WITHIN);
         let all = async {
-            let closed =
-                self.closed_with(&line).await? || again && self.closed_before(&line).await?;
+            let closed = match self.closed_with(&line).await? {
+                Closed::Same => true,
+                Closed::At(start) if again => self.closed_in(start, &line).await?,
+                Closed::Open if again => self.closed_before(&line).await?,
+                _ => false,
+            };
             if !closed {
                 self.line(&line);
                 self.store_waiting().await?;
@@ -288,31 +307,49 @@ impl<'a> TaskLog<'a> {
         let _ = timeout(within, all).await;
     }
 
-    /// Whether an earlier writer's `line` ends the log. A writer that has lines of its own does not ask.
-    async fn closed_with(&self, line: &Line<'_>) -> Result<bool, LogStoreError> {
+    /// How the log ends, for a writer that closes it with `line`. A writer that has lines of its own does not ask.
+    async fn closed_with(&self, line: &Line<'_>) -> Result<Closed, LogStoreError> {
         let Some(store) = self.store else {
-            return Ok(false);
+            return Ok(Closed::Other);
         };
         let mut end = self.end.lock().await;
-        if end.is_some() || !self.waiting().bytes.is_empty() {
-            return Ok(false);
+        if !self.waiting().bytes.is_empty() {
+            return Ok(Closed::Other);
+        }
+        if end.is_some() {
+            return Ok(Closed::Open);
         }
         let (at, last) = self.find_end(store).await?;
         *end = Some(at);
-        Ok(last.is_some_and(|last| last.says(line)))
+        Ok(match last {
+            Some(last) if last.says(line) => Closed::Same,
+            Some(last) if last.source == "platform" && last.closing => Closed::Other,
+            Some(LastLine {
+                closed_at: Some(start),
+                ..
+            }) => Closed::At(start),
+            _ => Closed::Open,
+        })
     }
 
-    /// Whether the newest closing line says what `line` says, with output behind it. The output's last line tells where
-    /// it is, so this takes few reads however much output there is.
+    /// Whether the newest closing line says what `line` says, with output behind it, for a log whose last line does not
+    /// tell where that one is.
     async fn closed_before(&self, line: &Line<'_>) -> Result<bool, LogStoreError> {
         let Some(store) = self.store else {
             return Ok(false);
         };
-        if !self.waiting().bytes.is_empty() {
-            return Ok(false);
+        match crate::sandbox_output::end_of(store, &self.key)
+            .await?
+            .closed_at
+        {
+            Some(start) => self.closed_in(start, line).await,
+            None => Ok(false),
         }
-        let end = crate::sandbox_output::end_of(store, &self.key).await?;
-        let Some(start) = end.closed_at else {
+    }
+
+    /// Whether the last closing line of the chunk at `start` says what `line` says.
+    async fn closed_in(&self, start: u64, line: &Line<'_>) -> Result<bool, LogStoreError> {
+        let Some(store) = self.store else {
             return Ok(false);
         };
         let body = store.read(&self.key, start).await?;
