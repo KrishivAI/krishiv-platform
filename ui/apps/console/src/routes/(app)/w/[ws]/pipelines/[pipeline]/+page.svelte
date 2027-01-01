@@ -37,6 +37,7 @@
   } from "#lib/pipelines/queries.ts";
   import { runStateText } from "#lib/pipelines/runs-text.ts";
   import Runs from "#lib/pipelines/Runs.svelte";
+  import { slotsAtStake, type SlotAtStake } from "#lib/pipelines/slots.ts";
   import { principalText } from "#lib/pipelines/people.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import { meQuery } from "#lib/session.ts";
@@ -116,12 +117,24 @@
     onSettled: (_done, _error, of) => client.invalidateQueries({ queryKey: [...pipelinesKey(of.ws), of.id, "runs"] }),
   }));
 
+  // A database keeps its log for a paused pipeline that reads its changes: the server wants that confirmed.
+  let atStake = $state.raw<SlotAtStake[]>([]);
+  let pausing = $state(false);
   const holdKey = retryKey();
   const hold = createMutation(() => ({
-    mutationFn: (of: { ws: string; id: string; pause: boolean }) =>
-      (of.pause ? pausePipeline : resumePipeline)(of.ws, of.id, holdKey.headers(of)),
+    mutationFn: (of: { ws: string; id: string; pause: boolean; slot?: string }) =>
+      of.pause
+        ? pausePipeline(of.ws, of.id, holdKey.headers(of), of.slot)
+        : resumePipeline(of.ws, of.id, holdKey.headers(of)),
+    onError: (error) => {
+      const held = slotsAtStake(error);
+      if (held.length === 0) return;
+      atStake = held;
+      pausing = true;
+    },
     onSuccess: (now, of) => {
       holdKey.done();
+      pausing = false;
       client.setQueryData(pipelineQuery(of.ws, of.id).queryKey, now);
     },
     onSettled: () => client.invalidateQueries({ queryKey: pipelinesKey(ws) }),
@@ -227,7 +240,7 @@
     {#if p.deleted_at}<p role="status">{m.deletedOn({ time: time(p.deleted_at) })} {m.deleteBack()}</p>{/if}
     {#if restore.isError}<ErrorState error={restore.error} />{/if}
     {#if run.isError}<ErrorState error={run.error} title={runText.runFailed()} />{/if}
-    {#if hold.isError}
+    {#if hold.isError && !pausing && slotsAtStake(hold.error).length === 0}
       <ErrorState error={hold.error} title={hold.variables?.pause ? flow.pauseFailed() : flow.resumeFailed()} />
     {/if}
     {#if deployed && held?.note}<p role="status">{held.note}</p>{/if}
@@ -304,6 +317,20 @@
           <Versions {ws} pipeline={id} me={me.data?.id} />
         {/snippet}
       </Lazy>
+    {/if}
+    {#if atStake.length > 0}
+      {#await import("#lib/pipelines/PauseSlots.svelte") then { default: PauseSlots }}
+        <PauseSlots
+          name={p.name}
+          slots={atStake}
+          busy={hold.isPending}
+          error={hold.error}
+          bind:open={pausing}
+          onconfirm={(slot) => hold.mutate({ ws, id, pause: true, slot })}
+        />
+      {:catch error}
+        <ErrorState {error} onRetry={() => location.reload()} />
+      {/await}
     {/if}
     {#if asked}
       {#await import("#lib/pipelines/DeletePipeline.svelte") then { default: DeletePipeline }}

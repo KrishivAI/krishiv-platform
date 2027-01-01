@@ -118,12 +118,16 @@ export const patchPipeline = async (
     }),
   );
 
-export const deletePipeline = async (ws: string, p: Pick<Pipeline, "id" | "version">): Promise<void> => {
-  body(
-    await api.DELETE("/api/v1/w/{ws}/pipelines/{pipeline}", {
-      params: { path: { ws, pipeline: p.id }, header: ifMatch(p.version) },
-    }),
-  );
+/** `slot` is the replication slot that goes with it; the server asks for it when there is one. */
+export const deletePipeline = async (ws: string, p: Pick<Pipeline, "id" | "version">, slot?: string): Promise<void> => {
+  // Its answer has no body: 204.
+  await api.DELETE("/api/v1/w/{ws}/pipelines/{pipeline}", {
+    params: {
+      path: { ws, pipeline: p.id },
+      header: ifMatch(p.version),
+      ...(slot === undefined ? {} : { query: { confirm_slot: slot } }),
+    },
+  });
 };
 
 export const restorePipeline = async (ws: string, pipeline: string): Promise<Pipeline> =>
@@ -260,9 +264,23 @@ export const setTriggers = async (
     }),
   );
 
-/** Starts no run until it is resumed. The run that waits is cancelled, the one at work goes on to its end. */
-export const pausePipeline = async (ws: string, pipeline: string, headers: Record<string, string>): Promise<Pipeline> =>
-  body(await api.POST("/api/v1/w/{ws}/pipelines/{pipeline}:pause", { params: { path: { ws, pipeline } }, headers }));
+/**
+ * Starts no run until it is resumed. The run that waits is cancelled, the one at work goes on to its end. `slot` is the
+ * replication slot whose log the source keeps meanwhile; the server asks for it when there is one.
+ */
+export const pausePipeline = async (
+  ws: string,
+  pipeline: string,
+  headers: Record<string, string>,
+  slot?: string,
+): Promise<Pipeline> =>
+  body(
+    await api.POST("/api/v1/w/{ws}/pipelines/{pipeline}:pause", {
+      params: { path: { ws, pipeline } },
+      headers,
+      ...(slot === undefined ? {} : { body: { confirm_slot: slot } }),
+    }),
+  );
 
 /** Lets triggers and people start runs again. It starts none itself. */
 export const resumePipeline = async (
