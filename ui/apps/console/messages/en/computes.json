@@ -105,6 +105,7 @@
   "settingsEdit": "Edit settings",
   "size": "Size",
   "engineChannel": "Engine",
+  "engineFallback": "Set to {setting}, runs {version}: this release has no {setting}",
   "notFoundTitle": "Compute not found",
   "notFoundBody": "It does not exist, or it is not shared with you.",
   "backToList": "All computes",

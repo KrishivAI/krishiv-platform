@@ -590,6 +590,8 @@ async fn a_container_has_the_labels_limits_ports_mount_and_command() -> TestResu
             "--conf".into(),
             format!("krishiv.server.tls.keyFile={IDENTITY_DIR}/key.pem"),
             "--conf".into(),
+            "krishiv.server.shutdownTimeout=300s".into(),
+            "--conf".into(),
             "krishiv.sql.shuffle.partitions=8".into(),
             "--conf".into(),
             format!("krishiv.auth.clientCa=file:{IDENTITY_DIR}/client-ca.pem"),

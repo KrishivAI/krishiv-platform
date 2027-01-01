@@ -7138,6 +7138,18 @@ export interface components {
         /** Format: date-time */
         at: string;
       } | null;
+      /** @description What the start of a member waits for, while the platform tries it again until its start timeout; null otherwise and for a `registered` compute. */
+      start_waiting?: {
+        /** @description A stable word: `local_user_freeing` (a member that ended still holds the user the new one needs) or `backend_unavailable` (an open list). */
+        reason: string;
+        /** @description What the backend answered. */
+        message: string;
+        /**
+         * Format: date-time
+         * @description Since when it waits for this (RFC 3339).
+         */
+        since: string;
+      } | null;
       start_refusal?: components["schemas"]["StartRefusal"] | null;
       /** @description A size name of GET …/compute-sizes. */
       size: string;
@@ -7145,6 +7157,8 @@ export interface components {
       backend: string;
       /** @description stable, lts, preview, a minor line (0.4) or an exact version. */
       engine_setting: string;
+      /** @description The version a start runs because this release has none that engine_setting names; null when it has one. */
+      engine_fallback?: string | null;
       /** @description The running member's exact version; null when stopped. */
       engine_version?: string | null;
       /** @description Seconds, or null = always on. */

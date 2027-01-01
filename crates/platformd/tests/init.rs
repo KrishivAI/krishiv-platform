@@ -6,12 +6,13 @@
 
 use std::error::Error;
 
-use krishiv_platform_store::install::link_hash;
+use krishiv_platform_store::install::{NEW_COMPUTE_ENGINE, link_hash, new_computes_take_line};
 use krishiv_platform_store::program_secret::Replace;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use platformd::init::{InitArgs, InitError, LinkOutput, fold_admin, parse_args, run};
 use platformd::program_secret::{Admin, admin, parse_admin};
+use sqlx::Connection as _;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -109,8 +110,25 @@ async fn print_link_prints_the_link_alone_and_a_second_run_voids_the_first() -> 
     assert!(first.stderr.contains(&org.to_string()), "{}", first.stderr);
     assert!(first.stderr.contains("setup link"), "{}", first.stderr);
 
+    let takes_line = async || -> Result<bool, Box<dyn Error>> {
+        let mut tx = db.store.cross_organization().await?;
+        Ok(new_computes_take_line(&mut tx).await?)
+    };
+    assert!(
+        takes_line().await?,
+        "a new install's computes stay on the engine they are made with"
+    );
+    // As an install made before 0.2 has it: a later `init` does not add the row.
+    let mut admin = sqlx::PgConnection::connect_with(&db.admin_options()).await?;
+    sqlx::query("DELETE FROM install_settings WHERE key = $1")
+        .bind(NEW_COMPUTE_ENGINE)
+        .execute(&mut admin)
+        .await?;
+    admin.close().await?;
+
     let second = init(&db, &["--print-link"]).await?;
     assert!(second.result.is_ok(), "{:?}", second.result);
+    assert!(!takes_line().await?);
     let second_secret = secret_of(&second.stdout);
     assert_ne!(first_secret, second_secret);
     assert_eq!(stored_org(&db).await?, org, "a second run drew another id");
