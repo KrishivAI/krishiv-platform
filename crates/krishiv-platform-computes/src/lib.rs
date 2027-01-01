@@ -55,6 +55,7 @@ pub mod statement_api;
 mod statement_history;
 pub mod statement_token;
 pub mod statements;
+pub mod stored_engines;
 pub mod stored_limits;
 mod upgrade;
 pub mod wake_route;
