@@ -48,8 +48,8 @@ struct World {
     live: BTreeMap<Uuid, Deployed>,
     /// The graph that each copy registered last: its datasets and what they read.
     graphs: BTreeMap<Uuid, BTreeMap<String, BTreeSet<String>>>,
-    /// The bytes of that graph's definition.
-    sizes: BTreeMap<Uuid, usize>,
+    /// That graph's definition, as the engine was sent it.
+    sent: BTreeMap<Uuid, Vec<u8>>,
     /// The datasets that a copy's files leave out.
     removed: BTreeSet<&'static str>,
     /// The tables that a deploy made: the pipeline, the name, and the table's id.
@@ -265,8 +265,7 @@ impl CopyGraphs for Twin {
                 .collect();
             {
                 let mut world = self.world();
-                let size = commands.iter().map(Vec::len).sum();
-                world.sizes.insert(subject.pipeline_id, size);
+                world.sent.insert(subject.pipeline_id, commands.concat());
                 world.graphs.insert(subject.pipeline_id, graph);
             }
             Ok(self.run(subject, members))
@@ -858,10 +857,28 @@ async fn a_sample_changes_what_a_copy_reads_and_marks_it() -> Fallible {
         )
         .await?;
     assert_eq!(marks, ["-", "5.0"]);
+    let ids: Vec<Uuid> = orders
+        .place
+        .texts(
+            &orders.db,
+            "SELECT id::text FROM pipelines WHERE copy_of IS NOT NULL ORDER BY created_at",
+        )
+        .await?
+        .iter()
+        .map(|id| id.parse())
+        .collect::<Result<_, _>>()?;
+    // The part of the rows that the filter below each read of production keeps.
+    let part = 0.05_f64.to_le_bytes();
     let world = orders.twin.world();
-    let sizes: BTreeSet<usize> = world.sizes.values().copied().collect();
-    assert_eq!(world.sizes.len(), 2);
-    assert_eq!(sizes.len(), 2, "the reads of a sampled copy are other ones");
+    let sampled = |id: &Uuid| {
+        let sent = world.sent.get(id);
+        sent.map(|sent| sent.windows(part.len()).any(|bytes| bytes == part))
+    };
+    assert_eq!(
+        ids.iter().map(sampled).collect::<Vec<_>>(),
+        [Some(false), Some(true)],
+        "only the sampled copy reads a part"
+    );
     Ok(())
 }
 
