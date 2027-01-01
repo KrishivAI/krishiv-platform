@@ -144,6 +144,8 @@ test("a refused value stays to be sent again, and is gone when the form closes",
   await expect(form.getByRole("alert")).toContainText("You may not create secrets in this schema.");
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue(VALUE);
   await form.getByRole("button", { name: "Cancel" }).click();
+  // The closing dialog is in the page for a moment more.
+  await expect(form).toHaveCount(0);
   await nowhere(page);
   await page.getByRole("button", { name: "New secret" }).click();
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue("");
@@ -252,8 +254,21 @@ test("Delete asks for the name, says the value is gone for good, and sends the v
   await expect(page.getByRole("alert")).toContainText("Only the owner of pg_password");
   await expect(row(page, "pg_password")).toBeVisible();
 
-  // Already deleted by someone else: what was asked for is done.
+  // Deleted by someone else, or hidden from this person by now: the answer is the same, so no word of success.
   overrides[`DELETE ${path}`] = { status: 404, json: ERROR("not_found") };
+  overrides[`GET ${W}/secrets`] = { json: { items: [GIT] } };
+  await remove();
+  await expect(page.getByRole("alert")).toContainText("no longer exists, or you can no longer see it");
+  await expect(page.getByText("Deleted pg_password.")).toHaveCount(0);
+  await expect(row(page, "pg_password")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "New secret" })).toBeFocused();
+
+  overrides[`GET ${W}/secrets`] = { json: { items: [PG, GIT] } };
+  overrides[`DELETE ${path}`] = {
+    json: { id: PG.id, kind: "secret", full_name: PG.full_name, in_trash: false },
+  };
+  await page.reload();
+  await expect(row(page, "pg_password")).toBeVisible();
   overrides[`GET ${W}/secrets`] = { json: { items: [GIT] } };
   await remove();
   await expect(page.getByRole("status").getByText("Deleted pg_password.")).toBeVisible();
