@@ -4,7 +4,6 @@
 import type { QueryClient } from "@tanstack/svelte-query";
 import type { components } from "#lib/api/schema.gen.ts";
 import { LIVE_POLL_MS } from "#lib/queries/live.ts";
-import { resetEach } from "#lib/queries/reset.ts";
 import { going } from "./runs.ts";
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { Pipeline, PipelineFile, PipelinePlan, PipelineVersion } from "./model.ts";
@@ -87,27 +86,18 @@ export const pipelinesQuery = (ws: string, filter: PipelineFilter) => ({
 export const readPipeline = async (ws: string, pipeline: string): Promise<Pipeline> =>
   body(await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}", { params: { path: { ws, pipeline } } }));
 
+/** The pipeline at an address, which is its id or its name. */
 export const pipelineQuery = (ws: string, pipeline: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline] as const,
-  queryFn: async (of: Parameters<ReturnType<typeof readOf<Pipeline>>>[0]): Promise<Pipeline> => {
-    const asked = Date.now();
-    const now = await readOf(ws, () => readPipeline(ws, pipeline))(of);
-    const { client, queryKey } = of;
-    const before = client.getQueryData<Pipeline>(queryKey);
-    // The address can be another pipeline's since: the versions and runs read by it before are not this one's.
-    if (before?.id !== now.id && !of.signal.aborted)
-      resetEach(client, {
-        queryKey,
-        predicate: ({ queryKey: key, state }) =>
-          key.length > 4 &&
-          !isList(key) &&
-          (before
-            ? state.data !== undefined || state.fetchStatus !== "idle"
-            : state.dataUpdatedAt < asked && state.data !== undefined),
-      });
-    return now;
-  },
+  queryFn: readOf(ws, () => readPipeline(ws, pipeline)),
 });
+
+const ID = /^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
+
+/** The id of the pipeline at the address `at`, which was read as `read`. Its versions and runs are read by it, and what
+ *  a person asks for is sent to it: a name can be another pipeline's by then. `undefined` until it is known. */
+export const idAt = (at: string, read: Pick<Pipeline, "id"> | undefined): string | undefined =>
+  read?.id ?? (ID.test(at) ? at : undefined);
 
 /** The versions of a pipeline without their files, newest first. */
 export const versionsQuery = (ws: string, pipeline: string) => ({

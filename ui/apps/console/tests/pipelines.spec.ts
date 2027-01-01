@@ -37,6 +37,11 @@ const MAY_CREATE: Overrides = {
   },
 };
 
+async function readAgain(page: Page, s: number) {
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + s * 1000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+}
+
 const files = (page: Page) => page.getByRole("region", { name: "Files", exact: true });
 const editorText = (page: Page, path: string) => page.getByRole("textbox", { name: `Text of ${path}` });
 
@@ -210,6 +215,48 @@ test.describe("a pipeline", () => {
       [`GET ${ONE}/versions/9`]: refusal(404, "KRISHIV_NOT_FOUND", "Not found."),
     });
     await expect(page.getByText("No such version")).toBeVisible();
+  });
+
+  test("opened by its name, all of it is read and asked for by its id, also once the name is another one's", async ({
+    page,
+  }) => {
+    const NAMED = `${PIPELINES}/orders_daily`;
+    const other = { ...ORDERS, id: "pl_other", description: "Another one.", current_version: 1 };
+    const overrides: Overrides = {
+      [`GET ${NAMED}`]: { json: ORDERS },
+      [`POST ${ONE}:pause`]: { json: { ...ORDERS, state: "paused" } },
+      [`GET ${PIPELINES}/pl_other`]: { json: other },
+      [`GET ${PIPELINES}/pl_other/versions`]: {
+        json: { items: [{ ...version(1, "saved"), message: "Of the other" }] },
+      },
+      [`GET ${PIPELINES}/pl_other/updates`]: { json: { items: [] } },
+    };
+    const parts: string[] = [];
+    page.on("request", (r) => {
+      const { pathname } = new URL(r.url());
+      if (pathname.startsWith(`${NAMED}/`) || pathname.startsWith(`${NAMED}:`)) parts.push(pathname);
+    });
+    const stubs = await open(page, `${LIST}/orders_daily`, overrides);
+    await expect(page.getByRole("list", { name: "Updates of this pipeline" })).toBeVisible();
+    await page.getByRole("button", { name: /More/ }).click();
+    await page.getByRole("menuitem", { name: "Delete" }).click();
+    await expect(page.getByRole("dialog")).toBeVisible();
+
+    overrides[`GET ${NAMED}`] = { json: other };
+    await readAgain(page, 60);
+    await expect(page.getByText("Another one.")).toBeVisible();
+    // What was about to be deleted was the first one.
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    await expect(page.getByRole("list", { name: "Updates of this pipeline" })).toHaveCount(0);
+    expect(parts).toEqual([]);
+
+    overrides[`GET ${NAMED}`] = { json: ORDERS };
+    await readAgain(page, 120);
+    await expect(page.getByText("Orders by day")).toBeVisible();
+    await page.getByRole("button", { name: /More/ }).click();
+    await page.getByRole("menuitem", { name: "Pause" }).click();
+    await expect.poll(() => stubs.sent.map((s) => s.path)).toContain(`${ONE}:pause`);
+    expect(parts).toEqual([]);
   });
 
   test("a pipeline that is not there says so", async ({ page }) => {
@@ -471,11 +518,6 @@ test.describe("the editor", () => {
   });
 
   /** The page reads again what it has, `s` seconds after the start. */
-  async function readAgain(page: Page, s: number) {
-    await page.clock.setFixedTime(new Date(Date.parse(NOW) + s * 1000));
-    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-  }
-
   for (const status of [403, 404])
     test(`the text goes when the pipeline may not be read any more: ${status}`, async ({ page }) => {
       const overrides: Overrides = {};
@@ -514,6 +556,35 @@ test.describe("the editor", () => {
     delete overrides[`GET ${ONE}/versions/3`];
     await page.getByRole("button", { name: "Try again" }).click();
     await expect(text).toContainText("-- mine");
+  });
+
+  test("opened by its name, the text stays its own and is saved to it once the name is another one's", async ({
+    page,
+  }) => {
+    const other = { ...ORDERS, id: "pl_other", current_version: 1 };
+    const overrides: Overrides = {
+      [`GET ${PIPELINES}/orders_daily`]: { json: ORDERS },
+      [`GET ${PIPELINES}/pl_other`]: { json: other },
+      // Its files may not be read, which takes its own text away, not this one's.
+      [`GET ${PIPELINES}/pl_other/versions/1`]: { json: version(1, "saved") },
+      [`PATCH ${ONE}`]: { json: { ...ORDERS, current_version: 4, version: 8 } },
+    };
+    const stubs = await open(page, `${LIST}/orders_daily/edit`, overrides);
+    await files(page).getByText("orders.sql").click();
+    await type(page, "sql/orders.sql", "-- mine");
+    await stubs.settled();
+    overrides[`GET ${PIPELINES}/orders_daily`] = { json: other };
+    await readAgain(page, 60);
+    await stubs.idle();
+    await expect(editorText(page, "sql/orders.sql")).toContainText("-- mine");
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect.poll(() => stubs.sent.filter((s) => s.method === "PATCH").map((s) => s.path)).toEqual([ONE]);
+
+    // Gone itself, its text goes too, whatever has its name.
+    for (const rest of ["", "/versions", "/versions/3", "/versions/4"])
+      overrides[`GET ${ONE}${rest}`] = refusal(404, "KRISHIV_NOT_FOUND", "Not found.");
+    await readAgain(page, 120);
+    await expect(editorText(page, "sql/orders.sql")).toHaveCount(0);
   });
 
   test("typed text that is hidden is not left without a question", async ({ page }) => {

@@ -29,6 +29,7 @@
   import { managedBy, type Pipeline } from "#lib/pipelines/model.ts";
   import {
     graphQuery,
+    idAt,
     liveRunsQuery,
     pausePipeline,
     pipelineQuery,
@@ -51,14 +52,17 @@
   import { openTab } from "#lib/ui/tabs.ts";
 
   const ws = $derived(page.params.ws ?? "");
-  const id = $derived(page.params.pipeline ?? "");
+  /** Its id or its name. */
+  const at = $derived(page.params.pipeline ?? "");
   const client = useQueryClient();
-  const pipeline = createQuery(() => pipelineQuery(ws, id));
+  const pipeline = createQuery(() => pipelineQuery(ws, at));
   // Nothing read before stays once the server says there is no such pipeline (any more), nor beside the page.
   const missing = $derived(pipeline.error instanceof ApiError && pipeline.error.status === 404);
   const p = $derived(missing ? undefined : pipeline.data);
-  const versions = createInfiniteQuery(() => versionsQuery(ws, id));
-  const runs = createInfiniteQuery(() => liveRunsQuery(ws, id));
+  const known = $derived(idAt(at, p));
+  const id = $derived(known ?? "");
+  const versions = createInfiniteQuery(() => ({ ...versionsQuery(ws, id), enabled: !!known }));
+  const runs = createInfiniteQuery(() => ({ ...liveRunsQuery(ws, id), enabled: !!known }));
   // Kept until the next page is asked for again: the runs under way are read anew meanwhile, which ends the error.
   let moreBroke = $state.raw<{ id: string; error: unknown }>();
   $effect(() => {
@@ -70,15 +74,15 @@
   const me = createQuery(() => meQuery());
   const project = $derived(p ? managedBy(p) : undefined);
   const editable = $derived(p !== undefined && !p.deleted_at && project === undefined);
-  const known = $derived(versions.data?.pages.flatMap((v) => v.items));
+  const read = $derived(versions.data?.pages.flatMap((v) => v.items));
 
   // The server says whether a pipeline runs, waits or is paused only once it is deployed.
   const deployed = $derived(p?.state !== undefined && !p.deleted_at);
   // The version that runs may be older than the versions read so far: the graph names it then.
-  const listed = $derived(known?.find((v) => v.state === "live" || v.state === "diverged")?.number);
+  const listed = $derived(read?.find((v) => v.state === "live" || v.state === "diverged")?.number);
   const graph = createQuery(() => ({
     ...graphQuery(ws, id),
-    enabled: deployed && known !== undefined && listed === undefined,
+    enabled: deployed && read !== undefined && listed === undefined,
   }));
   const live = $derived(listed ?? (deployed ? graph.data?.version : undefined));
   const held = $derived(heldText(p?.state));
@@ -97,7 +101,7 @@
     if (shown !== null && !page.url.searchParams.has("tab")) return "versions";
     return openTab(page.url, ["updates", "schedule", "versions", "settings"]);
   });
-  const path = $derived(resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: id }));
+  const path = $derived(resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: at }));
   const viewTitle = $derived(
     tab === "schedule"
       ? t.seeSchedule()
@@ -140,9 +144,9 @@
   let queued = $state<string | undefined>();
   let confirming = $state(false);
   let asked = $state(false);
-  // The page stays when another pipeline is chosen beside it: what was asked and said is about the one before.
+  // The page stays when another pipeline is chosen beside it, or gets this name: what was asked and said is about the one before.
   $effect.pre(() => {
-    void [ws, id];
+    void [ws, at, id];
     untrack(() => {
       failed = queued = undefined;
       confirming = asked = false;
@@ -190,7 +194,7 @@
   const resumable = $derived(
     editable && (p?.state === "paused" || (p?.state === "awaiting_owner" && p.owner.id === me.data?.id)),
   );
-  const editor = $derived(resolve("/(app)/w/[ws]/pipelines/[pipeline]/edit", { ws, pipeline: id }));
+  const editor = $derived(resolve("/(app)/w/[ws]/pipelines/[pipeline]/edit", { ws, pipeline: at }));
   const list = $derived(resolve("/(app)/w/[ws]/pipelines", { ws }));
   const remove = () => (confirming = asked = true);
 </script>
@@ -199,7 +203,12 @@
 
 {#snippet jobs()}
   <Lazy load={jobList} loading={Loading}>
-    {#snippet children(JobList)}<JobList {ws} current={id} pipelines failing={last?.state === "failed"} />{/snippet}
+    {#snippet children(JobList)}<JobList
+        {ws}
+        current={known ?? at}
+        pipelines
+        failing={last?.state === "failed"}
+      />{/snippet}
   </Lazy>
 {/snippet}
 
@@ -370,7 +379,7 @@
         </Lazy>
       {/key}
     {:else if shown !== null}
-      {#key shown}
+      {#key `${p.id} ${shown}`}
         <Lazy load={() => import("#lib/pipelines/VersionView.svelte")} loading={Loading}>
           {#snippet children(VersionView)}
             <VersionView {ws} pipeline={id} number={Number(shown)} {editable} />

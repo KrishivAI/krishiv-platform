@@ -3,7 +3,7 @@
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../api/client";
-import { pipelineQuery, pipelinesQuery, runQuery, versionQuery, versionsQuery } from "./queries";
+import { idAt, pipelineQuery, pipelinesQuery, runQuery, versionQuery, versionsQuery } from "./queries";
 
 // Loaded when a read is first refused: the tests wait for what it does, not for its loading.
 beforeAll(() => import("./forget"));
@@ -232,29 +232,6 @@ describe("a pipeline that is gone", () => {
     end();
   });
 
-  it.each([
-    ["read before", true],
-    ["not read before", false],
-  ])("leaves nothing under its name once that is another one's: %s", async (_, known) => {
-    const { now, client, end } = setUp({ orders: ONE });
-    if (known) await client.fetchQuery(pipelineQuery(WS, "orders"));
-    await client.fetchQuery(versionQuery(WS, "orders", 3));
-    await client.fetchInfiniteQuery(versionsQuery(WS, "orders"));
-    await client.fetchQuery(versionQuery(WS, "pl_1", 3));
-    await settled();
-    const kept = (at: string) => client.getQueryData(versionQuery(WS, at, 3).queryKey);
-    now["orders"] = { id: "pl_3", name: "orders" };
-    await client.fetchQuery({ ...pipelineQuery(WS, "orders"), staleTime: 0 });
-    expect(kept("orders")).toBeUndefined();
-    expect(client.getQueryData(versionsQuery(WS, "orders").queryKey)).toBeUndefined();
-    expect(kept("pl_1")).toBeDefined();
-    // What is read by it from now on stays while it is the same one's.
-    await client.fetchQuery(versionQuery(WS, "orders", 3));
-    await client.fetchQuery({ ...pipelineQuery(WS, "orders"), staleTime: 0 });
-    expect(kept("orders")).toBeDefined();
-    end();
-  });
-
   it("leaves the lists also when another one is named list, and that one is no list", async () => {
     const { now, client, two, names, end } = setUp();
     await settled();
@@ -329,4 +306,13 @@ describe("a pipeline that is gone", () => {
     expect(names()).toEqual(left);
     end();
   });
+});
+
+it("a pipeline is known by what was read at its address, or by an address that is an id", () => {
+  const id = "pl_01jde6x3rgf8xsrbaebxn7q37a";
+  expect(idAt("orders", undefined)).toBeUndefined();
+  expect(idAt("orders", { id })).toBe(id);
+  expect(idAt(id, undefined)).toBe(id);
+  // A name may look nearly like one.
+  for (const name of ["pl_orders", id.toUpperCase(), `${id}0`, `x${id}`]) expect(idAt(name, undefined)).toBeUndefined();
 });
