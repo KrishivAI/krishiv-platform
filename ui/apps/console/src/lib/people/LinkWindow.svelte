@@ -26,10 +26,14 @@
   } = $props();
   let open = $state(true);
   const sent = $derived(code.email.outcome === "sent");
+  // A reset link lasts a day: its time is said too.
   const date = $derived(
-    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), day: "numeric", month: "long" }).format(
-      Date.parse(code.expires_at),
-    ),
+    new Intl.DateTimeFormat(locale(), {
+      timeZone: timeZone(),
+      day: "numeric",
+      month: "long",
+      ...(invitation ? {} : { hour: "numeric", minute: "2-digit" }),
+    }).format(Date.parse(code.expires_at)),
   );
   const title = $derived.by(() => {
     if (!invitation) return m.resetTitle();

@@ -83,8 +83,8 @@ Open the person's page:
 
 - **Sign out everywhere** ends their browser sessions and command-line sign-ins, for example after a lost laptop.
 - **Reset sign-in** deletes their password, passkeys, authenticator app and recovery codes, ends every session and
-  token, and gives you a link, shown only once, with which they set up their sign-in again. It is not available for
-  yourself, or for a person who signs in only through an identity provider.
+  token, and gives you a link, shown only once, with which they set up their sign-in again. The link works once and
+  lasts 24 hours. It is not available for yourself, or for a person who signs in only through an identity provider.
 
 The same page changes their name, their teams and their roles in workspaces, and shows what they own.
 

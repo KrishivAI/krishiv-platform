@@ -356,7 +356,9 @@ test("Reset sign-in asks first and shows the reset link once", async ({ page }) 
   await expect(dialog).toContainText("Priya Shah is signed out everywhere, and their tokens stop");
   await dialog.getByRole("button", { name: "Reset" }).click();
   await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveValue(RESET_CODE.url);
-  await expect(page.getByText("The link works once, until December 8. It is shown only now.")).toBeVisible();
+  await expect(
+    page.getByText("The link works once, until November 29 at 5:41 PM. It is shown only now."),
+  ).toBeVisible();
   const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-credentials`);
   expect(sent).toHaveLength(1);
   expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();

@@ -28,7 +28,7 @@ test("a reset of someone's sign-in is worded as a reset, never as an addition", 
   await page.goto("/invite/c0de");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up your sign-in again");
   await expect(
-    page.getByText(/^Dana Ito reset your sign-in to Acme\. .* This link works once, until Dec 1, 2026\.$/),
+    page.getByText(/^Dana Ito reset your sign-in to Acme\. .* This link works once, until Dec 1, 2026, 12:00 PM\.$/),
   ).toBeVisible();
   await expect(page.getByText(/You were added|invited you/)).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Set password and continue" })).toBeVisible();

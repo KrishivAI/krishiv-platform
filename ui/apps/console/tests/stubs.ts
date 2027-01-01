@@ -1282,11 +1282,11 @@ export const explained = (sent: { principal: string; verb: string; object: strin
     : { allowed: false, chain: [link, { object: sent.object, verb: sent.verb, held_by: "missing" }] };
 };
 
-/** `:reset-credentials`' answer: the reset link, shown once, good 7 days. */
+/** `:reset-credentials`' answer: the reset link, shown once, good 24 hours. */
 export const RESET_CODE = {
   code: "rst-priya",
   url: "https://console.example.com/invite/rst-priya",
-  expires_at: "2026-12-08T09:00:00Z",
+  expires_at: "2026-11-29T17:41:00Z",
   email: { outcome: "not_requested" },
 };
 

@@ -64,11 +64,14 @@
   const numbered = $derived(mode === "password" && !reset);
   // A reset of the second step only: the password stays, and the page asks for the one the person has.
   const keeps = $derived(inv?.keeps_password === true);
+  // A reset link lasts a day: its time is said too.
   const until = $derived(
     inv?.expires_at
-      ? new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }).format(
-          new Date(inv.expires_at),
-        )
+      ? new Intl.DateTimeFormat(locale(), {
+          timeZone: timeZone(),
+          dateStyle: "medium",
+          ...(reset ? { timeStyle: "short" } : {}),
+        }).format(new Date(inv.expires_at))
       : undefined,
   );
 
