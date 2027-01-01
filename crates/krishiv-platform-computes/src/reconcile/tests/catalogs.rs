@@ -28,6 +28,19 @@ fn catalogs_are_compared_only_on_a_lone_settled_member() {
         start_turn: Some(1),
         ..lone
     }));
+    // At the end of its idle time it stops; the next start declares the catalog.
+    let mut idle = snap(
+        RUN,
+        vec![MemberRow {
+            idle_since: Some(at(0)),
+            ..m.clone()
+        }],
+        None,
+    );
+    idle.compute.idle_timeout = Some(SignedDuration::from_secs(1));
+    assert!(!compares(&idle));
+    idle.compute.idle_timeout = Some(SignedDuration::from_secs(2));
+    assert!(compares(&idle));
     let closed = MemberRow {
         accepts_new: false,
         ..m.clone()

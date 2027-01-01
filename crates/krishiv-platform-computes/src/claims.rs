@@ -616,6 +616,17 @@ pub async fn next_starts(store: &Store, at: Timestamp) -> Result<Vec<ComputeKey>
     Ok(next)
 }
 
+/// Whether a start waits for a slot, of any organization ([`start_queue::counts`]). A read only.
+///
+/// # Errors
+/// The database.
+pub async fn starts_wait(store: &Store, at: Timestamp) -> Result<bool, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let counts = start_queue::counts(&mut tx, at).await?;
+    tx.commit().await?;
+    Ok(counts.queued > 0)
+}
+
 /// Claims one due compute whose lease is free or lapsed at `now`, for `lease`; the oldest due first. `None` when
 /// nothing is due or every due claim is held. The claim raises the row's epoch.
 ///
@@ -1527,8 +1538,10 @@ impl Fenced {
         Ok(done.rows_affected() == 1)
     }
 
-    /// Records the engine names of the catalogs the member's settings declare: written with its object's reference and
-    /// kept for its life. Only this column, as in [`Fenced::groups_applied`].
+    /// Records the engine names of the catalogs the member's settings declare: written once, before its object is made,
+    /// and kept for its life. A launch that is tried again may find the object of the first try, with the names of then;
+    /// names kept from a try that made none only replace the member once more. Only this column, as in
+    /// [`Fenced::groups_applied`].
     ///
     /// # Errors
     /// The database.
@@ -1539,7 +1552,7 @@ impl Fenced {
     ) -> Result<(), StoreError> {
         let k = self.claim.key;
         sqlx::query(
-            "UPDATE compute_members SET declared_catalogs = $4 \
+            "UPDATE compute_members SET declared_catalogs = coalesce(declared_catalogs, $4) \
              WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
         )
         .bind(k.org_id)
@@ -1824,7 +1837,8 @@ impl Fenced {
     }
 
     /// Stops the compute in intent (a missing certificate): `desired_state = stopped` with `reason`, and
-    /// `start_refusal` as the caller's projection computed it. Bumps the generation.
+    /// `start_refusal` as the caller's projection computed it. Bumps the generation. A replacement the platform asked
+    /// itself goes with it: kept with its slot, it would be a stopped compute's asked start ([`Snapshot::waits`]).
     ///
     /// Written only while the row is still at `generation`, the one the snapshot read: `false` when a person (a
     /// `:start`, a lifted cause) changed it since, and then nothing is written and the pass is due again at once.
@@ -1852,7 +1866,11 @@ impl Fenced {
         )
         .execute(&mut *self.tx)
         .await?;
-        Ok(done.rows_affected() == 1)
+        let stopped = done.rows_affected() == 1;
+        if stopped {
+            self.clear_asked(StartCause::PlatformReplace).await?;
+        }
+        Ok(stopped)
     }
 
     /// Commits the writes and keeps the claim (the pass goes on: a backend call follows). The router's rows follow

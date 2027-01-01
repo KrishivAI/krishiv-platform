@@ -290,6 +290,8 @@ struct FixedSpecs {
     catalogs: Mutex<Option<Vec<String>>>,
     /// What [`Specs::open_work`] answers.
     open: AtomicBool,
+    /// Whether [`Specs::open_work`] was asked after the last [`Specs::activity`].
+    open_read_last: AtomicBool,
 }
 
 impl FixedSpecs {
@@ -316,6 +318,7 @@ impl FixedSpecs {
             admin_trust: AtomicI64::new(0),
             catalogs: Mutex::const_new(None),
             open: AtomicBool::new(false),
+            open_read_last: AtomicBool::new(false),
         }
     }
 
@@ -414,6 +417,7 @@ impl Specs for FixedSpecs {
         _key: &ComputeKey,
         _member: &MemberRow,
     ) -> Result<bool, BackendError> {
+        self.open_read_last.store(true, Ordering::SeqCst);
         Ok(self.open.load(Ordering::SeqCst))
     }
 
@@ -430,6 +434,7 @@ impl Specs for FixedSpecs {
         _compute: &ComputeRow,
         _member: &MemberRow,
     ) -> Result<Activity, BackendError> {
+        self.open_read_last.store(false, Ordering::SeqCst);
         let gate = self.poll_gate.lock().await.take();
         if let Some((entered, open)) = gate {
             entered.notify_one();
@@ -3597,11 +3602,11 @@ async fn with_catalogs(
     let key = compute(db, label, true).await?;
     specs.declare(&["main", "samples"]).await;
     let exec = executor_with(db, fake, clock, Policy::default(), specs);
-    pass(&exec, clock, key, 1).await?;
-    pass(&exec, clock, key, 1).await?;
+    pass_over(&exec, clock, key, 1).await?;
+    pass_over(&exec, clock, key, 1).await?;
     let member = one(&members(db, key).await?)?.0;
     fake.set(member, ObservedState::Running).await;
-    pass(&exec, clock, key, 1).await?;
+    pass_over(&exec, clock, key, 1).await?;
     Ok((key, member))
 }
 
@@ -3717,6 +3722,8 @@ async fn a_statement_during_a_replacement_leaves_it_the_platforms() -> TestResul
         pass(&exec, &clock, key, 2).await?;
         passes += 1;
     }
+    // A statement is recorded before it is sent, so one that begins during the engine's answer is seen.
+    assert!(specs.open_read_last.load(Ordering::SeqCst));
     let asked = start::ask_start(
         &db.store,
         &key,
@@ -3731,6 +3738,117 @@ async fn a_statement_during_a_replacement_leaves_it_the_platforms() -> TestResul
     let iv = intervals(&db, key).await?;
     let kinds: Vec<Option<&str>> = iv.iter().map(|i| i.4.as_deref()).collect();
     assert_eq!(kinds, [Some("person"), Some("platform")]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_replacement_is_not_asked_while_a_start_waits() -> TestResult {
+    let db = TestDb::new().await?;
+    let (fake, clock, specs) = (Fake::default(), Clock::default(), FixedSpecs::busy());
+    let (key, _) = with_catalogs(&db, &fake, &clock, &specs, "ct7").await?;
+    one_slot(&db).await?;
+    let exec = executor_with(&db, &fake, &clock, Policy::default(), &specs);
+    // One start has the slot and another waits for it.
+    let holder = compute(&db, "ct8", true).await?;
+    pass_over(&exec, &clock, holder, 0).await?;
+    let waiting = compute(&db, "ct9", true).await?;
+    pass_over(&exec, &clock, waiting, 0).await?;
+    assert_eq!(
+        entry(&db, waiting).await?.0.map(|e| e.0).as_deref(),
+        Some("queued")
+    );
+
+    specs.idle.store(true, Ordering::SeqCst);
+    specs.declare(&["main", "samples", "sales"]).await;
+    for _ in 0..3 {
+        pass_over(&exec, &clock, key, 11).await?;
+        assert_eq!(entry(&db, key).await?.0, None);
+    }
+    assert_eq!(one(&members(&db, key).await?)?.1, "running");
+
+    // Neither is wanted any more: the replacement goes on.
+    for other in [waiting, holder] {
+        start::ask_stop(&db.store, &other, &CLEAR).await?;
+        pass_over(&exec, &clock, other, 0).await?;
+    }
+    for _ in 0..8 {
+        pass_over(&exec, &clock, key, 11).await?;
+        for new in members(&db, key)
+            .await?
+            .iter()
+            .filter(|m| m.1 == "starting")
+        {
+            fake.set(new.0, ObservedState::Running).await;
+        }
+    }
+    assert_eq!(
+        member_causes(&db, key).await?,
+        ["start", "platform_replace"]
+    );
+    Ok(())
+}
+
+/// The slot is asked with the replacement: computes that all lack one catalog do not fill the queue.
+#[tokio::test]
+async fn one_new_catalog_queues_one_replacement_at_a_time() -> TestResult {
+    let db = TestDb::new().await?;
+    let (fake, clock, specs) = (Fake::default(), Clock::default(), FixedSpecs::busy());
+    let mut keys = Vec::new();
+    for label in ["ct11", "ct12", "ct13"] {
+        keys.push(with_catalogs(&db, &fake, &clock, &specs, label).await?.0);
+    }
+    one_slot(&db).await?;
+    specs.idle.store(true, Ordering::SeqCst);
+    specs.declare(&["main", "samples", "sales"]).await;
+    let exec = executor_with(&db, &fake, &clock, Policy::default(), &specs);
+    // One pass of each: the first gets the slot, the second waits for it, the third asks nothing.
+    pass_over(&exec, &clock, keys[0], 11).await?;
+    for key in &keys[1..] {
+        pass_over(&exec, &clock, *key, 0).await?;
+    }
+    let mut standings = Vec::new();
+    for key in &keys {
+        standings.push(entry(&db, *key).await?.0.map(|e| e.0));
+    }
+    let queued = standings
+        .iter()
+        .filter(|s| s.as_deref() == Some("queued"))
+        .count();
+    assert_eq!(slots_in_use(&db).await?, 1, "{standings:?}");
+    assert_eq!(queued, 1, "{standings:?}");
+    assert_eq!(
+        standings.iter().filter(|s| s.is_none()).count(),
+        1,
+        "{standings:?}"
+    );
+    Ok(())
+}
+
+/// The object of a launch that is tried again may be the first try's, so the member keeps the names of the first.
+#[tokio::test]
+async fn a_launch_that_is_tried_again_keeps_the_catalogs_of_its_first_try() -> TestResult {
+    let db = TestDb::new().await?;
+    let (fake, clock, specs) = (Fake::default(), Clock::default(), FixedSpecs::busy());
+    let key = compute(&db, "ct10", true).await?;
+    specs.declare(&["main"]).await;
+    fake.state.lock().await.create_error = Some(BackendError::Unavailable {
+        reason: "no answer".into(),
+    });
+    let exec = executor_with(&db, &fake, &clock, Policy::default(), &specs);
+    pass(&exec, &clock, key, 1).await?;
+    pass(&exec, &clock, key, 1).await?;
+    fake.state.lock().await.create_error = None;
+    specs.declare(&["main", "sales"]).await;
+    pass(&exec, &clock, key, 11).await?;
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    let kept: Vec<(Uuid, Option<Vec<String>>)> =
+        sqlx::query_as("SELECT id, declared_catalogs FROM compute_members WHERE compute_id = $1")
+            .bind(key.compute_id)
+            .fetch_all(&mut *tx)
+            .await?;
+    tx.commit().await?;
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(kept[0].1.as_deref(), Some(&["main".to_owned()][..]));
     Ok(())
 }
 

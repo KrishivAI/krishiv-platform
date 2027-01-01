@@ -12,16 +12,24 @@
 //! - **A member at work is left alone**: with an open statement, task, pipeline update or client session
 //!   ([`Specs::open_work`]), or a query of any origin ([`Specs::activity`]), nothing is asked and the next pass looks
 //!   again. The same look comes right before the drain, since the replacement may have waited for its start slot; with
-//!   work it is put off. Work that begins after that has the drain's grace period.
+//!   work it is put off. What the platform knows of is read last, so only a statement sent in the moment between that
+//!   read and the drain can be refused, as at a restart.
+//! - **It waits for the starts people ask for**: a replacement's entry in the start queue is ahead of theirs, so none is
+//!   asked while any start waits, and the ask takes its slot or its place in the queue in the same transaction. The
+//!   replacements for one new catalog take the free slots and about one more waits, or a few when passes run at the same
+//!   moment. While the queue is never empty, no replacement is asked.
+//! - **A compute that stops is not replaced**: at the end of its idle time nothing is asked, and any stop by the platform
+//!   withdraws the ask. The next start declares the catalog anyway.
 //! - **A dropped catalog replaces nothing**: the member's declaration then names nothing, and answers so.
 //! - A member whose names are not known (from before they were recorded) is never replaced for them.
 
 use jiff::Timestamp;
 use krishiv_platform_store::StoreError;
+use krishiv_platform_types::log::Cause;
 
 use super::groups::answer;
 use super::{ACTIVITY_BOUND, Activity, ComputeBackend, Executor, Specs, Step};
-use crate::claims::{ComputeClaim, MemberRow, Snapshot, StartCause};
+use crate::claims::{ComputeClaim, MemberRow, Snapshot, StartCause, starts_wait};
 
 impl<B, S, C> Executor<'_, B, S, C>
 where
@@ -45,7 +53,7 @@ where
             Ok(Some(wanted)) => wanted,
             Ok(None) => return Ok(Step::Next),
             Err(reason) => {
-                tracing::warn!(reason, "the workspace's catalogs for a running compute");
+                tracing::warn!(cause = %Cause::new(reason), "the workspace's catalogs for a running compute");
                 return Ok(Step::Next);
             }
         };
@@ -58,6 +66,9 @@ where
             return Ok(Step::Next);
         };
         if wanted.iter().all(|name| declared.contains(name)) {
+            return Ok(Step::Next);
+        }
+        if starts_wait(self.store, (self.clock)()).await? {
             return Ok(Step::Next);
         }
         match self.at_work(claim, snap, m).await? {
@@ -79,9 +90,19 @@ where
             )
             .await?;
         }
+        // The slot in the same transaction: the next compute that lacks the catalog then sees whether this one waits.
+        // One time for both: the wait is found by the time of the admission.
+        let now = (self.clock)();
+        let admitted = written && f.take_slot(StartCause::PlatformReplace, now).await?;
+        let waited = if admitted { f.waited(now).await? } else { None };
         f.commit().await?;
+        self.count_wait(waited);
         // Not written: a person's change came first, and the next pass plans from it.
-        Ok(Step::DueNow)
+        Ok(if written && !admitted {
+            Step::Queued
+        } else {
+            Step::DueNow
+        })
     }
 
     /// The last look before the drain of a replacement the platform asked itself, which may have waited for its start
@@ -107,8 +128,9 @@ where
         Ok(Some(Step::DueNow))
     }
 
-    /// Whether a replacement of `m` now could cut work: what the platform knows of ([`Specs::open_work`]), then what
-    /// the engine reports ([`Specs::activity`]). A question with no answer counts as work: the observation judges a
+    /// Whether a replacement of `m` now could cut work: what the engine reports ([`Specs::activity`]), then what the
+    /// platform knows of ([`Specs::open_work`]), last since a statement is recorded before it is sent and the engine may
+    /// take a while to answer. A question with no answer counts as work: the observation judges a
     /// member that does not answer. `None` when the claim is lost.
     async fn at_work(
         &self,
@@ -116,18 +138,6 @@ where
         snap: &Snapshot,
         m: &MemberRow,
     ) -> Result<Option<bool>, StoreError> {
-        let ask = tokio::time::timeout(ACTIVITY_BOUND, self.specs.open_work(&claim.key, m));
-        let Some(open) = self.guarded(claim, ask).await? else {
-            return Ok(None);
-        };
-        match answer(open) {
-            Ok(false) => {}
-            Ok(true) => return Ok(Some(true)),
-            Err(reason) => {
-                tracing::warn!(reason, "the open work of a running compute");
-                return Ok(Some(true));
-            }
-        }
         let poll = tokio::time::timeout(
             ACTIVITY_BOUND,
             self.specs.activity(&claim.key, &snap.compute, m),
@@ -135,6 +145,16 @@ where
         let Some(polled) = self.guarded(claim, poll).await? else {
             return Ok(None);
         };
-        Ok(Some(!matches!(answer(polled), Ok(Activity::Idle { .. }))))
+        if !matches!(answer(polled), Ok(Activity::Idle { .. })) {
+            return Ok(Some(true));
+        }
+        let ask = tokio::time::timeout(ACTIVITY_BOUND, self.specs.open_work(&claim.key, m));
+        let Some(open) = self.guarded(claim, ask).await? else {
+            return Ok(None);
+        };
+        Ok(Some(answer(open).unwrap_or_else(|reason| {
+            tracing::warn!(cause = %Cause::new(reason), "the open work of a running compute");
+            true
+        })))
     }
 }

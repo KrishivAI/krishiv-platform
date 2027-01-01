@@ -975,6 +975,12 @@ where
         // The member's user, from its row alone (never from `Specs`).
         spec.run_as = row.local_uid;
         if row.backend_ref.is_none() {
+            let Some(mut f) = self.fence(claim).await? else {
+                return Ok(Step::Lost);
+            };
+            f.declares(row.id, &catalog_settings::declared_in(&spec.engine_config))
+                .await?;
+            f.commit().await?;
             let Some(made) = self.guarded(claim, self.backend.create(&spec)).await? else {
                 return Ok(Step::Lost);
             };
@@ -990,8 +996,6 @@ where
             f.update_member(&row, (self.clock)()).await?;
             // What `create` wrote, so the first pass that sees the member running sends no reload.
             f.trust_renewed(row.id, &spec.trust.version(), None).await?;
-            f.declares(row.id, &catalog_settings::declared_in(&spec.engine_config))
-                .await?;
             f.commit().await?;
         }
         let Some(r) = row.backend_ref.clone() else {

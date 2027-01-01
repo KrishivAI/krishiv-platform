@@ -369,7 +369,8 @@ pub fn plan(s: &Snapshot, now: Timestamp, policy: &Policy) -> Plan {
             actions.push(Action::RenewTrust(m.id));
             if m.state == MemberState::Running {
                 actions.push(Action::ApplyGroups(m.id));
-                let settled = s.asked.is_none()
+                let settled = !all_idle
+                    && s.asked.is_none()
                     && s.operation.is_none()
                     && s.start_turn.is_none()
                     && !replacing;
