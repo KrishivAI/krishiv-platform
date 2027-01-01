@@ -23,6 +23,7 @@
   import { datasetHref } from "#lib/pipelines/address.ts";
   import { principalText } from "#lib/pipelines/people.ts";
   import { pipelineQuery, pipelinesKey, runPipeline, runQuery, stopPipeline } from "#lib/pipelines/queries.ts";
+  import { methodText, whyText } from "#lib/pipelines/refresh-text.ts";
   import { runStateText, runStateTone, waitText } from "#lib/pipelines/runs-text.ts";
   import {
     againBody,
@@ -252,6 +253,7 @@
                     </thead>
                     <tbody>
                       {#each refreshes as d (d.name)}
+                        {@const why = d.error_class ?? whyText(d)}
                         <tr>
                           <td class="lead">
                             <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page's own address, with another query -->
@@ -262,9 +264,9 @@
                           <td class="state">
                             <span class={badgeClass(runStateTone(d.state))}>{runStateText(d.state)}</span>
                           </td>
-                          <td class:pr-none={!d.method}>{d.method ?? m.none()}</td>
-                          <td class="pr-reason" class:pr-none={!d.reason && !d.error_class}>
-                            {d.reason ?? d.error_class ?? m.none()}
+                          <td class:pr-none={!d.method}>{d.method ? methodText(d.method) : m.none()}</td>
+                          <td class="pr-reason" class:pr-none={!why}>
+                            {why ?? m.none()}
                           </td>
                         </tr>
                       {/each}

@@ -30,7 +30,16 @@
   import { addressOf } from "./address.ts";
   import { CERTIFIABLE } from "./certification.ts";
   import { queryable } from "./kindnames.ts";
-  import { branchable, HAS_COLUMNS, HAS_LINEAGE, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import {
+    branchable,
+    HAS_COLUMNS,
+    HAS_LINEAGE,
+    keepsVersions,
+    nameParts,
+    SAMPLED,
+    setComment,
+    UPDATED,
+  } from "./objects.ts";
   import { isDefined } from "./definition.ts";
   import { metricDefinition } from "./metricview.ts";
   import { LINEAGE_SERVED } from "./served.ts";
@@ -64,6 +73,7 @@
   const LABELS = {
     files: m.tabFiles,
     overview: m.tabOverview,
+    updates: m.tabUpdates,
     definition: m.tabDefinition,
     columns: m.tabColumns,
     sample: m.tabSample,
@@ -80,6 +90,7 @@
   const shown = $derived<Record<Tab, boolean>>({
     files: kind === "volume",
     overview: true,
+    updates: UPDATED.includes(kind),
     definition: isMetricView || isDefined(kind),
     columns: HAS_COLUMNS.includes(kind) && !(isMetricView && o?.columns === undefined),
     sample: SAMPLED.includes(kind),
@@ -197,6 +208,7 @@
   const columnsView = () => import("./ColumnsView.svelte");
   const detailsView = () => import("./DetailsView.svelte");
   const historyView = () => import("./HistoryView.svelte");
+  const updatesView = () => import("./UpdatesView.svelte");
   const healthView = () => import("./HealthView.svelte");
   const branchesView = () => import("./BranchesView.svelte");
   const certificationNote = () => import("./CertificationNote.svelte");
@@ -367,6 +379,12 @@
       <Lazy load={historyView} loading={Loading}>
         {#snippet children(HistoryView)}
           <HistoryView {ws} id={o.id} name={o.full_name} {dateText} />
+        {/snippet}
+      </Lazy>
+    {:else if tab === "updates"}
+      <Lazy load={updatesView} loading={Loading}>
+        {#snippet children(UpdatesView)}
+          {#key o.id}<UpdatesView {ws} name={o.full_name} />{/key}
         {/snippet}
       </Lazy>
     {:else if tab === "health"}

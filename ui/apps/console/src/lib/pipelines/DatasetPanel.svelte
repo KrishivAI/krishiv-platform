@@ -22,6 +22,7 @@
   import { historyOf } from "./events.ts";
   import { catalogPath, deployedMembers, memberNamed } from "./graph.ts";
   import { eventsQuery, graphQuery } from "./queries.ts";
+  import { methodText, whyText } from "./refresh-text.ts";
   import type { PipelineRun } from "./runs.ts";
   import { runStateText, runStateTone } from "./runs-text.ts";
   import { kindText } from "./text.ts";
@@ -138,13 +139,13 @@
     {/if}
 
     {#if own && refresh}
-      {@const why = refresh.reason ?? refresh.error_class}
+      {@const why = refresh.error_class ?? whyText(refresh)}
       <section aria-labelledby="{uid}-run">
         <h3 id="{uid}-run">{m.thisRun()}</h3>
         <Facts
           items={[
             { label: m.state(), value: runStateText(refresh.state) },
-            ...(refresh.method ? [{ label: m.method(), value: refresh.method }] : []),
+            ...(refresh.method ? [{ label: m.method(), value: methodText(refresh.method) }] : []),
             ...(why ? [{ label: m.reason(), value: why }] : []),
           ]}
         />
@@ -178,7 +179,9 @@
                     <td>
                       <span class={badgeClass(runStateTone(h.state))}>{runStateText(h.state)}</span>
                       {#if h.errorClass}<div class="help">{h.errorClass}</div>{/if}
-                      {#if h.fullRefresh !== undefined}
+                      {#if h.method}<div class="help">{methodText(h.method)}</div>{/if}
+                      {#if h.why}<div class="help">{h.why}</div>
+                      {:else if h.fullRefresh !== undefined}
                         <div class="help">{m.fullRefresh({ reason: h.fullRefresh })}</div>
                       {/if}
                     </td>

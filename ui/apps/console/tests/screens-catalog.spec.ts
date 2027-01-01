@@ -21,6 +21,7 @@ import {
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
 import { pagePictures } from "./page-pictures";
+import { DATASET_PAGE, DATASET_PATH } from "./stubs-datasets";
 import { LINEAGE_PATH, lineagePage } from "./stubs-lineage";
 
 // A person who may create connections, in a workspace that has none.
@@ -93,6 +94,14 @@ pagePictures([
     at: NOW,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
+  },
+  {
+    name: "catalog-updates",
+    path: DATASET_PATH,
+    ready: "orders_by_day",
+    at: NOW,
+    part: "ul[aria-labelledby=u-history]",
+    overrides: DATASET_PAGE,
   },
   {
     name: "catalog-files",

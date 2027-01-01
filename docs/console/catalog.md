@@ -127,6 +127,30 @@ with the same content. Choose **+** on a card to see one step more. On a phone o
 list cannot be read, the console says so and you can go on without it. What can be undone is under
 [Bring back something that was dropped](#bring-back-something-that-was-dropped).
 
+### Materialized views and streaming tables
+
+The **Updates** tab shows whether the data is up to date, when it was last updated, and which pipeline does that.
+**Update now** starts a run of that pipeline for this dataset only. You need access to the pipeline to see its name and
+the button. **Last updates** lists the last 30 days: when, how it was done, how long it took, and why it was done that way or
+why it failed. You need `READ` on the dataset to see that list.
+
+| State | Meaning |
+|---|---|
+| Up to date | Nothing it reads has changed since the last update |
+| Behind its sources | Something it reads has changed since |
+| Updating now | A run is updating it, or is about to |
+| The last update failed | It still has the data of the last good update |
+| Paused | Its pipeline is paused |
+| Not filled yet | No update has filled it |
+| Stopped by an access policy | A policy on it or on its sources keeps it from being updated |
+| Loaded | It was filled, but the platform cannot see whether its source changed since |
+
+| How it was done | Meaning |
+|---|---|
+| First fill | It was empty |
+| Only what changed | Only the changes of its sources were worked in |
+| Computed in full | The whole query ran again. The reason comes from the engine. |
+
 ### Views and functions
 
 The **Definition** tab of a view shows its SQL, once for each SQL dialect it was saved in. You need `READ` on the view

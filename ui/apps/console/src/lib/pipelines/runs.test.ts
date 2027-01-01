@@ -20,7 +20,7 @@ const run = (over: Partial<PipelineRun> = {}): PipelineRun => ({
   requested_by: { kind: "user", id: "u_1" } as PipelineRun["requested_by"],
   ...over,
 });
-const dataset = (name: string, state: string): DatasetRefresh => ({ name, state });
+const dataset = (name: string, state: string): DatasetRefresh => ({ name, state, reasons: [] });
 
 describe("going", () => {
   it("ends with a final state or an end time", () => {

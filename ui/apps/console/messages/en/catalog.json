@@ -180,6 +180,7 @@
   },
   "mvNeedsRead": "You need READ on this metric view to see its definition.",
   "tabOverview": "Overview",
+  "tabUpdates": "Updates",
   "about": "About",
   "query": "Query",
   "copyName": "Copy name",

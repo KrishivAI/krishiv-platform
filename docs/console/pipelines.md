@@ -102,7 +102,8 @@ was asked for. The list and an open run refresh by themselves while a run is und
 
 A run's page has three views. **Datasets** lists its datasets with the state, the method the engine used and the reason.
 **Graph** shows the states in the graph of the version that is deployed now, and says so when the run used another one.
-**Events** lists what happened, newest first, and is kept for 30 days. An error message is
+**Events** lists what happened, newest first, with how and why each dataset was refreshed where the engine says so. It
+is kept for 30 days. An error message is
 shown only to those who may read every source of the pipeline. Two buttons act on the run:
 
 - **Stop** cancels a run that has not started at once. A run under way ends after the dataset it is at. What it has

@@ -11,9 +11,10 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import More from "#lib/states/More.svelte";
-  import { detailOf, eventsOfRun, reaches } from "./events.ts";
+  import { detailOf, eventsOfRun, reaches, whyOf } from "./events.ts";
   import { eventText } from "./flow-text.ts";
   import { eventsQuery } from "./queries.ts";
+  import { methodText } from "./refresh-text.ts";
   import type { PipelineRun } from "./runs.ts";
 
   let {
@@ -62,16 +63,19 @@
               <th scope="col">{m.colEvent()}</th>
               <th scope="col">{m.dataset()}</th>
               <th scope="col">{m.colTime()}</th>
+              <th scope="col">{m.method()}</th>
               <th scope="col">{m.reason()}</th>
             </tr>
           </thead>
           <tbody>
             {#each events as event (event.id)}
+              {@const method = detailOf(event, "method")}
               <tr>
                 <td class="lead">{eventText(event)}</td>
                 <td>{event.dataset ?? ""}</td>
                 <td>{startedText(event.at, now, locale())}</td>
-                <td>{detailOf(event, "error_class") ?? detailOf(event, "reason") ?? ""}</td>
+                <td>{method ? methodText(method) : ""}</td>
+                <td>{detailOf(event, "error_class") ?? whyOf(event) ?? ""}</td>
               </tr>
             {/each}
           </tbody>

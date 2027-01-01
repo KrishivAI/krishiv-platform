@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { detailOf, eventsOfRun, historyOf, reaches, type PipelineEvent } from "./events.ts";
+import { detailOf, eventsOfRun, historyOf, reaches, whyOf, type PipelineEvent } from "./events.ts";
 
 const event = (run: string, seq: number, over: Partial<PipelineEvent> = {}): PipelineEvent => ({
   id: `${run}-${seq}`,
@@ -31,7 +31,25 @@ describe("a run's events", () => {
   });
 });
 
+it("tells why from the engine's words, its codes or the reason of a full refresh", () => {
+  const why = (detail: object) => whyOf(event("a", 1, { detail: detail as never }));
+  expect(why({ reasons: ["A", "B"], reason_text: "In words." })).toBe("In words.");
+  expect(why({ reasons: ["A", 3, "B"] })).toBe("A, B");
+  expect(why({ reasons: "A" })).toBeUndefined();
+  expect(why({ reason: "first run" })).toBe("first run");
+});
+
 describe("a dataset's history", () => {
+  it("has how and why the engine refreshed it, from the last event of the run", () => {
+    const of = { dataset: "main.s.raw" };
+    const events = [
+      event("a", 2, { ...of, detail: { state: "completed", method: "full", reasons: ["A"] } }),
+      event("a", 1, { ...of, detail: { state: "running" } }),
+    ];
+    expect(historyOf(events, "main.s.raw")).toEqual([
+      { run: "a", at: "2026-11-28T10:00:02Z", state: "completed", method: "full", why: "A" },
+    ]);
+  });
   it("has the last state of each run, with the error and the reason for a full refresh", () => {
     const of = { dataset: "Main.S.Raw" };
     const events = [

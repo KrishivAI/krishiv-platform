@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // What happened to a pipeline, as its pages read it: one run's events, and the runs that worked on one dataset.
 import type { components } from "#lib/api/schema.gen.ts";
+import { whyText } from "./refresh-text.ts";
 
 export type PipelineEvent = components["schemas"]["PipelineEvent"];
 
@@ -14,17 +15,41 @@ export function reaches(events: readonly PipelineEvent[], queuedAt: string): boo
   return oldest !== undefined && Date.parse(oldest.at) < Date.parse(queuedAt);
 }
 
+function field({ detail }: PipelineEvent, name: string): unknown {
+  if (typeof detail !== "object" || detail === null || !Object.hasOwn(detail, name)) return undefined;
+  return (detail as Record<string, unknown>)[name];
+}
+
 /** A text field of an event's detail. The detail differs by kind, and more kinds may come. */
-export function detailOf(event: PipelineEvent, field: "state" | "error_class" | "reason"): string | undefined {
-  const { detail } = event;
-  if (typeof detail !== "object" || detail === null || !Object.hasOwn(detail, field)) return undefined;
-  const value = (detail as Record<string, unknown>)[field];
+export function detailOf(
+  event: PipelineEvent,
+  name: "state" | "error_class" | "reason" | "method" | "reason_text",
+): string | undefined {
+  const value = field(event, name);
   return typeof value === "string" && value !== "" ? value : undefined;
 }
 
-export type Refreshed = { run: string; at: string; state: string; errorClass?: string; fullRefresh?: string };
+/** Why the engine refreshed a dataset the way it did, where the event says so. */
+export function whyOf(event: PipelineEvent): string | undefined {
+  const codes = field(event, "reasons");
+  return whyText({
+    reason_text: detailOf(event, "reason_text"),
+    reasons: Array.isArray(codes) ? codes.filter((code) => typeof code === "string") : undefined,
+    reason: detailOf(event, "reason"),
+  });
+}
 
-/** The runs that worked on one dataset, newest first: its last state in each, and why it was computed in full. */
+export type Refreshed = {
+  run: string;
+  at: string;
+  state: string;
+  errorClass?: string;
+  method?: string;
+  why?: string;
+  fullRefresh?: string;
+};
+
+/** The runs that worked on one dataset, newest first: its last state in each, how it was refreshed and why. */
 export function historyOf(events: readonly PipelineEvent[], dataset: string): Refreshed[] {
   const name = dataset.toLowerCase();
   const states = new Map<string, { seq: number; row: Refreshed }>();
@@ -36,7 +61,16 @@ export function historyOf(events: readonly PipelineEvent[], dataset: string): Re
     const state = event.kind === "dataset_state" ? detailOf(event, "state") : undefined;
     if (state === undefined || (states.get(event.run)?.seq ?? -1) >= event.seq) continue;
     const errorClass = detailOf(event, "error_class");
-    const row = { run: event.run, at: event.at, state, ...(errorClass !== undefined && { errorClass }) };
+    const method = detailOf(event, "method");
+    const why = whyOf(event);
+    const row = {
+      run: event.run,
+      at: event.at,
+      state,
+      ...(errorClass !== undefined && { errorClass }),
+      ...(method !== undefined && { method }),
+      ...(why !== undefined && { why }),
+    };
     states.set(event.run, { seq: event.seq, row });
   }
   return [...states.values()].map(({ row }) => {

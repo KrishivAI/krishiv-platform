@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// A materialized view that the pipeline `orders_daily` fills: its page, its state, its updates and its use.
+import type { components } from "../src/lib/api/schema.gen";
+import { lookedUp, OBJECT_ORDER, type Overrides } from "./stubs";
+
+type Schemas = components["schemas"];
+const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const DATASET = `${WS}/datasets/main.sales.orders_by_day`;
+
+export const STATE_API = `GET ${DATASET}/state`;
+export const UPDATES_API = `GET ${DATASET}/refreshes`;
+export const USAGE_API = `GET ${DATASET}/usage`;
+export const RUN_API = `POST ${WS}/pipelines/pl_orders:run`;
+export const DATASET_PATH = "/w/acme/catalog/main/sales/orders_by_day?tab=updates";
+
+export const STATE: Schemas["DatasetState"] = {
+  full_name: "main.sales.orders_by_day",
+  kind: "materialized_view",
+  state: "fresh",
+  refreshing: false,
+  filled: true,
+  last_refresh_at: "2026-11-28T16:41:12Z",
+  last_method: "incremental",
+  seen_at: "2026-11-28T17:10:00Z",
+  pipeline: { id: "pl_orders", name: "orders_daily" },
+};
+
+export const UPDATES: Schemas["DatasetRefreshEntry"][] = [
+  {
+    id: "plu_4",
+    state: "completed",
+    queued_at: "2026-11-28T16:40:58Z",
+    started_at: "2026-11-28T16:41:00Z",
+    committed_at: "2026-11-28T16:41:12Z",
+    ended_at: "2026-11-28T16:41:12Z",
+    method: "incremental",
+    reasons: [],
+  },
+  {
+    id: "plu_3",
+    state: "failed",
+    queued_at: "2026-11-27T05:00:00Z",
+    started_at: "2026-11-27T05:00:02Z",
+    ended_at: "2026-11-27T05:00:06Z",
+    reasons: [],
+    error_class: "DIVIDE_BY_ZERO",
+  },
+  {
+    id: "plu_2",
+    state: "completed",
+    queued_at: "2026-11-26T05:00:00Z",
+    started_at: "2026-11-26T05:00:02Z",
+    committed_at: "2026-11-26T05:00:50Z",
+    ended_at: "2026-11-26T05:00:50Z",
+    method: "full",
+    reason: "CHANGE_FEED_UNAVAILABLE",
+    reasons: ["CHANGE_FEED_UNAVAILABLE", "NON_DETERMINISTIC"],
+    reason_text: "The source keeps no change feed.",
+  },
+  {
+    id: "plu_1",
+    state: "completed",
+    queued_at: "2026-11-25T05:00:00Z",
+    started_at: "2026-11-25T05:00:02Z",
+    committed_at: "2026-11-25T05:00:32Z",
+    ended_at: "2026-11-25T05:00:32Z",
+    method: "initial",
+    reasons: [],
+  },
+];
+
+const USAGE: Schemas["DatasetUsage"] = {
+  days: 30,
+  usage: [{ day: "2026-11-26" }, { day: "2026-11-27", reads: 1200 }, { day: "2026-11-28", reads: 34 }],
+};
+
+export const DATASET_PAGE: Overrides = {
+  ...lookedUp("mv_orders_by_day", "materialized_view", "main.sales.orders_by_day"),
+  [`GET ${WS}/objects/mv_orders_by_day`]: {
+    json: {
+      ...OBJECT_ORDER,
+      id: "mv_orders_by_day",
+      kind: "materialized_view",
+      name: "orders_by_day",
+      full_name: "main.sales.orders_by_day",
+      comment: "Orders by day.",
+      columns: undefined,
+      details: {},
+    },
+  },
+  [STATE_API]: { json: STATE },
+  [UPDATES_API]: { json: { items: UPDATES } },
+  [USAGE_API]: { json: USAGE },
+};
