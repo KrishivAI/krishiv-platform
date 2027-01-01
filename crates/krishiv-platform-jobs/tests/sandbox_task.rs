@@ -82,6 +82,8 @@ struct Manager {
     keeps: u32,
     /// Looks at a sandbox before its fate shows.
     looks: u32,
+    /// The sandbox is still starting, as far as the manager has seen.
+    starting: bool,
     /// The next creates that find the manager unavailable.
     busy: u32,
     /// Stops fail and leave the sandbox running.
@@ -129,6 +131,7 @@ impl Fake {
             stops: Vec::new(),
             keeps: 0,
             looks: 3,
+            starting: false,
             busy: 0,
             stuck: false,
             gone: false,
@@ -159,6 +162,7 @@ impl SandboxService for Fake {
             manager.made = Some(Timestamp::now());
             let state = match manager.fate {
                 Fate::Waits => SandboxState::Requested,
+                _ if manager.starting => SandboxState::Starting,
                 _ => SandboxState::Running,
             };
             let view = view(id, state);
@@ -617,7 +621,7 @@ async fn an_end_before_the_timeout_counts_though_it_is_seen_after() -> TestResul
 
 /// Nothing has run in it, so there is no end to wait for.
 #[tokio::test]
-async fn a_sandbox_that_has_not_started_at_the_timeout_is_stopped_at_once() -> TestResult {
+async fn a_sandbox_that_is_not_made_yet_at_the_timeout_is_stopped_at_once() -> TestResult {
     let mut a = python("a");
     a["timeout_seconds"] = json!(1);
     let (db, w) = run(json!([a])).await?;
@@ -645,12 +649,14 @@ async fn a_sandbox_that_has_not_started_at_the_timeout_is_stopped_at_once() -> T
 }
 
 /// The manager's look after the timeout finds an end before it: the sandbox is not stopped for its deadline, so what it
-/// left is kept and names the model.
+/// left is kept and names the model. So it is for one whose start the manager has not seen to its end.
 #[tokio::test]
 async fn an_end_before_the_timeout_keeps_its_results_though_it_is_seen_after() -> TestResult {
-    for (exit, expected) in [
-        (0, "a 1 succeeded".to_owned()),
-        (1, format!("a 1 failed {MODEL_FAILED}")),
+    for (starting, exit, expected) in [
+        (false, 0, "a 1 succeeded".to_owned()),
+        (false, 1, format!("a 1 failed {MODEL_FAILED}")),
+        (true, 0, "a 1 succeeded".to_owned()),
+        (true, 1, format!("a 1 failed {MODEL_FAILED}")),
     ] {
         let (db, w) = run(json!([{
             "key": "a",
@@ -667,6 +673,7 @@ async fn an_end_before_the_timeout_keeps_its_results_though_it_is_seen_after() -
             {"unique_id": "model.shop.daily", "status": "error", "message": "[X] no"},
         ]});
         fake.lock().results = Some(results.to_string().into_bytes());
+        fake.lock().starting = starting;
         let claim = claim_one(&db).await?;
         let task = SandboxTask {
             executor: executor(&db),
@@ -771,6 +778,8 @@ async fn a_task_that_ended_before_it_was_taken_over_keeps_its_outcome_after_the_
         (ends, 0, Some(30), timed_out.to_owned()),
         (ends, 0, None, timed_out.to_owned()),
         (Fate::Runs, 3, None, timed_out.to_owned()),
+        // It is not repeated for free once its time is over.
+        (Fate::NeverStarts, 0, None, timed_out.to_owned()),
     ] {
         let mut a = python("a");
         a["timeout_seconds"] = json!(60);
@@ -797,6 +806,47 @@ async fn a_task_that_ended_before_it_was_taken_over_keeps_its_outcome_after_the_
         assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
         assert_eq!(first(&db, w).await?, expected);
     }
+    Ok(())
+}
+
+/// The read of the attempt waits for a lock, so how long the attempt runs is known to some seconds only, and the task
+/// ended within them: the database is asked once more.
+#[tokio::test]
+async fn a_slow_answer_of_the_database_does_not_decide_whether_a_task_was_late() -> TestResult {
+    let mut a = python("a");
+    a["timeout_seconds"] = json!(60);
+    let (db, w) = run(json!([a])).await?;
+    let fake = Fake::new(Fate::Ends(End::Exited(0)));
+    let claim = claim_one(&db).await?;
+    let id = new_id();
+    exec(
+        &db,
+        w,
+        &format!(
+            "UPDATE task_attempts SET executor_ref = '{id}', started_at = now() - interval '70 seconds'"
+        ),
+    )
+    .await?;
+    {
+        let mut manager = fake.lock();
+        manager.looks = 0;
+        // A second and a half before the timeout.
+        let mut left = view(id, SandboxState::Running);
+        left.finished_at = Some(jiff::Timestamp::now() - jiff::SignedDuration::from_millis(11_500));
+        manager.sandboxes.insert(id, left);
+    }
+    let mut admin = db.connect_admin().await?;
+    sqlx::raw_sql("BEGIN; LOCK TABLE job_run_events IN ACCESS EXCLUSIVE MODE")
+        .execute(&mut admin)
+        .await?;
+    let release = async {
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        sqlx::raw_sql("COMMIT").execute(&mut admin).await
+    };
+    let (left, released) = tokio::join!(drive(&db, &fake, &claim), release);
+    released?;
+    assert_eq!(left, Left::Ended);
+    assert_eq!(first(&db, w).await?, "a 1 succeeded");
     Ok(())
 }
 

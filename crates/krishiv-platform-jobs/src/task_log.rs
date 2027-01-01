@@ -18,11 +18,10 @@ use std::pin::{Pin, pin};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use krishiv_sandbox_protocol::FileName;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
-use tokio::time::{sleep, timeout};
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::outcome::End;
 use crate::scheduler::{AttemptKey, Holder};
@@ -33,8 +32,6 @@ pub const CHUNK_BYTES: usize = 1 << 20;
 pub const FLUSH_EVERY: Duration = Duration::from_secs(5);
 /// The most bytes the log of one attempt holds, without the line that says that it was cut.
 pub const LOG_BYTES: u64 = 1 << 30;
-/// How many chunks the search for a closing line reads at once.
-const READ_AHEAD: usize = 8;
 /// How long the last lines of an attempt may take.
 pub const CLOSE_WITHIN: Duration = Duration::from_secs(5);
 /// What the log says where it was cut.
@@ -167,6 +164,21 @@ struct LastLine {
     error_class: Option<String>,
     #[serde(default)]
     closing: bool,
+    /// Of a line of a sandbox's output: the chunk of the newest closing line in front of it.
+    #[serde(default)]
+    closed_at: Option<u64>,
+}
+
+/// What the end of a log says about the line that is to close it.
+enum Closed {
+    /// An earlier writer closed it with the same line.
+    Same,
+    /// An earlier writer closed it with another outcome, and nothing is behind that.
+    Other,
+    /// The newest closing line is in this chunk, with output behind it.
+    At(u64),
+    /// Its last line does not tell.
+    Open,
 }
 
 impl LastLine {
@@ -274,8 +286,8 @@ impl<'a> TaskLog<'a> {
     /// line is the one that counts.
     ///
     /// The output of a sandbox can come behind the line of the earlier runner. With `again`, for a runner that took the
-    /// attempt over, the newest closing line counts then, however much output is behind it. A search that takes more than half of the time
-    /// ends without one, and the line is written again.
+    /// attempt over, the newest closing line counts then, however much output is behind it. The search for it has half of
+    /// the time that is left: when it fails or takes longer, the line is written, if need be a second time.
     pub(crate) async fn close(&self, end: &End, again: bool, within: Duration) {
         let (level, message, class) = match end {
             End::Succeeded => ("info", "the task succeeded", None),
@@ -292,13 +304,16 @@ impl<'a> TaskLog<'a> {
             ..Line::default()
         };
         let within = within.min(CLOSE_WITHIN);
+        let until = Instant::now() + within;
         let all = async {
-            // A search that takes too long leaves time for the line.
-            let closed = self.closed_with(&line).await?
-                || again
-                    && timeout(within / 2, self.closed_before(&line))
-                        .await
-                        .unwrap_or(Ok(false))?;
+            let closed = self.closed_with(&line).await?;
+            let search = until.saturating_duration_since(Instant::now()) / 2;
+            let closed = match closed {
+                Closed::Same => true,
+                Closed::At(start) if again => found(search, self.closed_in(start, &line)).await,
+                Closed::Open if again => found(search, self.closed_before(&line)).await,
+                _ => false,
+            };
             if !closed {
                 self.line(&line);
                 self.store_waiting().await?;
@@ -308,44 +323,57 @@ impl<'a> TaskLog<'a> {
         let _ = timeout(within, all).await;
     }
 
-    /// Whether an earlier writer's `line` ends the log. A writer that has lines of its own does not ask.
-    async fn closed_with(&self, line: &Line<'_>) -> Result<bool, LogStoreError> {
+    /// How the log ends, for a writer that closes it with `line`. A writer that has lines of its own does not ask.
+    async fn closed_with(&self, line: &Line<'_>) -> Result<Closed, LogStoreError> {
         let Some(store) = self.store else {
-            return Ok(false);
+            return Ok(Closed::Other);
         };
         let mut end = self.end.lock().await;
-        if end.is_some() || !self.waiting().bytes.is_empty() {
-            return Ok(false);
+        if !self.waiting().bytes.is_empty() {
+            return Ok(Closed::Other);
+        }
+        if end.is_some() {
+            return Ok(Closed::Open);
         }
         let (at, last) = self.find_end(store).await?;
         *end = Some(at);
-        Ok(last.is_some_and(|last| last.says(line)))
+        Ok(match last {
+            Some(last) if last.says(line) => Closed::Same,
+            Some(last) if last.source == "platform" && last.closing => Closed::Other,
+            Some(LastLine {
+                closed_at: Some(start),
+                ..
+            }) => Closed::At(start),
+            _ => Closed::Open,
+        })
     }
 
-    /// Whether the newest closing line says what `line` says, with output behind it.
+    /// Whether the newest closing line says what `line` says, with output behind it, for a log whose last line does not
+    /// tell where that one is.
     async fn closed_before(&self, line: &Line<'_>) -> Result<bool, LogStoreError> {
         let Some(store) = self.store else {
             return Ok(false);
         };
-        if !self.waiting().bytes.is_empty() {
+        match crate::sandbox_output::end_of(store, &self.key)
+            .await?
+            .closed_at
+        {
+            Some(start) => self.closed_in(start, line).await,
+            None => Ok(false),
+        }
+    }
+
+    /// Whether the last closing line of the chunk at `start` says what `line` says.
+    async fn closed_in(&self, start: u64, line: &Line<'_>) -> Result<bool, LogStoreError> {
+        let Some(store) = self.store else {
             return Ok(false);
-        }
-        let chunks = store.chunks(&self.key).await?;
-        let starts: Vec<u64> = chunks.iter().rev().map(|chunk| chunk.start).collect();
-        let bodies = starts.into_iter().map(|start| store.read(&self.key, start));
-        // In the order of the chunks, the newest first.
-        let mut bodies = stream::iter(bodies).buffered(READ_AHEAD);
-        while let Some(body) = bodies.try_next().await? {
-            let mut lines = body.rsplit(|byte| *byte == b'\n');
-            let closing = lines.find_map(|stored| {
-                let stored = serde_json::from_slice::<LastLine>(stored).ok()?;
-                (stored.source == "platform" && stored.closing).then_some(stored)
-            });
-            if let Some(closing) = closing {
-                return Ok(closing.says(line));
-            }
-        }
-        Ok(false)
+        };
+        let body = store.read(&self.key, start).await?;
+        let closing = body.rsplit(|byte| *byte == b'\n').find_map(|stored| {
+            let stored = serde_json::from_slice::<LastLine>(stored).ok()?;
+            (stored.source == "platform" && stored.closing).then_some(stored)
+        });
+        Ok(closing.is_some_and(|closing| closing.says(line)))
     }
 
     /// The end of what is stored, and its last line when that can be read. A log that says that it was cut takes no
@@ -437,6 +465,14 @@ impl<'a> TaskLog<'a> {
         };
         (!waiting.bytes.is_empty()).then(|| waiting.bytes.clone())
     }
+}
+
+/// Whether `search` found the line in time. One that failed found nothing.
+async fn found(
+    within: Duration,
+    search: impl Future<Output = Result<bool, LogStoreError>>,
+) -> bool {
+    matches!(timeout(within, search).await, Ok(Ok(true)))
 }
 
 #[cfg(test)]

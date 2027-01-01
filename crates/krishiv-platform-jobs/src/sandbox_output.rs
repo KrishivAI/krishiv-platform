@@ -5,7 +5,8 @@
 //! The sandbox manager reads the output from its backend and puts it here piece by piece, a piece as one chunk. The
 //! last line of a piece says the place in the output it ends at, so a chunk is stored together with how far it goes:
 //! after a crash the next manager goes on behind it, and no line is stored twice. The runner of the task adds its
-//! closing line when the sandbox is gone.
+//! closing line when the sandbox is gone. Output that comes behind such a line says where the line is, so it is found
+//! from the log's end however much output follows it.
 
 use jiff::Timestamp;
 use krishiv_platform_sandbox_backend::{KeptOutput, OutputPiece, OutputPlace};
@@ -24,6 +25,9 @@ struct Printed<'a> {
     message: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     place: Option<&'a OutputPlace>,
+    /// Beside a place: [`KeptOutput::closed_at`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    closed_at: Option<u64>,
 }
 
 /// What [`end_of`] looks for in a line.
@@ -34,6 +38,11 @@ struct Stored {
     message: String,
     #[serde(default)]
     place: Option<OutputPlace>,
+    #[serde(default)]
+    closed_at: Option<u64>,
+    /// The platform says with it how the attempt ended.
+    #[serde(default)]
+    closing: bool,
 }
 
 /// How far the output is stored in the log of `key`.
@@ -55,8 +64,12 @@ pub async fn end_of(store: &dyn LogStore, key: &LogKey) -> Result<KeptOutput, Lo
                 continue;
             };
             end.full |= line.source == "platform" && line.message == TOO_LARGE;
+            if line.source == "platform" && line.closing {
+                end.closed_at = end.closed_at.or(Some(chunk.start));
+            }
             if line.place.is_some() {
                 end.place = line.place;
+                end.closed_at = end.closed_at.or(line.closed_at);
                 return Ok(end);
             }
         }
@@ -75,10 +88,11 @@ pub async fn append(
     from: &KeptOutput,
     piece: &OutputPiece,
 ) -> Result<Option<KeptOutput>, LogStoreError> {
-    let mut body = lines(piece);
+    let mut body = lines(piece, from.closed_at);
     let mut next = KeptOutput {
         at: from.at,
         place: Some(piece.next.clone()),
+        closed_at: from.closed_at,
         full: false,
     };
     if from.full || from.at + size(&body) > LOG_BYTES {
@@ -87,7 +101,7 @@ pub async fn append(
         if from.full || from.at >= LOG_BYTES {
             return Ok(Some(next));
         }
-        body = line(None, "platform", "error", TOO_LARGE, None);
+        body = line(None, "platform", "error", TOO_LARGE, None, None);
     }
     next.at += size(&body);
     match store.write(key, from.at, body).await? {
@@ -100,17 +114,17 @@ fn size(body: &[u8]) -> u64 {
     body.len() as u64
 }
 
-fn lines(piece: &OutputPiece) -> Vec<u8> {
+fn lines(piece: &OutputPiece, closed_at: Option<u64>) -> Vec<u8> {
     let mut body = Vec::new();
     if piece.lost {
         let place = piece.lines.is_empty().then_some(&piece.next);
-        body.extend(line(None, "platform", "error", LOST, place));
+        body.extend(line(None, "platform", "error", LOST, place, closed_at));
     }
     let last = piece.lines.len().saturating_sub(1);
     for (n, printed) in piece.lines.iter().enumerate() {
         let message = String::from_utf8_lossy(&printed.text);
         let place = (n == last).then_some(&piece.next);
-        body.extend(line(printed.at, "task", "info", &message, place));
+        body.extend(line(printed.at, "task", "info", &message, place, closed_at));
     }
     body
 }
@@ -121,6 +135,7 @@ fn line(
     level: &'static str,
     message: &str,
     place: Option<&OutputPlace>,
+    closed_at: Option<u64>,
 ) -> Vec<u8> {
     let printed = Printed {
         time: at.unwrap_or_else(Timestamp::now).to_string(),
@@ -128,6 +143,7 @@ fn line(
         level,
         message,
         place,
+        closed_at: place.and(closed_at),
     };
     // Strings only: nothing in it can fail to serialize.
     let mut text = serde_json::to_vec(&printed).unwrap_or_default();

@@ -188,7 +188,8 @@ async fn an_ended_task_whose_agent_is_lost_keeps_its_last_line() -> TestResult {
             state.printed = vec!["1"];
             state.printed_last = vec!["2"];
             state.agent_down = true;
-            state.halt_fails = if always { u32::MAX } else { 1 };
+            // As often as one look tries.
+            state.halt_fails = if always { u32::MAX } else { 3 };
             let object = state.objects.get_mut(&key.id).ok_or("not made")?;
             object.observed.state = ObservedState::Ended;
             object.observed.end = Some(End::Exited(0));
@@ -209,6 +210,32 @@ async fn an_ended_task_whose_agent_is_lost_keeps_its_last_line() -> TestResult {
         let kept: &[&str] = if always { &["1"] } else { &["1", "2"] };
         assert_eq!(bench.world.state().log, kept);
     }
+    Ok(())
+}
+
+/// The time for another look is used up, as by results that were asked for again: a halt that fails once still costs no
+/// line.
+#[tokio::test]
+async fn a_halt_that_fails_once_is_tried_again_after_the_time_for_results() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    let ended = bench.now();
+    bench.advance(30);
+    {
+        let mut state = bench.world.state();
+        state.printed = vec!["1"];
+        state.printed_last = vec!["2"];
+        state.agent_down = true;
+        state.halt_fails = 1;
+        let object = state.objects.get_mut(&key.id).ok_or("not made")?;
+        object.observed.state = ObservedState::Ended;
+        object.observed.end = Some(End::Exited(0));
+        object.observed.finished_at = Some(ended);
+    }
+    pass(&manager).await?;
+    assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+    assert_eq!(bench.world.state().log, ["1", "2"]);
     Ok(())
 }
 

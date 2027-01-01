@@ -56,6 +56,8 @@ pub struct KeptOutput {
     pub at: u64,
     /// The place after the last piece kept; `None` before the first.
     pub place: Option<OutputPlace>,
+    /// Where the log's newest closing line is, when one is in it: the start of its chunk. Output can come behind it.
+    pub closed_at: Option<u64>,
     /// The log takes no more.
     pub full: bool,
 }

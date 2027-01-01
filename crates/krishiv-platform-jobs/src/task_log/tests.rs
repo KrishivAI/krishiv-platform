@@ -12,6 +12,12 @@ use crate::outcome::Failure;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
+#[derive(Debug, Clone, Copy)]
+enum Unread {
+    Fails,
+    Hangs,
+}
+
 #[derive(Debug, Default)]
 pub(crate) struct Stored {
     pub(crate) chunks: BTreeMap<u64, Vec<u8>>,
@@ -24,6 +30,10 @@ pub(crate) struct Stored {
     /// Written by another copy just before the next write.
     ahead: Vec<u8>,
     hangs: bool,
+    /// How long a read takes.
+    slow: Duration,
+    /// The chunk at this start is not read: the store fails, or does not answer.
+    unread: Option<(u64, Unread)>,
     lists: u32,
 }
 
@@ -91,7 +101,17 @@ impl LogStore for Memory {
     }
 
     fn read<'a>(&'a self, _: &'a LogKey, start: u64) -> LogFuture<'a, Vec<u8>> {
-        Box::pin(async move { Ok(self.call()?.chunks.get(&start).cloned().unwrap_or_default()) })
+        Box::pin(async move {
+            let slow = self.lock().slow;
+            sleep(slow).await;
+            let unread = self.lock().unread;
+            match unread.filter(|(at, _)| *at == start) {
+                Some((_, Unread::Fails)) => return Err(LogStoreError("not read".to_owned())),
+                Some((_, Unread::Hangs)) => std::future::pending::<()>().await,
+                None => {}
+            }
+            Ok(self.call()?.chunks.get(&start).cloned().unwrap_or_default())
+        })
     }
 
     fn write<'a>(&'a self, _: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
@@ -310,31 +330,61 @@ async fn a_closing_line_is_stored_once_and_another_outcome_goes_behind_it() -> T
     Ok(())
 }
 
-#[tokio::test(start_paused = true)]
-async fn a_closing_line_with_late_output_behind_it_is_not_written_again() -> TestResult {
+/// Puts a line of the task behind what is stored.
+async fn print(store: &Memory, text: &str, next: &str) -> TestResult {
     use krishiv_platform_sandbox_backend::{OutputLine, OutputPiece, OutputPlace};
 
+    let key = log(store).key;
+    let end = crate::sandbox_output::end_of(store, &key).await?;
+    let piece = OutputPiece {
+        lost: false,
+        lines: vec![OutputLine {
+            at: None,
+            text: text.into(),
+        }],
+        next: OutputPlace(next.to_owned()),
+    };
+    let kept = crate::sandbox_output::append(store, &key, &end, &piece).await?;
+    assert!(kept.is_some());
+    Ok(())
+}
+
+/// The closing line of the earlier runner is in a chunk that the store does not give: the log is closed all the same.
+#[tokio::test(start_paused = true)]
+async fn a_log_whose_older_part_is_not_read_gets_its_closing_line() -> TestResult {
+    for unread in [Unread::Fails, Unread::Hangs] {
+        let store = Memory::default();
+        log(&store)
+            .close(&End::Succeeded, false, CLOSE_WITHIN)
+            .await;
+        print(&store, "late", "1").await?;
+        store.lock().unread = Some((0, unread));
+        let asked = Instant::now();
+        log(&store).close(&End::Succeeded, true, CLOSE_WITHIN).await;
+        assert!(asked.elapsed() < CLOSE_WITHIN);
+        assert_eq!(
+            store.messages()?,
+            ["the task succeeded", "late", "the task succeeded"],
+            "{unread:?}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closing_line_with_late_output_behind_it_is_not_written_again() -> TestResult {
     let store = Memory::default();
     log(&store)
         .close(&End::Succeeded, false, CLOSE_WITHIN)
         .await;
     for n in 0..100 {
-        let key = log(&store).key;
-        let end = crate::sandbox_output::end_of(&store, &key).await?;
         // What the task prints is never taken for the platform's line.
         let text = r#"{"source":"platform","level":"info","message":"late","closing":true}"#;
-        let piece = OutputPiece {
-            lost: false,
-            lines: vec![OutputLine {
-                at: None,
-                text: text.into(),
-            }],
-            next: OutputPlace(n.to_string()),
-        };
-        let kept = crate::sandbox_output::append(&store, &key, &end, &piece).await?;
-        assert!(kept.is_some());
+        print(&store, text, &n.to_string()).await?;
     }
     let count = store.messages()?.len();
+    // To read all of it would take longer than the log's end may.
+    store.lock().slow = CLOSE_WITHIN / 10;
     log(&store).close(&End::Succeeded, true, CLOSE_WITHIN).await;
     assert_eq!(store.messages()?.len(), count);
 
@@ -343,5 +393,13 @@ async fn a_closing_line_with_late_output_behind_it_is_not_written_again() -> Tes
         log(&store).close(end, true, CLOSE_WITHIN).await;
     }
     assert_eq!(store.messages()?[count..], ["the task was cancelled"]);
+
+    // The last line is the closing one: one read tells that, however slow the store is.
+    store.lock().slow = CLOSE_WITHIN * 4 / 5;
+    log(&store).close(&End::Succeeded, true, CLOSE_WITHIN).await;
+    assert_eq!(
+        store.messages()?[count..],
+        ["the task was cancelled", "the task succeeded"]
+    );
     Ok(())
 }

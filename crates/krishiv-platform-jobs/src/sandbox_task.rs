@@ -14,8 +14,9 @@
 //! - **The timeout.** The manager looks at a sandbox only now and then, so code may have ended in time without anyone
 //!   having seen it when the timeout passes. The sandbox has the same deadline, and one whose code had ended by then
 //!   stays readable for a while, so the manager's next look says which it was: it is waited for, at most
-//!   [`Timing::close`], before the sandbox is stopped, since a stopped one keeps no files. One that has not started is
-//!   stopped at once. An end before the timeout is the attempt's, whichever copy finds it and however late.
+//!   [`Timing::close`], before the sandbox is stopped, since a stopped one keeps no files. One that is starting is waited
+//!   for as well, since its code may have run without anyone having seen it; one that was only asked for is stopped at
+//!   once. An end before the timeout is the attempt's, whichever copy finds it and however late.
 //! - **No two runners.** Before an end that a retry may follow, and before a cancel is recorded, the sandbox is stopped
 //!   and waited for, at most [`Timing::close`].
 //! - **The log.** The sandbox manager puts what the code prints into the attempt's log ([`crate::sandbox_output`]) and
@@ -55,7 +56,7 @@ use crate::dbt::{self, DbtDefinition};
 use crate::dbt_results;
 use crate::definition::pinned_image;
 use crate::dispatch::Claim;
-use crate::executor::{Ended, Executor, Started};
+use crate::executor::{Asked, Ended, Executor, Started};
 use crate::held::{Held, Stop, now};
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::TaskKind;
@@ -197,8 +198,8 @@ impl SandboxTask<'_> {
             held: Held::new(self.executor, claim, self.timing),
             sandbox: None,
             exit: None,
-            due: None,
             taken_over: false,
+            limit: None,
         };
         let end = match attempt.drive().await {
             Ok(never) => match never {},
@@ -342,11 +343,11 @@ struct Attempt<'a> {
     sandbox: Option<SandboxId>,
     /// What its command exited with, once it has.
     exit: Option<i32>,
-    /// When the attempt's timeout passes or passed, a time of [`now`]; before its zero when the machine was not up yet.
-    /// [`Held::deadline`] is never before this copy took the attempt, and says only how long it goes on.
-    due: Option<SignedDuration>,
     /// An earlier holder stored it, and may have closed the log.
     taken_over: bool,
+    /// The attempt's timeout, known once the attempt was read. [`Held::deadline`] is never before this copy took the
+    /// attempt, and says only how long it goes on.
+    limit: Option<Limit>,
 }
 
 impl Attempt<'_> {
@@ -370,13 +371,14 @@ impl Attempt<'_> {
         } else {
             DEFAULT_TIMEOUT
         });
-        self.due = Some(
-            signed(started.asked)
-                .saturating_add(signed(limit))
-                .saturating_sub(signed(started.running_for)),
-        );
         let deadline = started.asked + limit.saturating_sub(started.running_for);
         self.held.deadline = Some(deadline);
+        let asked = Asked {
+            running_for: started.running_for,
+            sent: started.asked,
+            answered: started.answered,
+        };
+        self.limit = Some(Limit::new(&asked, limit));
         let id = match stored {
             Some(id) => id,
             None => {
@@ -403,8 +405,12 @@ impl Attempt<'_> {
             Some(_) => {
                 self.held.deadline = Some(deadline.max(now() + self.task.timing.close));
                 let view = self.look(key).await?;
+                let late = match &view {
+                    Some(view) => self.ended_late(view).await?,
+                    None => false,
+                };
                 self.held.deadline = Some(deadline);
-                if view.as_ref().is_some_and(|view| ended_late(view, self.due)) {
+                if late || view.as_ref().is_some_and(|view| self.lost_late(view)) {
                     return Err(timed_out().into());
                 }
                 view
@@ -418,7 +424,7 @@ impl Attempt<'_> {
         // A sandbox taken over may be near the end of its own lease: it is kept at once.
         let mut kept = stored.map_or_else(now, |_| Duration::ZERO);
         loop {
-            if let Some(end) = self.seen(&view) {
+            if let Some(end) = self.end_of(&view) {
                 return Err(end.into());
             }
             let retry = self.task.timing.retry;
@@ -435,11 +441,39 @@ impl Attempt<'_> {
         }
     }
 
+    /// [`Limit::late`] for this attempt. While the time that an answer of the database took leaves it open, the
+    /// database is asked again, a few times.
+    async fn ended_late(&mut self, view: &SandboxView) -> Result<bool, Stop> {
+        let (executor, claim) = (self.task.executor, self.claim);
+        for _ in 0..ASK_AGAIN {
+            match self.limit {
+                Some(limit) if limit.leaves_open(view) => {
+                    let asked = self.held.stored(|| executor.running_for(claim)).await?;
+                    self.limit = Some(limit.narrowed(&asked));
+                }
+                _ => break,
+            }
+        }
+        Ok(self.limit.is_some_and(|limit| limit.late(view)))
+    }
+
+    /// Whether the sandbox never ran and the timeout has passed: the attempt is over then, and not repeated for free.
+    fn lost_late(&self, view: &SandboxView) -> bool {
+        self.limit
+            .is_some_and(|limit| limit.passed() > SignedDuration::ZERO)
+            && matches!(outcome(view, self.limit), Some(End::Lost(_)))
+    }
+
+    /// Whether the code is known to have ended by itself before the timeout.
+    fn ended_in_time(&self, view: &SandboxView) -> bool {
+        self.limit.is_some_and(|limit| limit.in_time(view))
+    }
+
     /// The sandbox as it is; `None` when there is none. Asked again while the manager cannot answer.
     async fn look(&mut self, key: SandboxKey) -> Result<Option<SandboxView>, Stop> {
         loop {
             match self.held.renewing(self.task.sandboxes.get(key)).await? {
-                Ok(view) => return Ok(Some(view)),
+                Ok(view) => return Ok(Some(seen(view))),
                 Err(e) if e.code() == ErrorCode::NotFound => return Ok(None),
                 Err(e) => self.again(&e).await?,
             }
@@ -561,19 +595,16 @@ impl Attempt<'_> {
         let rest = || until.checked_sub(now()).filter(|left| !left.is_zero());
         while let Some(left) = rest() {
             let call = timeout(left, self.task.sandboxes.get(key));
-            match self.held.renewing(call).await {
-                Ok(Ok(Ok(view))) if ended_in_time(&view, self.due) => return Ok(self.seen(&view)),
+            let call = self.held.renewing(call).await;
+            match call.map(|answer| answer.map(|view| view.map(seen))) {
+                Ok(Ok(Ok(view))) if self.ended_in_time(&view) => return Ok(self.end_of(&view)),
                 Ok(Ok(Ok(view)))
                     if view.end.is_some() || view.stop.is_some() || view.state.is_final() =>
                 {
                     return Ok(None);
                 }
-                // No code of it has run yet, so none can have ended.
-                Ok(Ok(Ok(view)))
-                    if matches!(view.state, SandboxState::Requested | SandboxState::Starting) =>
-                {
-                    return Ok(None);
-                }
+                // Not made yet, so no code of it can have ended. One that is starting may have run already.
+                Ok(Ok(Ok(view))) if view.state == SandboxState::Requested => return Ok(None),
                 Ok(Ok(Err(e))) if e.code() == ErrorCode::NotFound => return Ok(None),
                 Err(Stop::Left(left)) => return Err(left),
                 // Cancelled: nothing more is waited for.
@@ -591,11 +622,11 @@ impl Attempt<'_> {
     }
 
     /// The end `view` says, its exit code remembered.
-    fn seen(&mut self, view: &SandboxView) -> Option<End> {
+    fn end_of(&mut self, view: &SandboxView) -> Option<End> {
         if let Some(ProcessEnd::Exited(code)) = view.end {
             self.exit = Some(code);
         }
-        outcome(view, self.due)
+        outcome(view, self.limit)
     }
 
     /// The sandbox that has ended, asked for until the manager answers; `None` when there is none.
@@ -603,7 +634,7 @@ impl Attempt<'_> {
         loop {
             let call = timeout(self.task.timing.close, self.task.sandboxes.get(key));
             match self.held.renewing_through_cancel(call).await? {
-                Ok(Ok(view)) => return Ok(Some(view)),
+                Ok(Ok(view)) => return Ok(Some(seen(view))),
                 Ok(Err(e)) if e.code() == ErrorCode::NotFound => return Ok(None),
                 _ => {}
             }
@@ -677,8 +708,8 @@ impl Attempt<'_> {
             }
             if matches!(end, End::TimedOut(_)) {
                 match self.last(key).await {
-                    Ok(Some(view)) if ended_in_time(&view, self.due) => {
-                        end = self.seen(&view).unwrap_or(end);
+                    Ok(Some(view)) if self.ended_in_time(&view) => {
+                        end = self.end_of(&view).unwrap_or(end);
                     }
                     Ok(_) => {}
                     Err(left) => return left,
@@ -755,29 +786,126 @@ fn signed(duration: Duration) -> SignedDuration {
     SignedDuration::try_from(duration).unwrap_or(SignedDuration::MAX)
 }
 
-/// Whether the sandbox's code ended by itself before `due`, a time of [`now`].
-fn ended_in_time(view: &SandboxView, due: Option<SignedDuration>) -> bool {
+/// `view`, as it just came. Code that ended at a time that nobody noted had ended by now: however long the rest takes
+/// from here on, it does not make the end later.
+fn seen(mut view: SandboxView) -> SandboxView {
+    if view.end.is_some() && view.finished_at.is_none() {
+        view.finished_at = Some(Timestamp::now());
+    }
+    view
+}
+
+/// Whether the sandbox's code ended by itself before a timeout that passed `over` ago, or passes in `-over`.
+fn ended_in_time(view: &SandboxView, over: SignedDuration) -> bool {
     let itself = matches!(
         view.end,
         Some(ProcessEnd::Exited(_) | ProcessEnd::Signalled(_) | ProcessEnd::OutOfMemory)
     );
-    let (Some(finished), Some(due)) = (view.finished_at, due) else {
-        return false;
-    };
-    let over = signed(now()).saturating_sub(due);
-    itself && Timestamp::now().duration_since(finished) >= over
+    let ago = view
+        .finished_at
+        .map(|finished| Timestamp::now().duration_since(finished));
+    itself && ago.is_some_and(|ago| ago >= over)
 }
 
-/// Whether the code ran on past `due`, while nobody held the attempt. An end at an unknown time counts as late; how code
-/// ended that nobody knows the end of stays unknown.
-fn ended_late(view: &SandboxView, due: Option<SignedDuration>) -> bool {
-    due.is_some_and(|due| signed(now()) > due)
+/// How often the database is asked again how long an attempt runs, when its first answer came too slowly to tell.
+const ASK_AGAIN: usize = 3;
+
+/// How long an attempt ran at a time of [`now`].
+#[derive(Debug, Clone, Copy)]
+struct Ran {
+    running_for: Duration,
+    at: Duration,
+}
+
+impl Ran {
+    fn until(self, time: Duration) -> Duration {
+        self.running_for + time.saturating_sub(self.at)
+    }
+}
+
+/// An attempt's timeout, and how long the attempt runs. The database took its time somewhere between the question and
+/// the answer, so that is known as a least and a most.
+#[derive(Debug, Clone, Copy)]
+struct Limit {
+    least: Ran,
+    most: Ran,
+    timeout: Duration,
+}
+
+impl Limit {
+    fn new(asked: &Asked, timeout: Duration) -> Self {
+        let ran = |at| Ran {
+            running_for: asked.running_for,
+            at,
+        };
+        Self {
+            least: ran(asked.answered),
+            most: ran(asked.sent),
+            timeout,
+        }
+    }
+
+    /// With one more answer: both hold, so what each says best counts.
+    fn narrowed(self, asked: &Asked) -> Self {
+        let other = Self::new(asked, self.timeout);
+        let time = asked.answered;
+        Self {
+            least: if other.least.until(time) > self.least.until(time) {
+                other.least
+            } else {
+                self.least
+            },
+            most: if other.most.until(time) < self.most.until(time) {
+                other.most
+            } else {
+                self.most
+            },
+            timeout: self.timeout,
+        }
+    }
+
+    /// Whether the code ran on past the timeout, for certain: what the answers of the database leave open counts for
+    /// the task.
+    ///
+    /// Nothing that this copy can read decides that. The code's end is a time of the sandbox's host and the attempt's
+    /// start one of the database. Say an answer took 100 ms. An end at 60.05 s by clocks that agree, and one at 59.95 s
+    /// with the database's clock 100 ms behind, then give the same numbers. So one of the two is judged wrongly, and a
+    /// repeat of work that ended in time does more harm than a success that came late by less than an answer took.
+    fn late(self, view: &SandboxView) -> bool {
+        ended_late(view, self.passed())
+    }
+
+    /// Whether the code ended by itself before the timeout. As in [`Limit::late`], what is open counts for the task.
+    fn in_time(self, view: &SandboxView) -> bool {
+        ended_in_time(view, self.passed())
+    }
+
+    /// How long ago the timeout passed, at least; negative before it. Not from the attempt's deadline: that is never
+    /// before the question, however long the timeout has passed.
+    fn passed(self) -> SignedDuration {
+        self.over(self.least)
+    }
+
+    fn over(self, ran: Ran) -> SignedDuration {
+        signed(ran.until(now())).saturating_sub(signed(self.timeout))
+    }
+
+    /// Whether the code ended in the time between the least and the most, so that either answer may be wrong.
+    fn leaves_open(self, view: &SandboxView) -> bool {
+        ended_late(view, self.over(self.most)) && !ended_late(view, self.passed())
+    }
+}
+
+/// Whether the code ran on past a timeout that passed `over` ago, while nobody held the attempt. An end at an unknown
+/// time counts from when it was [`seen`]; how code ended that nobody knows the end of stays unknown.
+fn ended_late(view: &SandboxView, over: SignedDuration) -> bool {
+    over > SignedDuration::ZERO
         && view.end.is_some_and(|end| end != ProcessEnd::Unknown)
-        && !ended_in_time(view, due)
+        && !ended_in_time(view, over)
 }
 
-/// How the attempt whose timeout passes at `due` ended, when the sandbox says it.
-fn outcome(view: &SandboxView, due: Option<SignedDuration>) -> Option<End> {
+/// How the attempt with the timeout `limit` ended, when the sandbox says it.
+fn outcome(view: &SandboxView, limit: Option<Limit>) -> Option<End> {
     let problem = view.problem.as_ref().map(|p| p.message.as_str());
     if view.state == SandboxState::Refused {
         return Some(failed(
@@ -785,7 +913,7 @@ fn outcome(view: &SandboxView, due: Option<SignedDuration>) -> Option<End> {
             problem.unwrap_or("the task's sandbox may not run"),
         ));
     }
-    if view.stop == Some(StopReason::Deadline) && !ended_in_time(view, due) {
+    if view.stop == Some(StopReason::Deadline) && !limit.is_some_and(|limit| limit.in_time(view)) {
         return Some(timed_out());
     }
     if let Some(end) = view.end {
@@ -816,4 +944,130 @@ fn outcome(view: &SandboxView, due: Option<SignedDuration>) -> Option<End> {
             "the task's sandbox is gone and its exit code is not known",
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const fn seconds(seconds: u64) -> Duration {
+        Duration::from_secs(seconds)
+    }
+
+    #[test]
+    fn an_answer_that_took_long_leaves_open_what_a_second_one_decides() {
+        let base = now();
+        // The attempt ran 61 s of its 60 s when the database looked; the answer came up to 2 s later.
+        let slow = Asked {
+            running_for: seconds(61),
+            sent: base,
+            answered: base + seconds(2),
+        };
+        let limit = Limit::new(&slow, seconds(60));
+        let bounds = |limit: Limit| {
+            let time = base + seconds(4);
+            (limit.least.until(time), limit.most.until(time))
+        };
+        assert_eq!(bounds(limit), (seconds(63), seconds(65)));
+        // One with no delay, from the same attempt: it ran 64 s two seconds after the slow answer.
+        let quick = Asked {
+            running_for: seconds(64),
+            sent: base + seconds(4),
+            answered: base + seconds(4),
+        };
+        assert_eq!(bounds(limit.narrowed(&quick)), (seconds(64), seconds(64)));
+        // A slower one takes nothing away from what is known.
+        let slower = Asked {
+            running_for: seconds(61),
+            sent: base - seconds(5),
+            answered: base + seconds(4),
+        };
+        assert_eq!(bounds(limit.narrowed(&slower)), (seconds(63), seconds(65)));
+    }
+
+    fn exited(finished_at: Option<Timestamp>) -> SandboxView {
+        SandboxView {
+            id: SandboxId::from_uuid(Uuid::nil()),
+            state: SandboxState::Destroyed,
+            endpoint: None,
+            end: Some(ProcessEnd::Exited(0)),
+            stop: None,
+            problem: None,
+            finished_at,
+            results: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_task_seen_ended_before_its_timeout_does_not_get_late_while_the_database_is_asked() {
+        let view = seen(exited(None));
+        assert!(view.finished_at.is_some());
+        // A second look keeps the time of the first.
+        assert_eq!(seen(view.clone()), view);
+        // It ended 40 s ago, and the attempt has now run 70 s of its 60 s.
+        let time = now();
+        let ran = Ran {
+            running_for: seconds(70),
+            at: time,
+        };
+        let limit = Limit {
+            least: ran,
+            most: ran,
+            timeout: seconds(60),
+        };
+        let earlier = exited(
+            view.finished_at
+                .map(|at| at - SignedDuration::from_secs(40)),
+        );
+        assert!(!limit.late(&earlier));
+        // Without a time it counts as ended now, and so does one that is seen only now.
+        assert!(limit.late(&exited(None)));
+        assert!(limit.late(&seen(exited(None))));
+    }
+
+    #[test]
+    fn what_every_answer_leaves_open_counts_for_the_task() {
+        // The attempt started 70 s ago, and every answer of the database takes 20 s.
+        let (time, started) = (now(), Timestamp::now() - SignedDuration::from_secs(70));
+        let limit = Limit {
+            least: Ran {
+                running_for: seconds(60),
+                at: time,
+            },
+            most: Ran {
+                running_for: seconds(80),
+                at: time,
+            },
+            timeout: seconds(60),
+        };
+        for millis in [59_950, 60_050] {
+            let view = exited(Some(started + SignedDuration::from_millis(millis)));
+            assert!(limit.leaves_open(&view), "{millis}");
+            assert!(!limit.late(&view), "{millis}");
+        }
+    }
+
+    #[test]
+    fn a_task_is_late_when_both_bounds_say_so() {
+        let time = now();
+        // The timeout passed 10 to 20 s ago.
+        let limit = Limit {
+            least: Ran {
+                running_for: seconds(70),
+                at: time,
+            },
+            most: Ran {
+                running_for: seconds(80),
+                at: time,
+            },
+            timeout: seconds(60),
+        };
+        for (ended_ago, late, open) in [(30, false, false), (15, false, true), (5, true, false)] {
+            let view = exited(Some(
+                Timestamp::now() - SignedDuration::from_secs(ended_ago),
+            ));
+            assert_eq!(limit.late(&view), late, "{ended_ago}");
+            assert_eq!(limit.leaves_open(&view), open, "{ended_ago}");
+        }
+    }
 }
