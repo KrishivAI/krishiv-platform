@@ -32,7 +32,11 @@
   // svelte-ignore state_referenced_locally
   let idle = $state<number | null>(compute.idle_timeout);
   let open = $state(true);
-  let theirs = $state<string>();
+  /** What each of the two was when the person last saw it: only what differs from that is theirs to send. */
+  // svelte-ignore state_referenced_locally
+  let seen = $state.raw({ size: compute.size, idle: compute.idle_timeout });
+  /** What somebody else made of a value that the person changed too. */
+  let theirs = $state.raw<{ size?: string; idle?: string }>({});
   const usable = $derived(sizes.data?.items.filter((s) => s.available || s.name === base.size) ?? []);
   const live = $derived(base.state !== "stopped" && base.state !== "failed");
 
@@ -44,35 +48,46 @@
       }),
     );
 
-  /** False when the person has to look at the idle stop again. */
+  /** Goes on from the compute as it is now: what the person left alone follows it. False when somebody else changed what
+   *  the person changed too, who then has to look at it again. */
+  function goOnFrom(fresh: Compute): boolean {
+    const both: typeof theirs = {};
+    if (size === seen.size) size = fresh.size;
+    else if (fresh.size !== seen.size && fresh.size !== size) both.size = m.changedBoth({ value: fresh.size });
+    if (idle === seen.idle) idle = fresh.idle_timeout;
+    else if (fresh.idle_timeout !== seen.idle && fresh.idle_timeout !== idle)
+      both.idle = m.changedBoth({ value: idleText(fresh.idle_timeout) });
+    base = fresh;
+    seen = { size: fresh.size, idle: fresh.idle_timeout };
+    theirs = both;
+    return both.size === undefined && both.idle === undefined;
+  }
+  const readAgain = async () => goOnFrom(await computeQuery(ws, base.name).queryFn());
+
+  /** False when the person has to look again. */
   async function saveIdle(): Promise<boolean> {
-    if (idle === base.idle_timeout) return true;
-    const before = base;
     try {
-      base = await patch(before);
+      return goOnFrom(await patch(base));
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 412)) throw e;
-      const fresh = await computeQuery(ws, before.name).queryFn();
-      base = fresh;
-      if (fresh.idle_timeout === idle) return true;
-      if (fresh.idle_timeout !== before.idle_timeout) {
-        theirs = m.changedBoth({ value: idleText(fresh.idle_timeout) });
-        return false;
-      }
-      // A start or stop moved only the version.
-      base = await patch(fresh);
+      if (!(await readAgain())) return false;
+      // A start, a stop or another size moved only the version.
+      return idle === seen.idle || goOnFrom(await patch(base));
     }
-    return true;
   }
 
   let step = $state<"idle" | "size">("idle");
   const save = createMutation(() => ({
     mutationFn: async () => {
-      theirs = undefined;
+      theirs = {};
       step = "idle";
-      if (!(await saveIdle())) return false;
-      if (size === base.size) return true;
+      const withIdle = idle !== seen.idle;
+      if (withIdle && !(await saveIdle())) return false;
+      if (size === seen.size) return true;
       step = "size";
+      // A resize names no version: what this window knows may be old.
+      if (!withIdle && !(await readAgain())) return false;
+      if (size === seen.size) return true;
       await api.POST("/api/v1/w/{ws}/computes/{compute}:resize", {
         params: { path: { ws, compute: base.name } },
         body: { size },
@@ -111,9 +126,9 @@
   {:else if sizes.isError && !sizes.data}
     <ErrorState read error={sizes.error} onRetry={() => void sizes.refetch()} />
   {:else}
-    <SizeRows sizes={usable} bind:value={size} error={sizeError} />
+    <SizeRows sizes={usable} bind:value={size} error={sizeError ?? theirs.size} />
     {#if live && size !== base.size}<p class="muted" role="status">{m.restarts()}</p>{/if}
   {/if}
-  <IdleSelect bind:value={idle} other={base.idle_timeout} error={theirs} />
+  <IdleSelect bind:value={idle} other={base.idle_timeout} error={theirs.idle} />
   <p><a href={resolve("/(app)/w/[ws]/computes/[compute]/edit", { ws, compute: compute.name })}>{m.more()}</a></p>
 </FormDialog>

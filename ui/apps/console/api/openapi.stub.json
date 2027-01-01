@@ -30511,7 +30511,7 @@
                 "type": ["string", "null"]
               },
               "compute": {
-                "description": "The compute's id.",
+                "description": "The compute (`cmp_...`).",
                 "type": ["string", "null"]
               },
               "compute_name": {

@@ -26,7 +26,7 @@ pageGates([
         {
           path: "/w/acme/access?tab=requests",
           ready: "Activity",
-          controls: 24,
+          controls: 26,
           overrides: { ...ACCESS_REQUESTS_PAGE, ...APPROVALS_OVERRIDES },
         },
       ]

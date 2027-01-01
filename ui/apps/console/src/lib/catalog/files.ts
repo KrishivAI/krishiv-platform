@@ -176,6 +176,8 @@ export interface UploadOptions {
   onCheck?: (checked: number) => void;
   /** Called after each part is stored, with the bytes sent so far. */
   onProgress?: (sent: number) => void;
+  /** Called when every byte is there and the file is being made: from now on it cannot be stopped. */
+  onComplete?: () => void;
   /** Replace the file at path only if it is still this version (absent: a new file). */
   ifVersion?: string;
   /** Stops the upload while its bytes are checked and sent. Once they are all there, the file is made and it is too late. */
@@ -289,6 +291,7 @@ export async function uploadFile(
     await abort();
     throw new UploadFailed("stopped");
   }
+  options.onComplete?.();
   try {
     return body(
       await api.POST("/api/v1/w/{ws}/volumes/{vol}/files:complete", {

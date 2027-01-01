@@ -169,6 +169,7 @@ test("a compute that is not metered says so in place of its hours and cost", asy
   await stubApi(page, { [READ]: { json } });
   await page.goto("/w/acme/usage?by=compute");
   const row = page.getByRole("row", { name: /on-prem/ });
+  await expect(row.getByRole("link", { name: "on-prem" })).toHaveAttribute("href", "/w/acme/computes/cmp_own");
   await expect(row.getByText("Not metered", { exact: true })).toBeVisible();
   await expect(row.getByRole("cell", { name: "—", exact: true })).toHaveCount(2);
   await expect(page.getByText("Not metered, so in no hours and no cost here: on-prem.")).toBeVisible();
