@@ -3,7 +3,7 @@
 //! [`CatalogSources`] and [`CatalogTables`] against Postgres, with the rights of a test's choice and
 //! the row filters and column masks of the database.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::error::Error;
 use std::sync::{Arc, Mutex};
 
@@ -68,7 +68,7 @@ impl View for Rights {
         match verb {
             Verb::Read => self.read,
             Verb::Write => self.write,
-            Verb::Create(Kind::Table) => self.create,
+            Verb::Create(Kind::Table | Kind::Schema) => self.create,
             Verb::Manage => self.manage,
             _ => true,
         }
@@ -869,6 +869,54 @@ async fn the_rights_on_a_table_are_the_callers_own() -> TestResult {
 }
 
 #[tokio::test]
+async fn the_rows_of_a_table_are_its_last_commits_for_who_may_read_all_of_it() -> TestResult {
+    let world = World::new().await?;
+    let id = world.table("main.sales.out", Uuid::new_v4()).await?;
+    let rows_of = async |caller: &Caller, table: Uuid| -> Result<Option<u64>, Box<dyn Error>> {
+        let mut tx = world.tx().await?;
+        Ok(world
+            .tables
+            .rows(&mut tx, caller, "main.sales.out", table)
+            .await?)
+    };
+    let rows = async |caller: &Caller| rows_of(caller, id).await;
+    assert_eq!(rows(&world.caller).await?, None, "no commit yet");
+    // Rows, delete files, and whether the summary contradicts itself.
+    for (seq, records, deletes, inconsistent, expected) in [
+        (1_i64, 5_i64, 0_i64, false, Some(5)),
+        (2, 6, 1, false, None),
+        (3, 7, 0, true, None),
+        (4, 8, 0, false, Some(8)),
+    ] {
+        let mut tx = world.tx().await?;
+        sqlx::query(
+            "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+             total_records, total_delete_files, inconsistent) VALUES ($1, $2, $3, $4, $4, 2, $5, $6, $7)",
+        )
+        .bind(world.subject.org_id)
+        .bind(world.subject.workspace_id)
+        .bind(id)
+        .bind(seq)
+        .bind(records)
+        .bind(deletes)
+        .bind(inconsistent)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        assert_eq!(rows(&world.caller).await?, expected, "commit {seq}");
+    }
+    let other = rows_of(&world.caller, Uuid::new_v4()).await?;
+    assert_eq!(other, None, "the name is another table's");
+    let me = world.caller.principal_id;
+    world.rules.set(me, Rights { read: false, ..ALL })?;
+    assert_eq!(rows(&world.caller).await?, None, "no right to read");
+    world.rules.set(me, ALL)?;
+    world.policy(id, "row_filter", "", &[]).await?;
+    assert_eq!(rows(&world.caller).await?, None, "a filter limits them");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_hidden_table_answers_as_a_missing_one() -> TestResult {
     let world = World::new().await?;
     let id = world.table("main.sales.out", Uuid::new_v4()).await?;
@@ -932,5 +980,142 @@ async fn a_datasets_table_is_made_once_as_the_owner() -> TestResult {
         )
         .await;
     refusal_of(other)?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_copy_makes_its_schemas_once_and_leaves_those_of_others() -> TestResult {
+    use krishiv_platform_pipelines::pipelines::NAME_TAKEN;
+    use krishiv_platform_pipelines::seams::CopyTargets;
+
+    async fn make(
+        world: &World,
+        callers: &[Caller],
+        subject: &Subject,
+        catalog: &str,
+        schema: &str,
+    ) -> Result<Result<(), ApiError>, Box<dyn Error>> {
+        let mut tx = world.tx().await?;
+        let wanted = BTreeSet::from([(catalog.to_owned(), schema.to_owned())]);
+        let made = CopyTargets::make(&world.tables, &mut tx, callers, subject, &wanted).await;
+        if made.is_ok() {
+            tx.commit().await?;
+        } else {
+            tx.rollback().await?;
+        }
+        Ok(made)
+    }
+
+    let world = World::new().await?;
+    let (subject, caller) = (&world.subject, &world.caller);
+    world.rules.set(
+        world.caller.principal_id,
+        Rights {
+            create: false,
+            ..ALL
+        },
+    )?;
+    let error = refusal_of(
+        make(
+            &world,
+            std::slice::from_ref(caller),
+            subject,
+            "main",
+            "sales_asha",
+        )
+        .await?,
+    )?;
+    assert_eq!(error.code(), ErrorCode::PermissionDenied);
+    assert!(error.message().contains("`main`"), "{}", error.message());
+
+    // The owner of the copy must be able to make it too, whoever deploys.
+    world.rules.set(world.caller.principal_id, ALL)?;
+    let owner = Caller {
+        principal_id: Uuid::new_v4(),
+        ..*caller
+    };
+    world.rules.set(
+        owner.principal_id,
+        Rights {
+            create: false,
+            ..ALL
+        },
+    )?;
+    let both = [*caller, owner];
+    let error = refusal_of(make(&world, &both, subject, "main", "sales_asha").await?)?;
+    assert_eq!(error.code(), ErrorCode::PermissionDenied);
+    assert!(error.message().contains("its owner"), "{}", error.message());
+
+    make(
+        &world,
+        std::slice::from_ref(caller),
+        subject,
+        "main",
+        "sales_asha",
+    )
+    .await??;
+    let mut tx = world.tx().await?;
+    let row: (Uuid, Option<Uuid>) =
+        sqlx::query_as("SELECT owner_id, copy_of FROM schemas WHERE name = 'sales_asha'")
+            .fetch_one(&mut *tx)
+            .await?;
+    tx.rollback().await?;
+    assert_eq!(row, (subject.owner, Some(subject.pipeline_id)));
+
+    // Its own schema needs no right again.
+    world.rules.set(
+        world.caller.principal_id,
+        Rights {
+            create: false,
+            ..ALL
+        },
+    )?;
+    make(
+        &world,
+        std::slice::from_ref(caller),
+        subject,
+        "main",
+        "sales_asha",
+    )
+    .await??;
+
+    // Neither production's schema nor another copy's.
+    let error = refusal_of(
+        make(
+            &world,
+            std::slice::from_ref(caller),
+            subject,
+            "main",
+            "sales",
+        )
+        .await?,
+    )?;
+    assert_eq!(error.class(), Some(NAME_TAKEN));
+    let other = Subject {
+        pipeline_id: Uuid::new_v4(),
+        ..subject.clone()
+    };
+    let error = refusal_of(
+        make(
+            &world,
+            std::slice::from_ref(caller),
+            &other,
+            "main",
+            "sales_asha",
+        )
+        .await?,
+    )?;
+    assert_eq!(error.class(), Some(NAME_TAKEN));
+    let error = refusal_of(
+        make(
+            &world,
+            std::slice::from_ref(caller),
+            subject,
+            "gone",
+            "sales_asha",
+        )
+        .await?,
+    )?;
+    assert_eq!(error.code(), ErrorCode::NotFound);
     Ok(())
 }

@@ -80,6 +80,10 @@ const ALLOWED: &[(&str, &str)] = &[
     // The pipeline reads are built from fixed column lists and fixed fragments per filter; every value the caller
     // gives is a bound `$n`, never statement text.
     (
+        "crates/krishiv-platform-pipelines/src/copies/mod.rs",
+        "AssertSqlSafe",
+    ),
+    (
         "crates/krishiv-platform-pipelines/src/pipelines.rs",
         "AssertSqlSafe",
     ),
@@ -375,6 +379,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // organization: three ids a row, no content; each is then settled in its own workspace's transaction.
     (
         "crates/krishiv-platform-pipelines/src/sweeper.rs",
+        ".cross_organization()",
+    ),
+    // The end of pipeline copies lists those past their end date, in every organization: three ids a row, no content;
+    // each then goes to the trash in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-pipelines/src/copies/end.rs",
         ".cross_organization()",
     ),
     // The supervisor of continuous pipelines lists those that nobody carries on, in every organization: three ids a

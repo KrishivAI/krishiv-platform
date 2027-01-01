@@ -650,6 +650,13 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reset_second_step", &["reset_person_second_step"]),
     action("person.update", &["update_person"]),
     action("pipeline.confirm_stopped", &[]),
+    action("pipeline.copy", &["copy_pipeline"]),
+    action("pipeline.copy_expire", &[]),
+    changing(
+        "pipeline.copy_extend",
+        &["extend_pipeline_copy"],
+        &[plain("expires_at")],
+    ),
     action("pipeline.create", &["create_pipeline"]),
     action("pipeline.delete", &["delete_pipeline"]),
     action(

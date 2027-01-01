@@ -99,8 +99,128 @@ pub struct Pipeline {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub deleted_at: Option<String>,
+    /// What it is a copy of: only on a copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub copy: Option<PipelineCopy>,
     /// The version of this record, for `If-Match`. It is not the version of the files.
     pub version: u64,
+}
+
+/// What makes a pipeline a copy of another.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineCopy {
+    /// The pipeline it was made from, `pl_…`.
+    pub of: String,
+    /// `per_user` for a person's own copy, `per_pr` for the copy of a pull request.
+    pub kind: String,
+    /// The number of the pull request: only on a `per_pr` copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub pr: Option<u32>,
+    /// How much of the production data it reads: absent when it reads all of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub sampled: Option<PipelineSample>,
+    /// When it was last deployed or changed, RFC 3339 in UTC.
+    pub last_update_at: String,
+    /// When it is deleted with its schemas, RFC 3339 in UTC.
+    pub expires_at: String,
+}
+
+/// The part of the production data that a copy reads.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PipelineSample {
+    /// The share of the rows of each input, in percent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false, value_type = Option<f64>)]
+    pub percent: Option<serde_json::Number>,
+    /// Only the rows from this time on, RFC 3339.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub since: Option<String>,
+}
+
+/// How what a copy has deployed differs from what its pipeline has. It never holds values of rows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct PipelineDiff {
+    /// The pipeline it was made from, `pl_…`.
+    pub of: String,
+    /// Whether another version of that pipeline is live by now than the one the copy's files were compared with. The
+    /// `change` of a dataset is then the one of that earlier version; a deploy of the copy compares again.
+    pub production_moved: bool,
+    /// How much of the production data the copy reads: absent when it reads all of it. With it there are no row counts.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub sampled: Option<PipelineSample>,
+    /// What the list leaves out. The same sentence every time, also when nothing was left out.
+    pub note: String,
+    /// The datasets that the copy builds or no longer has, by name: those with tables that the caller may read, both
+    /// the copy's and production's.
+    pub datasets: Vec<DatasetDiff>,
+}
+
+/// One dataset in a copy and in production.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct DatasetDiff {
+    /// Its name in production.
+    pub name: String,
+    /// The table that the copy writes instead: absent when the copy's files no longer have the dataset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub copy: Option<String>,
+    /// How its definition changed. `unchanged` for one that is built because it reads a changed one, or was chosen.
+    pub change: DatasetClass,
+    /// The columns that differ, by name. Empty when only one side has the dataset.
+    pub columns: Vec<ColumnDiff>,
+    /// How many rows its tables have: absent when that is not known for each of them, or when the caller may not read
+    /// every row.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub rows: Option<RowCounts>,
+}
+
+/// How a column of a copy differs from production.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ColumnChange {
+    /// Only the copy has it.
+    Added,
+    /// Only production has it.
+    Removed,
+    /// It has another type.
+    TypeChanged,
+}
+
+/// A column that is not the same in a copy and in production.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct ColumnDiff {
+    /// Its name.
+    pub name: String,
+    /// What differs.
+    pub change: ColumnChange,
+    /// Its Iceberg type in the copy.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub copy_type: Option<serde_json::Value>,
+    /// Its Iceberg type in production.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub production_type: Option<serde_json::Value>,
+}
+
+/// The rows of a dataset's tables.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct RowCounts {
+    /// Those of the copy's table: absent when the copy does not have the dataset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub copy: Option<u64>,
+    /// Those of production's table: absent when production does not have the dataset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub production: Option<u64>,
 }
 
 /// One version of a pipeline's files. It never changes once saved.
@@ -124,6 +244,33 @@ pub struct PipelineVersion {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub files: Option<Vec<PipelineFile>>,
+}
+
+/// Whom a copy of a pipeline is for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+pub enum Isolate {
+    /// Its caller: each person has one copy of a pipeline.
+    #[serde(rename = "per-user")]
+    PerUser,
+}
+
+/// The copy to make. It writes to schemas of its own and reads everything that it does not build from production. It
+/// needs the right to change the pipeline, because the copy shows its files.
+#[derive(Debug, Clone, PartialEq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CopyPipeline {
+    /// Whom it is for.
+    pub isolate: Isolate,
+    /// The datasets to build, by name; a `+` at the end of one takes everything that reads it too. Without any, and
+    /// without `full`, the copy builds what differs from production and everything that reads it.
+    #[serde(default)]
+    pub select: Vec<String>,
+    /// Builds every dataset.
+    #[serde(default)]
+    pub full: bool,
+    /// The percentage of the rows to read from each production table, above 0 and below 100. All of them without it.
+    #[serde(default)]
+    pub sample: Option<f64>,
 }
 
 /// What to deploy, and what happens to the data of the datasets that changed.

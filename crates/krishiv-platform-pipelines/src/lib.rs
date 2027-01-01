@@ -10,6 +10,7 @@ mod advance;
 pub mod api;
 mod asks;
 mod checks;
+mod copies;
 mod dataset_pages;
 mod dataset_state;
 mod dataset_use;
@@ -44,6 +45,7 @@ pub use advance::{
     COMPUTE_LOST, DRIVER_REPLACED, Progress, RUN_ENDED, RUN_FAILED, RUN_LOST, RUN_STALE,
 };
 pub use checks::NOT_FOUND;
+pub use copies::{COPY_OF_COPY, Ended, MAX_COPIES, NOT_COPYABLE, NOTHING_TO_BUILD};
 pub use dataset_use::Rolled;
 pub use deploy::{DEPLOY_RUNNING, DEPLOY_UNAVAILABLE, NO_OPEN_DEPLOY, VERSION_DIVERGED};
 pub use expectations::Check;

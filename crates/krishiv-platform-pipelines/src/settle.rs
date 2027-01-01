@@ -20,7 +20,8 @@ use crate::deploy::{Deploys, VERSION_DIVERGED};
 use crate::pipelines::Pipelines;
 use crate::seams::{Decision, Deployed, Subject};
 
-/// The class of a deploy that ended before the engine had it.
+/// The class of a deploy that ended before the engine had it, or before its tables were bound because its copy was
+/// deleted.
 pub const DEPLOY_NOT_SENT: &str = "KRISHIV_PIPELINE_DEPLOY_INTERRUPTED";
 
 /// A version that was given to the engine, or was about to be.
