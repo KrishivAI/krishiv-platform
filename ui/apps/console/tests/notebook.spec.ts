@@ -7,7 +7,7 @@
 // its rows and stores them with a `run` ticket; a stored result shows at the next open, a running one is followed.
 // Piece 4: Versions lists the kept versions, opens one read-only and restores it over the head's token.
 import AxeBuilder from "@axe-core/playwright";
-import { expect, test, type Page, type Route } from "@playwright/test";
+import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import {
   NB_FILE,
   NB_VERSIONS,
@@ -870,6 +870,13 @@ test("a result shown as a chart is saved as one with the cell, and goes back to 
   await (await menuItem(page, 1, "Show as a chart")).click();
   await expect(cells(page).nth(1).getByRole("row")).toHaveCount(0);
   await expect(cells(page).nth(1).locator(".nb-out svg").first()).toBeVisible();
+  // On a phone the chart comes first, and its two choices share one row under it.
+  await page.setViewportSize({ width: 390, height: 844 });
+  const top = async (l: Locator) => (await l.boundingBox())?.y ?? Number.NaN;
+  const choice = (name: string) => cells(page).nth(1).getByRole("combobox", { name });
+  await expect.poll(async () => (await top(choice("Across"))) === (await top(choice("Up")))).toBe(true);
+  expect(await top(cells(page).nth(1).locator(".nb-out svg").first())).toBeLessThan(await top(choice("Across")));
+  await page.setViewportSize({ width: 1280, height: 720 });
   await expect.poll(() => relay.puts.length, { timeout: 7_000 }).toBe(1);
   const chart = () =>
     (JSON.parse(relay.puts.at(-1)?.text ?? "{}") as { cells: { metadata: { krishiv?: Json } }[] }).cells[1]?.metadata
@@ -939,6 +946,19 @@ test("on a phone a notebook opens at the cell whose last run failed", async ({ p
   await expect(cell).toContainText("Division by zero.");
   await expect(cell).toBeInViewport({ ratio: 1 });
   await expect(cell).toHaveAttribute("aria-current", "true");
+  const clear = (part: Locator) => async () => {
+    const box = await part.boundingBox();
+    const bar = await page.locator(".actions--bar").boundingBox();
+    return !!box && !!bar && box.y >= 56 && box.y + box.height <= bar.y;
+  };
+  // Its hint comes later and makes it higher: the whole cell stays clear of the buttons.
+  await expect(cell.locator(".k-error .muted")).toBeVisible();
+  await expect.poll(clear(cell)).toBe(true);
+  // Where the cell and its error do not fit together, the error is what shows.
+  await page.setViewportSize({ width: 390, height: 440 });
+  await page.reload();
+  await expect(cell.locator(".k-error .muted")).toBeVisible();
+  await expect.poll(clear(cell.locator(".k-error"))).toBe(true);
 });
 
 test("a notebook does not move to its failed cell once the person uses it, nor on a wide screen", async ({ page }) => {

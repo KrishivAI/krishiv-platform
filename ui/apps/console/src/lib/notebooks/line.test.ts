@@ -28,12 +28,17 @@ describe("the line under a SQL cell", () => {
 
 describe("the line under a Python cell", () => {
   it("follows the run", () => {
-    expect(pythonLine(undefined, false, 0, "en")).toBe("Python");
-    expect(pythonLine({ state: "running", started: 0 }, false, 1_200, "en")).toBe("Python, running for 1 s");
-    expect(pythonLine({ state: "ok", ms: 1_400 }, false, 0, "en")).toBe("Python, 1.4 s");
-    expect(pythonLine({ state: "ok" }, false, 0, "en")).toBe("Python, done");
-    expect(pythonLine({ state: "error" }, false, 0, "en")).toBe("Python, failed");
-    expect(pythonLine({ state: "error" }, true, 0, "en")).toBe("Python, stopped");
+    expect(pythonLine(undefined, undefined, 0, "en")).toBe("Python");
+    expect(pythonLine({ state: "running", started: 0 }, undefined, 1_200, "en")).toBe("Python, running for 1 s");
+    expect(pythonLine({ state: "ok", ms: 1_400 }, undefined, 0, "en")).toBe("Python, 1.4 s");
+    expect(pythonLine({ state: "ok" }, undefined, 0, "en")).toBe("Python, done");
+    expect(pythonLine({ state: "error" }, undefined, 0, "en")).toBe("Python, failed");
+    expect(pythonLine({ state: "error" }, "stopped", 0, "en")).toBe("Python, stopped");
+    expect(pythonLine({ state: "running", started: 0 }, "failed", 1_200, "en")).toBe("Python, running for 1 s");
+  });
+  it("says how an earlier visit's run ended, when not well", () => {
+    expect(pythonLine(undefined, "failed", 0, "en")).toBe("Python, failed");
+    expect(pythonLine(undefined, "stopped", 0, "en")).toBe("Python, stopped");
   });
 });
 

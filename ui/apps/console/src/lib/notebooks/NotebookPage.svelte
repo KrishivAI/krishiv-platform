@@ -542,7 +542,24 @@
     const id = nb?.cells[i]?.id;
     if (id === undefined) return;
     selected = i;
-    cellEls[id]?.scrollIntoView({ block: "start" });
+    const cell = cellEls[id];
+    if (cell) keepInSight(cell);
+  }
+
+  /**
+   * Scrolls to a cell, or to its error where both do not fit. The editors and the error's words get their height
+   * after this, so it is done again with each change for a few seconds, until the person begins.
+   */
+  function keepInSight(cell: HTMLElement): void {
+    const until = performance.now() + 5_000;
+    const sizes = new ResizeObserver(() => {
+      if (gone || begun || performance.now() > until) return sizes.disconnect();
+      cell.scrollIntoView({ block: "start" });
+      const error = cell.querySelector(".k-error");
+      const end = document.querySelector(".actions--bar")?.getBoundingClientRect().top ?? innerHeight;
+      if (error && error.getBoundingClientRect().bottom > end) error.scrollIntoView({ block: "center" });
+    });
+    sizes.observe(cell.parentElement ?? cell);
   }
 
   /** After a reload: the session as it is now, so a kernel started since it was made is attached to. */
@@ -820,8 +837,9 @@
       const kept = sqlStored[c.id];
       return sqlLine(runs[c.id], kept && storedSql(kept), now, locale());
     }
-    const stopped = py?.outputs[c.id]?.items.some((i) => i.type === "error" && i.ename === INTERRUPTED) ?? false;
-    return pythonLine(py?.runs[c.id], stopped, now, locale());
+    const errors = py?.outputs[c.id]?.items.filter((i) => i.type === "error") ?? [];
+    const ended = errors.some((i) => i.ename === INTERRUPTED) ? "stopped" : errors.length > 0 ? "failed" : undefined;
+    return pythonLine(py?.runs[c.id], ended, now, locale());
   }
 
   function tell(c: NotebookCell): void {

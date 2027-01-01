@@ -519,6 +519,7 @@ test("on a phone a notebook opens at its failed Python cell, with the line and t
       ],
     };
   });
+  await expect(cell(page, 3)).toContainText("Python, failed");
   await expect(cell(page, 3)).toContainText("Line 2. Did you mean groupBy?");
   await expect(cell(page, 3)).toHaveAttribute("aria-current", "true");
   await expect(cell(page, 3).getByRole("group", { name: /groupby/ })).toBeInViewport();

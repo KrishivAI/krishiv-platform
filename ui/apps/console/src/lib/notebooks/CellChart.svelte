@@ -14,4 +14,4 @@
   }: { rows: ComponentProps<typeof ResultChart>["rows"]; picked: Picked; onpick: (p: Picked) => void } = $props();
 </script>
 
-<ResultChart {rows} bind:picked={() => picked, onpick} />
+<ResultChart {rows} chartFirst bind:picked={() => picked, onpick} />

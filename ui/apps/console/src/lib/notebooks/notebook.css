@@ -55,6 +55,9 @@
 .nb-cell:first-child {
   margin-top: 0;
 }
+.nb-cell .k-error {
+  scroll-margin: calc(var(--topbar-h) + var(--space-2)) 0 calc(72px + var(--bar-b));
+}
 .nb-cell:focus-visible {
   outline: 2px solid var(--focus);
   outline-offset: 4px;

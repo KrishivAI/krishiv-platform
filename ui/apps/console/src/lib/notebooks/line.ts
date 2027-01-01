@@ -51,9 +51,15 @@ function storedState(stored: StoredSql | undefined): string | undefined {
   return stored.error ? m.failed() : m.ranEarlier();
 }
 
-/** A Python cell's line. `interrupted`: its run ended because the person stopped it. */
-export function pythonLine(run: CellRun | undefined, interrupted: boolean, now: number, locale?: string): string {
-  return line(m.kindPython(), run && pythonState(run, interrupted, now, locale));
+/** A Python cell's line. `ended`: how the run whose output it shows ended, when not well; it may be an earlier visit's. */
+export function pythonLine(
+  run: CellRun | undefined,
+  ended: "stopped" | "failed" | undefined,
+  now: number,
+  locale?: string,
+): string {
+  if (run) return line(m.kindPython(), pythonState(run, ended === "stopped", now, locale));
+  return line(m.kindPython(), ended && (ended === "stopped" ? m.cancelled() : m.failed()));
 }
 
 function pythonState(run: CellRun, interrupted: boolean, now: number, locale?: string): string {
