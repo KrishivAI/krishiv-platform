@@ -82,7 +82,7 @@ describe("member rows", () => {
     expect(["person", "team", "service_principal", "agent", "robot"].map(kindWord)).toEqual([
       "Person",
       "Team",
-      "Service principal",
+      "Service account",
       "Agent",
       "robot",
     ]);
