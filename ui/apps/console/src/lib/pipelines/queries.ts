@@ -93,15 +93,20 @@ export const pipelineQuery = (ws: string, pipeline: string) => ({
 });
 
 /** Keeps what a change of a pipeline answered at every address it was read by: a page opened by its name reads that one,
- *  and the next read may fail. A name it has no more can be another one's: that address is read again when next used. */
+ *  and the next read may fail. A name it has no more can be another one's: a page that is open there shows the change
+ *  until that address is read again, and for the next page nothing is kept there. */
 export function keepPipeline(client: QueryClient, ws: string, now: Pipeline): void {
   client.setQueryData(pipelineQuery(ws, now.id).queryKey, now);
   const read = client.getQueryCache().findAll({
     queryKey: pipelinesKey(ws),
     predicate: ({ queryKey, state }) => queryKey.length === 4 && (state.data as Pipeline | undefined)?.id === now.id,
   });
-  for (const { queryKey } of read)
-    client.setQueryData(queryKey, now, [now.id, now.name].includes(String(queryKey[3])) ? {} : { updatedAt: 0 });
+  for (const query of read) {
+    const { queryKey } = query;
+    if ([now.id, now.name].includes(String(queryKey[3]))) client.setQueryData(queryKey, now);
+    else if (query.isActive()) client.setQueryData(queryKey, now, { updatedAt: 0 });
+    else client.removeQueries({ queryKey, exact: true });
+  }
 }
 
 const ID = /^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
@@ -125,29 +130,44 @@ export const versionsQuery = (ws: string, pipeline: string) => ({
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
 });
 
+/** What the last answer about a version of each pipeline said: whether its files may be read. `at` counts the answers. */
+const said = new WeakMap<QueryClient, Map<string, { at: number; files: boolean }>>();
+let answers = 0;
+
 /** One version; with its files when the person may change the pipeline. One that comes without them says that the person
- *  may not read them any more: the files of its other versions, read before, go too, and those are read again. */
+ *  may not read them any more: the files of its other versions, read before, go too, and those are read again. Answers
+ *  can come in another order than the server gave them: one that another contradicted on its way is asked for anew. */
 export const versionQuery = (ws: string, pipeline: string, number: number) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "version", number] as const,
   queryFn: async (of: { client: QueryClient; queryKey: readonly unknown[]; signal: AbortSignal }) => {
-    const read = await readOf<PipelineVersion>(ws, async () =>
-      body(
-        await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}", {
-          params: { path: { ws, pipeline, number: String(number) } },
-        }),
-      ),
-    )(of);
-    if (!read.files) {
-      const had = {
-        queryKey: [...pipelinesKey(ws), pipeline, "version"],
-        predicate: (q: { state: { data?: unknown } }) => !!(q.state.data as PipelineVersion | undefined)?.files,
-      };
-      for (const { queryKey } of of.client.getQueryCache().findAll(had)) {
-        of.client.setQueryData<PipelineVersion>(queryKey, (v) => v && { ...v, files: undefined });
-        void of.client.invalidateQueries({ queryKey, exact: true });
+    const last = said.get(of.client) ?? new Map<string, { at: number; files: boolean }>();
+    said.set(of.client, last);
+    const all = [...pipelinesKey(ws), pipeline, "version"];
+    for (;;) {
+      const begun = answers;
+      const read = await readOf<PipelineVersion>(ws, async () =>
+        body(
+          await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}", {
+            params: { path: { ws, pipeline, number: String(number) } },
+          }),
+        ),
+      )(of);
+      const files = !!read.files;
+      const other = last.get(all.join("/"));
+      if (other && other.at > begun && other.files !== files) continue;
+      last.set(all.join("/"), { at: ++answers, files });
+      if (!files) {
+        const had = {
+          queryKey: all,
+          predicate: (q: { state: { data?: unknown } }) => !!(q.state.data as PipelineVersion | undefined)?.files,
+        };
+        for (const { queryKey } of of.client.getQueryCache().findAll(had)) {
+          of.client.setQueryData<PipelineVersion>(queryKey, (v) => v && { ...v, files: undefined });
+          void of.client.invalidateQueries({ queryKey, exact: true });
+        }
       }
+      return read;
     }
-    return read;
   },
 });
 

@@ -49,8 +49,13 @@
     enabled: !!id && from !== undefined,
   }));
 
+  /** The name could not be looked up, and what was read at it before may be of one that has another name by now: no text
+   *  is opened for that. */
+  const unsure = $derived(
+    start?.at !== at && pipeline.isError && pipeline.data !== undefined && pipeline.data.id !== at,
+  );
   const failed = $derived(
-    [pipeline, current, ...(from === undefined ? [] : [earlier])].find((q) => q.isError && !q.data),
+    unsure ? pipeline : [pipeline, current, ...(from === undefined ? [] : [earlier])].find((q) => q.isError && !q.data),
   );
   const missing = $derived(failed?.error instanceof ApiError && failed.error.status === 404);
   const ready = $derived(current.data !== undefined && (from === undefined || earlier.data !== undefined));
@@ -76,7 +81,7 @@
     if (refused) start = undefined;
     else if (!pipeline.data) return;
     // The name may be another one's since it was read: the answer on its way says whose text this is.
-    else if (start?.at !== at && pipeline.isFetching) return;
+    else if (start?.at !== at && (pipeline.isFetching || unsure)) return;
     else if (withheld) {
       if (start?.at !== at || start.files) begin(pipeline.data, undefined);
     } else if (ready && current.data && (start?.at !== at || !start.files)) begin(pipeline.data, current.data.files);

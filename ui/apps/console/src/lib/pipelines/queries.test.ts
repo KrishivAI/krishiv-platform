@@ -325,16 +325,21 @@ it("a name the changed pipeline has no more is asked for again, its own addresse
   const B = { id: "pl_2", name: "orders" };
   const get = vi.spyOn(api, "GET").mockResolvedValue({ data: B, response: new Response() } as never);
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: 30_000 } } });
-  for (const address of ["orders", "orders_new"])
+  for (const address of ["orders", "orders_new", "orders_old"])
     client.setQueryData(pipelineQuery(WS, address).queryKey, ONE as never);
+  const open = new QueryObserver(client, pipelineQuery(WS, "orders"));
+  const close = open.subscribe(() => undefined);
   const now = { ...ONE, name: "orders_new" };
   keepPipeline(client, WS, now as never);
   // A page that is open there shows the change until then.
   expect(client.getQueryData(pipelineQuery(WS, "orders").queryKey)).toEqual(now);
+  // Where none is open nothing is kept: the next read may fail.
+  expect(client.getQueryData(pipelineQuery(WS, "orders_old").queryKey)).toBeUndefined();
   expect(await client.fetchQuery(pipelineQuery(WS, "orders_new"))).toEqual(now);
   expect(await client.fetchQuery(pipelineQuery(WS, "pl_1"))).toEqual(now);
   expect(get).not.toHaveBeenCalled();
   expect(await client.fetchQuery(pipelineQuery(WS, "orders"))).toEqual(B);
+  close();
 });
 
 it("a version that comes without its files takes those of the others away, and of no other pipeline", async () => {
@@ -348,6 +353,62 @@ it("a version that comes without its files takes those of the others away, and o
   expect(client.getQueryData(newer)).toEqual({ number: 4, files: undefined });
   expect(client.getQueryState(newer)?.isInvalidated).toBe(true);
   expect(client.getQueryData(other)).toEqual({ number: 4, files });
+});
+
+describe("versions whose answers come in another order than the server gave them", () => {
+  const files = [{ path: "a.sql", content: "SELECT 1" }];
+  /** Every read waits until the test answers it, with the files or without. */
+  function held() {
+    const sent: ((withFiles: boolean) => Promise<unknown>)[] = [];
+    vi.spyOn(api, "GET").mockImplementation(
+      ((_: string, { params }: { params: { path: { number: string } } }) =>
+        new Promise((done) =>
+          sent.push((withFiles) => {
+            const data = { number: Number(params.path.number), ...(withFiles ? { files } : {}) };
+            done({ data, response: new Response() });
+            return settled();
+          }),
+        )) as never,
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+    return { sent, client, at: (n: number) => client.getQueryData(versionQuery(WS, "pl_1", n).queryKey) };
+  }
+
+  it("files that were on their way when another answer withheld them are not kept", async () => {
+    const { sent, client, at } = held();
+    const late = client.fetchQuery(versionQuery(WS, "pl_1", 4));
+    void client.fetchQuery(versionQuery(WS, "pl_1", 3));
+    await sent[1]?.(false);
+    await sent[0]?.(true);
+    expect(at(4)).toBeUndefined();
+    expect(sent).toHaveLength(3);
+    await sent[2]?.(false);
+    expect(await late).toEqual({ number: 4 });
+    expect(at(4)).toEqual({ number: 4 });
+  });
+
+  it("a late answer without files takes none away that were read after it was asked for", async () => {
+    const { sent, client, at } = held();
+    const late = client.fetchQuery(versionQuery(WS, "pl_1", 3));
+    void client.fetchQuery(versionQuery(WS, "pl_1", 4));
+    await sent[1]?.(true);
+    await sent[0]?.(false);
+    expect(at(4)).toEqual({ number: 4, files });
+    await sent[2]?.(true);
+    expect(await late).toEqual({ number: 3, files });
+    expect(at(4)).toEqual({ number: 4, files });
+    expect(sent).toHaveLength(3);
+  });
+
+  it("one asked for after the other was answered counts at once", async () => {
+    const { sent, client, at } = held();
+    void client.fetchQuery(versionQuery(WS, "pl_1", 4));
+    await sent[0]?.(true);
+    void client.fetchQuery(versionQuery(WS, "pl_1", 3));
+    await sent[1]?.(false);
+    expect(at(4)).toEqual({ number: 4, files: undefined });
+    expect(sent).toHaveLength(2);
+  });
 });
 
 it("a pipeline is known by what was read at its address, or by an address that is an id", () => {
