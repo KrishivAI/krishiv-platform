@@ -107,6 +107,12 @@ const does = (t: TaskValues) => [
   t.saved?.run_if ?? "all_succeeded",
 ];
 
+/** What a step works on, without how often and how long it is tried and after which ends of those before it. */
+const body = (t: TaskValues) => {
+  const { saved, ...rest } = own(t);
+  return { ...rest, retries: "", backoff: "", timeoutMin: "", saved: { ...saved, run_if: "", capture_result: "" } };
+};
+
 type Names = ReadonlyMap<string, string>;
 /** A step with the names `name` gives those it follows, its condition reads and its loop's list comes from. */
 const linked = (t: TaskValues, name: (up: string) => string): TaskValues => ({
@@ -135,7 +141,8 @@ const renamed = (all: TaskValues[], to: Names): TaskValues[] =>
 
 /** The steps the other person gave a new name, by their old one. A name is all that tells a step, so one that is gone
  *  and a new one are the same when they do the same after the same steps, or when no others do the same. One that was
- *  given the same new name here, and does the same by now, is the same too, whatever both changed. */
+ *  given the same new name here, and does the same by now, is the same too, whatever both changed. So is one that still
+ *  works on the same there; and then a copy of the old one that stands elsewhere is not it. */
 function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
   const to = new Map<string, string>();
   // By the key each was saved with and not by its name here, and then by the one it has there.
@@ -155,6 +162,12 @@ function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
   };
   const gone = () => was.filter((a) => !to.has(a.key) && !saved(now, a.key));
   const added = () => now.filter((b) => !saved(was, b.key) && !met.has(b.key) && ![...to.values()].includes(b.key));
+  // Their new step of its kind that has the name `a` got here.
+  const claim = (a: TaskValues) => {
+    const t = saved(v, a.key);
+    const o = t && saved(added(), t.key.trim());
+    return o?.kind === a.kind ? o : undefined;
+  };
   // Whether theirs (`b`) may be `a` by a new name: a step not told yet may be any other such one, but no one that is
   // told. Not when another new one of theirs has the name of `a` here and does the same: then it is that one.
   const maybe = (a: TaskValues, b: TaskValues) => {
@@ -162,8 +175,15 @@ function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
     const [was, now] = [open(gone()), open(added())];
     const t = saved(v, a.key);
     const o = t && saved(added(), t.key.trim());
+    const place = (s: TaskValues, name: (up: string) => string) => [
+      behind(linked(s, name)),
+      Object.entries(s.when ?? {})
+        .map(([up, on]) => [name(up), on].join())
+        .sort(),
+    ];
     return (
       same(own(linked(a, was)), own(linked(b, now))) &&
+      ([undefined, b].includes(claim(a)) || same(place(a, was), place(b, now))) &&
       !(o && same(does(linked(t, (up) => was(there(up)))), does(linked(o, now))))
     );
   };
@@ -178,10 +198,17 @@ function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
         .filter((b) => same(own(linked(a, by(to))), own(b)))
         .map((b): [TaskValues, TaskValues] => [a, b]),
     );
-    return (
-      pairs.find(([a, b]) => same(ups(linked(a, by(to))), ups(b))) ??
-      pairs.find(([a, b]) => pairs.every((p) => (p[0] === a) === (p[1] === b)))
+    const exact = pairs.find(([a, b]) => same(ups(linked(a, by(to))), ups(b)));
+    if (exact) return exact;
+    const only = pairs.find(
+      ([a, b]) => [undefined, b].includes(claim(a)) && pairs.every((p) => (p[0] === a) === (p[1] === b)),
     );
+    if (only) return only;
+    for (const a of gone()) {
+      const b = claim(a);
+      if (b && same(body(linked(a, by(to))), body(b))) return [a, b];
+    }
+    return undefined;
   };
   // Asked once more after each, as one that reads it can be the same only then.
   for (;;) {
@@ -363,18 +390,19 @@ function steps(
  *  counts (the first one's time zone is a backfill's): it is theirs, unless it was changed here. */
 function schedules<T>(v: T[], was: T[], now: T[]): T[] {
   // One changed here in its place is the one that was there, also where they moved it.
-  const old = v.map((t, i) => {
-    const o = was[i];
-    const changed = v.length === was.length && !among(was, t) && !among(v, o) && among(now, o);
-    return changed && was.findIndex((w) => same(w, o)) === i ? o : undefined;
-  });
+  const changed = (t: T, i: number) =>
+    v.length === was.length && !among(was, t) && !among(v, was[i]) && was.findIndex((w) => same(w, was[i])) === i;
+  // When theirs has it as it is here, that is the one, and not the one from before, which they may have again.
+  const both = v.map((t, i) => changed(t, i) && among(now, t) && v.filter((o) => same(o, t)).length === 1);
+  const old = v.map((t, i) => (changed(t, i) && !among(now, t) && among(now, was[i]) ? was[i] : undefined));
+  const before = was.map((t, i) => (both[i] ? (v[i] ?? t) : t));
   const stands = v.map((t, i) => old[i] ?? t);
-  const shared = (all: T[]) => all.filter((t) => among(was, t) && among(now, t) && among(stands, t));
-  let out = stands.filter((t) => among(now, t) || !among(was, t));
-  if (same(shared(stands), shared(was))) {
+  const shared = (all: T[]) => all.filter((t) => among(before, t) && among(now, t) && among(stands, t));
+  let out = stands.filter((t) => among(now, t) || !among(before, t));
+  if (same(shared(stands), shared(before))) {
     const order = shared(now);
-    const last = out.findLastIndex((t) => among(was, t));
-    out = out.flatMap((t, i) => (among(was, t) ? order.splice(0, i === last ? order.length : 1) : [t]));
+    const last = out.findLastIndex((t) => among(before, t));
+    out = out.flatMap((t, i) => (among(before, t) ? order.splice(0, i === last ? order.length : 1) : [t]));
   }
   // Each of theirs behind the one it stands behind there.
   now.forEach((t, i) => {

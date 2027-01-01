@@ -606,6 +606,14 @@ describe("rebase: a save after someone else's", () => {
     { what: "the order is theirs", theirs: ["2", "1"], mine: ["1", "2"], out: ["2", "1"] },
     { what: "theirs too with one changed here", theirs: ["2", "7", "1"], mine: ["5", "2"], out: ["2", "7", "5"] },
     { what: "two changed here alike", theirs: ["2", "1"], mine: ["5", "5"], out: ["5", "5"] },
+    { what: "changed by both alike, the old one behind", theirs: ["5", "2", "1"], mine: ["5", "2"], out: ["5", "2"] },
+    { what: "changed by both alike, moved by them", theirs: ["2", "5"], mine: ["5", "2"], out: ["2", "5"] },
+    {
+      what: "new here in front, at the end there",
+      theirs: ["1", "2", "5"],
+      mine: ["5", "1", "2"],
+      out: ["5", "1", "2"],
+    },
   ])("loses no schedule of theirs: $what", ({ theirs, mine, out }) => {
     const job = (hours: string[]): Job => ({
       ...JOB,
@@ -957,6 +965,37 @@ describe("rebase: a save after someone else's", () => {
     const publish = out.find((t) => t.key === "publish");
     expect(out.find((t) => t.key === publish?.after?.[0])).toMatchObject({ statements: ["SELECT 2"] });
   });
+  it.each([
+    ["changed how often it is tried", { retries: 4 }, ["gate", "mine", "copy"]],
+    ["changed when it runs", { run_if: "all_done" as const }, ["gate", "mine", "copy"]],
+    ["changed what it does", { statements: ["INSERT INTO t SELECT 5"] }, ["gate", "mine_2", "copy", "mine"]],
+  ])(
+    "keeps a step behind its guard when both gave it one name and made a copy without one, and they %s",
+    (_, edit, all) => {
+      const before = structuredClone(JOB);
+      const src = { kind: "sql" as const, statements: ["INSERT INTO t SELECT 1"] };
+      const guard = { after: ["gate"], when: { gate: true } };
+      const start = { key: "start", kind: "sql" as const, statements: ["SELECT 0"] };
+      const gate = {
+        key: "gate",
+        kind: "condition" as const,
+        expression: "tasks.start.state == 'succeeded'",
+        after: ["start"],
+      };
+      before.definition.tasks = [start, gate, { key: "src", ...src, ...guard }];
+      const on = structuredClone(before);
+      on.definition.tasks = [start, gate, { key: "mine", ...src, ...guard, ...edit }, { key: "copy", ...src }];
+      const v = jobForm(before);
+      Object.assign(v.tasks[2]!, { key: "mine", statements: ["INSERT INTO t SELECT 9"] });
+      v.tasks.push({ ...emptyTask("copy"), statements: src.statements });
+      settleKeys(v);
+      const { tasks } = definitionOf(rebase(v, before, on));
+      expect(tasks.map((t) => t.key).sort()).toEqual(["start", ...all].sort());
+      expect(tasks.find((t) => t.statements?.[0]?.endsWith("9"))).toMatchObject(guard);
+      expect(tasks.find((t) => t.key === "copy")).toMatchObject({ ...src, after: [] });
+      if (!("statements" in edit)) expect(tasks.find((t) => t.key === "mine")).toMatchObject({ ...guard, ...edit });
+    },
+  );
   it("has a step once that both added alike, when a name is there twice or the names stand in another order", () => {
     const before = structuredClone(JOB);
     before.definition.tasks = [
