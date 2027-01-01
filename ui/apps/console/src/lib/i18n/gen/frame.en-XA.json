@@ -22,19 +22,10 @@
     "other": "[{count} réqüéštš wáîtîñg ········]"
   },
   "waitingMore": "[{count} ör möré réqüéštš wáîtîñg ···········]",
-  "docs": "[Döçš ·]",
-  "helpNotices": "[Öpéñ šöürçé ñötîçéš ······]",
-  "helpSetup": "[Šét üp wîth ýöür ágéñt ·······]",
-  "helpVersions": "[Krîšhîv Dátá Plátförm {platform}, ÅPÎ {api} ················]",
-  "theme": "[Thémé ·]",
-  "themeSystem": "[Šýštém ·]",
-  "themeLight": "[Lîght ·]",
-  "themeDark": "[Dárk ·]",
   "profile": "[Šîgñéd îñ áš {name}. Pröfîlé áñd šîgñ öüt ···············]",
   "myProfile": "[Mý pröfîlé ··]",
   "myTokens": "[Mý tökéñš ··]",
   "signOut": "[Šîgñ öüt ··]",
-  "signOutEverywhere": "[Šîgñ öüt évérýwhéré ······]",
   "signOutUnsaved": "[Šömé öf ýöür wörk héré îš ñöt šávéd, áñd šîgñîñg öüt löšéš ît. Šîgñ öüt? ···························]",
   "signOutFailed": "[Šîgñ-öüt dîd ñöt fîñîšh: ýöü áré štîll šîgñéd îñ. Trý ágáîñ. ······················]",
   "menuHome": "[Hömé ·]",
@@ -67,10 +58,5 @@
   "viewPeople": "[Péöplé ·]",
   "viewGroups": "[Gröüpš ·]",
   "viewRequests": "[Åççéšš réqüéštš ····]",
-  "viewReach": "[Whö çáñ réáçh whát ······]",
-  "homeMorning": "[Gööd mörñîñg, {name} ······]",
-  "homeAfternoon": "[Gööd áftérñööñ, {name} ·······]",
-  "homeEvening": "[Gööd évéñîñg, {name} ······]",
-  "homeNewQuery": "[Ñéw qüérý ··]",
-  "homeLoadData": "[Löád dátá ··]"
+  "viewReach": "[Whö çáñ réáçh whát ······]"
 }

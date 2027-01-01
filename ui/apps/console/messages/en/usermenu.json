@@ -1,0 +1,11 @@
+{
+  "docs": "Docs",
+  "helpNotices": "Open source notices",
+  "helpSetup": "Set up with your agent",
+  "helpVersions": "Krishiv Data Platform {platform}, API {api}",
+  "theme": "Theme",
+  "themeSystem": "System",
+  "themeLight": "Light",
+  "themeDark": "Dark",
+  "signOutEverywhere": "Sign out everywhere"
+}

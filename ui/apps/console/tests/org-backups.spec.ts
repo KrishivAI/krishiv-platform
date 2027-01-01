@@ -83,7 +83,7 @@ test("a schedule is saved with the version read, and the page shows it", async (
   await expect(field(page, "How often")).toHaveValue("daily");
   await field(page, "How often").selectOption("weekly");
   await field(page, "Day of the week").selectOption("1");
-  await field(page, "Time").fill("01:30");
+  await field(page, "At").fill("01:30");
   await field(page, "Time zone").selectOption("Asia/Tokyo");
   await field(page, "Backups to keep").fill("14");
   await field(page, "Where backups are kept").selectOption("offsite");
@@ -153,10 +153,10 @@ test("a change by someone else is said, what was typed stays, and the next save 
       { json: { ...theirs, cron: "0 5 * * *", version: 10 } },
     ],
   });
-  await field(page, "Time").fill("05:00");
+  await field(page, "At").fill("05:00");
   await save(page).click();
   await expect(form(page).getByRole("alert")).toContainText("“0 2 * * *” in UTC, 30 kept");
-  await expect(field(page, "Time")).toHaveValue("05:00");
+  await expect(field(page, "At")).toHaveValue("05:00");
   await save(page).click();
   await expect(form(page)).toHaveCount(0);
   await expect(row(page, "Schedule")).toContainText("Every day at 5:00\u202fAM, 30 kept");

@@ -23,6 +23,7 @@ org/agents/{agent}:resume
 org/agents/{agent}:suspend
 org/agents/{agent}:transfer
 org/grants
+org/mail:test
 org/oidc-providers
 org/oidc-providers/{provider}:test
 org/operations/{op}:cancel

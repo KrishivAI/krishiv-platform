@@ -1,0 +1,7 @@
+{
+  "homeMorning": "Good morning, {name}",
+  "homeAfternoon": "Good afternoon, {name}",
+  "homeEvening": "Good evening, {name}",
+  "homeNewQuery": "New query",
+  "homeLoadData": "Load data"
+}

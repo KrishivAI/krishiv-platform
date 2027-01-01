@@ -37,7 +37,6 @@
   import * as m from "#lib/i18n/gen/system.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { madeText, scheduleText } from "#lib/org/backup-words.ts";
-  import BackupRefusal from "#lib/org/BackupRefusal.svelte";
   import { backupsQuery, failureText, scheduleQuery, standingOf, stateText } from "#lib/org/backups.ts";
   import { workspacesQuery } from "#lib/session.ts";
   import { computesLine } from "#lib/settings/computes-line.ts";
@@ -140,6 +139,7 @@
 
   let changing = $state(false);
   const scheduleWindow = () => import("#lib/org/BackupScheduleWindow.svelte");
+  const backupRefusal = () => import("#lib/org/BackupRefusal.svelte");
   const setUp = () => import("#lib/org/BackupSetUp.svelte");
   async function reread() {
     const fresh = await schedule.refetch();
@@ -178,7 +178,12 @@
     bar={failed !== undefined}
   />
 
-  {#if refusal}<BackupRefusal text={refusal.text} hint={refusal.hint} />{/if}
+  {#if refusal}
+    {@const { text, hint } = refusal}
+    <Lazy load={backupRefusal}>
+      {#snippet children(BackupRefusal)}<BackupRefusal {text} {hint} />{/snippet}
+    </Lazy>
+  {/if}
   {#if asked}
     <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{b.nowDone()}</div>
   {/if}

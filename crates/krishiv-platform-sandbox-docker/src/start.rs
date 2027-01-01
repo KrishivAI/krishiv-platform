@@ -153,6 +153,13 @@ pub(crate) fn agent_config(
     toward: IpAddr,
     proxied: bool,
 ) -> Result<Vec<u8>, SandboxError> {
+    // The agent goes by the name alone, so one name for both would give a session's ingress the control channel.
+    if spec.ingress_from.is_some() && config.callers.data.as_ref() == Some(&config.callers.control)
+    {
+        return Err(invalid(
+            "the caller of a session's ports has the name of the caller that controls sandboxes",
+        ));
+    }
     let any = match toward {
         IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
         IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
@@ -185,11 +192,12 @@ pub(crate) fn agent_config(
             key: identity.key,
             client_ca: config.callers.ca.clone(),
             control: config.callers.control.clone(),
-            data: config
-                .callers
-                .data
-                .clone()
-                .filter(|_| spec.ingress_from.is_some()),
+            // Never both: a spec with an ingress role is a session, and `manager_files` is for tasks.
+            data: if spec.ingress_from.is_some() {
+                config.callers.data.clone()
+            } else {
+                spec.manager_files.then(|| config.callers.control.clone())
+            },
             local_callers: false,
         },
         identity_dir: own("identity"),
