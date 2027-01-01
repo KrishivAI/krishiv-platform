@@ -7,7 +7,6 @@ import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
 import * as m from "#lib/i18n/gen/frame.ts";
-import { consolePath } from "#lib/nav.ts";
 import { applyTheme, asTheme, type Theme } from "#lib/theme.ts";
 
 export function themeLabel(t: Theme): string {
@@ -40,9 +39,9 @@ export async function setTheme(client: QueryClient, next: Theme): Promise<void> 
 }
 
 /**
- * Signs out, then loads the sign-in page from the server, so nothing of the session stays in this tab's memory. It
- * leaves only once the server ended the session (or answers `401`: there was none); a failed call keeps the page and
- * tells `failed` the error, for the frame to say the session is still open.
+ * Asks about unsaved work, signs out, then loads the sign-in page from the server, so nothing of the session stays in
+ * this tab's memory. It leaves only once the server ended the session (or answers `401`: there was none); a failed call
+ * keeps the page and tells `failed` the error, for the frame to say the session is still open.
  */
 export async function signOut(
   client: QueryClient,
@@ -50,15 +49,27 @@ export async function signOut(
   failed: (error: Error | undefined) => void,
 ): Promise<void> {
   failed(undefined);
+  let leave: () => void;
   try {
-    if (everywhere) await api.POST("/api/v1/me/sessions:revoke-all");
-    else await api.POST("/api/v1/auth/sign-out");
+    // Loaded by the sign-out alone: every page lists what the menu and the palette load at once.
+    const [{ maySignOut, whileStill }, { leaveSession }] = await Promise.all([
+      import("#lib/unsaved.ts"),
+      import("#lib/session-over.ts"),
+    ]);
+    leave = leaveSession;
+    if (!maySignOut()) return;
+    await whileStill(async () => {
+      try {
+        if (everywhere) await api.POST("/api/v1/me/sessions:revoke-all");
+        else await api.POST("/api/v1/auth/sign-out");
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 401)) throw e;
+      }
+    });
   } catch (e) {
-    if (!(e instanceof ApiError && e.status === 401)) {
-      failed(e instanceof Error ? e : new Error(String(e)));
-      return;
-    }
+    failed(e instanceof Error ? e : new Error(String(e)));
+    return;
   }
   client.clear();
-  location.assign(consolePath("/login"));
+  leave();
 }

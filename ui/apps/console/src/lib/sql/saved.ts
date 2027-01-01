@@ -5,6 +5,7 @@
 // KRISHIV_FILE_CHANGED`: the tab stops saving and says "Changed since you opened it"; nothing is written over
 // another's change without the person's word. No browser framework here, so the controller is tested with plain
 // timers.
+import { samePerson, sameSession } from "#lib/person.ts";
 
 /** The volume of My files. */
 export const MY_FILES = "me.files";
@@ -15,8 +16,10 @@ export const UNTITLED = "Untitled";
 /** A create stops looking for a free name after this many taken ones (then it says it could not save). */
 export const UNTITLED_TRIES = 20;
 
-/** Where a tab stands with its file; `idle` is a tab with no file and nothing typed yet. */
-/** `unserved`: the server does not serve files (0.1): the tab keeps its text, nothing is written or held. */
+/**
+ * Where a tab stands with its file; `idle` is a tab with no file and nothing typed yet. `unserved`: the server does not
+ * serve files: nothing is written, the tab keeps its text and it counts as unsaved.
+ */
 export type SaveState = "idle" | "saved" | "dirty" | "saving" | "failed" | "conflict" | "unserved";
 
 /** A write's ticket was answered `404`: this server does not serve My files (0.1 has no files route). */
@@ -72,13 +75,28 @@ export function encodePath(path: string): string {
 /** The answer that means "someone wrote this file (or made one at this path) since you read it". */
 export function isChanged(e: unknown): boolean {
   if (typeof e !== "object" || e === null) return false;
-  const o = e as { status?: number; code?: string };
-  return o.code === "KRISHIV_FILE_CHANGED" || o.status === 412;
+  const o = e as { status?: number; code?: string; errorClass?: string };
+  return o.errorClass === "KRISHIV_FILE_CHANGED" || o.code === "KRISHIV_FILE_CHANGED" || o.status === 412;
 }
 
+/** The answer that a project manages the object: only its deploy changes it, so every later write is refused too. */
+export function isManaged(e: unknown): boolean {
+  return (e as { errorClass?: string } | null | undefined)?.errorClass === "KRISHIV_OBJECT_MANAGED_BY_PROJECT";
+}
+
+/** The server's answer that nothing was written. Without one (no connection, a 5xx) the write may have happened. */
+function refused(e: unknown): boolean {
+  const status = (e as { status?: number } | null)?.status;
+  return status !== undefined && status >= 400 && status < 500 && status !== 408;
+}
+
+/** Throws once nothing more of a piece of work may be sent: `because`, or why. */
+export type Check = (because?: unknown) => Promise<void>;
+
 export type SaveIo = {
-  /** Writes `text` at `path`; `token` undefined is a create that must not replace a file there. */
-  write(path: string, text: string, token: string | undefined): Promise<Written>;
+  /** Writes `text` at `path`; `token` undefined is a create that must not replace a file there. `mine` is asked before
+   * each request of a create that takes more than one. */
+  write(path: string, text: string, token: string | undefined, mine?: Check): Promise<Written>;
 };
 
 export type Timers = {
@@ -95,13 +113,20 @@ const realTimers: Timers = {
  * Creates `text` at the first free `name(n)`, n from 1 to `UNTITLED_TRIES` ("Untitled.sql", "Untitled 2.sql", …): a
  * name already taken answers "changed" and the next is tried.
  */
-export async function createFree(io: SaveIo, name: (n: number) => string, text: string): Promise<Written> {
+export async function createFree(
+  io: SaveIo,
+  name: (n: number) => string,
+  text: string,
+  mine: Check = sameSession(),
+): Promise<Written> {
   let last: unknown;
+  await mine();
   for (let n = 1; n <= UNTITLED_TRIES; n++) {
     try {
-      return await io.write(name(n), text, undefined);
+      return await io.write(name(n), text, undefined, mine);
     } catch (e) {
       if (!isChanged(e)) throw e;
+      await mine(e);
       last = e;
     }
   }
@@ -125,8 +150,13 @@ export class Autosave {
   #state: SaveState;
   #timer: unknown;
   #writing: Promise<void> | undefined;
+  /** The last write got no clear answer: the server may hold its text, not `#saved`. */
+  #unsure = false;
   #epoch = 0;
+  /** Whose text this is: it is not written in the name of the next one. */
+  #same = samePerson();
   #disposed = false;
+  #dropped = false;
 
   constructor(options: {
     io: SaveIo;
@@ -162,6 +192,7 @@ export class Autosave {
     this.#token = token;
     this.#saved = text;
     this.#text = text;
+    this.#unsure = false;
     this.#set("saved");
   }
 
@@ -171,7 +202,7 @@ export class Autosave {
     this.#text = text;
     if (this.#state === "conflict" || this.#state === "unserved") return;
     this.#cancelTimer();
-    if (text === this.#saved) {
+    if (text === this.#saved && !this.#unsure) {
       if (!this.#writing) this.#set(this.#path ? "saved" : "idle");
       return;
     }
@@ -182,10 +213,11 @@ export class Autosave {
   /** Writes now if anything is unsaved (leaving the page, a run, the person's retry). */
   async flush(): Promise<void> {
     this.#cancelTimer();
-    if (this.#disposed) return;
-    if (this.#state === "conflict" || this.#state === "unserved") return;
+    if (this.#stopped()) return;
     while (this.#writing) await this.#writing;
-    if (this.#text === this.#saved) return;
+    // The write waited for may have ended in a conflict, and the typing may have been dropped meanwhile.
+    if (this.#stopped()) return;
+    if (this.#text === this.#saved && !this.#unsure) return;
     const epoch = this.#epoch;
     const p = this.#write(this.#text, epoch);
     this.#writing = p;
@@ -195,6 +227,11 @@ export class Autosave {
       if (this.#writing === p) this.#writing = undefined;
     }
     this.#rearm(epoch);
+  }
+
+  /** Nothing is written any more: the typing was dropped, or the person decides first. */
+  #stopped(): boolean {
+    return this.#disposed || this.#state === "conflict" || this.#state === "unserved";
   }
 
   /** After a write: typing that arrived meanwhile is saved `AUTOSAVE_IDLE_MS` from now (one timer only). */
@@ -218,7 +255,7 @@ export class Autosave {
     // the file that conflicted.
     const p = (async () => {
       try {
-        const w = await createFree(this.#io, (n) => copyName(base, n), text);
+        const w = await createFree(this.#io, (n) => copyName(base, n), text, this.#mine());
         if (epoch !== this.#epoch) return;
         this.#done(w, text);
       } catch (e) {
@@ -234,9 +271,12 @@ export class Autosave {
     this.#rearm(epoch);
   }
 
-  /** Whether leaving now would lose typing. */
+  /**
+   * Whether leaving now would lose typing, or leave another text stored than the one shown: a write on its way, or one
+   * without a clear answer, may have stored a text that was undone since.
+   */
   get unsaved(): boolean {
-    return this.#state !== "unserved" && this.#text !== this.#saved;
+    return this.#writing !== undefined || this.#unsure || this.#text !== this.#saved;
   }
 
   /** Stops every timer and every later write (the tab is gone or its typing is dropped); a write in flight
@@ -247,12 +287,39 @@ export class Autosave {
     this.#cancelTimer();
   }
 
+  /** The person let the typing go: a write that was not sent yet is not sent either. */
+  drop(): void {
+    this.#dropped = true;
+    this.dispose();
+  }
+
+  #kept(): void {
+    if (this.#dropped) throw new Error("The text was dropped.");
+  }
+
+  /** For a create: the same session, and the typing was not dropped. */
+  #mine(): Check {
+    const mine = sameSession();
+    return async (because) => {
+      await mine(because);
+      this.#kept();
+    };
+  }
+
   async #write(text: string, epoch: number): Promise<void> {
     this.#set("saving");
+    const [path, token] = [this.#path, this.#token];
+    let sent = false;
     try {
-      const w = this.#path
-        ? await this.#io.write(this.#path, text, this.#token)
-        : await createFree(this.#io, untitledName, text);
+      let w: Written;
+      if (path) {
+        await this.#same();
+        this.#kept();
+        sent = true;
+        w = await this.#io.write(path, text, token);
+      } else {
+        w = await createFree(this.#io, untitledName, text, this.#mine());
+      }
       if (epoch !== this.#epoch) return;
       this.#done(w, text);
     } catch (e) {
@@ -261,7 +328,14 @@ export class Autosave {
         this.#set("unserved");
         return;
       }
-      this.#set(this.#path && isChanged(e) ? "conflict" : "failed", e);
+      if (this.#path && (isChanged(e) || isManaged(e))) {
+        this.#set("conflict", e);
+        return;
+      }
+      if (this.#path && sent && !refused(e)) this.#unsure = true;
+      // Refused or not sent, and undone since: what is stored is what shows.
+      if (this.#path && !this.#unsure && this.#text === this.#saved) this.#set("saved");
+      else this.#set("failed", e);
     }
   }
 
@@ -270,6 +344,7 @@ export class Autosave {
     this.#path = w.path;
     this.#token = w.version_token;
     this.#saved = text;
+    this.#unsure = false;
     this.#set("saved");
     if (moved) this.#onPath(w.path);
   }

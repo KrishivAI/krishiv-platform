@@ -2,11 +2,12 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The catalog explorer: one search field and the tree of everything the person may use, beside the page of what is
      chosen in it. The tree stays as it is while pages change. From 1024 it stands beside the page; from 768 it opens
-     from the side; a phone goes down level by level instead, and does not load it. -->
+     from the side; a phone goes down level by level instead, and does not load it. The page of a table or another
+     object has the window to itself, and its way back leads to the schema with the tree. -->
 <script lang="ts">
   import { afterNavigate } from "$app/navigation";
   import { page } from "$app/state";
-  import type { Snippet } from "svelte";
+  import { type Snippet, untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { addressParts, PAGE_PREFIX } from "#lib/catalog/address.ts";
   import * as m from "#lib/i18n/gen/explorer.ts";
@@ -17,13 +18,10 @@
   let { children }: { children: Snippet } = $props();
 
   const ws = $derived(page.params.ws ?? "");
-  const beside = new MediaQuery("(min-width: 1024px)");
-  const drawer = new MediaQuery("(min-width: 768px) and (max-width: 1023px)");
+  const wide = new MediaQuery("(min-width: 1024px)");
+  const middle = new MediaQuery("(min-width: 768px) and (max-width: 1023px)");
   const search = () => import("#lib/catalog/NameSearch.svelte");
   const tree = () => import("#lib/catalog/CatalogTree.svelte");
-  // What stands beside the page is asked for with it; a part that does not load says so in its place.
-  if (beside.current || drawer.current) void loadPart(search).catch(() => undefined);
-  if (beside.current) void loadPart(tree).catch(() => undefined);
   /** The names of the page shown; a registered database stands in the tree like a catalog, other pages do not. */
   const at = $derived.by(() => {
     const parts = addressParts(page.url.pathname).filter((p) => p !== "");
@@ -31,7 +29,12 @@
     return parts[0]?.startsWith(PAGE_PREFIX) ? [] : parts;
   });
 
-  const kind = $derived(page.url.searchParams.get("kind") ?? undefined);
+  const alone = $derived(at.length > 2);
+  const beside = $derived(wide.current && !alone);
+  const drawer = $derived(middle.current && !alone);
+  // What stands beside the page is asked for with it; a part that does not load says so in its place.
+  if (untrack(() => beside || drawer)) void loadPart(search).catch(() => undefined);
+  if (untrack(() => beside)) void loadPart(tree).catch(() => undefined);
 
   let open = $state(false);
   let dialog = $state<HTMLDialogElement>();
@@ -40,24 +43,24 @@
   });
   // The drawer goes with its width, without a close event; it does not open by itself when that width is back.
   $effect(() => {
-    if (!drawer.current) open = false;
+    if (!drawer) open = false;
   });
   afterNavigate(() => dialog?.close());
 </script>
 
 <!-- The page is drawn in one place at every width: a second place would build it anew when the window is resized or
      the tablet turned, and lose an open dialog and what was typed. -->
-<div class="ex" class:beside={beside.current}>
-  {#if beside.current}
+<div class="ex" class:beside>
+  {#if beside}
     <div class="side">
       <div class="field">
         <Lazy load={search}>{#snippet children(NameSearch)}<NameSearch {ws} />{/snippet}</Lazy>
       </div>
       <Lazy load={tree}>
-        {#snippet children(CatalogTree)}<CatalogTree {ws} {at} {kind} />{/snippet}
+        {#snippet children(CatalogTree)}<CatalogTree {ws} {at} />{/snippet}
       </Lazy>
     </div>
-  {:else if drawer.current}
+  {:else if drawer}
     <div class="bar">
       <button type="button" class="k-btn" aria-haspopup="dialog" onclick={() => (open = true)}>
         <Icon name="db" />{m.browse()}
@@ -75,7 +78,7 @@
           </button>
         </header>
         <Lazy load={tree}>
-          {#snippet children(CatalogTree)}<CatalogTree {ws} {at} {kind} />{/snippet}
+          {#snippet children(CatalogTree)}<CatalogTree {ws} {at} />{/snippet}
         </Lazy>
       </dialog>
     {/if}

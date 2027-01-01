@@ -9,6 +9,9 @@ export type Named = { readonly id: string; readonly name: string };
 /** A workspace's id: `ws_` and a TypeID's 26 characters. A name of another form is looked up. */
 const ID = /^ws_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 
+/** Whether this is an id, and not a name still to be looked up. */
+export const isWorkspaceId = (ws: string): boolean => ID.test(ws);
+
 /** The workspace's segment of an API path, up to the next `/` or the `:` of a verb (`{ws}:restore`). */
 const SEGMENT = /^(\/api\/v1\/(?:w|org\/workspaces)\/)([^/:?#]+)/;
 
@@ -32,7 +35,7 @@ export class WorkspaceIds {
    * with its 404; a list that cannot be read throws its own error.
    */
   async idOf(ws: string): Promise<string> {
-    if (ID.test(ws)) return ws;
+    if (isWorkspaceId(ws)) return ws;
     const held = this.#names;
     const id = (await this.#list()).get(ws);
     if (id !== undefined || held === undefined) return id ?? ws;

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { coverageOf, graphOf, nameOf, nodeKey, pageOf, titleOf } from "./lineage.ts";
+import { coverageOf, graphOf, nameOf, neighboursOf, nodeKey, pageOf, titleOf } from "./lineage.ts";
+import { nearText, shortName } from "./words.ts";
 
 describe("nodeKey", () => {
   it("names a volume as one, and everything else as a table", () => {
@@ -72,5 +73,43 @@ describe("coverageOf", () => {
     ]);
     expect(c.recorded.map((r) => r.source)).toEqual(["engine", "view", "new_one"]);
     expect(c.missing).toEqual(["pipeline", "ingest"]);
+  });
+});
+
+describe("neighboursOf", () => {
+  const node = (id: string) => ({ id, kind: "table", name: `main.sales.${id}`, dropped: false });
+  const edge = (source: string, target: string) => ({ source, target });
+  const g = graphOf("f", {
+    nodes: ["f", "a", "b", "c", "far"].map(node),
+    edges: [edge("a", "f"), edge("f", "f"), edge("f", "c"), edge("c", "far"), edge("gone", "f")],
+    through_hidden: [edge("b", "f"), edge("a", "f"), edge("f", "c")],
+    truncated: false,
+    coverage: [],
+  });
+  const read = (way: "up" | "down") => neighboursOf(g, way).map((n) => [n.node.id, n.through_hidden]);
+
+  it("takes one step each way, without the object itself or one that was not described", () => {
+    expect(read("up")).toEqual([
+      ["a", false],
+      ["b", true],
+    ]);
+    expect(read("down")).toEqual([["c", false]]);
+  });
+});
+
+describe("shortName", () => {
+  it("leaves out the catalog only when it is the same one", () => {
+    const of = "main.sales.orders";
+    expect(shortName({ id: "table:a", name: "main.raw.events" }, of)).toBe("raw.events");
+    expect(shortName({ id: "table:a", name: "other.raw.events" }, of)).toBe("other.raw.events");
+    expect(shortName({ id: "table:a", name: null }, of)).toBe("table:a");
+  });
+});
+
+describe("nearText", () => {
+  const node = { id: "table:a", kind: "table", name: "main.raw.events", dropped: false };
+  it("says what it is, and what is worth knowing of the way to it", () => {
+    expect(nearText({ node, through_hidden: false })).toBe("Table");
+    expect(nearText({ node: { ...node, dropped: true }, through_hidden: true })).toMatch(/^Table, .+, .+/);
   });
 });
