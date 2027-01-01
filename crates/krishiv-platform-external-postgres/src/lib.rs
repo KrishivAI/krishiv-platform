@@ -19,6 +19,7 @@ pub mod guard;
 pub mod listing;
 pub mod pg_check;
 pub mod reason;
+pub mod slot;
 pub mod tls;
 
 pub use connect::{Driver, Login, Transport, connect};
