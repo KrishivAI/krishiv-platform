@@ -9,7 +9,7 @@
   import * as w from "#lib/i18n/gen/backup-schedule.ts";
   import * as m from "#lib/i18n/gen/backups.ts";
   import * as own from "#lib/i18n/gen/backupspage.ts";
-  import * as em from "#lib/i18n/gen/jobs-edit.ts";
+  import * as em from "#lib/i18n/gen/jobs-edit-part.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { atTime, expressionOf, pickOf, REPEATS, repeatAs, timeOf, type Pick } from "#lib/jobs/cron.ts";
   import { REPEAT_LABELS, weekdayName } from "#lib/jobs/schedule-text.ts";

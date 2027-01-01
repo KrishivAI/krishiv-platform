@@ -11,6 +11,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { runsSql } from "#lib/computes/only.ts";
   import { usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
@@ -117,7 +118,7 @@
 
   // ---- The rows of a panel that is not saved yet ----
   const usable = createQuery(() => usableComputesQuery(ws));
-  const compute = $derived(computeOf(d, usable.data?.items.map((c) => c.name) ?? []));
+  const compute = $derived(computeOf(d, usable.data?.items.filter(runsSql).map((c) => c.name) ?? []));
   /** The period a dashboard starts with, once a chart that reads one is added to it. */
   const FIRST_PERIOD = "last_7d";
   /** The dashboard's period once it has a panel of this query: the preview runs with what is then saved. */

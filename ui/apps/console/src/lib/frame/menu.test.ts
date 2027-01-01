@@ -68,7 +68,7 @@ describe("the workspace menu", () => {
     for (const page of ["queries/q1", "alerts/new", "monitoring"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("activity");
     expect(currentEntry("/w/acme/approvals/p1", base, WORKSPACE_MENU)).toBe("activity");
-    for (const page of ["access", "usage/budgets/b1", "audit", "settings/tags", "computes/new"])
+    for (const page of ["access", "usage/budgets/b1", "audit", "settings/tags", "computes/etl-m"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("admin");
     const at = (search: string, entries = WORKSPACE_MENU) => currentEntry("/w/acme/access", base, entries, search);
     expect(at("?tab=requests")).toBe("activity");
@@ -96,22 +96,22 @@ describe("entries without a page in this build", () => {
 
   it("are hidden even when the capability report names them", () => {
     const all = flatPages(WORKSPACE_MENU).map((e) => e.id);
-    expect(shownMenu(all).map((e) => e.id)).toEqual(["home", "data", "sql", "dashboards", "activity", "admin"]);
+    expect(shownMenu(all).map((e) => e.id)).toEqual(["home", "data", "sql", "jobs", "dashboards", "activity", "admin"]);
     const created = newEntries(newKinds([...NEW_MENU.map((e) => e.create), "unknown"])).map((e) => e.path);
     expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
       "/sql",
       "/dashboards?new=dashboard",
       "/catalog?new=catalog",
       "/catalog/__connect",
+      "/jobs?new=job",
       "/alerts/new",
     ]);
     // Its page exists; the entry waits until the server loads a file into a table.
     expect(created.includes("/catalog/__new-table")).toBe(TABLE_LOADS_SERVED);
   });
 
-  // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
-  // row CN-E1, which moves the pin, removes it. Pipelines: the same engine cannot check or deploy one.
-  const HIDDEN_UNTIL_SERVED = ["jobs", "pipelines"];
+  // The entries that stay hidden although their pages are here. Pipelines: the server cannot deploy one yet.
+  const HIDDEN_UNTIL_SERVED = ["pipelines"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
     // Requests are a tab of the Access page; everything together, the runs and the settings' overview follow other pages.
@@ -121,7 +121,7 @@ describe("entries without a page in this build", () => {
       expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
     }
     expect(HIDDEN_UNTIL_SERVED.filter((p) => !pages.has(p))).toEqual([]);
-    expect(NEW_PAGES.has("job")).toBe(false);
+    expect(NEW_PAGES.has("job")).toBe(true);
   });
 });
 

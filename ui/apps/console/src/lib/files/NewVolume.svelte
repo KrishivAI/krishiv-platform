@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- "New volume": a name and the schema it goes in. The new volume then opens. The server decides who may create one
+<!-- "New volume": a name and the schema it goes in. The new volume then opens, or goes to `onmade`. The server decides who may create one
      and where; its refusal is shown in the window. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
@@ -20,7 +20,16 @@
   import Icon from "#lib/ui/Icon.svelte";
   import { roomsQuery } from "./places.ts";
 
-  let { ws, open = $bindable() }: { ws: string; open: boolean } = $props();
+  let {
+    ws,
+    open = $bindable(),
+    onmade,
+  }: {
+    ws: string;
+    open: boolean;
+    /** Takes the new volume in place of its page. */
+    onmade?: ((volume: { id: string; full_name: string }) => void) | undefined;
+  } = $props();
 
   const client = useQueryClient();
   let name = $state("");
@@ -55,6 +64,7 @@
       void client.invalidateQueries({ queryKey: catalogKeys.objects(o.to, o.schema) });
       if (o.to !== page.params.ws || o.opened !== opened || !open) return;
       open = false;
+      if (onmade) return onmade(made);
       const volume = nameParts(made.full_name).map(encodeURIComponent).join("/");
       await goto(resolve("/(app)/w/[ws]/files/[...volume]", { ws: o.to, volume }));
     },

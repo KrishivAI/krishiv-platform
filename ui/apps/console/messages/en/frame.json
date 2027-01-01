@@ -22,19 +22,10 @@
     "other": "{count} requests waiting"
   },
   "waitingMore": "{count} or more requests waiting",
-  "docs": "Docs",
-  "helpNotices": "Open source notices",
-  "helpSetup": "Set up with your agent",
-  "helpVersions": "Krishiv Data Platform {platform}, API {api}",
-  "theme": "Theme",
-  "themeSystem": "System",
-  "themeLight": "Light",
-  "themeDark": "Dark",
   "profile": "Signed in as {name}. Profile and sign out",
   "myProfile": "My profile",
   "myTokens": "My tokens",
   "signOut": "Sign out",
-  "signOutEverywhere": "Sign out everywhere",
   "signOutUnsaved": "Some of your work here is not saved, and signing out loses it. Sign out?",
   "signOutFailed": "Sign-out did not finish: you are still signed in. Try again.",
   "menuHome": "Home",
@@ -68,5 +59,10 @@
   "viewPeople": "People",
   "viewGroups": "Groups",
   "viewRequests": "Access requests",
-  "viewReach": "Who can reach what"
+  "viewReach": "Who can reach what",
+  "homeMorning": "Good morning, {name}",
+  "homeAfternoon": "Good afternoon, {name}",
+  "homeEvening": "Good evening, {name}",
+  "homeNewQuery": "New query",
+  "homeLoadData": "Add data"
 }

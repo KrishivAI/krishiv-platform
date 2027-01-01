@@ -81,7 +81,7 @@ const GIT_ROUTES: readonly string[] = [
 ];
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
-const CLOSED_PAGES = ["jobs", "notebooks"];
+const CLOSED_PAGES = ["notebooks"];
 
 /** What each part of a compute's page calls. */
 const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {
@@ -189,7 +189,7 @@ describe("the routes the console calls", () => {
     expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
   });
 
-  it("lead to Load data exactly when the server loads one", () => {
+  it("lead to Add data exactly when the server loads one", () => {
     const routes = ["POST /w/{}/table-loads", "GET /w/{}/table-loads/{}/preview"];
     expect(routes.filter((c) => !called.has(c))).toEqual([]);
     expect(TABLE_LOADS_SERVED).toBe(routes.every((c) => served.has(c)));

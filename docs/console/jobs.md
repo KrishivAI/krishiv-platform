@@ -4,10 +4,6 @@ description: "The console's Jobs pages: create a job, put it on a schedule, foll
 
 # Jobs
 
-> **Draft.** The Jobs pages are merged or in review, but the menu has no **Jobs** entry yet: a job's SQL task needs an
-> engine 0.4.0 or later, and this release is built against an earlier one. The pages open by address, for example
-> `/w/sales/jobs` for the workspace `sales`. A run started on an older engine fails.
-
 A job runs SQL tasks, in the order you give them, on a schedule or when somebody starts it. Each time it runs is a
 **run**, and each saved change of the job is a **version**. How the statements of a task run, and what a retry repeats,
 is in [SQL tasks](../reference/jobs/sql-tasks.md).
@@ -56,7 +52,12 @@ parameter `item`, which is the item's name.
 
 **Compute, time limit and parameters** holds the settings of the whole job:
 
-- **Compute** is `auto`, `shared:<name>` for a compute of the workspace, or `job:<size>` for one made for each run.
+- **Compute** is `auto`, `shared:<name>` for a compute of the workspace, or `job:<size>` for one made for each run. If
+  there is only one compute that you may use, a new job runs on it and there is nothing to choose. Without the
+  permission to run jobs on it, a new job is `auto`. The list stays, with `auto` chosen, when that compute is a
+  registered server, waits for a person to start it or has an engine before 0.4.0, which runs no SQL
+  tasks. A stopped compute with the engine `lts` counts as one, as its version is known only once it runs. A saved job
+  that runs elsewhere stays there until you choose **Run on** that compute.
 - **Time limit of a run** counts for all tasks together.
 - **Parameters** have a name and a default. A statement reads one as `:name`. The value is bound as a string, never
   pasted into the text.

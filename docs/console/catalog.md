@@ -32,7 +32,7 @@ Choose a table to see its columns, what uses it and who can read it beside the l
 page of their own. **Open** goes to the table's full page, and **Query** opens a query of it in SQL.
 
 External databases and connections are at the end of the list. If you may create tables, **Add data** starts from a
-file, see [Load data](load-data.md). The menu "…" beside it has the rest: a new catalog, a connection, branches, what
+file, see [Add data](load-data.md). The menu "…" beside it has the rest: a new catalog, a connection, branches, what
 was deleted, tags and secrets, as far as you may use them.
 
 In the tree, open a catalog to see its schemas, and a schema to see its objects. If you know the name, type it under

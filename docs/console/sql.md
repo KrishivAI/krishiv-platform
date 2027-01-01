@@ -74,7 +74,7 @@ A statement sent to a stopped compute starts it and waits. While it waits, the r
 
 | What you see                         | What it means                                                                                                                                         |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starting                             | The compute is starting. The usual time shows when it is known                                                                                        |
+| Starting                             | The compute is starting. The usual time shows when it is known; when it cannot start yet, the line says what it waits for                             |
 | Waiting for the compute              | The statement is queued                                                                                                                               |
 | The compute failed and is restarting | The platform is starting it again. The statement waits                                                                                                |
 | The compute failed                   | It could not start or it stopped. The reason is shown below, and the statement still waits. **Cancel** ends it, and you can run it on another compute |

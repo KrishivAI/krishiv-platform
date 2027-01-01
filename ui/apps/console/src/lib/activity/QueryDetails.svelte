@@ -24,6 +24,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Details from "#lib/frame/RowDetails.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import { keyParts, ownVisit, readOne } from "./one-query.ts";
   import { queryWho } from "./rows.ts";
   import { sqlParts } from "./sql-parts.ts";
@@ -142,6 +143,7 @@
     {#if q.reported}<p class="muted">{m.reported()}</p>{/if}
     {#if q.error}
       <div class="k-error" role="note">
+        <Icon name="err" />
         <h3>{m.queryFailed()}</h3>
         <p>{q.error.message || q.error.error_class}</p>
       </div>

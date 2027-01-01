@@ -27,6 +27,7 @@
   "submitting": "Sending the statement",
   "startingCompute": "Starting {compute}, about {seconds} s",
   "startingComputeNoTime": "Starting {compute}",
+  "startingComputeWaits": "Starting {compute}. {reason}",
   "queued": "Waiting for {compute}",
   "computeFailed": "The compute {compute} failed. The statement still waits for it.",
   "computeFailedReason": "Reason: {reason}",

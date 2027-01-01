@@ -6,6 +6,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { px } from "#lib/sql/cssom.ts";
   import * as m from "#lib/i18n/gen/flow.ts";
+  import Icon from "../Icon.svelte";
   import { CARD, layout, type GraphEdge, type GraphNode } from "./graph.ts";
   import { markOf } from "./state.ts";
   import StateMark from "./StateMark.svelte";
@@ -23,6 +24,9 @@
     selected?: string;
     /** Makes a node without `href` a button. */
     onselect?: (id: string) => void;
+    /** Plain cards without the switch between picture and table, for a page that shows the same as a list. A large
+     * graph keeps the switch. */
+    quiet?: boolean;
   };
   let {
     nodes,
@@ -33,6 +37,7 @@
     afterHead = m.colThen(),
     selected,
     onselect,
+    quiet = false,
   }: Props = $props();
 
   /** Above this many nodes the table opens first. */
@@ -71,9 +76,11 @@
 {/snippet}
 
 {#snippet card(node: GraphNode)}
+  {#if quiet && node.state}<StateMark state={node.state} />
+  {:else if node.icon}<span class={["fl-icon", node.tone]}><Icon name={node.icon} /></span>{/if}
   <span class="fl-words">
     <span class="fl-top">
-      {#if node.state}<StateMark state={node.state} />{/if}
+      {#if !quiet && node.state}<StateMark state={node.state} />{/if}
       <span class="fl-title" title={node.title}>{node.title}</span>
     </span>
     <!-- A line each: the two words together are wider than a card. -->
@@ -90,11 +97,13 @@
   {:else}–{/each}
 {/snippet}
 
-<div class={["fl-graph", view === "table" && "fl-graph--table"]}>
-  <div class="k-seg fl-views" role="group" aria-label={m.viewLabel()}>
-    <button type="button" aria-pressed={view === "graph"} onclick={() => (chosen = "graph")}>{m.viewGraph()}</button>
-    <button type="button" aria-pressed={view === "table"} onclick={() => (chosen = "table")}>{m.viewTable()}</button>
-  </div>
+<div class={["fl-graph", quiet && "fl-graph--quiet", view === "table" && "fl-graph--table"]}>
+  {#if !quiet || nodes.length > MANY}
+    <div class="k-seg fl-views" role="group" aria-label={m.viewLabel()}>
+      <button type="button" aria-pressed={view === "graph"} onclick={() => (chosen = "graph")}>{m.viewGraph()}</button>
+      <button type="button" aria-pressed={view === "table"} onclick={() => (chosen = "table")}>{m.viewTable()}</button>
+    </div>
+  {/if}
 
   {#if view === "graph"}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
@@ -217,6 +226,27 @@
   button.fl-card--err:hover {
     border-color: var(--err);
     background: var(--err-bg);
+  }
+  /* A page that only shows its steps: the mark alone says how each went. */
+  .fl-graph--quiet .fl-card {
+    gap: var(--space-3);
+    border: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .fl-graph--quiet :is(a, button).fl-card:hover {
+    background: var(--row-hover);
+  }
+  .fl-graph--quiet button.fl-card[aria-pressed="true"]:not(:focus-visible) {
+    outline: 0;
+    border-color: var(--gold);
+  }
+  .fl-icon {
+    display: grid;
+    flex: none;
+    color: var(--muted);
+  }
+  .fl-icon.err {
+    color: var(--err);
   }
   .fl-card--none,
   .fl-card--wait {

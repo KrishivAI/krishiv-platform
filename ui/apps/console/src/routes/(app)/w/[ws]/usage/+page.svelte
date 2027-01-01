@@ -9,6 +9,7 @@
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
+  import { computesQuery } from "#lib/computes/queries.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/usage.ts";
@@ -163,13 +164,18 @@
   }
   const lineOf = (r: Row) =>
     joined([r.note, special(r) || !has.core ? "" : m.queryCount({ count: r.figures.queries })]);
+  // A compute's page is found by its name, and the name of a deleted one can be another's now: only one that is listed
+  // has a link. The page works without them, so a failure says nothing.
+  const computes = createQuery(() => ({ ...computesQuery(ws), enabled: view.by === "compute" }));
+  const computeNames = $derived(new Map(computes.data?.items.map((c) => [c.id, c.name])));
   function hrefOf(r: Row): string | undefined {
     if (!r.known || special(r)) return undefined;
     const { person, person_name, job, compute } = r.figures;
     if (view.by === "person" && person && person_name && mayOpenAccess)
       return resolve("/(app)/w/[ws]/access/[principal]", { ws, principal: person });
     if (view.by === "job" && job) return resolve("/(app)/w/[ws]/jobs/[job]", { ws, job });
-    if (view.by === "compute" && compute) return resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute });
+    const name = view.by === "compute" && compute ? computeNames.get(compute) : undefined;
+    if (name) return resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: name });
     return undefined;
   }
 

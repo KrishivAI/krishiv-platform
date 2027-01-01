@@ -23,7 +23,7 @@
   import Icon from "#lib/ui/Icon.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
   import { activityReads } from "./reads.svelte.ts";
-  import { endText, find, rowKey, sectionsOf, type Row, type Section } from "./rows.ts";
+  import { endText, find, lettersIn, rowKey, sectionsOf, startOf, type Row, type Section } from "./rows.ts";
   import { asked, filtersOn, type ActivityTab, type Opened } from "./tabs.ts";
 
   let {
@@ -62,6 +62,8 @@
   let search = $state("");
   let onlyProblems = $state(false);
   const finding = $derived(!phone && (search.trim() !== "" || onlyProblems));
+  let width = $state(0);
+  const most = $derived(lettersIn(width));
   const found = $derived(finding ? find(reads.rows, search, onlyProblems) : reads.rows);
   const sections = $derived(sectionsOf(found, now, reads.from));
 
@@ -104,6 +106,11 @@
     if (s.kind === "quiet") return m.quietHead();
     const away = daysFrom(now, s.at);
     return away >= 0 ? m.todayHead() : away === -1 ? m.yesterdayHead() : dayText(s.at, now, locale(), "long");
+  };
+  /** Under "Waits for you" the heading says that a row waits; under its day the row says it. */
+  const line = (s: Section, r: Row): string => {
+    if (!r.waits || s.kind === "waits") return r.line;
+    return r.line ? m.waitsLine({ why: r.line }) : m.waitsHead();
   };
   const EMPTY = {
     activity: [m.emptyAll, m.emptyAllBody],
@@ -157,7 +164,7 @@
       <ErrorState error={f.error} title={f.title} heading={2} onRetry={() => void f.retry()} />
     {/each}
     {#each sections as s (s.id)}
-      <section class="ac-section" aria-labelledby="ac-{s.id}">
+      <section class="ac-section" aria-labelledby="ac-{s.id}" bind:clientWidth={width}>
         <h2 id="ac-{s.id}">{heading(s)}</h2>
         <ul class="k-list">
           {#each s.rows as r (rowKey(r))}
@@ -165,11 +172,11 @@
             <ListRow
               icon={r.icon}
               tone={r.tone}
-              name={r.name}
+              name={r.kind === "query" ? startOf(r.name, most) : r.name}
               href={href(r)}
               onselect={to && (() => onopen(to))}
               current={to !== undefined && to.kind === open?.kind && to.id === open.id}
-              line={r.line}
+              line={line(s, r)}
               end={endText(r, now, locale())}
             />
           {/each}

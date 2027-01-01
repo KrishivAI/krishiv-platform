@@ -308,7 +308,7 @@ test.describe("data in", () => {
     expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(0);
   });
 
-  test("a CSV file's row does not lead to Load data yet: the server cannot load a file", async ({ page }) => {
+  test("a CSV file's row does not lead to Add data yet: the server cannot load a file", async ({ page }) => {
     test.skip(TABLE_LOADS_SERVED, "the table load routes are served");
     await openVolume(page);
     await page.getByRole("button", { name: "incoming", exact: true }).click();

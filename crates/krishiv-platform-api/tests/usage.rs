@@ -29,6 +29,9 @@ use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+/// A compute as the history stores it; in the order of the groups it stands between "c1" and "c3".
+const STORED_COMPUTE: &str = "c2932a6c-1d78-7c9f-8c69-6e5dbd4cea30";
+
 struct Fixture {
     db: TestDb,
     caller: Caller,
@@ -272,7 +275,7 @@ async fn seed(f: &Fixture) -> TestResult {
                 ago_hours: 2,
                 principal: (&me, "person"),
                 actor: None,
-                compute: "c2",
+                compute: STORED_COMPUTE,
                 job: Some("job_a"),
                 usage: None,
             },
@@ -372,7 +375,13 @@ async fn an_admin_groups_every_query_by_person_compute_and_job() -> TestResult {
         .collect();
     let mut expected = vec![
         (json!(me), Value::Null, json!("c1"), json!(1)),
-        (json!(me), json!("job_a"), json!("c2"), json!(1)),
+        (
+            json!(me),
+            json!("job_a"),
+            // As the list of computes writes it, not the UUID that the history stores.
+            json!(ComputeId::from_uuid(STORED_COMPUTE.parse()?).to_string()),
+            json!(1),
+        ),
         (json!("usr_other"), Value::Null, json!("c1"), json!(1)),
         (json!("usr_other"), json!("job_a"), json!("c1"), json!(1)),
     ];
@@ -628,7 +637,7 @@ async fn seed_hours(f: &Fixture) -> TestResult {
         ..HOUR
     };
     let c2 = Hour {
-        compute: "c2",
+        compute: STORED_COMPUTE,
         size: ("M", Some(2)),
         project: Some("apollo"),
         team: Some(TEAM),
@@ -780,11 +789,12 @@ async fn the_groups_hold_all_running_time_and_add_up_to_the_total() -> TestResul
     );
     assert_eq!(body["groups"][0]["team_name"], "Core");
     let body = read("compute").await?;
+    let stored = ComputeId::from_uuid(STORED_COMPUTE.parse()?).to_string();
     assert_eq!(
         figures(&body, "compute")?,
         [
             (value.clone(), json!("c1"), 3, 60.0, 480.0, 100),
-            (value, json!("c2"), 1, 26.0, 40.0, 2),
+            (value, json!(stored), 1, 26.0, 40.0, 2),
         ]
     );
     Ok(())

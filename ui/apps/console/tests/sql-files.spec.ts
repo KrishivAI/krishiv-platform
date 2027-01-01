@@ -6,7 +6,7 @@
 // opens their version or saves theirs as a copy. File tabs hold the open files, are remembered per workspace, and a
 // closed one comes back.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { followLink, MAY_CREATE_JOB, ME, stubApi } from "./stubs";
+import { followLink, MAY_CREATE_JOB, ME, stubApi, WORKSPACES } from "./stubs";
 
 /** Where the browser keeps the open queries: one key for each person and workspace. */
 const TABS_KEY = `krishiv.sqlTabs.${ME.id}.acme`;
@@ -824,6 +824,40 @@ test("the note on the file is announced: its live region is there before the tex
   expect(silent.filter((t) => t.includes("a.sql"))).toEqual([]);
 });
 
+test("a new job's file is read in the workspace the job is saved in, also when the name goes to another one", async ({
+  page,
+}) => {
+  await openEditor(page, "/w/acme/sql/a.sql", {
+    "a.sql": { text: "SELECT 1", token: "t1" },
+    "b.sql": { text: "SELECT 2", token: "t2" },
+  });
+  await page.goto("/w/acme/jobs/new");
+  await expect(page.getByLabel("Runs on")).toBeVisible();
+  const [acme, beta] = WORKSPACES.items;
+  let names = 0;
+  await page.route(
+    (url) => url.pathname === "/api/v1/org/workspaces",
+    (route) => {
+      names++;
+      return route.fulfill({
+        json: {
+          items: [
+            { ...acme, name: "acme-old" },
+            { ...beta, name: "acme" },
+          ],
+        },
+      });
+    },
+  );
+  // The names are read anew once the person is back on the page.
+  await page.clock.setFixedTime(new Date(Date.now() + 120_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => names).toBeGreaterThan(0);
+  const ticket = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/tickets"));
+  await followLink(page, "/w/acme/jobs/new?file=b.sql");
+  expect(new URL((await ticket).url()).pathname).toBe(`/api/v1/w/${acme?.id}/tickets`);
+});
+
 test("a statement typed while the file is read stays, and is not called a copy of the file", async ({ page }) => {
   await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
   let read = () => {};
@@ -835,9 +869,35 @@ test("a statement typed while the file is read stays, and is not called a copy o
   await page.goto("/w/acme/jobs/new?file=a.sql");
   await page.getByLabel("Statement 1").fill("SELECT 2");
   read();
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("a");
   await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 2");
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("a");
   await expect(page.getByText("The statement is a copy of a.sql.")).toHaveCount(0);
+});
+
+test("on a phone the file is read into the step on show, also when it comes late, and stays away once cleared", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openEditor(page, "/w/acme/sql/a.sql", { "a.sql": { text: "SELECT 1", token: "t1" } });
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  await page.route("**/data/v1/acme/me.files/**", async (route) => {
+    if (route.request().method() === "GET") await held;
+    await route.fallback();
+  });
+  await page.goto("/w/acme/jobs/new?file=a.sql");
+  const statement = page.getByLabel("Statement 1");
+  await expect(statement).toHaveValue("");
+  // Back at the form while the file is still read, then into the step again.
+  await page.goBack();
+  await page.goForward();
+  read();
+  await expect(statement).toHaveValue("SELECT 1");
+  await statement.fill("");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(statement).toHaveValue("");
 });
 
 test("a new job whose file cannot be read says so and stays empty", async ({ page }) => {
@@ -845,6 +905,7 @@ test("a new job whose file cannot be read says so and stays empty", async ({ pag
   fs.failRead.add("a.sql");
   await page.goto("/w/acme/jobs/new?file=a.sql");
   await expect(page.getByRole("alert")).toContainText("a.sql could not be read");
-  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
   await expect(page.getByLabel("Statement 1")).toHaveValue("");
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("");
 });

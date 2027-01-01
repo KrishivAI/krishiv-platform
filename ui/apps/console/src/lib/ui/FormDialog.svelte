@@ -54,7 +54,7 @@
 
   let dialog: HTMLDialogElement | undefined = $state();
   const id = $props.id();
-  const toWrong = () => dialog?.querySelector<HTMLElement>(".body [aria-invalid='true']")?.focus();
+  const toWrong = () => dialog?.querySelector<HTMLElement>(".body :is([aria-invalid='true'], [data-problem])")?.focus();
   // What only the server can tell is wrong comes with its answer, when the fields can be used again.
   $effect(() => {
     if (!busy) toWrong();

@@ -17,11 +17,12 @@ pub struct RunRequest {
     pub text: String,
     /// The compute's name.
     pub compute: String,
-    /// The session's current catalog. Engine 0.3.2 refuses a statement with it: name tables in full
-    /// (`catalog.schema.table`).
+    /// The session's current catalog, where `schema.table` is looked up. A compute on an engine before 0.4.0 refuses a
+    /// statement with it.
     #[serde(default)]
     pub catalog: Option<String>,
-    /// The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.
+    /// The session's current schema, where a table's name alone is looked up: a schema of `catalog`. A compute on an
+    /// engine before 0.4.0 refuses a statement with it.
     #[serde(default)]
     pub schema: Option<String>,
     /// The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a

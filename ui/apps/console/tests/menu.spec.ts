@@ -44,6 +44,7 @@ test("the menu holds its entries, and says how many requests wait", async ({ pag
     "Home",
     "Data",
     "SQL",
+    "Jobs",
     "Dashboards",
     "Activity 2",
     "Settings",
@@ -56,7 +57,7 @@ test("Activity opens with all of it, and the entry stays marked on each of its p
   await menu(page).getByRole("link", { name: "Activity" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/activity$/);
   const tabs = page.getByRole("navigation", { name: "Activity" });
-  await expect(tabs.getByRole("link")).toHaveText(["All", "Queries", "Alerts", "Requests"]);
+  await expect(tabs.getByRole("link")).toHaveText(["All", "Queries", "Runs", "Alerts", "Requests"]);
   for (const [name, path] of [
     ["Queries", "queries"],
     ["Alerts", "alerts"],
@@ -123,10 +124,10 @@ test("Cancel on a page a command opened leads back to where the person was", asy
   await expect(page).toHaveURL(/\/alerts\/new$/);
   await page.getByRole("link", { name: "Cancel" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/catalog\/main\/sales$/);
-  // Opened by its address there is no page to go back to: the list.
-  await page.goto("/w/acme/computes/new");
+  // Opened by its address there is no page to go back to: the compute.
+  await page.goto("/w/acme/computes/etl-m/edit");
   await page.getByRole("link", { name: "Cancel" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  await expect(page).toHaveURL(/\/w\/acme\/computes\/etl-m$/);
 });
 
 test("? lists the keys, and is a character while a person types", async ({ page }) => {

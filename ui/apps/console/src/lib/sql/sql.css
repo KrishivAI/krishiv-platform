@@ -208,6 +208,9 @@
 .sqlx-qs {
   margin-top: var(--space-4);
 }
+.sqlx-qs--bare {
+  margin-top: 0;
+}
 .sqlx-qs ul,
 .sqlx-hist ul {
   margin: 0;
@@ -536,7 +539,8 @@
   gap: 8px 16px;
 }
 .sqlx-chart-by .k-field {
-  flex: 0 1 220px;
+  flex: 1 1 120px;
+  max-width: 220px;
   min-width: 0;
 }
 .sqlx-chart .db-plot {

@@ -65,6 +65,7 @@ describe("rendering", () => {
     expect(table([{ n: 1, s: null }, [2, { k: 1 }]])).toEqual({
       kind: "table",
       columns: ["n", "s"],
+      types: ["", ""],
       rows: [
         ["1", null],
         ["2", '{"k":1}'],

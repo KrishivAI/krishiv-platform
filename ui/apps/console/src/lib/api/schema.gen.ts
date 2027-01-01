@@ -1764,6 +1764,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/computes/{compute}:resize": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Another size (MANAGE); answers 202 with an operation. A running compute starts again. */
+    post: operations["computeResize"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/computes/{compute}:stop": {
     parameters: {
       query?: never;
@@ -5711,7 +5728,7 @@ export interface components {
       agent?: string | null;
       /** @description The agent's name. */
       agent_name?: string | null;
-      /** @description The compute's id. */
+      /** @description The compute (`cmp_...`). */
       compute?: string | null;
       /** @description The compute's name. */
       compute_name?: string | null;
@@ -7392,6 +7409,9 @@ export interface components {
       engine_setting?: string;
       idle_timeout?: number | null;
       limits?: components["schemas"]["ComputeLimits"];
+    };
+    ComputeResize: {
+      size: string;
     };
     ComputeSession: {
       id: string;
@@ -18151,6 +18171,42 @@ export interface operations {
       cookie?: never;
     };
     requestBody?: never;
+    responses: {
+      /** @description Accepted */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  computeResize: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        compute: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ComputeResize"];
+      };
+    };
     responses: {
       /** @description Accepted */
       202: {

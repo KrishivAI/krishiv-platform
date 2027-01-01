@@ -27,6 +27,7 @@
   "submitting": "[Šéñdîñg thé štátéméñt ·······]",
   "startingCompute": "[Štártîñg {compute}, áböüt {seconds} š ·············]",
   "startingComputeNoTime": "[Štártîñg {compute} ······]",
+  "startingComputeWaits": "[Štártîñg {compute}. {reason} ··········]",
   "queued": "[Wáîtîñg för {compute} ·······]",
   "computeFailed": "[Thé çömpüté {compute} fáîléd. Thé štátéméñt štîll wáîtš för ît. ························]",
   "computeFailedReason": "[Réášöñ: {reason} ·····]",

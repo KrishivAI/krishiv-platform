@@ -32,6 +32,21 @@ describe("a workspace's id", () => {
     expect(await ids.idOf("ws_team")).toBe(BETA.id);
   });
 
+  it("keeps each workspace a name has stood for, also when a list asked for earlier comes last", async () => {
+    const lists: ((w: Named[]) => void)[] = [];
+    const ids = new WorkspaceIds(() => new Promise((answer) => lists.push(answer)));
+    expect([ids.stoodFor("acme", ACME.id), ids.stoodFor(ACME.id, ACME.id)]).toEqual([false, true]);
+    const old = ids.idOf("acme");
+    ids.forget();
+    const now = ids.idOf("acme");
+    lists[1]?.([{ ...BETA, name: "acme" }]);
+    expect(await now).toBe(BETA.id);
+    lists[0]?.([ACME]);
+    expect(await old).toBe(ACME.id);
+    expect([ids.stoodFor("acme", ACME.id), ids.stoodFor("acme", BETA.id)]).toEqual([true, true]);
+    expect([ids.stoodFor("beta", BETA.id), ids.stoodFor(BETA.id, ACME.id)]).toEqual([false, false]);
+  });
+
   it("is read again for a name the held list does not have, once for those that miss together", async () => {
     const { ids, read } = over([ACME], [ACME, BETA]);
     await ids.idOf("acme");

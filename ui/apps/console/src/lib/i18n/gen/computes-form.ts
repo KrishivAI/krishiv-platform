@@ -9,8 +9,6 @@ register("computes-form", { "en-XA": () => import("./computes-form.en-XA.json") 
 export const cancel = (): string => msg("computes-form", "cancel", "Cancel");
 export const backendLocalShort = (): string => msg("computes-form", "backendLocalShort", "a local process");
 export const backendDockerShort = (): string => msg("computes-form", "backendDockerShort", "a Docker container");
-export const formNewTitle = (): string => msg("computes-form", "formNewTitle", "New compute");
-export const formNewSub = (): string => msg("computes-form", "formNewSub", "A compute runs your queries and jobs. It costs nothing while stopped and starts by itself on its first query.");
 export const formEditTitle = (values: { name: string | number }): string => msg("computes-form", "formEditTitle", "Edit {name}", values);
 export const basics = (): string => msg("computes-form", "basics", "Basics");
 export const name = (): string => msg("computes-form", "name", "Name");
@@ -19,8 +17,7 @@ export const nameRequired = (): string => msg("computes-form", "nameRequired", "
 export const nameInvalid = (): string => msg("computes-form", "nameInvalid", "Use 1 to 63 lower-case letters, digits and dashes. Start with a letter and do not end with a dash.");
 export const nameReserved = (): string => msg("computes-form", "nameReserved", "The name default is kept for the workspace's first compute.");
 export const nameTaken = (): string => msg("computes-form", "nameTaken", "A compute with this name exists in this workspace.");
-export const sizeHelp = (): string => msg("computes-form", "sizeHelp", "Sizes your admin allows in this workspace.");
-export const sizeHelpEdit = (): string => msg("computes-form", "sizeHelpEdit", "Change the size from the command line for now: krishiv compute resize.");
+export const sizeHelpEdit = (): string => msg("computes-form", "sizeHelpEdit", "Change the size with Change in the list of computes.");
 export const sizeOption = (values: { line: string | number }): string => msg("computes-form", "sizeOption", "{line}", values);
 export const sizeOptionPrice = (values: { line: string | number; price: string | number }): string => msg("computes-form", "sizeOptionPrice", "{line}, {price} an hour", values);
 export const sizeRequired = (): string => msg("computes-form", "sizeRequired", "Choose a size.");
@@ -31,7 +28,6 @@ export const more = (): string => msg("computes-form", "more", "Engine, limits a
 export const moreSummary = (values: { engine: string | number; concurrency: string | number; backend: string | number }): string => msg("computes-form", "moreSummary", "{engine}, {concurrency}, {backend}", values);
 export const concurrencyDefault = (): string => msg("computes-form", "concurrencyDefault", "engine's queries at once");
 export const concurrencySummary = (values: { count: number }): string => plural("computes-form", "concurrencySummary", {"one":"{count} query at once","other":"{count} queries at once"} as { other: string }, values);
-export const channelDefault = (): string => msg("computes-form", "channelDefault", "This release's version");
 export const channelStable = (): string => msg("computes-form", "channelStable", "Stable channel");
 export const channelLts = (): string => msg("computes-form", "channelLts", "Long-term support channel");
 export const channelPreview = (): string => msg("computes-form", "channelPreview", "Preview channel");

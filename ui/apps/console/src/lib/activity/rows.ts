@@ -7,11 +7,12 @@ import type { AlertObject, Condition } from "#lib/alerts/document.ts";
 import { readAlert } from "#lib/alerts/document.ts";
 import { testText } from "#lib/alerts/text.ts";
 import { plainText, stateAt, stateView as proposalState, whoText, type Proposal } from "#lib/approvals/model.ts";
+import { capital } from "#lib/format.ts";
 import * as m from "#lib/i18n/gen/activity-rows.ts";
 import { runStateView, runTook, type Run } from "#lib/jobs/model.ts";
 import { clock, dayText, daysFrom, longText } from "#lib/jobs/when.ts";
 import type { QuerySource, QuerySummary } from "#lib/queries/model.ts";
-import { listText } from "#lib/queries/words.ts";
+import { firstLine } from "#lib/queries/words.ts";
 import type { AccessRequest } from "#lib/requests/queries.ts";
 import { askedLevel, type Level } from "#lib/share/levels.ts";
 import type { IconName } from "#lib/ui/icons.ts";
@@ -79,21 +80,30 @@ function queryLine(q: QuerySummary, who: string, locale?: string): string {
   }
 }
 
-/** The longest query text a row shows: two or three lines on a phone. The whole text is one press away. */
+/** The shortest cut of a query's text: two lines on a phone. The whole text is one press away. */
 const MOST = 60;
+/** The longest text a row holds; the list cuts it to its own width. */
+const HELD = 300;
 
 /** The start of a long text, up to a space where one is near, and "…". */
-function startOf(text: string): string {
+export function startOf(text: string, most = MOST): string {
   const letters = Array.from(text);
-  if (letters.length <= MOST) return text;
-  const start = letters.slice(0, MOST - 1).join("");
+  if (letters.length <= most) return text;
+  const start = letters.slice(0, most - 1).join("");
   const space = start.lastIndexOf(" ");
   return `${(space > start.length / 2 ? start.slice(0, space) : start).trimEnd()}…`;
 }
 
-export function queryName(q: Pick<QuerySummary, "text" | "text_hidden">): string {
+/** How many letters of a name fit on one line of a list this wide, and never fewer than two lines of a phone. */
+export function lettersIn(width: number): number {
+  // In a very wide list the line about a row stands in a column beside its name.
+  const room = width >= 1500 ? width * 0.4 - 40 : width - 200;
+  return Math.min(HELD, Math.max(MOST, Math.floor(room / 8.5)));
+}
+
+export function queryName(q: Pick<QuerySummary, "text" | "text_hidden">, most = MOST): string {
   // A text that begins with a comment is named by it.
-  return q.text_hidden ? m.textHidden() : startOf(listText(q.text).replace(/^--\s*/, "")) || m.noText();
+  return q.text_hidden ? m.textHidden() : startOf(firstLine(q.text).replace(/^--\s*/, ""), most) || m.noText();
 }
 
 export function queryRow(q: QuerySummary, locale?: string): Row {
@@ -107,7 +117,7 @@ export function queryRow(q: QuerySummary, locale?: string): Row {
     at: time(now ? (q.started_at ?? q.submitted_at) : (q.ended_at ?? q.started_at ?? q.submitted_at)),
     icon: bad ? "err" : "code",
     ...(bad ? { tone: "err" as const } : {}),
-    name: queryName(q),
+    name: queryName(q, HELD),
     // Nothing of such a record is checked by the platform, who ran it included.
     line: q.reported ? m.reported({ line }) : line,
     bad,
@@ -224,10 +234,12 @@ const YOU_ASKED: Record<Level, (v: { name: string }) => string> = {
   manage: m.youAskedManage,
 };
 
-function requestLine(r: AccessRequest, waits: boolean, by: string | undefined): string {
+/** How a request stands. */
+export function requestStands(r: AccessRequest, me: string | undefined): string {
+  const by = r.decided_by && r.decided_by.id !== me ? nameOf(r.decided_by) : undefined;
   switch (r.state) {
     case "open":
-      return waits ? m.waitsForYou() : m.waitsForAnswer();
+      return m.waitsForAnswer();
     case "approved":
       return by ? m.givenBy({ who: by }) : m.given();
     case "declined":
@@ -244,7 +256,6 @@ export function requestRow(r: AccessRequest, me: string | undefined): Row {
   // Once approved, the verbs are those given, which may be others than those asked for.
   const level = r.state === "approved" ? undefined : askedLevel(r.object, r.verbs);
   const who = nameOf(r.requester);
-  const by = r.decided_by && r.decided_by.id !== me ? nameOf(r.decided_by) : undefined;
   return {
     kind: "request",
     id: r.id,
@@ -254,7 +265,8 @@ export function requestRow(r: AccessRequest, me: string | undefined): Row {
     name: own
       ? (level ? YOU_ASKED[level] : m.youAskedAccess)({ name: r.name })
       : (level ? ASKS[level] : m.asksAccess)({ who, name: r.name }),
-    line: requestLine(r, waits, by),
+    // The list says that it waits for the reader; the line says why the person asks.
+    line: waits ? startOf(plainText(r.message).trim(), HELD) : requestStands(r, me),
     words: r.message,
   };
 }
@@ -274,7 +286,7 @@ export function proposalRow(p: Proposal, now: number): Row {
     icon: state === "failed" ? "err" : "users",
     ...(state === "failed" ? { tone: "err" as const } : {}),
     name: summary ? m.agentAsksTo({ who, summary }) : m.agentAsks({ who }),
-    line: m.proposal({ state: waits ? m.waitsForYou() : proposalState(state).word, what }),
+    line: waits ? capital(what) : m.proposal({ state: proposalState(state).word, what }),
     bad: state === "failed",
     words: plainText(p.target),
   };
@@ -330,17 +342,19 @@ const timed = (r: Row): boolean => !r.now && !r.waits && !r.quiet;
 export type Section = { id: string; kind: "waits" | "now" | "day" | "quiet"; /** Its day. */ at: number; rows: Row[] };
 
 /**
- * The page's sections: what goes on now, today with what waits for the person since today, the days before, and the
- * alerts without a problem. What has waited since before today comes first of all, or nobody would find it.
+ * The page's sections: what goes on now, today, the days before, and the alerts without a problem. What waits for the
+ * person since today stands under today. Once something has waited since before today, all that waits comes first of
+ * all, under one heading: nobody would find the old one, and the heading must not hold only a part.
  */
 export function sectionsOf(rows: readonly Row[], now: number, from = 0): Section[] {
   const newest = (a: Row, b: Row) => b.at - a.at;
   const today = (r: Row) => daysFrom(now, r.at) >= 0;
-  const waits = rows.filter((r) => r.waits && !today(r)).sort(newest);
+  const all = rows.filter((r) => r.waits).sort(newest);
+  const waits = all.every(today) ? [] : all;
   const going = rows.filter((r) => r.now).sort((a, b) => a.at - b.at);
   const quiet = rows.filter((r) => r.quiet).sort((a, b) => a.name.localeCompare(b.name));
   const days = new Map<number, Row[]>();
-  for (const r of rows.filter((r) => (timed(r) && r.at >= from) || (r.waits && today(r))).sort(newest)) {
+  for (const r of rows.filter((r) => (timed(r) && r.at >= from) || (r.waits && waits.length === 0)).sort(newest)) {
     const day = Math.min(0, daysFrom(now, r.at));
     days.set(day, [...(days.get(day) ?? []), r]);
   }

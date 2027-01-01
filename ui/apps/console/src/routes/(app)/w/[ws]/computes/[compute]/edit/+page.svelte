@@ -145,7 +145,6 @@
       bind:values
       initial={formFrom(before)}
       sizes={sizes.data.items}
-      editing={true}
       busy={save.isPending}
       error={conflict ? null : save.error}
       notice={conflict ? changed : undefined}
