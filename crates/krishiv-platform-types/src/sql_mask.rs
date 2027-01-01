@@ -9,8 +9,10 @@
 //! that ends no comment. It also hides the whole text when a statement in it takes a value without quotes
 //! (`SET key=value`, `ADD JAR path`, a URL), as such a value has no form to know it by.
 //!
-//! A backquoted name is shown when it can only be a name. One with any other character than letters, digits, `_`, `-`,
-//! `.`, a space or a doubled backquote can be a path with a password in it, so it is shown as `` `?` ``.
+//! A file can be read by its path in the place of a table (``parquet.`data/ann.parquet` ``), so a name that can be a path
+//! is hidden too: a backquoted one with any other character than letters, digits, `_`, `-`, a space or a doubled
+//! backquote (so also one with a dot), shown as `` `?` ``, and each name that follows a file format, a quoted string or a
+//! hidden name and a dot, in backquotes or not.
 
 fn is_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
@@ -38,6 +40,35 @@ const RAW: [&str; 7] = ["SET", "RESET", "ADD", "LIST", "REFRESH", "SOURCE", "BEG
 /// The statements in which `SET` assigns an expression or a property, whose literals have a form.
 const ASSIGNS: [&str; 3] = ["UPDATE", "MERGE", "ALTER"];
 
+/// The file formats whose name can stand before a path. A source with another name is not known here; of its paths only
+/// those with a character that a plain name has not are hidden.
+const FILES: [&str; 14] = [
+    "PARQUET",
+    "CSV",
+    "JSON",
+    "ORC",
+    "TEXT",
+    "AVRO",
+    "XML",
+    "BINARYFILE",
+    "DELTA",
+    "ICEBERG",
+    "HUDI",
+    "EXCEL",
+    "IMAGE",
+    "LIBSVM",
+];
+
+/// Whether the next name can be the path of a file. Spaces and comments do not change it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Path {
+    No,
+    /// After what can be a file format.
+    Format,
+    /// After that and a dot.
+    Here,
+}
+
 fn is_one(word: &str, of: &[&str]) -> bool {
     of.iter().any(|one| one.eq_ignore_ascii_case(word))
 }
@@ -51,8 +82,10 @@ fn try_mask(sql: &str) -> Option<String> {
     let mut chars = sql.chars().peekable();
     // The first word of the statement, but for `EXPLAIN`: whether `SET` assigns in it.
     let mut assigns: Option<bool> = None;
+    let mut path = Path::No;
     while let Some(c) = chars.next() {
         match c {
+            c if c.is_whitespace() => out.push(c),
             '\'' | '"' => {
                 loop {
                     if chars.next()? == c && chars.next_if_eq(&c).is_none() {
@@ -60,10 +93,11 @@ fn try_mask(sql: &str) -> Option<String> {
                     }
                 }
                 out.push('?');
+                path = Path::Format;
             }
             '`' => {
                 let mut name = String::new();
-                let mut plain = true;
+                let mut plain = path != Path::Here;
                 loop {
                     let inner = chars.next()?;
                     if inner == c {
@@ -72,13 +106,18 @@ fn try_mask(sql: &str) -> Option<String> {
                         }
                         name.push(c);
                     } else {
-                        plain &= is_word(inner) || matches!(inner, '-' | '.' | ' ');
+                        plain &= is_word(inner) || matches!(inner, '-' | ' ');
                     }
                     name.push(inner);
                 }
                 out.push(c);
                 out.push_str(if plain { &name } else { "?" });
                 out.push(c);
+                path = if !plain || is_one(&name, &FILES) {
+                    Path::Format
+                } else {
+                    Path::No
+                };
             }
             '-' if chars.next_if_eq(&'-').is_some() => {
                 while chars
@@ -116,14 +155,19 @@ fn try_mask(sql: &str) -> Option<String> {
                 || (c == '.' && chars.peek().is_some_and(char::is_ascii_digit)) =>
             {
                 let mut last = c;
-                while let Some(next) = chars.next_if(|&next| {
-                    is_word(next)
-                        || next == '.'
-                        || (matches!(next, '+' | '-') && matches!(last, 'e' | 'E'))
-                }) {
+                while let Some(&next) = chars.peek() {
+                    // A sign is of the number only before a digit: in `1e--` a comment starts.
+                    let sign = matches!(next, '+' | '-')
+                        && matches!(last, 'e' | 'E')
+                        && chars.clone().nth(1).is_some_and(|c| c.is_ascii_digit());
+                    if !(is_word(next) || next == '.' || sign) {
+                        break;
+                    }
                     last = next;
+                    chars.next();
                 }
                 out.push('?');
+                path = Path::No;
             }
             c if is_word(c) => {
                 let mut word = String::from(c);
@@ -136,17 +180,28 @@ fn try_mask(sql: &str) -> Option<String> {
                     Some(false) if word.eq_ignore_ascii_case("SET") => return None,
                     _ => {}
                 }
-                if is_one(&word, &["TRUE", "FALSE"]) {
+                if path == Path::Here || is_one(&word, &["TRUE", "FALSE"]) {
                     out.push('?');
                 } else {
                     out.push_str(&word);
                 }
+                path = if path == Path::Here || is_one(&word, &FILES) {
+                    Path::Format
+                } else {
+                    Path::No
+                };
             }
-            ';' => {
-                assigns = None;
-                out.push(c);
+            other => {
+                if other == ';' {
+                    assigns = None;
+                }
+                path = if other == '.' && path == Path::Format {
+                    Path::Here
+                } else {
+                    Path::No
+                };
+                out.push(other);
             }
-            other => out.push(other),
         }
     }
     Some(out)
@@ -200,6 +255,8 @@ mod tests {
             "SELECT /*+ BROADCAST(t) */ a FROM t",
             "SELECT /* a /*+ H('*/') */ */ 'private' -- '",
             "SELECT 1 */ 'private'",
+            "SELECT 1 AS 1e-- '\nUNION ALL SELECT /*+ H('private') */ 1 -- '",
+            "SELECT 1e+/*+ H('private') */ 1",
         ] {
             assert_eq!(mask_literals(sql), "?", "{sql}");
         }
@@ -208,6 +265,9 @@ mod tests {
             ("SELECT /* a */+1", "SELECT  +?"),
             ("SELECT '/*+ */' || a", "SELECT ? || a"),
             ("SELECT a * b", "SELECT a * b"),
+            ("SELECT 1e-- 'Ann'\n, 'b'", "SELECT ? \n, ?"),
+            ("SELECT 1e-/* 'Ann' */2", "SELECT ?- ?"),
+            ("SELECT 1E+5, 2e-7-1, 1e-a", "SELECT ?, ?-?, ?-a"),
         ] {
             assert_eq!(mask_literals(sql), masked, "{sql}");
         }
@@ -226,9 +286,34 @@ mod tests {
             ),
             ("SELECT `a ``/ b`, `b`", "SELECT `?`, `b`"),
             (
-                "SELECT * FROM `my-data`.`t 1.x`",
-                "SELECT * FROM `my-data`.`t 1.x`",
+                "SELECT * FROM `my-data`.`t 1`",
+                "SELECT * FROM `my-data`.`t 1`",
             ),
+            (
+                "SELECT * FROM parquet.`customer-123.parquet`",
+                "SELECT * FROM parquet.`?`",
+            ),
+            (
+                "SELECT * FROM other.`customer-123.parquet`",
+                "SELECT * FROM other.`?`",
+            ),
+            (
+                "SELECT * FROM `Parquet` /* x */ . `customer-123`, t.`a`",
+                "SELECT * FROM `Parquet`   . `?`, t.`a`",
+            ),
+            (
+                "SELECT * FROM json.customer_123 JOIN a.b",
+                "SELECT * FROM json.? JOIN a.b",
+            ),
+            (
+                "SELECT * FROM \"csv\".`customer-123` c",
+                "SELECT * FROM ?.`?` c",
+            ),
+            (
+                "SELECT * FROM `org.example.files`.`customer-123`",
+                "SELECT * FROM `?`.`?`",
+            ),
+            ("SELECT text, json FROM t", "SELECT text, json FROM t"),
             ("SELECT * FROM s3://user:password@bucket/data", "?"),
             ("SELECT a:b, c::int FROM t", "SELECT a:b, c::int FROM t"),
         ] {
