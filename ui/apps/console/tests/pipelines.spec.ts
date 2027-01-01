@@ -535,7 +535,7 @@ test.describe("the editor", () => {
     await expect(page).toHaveURL(new RegExp(`${EDIT}$`));
     delete overrides[`GET ${ONE}`];
     delete overrides[`GET ${ONE}/versions/3`];
-    await page.getByRole("button", { name: "Try again" }).click();
+    await readAgain(page, 120);
     await expect(text).toContainText("-- mine");
   });
 
