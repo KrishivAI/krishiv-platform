@@ -6,7 +6,14 @@ import { definitionOf, emptyJobForm, listFrom, named, type JobFormValues, type T
 import type { Job } from "./model";
 import { jobForm } from "./saved.ts";
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** The order of the names in an object says nothing, as in `when` or a job's parameters. */
+const inOrder = (x: unknown) =>
+  JSON.stringify(x, (_, v: unknown) =>
+    v && typeof v === "object" && !Array.isArray(v)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  );
+const same = (a: unknown, b: unknown) => inOrder(a) === inOrder(b);
 const among = (all: readonly unknown[], x: unknown) => all.some((o) => same(o, x));
 
 /** The form as a save sends it: blanks around a text and empty statement boxes do not count, so they are no change. */
@@ -109,14 +116,16 @@ const linked = (t: TaskValues, name: (up: string) => string): TaskValues => ({
   ...(t.when ? { when: Object.fromEntries(Object.entries(t.when).map(([up, on]) => [name(up), on])) } : {}),
   saved: sourced(t.saved, name),
 });
-const ups = (t: TaskValues) => [t.expression, t.after, t.when, t.saved?.items];
+/** What a step follows, once each: the server takes a name given twice as one, and their order says nothing. */
+const behind = (t: TaskValues) => [...new Set(t.after)].sort();
+const ups = (t: TaskValues) => [t.expression, behind(t), t.when, t.saved?.items];
 const by = (to: Names) => (up: string) => to.get(up) ?? up;
 /** Whether a new step here (`t`) and one of theirs are the same one: they do the same after the same steps and on the
  *  same branches, where `name` gives the steps theirs follows their names here. Waiting for what either one waits for
  *  would not do: those may be on opposite branches, and it would never run. */
 const one = (t: TaskValues, theirs: TaskValues, name: (up: string) => string) => {
   const b = linked(theirs, name);
-  return same([does(t), t.when, [...t.after].sort()], [does(b), b.when, [...b.after].sort()]);
+  return same([does(t), t.when, behind(t)], [does(b), b.when, behind(b)]);
 };
 const renamed = (all: TaskValues[], to: Names): TaskValues[] =>
   all.map((t) => {
@@ -138,10 +147,6 @@ function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
     return key === undefined ? ([...met].find(([, mine]) => mine === up)?.[0] ?? "") : by(to)(key);
   };
   const here = (up: string) => met.get(up) ?? [...old.keys()].find((mine) => there(mine) === up) ?? "";
-  const both = (t: TaskValues) => {
-    const b = t.saved?.key || saved(was, t.key.trim()) ? undefined : saved(now, t.key.trim());
-    return !!b && !met.has(b.key) && ![...to.values()].includes(b.key) && one(t, b, here) && !!met.set(b.key, t.known);
-  };
   const alike = (a: TaskValues) => {
     const t = saved(v, a.key);
     const b = t && saved(now, t.key.trim());
@@ -150,6 +155,13 @@ function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
   };
   const gone = () => was.filter((a) => !to.has(a.key) && !saved(now, a.key));
   const added = () => now.filter((b) => !saved(was, b.key) && ![...to.values()].includes(b.key));
+  // Not while theirs may be one that was there before, by a new name.
+  const both = (t: TaskValues) => {
+    const b = t.saved?.key ? undefined : added().find((o) => o.key === t.key.trim());
+    const bare = (o: TaskValues) => own(linked(o, () => ""));
+    if (!b || met.has(b.key) || gone().some((a) => same(bare(a), bare(b)))) return false;
+    return one(t, b, here) && !!met.set(b.key, t.known);
+  };
   const find = (): [TaskValues, TaskValues] | undefined => {
     const pairs = gone().flatMap((a) =>
       added()
