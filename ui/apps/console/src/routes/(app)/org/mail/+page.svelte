@@ -69,8 +69,8 @@
   // What is typed, over what is saved, and the version it is based on.
   let edits = $state<Partial<MailValues>>({});
   let version = $state<number>();
-  // Where the typed password is to go, as the person saw and typed it.
-  let typedFor = $state<Place>();
+  // Every place the page named while the password was typed: it goes to a server only when that is all of them.
+  let typedFor = $state.raw<readonly Place[]>([]);
   let cleared = $state(false);
   let refused = $state<MailProblems>({});
   let sent = $state(false);
@@ -98,16 +98,20 @@
   function type(f: MailField, text: string) {
     version ??= saved?.version ?? 0;
     edits[f] = text;
-    // From its first letter: what a refresh changes while it is typed is not where it was meant to go.
-    if (f === "password") typedFor = text === "" ? undefined : (typedFor ?? placeOf(values));
-    else if (typedFor && f in typedFor) typedFor = { ...typedFor, [f]: text };
+    // A refresh can change the place between two letters, or before another password is pasted over the first: which
+    // of the places is meant is then not known.
+    if (f === "password") {
+      const now = placeOf(values);
+      if (text === "") typedFor = [];
+      else if (!typedFor.some((p) => samePlace(p, now))) typedFor = [...typedFor, now];
+    } else if (f === "host" || f === "port" || f === "username") typedFor = typedFor.map((p) => ({ ...p, [f]: text }));
     delete refused[f];
     done = "";
   }
   function forget() {
     edits = {};
     version = undefined;
-    typedFor = undefined;
+    typedFor = [];
     cleared = false;
     refused = {};
     sent = false;
@@ -138,10 +142,10 @@
         if (read.isSuccess) {
           version = read.data?.version ?? 0;
           const now = { ...savedValues(read.data ?? null), ...edits };
-          const moved = typedFor !== undefined && !samePlace(typedFor, now);
+          const moved = typedFor.some((p) => !samePlace(p, now));
           if (moved) {
             delete edits.password;
-            typedFor = undefined;
+            typedFor = [];
             cleared = true;
           }
           if (!read.data) general = m.staleGone();

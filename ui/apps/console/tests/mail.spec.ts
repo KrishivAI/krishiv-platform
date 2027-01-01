@@ -226,6 +226,28 @@ test("a refresh while the password is typed does not take it to another host", a
   expect(sentTo(stubs, "PUT", MAIL)).toHaveLength(1);
 });
 
+test("a password put over another after a refresh goes to neither host when the server changes back", async ({
+  page,
+}) => {
+  const overrides: Overrides = { ...mailSet() };
+  const stubs = await open(page, overrides);
+  const password = field(page, "Password");
+  await password.fill(PASSWORD);
+  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, host: "smtp.example.net", version: 5 } };
+  await refresh(page);
+  await expect(field(page, "Host")).toHaveValue("smtp.example.net");
+  await password.fill(`${PASSWORD}-2`);
+  overrides[`PUT ${MAIL}`] = { status: 412, json: ERROR("conflict") };
+  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, version: 6 } };
+  await save(page);
+  await expect(page.getByRole("alert")).toContainText("so it is cleared");
+  await expect(field(page, "Host")).toHaveValue(MAIL_SERVER.host);
+  await expect(password).toHaveValue("");
+  await save(page);
+  await expect(password).toBeFocused();
+  expect(sentTo(stubs, "PUT", MAIL)).toHaveLength(1);
+});
+
 test("a typed password stays when its host, port and user name do", async ({ page }) => {
   const overrides: Overrides = { ...mailSet() };
   await open(page, overrides);
