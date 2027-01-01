@@ -185,6 +185,24 @@ pub struct DatabaseTarget<'a> {
     pub expires_in_seconds: f64,
 }
 
+impl std::fmt::Debug for CatalogTarget<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CatalogTarget").finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for TableTarget<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TableTarget").finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for DatabaseTarget<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DatabaseTarget").finish_non_exhaustive()
+    }
+}
+
 impl std::fmt::Debug for ExternalTarget<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExternalTarget").finish_non_exhaustive()

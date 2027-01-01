@@ -84,9 +84,8 @@ impl Lake {
                 .call("tasks:claim", &json!({"instance": ONE}))
                 .await?;
             if status == StatusCode::OK {
-                assert_eq!((&body["kind"], &body["connector"]), {
-                    (&json!(kind), &json!("iceberg_rest"))
-                });
+                assert_eq!(body["kind"], kind);
+                assert_eq!(body["connector"], "iceberg_rest");
                 return operation_of(&body["task"]);
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
