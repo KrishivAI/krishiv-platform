@@ -1,0 +1,10 @@
+{
+  "stale": "[Thé lášt çhéçk çöüld ñöt bé réád, šö théšé fîgüréš máý bé öld. ·······················]",
+  "stateOk": "[ÖK ·]",
+  "stateAttention": "[Ñéédš áttéñtîöñ ····]",
+  "stateFailing": "[Fáîlîñg ·]",
+  "stateUnavailable": "[Çöüld ñöt bé réád ·····]",
+  "reasonTimeout": "[Thé çhéçk dîd ñöt éñd îñ tîmé. Thîš döéš ñöt šáý whéthér thé párt wörkš. ···························]",
+  "reasonError": "[Thé çhéçk fáîléd. Thîš döéš ñöt šáý whéthér thé párt wörkš. ······················]",
+  "reasonOther": "[Réášöñ: {reason} ·····]"
+}

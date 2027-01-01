@@ -22,7 +22,7 @@ describe("a name", () => {
 
   it("refused with a 409 is another's; any other error is the server's to say", () => {
     expect(nameRefusal(new ApiError(409, undefined, undefined), "ci")).toBe(
-      "There is already a service principal named ci. Pick another name.",
+      "There is already a service account named ci. Pick another name.",
     );
     expect(nameRefusal(new ApiError(400, undefined, undefined), "ci")).toBeUndefined();
     expect(nameRefusal(new Error("offline"), "ci")).toBeUndefined();
