@@ -304,7 +304,11 @@ async fn a_pass_that_waits_for_a_database_connection_keeps_nothing() -> TestResu
         .bind(id)
         .execute(&mut held)
         .await?;
-        while started.load(Ordering::SeqCst) == 0 {
+        // Not for ever: the report does not start when its own wait failed, and that error has to come out.
+        for _ in 0..3_500 {
+            if started.load(Ordering::SeqCst) > 0 {
+                break;
+            }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         // The report waits in the pool, which the database does not show.
