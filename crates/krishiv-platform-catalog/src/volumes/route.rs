@@ -472,12 +472,14 @@ impl<B: StorageBackend> Files<B> {
             .starts_with(&format!("{}/.staging/", handles::folder(&volume.location)));
         let etag: Option<String> = sqlx::query_scalar(
             "SELECT CASE WHEN $2 THEN (SELECT h.staged_etag FROM file_write_handles h \
-                                       WHERE h.file_id = f.id AND h.staging_key = f.head_object) \
+                                       WHERE h.file_id = f.id AND h.staging_key = $3) \
                          ELSE f.copied_etag END \
              FROM volume_files f WHERE f.id = $1",
         )
         .bind(file.file_id)
         .bind(staged)
+        // The object the URL names, also when the file has another head by now.
+        .bind(&file.head_object)
         .fetch_optional(&mut *tx)
         .await
         .map_err(failed)?

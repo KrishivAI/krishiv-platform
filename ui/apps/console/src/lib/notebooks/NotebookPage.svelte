@@ -429,7 +429,11 @@
         r = "read";
         ticket = await ticketOf("read");
       }
-      const doc = await readRelayNotebook(file, ticket);
+      const doc = await readRelayNotebook(file, ticket).catch((e: unknown) => {
+        // A notebook that did not open is not held against other people.
+        if (r === "edit") void releasePresence(ws, file);
+        throw e;
+      });
       // Nothing can be saved, so the page does not hold editing against other people.
       if (doc.saving_unavailable && r === "edit") {
         await releasePresence(ws, file);
