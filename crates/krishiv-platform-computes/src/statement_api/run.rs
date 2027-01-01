@@ -25,8 +25,8 @@ use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::start_row::{NotRenewed, renew};
 use super::{
-    Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RunDecision, RunRequest, StatementApi,
-    StatementBody, body, caller, internal, invalid, store_internal, wait, workspace,
+    Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RefusalRecord, RunDecision, RunRequest,
+    StatementApi, StatementBody, body, caller, internal, invalid, store_internal, wait, workspace,
 };
 use crate::claims::ComputeKey;
 use crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED;
@@ -538,7 +538,8 @@ impl Task {
                     self.make_room(&target, act_as_statement).await;
                     let (id, session) = (self.row.id, self.row.session_id);
                     let compute = self.compute.compute_id;
-                    match renew(&self.api, &self.owner, compute, id, session).await {
+                    let record = RefusalRecord::Decision;
+                    match renew(&self.api, &self.owner, compute, id, session, record).await {
                         Ok(now) => {
                             target.session_id = now.session_id;
                             let may_write = self.may_write && now.may_write;

@@ -76,7 +76,9 @@ use krishiv_platform_api::{Caller, store_cause};
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::compute_api::StatementsUnavailable;
 use krishiv_platform_computes::start::Outside;
-use krishiv_platform_computes::statement_api::{RUN_ACTION, RunDecision, StatementAccess};
+use krishiv_platform_computes::statement_api::{
+    RUN_ACTION, RefusalRecord, RunDecision, StatementAccess,
+};
 use krishiv_platform_computes::statement_token::{capability, unavailable};
 use krishiv_platform_computes::statements::{Owner, compute_named};
 use krishiv_platform_identity::compute_token::ComputeRun;
@@ -694,13 +696,18 @@ impl StatementAccess for DecisionStatements {
         &'a self,
         owner: &'a Owner,
         compute_id: Uuid,
+        record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
-        Box::pin(self.decide_background(
-            owner.org_id,
-            owner.principal,
-            owner.workspace_id,
-            compute_id,
-        ))
+        let (org, principal, workspace) = (owner.org_id, owner.principal, owner.workspace_id);
+        match record {
+            RefusalRecord::Decision => {
+                Box::pin(self.decide_background(org, principal, workspace, compute_id))
+            }
+            // Only a read-only call records its own end, so nothing asks here whether it may write.
+            RefusalRecord::Caller => {
+                Box::pin(self.decide_unrecorded(org, principal, workspace, compute_id))
+            }
+        }
     }
 
     fn outside(&self, org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
@@ -1066,8 +1073,19 @@ mod tests {
                 .await?;
             }
             tx.commit().await?;
-            let decided = access.run_again(&owner, compute).await?;
+            let decided = access
+                .run_again(&owner, compute, RefusalRecord::Decision)
+                .await?;
             assert_eq!(decided, expected, "{role:?}");
+            // The same answer, without a record and without the right to write.
+            let unrecorded = access
+                .run_again(&owner, compute, RefusalRecord::Caller)
+                .await?;
+            let expected = match expected {
+                RunDecision::Allowed { .. } => RunDecision::Allowed { may_write: false },
+                refused => refused,
+            };
+            assert_eq!(unrecorded, expected, "{role:?}");
         }
         let mut admin = db.connect_admin().await?;
         let refused: i64 = sqlx::query_scalar(

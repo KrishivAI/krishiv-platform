@@ -1070,6 +1070,8 @@ pub async fn page_read(
 
 /// The class of a statement whose owner lost `RUN` on the compute while it waited for the compute's start.
 pub const RUN_REFUSED: &str = "KRISHIV_STATEMENT_RUN_REFUSED";
+/// The class of a load whose owner may still run on the compute, and lost the right to write while it waited.
+pub const WRITE_REFUSED: &str = "KRISHIV_STATEMENT_WRITE_REFUSED";
 /// The row's fixed message of a [`NOT_RUN`] end.
 pub const NOT_RUN_MESSAGE: &str =
     "the statement was never submitted: it did not run and is safe to run again";
@@ -1096,6 +1098,8 @@ pub enum NotRun {
     QueueFull,
     /// The owner lost `RUN` on the compute while the statement waited for it: [`RUN_REFUSED`].
     NotAllowed,
+    /// The owner lost the right to write while an append waited for the compute: [`WRITE_REFUSED`].
+    MayNotWrite,
 }
 
 impl NotRun {
@@ -1107,6 +1111,7 @@ impl NotRun {
             Self::QueueTimeout => KRISHIV_COMPUTE_START_QUEUE_TIMEOUT,
             Self::QueueFull => KRISHIV_COMPUTE_START_QUEUE_FULL,
             Self::NotAllowed => RUN_REFUSED,
+            Self::MayNotWrite => WRITE_REFUSED,
         }
     }
 
@@ -1123,6 +1128,9 @@ impl NotRun {
             }
             Self::NotAllowed => {
                 "you may not run statements on this compute any more: the statement did not run"
+            }
+            Self::MayNotWrite => {
+                "you may not write to tables in this workspace any more: the statement did not run"
             }
         }
     }

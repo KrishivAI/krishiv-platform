@@ -167,6 +167,15 @@ pub enum RunDecision {
     },
 }
 
+/// Who writes the audit record when [`StatementAccess::run_again`] refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalRecord {
+    /// The decision does, with its answer: nothing else records the statement's end.
+    Decision,
+    /// The caller does, as the one record of its call: the decision writes none.
+    Caller,
+}
+
 /// What the statement routes ask outside the compute manager: the decision function (identity's, a module crate
 /// this one never depends on), the catalog's name key, and the start gate's outside causes. `platformd` implements
 /// it; the tests over a fixed list.
@@ -197,12 +206,14 @@ pub trait StatementAccess: Send + Sync {
     ) -> BoxFuture<'a, Result<(), ApiError>>;
 
     /// The `RUN` of a row's owner on the compute, and whether its statements may write, as they are now: for a statement
-    /// that waited for its compute after [`Self::run`] allowed it. A refusal, [`RunDecision::Hidden`] too, has been
-    /// recorded as [`Self::run`] records a denied one; when it cannot be, the answer is an `unavailable` error.
+    /// that waited for its compute after [`Self::run`] allowed it. With [`RefusalRecord::Decision`] a refusal,
+    /// [`RunDecision::Hidden`] too, has been recorded as [`Self::run`] records a denied one; when it cannot be, the
+    /// answer is an `unavailable` error.
     fn run_again<'a>(
         &'a self,
         owner: &'a Owner,
         compute_id: Uuid,
+        record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
 
     /// The start gate's outside causes for the organization: the admin run state, the

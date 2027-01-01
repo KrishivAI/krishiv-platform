@@ -39,8 +39,8 @@ use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
     self, CancelAnswer, Column, ConnectEngine, ConnectSessions, EngineFailure, KEEP_EVERY,
     NO_COLUMNS, NOT_FINISHED, NoAnswer, PAGE_GONE, Page, PageLimits, PageRead, Progress,
-    ResultTypes, RunDecision, START_GONE, StatementAccess, StatementApi, StatementEngine,
-    Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
+    RefusalRecord, ResultTypes, RunDecision, START_GONE, StatementAccess, StatementApi,
+    StatementEngine, Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
 };
 use krishiv_platform_computes::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
@@ -306,6 +306,7 @@ impl StatementAccess for Access {
         &'a self,
         _owner: &'a Owner,
         compute_id: Uuid,
+        _record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
         Box::pin(async move { Ok(self.decided(compute_id)) })
     }

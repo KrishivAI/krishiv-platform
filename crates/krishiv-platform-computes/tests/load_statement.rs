@@ -14,11 +14,11 @@ use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
     ActAs, CancelAnswer, Column, EngineFailure, LoadEnd, NoAnswer, Page, PageLimits, PageRead,
-    Progress, ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine, Submission,
-    Submitted, TableLoad, Target, load_page, run_load,
+    Progress, RefusalRecord, ResultTypes, RunDecision, StatementAccess, StatementApi,
+    StatementEngine, Submission, Submitted, TableLoad, Target, load_page, run_load,
 };
 use krishiv_platform_computes::statements::{
-    MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RUN_REFUSED, Sqlstate,
+    MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RUN_REFUSED, Sqlstate, WRITE_REFUSED,
 };
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::{
@@ -180,6 +180,7 @@ impl StatementAccess for Access {
         &'a self,
         _owner: &'a Owner,
         _compute_id: Uuid,
+        _record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
         let decision = self
             .0
@@ -611,12 +612,12 @@ async fn a_load_that_may_not_go_on_when_the_compute_serves_did_not_run() -> Test
     let denied = || RunDecision::Denied { chain: json!([]) };
     let read_only = || RunDecision::Allowed { may_write: false };
     let preview = || load::preview(&source(), 1_000);
-    for (label, plan, decision, runs) in [
-        ("load20", append()?, denied(), false),
-        ("load21", append()?, RunDecision::Hidden, false),
-        ("load22", append()?, read_only(), false),
-        ("load23", preview(), denied(), false),
-        ("load24", preview(), read_only(), true),
+    for (label, plan, decision, refused) in [
+        ("load20", append()?, denied(), Some(RUN_REFUSED)),
+        ("load21", append()?, RunDecision::Hidden, Some(RUN_REFUSED)),
+        ("load22", append()?, read_only(), Some(WRITE_REFUSED)),
+        ("load23", preview(), denied(), Some(RUN_REFUSED)),
+        ("load24", preview(), read_only(), None),
     ] {
         let w = World::new(label, vec![DONE]).await?;
         let taken = async {
@@ -625,16 +626,17 @@ async fn a_load_that_may_not_go_on_when_the_compute_serves_did_not_run() -> Test
         };
         let end = after_a_wait(&w, w.load(plan), taken).await?;
         let (state, error, member) = w.row().await?;
-        assert_eq!(w.engine.script().loads.len(), usize::from(runs), "{label}");
-        if runs {
-            assert!(matches!(end, LoadEnd::Succeeded { .. }), "{label}: {end:?}");
-        } else {
+        let loads = usize::from(refused.is_none());
+        assert_eq!(w.engine.script().loads.len(), loads, "{label}");
+        if let Some(refused) = refused {
             assert!(matches!(end, LoadEnd::NotRun(_)), "{label}: {end:?}");
             assert_eq!(
                 (state.as_str(), error, member),
-                ("failed", class(RUN_REFUSED), None),
+                ("failed", class(refused), None),
                 "{label}"
             );
+        } else {
+            assert!(matches!(end, LoadEnd::Succeeded { .. }), "{label}: {end:?}");
         }
     }
     Ok(())

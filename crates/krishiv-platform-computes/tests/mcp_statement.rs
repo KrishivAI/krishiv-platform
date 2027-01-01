@@ -18,8 +18,8 @@ use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
     AgentQuery, CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure, EngineReattach,
     McpRefused, McpRows, McpStatement, NoAnswer, Page, PageLimits, PageRead, Progress, Queried,
-    READ_ONLY, ReadFor, ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine,
-    Submission, Submitted, Target, run_read_only,
+    READ_ONLY, ReadFor, RefusalRecord, ResultTypes, RunDecision, StatementAccess, StatementApi,
+    StatementEngine, Submission, Submitted, Target, run_read_only,
 };
 use krishiv_platform_computes::statements::{
     self, HeldOperation, NewStatement, OUTCOME_UNKNOWN, Origin, Owner, RUN_REFUSED, Reattach,
@@ -189,14 +189,21 @@ impl StatementEngine for Engine {
 }
 
 /// The runner is given a decided statement, so it only asks again, once a member serves: for this.
-struct Access(Mutex<RunDecision>);
+struct Access {
+    decision: Mutex<RunDecision>,
+    /// How long it takes to answer.
+    slow: Mutex<Duration>,
+    /// Who was to record a refusal, for each time it was asked.
+    asked: Mutex<Vec<RefusalRecord>>,
+}
+
+fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
 
 impl Access {
     fn now(&self, decision: RunDecision) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = decision;
+        *held(&self.decision) = decision;
     }
 }
 
@@ -229,13 +236,14 @@ impl StatementAccess for Access {
         &'a self,
         _owner: &'a Owner,
         _compute_id: Uuid,
+        record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
-        let decision = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        Box::pin(async move { Ok(decision) })
+        held(&self.asked).push(record);
+        let (decision, slow) = (held(&self.decision).clone(), *held(&self.slow));
+        Box::pin(async move {
+            tokio::time::sleep(slow).await;
+            Ok(decision)
+        })
     }
 
     fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
@@ -269,9 +277,11 @@ impl World {
         let clock = Arc::new(ManualClock::at(Timestamp::from_microsecond(
             Timestamp::now().as_microsecond(),
         )?));
-        let access = Arc::new(Access(Mutex::new(RunDecision::Allowed {
-            may_write: false,
-        })));
+        let access = Arc::new(Access {
+            decision: Mutex::new(RunDecision::Allowed { may_write: false }),
+            slow: Mutex::default(),
+            asked: Mutex::default(),
+        });
         let mut api = StatementApi::new(db.store.clone(), access.clone(), engine.clone(), clock);
         api.start_poll = Duration::from_millis(20);
         Ok(Self {
@@ -1075,6 +1085,42 @@ async fn a_statement_that_may_not_run_any_more_when_the_compute_serves_did_not_r
             ("failed", Some(RUN_REFUSED), None),
             "{label}"
         );
+        let script = w.engine.script();
+        assert!(script.submitted.is_empty() && script.queried.is_empty());
+        // The tool call's own record says so, so the decision writes none.
+        assert_eq!(*held(&w.access.asked), [RefusalRecord::Caller], "{label}");
+    }
+    Ok(())
+}
+
+/// The time that runs out, or the client that hangs up, while the rights are read again: nothing is sent.
+#[tokio::test]
+async fn a_statement_that_is_over_when_its_rights_are_read_did_not_run() -> TestResult {
+    let w = World::serving("mcp24", Vec::new()).await?;
+    *held(&w.access.slow) = Duration::from_millis(2_500);
+    let refused = w.run(w.statement(10, 1_000, Duration::from_secs(2))).await;
+    assert!(matches!(refused, Err(McpRefused::Starting)), "{refused:?}");
+    let (state, _, member) = w.closed().await?;
+    assert_eq!((state.as_str(), member), ("not_started", None));
+
+    let gone = World::serving("mcp25", Vec::new()).await?;
+    *held(&gone.access.slow) = Duration::from_millis(500);
+    let asked = async {
+        while held(&gone.access.asked).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        answered = gone.run(gone.statement(10, 1_000, AMPLE)) => {
+            return Err(format!("answered: {answered:?}").into());
+        }
+        () = asked => {}
+    }
+    let (state, _, member) = gone.closed().await?;
+    assert_eq!((state.as_str(), member), ("not_started", None));
+
+    for w in [w, gone] {
+        assert_eq!(held(&w.access.asked).len(), 1, "the renewal was reached");
         let script = w.engine.script();
         assert!(script.submitted.is_empty() && script.queried.is_empty());
     }

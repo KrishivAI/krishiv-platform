@@ -10,7 +10,7 @@ use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
 use super::run::{gate_error, refusal_message};
-use super::{RunDecision, StatementApi, internal, store_internal};
+use super::{RefusalRecord, RunDecision, StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::{AskError, AskedStart, Outside, STOPPED};
 use crate::statements::{self, End, ErrorDetail, NOT_RUN, NotRun, Owner, Unsubmitted};
@@ -89,15 +89,17 @@ pub(super) enum NotRenewed {
 }
 
 /// Asks for the rights of the pending row `id`'s owner again, when a member serves and before the row names it: a
-/// start takes minutes, and what was allowed when the statement came may not be any more. `session_id` is the row's.
+/// start takes minutes, and what was allowed when the statement came may not be any more. `session_id` is the row's;
+/// `record` says who writes the audit record of a refusal.
 pub(super) async fn renew(
     api: &StatementApi,
     owner: &Owner,
     compute_id: Uuid,
     id: Uuid,
     session_id: Uuid,
+    record: RefusalRecord,
 ) -> Result<Renewed, NotRenewed> {
-    let decided = api.access.run_again(owner, compute_id).await;
+    let decided = api.access.run_again(owner, compute_id, record).await;
     let refused = match decided.map_err(NotRenewed::Unanswered)? {
         RunDecision::Allowed { may_write } => {
             // After the decision, so a change between the two gives the session another mark.

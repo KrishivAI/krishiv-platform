@@ -48,7 +48,7 @@ use super::session_mode::{ENGINE_NOT_READ_ONLY, OPERATION_CANCELED, READ_ONLY};
 use super::start_row::{
     NotAsked, NotRenewed, ask_start, end_unsubmitted, not_run, renew, stopped_before,
 };
-use super::{StatementApi, internal, store_internal};
+use super::{RefusalRecord, StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
 use crate::statement_history::keep_error;
@@ -530,7 +530,10 @@ impl Work {
         let ((member_id, address, act_as_statement), session_id) = match &self.statement.read_for {
             ReadFor::Tool { .. } => {
                 self.ask_start().await?;
-                (self.member(answer).await?, self.still_allowed().await?)
+                (
+                    self.member(answer).await?,
+                    self.still_allowed(answer).await?,
+                )
             }
             // They wait for nothing since their caller decided.
             ReadFor::Lineage { .. } | ReadFor::Check => (self.member_now().await?, self.session_id),
@@ -581,10 +584,16 @@ impl Work {
     }
 
     /// The session to submit in, once the owner's rights were read again ([`renew`]). A statement that may not go on
-    /// ends its row.
-    async fn still_allowed(&self) -> Result<Uuid, McpRefused> {
+    /// ends its row, and so does one whose time is up, or whose client hung up, when the rights are read.
+    async fn still_allowed(&self, answer: &Answer) -> Result<Uuid, McpRefused> {
         let (owner, compute) = (&self.owner, self.compute.compute_id);
-        match renew(&self.api, owner, compute, self.id, self.session_id).await {
+        // The tool call has one record of its own, which says that it was refused.
+        let record = RefusalRecord::Caller;
+        match renew(&self.api, owner, compute, self.id, self.session_id, record).await {
+            Ok(_) if self.is_over(answer) => {
+                end_unsubmitted(&self.api, owner, self.id, &End::NotStarted).await;
+                Err(McpRefused::Starting)
+            }
             Ok(now) => Ok(now.session_id),
             Err(NotRenewed::Refused(error)) => Err(McpRefused::api(error)),
             Err(NotRenewed::Unanswered(error)) => {
@@ -602,7 +611,7 @@ impl Work {
                 not_run(&self.api, &self.owner, self.id, NotRun::NoMember).await;
                 return Err(McpRefused::api(stopped_before()));
             }
-            if answer.is_closed() || Instant::now() >= self.until {
+            if self.is_over(answer) {
                 end_unsubmitted(&self.api, &self.owner, self.id, &End::NotStarted).await;
                 return Err(McpRefused::Starting);
             }
@@ -639,6 +648,11 @@ impl Work {
 
     async fn waiting(&self) -> Result<Waiting, krishiv_platform_store::StoreError> {
         statements::waiting_for_start(&self.api.store, &self.compute, &self.statement.outside).await
+    }
+
+    /// Whether the statement's time is up, or the client hung up.
+    fn is_over(&self, answer: &Answer) -> bool {
+        answer.is_closed() || Instant::now() >= self.until
     }
 
     /// The statement's time is up, or the client hung up.
