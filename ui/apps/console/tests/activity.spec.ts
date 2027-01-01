@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { alertPages, LATE, QUERY } from "./alerts-stubs";
 import {
+  ACCESS_REQUESTS_PAGE,
   followLink,
   CAPABILITIES,
   fullRun,
@@ -588,6 +589,67 @@ test("every job's runs: a row opens the run, and a link's filters can be taken o
   await expect(page.locator("li.k-item").filter({ hasText: "Failed after" })).toHaveCount(1);
   await page.locator("li.k-item").filter({ hasText: "Failed after" }).getByRole("link").click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/[^/]+\/runs\/run_212$/);
+});
+
+test("runs: one queued long ago is under what runs now, and once it ended where it was queued", async ({ page }) => {
+  const at = (day: number, hour: number) => `2026-11-${day}T${String(hour).padStart(2, "0")}:00:00Z`;
+  const first = [28, 27].map((day, i) =>
+    fullRun(300 + i, "succeeded", { job_name: `short_${day}`, queued_at: at(day, 9), started_at: at(day, 9) }),
+  );
+  const going = fullRun(200, "running", {
+    job_name: "still_going",
+    queued_at: at(20, 9),
+    started_at: at(20, 9),
+    ended_at: null,
+  });
+  // Queued before the last run of the first page, and ended after it.
+  const late = fullRun(201, "failed", {
+    job_name: "ended_late",
+    queued_at: at(26, 9),
+    started_at: at(26, 9),
+    ended_at: at(28, 17),
+  });
+  const stubs = await open(page, "/w/acme/runs", {
+    [RUNS]: {
+      json: (params: URLSearchParams) => {
+        const state = params.get("state");
+        if (state) return { items: [going].filter((r) => r.state === state) };
+        return params.get("page_token") ? { items: [late, going] } : { items: first, next_page_token: "older" };
+      },
+    },
+  });
+  await expect(region(page, "Running now").locator("li.k-item")).toHaveText(/still_going/);
+  await expect(row(page, "short_27")).toBeVisible();
+  await expect(row(page, "ended_late")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show more" }).click();
+  // The newest first by when each was queued: nothing comes in above the rows that were there.
+  await expect(page.locator("li.k-item")).toHaveText([/still_going/, /short_28/, /short_27/, /ended_late/]);
+  await expect(row(page, "ended_late")).toContainText("Failed after 56 hours");
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  const states = stubs.sent.map((s) => new URL(s.request.url()).searchParams.get("state")).filter(Boolean);
+  expect(new Set(states)).toEqual(new Set(["queued", "waiting", "running", "cancelling"]));
+});
+
+test("a kind whose next page fails keeps no row of the others back", async ({ page }) => {
+  const answer = ACCESS_REQUESTS_PAGE[`GET ${WS}/access-requests`] as { json: { items: object[] } };
+  const [waiting] = answer.json.items;
+  const overrides: Overrides = {
+    [`GET ${WS}/access-requests`]: {
+      json: { items: [{ ...waiting, created_at: "2026-11-28T17:41:30Z" }], next_page_token: "older" },
+    },
+    ...may("queries"),
+  };
+  await open(page, "/w/acme/activity", overrides);
+  await expect(page.getByRole("button", { name: "Show more" })).toBeVisible();
+  await expect(row(page, "Which devices reported late yesterday?")).toHaveCount(0);
+  overrides[`GET ${WS}/access-requests`] = {
+    status: 500,
+    json: { error: { code: "internal", message: "down" } },
+  };
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(page.getByText("The requests could not be read")).toBeVisible({ timeout: 15_000 });
+  await expect(row(page, "Which devices reported late yesterday?")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
 });
 
 test("runs: a state the server does not know is not asked for", async ({ page }) => {

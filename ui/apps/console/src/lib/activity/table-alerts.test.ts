@@ -4,7 +4,9 @@ import { describe, expect, it } from "vitest";
 import type { CatalogObject } from "#lib/catalog/queries.ts";
 import { ofTable, tableRow, tablesOf, type AlertEvent } from "./table-alerts.ts";
 
-const event = (more: Partial<AlertEvent>): AlertEvent => ({
+/** The schema has the figures as an object without named fields. */
+type Change = Omit<Partial<AlertEvent>, "figures"> & { figures?: Record<string, number> | undefined };
+const event = ({ figures, ...more }: Change): AlertEvent => ({
   id: 7,
   kind: "table_late",
   fired_at: "2026-12-31T08:00:00Z",
@@ -14,22 +16,23 @@ const event = (more: Partial<AlertEvent>): AlertEvent => ({
   subject_kind: "table",
   subject_id: "tbl_1",
   subject_hidden: false,
-  figures: { median_interval_seconds: 3600 },
   ...more,
+  figures: figures as AlertEvent["figures"],
 });
+const HOURLY = { median_interval_seconds: 3600 };
 const TABLE = { id: "tbl_1", name: "a.b", full_name: "main.sales.`a.b`" } as CatalogObject;
-const line = (more: Partial<AlertEvent>) => tableRow(event(more), TABLE, "acme", "en").line;
+const line = (more: Change) => tableRow(event(more), TABLE, "acme", "en").line;
 
 describe("tableRow", () => {
   it("names the table, leads to it, and is a problem while it is open", () => {
-    const r = tableRow(event({}), TABLE, "acme", "en");
+    const r = tableRow(event({ figures: HOURLY }), TABLE, "acme", "en");
     expect(r).toMatchObject({ kind: "table", id: "7", name: "a.b", bad: true, tone: "warn" });
     expect(r.href).toBe("/w/acme/catalog/main/sales/a.b");
     expect(r.at).toBe(Date.parse("2026-12-31T08:00:00Z"));
   });
 
   it("is over once it was resolved, and keeps its place in time", () => {
-    const r = tableRow(event({ resolved_at: "2026-12-31T09:00:00Z" }), TABLE, "acme", "en");
+    const r = tableRow(event({ resolved_at: "2026-12-31T09:00:00Z", figures: HOURLY }), TABLE, "acme", "en");
     expect(r.line).toBe("No new data, usually every 1 hour. Now fine");
     expect(r.bad).toBe(false);
     expect(r.tone).toBeUndefined();

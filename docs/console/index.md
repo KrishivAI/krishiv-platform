@@ -65,6 +65,7 @@ ready. If it takes longer, an admin can choose **Start again**.
 
 - **Waits for you** is at the top: requests for access and changes that agents ask for, which you can decide.
 - **Running now** comes next, then what happened today, yesterday and before.
+- A run of a job stands at the time it was queued, and its line says how long it took.
 
 Choose a row to see its details beside the list; on a phone they are a page of their own. From there you can cancel
 or run a query again, or answer a request. In a wide window you can search for a person, table or job, and **Only
