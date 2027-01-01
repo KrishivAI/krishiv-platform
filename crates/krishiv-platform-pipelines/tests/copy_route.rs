@@ -1001,8 +1001,17 @@ async fn a_right_that_goes_while_the_copy_is_deployed_makes_no_schema() -> Falli
 #[tokio::test]
 async fn a_deleted_copy_that_is_made_again_has_nothing_deployed() -> Fallible {
     let orders = Orders::deployed().await?;
-    let (copy, _) = orders.changed(&json!({})).await?;
+    // A copy that chose no datasets, deployed by hand: one that chose some is built again when it comes back.
+    let first = orders.copy(orders.asha, &mine()).await?;
+    assert_eq!(first.status, StatusCode::ACCEPTED, "{}", first.body);
+    assert_eq!(orders.ended().await?, "succeeded -");
+    let (id, _) = orders.row().await?;
+    let copy = PipelineId::from_uuid(id).to_string();
     let app = orders.app(orders.asha)?;
+    orders.twin.world().changed.insert("main.sales.daily");
+    orders.deploy(&copy).await?;
+    assert_eq!(orders.standing().await?, ["active 1"]);
+
     let gone = send(&app, "DELETE", &orders.at(&copy, ""), None).await?;
     assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
 
@@ -1011,35 +1020,17 @@ async fn a_deleted_copy_that_is_made_again_has_nothing_deployed() -> Fallible {
     let again = orders.copy(orders.asha, &mine()).await?;
     assert_eq!(again.status, StatusCode::ACCEPTED, "{}", again.body);
     assert_eq!(orders.ended().await?, "succeeded -");
-    let (id, _) = orders.row().await?;
-    assert_eq!(id, copy.parse::<PipelineId>()?.as_uuid(), "the same one");
-    let left = orders
-        .place
-        .texts(
-            &orders.db,
-            "SELECT coalesce(p.engine_state, '-') || ' ' || count(v.id) FROM pipelines p \
-             LEFT JOIN pipeline_versions v ON v.pipeline_id = p.id AND v.state IN ('pending', 'live', 'diverged') \
-             WHERE p.copy_of IS NOT NULL GROUP BY p.id, p.engine_state",
-        )
-        .await?;
-    assert_eq!(left, ["- 0"]);
+    assert_eq!(orders.row().await?.0, id, "the same one");
+    assert_eq!(orders.standing().await?, ["- 0"]);
     let diff = get(&app, &orders.at(&copy, "/diff")).await?;
     assert_eq!(diff.class(), NOT_DEPLOYED, "{}", diff.body);
 
     // A deploy goes on from the version that the engine still has.
     orders.twin.world().changed.insert("main.sales.daily");
-    let deploy = orders.at(&copy, ":deploy");
-    for _ in 0..100 {
-        let done = send(&app, "POST", &deploy, Some(&json!({}))).await?;
-        if done.status == StatusCode::OK {
-            let diff = orders.diff(&copy).await?;
-            assert!(names(&diff).contains(&"main.sales.daily"), "{diff}");
-            return Ok(());
-        }
-        assert_eq!(done.status, StatusCode::CONFLICT, "{}", done.body);
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    Err("the copy was not deployed again".into())
+    orders.deploy(&copy).await?;
+    let diff = orders.diff(&copy).await?;
+    assert!(names(&diff).contains(&"main.sales.daily"), "{diff}");
+    Ok(())
 }
 
 #[tokio::test]
@@ -1121,6 +1112,33 @@ impl Orders {
             .map(|(name, _)| name.clone())
             .ok_or("no schema of the copy")?;
         Ok((copy.to_owned(), schema))
+    }
+
+    /// Deploys the copy, as soon as the server is done with it.
+    async fn deploy(&self, copy: &str) -> Fallible<()> {
+        let app = self.app(self.asha)?;
+        for _ in 0..100 {
+            let at = self.at(copy, ":deploy");
+            let done = send(&app, "POST", &at, Some(&json!({}))).await?;
+            if done.status == StatusCode::OK {
+                return Ok(());
+            }
+            assert_eq!(done.status, StatusCode::CONFLICT, "{}", done.body);
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err("the copy was not deployed".into())
+    }
+
+    /// The engine's state of the copy, and how many of its versions count as deployed.
+    async fn standing(&self) -> Fallible<Vec<String>> {
+        self.place
+            .texts(
+                &self.db,
+                "SELECT coalesce(p.engine_state, '-') || ' ' || count(v.id) FROM pipelines p \
+                 LEFT JOIN pipeline_versions v ON v.pipeline_id = p.id AND v.state IN ('pending', 'live', 'diverged') \
+                 WHERE p.copy_of IS NOT NULL GROUP BY p.id, p.engine_state",
+            )
+            .await
     }
 
     async fn diff(&self, copy: &str) -> Fallible<Value> {
