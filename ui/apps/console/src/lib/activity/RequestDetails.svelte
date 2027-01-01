@@ -37,8 +37,8 @@
   const requests = createInfiniteQuery(() => requestsQuery(ws));
   const listed = $derived(requests.data?.pages.flatMap((p) => p.items).find((x) => x.id === id));
   /** The request this person answered, as it was then: their list does not have it any more. `late`: somebody else gave
-   *  the answer first. `unsure`: it was
-   *  refused, and the list could not say whether the request is still open. Any other request that left the list, and this one for another person, is not shown. */
+   *  the answer first. `unsure`: it was refused, and the list could not say whether the request is still open. Any other
+   *  request that left the list, and this one for another person, is not shown. */
   let answered = $state.raw<{ request: AccessRequest; by: string; late: boolean; unsure?: boolean }>();
   const own = $derived(answered && answered.by === me.data?.id ? answered : undefined);
   // A read that is older than the answer must not open the request again. A later version may: the person who asked can
