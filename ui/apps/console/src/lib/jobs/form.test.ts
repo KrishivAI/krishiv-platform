@@ -15,7 +15,8 @@ import {
   settleKeys,
   type JobFormValues,
 } from "./form";
-import { jobForm, patchOf, rebase } from "./saved.ts";
+import { rebase } from "./rebase.ts";
+import { jobForm, patchOf } from "./saved.ts";
 import type { Job } from "./model";
 
 const JOB: Job = {
@@ -468,6 +469,32 @@ describe("rebase: a save after someone else's", () => {
       capture_result: true,
     });
     expect(now?.tasks[1]).toMatchObject({ after: ["renamed"], run_if: "any_failed" });
+  });
+  it("takes what a step follows and its branch together: theirs, unless one of them was changed here", () => {
+    const before = structuredClone(JOB);
+    before.definition.tasks = [
+      { key: "a", kind: "condition", expression: "1 = 1" },
+      { key: "b", kind: "condition", expression: "2 = 2" },
+      { key: "c", kind: "sql", statements: ["SELECT 1"], after: ["a"], when: { a: true } },
+    ];
+    const moved = structuredClone(before);
+    Object.assign(moved.definition.tasks[2]!, { after: ["b"], when: { b: false } });
+    const saved = (edit: (v: JobFormValues) => void, fresh = moved) => {
+      const v = jobForm(before);
+      edit(v);
+      settleKeys(v);
+      return patchOf(rebase(v, before, fresh), fresh).definition?.tasks.at(-1);
+    };
+    expect(saved((v) => (v.tasks[2]!.retries = "3"))).toMatchObject({ after: ["b"], when: { b: false }, retries: 3 });
+    // By the name their step has here.
+    expect(saved((v) => (v.tasks[1]!.key = "check"))).toMatchObject({ after: ["check"], when: { check: false } });
+    // Changed here, or theirs is a step that is not here: both stay as they are here.
+    const both = saved((v) => (v.tasks[2]!.after = ["b", "a"]));
+    expect(both).toMatchObject({ after: ["b", "a"], when: { a: true } });
+    const added = structuredClone(before);
+    added.definition.tasks.splice(1, 0, { key: "new", kind: "condition", expression: "3 = 3" });
+    Object.assign(added.definition.tasks[3]!, { after: ["new"], when: { new: true } });
+    expect(saved((v) => (v.tasks[2]!.retries = "3"), added)).toMatchObject({ after: ["a"], when: { a: true } });
   });
   it("keeps a step that is new here, and one they removed or made another kind while it was changed here", () => {
     const fresh = theirs((d) => {

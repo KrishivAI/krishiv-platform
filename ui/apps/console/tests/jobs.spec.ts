@@ -521,6 +521,35 @@ test("Run again after a lost answer sends the same write, also when the job has 
   expect(keys[2]).not.toBe(keys[0]);
 });
 
+for (const [what, path, read] of [
+  ["run", RUN_PAGE, `GET ${WS}/runs/run_212`],
+  ["job", "/w/acme/jobs/job_daily_device_stats", `GET ${WS}/jobs/job_daily_device_stats`],
+] as const) {
+  test(`a ${what} read by someone who may not open the workspace any more is taken away`, async ({ page }) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const REFUSED = {
+      status: 403,
+      json: { error: { code: "forbidden", message: "You may not read this.", support_id: "s" } },
+    };
+    const overrides: Overrides = { [read]: { json: what === "run" ? fullRun(212, "failed") : DAILY } };
+    await page.clock.setFixedTime(new Date(NOW));
+    const stubs = await stubApi(page, overrides);
+    await page.goto(path);
+    await expect(page.locator(".jb-set")).toBeVisible();
+    await stubs.settled();
+    for (const at of [read, `GET ${WS}/jobs`, `GET ${WS}/runs`]) overrides[at] = REFUSED;
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect(page.getByRole("main").getByText("You may not read this.").first()).toBeVisible();
+    await expect(page.locator(".jb-set")).toHaveCount(0);
+    await expect(page.locator("body")).not.toContainText("orders_rollup");
+    await stubs.settled();
+    const asked = stubs.sent.length;
+    await page.waitForTimeout(500);
+    expect(stubs.sent.length - asked).toBeLessThanOrEqual(2);
+  });
+}
+
 const UNAVAILABLE = { status: 503, json: { error: { code: "unavailable", message: "Try again." } } };
 
 for (const [what, path, read] of [
@@ -2148,4 +2177,35 @@ test("when a run ends, its attempts are read once more, every page of them", asy
     "Attempt 2, failed after 2 minutes",
   );
   await expect(page.getByRole("region", { name: "Step extract", exact: true }).getByRole("listitem")).toHaveCount(2);
+});
+
+test("a job read by its name does not come back after the right to its workspace is lost", async ({ page }) => {
+  const named = `/w/acme/jobs/${DAILY.name}`;
+  const overrides: Overrides = {
+    [`GET ${WS}/jobs/${DAILY.name}`]: { json: DAILY },
+    [`GET ${WS}/jobs`]: { json: { items: [DAILY] } },
+  };
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(named);
+  await expect(page.locator(".jb-set")).toBeVisible();
+  await stubs.settled();
+  const REFUSED = { status: 403, json: { error: { code: "forbidden", message: "You may not read this." } } };
+  for (const at of [`/${DAILY.name}`, `/${DAILY.id}`, ""]) overrides[`GET ${WS}/jobs${at}`] = REFUSED;
+  overrides[`GET ${WS}/runs`] = REFUSED;
+  await page.locator(`a[href="/w/acme/jobs/${DAILY.id}"]`).first().click();
+  await expect(page.getByRole("main").getByText("You may not read this.").first()).toBeVisible();
+  await stubs.settled();
+  // Nothing old shows while the page gone back to is read.
+  const shown = await page.evaluate(async () => {
+    let seen = false;
+    const look = () => (seen ||= document.querySelector(".jb-set") !== null);
+    new MutationObserver(look).observe(document.body, { childList: true, subtree: true });
+    history.back();
+    await new Promise((done) => setTimeout(done, 1_500));
+    return seen;
+  });
+  expect(shown).toBe(false);
+  await expect(page).toHaveURL(new RegExp(`${named}$`));
+  await expect(page.getByRole("main").getByText("You may not read this.").first()).toBeVisible();
 });

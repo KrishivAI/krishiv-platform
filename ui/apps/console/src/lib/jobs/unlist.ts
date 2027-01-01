@@ -2,6 +2,10 @@
 // Copyright 2026 Krishiv AI
 // What a job or run that is gone leaves behind in the lists. Loaded only when a read says so (`orGone` in `one.ts`).
 import type { Query, QueryClient } from "@tanstack/svelte-query";
+import { jobKeys } from "#lib/jobs/keys.ts";
+import type { Job } from "./model.ts";
+
+export { forgetAll } from "./refused.ts";
 
 /** The key the server finds a name by (`names.rs`): an address in other capitals opens the same job. */
 export const nameKey = (name: string): string => name.normalize("NFC").toLowerCase().normalize("NFC");
@@ -11,8 +15,16 @@ type Listed = { id?: string; name?: string; job_id?: string };
 type Kept = Listed[] | { pages: { items: Listed[] }[] } | { fires: Listed[] };
 
 /** Takes a job or run that is gone, and a job's runs and fires, out of the lists read before, which are due to be read
- *  again: its name does not come back when that fails. `at` is its address, `id` what was read there. */
+ *  again: its name does not come back when that fails. `at` is its address, `id` what was read there. The same job
+ *  read by its other address, its id or a name, is not shown from before either. */
 export async function unlist(client: QueryClient, ws: string, at: string, id: string | undefined): Promise<void> {
+  void client.resetQueries({
+    queryKey: jobKeys.eachJob(ws),
+    predicate: (q) => {
+      const job = q.state.data as Job | null | undefined;
+      return !!job && (job.id === at || job.id === id || nameKey(job.name) === nameKey(at));
+    },
+  });
   const others = (all: Listed[]) =>
     all.filter(
       (x) =>
