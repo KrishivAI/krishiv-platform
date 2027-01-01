@@ -23,6 +23,7 @@ use crate::deploy::{Deploys, subject_of};
 use crate::pipelines::{Pipelines, Row, Target, Which, contents, denied, number_of};
 use crate::project::Files;
 use crate::record::By;
+use crate::rewrite::TableName;
 use crate::routes::VALIDATE;
 use crate::seams::{DatasetClass, DatasetKind, Decision, DryRun, Member, Source, Subject};
 
@@ -40,6 +41,11 @@ pub const USER_CODE_UNSUPPORTED: &str = "KRISHIV_PIPELINE_USER_CODE_UNSUPPORTED"
 pub const CHECK_ACTION_UNSUPPORTED: &str = "KRISHIV_PIPELINE_CHECK_ACTION_UNSUPPORTED";
 /// The class of a flow that this release does not run.
 pub const FLOW_UNSUPPORTED: &str = "KRISHIV_PIPELINE_FLOW_UNSUPPORTED";
+
+/// What the name of an AUTO CDC dataset's helper table starts with, as in the catalog's `iceberg::helpers`.
+const HELPER_PREFIX: &str = "__spark_autocdc_aux_state_";
+/// The most characters in the name of a table.
+const MAX_TABLE_CHARS: usize = 255;
 
 /// A dry run that the platform accepts, with the sources it found: what a version's `plan` holds, so that a sweep can
 /// finish a deploy without another dry run.
@@ -160,12 +166,8 @@ pub(crate) fn decided(
 /// Refuses what this release cannot run.
 pub(crate) fn supported(run: &DryRun) -> Result<(), ApiError> {
     for member in &run.members {
-        if member.auto_cdc {
-            return Err(ApiError::unprocessable(format!(
-                "The dataset `{}` uses AUTO CDC, which is not available yet.",
-                member.name
-            ))
-            .with_class(FLOW_UNSUPPORTED, None));
+        if member.auto_cdc && member.class != DatasetClass::Removed {
+            auto_cdc(member)?;
         }
         if let Some(action) = member.check_actions.iter().find(|action| *action != "warn") {
             return Err(ApiError::unprocessable(format!(
@@ -174,6 +176,49 @@ pub(crate) fn supported(run: &DryRun) -> Result<(), ApiError> {
             ))
             .with_class(CHECK_ACTION_UNSUPPORTED, None));
         }
+    }
+    Ok(())
+}
+
+/// Refuses an AUTO CDC flow unless the engine says how it runs it, and its helper table is the one that the catalog keeps
+/// for this dataset and hides from everybody else.
+fn auto_cdc(member: &Member) -> Result<(), ApiError> {
+    let refused = |why: &str| {
+        ApiError::unprocessable(format!("The dataset `{}` uses AUTO CDC{why}", member.name))
+            .with_class(FLOW_UNSUPPORTED, None)
+    };
+    let Some(flow) = &member.auto_cdc_flow else {
+        return Err(refused(
+            ", which the engine of its compute does not run yet.",
+        ));
+    };
+    if !matches!(flow.scd_type, 1 | 2) {
+        return Err(refused(" of a type other than 1 and 2."));
+    }
+    if member.kind != DatasetKind::StreamingTable {
+        return Err(refused(", which only fills a streaming table."));
+    }
+    let (Some(target), Some(helper)) = (
+        TableName::parse(&member.name),
+        TableName::parse(&flow.helper_table),
+    ) else {
+        return Err(refused(", and its tables have no full names."));
+    };
+    let most = MAX_TABLE_CHARS - HELPER_PREFIX.len();
+    if target.table.chars().count() > most {
+        return Err(refused(&format!(
+            ": the name of its table can have at most {most} characters."
+        )));
+    }
+    let expected = TableName::new(
+        &target.catalog,
+        &target.schema,
+        &format!("{HELPER_PREFIX}{}", target.table),
+    );
+    if helper.quoted().to_lowercase() != expected.quoted().to_lowercase() {
+        return Err(refused(
+            ", and the engine keeps its state in a table that the platform does not know.",
+        ));
     }
     Ok(())
 }
@@ -448,6 +493,7 @@ mod tests {
     )]
 
     use super::*;
+    use crate::seams::AutoCdcFlow;
 
     fn member(kind: DatasetKind, class: DatasetClass, operators_match: bool) -> Member {
         Member {
@@ -462,6 +508,7 @@ mod tests {
             user_code: false,
             check_actions: Vec::new(),
             auto_cdc: false,
+            auto_cdc_flow: None,
             connections: Vec::new(),
             checks: Vec::new(),
         }
@@ -574,13 +621,61 @@ mod tests {
     }
 
     #[test]
-    fn auto_cdc_and_every_check_action_but_warn_are_refused() {
-        let mut cdc = member(DatasetKind::StreamingTable, DatasetClass::Added, true);
-        cdc.auto_cdc = true;
-        assert_eq!(
-            supported(&run(cdc)).unwrap_err().class(),
-            Some(FLOW_UNSUPPORTED)
-        );
+    fn auto_cdc_is_taken_only_as_the_engine_says_it_runs_it() {
+        let cdc = |kind, target: &str, scd_type, helper: &str| {
+            let mut cdc = member(kind, DatasetClass::Added, true);
+            cdc.name = target.to_owned();
+            cdc.auto_cdc = true;
+            cdc.auto_cdc_flow = Some(AutoCdcFlow {
+                scd_type,
+                helper_table: helper.to_owned(),
+                keys: vec!["id".to_owned()],
+                sequence_by: None,
+            });
+            cdc
+        };
+        let table = DatasetKind::StreamingTable;
+        let helper = "main.sales.__spark_autocdc_aux_state_orders";
+        for scd_type in [1, 2] {
+            let taken = cdc(table, "main.sales.orders", scd_type, helper);
+            assert!(supported(&run(taken)).is_ok(), "type {scd_type}");
+        }
+        let longest = "é".repeat(229);
+        let long = |name: &str| {
+            let helper = format!("main.sales.`__spark_autocdc_aux_state_{name}`");
+            cdc(table, &format!("main.sales.`{name}`"), 1, &helper)
+        };
+        assert!(supported(&run(long(&longest))).is_ok());
+
+        let mut unsaid = cdc(table, "main.sales.orders", 1, helper);
+        unsaid.auto_cdc_flow = None;
+        let view = DatasetKind::MaterializedView;
+        for (why, refused) in [
+            ("the engine does not say how", unsaid.clone()),
+            ("another type", cdc(table, "main.sales.orders", 3, helper)),
+            ("a view", cdc(view, "main.sales.orders", 1, helper)),
+            ("no full name", cdc(table, "orders", 1, helper)),
+            (
+                "another table's helper",
+                cdc(table, "main.sales.items", 1, helper),
+            ),
+            ("another schema", cdc(table, "main.hr.orders", 1, helper)),
+            (
+                "a table of the user",
+                cdc(table, "main.sales.orders", 1, "main.sales.kept"),
+            ),
+            ("a name too long", long(&format!("{longest}é"))),
+        ] {
+            let error = supported(&run(refused)).unwrap_err();
+            assert_eq!(error.class(), Some(FLOW_UNSUPPORTED), "{why}");
+        }
+        // A dataset that goes away runs no flow.
+        unsaid.class = DatasetClass::Removed;
+        assert!(supported(&run(unsaid)).is_ok());
+    }
+
+    #[test]
+    fn every_check_action_but_warn_is_refused() {
         let mut checks = member(DatasetKind::StreamingTable, DatasetClass::Added, true);
         checks.check_actions = vec!["warn".to_owned()];
         assert!(supported(&run(checks.clone())).is_ok());

@@ -488,6 +488,7 @@ fn dataset(name: &str, reads: &[&str]) -> Member {
         user_code: false,
         check_actions: Vec::new(),
         auto_cdc: false,
+        auto_cdc_flow: None,
         connections: Vec::new(),
         checks: Vec::new(),
     }

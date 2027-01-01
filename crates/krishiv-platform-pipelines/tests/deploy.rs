@@ -26,7 +26,7 @@ use jiff::Timestamp;
 use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_pipelines::pipelines::MANAGED_BY_PROJECT;
 use krishiv_platform_pipelines::seams::{
-    DatasetClass, DatasetKind, Decision, Deployed, GRAPH_INVALID, GraphProblem,
+    AutoCdcFlow, DatasetClass, DatasetKind, Decision, Deployed, GRAPH_INVALID, GraphProblem,
 };
 use krishiv_platform_pipelines::{
     CHECK_ACTION_UNSUPPORTED, DECISION_REQUIRED, DEPLOY_NOT_SENT, DEPLOY_RUNNING,
@@ -692,6 +692,46 @@ async fn what_this_release_cannot_run_is_refused() -> Fallible {
     case.fake.world().members = vec![flow];
     assert_eq!(case.deploy(&json!({})).await?.class(), FLOW_UNSUPPORTED);
     assert_eq!(case.fake.asked(), 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deploy_records_the_auto_cdc_flow_of_the_live_version() -> Fallible {
+    let case = Case::new().await?;
+    let recorded = async || -> Fallible<(Option<i16>, Option<Vec<String>>, Option<String>)> {
+        let mut tx = case
+            .db
+            .store
+            .workspace(case.place.org, case.place.ws)
+            .await?;
+        Ok(sqlx::query_as(
+            "SELECT auto_cdc_type, auto_cdc_keys, auto_cdc_sequence FROM pipeline_datasets \
+             WHERE name = 'main.sales.orders'",
+        )
+        .fetch_one(&mut *tx)
+        .await?)
+    };
+    let mut flow = member("main.sales.orders", DatasetClass::Added);
+    flow.auto_cdc = true;
+    flow.auto_cdc_flow = Some(AutoCdcFlow {
+        scd_type: 2,
+        helper_table: "main.sales.__spark_autocdc_aux_state_orders".to_owned(),
+        keys: vec!["id".to_owned()],
+        sequence_by: Some("seq".to_owned()),
+    });
+    case.fake.world().members = vec![flow];
+    let answer = case.deploy(&json!({})).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(
+        recorded().await?,
+        (Some(2), Some(vec!["id".to_owned()]), Some("seq".to_owned()))
+    );
+
+    // The next version fills the table without AUTO CDC: its runs may no longer use a helper.
+    case.fake.world().members = vec![member("main.sales.orders", DatasetClass::Unchanged)];
+    let answer = case.deploy(&json!({})).await?;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+    assert_eq!(recorded().await?, (None, None, None));
     Ok(())
 }
 

@@ -39,7 +39,12 @@
 //! the member that holds it. It only reads. It counts until the check ends, or until its time is over when the program
 //! that ran it stopped.
 //!
-//! The header is read **only** here: the public listener's authenticator never looks at it.
+//! A catalog call of a pipeline's run also names the run, in `x-krishiv-pipeline-run`. It opens the helper tables of the
+//! tables that this pipeline fills with AUTO CDC ([`krishiv_platform_catalog::iceberg::helpers`]) to that request, and
+//! nothing else: without the header they do not exist for the caller. The run must be open on the member for the acting
+//! principal; a header that names anything else is refused.
+//!
+//! The headers are read **only** here: the public listener's authenticator never looks at them.
 //!
 //! **Mounted** by [`crate::compute_internal`] under its Iceberg root (J6-E4), behind the listener's token check,
 //! which puts the [`InternalCaller`] this layer reads.
@@ -54,6 +59,7 @@ use axum::response::Response;
 use krishiv_platform_api::internal::{InternalCaller, TokenKind};
 use krishiv_platform_api::{Caller, CapScope, TokenCap};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
+use krishiv_platform_catalog::iceberg::helpers::PipelineRun;
 use krishiv_platform_catalog::iceberg::metric_views;
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, routes};
 use krishiv_platform_computes::customer_code::ActAsPath;
@@ -66,8 +72,28 @@ use crate::statement_exchange::open_statement;
 /// The header that names the acting principal (the engine client's `ACT_AS_USER`).
 pub(crate) const ACT_AS_USER: &str = "x-krishiv-act-as-user";
 
+/// The header that names the pipeline run that makes the call.
+pub(crate) const PIPELINE_RUN: &str = "x-krishiv-pipeline-run";
+
 /// The refusal of any caller but a member's token.
 const MEMBER_TOKEN_ONLY: &str = "the catalog takes a member's compute or statement token here";
+
+/// The open runs of pipelines (`u`) on the member `$1` that act as the principal `$2` in the workspace `$3`.
+macro_rules! open_updates {
+    () => {
+        concat!(
+            "FROM updates u JOIN runs r \
+             ON r.org_id = u.org_id AND r.workspace_id = u.workspace_id AND r.id = u.job_run_id \
+             JOIN compute_members m \
+             ON m.org_id = r.org_id AND m.workspace_id = r.workspace_id AND m.compute_id = r.compute_id \
+             WHERE m.id = $1 AND r.run_as_principal = $2 AND u.workspace_id = $3 \
+             AND u.state IN ('resolving', 'running') AND m.state IN ('running', 'draining') \
+             AND (u.compute_generation IS NULL OR u.compute_generation = ",
+            made_us!("m."),
+            ")"
+        )
+    };
+}
 
 /// The Iceberg routes for the compute-internal listener over `state` (the public listener's
 /// [`crate::mounts::iceberg_state`]), behind [`act_as`].
@@ -83,15 +109,19 @@ pub(crate) fn metric_views_internal(state: IcebergState) -> Router {
 /// The layer: refuses (through the routes' own answer, so a `5xx` writes its cause under the support id and the
 /// request-id header is set), or puts the acting principal in the request.
 async fn act_as(State(state): State<IcebergState>, mut request: Request, next: Next) -> Response {
-    match acting(
-        &state.store,
-        request.extensions().get::<InternalCaller>(),
-        request.headers(),
-    )
-    .await
-    {
-        Ok((caller, cap)) => {
+    let internal = request.extensions().get::<InternalCaller>();
+    let found = async {
+        let (caller, cap) = acting(&state.store, internal, request.headers()).await?;
+        let run = run_of(&state.store, internal, request.headers(), &caller).await?;
+        Ok::<_, IcebergError>((caller, cap, run))
+    }
+    .await;
+    match found {
+        Ok((caller, cap, run)) => {
             let extensions = request.extensions_mut();
+            if let Some(run) = run {
+                extensions.insert(run);
+            }
             extensions.insert(caller);
             extensions.insert(cap);
             next.run(request).await
@@ -163,16 +193,9 @@ async fn acting(
                      WHERE a.engine_member_id = $1 AND r.run_as_principal = $2 AND a.workspace_id = $3 \
                      AND a.state = 'running' AND a.session_closed_at IS NULL \
                      UNION ALL \
-                     SELECT true FROM updates u JOIN runs r \
-                     ON r.org_id = u.org_id AND r.workspace_id = u.workspace_id AND r.id = u.job_run_id \
-                     JOIN compute_members m \
-                     ON m.org_id = r.org_id AND m.workspace_id = r.workspace_id AND m.compute_id = r.compute_id \
-                     WHERE m.id = $1 AND r.run_as_principal = $2 AND u.workspace_id = $3 \
-                     AND u.state IN ('resolving', 'running') AND m.state IN ('running', 'draining') \
-                     AND (u.compute_generation IS NULL OR u.compute_generation = ",
-                made_us!("m."),
-                ") \
-                     UNION ALL \
+                     SELECT true ",
+                open_updates!(),
+                " UNION ALL \
                      SELECT false FROM pipeline_checks \
                      WHERE member_id = $1 AND principal = $2 AND workspace_id = $3 AND expires_at > now() \
                  ) open"
@@ -215,6 +238,56 @@ async fn acting(
             workspaces: Arc::from([token.workspace_id]),
         },
     ))
+}
+
+/// The pipeline run that `x-krishiv-pipeline-run` names, with the tables its pipeline fills with AUTO CDC; `None`
+/// without the header. `caller` is the one the request acts as.
+async fn run_of(
+    store: &Store,
+    internal: Option<&InternalCaller>,
+    headers: &HeaderMap,
+    caller: &Caller,
+) -> Result<Option<PipelineRun>, IcebergError> {
+    let mut values = headers.get_all(PIPELINE_RUN).iter();
+    let Some(value) = values.next() else {
+        return Ok(None);
+    };
+    let bad = || {
+        IcebergError::PrincipalRequired(
+            "x-krishiv-pipeline-run names no open run of the principal on this member",
+        )
+    };
+    let Some(InternalCaller::Token(token)) = internal else {
+        return Err(bad());
+    };
+    if values.next().is_some() || token.kind != TokenKind::Compute {
+        return Err(bad());
+    }
+    let id = value
+        .to_str()
+        .ok()
+        .and_then(principal_uuid)
+        .ok_or_else(bad)?;
+    let mut tx = store.workspace(token.org_id, token.workspace_id).await?;
+    let targets: Option<Vec<Uuid>> = sqlx::query_scalar(concat!(
+        "SELECT ARRAY(SELECT d.table_id FROM pipeline_datasets d WHERE d.org_id = u.org_id \
+         AND d.workspace_id = u.workspace_id AND d.pipeline_id = u.pipeline_id AND d.auto_cdc_type IS NOT NULL \
+         AND d.retired_at IS NULL AND d.table_id IS NOT NULL) ",
+        open_updates!(),
+        " AND u.id = $4"
+    ))
+    .bind(token.holder_id)
+    .bind(caller.principal_id)
+    .bind(token.workspace_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let targets = targets.ok_or_else(bad)?;
+    Ok(Some(PipelineRun {
+        id,
+        targets: Arc::from(targets),
+    }))
 }
 
 /// The principal `x-krishiv-act-as-user` names: exactly one value, percent-decoded (a bad escape refused), a
@@ -676,6 +749,7 @@ mod tests {
         let other = Uuid::new_v4();
         member_row(&w, other, "member_token").await?;
         let (run, pipeline, version) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let (update, filled) = (Uuid::new_v4(), Uuid::new_v4());
         let mut tx = w.db.store.workspace(w.org, w.ws).await?;
         sqlx::query(
             "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, \
@@ -720,13 +794,75 @@ mod tests {
         )
         .bind(w.org)
         .bind(w.ws)
-        .bind(Uuid::new_v4())
+        .bind(update)
         .bind(pipeline)
         .bind(run)
         .bind(w.asha)
         .execute(&mut *tx)
         .await?;
+        // One table filled with AUTO CDC, one without, and one that the live version no longer fills.
+        sqlx::query(
+            "INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, table_id, \
+             auto_cdc_type, retired_at) \
+             SELECT $1, $2, gen_random_uuid(), $3, n, 'streaming_table', t, c, r FROM (VALUES \
+             ('cdc', $4, 1::smallint, NULL::timestamptz), ('plain', gen_random_uuid(), NULL, NULL), \
+             ('gone', gen_random_uuid(), 2::smallint, now())) AS v (n, t, c, r)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(pipeline)
+        .bind(filled)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
+        let id = update.to_string();
+        // What the run header `ids` opens; `None` is a refusal.
+        let opens = async |kind: TokenKind, member: Uuid, who: Uuid, ids: &[&str]| {
+            let mut sent = HeaderMap::new();
+            for id in ids {
+                sent.append(PIPELINE_RUN, HeaderValue::from_str(id).ok()?);
+            }
+            let caller = Caller {
+                org_id: w.org,
+                principal_id: who,
+            };
+            let token = token(&w, kind, member);
+            let run = run_of(&w.db.store, Some(&token), &sent, &caller)
+                .await
+                .ok()?;
+            Some(run.map(|run| (run.id, run.targets.to_vec())))
+        };
+        let compute = TokenKind::Compute;
+        let open = Some(Some((update, vec![filled])));
+        assert_eq!(opens(compute, w.member, w.asha, &[&id]).await, open);
+        assert_eq!(
+            opens(compute, w.member, w.asha, &[]).await,
+            Some(None),
+            "no header"
+        );
+        assert_eq!(
+            opens(compute, w.member, other, &[&id]).await,
+            None,
+            "another principal"
+        );
+        assert_eq!(
+            opens(TokenKind::Statement, w.member, w.asha, &[&id]).await,
+            None
+        );
+        let unknown = Uuid::new_v4().to_string();
+        let simple = update.simple().to_string();
+        for ids in [
+            vec![unknown.as_str()],
+            vec![""],
+            vec![simple.as_str()],
+            vec![&id, &id],
+        ] {
+            assert_eq!(
+                opens(compute, w.member, w.asha, &ids).await,
+                None,
+                "{ids:?}"
+            );
+        }
         let scope = async |member: Uuid, who: Uuid| {
             let caller = token(&w, TokenKind::Compute, member);
             acting(&w.db.store, Some(&caller), &headers(&[&who.to_string()]))
@@ -752,10 +888,21 @@ mod tests {
         .await?;
         assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
         assert_eq!(scope(other, w.asha).await, None, "another member");
+        assert_eq!(opens(compute, w.member, w.asha, &[&id]).await, open);
+        assert_eq!(
+            opens(compute, other, w.asha, &[&id]).await,
+            None,
+            "another member"
+        );
         set("UPDATE updates SET state = 'completed', ended_at = now() \
              WHERE compute_id = (SELECT compute_id FROM compute_members WHERE id = $1)")
         .await?;
         assert_eq!(scope(w.member, w.asha).await, None, "the run is over");
+        assert_eq!(
+            opens(compute, w.member, w.asha, &[&id]).await,
+            None,
+            "the run is over"
+        );
         Ok(())
     }
 

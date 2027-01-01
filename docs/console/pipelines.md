@@ -78,6 +78,13 @@ machine is not separated from the platform. The answer names the dataset, with t
 somebody wrote in Python, also through a view. Pipelines of plain SQL are not affected. A deploy from before this
 release that stopped half-way is not finished either.
 
+A table that is filled with `AUTO CDC` keeps one row for each key (type 1) or a row for each version of a key (type 2).
+Such a pipeline can be deployed once the engine of its compute says that it can run it; until then the answer has the
+class `KRISHIV_PIPELINE_FLOW_UNSUPPORTED`. The name of the table can have at most 229 characters. The engine keeps what
+the next run needs in a second table. Only the runs of the pipeline can use that table: it is in no list and no search,
+and nobody can read it or be given a right on it, also not an administrator. It is dropped, restored, renamed and handed
+over together with the table it belongs to.
+
 ## See its datasets
 
 The **Graph** tab opens first once a version is deployed. It shows the deployed datasets and the tables they read, each

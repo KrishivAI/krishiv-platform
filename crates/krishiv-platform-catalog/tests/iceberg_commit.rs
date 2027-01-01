@@ -183,6 +183,7 @@ impl Ws {
             sent: Sent::default(),
             branch_id: None,
             compute_member: None,
+            run: None,
             support_id: "sup".to_owned(),
             write_started: Instant::now(),
             tables,

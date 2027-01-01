@@ -7,7 +7,7 @@
 //! member, because a guess would let a deploy pass a check that nothing has answered.
 
 use krishiv_platform_pipelines::seams::{
-    DatasetClass, DatasetColumn, DatasetKind, Decision, Member,
+    AutoCdcFlow, DatasetClass, DatasetColumn, DatasetKind, Decision, Member,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
@@ -40,6 +40,9 @@ pub(crate) struct DatasetPlan {
     pub(crate) user_code: Option<bool>,
     /// Whether a flow of it is `AUTO CDC`.
     pub(crate) auto_cdc: Option<bool>,
+    /// That flow: its type, helper table, keys and order. The deploy is refused without it.
+    #[serde(default)]
+    pub(crate) auto_cdc_flow: Option<AutoCdcFlow>,
     /// The actions of its data checks.
     pub(crate) check_actions: Option<Vec<String>>,
     /// The connections it reads or writes through.
@@ -129,6 +132,7 @@ impl DatasetPlan {
             check_actions,
             checks: Vec::new(),
             auto_cdc,
+            auto_cdc_flow: self.auto_cdc_flow.clone(),
             connections,
         })
     }
@@ -267,6 +271,25 @@ mod tests {
 
     fn read(plan: &Value) -> DatasetPlan {
         planned(&format!("Plan: {plan}")).unwrap().unwrap()
+    }
+
+    #[test]
+    fn an_auto_cdc_flow_reaches_the_member_as_the_engine_says_it() {
+        let mut plan = whole();
+        plan["auto_cdc"] = json!(true);
+        assert_eq!(read(&plan).member().unwrap().auto_cdc_flow, None);
+        plan["auto_cdc_flow"] = json!({"scd_type": 2, "helper_table": "main.sales.h"});
+        let flow = read(&plan).member().unwrap().auto_cdc_flow.unwrap();
+        assert_eq!(
+            (flow.scd_type, flow.helper_table.as_str()),
+            (2, "main.sales.h")
+        );
+        assert_eq!((flow.keys, flow.sequence_by), (Vec::new(), None));
+        plan["auto_cdc_flow"]["keys"] = json!(["id"]);
+        plan["auto_cdc_flow"]["sequence_by"] = json!("seq");
+        let flow = read(&plan).member().unwrap().auto_cdc_flow.unwrap();
+        assert_eq!(flow.keys, ["id"]);
+        assert_eq!(flow.sequence_by.as_deref(), Some("seq"));
     }
 
     #[test]

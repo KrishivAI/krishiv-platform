@@ -29,14 +29,19 @@ pub(crate) async fn write_datasets(
     members: &[Member],
 ) -> Result<(), ApiError> {
     for member in members.iter().filter(|member| runs(member)) {
+        let flow = member.auto_cdc_flow.as_ref().filter(|_| member.auto_cdc);
         sqlx::query(
-            "INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, table_id) \
-             SELECT $1, $2, coalesce(old.dataset_id, $3), $4, $5, $6, old.target_table_id FROM (SELECT 1) AS one \
+            "INSERT INTO pipeline_datasets (org_id, workspace_id, id, pipeline_id, name, kind, table_id, \
+             auto_cdc_type, auto_cdc_keys, auto_cdc_sequence) \
+             SELECT $1, $2, coalesce(old.dataset_id, $3), $4, $5, $6, old.target_table_id, $7, $8, $9 \
+             FROM (SELECT 1) AS one \
              LEFT JOIN LATERAL (SELECT s.dataset_id, s.target_table_id FROM dataset_sources s \
              WHERE s.pipeline_id = $4 AND s.dataset_name = $5 \
              ORDER BY s.retired_at DESC NULLS FIRST, s.target_table_id IS NULL, s.id LIMIT 1) AS old ON true \
              ON CONFLICT (org_id, workspace_id, pipeline_id, name) DO UPDATE SET kind = excluded.kind, \
-             table_id = coalesce(pipeline_datasets.table_id, excluded.table_id), retired_at = NULL",
+             table_id = coalesce(pipeline_datasets.table_id, excluded.table_id), retired_at = NULL, \
+             auto_cdc_type = excluded.auto_cdc_type, auto_cdc_keys = excluded.auto_cdc_keys, \
+             auto_cdc_sequence = excluded.auto_cdc_sequence",
         )
         .bind(subject.org_id)
         .bind(subject.workspace_id)
@@ -44,6 +49,9 @@ pub(crate) async fn write_datasets(
         .bind(subject.pipeline_id)
         .bind(&member.name)
         .bind(word(member.kind))
+        .bind(flow.map(|flow| flow.scd_type))
+        .bind(flow.map(|flow| flow.keys.as_slice()))
+        .bind(flow.and_then(|flow| flow.sequence_by.as_deref()))
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;

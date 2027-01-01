@@ -39,6 +39,37 @@ pub(crate) struct DatasetPipeline {
     pub name: String,
 }
 
+/// The AUTO CDC flow that fills a streaming table.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub(crate) struct DatasetAutoCdc {
+    /// 1: one row for each key. 2: a row for each version of a key.
+    pub scd_type: i16,
+    /// The columns that make a row's key, if the engine named them.
+    pub keys: Vec<String>,
+    /// What orders the changes of a key, as SQL, if the engine said it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub sequence_by: Option<String>,
+    /// The columns of the table that the engine fills for itself.
+    pub system_columns: Vec<String>,
+}
+
+impl DatasetAutoCdc {
+    fn new(scd_type: i16, keys: Option<Vec<String>>, sequence_by: Option<String>) -> Self {
+        let columns: &[&str] = if scd_type == 2 {
+            &["__START_AT", "__END_AT", "__spark_autocdc_metadata"]
+        } else {
+            &["__spark_autocdc_metadata"]
+        };
+        Self {
+            scd_type,
+            keys: keys.unwrap_or_default(),
+            sequence_by,
+            system_columns: columns.iter().map(|&column| column.to_owned()).collect(),
+        }
+    }
+}
+
 /// How a materialized view or a streaming table stands, as the platform last saw it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub(crate) struct DatasetState {
@@ -65,6 +96,10 @@ pub(crate) struct DatasetState {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub seen_at: Option<String>,
+    /// How AUTO CDC fills it; absent for a dataset without such a flow.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub auto_cdc: Option<DatasetAutoCdc>,
     /// The pipeline that fills it, for a caller who may read that pipeline.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -225,6 +260,9 @@ impl Pipelines {
             lag_us: None,
             now_us: jiff::Timestamp::now().as_microsecond(),
         });
+        let scd_type: Option<i16> = row.try_get("auto_cdc_type").map_err(sql_error)?;
+        let keys = row.try_get("auto_cdc_keys").map_err(sql_error)?;
+        let sequence_by = row.try_get("auto_cdc_sequence").map_err(sql_error)?;
         Ok(DatasetState {
             full_name: full_name.to_owned(),
             kind: row.try_get("kind").map_err(sql_error)?,
@@ -234,6 +272,7 @@ impl Pipelines {
             last_refresh_at: time(&row, "last_good_us")?,
             last_method: row.try_get("last_method").map_err(sql_error)?,
             seen_at: time(&row, "seen_us")?,
+            auto_cdc: scd_type.map(|scd_type| DatasetAutoCdc::new(scd_type, keys, sequence_by)),
             pipeline: sees.then(|| DatasetPipeline {
                 id: PipelineId::from_uuid(pipeline.id).to_string(),
                 name: pipeline.name,
@@ -407,7 +446,8 @@ impl Pipelines {
 ///
 /// The rows are read from the run's queueing on: `started_at` is when the platform saw the run under way, which can be
 /// after the engine read its sources.
-const STATE: &str = "SELECT d.kind, d.last_method, jsonb_array_length(d.policy_block) > 0 AS blocked, \
+const STATE: &str = "SELECT d.kind, d.last_method, d.auto_cdc_type, d.auto_cdc_keys, \
+     d.auto_cdc_sequence, jsonb_array_length(d.policy_block) > 0 AS blocked, \
      p.engine_state IS NOT DISTINCT FROM 'paused' AS paused, \
      (extract(epoch FROM d.last_good_refresh_at) * 1000000)::bigint AS last_good_us, \
      (extract(epoch FROM d.state_seen_at) * 1000000)::bigint AS seen_us, \

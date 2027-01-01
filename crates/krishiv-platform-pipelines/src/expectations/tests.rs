@@ -25,6 +25,7 @@ fn member(name: &str, kind: DatasetKind) -> Member {
         check_actions: Vec::new(),
         checks: Vec::new(),
         auto_cdc: false,
+        auto_cdc_flow: None,
         connections: Vec::new(),
     }
 }

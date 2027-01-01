@@ -77,6 +77,7 @@ use crate::iceberg::commit::transaction::commit_transaction;
 use crate::iceberg::create_table::create_table;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Gate, Kind, Object, Verb, View};
+use crate::iceberg::helpers::{self, PipelineRun};
 use crate::iceberg::keys::load_credentials;
 use crate::iceberg::load::load_table;
 use crate::iceberg::metrics::{MAX_REPORT, report_metrics};
@@ -429,6 +430,8 @@ pub(crate) struct Caught {
     /// One of our computes makes the call, for itself or for a statement's owner. A program, a collector and a
     /// sandbox do not count: a sandbox runs its user's code, which is a client like any other.
     engine: bool,
+    /// The run of a pipeline that makes the call, if one does.
+    run: Option<PipelineRun>,
 }
 
 impl Caught {
@@ -446,6 +449,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Caught {
             caller: parts.extensions.get::<Caller>().copied(),
             cap: parts.extensions.get::<TokenCap>().cloned(),
             token: parts.extensions.get::<CallerToken>().copied(),
+            run: parts.extensions.get::<PipelineRun>().cloned(),
             engine: matches!(
                 parts.extensions.get::<InternalCaller>(),
                 Some(InternalCaller::Token(token))
@@ -477,7 +481,8 @@ pub(crate) fn caller(caught: Caught) -> Result<(Caller, Cap), IcebergError> {
     let caller = caught.caller.ok_or(IcebergError::NotAuthorized)?;
     let cap = Cap::new(caught.cap)
         .with_token(caught.token)
-        .with_sent(caught.sent);
+        .with_sent(caught.sent)
+        .with_run(caught.run);
     Ok((caller, cap))
 }
 
@@ -620,6 +625,7 @@ async fn look(
         .store
         .workspace(caller.org_id, parsed.workspace_id)
         .await?;
+    helpers::open(&mut tx, cap.run()).await?;
     // The prefix holds ids, kept across renames, so it outlives a deleted workspace: its rows (and grants) stay
     // until the purge, and a write must not land in them.
     if !store::workspace_live(&mut tx, parsed.workspace_id).await? {
@@ -778,6 +784,11 @@ impl Scope {
     /// The token the call was sent with; `None` for a session.
     pub(crate) fn token(&self) -> Option<CallerToken> {
         self.cap.token()
+    }
+
+    /// The run of a pipeline that makes the call, if one does.
+    pub(crate) fn run(&self) -> Option<&PipelineRun> {
+        self.cap.run()
     }
 
     /// How the call was sent, for its records.

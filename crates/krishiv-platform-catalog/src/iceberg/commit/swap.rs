@@ -35,6 +35,7 @@ use crate::iceberg::commit::hooks::{HookRefusal, RemovedSnapshots};
 use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::commit::stats::{CommitStats, Moved};
 use crate::iceberg::error::IcebergError;
+use crate::iceberg::helpers::{self, PipelineRun};
 use crate::iceberg::trace::{self, Act, Subject};
 use crate::quality;
 use crate::quota::{ByteSource, add_bytes, lock_holders, of_schema};
@@ -184,6 +185,8 @@ pub struct Commit {
     pub sent: Sent,
     /// The compute member that sent it.
     pub compute_member: Option<String>,
+    /// The run of a pipeline that commits, if one does: it may commit to the helpers of its AUTO CDC tables.
+    pub run: Option<PipelineRun>,
     /// The request's support id.
     pub support_id: String,
     /// When step 6a began to write the first metadata file, on the monotonic clock.
@@ -360,6 +363,7 @@ async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Resul
     }
     let mut tx = store.workspace(commit.org_id, commit.workspace_id).await?;
     set_timeouts(&mut tx).await?;
+    helpers::open(&mut tx, commit.run.as_ref()).await?;
     lock(&mut tx, recheck, commit, &tables).await?;
     let mut added: BTreeMap<Uuid, i64> = BTreeMap::new();
     for member in &tables {
@@ -384,7 +388,9 @@ async fn attempt(store: &Store, recheck: &dyn Recheck, commit: &Commit) -> Resul
                 workspace: commit.workspace_id,
                 table: table.table_id,
             };
-            quality::apply(&mut tx, key, stats, None).await?;
+            if !helpers::is_one(&mut tx, commit.run.as_ref(), table.table_id).await? {
+                quality::apply(&mut tx, key, stats, None).await?;
+            }
         }
         let total = added.entry(table.schema_id).or_default();
         *total = total.saturating_add(table.added_bytes);

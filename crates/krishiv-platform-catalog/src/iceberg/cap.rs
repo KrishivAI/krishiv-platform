@@ -23,6 +23,7 @@ use krishiv_platform_store::records::audit::Client;
 use uuid::Uuid;
 
 use crate::iceberg::gate::Verb;
+use crate::iceberg::helpers::PipelineRun;
 
 /// How a request was sent, for its audit records: the client, the address it came from and its user agent.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -42,6 +43,7 @@ pub struct Cap {
     cap: Option<TokenCap>,
     token: Option<CallerToken>,
     sent: Sent,
+    run: Option<PipelineRun>,
 }
 
 impl Cap {
@@ -52,6 +54,7 @@ impl Cap {
             cap,
             token: None,
             sent: Sent::default(),
+            run: None,
         }
     }
 
@@ -77,6 +80,18 @@ impl Cap {
     #[must_use]
     pub const fn sent(&self) -> &Sent {
         &self.sent
+    }
+
+    /// The same cap, of a request that the run of a pipeline makes: it uses the helper tables of the run's targets.
+    #[must_use]
+    pub fn with_run(self, run: Option<PipelineRun>) -> Self {
+        Self { run, ..self }
+    }
+
+    /// The run of a pipeline that makes the request, if one does.
+    #[must_use]
+    pub const fn run(&self) -> Option<&PipelineRun> {
+        self.run.as_ref()
     }
 
     /// Whether the cap lets the caller into the workspace at all.

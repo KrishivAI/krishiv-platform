@@ -205,6 +205,7 @@ async fn commit(
         sent: first.sent.clone(),
         branch_id: None,
         compute_member: None,
+        run: first.run.clone(),
         support_id: support_id.to_owned(),
         write_started: Instant::now(),
         tables,

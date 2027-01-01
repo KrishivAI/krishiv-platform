@@ -140,6 +140,21 @@ pub struct DatasetColumn {
     pub doc: Option<String>,
 }
 
+/// What the engine says about a dataset's AUTO CDC flow.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoCdcFlow {
+    /// 1: one row for each key. 2: a row for each version of a key.
+    pub scd_type: i16,
+    /// The full name of the table in which the engine keeps what the next run needs.
+    pub helper_table: String,
+    /// The columns that make a row's key.
+    #[serde(default)]
+    pub keys: Vec<String>,
+    /// What orders the changes of a key, as SQL.
+    #[serde(default)]
+    pub sequence_by: Option<String>,
+}
+
 /// One dataset of a dry run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Member {
@@ -168,6 +183,9 @@ pub struct Member {
     pub checks: Vec<crate::Check>,
     /// Whether a flow of it is `AUTO CDC`.
     pub auto_cdc: bool,
+    /// That flow. Without it the engine has not said that it can run it.
+    #[serde(default)]
+    pub auto_cdc_flow: Option<AutoCdcFlow>,
     /// The connections it reads or writes through.
     pub connections: Vec<String>,
 }
@@ -800,6 +818,7 @@ mod tests {
                     check_actions: Vec::new(),
                     checks: Vec::new(),
                     auto_cdc: false,
+                    auto_cdc_flow: None,
                     connections: Vec::new(),
                 };
                 assert_eq!(member.has_table(), has_table, "{kind:?} {class:?}");

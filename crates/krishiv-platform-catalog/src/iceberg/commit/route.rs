@@ -55,6 +55,7 @@ use crate::iceberg::commit::swap::{
 use crate::iceberg::commit::updates::{self, Update};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
+use crate::iceberg::helpers::PipelineRun;
 use crate::iceberg::keys::TableKeys;
 use crate::iceberg::routes::{
     Asked, Call, Caught, FailureLog, Found, IcebergState, Scope, Want, body, caller, json,
@@ -187,6 +188,8 @@ pub(crate) struct Step1 {
     pub(super) by: Committer,
     /// The request's client, address and user agent, for the audit record.
     pub(super) sent: Sent,
+    /// The run of a pipeline that commits, if one does.
+    pub(super) run: Option<PipelineRun>,
     /// The branch the commit is made through, or whose ref it removes; `None` for a commit on the table itself.
     branch_id: Option<Uuid>,
     /// What that branch holds of the table, for a commit made through it.
@@ -337,6 +340,7 @@ pub(crate) async fn run(
         sent: step.sent,
         branch_id: step.branch_id,
         compute_member: None,
+        run: step.run,
         support_id: support_id.to_owned(),
         write_started: Instant::now(),
         tables: vec![new.swap],
@@ -657,7 +661,10 @@ pub(crate) async fn prepare(
     let by = (Committer::caller(caller, scope.token()), scope.sent());
     let full_name = table_name(&scope.catalog, schema, &table.name);
     let place = (scope.writer.org_id, scope.writer.workspace_id);
-    admitted(state, &mut scope.tx, place, by, (table, full_name), stage).await
+    let run = scope.run().cloned();
+    let mut step = admitted(state, &mut scope.tx, place, by, (table, full_name), stage).await?;
+    step.run = run;
+    Ok(step)
 }
 
 /// [`prepare`] for the platform's work `name`, which removes the ref of branch `branch_id` from a live table: no
@@ -800,6 +807,7 @@ async fn admitted(
         full_name,
         by,
         sent,
+        run: None,
         branch_id: None,
         held: None,
         table,

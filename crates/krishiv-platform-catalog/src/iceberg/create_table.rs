@@ -34,6 +34,7 @@ use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::commit::updates::{self, Update};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Kind, Object, Verb};
+use crate::iceberg::helpers::{self, PipelineRun};
 use crate::iceberg::routes::{
     Asked, Call, Caught, IcebergState, Scope, Want, body, caller, json, open_for, path,
 };
@@ -93,6 +94,7 @@ async fn create(
         &schema,
         &request.name,
         &root,
+        cap.run(),
     )
     .await?;
     if let Some(asked) = &request.location
@@ -184,6 +186,8 @@ pub(crate) async fn first_commit(
 ) -> Result<(String, TableMetadata), IcebergError> {
     let row = staged_row(schema, stage);
     let step = prepare(state, &mut scope, caller, schema, row, Some(stage.clone())).await?;
+    let workspace_id = scope.writer.workspace_id;
+    let of_run = scope.run().cloned();
     scope.tx.commit().await?;
     match run(state, step, &[], updates, Some(version), support_id).await {
         Ok(made) => Ok(made),
@@ -191,7 +195,7 @@ pub(crate) async fn first_commit(
             // A file that no `refused_commits` row names keeps its stage: the stage expires into housekeeping,
             // which pages for it. Removing it would leave the file in a folder no row names.
             if !failed.unrecorded_file {
-                unstage(state, caller, scope.writer.workspace_id, stage.id).await;
+                unstage(state, caller, workspace_id, stage.id, of_run.as_ref()).await;
             }
             Err(failed.error)
         }
@@ -199,16 +203,20 @@ pub(crate) async fn first_commit(
 }
 
 /// Removes the stage of a create whose first commit failed and left no unrecorded file; a failure here leaves it
-/// to expire.
+/// to expire. `of_run` is the run of a pipeline that made it, if one did.
 pub(crate) async fn unstage(
     state: &IcebergState,
     caller: &Caller,
     workspace_id: uuid::Uuid,
     id: uuid::Uuid,
+    of_run: Option<&PipelineRun>,
 ) {
     let Ok(mut tx) = state.store.workspace(caller.org_id, workspace_id).await else {
         return;
     };
+    if helpers::open(&mut tx, of_run).await.is_err() {
+        return;
+    }
     if store::unstage(&mut tx, id).await.is_ok() {
         let _ = tx.commit().await;
     }

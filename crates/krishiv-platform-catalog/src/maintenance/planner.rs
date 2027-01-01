@@ -54,6 +54,7 @@ macro_rules! due_tables {
                  AND shared.workspace_id = t.workspace_id AND shared.object_id IS NULL \
          WHERE COALESCE(own.expiry_enabled, shared.expiry_enabled, true) \
            AND t.format = 'iceberg' AND t.managed AND o.state = 'live' AND o.deleted_at IS NULL \
+           AND o.helper_of IS NULL \
            AND NOT EXISTS (SELECT FROM maintenance_runs r WHERE r.org_id = t.org_id \
                  AND r.workspace_id = t.workspace_id AND r.table_id = t.object_id AND r.kind = 'expiry' \
                  AND (r.state IN ('queued', 'held', 'running') \

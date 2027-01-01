@@ -901,7 +901,7 @@ async fn person_stages(w: &Ws, catalog_id: Uuid, name: &str) -> Result<TenantTx,
         workspace_id: w.ws,
         principal: Uuid::new_v4(),
     };
-    store::stage_table(&mut tx, writer, &catalog, &schema, name, "s3://root/").await?;
+    store::stage_table(&mut tx, writer, &catalog, &schema, name, "s3://root/", None).await?;
     Ok(tx)
 }
 

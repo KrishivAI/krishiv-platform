@@ -172,6 +172,7 @@ async fn make(
         &schema,
         &at.name,
         &root,
+        None,
     )
     .await?;
     let updates = create::creation_updates(&new, &stage.table_uuid.to_string(), &stage.location)?;

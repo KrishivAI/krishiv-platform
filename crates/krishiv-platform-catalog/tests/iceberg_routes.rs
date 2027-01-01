@@ -46,6 +46,8 @@ use uuid::Uuid;
 
 #[path = "iceberg_routes/branch_warehouse.rs"]
 mod branch_warehouse;
+#[path = "iceberg_routes/helpers.rs"]
+mod helpers;
 #[path = "iceberg_routes/hidden_refusals.rs"]
 mod hidden_refusals;
 #[path = "iceberg_routes/keys.rs"]

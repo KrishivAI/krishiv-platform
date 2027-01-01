@@ -12,6 +12,7 @@ pub mod create_table;
 pub mod empty_table;
 pub mod error;
 pub mod gate;
+pub mod helpers;
 pub mod keys;
 pub mod load;
 pub mod metric_views;

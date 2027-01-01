@@ -27,6 +27,7 @@ use uuid::Uuid;
 use crate::iceberg::address::{CatalogRef, PageToken};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::Children;
+use crate::iceberg::helpers::{self, PipelineRun};
 use crate::iceberg::wire::UpdateNamespacePropertiesResponse;
 use crate::names::{Name, NameLevel};
 use crate::trash::{Level, Trash};
@@ -776,6 +777,14 @@ macro_rules! table_from {
                           WHERE o.kind = 'table' AND o.state = 'live' AND o.deleted_at IS NULL \
                             AND t.format = 'iceberg' AND NOT starts_with(o.name_key, '__')"
     };
+    // Also the helper table of an AUTO CDC dataset, which the database shows only to a run that may use it.
+    (with helpers) => {
+        "FROM objects o JOIN tables t ON t.object_id = o.id AND t.org_id = o.org_id \
+                          AND t.workspace_id = o.workspace_id \
+                          WHERE o.kind = 'table' AND o.state = 'live' AND o.deleted_at IS NULL \
+                            AND t.format = 'iceberg' \
+                            AND (o.helper_of IS NOT NULL OR NOT starts_with(o.name_key, '__'))"
+    };
 }
 
 fn table_row(row: &sqlx::postgres::PgRow) -> Result<TableRow, sqlx::Error> {
@@ -917,7 +926,8 @@ pub async fn list_tables(
     .await
 }
 
-/// The schema's live Iceberg table of the name.
+/// The schema's live Iceberg table of the name; the helper of an AUTO CDC dataset only in a transaction of a run that
+/// may use it ([`helpers`]).
 ///
 /// # Errors
 /// The store failed.
@@ -933,7 +943,7 @@ pub async fn find_table(
         "SELECT ",
         table_columns!(),
         " ",
-        table_from!(),
+        table_from!(with helpers),
         " AND o.schema_id = $1 AND o.name_key = $2"
     ))
     .bind(schema_id)
@@ -1107,6 +1117,9 @@ pub fn managed_folder(root: &str, writer: Writer, schema: &SchemaRow, table_id: 
 /// the name is `TableExists` until the first commits or is swept, an expired stage too. A `TableExists` refusal
 /// leaves the transaction aborted (module doc).
 ///
+/// `run` is the run of a pipeline that creates it, if one does: only such a run creates the helper of an AUTO CDC
+/// dataset ([`helpers`]), and only of one that its pipeline fills.
+///
 /// # Errors
 /// [`IcebergError::ReadOnlyCatalog`] in `system`; [`IcebergError::BadName`]; [`IcebergError::NoSuchNamespace`]
 /// when the schema was dropped meanwhile; [`IcebergError::TableExists`] when a live or staged relation of the
@@ -1118,16 +1131,26 @@ pub async fn stage_table(
     schema: &SchemaRow,
     name: &str,
     root: &str,
+    run: Option<&PipelineRun>,
 ) -> Result<StagedTable, IcebergError> {
     if catalog.read_only() {
         return Err(IcebergError::ReadOnlyCatalog);
     }
-    let name = Name::new(NameLevel::Object, name)?;
+    // Before the lock, so that a bad name is refused as such. A name with the helpers' prefix is a reserved one, unless
+    // the run fills the target that it names.
+    let checked = Name::new(NameLevel::Object, name);
+    if run.is_none() {
+        checked.clone()?;
+    }
     lock_live_schema(conn, schema).await?;
+    let (name, helper_of) = match helpers::named(conn, schema, name, run).await? {
+        Some((name, target)) => (name, Some(target)),
+        None => (checked?, None),
+    };
     let staged: Result<Uuid, sqlx::Error> = sqlx::query_scalar(
         "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
-         state, expires_at, created_by) VALUES ($1, $2, gen_random_uuid(), $3, 'table', 'relation', $4, $5, $6, \
-         'staged', now() + $7 * interval '1 second', $6) RETURNING id",
+         state, expires_at, created_by, helper_of) VALUES ($1, $2, gen_random_uuid(), $3, 'table', 'relation', $4, \
+         $5, $6, 'staged', now() + $7 * interval '1 second', $6, $8) RETURNING id",
     )
     .bind(writer.org_id)
     .bind(writer.workspace_id)
@@ -1136,6 +1159,7 @@ pub async fn stage_table(
     .bind(&name.key)
     .bind(writer.principal)
     .bind(STAGE_SECONDS)
+    .bind(helper_of)
     .fetch_one(&mut *conn)
     .await;
     let id = match staged {
@@ -1187,7 +1211,7 @@ pub async fn find_staged(
            AND t.org_id = o.org_id AND t.workspace_id = o.workspace_id \
          WHERE o.schema_id = $1 AND o.name_key = $2 AND o.kind = 'table' AND o.state = 'staged' \
            AND o.deleted_at IS NULL AND o.expires_at > now() AND t.format = 'iceberg' \
-           AND t.metadata_location IS NULL AND NOT starts_with(o.name_key, '__')",
+           AND t.metadata_location IS NULL AND (o.helper_of IS NOT NULL OR NOT starts_with(o.name_key, '__'))",
     )
     .bind(schema_id)
     .bind(&name.key)

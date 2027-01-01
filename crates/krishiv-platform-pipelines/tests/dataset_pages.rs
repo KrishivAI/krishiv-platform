@@ -18,7 +18,7 @@ use axum::http::StatusCode;
 use common::{ALL, Answer, Fallible, Workspace, pipelines, send};
 use deployed::Case;
 use krishiv_platform_types::{PipelineUpdateId, PlatformId as _};
-use serde_json::Value;
+use serde_json::{Value, json};
 use uuid::Uuid;
 
 /// The path of one of the pages of `orders`.
@@ -144,6 +144,35 @@ async fn a_deployed_dataset_tells_its_state_and_its_pipeline() -> Fallible<()> {
     assert_eq!(answer.body["filled"], false);
     assert_eq!(answer.body["refreshing"], false);
     assert_eq!(answer.body["pipeline"]["id"], case.id.as_str());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_dataset_filled_with_auto_cdc_tells_its_type_keys_and_system_columns() -> Fallible<()> {
+    let case = Case::new().await?;
+    case.deployed().await?;
+    assert_eq!(get(&case, "state").await?.body.get("auto_cdc"), None);
+    for (scd_type, columns) in [
+        (1_i16, json!(["__spark_autocdc_metadata"])),
+        (
+            2,
+            json!(["__START_AT", "__END_AT", "__spark_autocdc_metadata"]),
+        ),
+    ] {
+        let (org, ws) = (case.place.org, case.place.ws);
+        let mut tx = case.db.store.workspace(org, ws).await?;
+        sqlx::query(
+            "UPDATE pipeline_datasets SET auto_cdc_type = $1, auto_cdc_keys = '{id}', auto_cdc_sequence = 'seq'",
+        )
+        .bind(scd_type)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        assert_eq!(
+            get(&case, "state").await?.body["auto_cdc"],
+            json!({"scd_type": scd_type, "keys": ["id"], "sequence_by": "seq", "system_columns": columns})
+        );
+    }
     Ok(())
 }
 

@@ -238,6 +238,7 @@ pub(super) async fn create(
         &schema,
         &to.table.name,
         &root,
+        None,
     )
     .await
     .map_err(api_error)?;
@@ -281,7 +282,7 @@ pub(super) async fn create(
         Ok((metadata, _)) => Ok(Made { table, metadata }),
         Err(failed) => {
             if !failed.unrecorded_file {
-                unstage(state, &caller, workspace_id, table.id).await;
+                unstage(state, &caller, workspace_id, table.id, None).await;
             }
             Err(api_error(failed.error))
         }

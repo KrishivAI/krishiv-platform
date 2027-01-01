@@ -203,6 +203,7 @@ async fn install_table(
         &schema,
         table.name,
         &root,
+        None,
     )
     .await?;
     let row = staged_row(&schema, &stage);
