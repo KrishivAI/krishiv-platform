@@ -33,7 +33,11 @@ function askAgain(client: QueryClient, queryKey: readonly string[], of: Of = () 
   client.removeQueries({ ...read, type: "inactive" });
   // One that could not be read now (a 503) may be refused too: it does not stay.
   const unread = (q: Query) => read.predicate(q) && q.state.isInvalidated && !onItsWay(q);
-  void client.invalidateQueries(read).then(() => resetEach(client, { queryKey, predicate: unread }));
+  // Each by itself: one that is not answered does not keep another's from going.
+  for (const one of client.getQueryCache().findAll(read))
+    void client
+      .invalidateQueries({ predicate: (q) => q === one })
+      .then(() => resetEach(client, { predicate: (q) => q === one && unread(q) }));
 }
 
 /** Forgets what was read of the workspace's pipelines, also by a read on its way, which may be from before. What a page

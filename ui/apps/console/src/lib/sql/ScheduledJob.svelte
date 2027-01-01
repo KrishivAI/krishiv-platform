@@ -3,6 +3,7 @@
 <!-- When the query's job runs, as a link to that job. The job is read, so a schedule changed there is said as it is
      now; a job that is gone leaves the query free to be scheduled again. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { createQuery } from "@tanstack/svelte-query";
   import { resolve } from "$app/paths";
   import { ApiError, workspaceIds } from "#lib/api/client.ts";
@@ -13,6 +14,10 @@
   import type { Made } from "./scheduled.ts";
 
   let { ws, made, ongone }: { ws: string; made: Made; ongone: () => void } = $props();
+
+  // Taken once: the page shows each job with its own part. When the query is left or its job is gone, `made` is nothing
+  // before this part is off the page, and a read that is told of something just then asks for the job's id again.
+  const id = untrack(() => made.job);
 
   /** What the job's own pages call its workspace: the name, or the id once the name is not this workspace's. What one
    *  of them reads, changes or is refused then counts for the others. */
@@ -26,9 +31,10 @@
     return () => (left = true);
   });
   // Read at every opening of the query, whatever another page read before: the job may be gone since.
-  const job = createQuery(() => ({ ...jobQuery(at ?? ws, made.job), enabled: at !== undefined, staleTime: 0 }));
+  const job = createQuery(() => ({ ...jobQuery(at ?? ws, id), enabled: at !== undefined, staleTime: 0 }));
   $effect(() => {
-    if (!(job.error instanceof ApiError && job.error.status === 404)) return;
+    // What another page's read said is no news: the job may be there again.
+    if (!job.isFetchedAfterMount || !(job.error instanceof ApiError && job.error.status === 404)) return;
     let left = false;
     const asked = at;
     // The name may have become another workspace's since: the job is then looked for where it is.

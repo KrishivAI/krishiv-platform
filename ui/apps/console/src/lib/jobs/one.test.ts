@@ -361,6 +361,11 @@ it("what was asked for again after a list's second refusal goes when that read f
   await list(2);
   sent[2]?.answer(job("job_2", "b"));
   await vi.waitFor(() => expect(data(client, "job_2")).toBeTruthy());
+  // Another one that is shown is never answered: this one does not wait for it.
+  client.setQueryData(key("job_3"), job("job_3", "c"));
+  const queryFn = () => new Promise<never>(() => undefined);
+  const other = new QueryObserver(client, { queryKey: key("job_3"), queryFn, staleTime: Infinity });
+  const leave = other.subscribe(() => undefined);
   await list(4);
   expect(data(client, "job_2")).toBeTruthy();
   sent[4]?.answer(refused(503));
@@ -370,6 +375,7 @@ it("what was asked for again after a list's second refusal goes when that read f
   await settled();
   expect(data(client, "job_2")).toBeNull();
   expect(sent).toHaveLength(6);
+  leave();
   stop();
 });
 

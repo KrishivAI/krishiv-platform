@@ -119,8 +119,8 @@ it.each([403, 404])(
 describe("a pipeline that is gone", () => {
   const TWO = { id: "pl_2", name: "devices" };
   /** Each address is answered with what `now` has for it: a status, or an answer. */
-  function setUp() {
-    const now: Record<string, unknown> = { pl_1: ONE, pl_2: TWO, list: { items: [ONE, TWO] } };
+  function setUp(first: Record<string, unknown> = {}) {
+    const now: Record<string, unknown> = { pl_1: ONE, pl_2: TWO, list: { items: [ONE, TWO] }, ...first };
     const get = vi.spyOn(api, "GET").mockImplementation((async (
       path: string,
       init: { params: { path: { pipeline?: string } } },
@@ -217,21 +217,41 @@ describe("a pipeline that is gone", () => {
     ["known from a list", undefined],
     ["known from its name in other capitals", "ORDERS"],
   ])("goes with the versions read by its id when its name is gone: %s", async (_, known) => {
-    const { now, client, end } = setUp();
-    if (known) {
-      now["list"] = { items: [] };
-      now[known] = ONE;
-      await client.fetchQuery(pipelineQuery(WS, known));
-    }
+    const { now, client, names, end } = setUp(known ? { list: { items: [] }, [known]: ONE } : {});
+    if (known) await client.fetchQuery(pipelineQuery(WS, known));
     await client.fetchQuery(versionQuery(WS, "pl_1", 3));
     await client.fetchQuery(versionQuery(WS, "pl_2", 3));
     await settled();
+    expect(names()).toEqual(known ? [] : ["orders", "devices"]);
     now["orders"] = 404;
     now["list"] = 503;
     await client.fetchQuery(pipelineQuery(WS, "orders")).catch(() => undefined);
     await settled();
     expect(client.getQueryData(versionQuery(WS, "pl_1", 3).queryKey)).toBeUndefined();
     expect(client.getQueryData(versionQuery(WS, "pl_2", 3).queryKey)).toBeDefined();
+    end();
+  });
+
+  it.each([
+    ["read before", true],
+    ["not read before", false],
+  ])("leaves nothing under its name once that is another one's: %s", async (_, known) => {
+    const { now, client, end } = setUp({ orders: ONE });
+    if (known) await client.fetchQuery(pipelineQuery(WS, "orders"));
+    await client.fetchQuery(versionQuery(WS, "orders", 3));
+    await client.fetchInfiniteQuery(versionsQuery(WS, "orders"));
+    await client.fetchQuery(versionQuery(WS, "pl_1", 3));
+    await settled();
+    const kept = (at: string) => client.getQueryData(versionQuery(WS, at, 3).queryKey);
+    now["orders"] = { id: "pl_3", name: "orders" };
+    await client.fetchQuery({ ...pipelineQuery(WS, "orders"), staleTime: 0 });
+    expect(kept("orders")).toBeUndefined();
+    expect(client.getQueryData(versionsQuery(WS, "orders").queryKey)).toBeUndefined();
+    expect(kept("pl_1")).toBeDefined();
+    // What is read by it from now on stays while it is the same one's.
+    await client.fetchQuery(versionQuery(WS, "orders", 3));
+    await client.fetchQuery({ ...pipelineQuery(WS, "orders"), staleTime: 0 });
+    expect(kept("orders")).toBeDefined();
     end();
   });
 
@@ -272,6 +292,24 @@ describe("a pipeline that is gone", () => {
     await settled();
     expect(two.getCurrentResult().data).toBeUndefined();
     expect(names()).toBeUndefined();
+    end();
+  });
+
+  it("does not stay after a second 403 while another read is not answered", async () => {
+    const { now, get, client, two, names, end } = setUp();
+    await settled();
+    now["pl_2/updates/{update}"] = 403;
+    const part = () => client.fetchQuery(runQuery(WS, "pl_2", "upd_9")).catch(() => undefined);
+    await part();
+    await settled();
+    now["pl_2"] = 503;
+    const answer = get.getMockImplementation() as unknown as (path: string, init: unknown) => Promise<unknown>;
+    get.mockImplementation(((path: string, init: unknown) =>
+      path.endsWith("/pipelines") ? new Promise(() => undefined) : answer(path, init)) as never);
+    await part();
+    await settled();
+    expect(names()).toEqual(["orders", "devices"]);
+    expect(two.getCurrentResult().data).toBeUndefined();
     end();
   });
 

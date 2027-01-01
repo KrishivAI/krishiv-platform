@@ -4,6 +4,7 @@
 import type { QueryClient } from "@tanstack/svelte-query";
 import type { components } from "#lib/api/schema.gen.ts";
 import { LIVE_POLL_MS } from "#lib/queries/live.ts";
+import { resetEach } from "#lib/queries/reset.ts";
 import { going } from "./runs.ts";
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { Pipeline, PipelineFile, PipelinePlan, PipelineVersion } from "./model.ts";
@@ -88,7 +89,24 @@ export const readPipeline = async (ws: string, pipeline: string): Promise<Pipeli
 
 export const pipelineQuery = (ws: string, pipeline: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline] as const,
-  queryFn: readOf<Pipeline>(ws, () => readPipeline(ws, pipeline)),
+  queryFn: async (of: Parameters<ReturnType<typeof readOf<Pipeline>>>[0]): Promise<Pipeline> => {
+    const asked = Date.now();
+    const now = await readOf(ws, () => readPipeline(ws, pipeline))(of);
+    const { client, queryKey } = of;
+    const before = client.getQueryData<Pipeline>(queryKey);
+    // The address can be another pipeline's since: the versions and runs read by it before are not this one's.
+    if (before?.id !== now.id && !of.signal.aborted)
+      resetEach(client, {
+        queryKey,
+        predicate: ({ queryKey: key, state }) =>
+          key.length > 4 &&
+          !isList(key) &&
+          (before
+            ? state.data !== undefined || state.fetchStatus !== "idle"
+            : state.dataUpdatedAt < asked && state.data !== undefined),
+      });
+    return now;
+  },
 });
 
 /** The versions of a pipeline without their files, newest first. */

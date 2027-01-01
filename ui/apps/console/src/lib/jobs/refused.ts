@@ -54,7 +54,9 @@ export function forgetAll(client: QueryClient, ws: string, had: boolean, refused
     client.removeQueries({ ...read, type: "inactive" });
     // One that could not be read now (a 503) may be refused too: it does not stay.
     const unread = (q: Query) => read.predicate(q) && q.state.isInvalidated && q.state.fetchStatus === "idle";
-    void client.invalidateQueries(read).then(() => take(unread));
+    // Each by itself: one that is not answered does not keep another's from going.
+    for (const one of client.getQueryCache().findAll(read))
+      void client.invalidateQueries({ predicate: (q) => q === one }).then(() => take((q) => q === one && unread(q)));
   }
 }
 

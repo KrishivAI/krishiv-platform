@@ -9,6 +9,7 @@ import {
   CAPABILITIES,
   CAPABILITIES_CREATE_JOB,
   followLink,
+  job,
   MAY_CREATE_JOB,
   ME,
   NOW,
@@ -1002,6 +1003,37 @@ test("a query whose job was deleted a moment after it was read can be scheduled 
   await followLink(page, `/w/acme/sql/query:${NAME}`);
   await expect(open).toBeVisible();
   await expect(link).toHaveCount(0);
+});
+
+test("a query keeps its job when the job's page was told that it is gone, and it is there again", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  const { definition } = job(NAME, []);
+  const triggers = [{ kind: "cron", expression: "30 6 * * 1-5", time_zone: "UTC" }];
+  const there = { json: job(NAME, [], { id: "job_1", definition: { ...definition, triggers } }) };
+  const answers: Overrides = { ...SCHEDULING, [`GET ${WS}/jobs/job_1`]: there };
+  const stubs = await stubApi(page, answers);
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  const open = actions(page).getByRole("button", { name: "Schedule" });
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Only check" }).check();
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
+  await expect(link).toBeVisible();
+  await stubs.idle();
+  answers[`GET ${WS}/jobs/job_1`] = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } };
+  // What was just read of it is shown without a new read.
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await followLink(page, "/w/acme/jobs/job_1");
+  await expect(heading(page)).toHaveText("No such job");
+  answers[`GET ${WS}/jobs/job_1`] = there;
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  await stubs.idle();
+  await expect(link).toBeVisible();
+  await expect(open).toHaveCount(0);
 });
 
 test("a new query that is not saved is scheduled: the page says when it runs", async ({ page }) => {
