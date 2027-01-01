@@ -3,7 +3,8 @@
 <!-- Edit a job, `/w/{ws}/jobs/{job}/edit`: the form of the
      current version; Save sends only what changed as a merge patch with `If-Match` of the `version` read (a new
      `definition` makes the next version, a rename alone does not). A `412` keeps what was typed and says someone
-     saved in between: the job's page shows their version, and the next Save goes against it. Runs already started
+     saved in between: when both changes go together, the next Save goes against their version; when they do not, every
+     Save is refused until the person loads the saved job or their change goes with it (`rebase.ts`). Runs already started
      keep the version they started on. A job that runs as someone else saves only if it runs as the saver from then on
      (`403 KRISHIV_JOB_RUN_AS_NOT_ALLOWED`): the page asks, then sends the same change with `run_as` the caller. A job
      that a project deploys shows here but cannot be changed (`KRISHIV_JOB_MANAGED_BY_PROJECT`). -->
@@ -33,6 +34,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -61,8 +63,17 @@
     askOpen = false;
     untrack(() => save.reset());
   });
-  // Set by a `412`: what to say of the version someone else saved.
-  let conflict = $state<string | undefined>();
+  // Set by a `412`: what to say of the version someone else saved, that version, and, when it and what was typed do
+  // not go together, the words of the button that loads it.
+  let conflict = $state.raw<{ said: string; load?: string; job: Job } | undefined>();
+  function loadOther() {
+    base = conflict!.job;
+    values = jobForm(base);
+    conflict = undefined;
+    save.reset();
+    // The button goes with the question.
+    document.getElementById("main")?.focus();
+  }
   // Set by a refused `run_as`: the save to send again as the caller once they say yes.
   let asking = $state<Save | undefined>();
   let askOpen = $state(false);
@@ -102,11 +113,13 @@
           const merge = await import("#lib/jobs/rebase.ts");
           const fresh = await client.fetchQuery({ ...jobQuery(ws, before.id), staleTime: 0 });
           if (!fresh || !values || base?.id !== fresh.id) throw error;
-          // The next Save sends what this person changed against the version now current.
-          const on = merge.rebase($state.snapshot(values), before, fresh);
-          values = on.values;
-          conflict = on.said;
-          base = fresh;
+          const put = merge.rebase($state.snapshot(values), before, fresh);
+          conflict = { ...put, job: fresh };
+          if (put.values) {
+            // The next Save sends what this person changed against the version now current.
+            values = put.values;
+            base = fresh;
+          }
         }
         throw error;
       }
@@ -154,7 +167,15 @@
 
 {#snippet notes()}
   {#if conflict}
-    <p class="k-callout k-callout--warn" role="alert">{conflict}</p>
+    <div class="k-callout k-callout--warn" role="alert">
+      <Icon name="warn" />
+      <p>{conflict.said}</p>
+      {#if conflict.load}
+        <div class="acts">
+          <button type="button" class="k-btn" disabled={save.isPending} onclick={loadOther}>{conflict.load}</button>
+        </div>
+      {/if}
+    </div>
   {/if}
   {#if managed}
     <p class="k-callout">

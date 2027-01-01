@@ -15,15 +15,7 @@
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { computeText } from "#lib/jobs/compute-choice.ts";
-  import {
-    check,
-    emptyTask,
-    removeTask,
-    serverProblems,
-    unclaimed,
-    type JobFormValues,
-    type Problems,
-  } from "#lib/jobs/form.ts";
+  import { check, emptyTask, serverProblems, unclaimed, type JobFormValues, type Problems } from "#lib/jobs/form.ts";
   import { KIND_ICON, KIND_LABEL } from "#lib/jobs/kinds.ts";
   import { partOf, partToFix, type Ask, type Part } from "#lib/jobs/part.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
@@ -201,7 +193,8 @@
     values.tasks.push(task);
     open(values.tasks.length - 1, { at: "name" });
   }
-  function remove() {
+  /** `removeTask` comes with the fields, whose button this is. */
+  function remove(removeTask: (v: JobFormValues, i: number) => void) {
     if (typeof chosen !== "number") return;
     // On a phone this also leaves the step's page. Asked before the step is gone: without it, it has no page.
     if (alone) history.back();
