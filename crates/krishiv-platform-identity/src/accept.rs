@@ -19,7 +19,7 @@
 //!
 //! **A reset of only the second step** (`:reset-second-step`) keeps the password, so its `reset` code asks for that
 //! password and does not change it ([`crate::person::reset_second_step`]); the full reset deletes the password, so
-//! its codes set a new one.
+//! its codes set a new one. A change of `sign_in.methods` ends both (`crate::org_setting_routes`).
 //!
 //! **Twice at once.** The password is hashed outside any transaction; then one transaction locks the
 //! person's row and the code's, in the order a new code does, and uses the code up. So of two requests with one code

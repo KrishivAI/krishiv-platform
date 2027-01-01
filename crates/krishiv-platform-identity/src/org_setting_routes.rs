@@ -32,7 +32,7 @@
 //! `If-Match` reads again and writes once more (the last write wins).
 //!
 //! **An admin keeps a way in (section 6a rules 1a and 3).** A `PUT` of `sign_in.methods` first takes the locks of
-//! [`krishiv_platform_store::ways_in::lock_admins`]: the organization's advisory lock, which a new `org_admin`
+//! [`krishiv_platform_store::ways_in::lock_methods`]: the organization's advisory lock, which a new `org_admin`
 //! binding takes too, its OIDC provider rows (the contract [`crate::oidc_provider`] states), then the credential
 //! rows of its admins, in id order. [`crate::credential::delete`] locks the person's rows before it reads the
 //! setting, so whichever of the two waits sees the other's commit in its next statement, and they cannot both go
@@ -41,6 +41,10 @@
 //! code, or a password inside the enrolment window (`password_and_second_step`); a passkey (`passkey_only`); a
 //! subject of an enabled provider (`oidc_only`). `details.admins` names each (`{id, name}`); nothing changes. A `PUT`
 //! of `sign_in.second_steps` takes the same locks and is refused the same way under `password_and_second_step`.
+//!
+//! **Another method ends the open reset links.** A reset link is for the method it was made under, so a `PUT` that
+//! changes `sign_in.methods` uses up every unused one and ends the `enrol` sessions of those people, in the same
+//! transaction ([`krishiv_platform_store::ways_in::lock_methods`]). An admin makes a new link. Invitations stay.
 //!
 //! **Who.** An organization admin (each entry asks the role; the router's access check decides it). A change by a
 //! token needs scope `write`. A change writes `org_setting.set` (object `org_setting`, its id and name the key;
@@ -70,7 +74,7 @@ use crate::authn::Signed;
 use crate::oidc_provider::AdminRef;
 use crate::own::{Context, may_change, open, signed};
 use crate::routes::{AuthApi, commit, internal, store_failure};
-use crate::{Setting, SettingValue, org};
+use crate::{Setting, SettingValue, invitation, org};
 
 pub use crate::oidc_provider_routes::ADMINS_WOULD_LOSE_ACCESS;
 
@@ -345,9 +349,12 @@ async fn put(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        let mut new_method = false;
         if key == SIGN_IN_METHODS {
-            ways_in::lock_admins(tx, org_id).await.map_err(db)?;
             let methods = body.value.as_str().unwrap_or(METHODS[0]);
+            new_method = ways_in::lock_methods(tx, org_id, methods)
+                .await
+                .map_err(db)?;
             let admins: Vec<AdminRef> = ways_in::without(tx, org_id, methods, None)
                 .await
                 .map_err(db)?
@@ -404,6 +411,9 @@ async fn put(
             }
         }
         let (version, set_at) = written.ok_or_else(|| HttpError(ApiError::stale_version()))?;
+        if new_method {
+            invitation::void_resets(tx, org_id).await.map_err(db)?;
+        }
         let version_text = version.to_string();
         context
             .record(

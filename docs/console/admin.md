@@ -62,6 +62,8 @@ Any address other than the one stored for the person is refused and nothing is r
 
 A reset link that is still open stops working when the person changes their password or signs in through your identity
 provider. Someone who signed in through the provider and wants a password again needs a new link from you.
+All open reset links also stop working when you change how your organization signs in. Send new ones to the people who
+still need them; open invitations keep working.
 
 **Resend** follows the same rule for a person who was suspended before, because they may have used the account. You get
 the link and no email is sent. Anyone else who has not accepted their invitation gets the new link by email, if your

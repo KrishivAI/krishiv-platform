@@ -11,5 +11,7 @@
   is `409` with the class `KRISHIV_ANSWER_SHOWN_ONCE`, and the first link stays valid.
 - Changed: a one-use link that is still open ends when the person changes their password or signs in through the
   organization's identity provider.
+- Changed: a change of the organization's sign-in method (`sign_in.methods`) ends the reset links that are still open.
+  Invitations stay valid.
 - Added: `[mail] daily_limit` in `platformd.toml` limits the emails of one organization a day (50 unless set).
 - Upgrade: a mail server at a private address needs its host name in `KRISHIV_EGRESS_PRIVATE_HOSTS`.

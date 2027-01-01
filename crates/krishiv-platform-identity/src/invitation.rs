@@ -140,6 +140,31 @@ pub(crate) async fn void(
     Ok(())
 }
 
+/// Uses up every unused reset code of the organization and ends the `enrol` sessions of their people, which such a code
+/// may have opened; in `conn`'s organization transaction, which holds the locks of
+/// [`krishiv_platform_store::ways_in::lock_methods`]. Invitations stay.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn void_resets(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
+    let people: Vec<Uuid> = sqlx::query_scalar(
+        "UPDATE invitations SET used_at = clock_timestamp() \
+         WHERE org_id = $1 AND kind = 'reset' AND used_at IS NULL \
+         RETURNING principal_id",
+    )
+    .bind(org_id)
+    .fetch_all(&mut *conn)
+    .await?;
+    sqlx::query(
+        "DELETE FROM sessions WHERE org_id = $1 AND principal_id = ANY ($2) AND stage = 'enrol'",
+    )
+    .bind(org_id)
+    .bind(&people)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// `a***@example.com`: the address's first character and its domain; `***` for text with no `@`.
 #[must_use]
 pub fn mask(email: &str) -> String {

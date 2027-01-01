@@ -12,6 +12,10 @@
 //! A grant locks the credentials `FOR KEY SHARE`: that holds off a delete and not a sign-in, which writes
 //! `last_used_at` and then the person's row, the other way round.
 //!
+//! A change of the method also ends the reset links made under the old one ([`lock_methods`]). A reset reads the method
+//! and then makes its link, so it holds the advisory lock shared ([`hold_methods`]), after the admin bindings and
+//! before the person's row, as a grant does: its link is seen by the change, or it reads the new method.
+//!
 //! **A way in** is a passkey, or a password with a one-time code, or a password inside the enrolment window
 //! (`password_and_second_step`, where a passkey or a code counts only if `sign_in.second_steps` allows it); a passkey (`passkey_only`); a subject of an enabled provider (`oidc_only`).
 
@@ -109,6 +113,49 @@ async fn lock_organization(conn: &mut PgConnection, org_id: Uuid) -> Result<(), 
         .execute(conn)
         .await?;
     Ok(())
+}
+
+/// Keeps `sign_in.methods` as it is until the transaction ends, for a change that depends on it. Others that hold it
+/// do not wait for each other (module doc).
+///
+/// # Errors
+/// The database failed.
+pub async fn hold_methods(conn: &mut PgConnection, org_id: Uuid) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('ways_in:' || $1::text, 0))")
+        .bind(org_id)
+        .execute(conn)
+        .await
+        .map(|_| ())
+}
+
+/// [`lock_admins`] for a write of `sign_in.methods`; whether `methods` is another value than the one that applies. If
+/// so, the rows of the people with an unused reset link are locked too, before the credentials, as a reset and an
+/// accept of the link lock them.
+///
+/// # Errors
+/// The database failed.
+pub async fn lock_methods(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    methods: &str,
+) -> Result<bool, sqlx::Error> {
+    lock_organization(conn, org_id).await?;
+    let changes = self::methods(conn, org_id).await? != methods;
+    if changes {
+        sqlx::query(
+            "SELECT p.id FROM principals p \
+             WHERE p.org_id = $1 \
+               AND EXISTS (SELECT 1 FROM invitations i \
+                           WHERE i.org_id = p.org_id AND i.principal_id = p.id \
+                             AND i.kind = 'reset' AND i.used_at IS NULL) \
+             ORDER BY p.id FOR NO KEY UPDATE OF p",
+        )
+        .bind(org_id)
+        .execute(&mut *conn)
+        .await?;
+    }
+    lock_admins(conn, org_id).await?;
+    Ok(changes)
 }
 
 /// Locks what [`without`] counts for the organization's admins, until the transaction ends (module doc).

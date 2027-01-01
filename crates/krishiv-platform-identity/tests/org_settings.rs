@@ -792,3 +792,80 @@ async fn a_read_token_reads_and_changes_nothing() -> TestResult {
     assert_eq!(answer.etag.as_deref(), Some("\"0\""));
     Ok(())
 }
+
+/// A change of the method ends the open reset links and the `enrol` sessions of their people. The same value again ends
+/// nothing, and an invitation, its session and a full session stay.
+#[tokio::test]
+async fn a_new_sign_in_method_ends_the_open_reset_links() -> TestResult {
+    const LEFT: &str = "SELECT \
+        (SELECT count(*) FROM invitations WHERE org_id = $1 AND principal_id = $2 AND used_at IS NULL), \
+        (SELECT count(*) FROM sessions WHERE org_id = $1 AND principal_id = $2 AND stage = 'enrol'), \
+        (SELECT count(*) FROM sessions WHERE org_id = $1 AND principal_id = $2 AND stage = 'full')";
+    let world = World::new().await?;
+    let token = world.token(&world.a, TokenScope::Write).await?;
+    world.code_and_passkey(&world.a).await?;
+    let (bo, cy) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut admin = world.db.connect_admin().await?;
+    for (person, name, state, kind) in [
+        (bo, "bo", "active", "reset"),
+        (cy, "cy", "pending", "invite"),
+    ] {
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', $3, $3, $3 || '@example.com', $3 || '@example.com', $4)",
+        )
+        .bind(world.a.id)
+        .bind(person)
+        .bind(name)
+        .bind(state)
+        .execute(&mut admin)
+        .await?;
+        sqlx::query(
+            "INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
+             VALUES ($1, sha256(uuid_send($2)), $3, $2, $4, now() + interval '7 days')",
+        )
+        .bind(world.a.id)
+        .bind(person)
+        .bind(kind)
+        .bind(world.a.asha)
+        .execute(&mut admin)
+        .await?;
+        for stage in ["enrol", "full"] {
+            sqlx::query(
+                "INSERT INTO sessions (org_id, id, hash, principal_id, stage, expires_at) \
+                 VALUES ($1, gen_random_uuid(), sha256(uuid_send(gen_random_uuid())), $2, $3, \
+                         now() + interval '1 hour')",
+            )
+            .bind(world.a.id)
+            .bind(person)
+            .bind(stage)
+            .execute(&mut admin)
+            .await?;
+        }
+    }
+
+    for (value, bos) in [
+        ("password_and_second_step", (1, 1, 1)),
+        ("passkey_only", (0, 0, 1)),
+    ] {
+        let set = world
+            .call(
+                &token,
+                "PUT",
+                "sign_in.methods",
+                None,
+                Some(json!({ "value": value })),
+            )
+            .await?;
+        assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+        for (person, left) in [(bo, bos), (cy, (1, 1, 1))] {
+            let found: (i64, i64, i64) = sqlx::query_as(LEFT)
+                .bind(world.a.id)
+                .bind(person)
+                .fetch_one(&mut admin)
+                .await?;
+            assert_eq!(found, left, "{value}: {person}");
+        }
+    }
+    Ok(())
+}
