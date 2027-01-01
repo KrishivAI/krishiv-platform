@@ -3970,6 +3970,10 @@ async fn an_ended_or_idle_notebook_session_runs_no_cell_and_still_answers_a_repe
     .await?;
     let (status, body) = w.run(cell(session, "SELECT 1"), Some("c2")).await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(
+        body["error"]["class"], "KRISHIV_NOTEBOOK_SESSION_RESTARTED",
+        "{body}"
+    );
     let (status, body) = w.run(cell(session, "SELECT 1"), Some("c1")).await?;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["state"], "succeeded", "{body}");

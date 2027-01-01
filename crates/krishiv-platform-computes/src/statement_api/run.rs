@@ -186,6 +186,9 @@ pub(super) async fn allowed(
     })
 }
 
+/// The notebook session of a cell is over: the class the notebooks module answers for it too.
+const NOTEBOOK_SESSION_RESTARTED: &str = "KRISHIV_NOTEBOOK_SESSION_RESTARTED";
+
 /// A statement to begin.
 pub(super) struct NewRun {
     /// Its idempotency key.
@@ -235,8 +238,13 @@ pub(super) async fn begin(
                         .await
                     {
                         Ok(Some(row)) => Ok(row),
-                        Ok(None) => Err(invalid(
-                            "This notebook has no running session on this compute. Start its session again.",
+                        Ok(None) => Err(HttpError(
+                            ApiError::new(
+                                ErrorCode::InvalidRequest,
+                                "The notebook's session on this compute has ended. This cell did not run. Run your \
+                                 USE statement again if the cell relies on one, then this cell.",
+                            )
+                            .with_class(NOTEBOOK_SESSION_RESTARTED, None),
                         )),
                         Err(e) => Err(not_inserted(e)),
                     };
