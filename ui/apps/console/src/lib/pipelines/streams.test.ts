@@ -4,10 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "#lib/api/client.ts";
 import { makeQueryClient } from "#lib/frame-query.ts";
 import {
+  allKnown,
   copiesAgain,
   eventText,
   holdsTheLog,
-  listAnswer,
+  listAnswers,
   listedBy,
   reasonProblem,
   roughTime,
@@ -194,13 +195,27 @@ describe("what the server is asked for", () => {
       expect(stoppedIn(undefined, undefined)).toEqual([]);
     });
 
-    it("count the list as old as its oldest page, and complete once read to its end", () => {
-      const first = { items: [bad("a")], next_page_token: "t2", at: 5 };
-      expect(listAnswer(undefined)).toBeUndefined();
-      expect(listAnswer([first])).toMatchObject({ complete: false, at: 5 });
-      const both = listAnswer([first, { items: [bad("b")], at: 9 }]);
-      expect(both).toMatchObject({ complete: true, at: 5 });
-      expect(ids([...(both?.streams ?? [])])).toEqual(["a", "b"]);
+    it("take each page of the list from when it was read, and clear from when the oldest was", () => {
+      const first = { items: [bad("a")], next_page_token: "t2", at: 1 };
+      const second = { items: [bad("b")], at: 3 };
+      const none = { streams: [], complete: true, at: 2 };
+      expect(ids(stoppedIn(...listAnswers([first]), none))).toEqual([]);
+      expect(ids(stoppedIn(...listAnswers([first, second]), none))).toEqual(["b"]);
+      const before = { streams: [bad("c")], complete: true, at: 0 };
+      expect(ids(stoppedIn(...listAnswers([first]), before))).toEqual(["c", "a"]);
+      expect(ids(stoppedIn(...listAnswers([first, second]), before))).toEqual(["a", "b"]);
+      expect(listAnswers(undefined)).toEqual([]);
+    });
+
+    it("are all known by a complete answer, but not by a list older than a search that broke off", () => {
+      const list = listAnswers([{ items: [bad("a")], at: 2 }]);
+      const part = (at: number) => ({ streams: [bad("a"), bad("b")], complete: false, at });
+      expect(allKnown(list, false, part(3), false)).toBe(false);
+      expect(allKnown(list, false, part(1), false)).toBe(true);
+      expect(allKnown(list, false, undefined, true)).toBe(true);
+      expect(allKnown(list, true, part(1), false)).toBe(false);
+      expect(allKnown([], false, { ...part(3), complete: true }, false)).toBe(true);
+      expect(allKnown([], false, { ...part(3), complete: true }, true)).toBe(false);
     });
   });
 

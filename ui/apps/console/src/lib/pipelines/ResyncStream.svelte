@@ -8,10 +8,12 @@
   import { serverProblems } from "#lib/catalog/connection-values.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/pipelines-streams.ts";
+  import * as slotText from "#lib/i18n/gen/pipelines-slots.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import ReasonField from "./ReasonField.svelte";
+  import { slotKey } from "./slots.ts";
   import { askResync, confirmResync, reasonProblem, roughTime, type Resync, type Stream } from "./streams.ts";
 
   let {
@@ -98,6 +100,12 @@
   }}
 >
   {#each request?.warnings ?? [] as warning (warning)}<p>{warning}</p>{/each}
+  {#each request?.slots ?? [] as s (slotKey(s))}
+    <p>
+      <strong>{(s.action === "drop" ? slotText.drop : slotText.create)({ slot: s.slot_name })}</strong><br />
+      {slotText.inDatabase({ database: s.database, server: s.server })}
+    </p>
+  {/each}
   <p>{cost}</p>
   {#if confirm.isError}<ErrorState error={confirm.error} title={m.resyncFailed()} />{/if}
 </Confirm>

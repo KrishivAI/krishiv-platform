@@ -41,7 +41,8 @@
   import { runStateText } from "#lib/pipelines/runs-text.ts";
   import Runs from "#lib/pipelines/Runs.svelte";
   import {
-    listAnswer,
+    allKnown,
+    listAnswers,
     listedBy,
     stoppedIn,
     stoppedQuery,
@@ -96,10 +97,9 @@
   const streams = createInfiniteQuery(() => ({ ...streamsQuery(ws, by ?? ""), enabled: by !== undefined }));
   const failed = createQuery(() => ({ ...stoppedQuery(ws, by ?? ""), enabled: by !== undefined }));
   const read = $derived(streams.data?.pages.flatMap((s) => s.items) ?? []);
-  const fromList = $derived(listAnswer(streams.data?.pages));
-  const stopped = $derived(stoppedIn(fromList, failed.data));
-  // Either answer tells of every table when it is complete and not left over from before an error.
-  const all = $derived((failed.data?.complete && !failed.isError) || (fromList?.complete && !streams.isError));
+  const fromList = $derived(listAnswers(streams.data?.pages));
+  const stopped = $derived(stoppedIn(...fromList, failed.data));
+  const all = $derived(allKnown(fromList, streams.isError, failed.data, failed.isError));
   const unchecked = $derived(!all && !failed.isPending && !streams.isPending);
   const stream = $derived(page.url.searchParams.get("stream"));
   // The address asks for it also where all tables were removed.

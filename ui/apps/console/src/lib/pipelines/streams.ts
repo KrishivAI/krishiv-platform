@@ -201,17 +201,23 @@ export interface Answer {
   at: number;
 }
 
-/** The list as far as it was read: as old as its oldest page. */
-export const listAnswer = (
-  pages: readonly { items: readonly Stream[]; next_page_token?: string | null; at: number }[] | undefined,
-): Answer | undefined =>
-  pages?.length
-    ? {
-        streams: pages.flatMap((p) => p.items),
-        complete: !pages.at(-1)?.next_page_token,
-        at: Math.min(...pages.map((p) => p.at)),
-      }
-    : undefined;
+/** The list as far as it was read, oldest first. Each page counts from when it was read; that no other table has stopped
+ *  is known only once the list was read to its end, and from when its oldest page was read. */
+export function listAnswers(
+  pages: readonly { items: readonly Stream[]; next_page_token?: string | null; at: number }[] = [],
+): Answer[] {
+  const read = pages.map((p) => ({ streams: p.items, complete: false, at: p.at }));
+  const whole = pages.length > 0 && !pages.at(-1)?.next_page_token;
+  return whole ? [{ streams: [], complete: true, at: Math.min(...pages.map((p) => p.at)) }, ...read] : read;
+}
+
+/** Whether the stopped tables are all known. Of a question whose last try failed the answer is `stale`. A search that
+ *  broke off may have missed some that stopped after the list was read. */
+export function allKnown(list: readonly Answer[], stale: boolean, asked: Answer | undefined, askedStale: boolean) {
+  if (asked?.complete && !askedStale) return true;
+  const whole = list.find((a) => a.complete);
+  return whole !== undefined && !stale && (asked === undefined || asked.complete || asked.at <= whole.at);
+}
 
 /** The stopped tables by all answers. A newer one wins for each table it names, and a complete one also for those it
  *  does not name: they have not stopped. Of two that are as old the later argument wins. */
