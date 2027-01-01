@@ -104,14 +104,24 @@ async fn bench() -> Result<Bench, Box<dyn Error>> {
 
 impl Bench {
     /// The routes over a database whose defaults are the strictest for the role that holds a hand-over's lock: a
-    /// transaction reads what was committed at its start, and a session that is idle in one for a second is ended.
-    fn under_strict_defaults(&mut self) {
+    /// transaction reads what was committed at its start, and a session that is idle in one for a second is ended. From
+    /// Postgres 17 on, so is one whose transaction takes two.
+    async fn under_strict_defaults(&mut self) -> TestResult {
+        let mut admin = self.w.db.connect_admin().await?;
+        let version: i32 = sqlx::query_scalar("SELECT current_setting('server_version_num')::int")
+            .fetch_one(&mut admin)
+            .await?;
+        let whole = (version >= 170_000).then_some(("transaction_timeout", "2s"));
         let store = Store::connect_lazy(&StoreConfig {
             app: self.w.db.options(Role::App),
-            cross_org: self.w.db.options(Role::CrossOrg).options([
-                ("default_transaction_isolation", "repeatable read"),
-                ("idle_in_transaction_session_timeout", "1s"),
-            ]),
+            cross_org: self.w.db.options(Role::CrossOrg).options(
+                [
+                    ("default_transaction_isolation", "repeatable read"),
+                    ("idle_in_transaction_session_timeout", "1s"),
+                ]
+                .into_iter()
+                .chain(whole),
+            ),
             position: self.w.db.options(Role::Position),
             housekeeping: self.w.db.options(Role::Housekeeping),
             app_max_connections: 4,
@@ -120,6 +130,7 @@ impl Bench {
         });
         let secrets = RootConnectionSecrets::new(Some(Arc::clone(&self.keys)));
         self.external = External::new(store, Arc::new(secrets)).with_wait(Duration::ZERO);
+        Ok(())
     }
 
     /// A secret of the schema with a value.
@@ -1028,7 +1039,7 @@ async fn an_organization_that_comes_while_the_password_opens_keeps_it_back() -> 
 async fn an_organization_that_commits_while_the_answer_waits_for_it_keeps_the_password_back()
 -> TestResult {
     let mut b = bench().await?;
-    b.under_strict_defaults();
+    b.under_strict_defaults().await?;
     let id = b.begun().await?;
     assert_eq!(b.claim(ONE).await?, Some(id));
     // Not committed yet, so the resolve begins with one organization and then waits for this one.
@@ -1180,7 +1191,7 @@ async fn a_password_whose_commit_outlasts_the_task_goes_nowhere() -> TestResult 
 #[tokio::test]
 async fn a_report_waits_until_it_is_certain_who_has_the_password() -> TestResult {
     let mut b = bench().await?;
-    b.under_strict_defaults();
+    b.under_strict_defaults().await?;
     let mut admin = b.w.db.connect_admin().await?;
     // The mark takes three seconds before the database reads its clock, so this process counts three seconds less than
     // the database. Its commit ends between the two: the time is up here, and not there.

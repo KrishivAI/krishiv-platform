@@ -254,7 +254,14 @@ pub(super) async fn alone(store: &Store, id: Uuid) -> Result<CrossOrgTx, StoreEr
     sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
         .execute(&mut *tx)
         .await?;
-    // `transaction_timeout` exists from Postgres 17 on.
+    // `transaction_timeout` exists from Postgres 17 on. A new value leaves a clock that runs as it is, so the default's
+    // is stopped first.
+    sqlx::query(
+        "SELECT CASE WHEN current_setting('server_version_num')::int >= 170000 \
+                     THEN set_config('transaction_timeout', '0', true) END",
+    )
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "SELECT set_config('idle_in_transaction_session_timeout', $1, true), \
          CASE WHEN current_setting('server_version_num')::int >= 170000 \
