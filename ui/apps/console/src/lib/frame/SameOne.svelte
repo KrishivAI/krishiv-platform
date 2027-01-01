@@ -2,8 +2,10 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Covers a page that may hold one person's secrets while it is not known that they are still the one signed in: from
      the moment the tab is left, or another tab tells of a sign-in or a sign-out, until the server, asked after that,
-     names the same person. What was typed stays under the cover, which nobody can see, use or reach by keyboard. For
-     another person the page is loaded anew; without an answer the cover stays and offers to ask again. -->
+     names the same person. What was typed stays under the cover, which nobody can see, use or reach by keyboard, and so does
+     a window that opens meanwhile, as one with a one-use link does when its answer comes late. For another person the page
+     is loaded anew; for one who is no administrator any more the cover stays until the page is gone; without an answer it
+     stays too and offers to ask again. -->
 <script module lang="ts">
   /** Counts the questions: an answer to an earlier one says nothing about now, and no two share a read. */
   let asked = 0;
@@ -24,12 +26,16 @@
   let box: HTMLDialogElement;
   let covered = $state(false);
   let error = $state<unknown>();
+  /** What had the focus in a window that opened under the cover. */
+  let under: Element | null = null;
 
   function cover() {
     asked++;
     error = undefined;
     covered = true;
-    if (!box.open) box.showModal();
+    if (box.open) return;
+    under = null;
+    box.showModal();
   }
   async function ask() {
     cover();
@@ -38,10 +44,15 @@
       const queryKey = [...frameKeys.me(), "now", mine];
       const now = await client.fetchQuery({ queryKey, queryFn: readMe, staleTime: 0, gcTime: 0 });
       if (mine !== asked) return;
-      if (now.id !== id) location.reload();
-      else if (document.visibilityState === "visible") {
+      if (now.id !== id) return location.reload();
+      // What the whole console goes by: the pages are for administrators, and this one may be none by now.
+      await client.cancelQueries({ queryKey: frameKeys.me(), exact: true });
+      if (mine !== asked) return;
+      client.setQueryData(frameKeys.me(), now);
+      if (now.organization_admin && document.visibilityState === "visible") {
         covered = false;
         box.close(); // the focus goes back to where it was
+        if (under instanceof HTMLElement) under.focus();
       }
     } catch (e) {
       // After a `401` the sign-in page is on its way.
@@ -53,8 +64,19 @@
     const turned = () => (document.visibilityState === "visible" ? void ask() : cover());
     window.addEventListener("visibilitychange", turned);
     const stop = onOtherTab(() => void ask());
+    // A window opened later lies over the earlier ones: the cover goes on top again before anything is drawn.
+    const windows = new MutationObserver((changes) => {
+      const opened = ({ target }: MutationRecord) =>
+        target instanceof HTMLDialogElement && target !== box && target.open;
+      if (!covered || !changes.some(opened)) return;
+      under = document.activeElement;
+      box.close();
+      box.showModal();
+    });
+    windows.observe(document, { subtree: true, attributeFilter: ["open"] });
     return () => {
       asked++;
+      windows.disconnect();
       window.removeEventListener("visibilitychange", turned);
       stop();
     };
@@ -67,7 +89,7 @@
   class="cover"
   aria-label={m.loading()}
   oncancel={(e) => e.preventDefault()}
-  onclose={() => covered && box.showModal()}
+  onclose={() => covered && !box.open && box.showModal()}
 >
   {#if error}
     <ErrorState {error} onRetry={() => void ask()} />

@@ -290,22 +290,35 @@ test("a test goes out with the saved settings only, and the answer says to look 
   expect(await posts[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
 });
 
-test("a test that finds no server shows what is there by now", async ({ page }) => {
+test("a test that finds no server says what is there by now, and the form changes only when asked", async ({
+  page,
+}) => {
   const overrides: Overrides = { ...mailSet(), [`POST ${MAIL}:test`]: { status: 404, json: ERROR("not_found") } };
   await open(page, overrides);
+  const host = field(page, "Host");
+  const before = await host.inputValue();
+  const show = page.getByRole("button", { name: "Show it as it is now" });
   overrides[`GET ${MAIL}`] = ELSEWHERE;
   await sendTest(page).click();
-  await expect(page.getByRole("alert")).toContainText("The form shows it as it is now.");
-  await expect(field(page, "Host")).toHaveValue("smtp.example.net");
+  await expect(page.getByRole("alert")).toContainText("The form still shows it as it was.");
+  await expect(host).toHaveValue(before);
+  await show.click();
+  await expect(host).toHaveValue("smtp.example.net");
   overrides[`GET ${MAIL}`] = { status: 404, json: ERROR("not_found") };
   await sendTest(page).click();
   await expect(page.getByRole("alert").filter({ hasText: "was removed while you were here" })).toBeVisible();
-  await expect(field(page, "Host")).toHaveValue("");
+  await expect(host).toHaveValue("smtp.example.net");
+  await show.click();
+  await expect(host).toHaveValue("");
 });
 
-test("a late answer that there was no server leaves the one set since", async ({ page }) => {
+test("a late answer that there was no server does not change the form under a password about to be typed", async ({
+  page,
+}) => {
   const overrides: Overrides = { ...mailSet(), [`POST ${MAIL}:test`]: { status: 404, json: ERROR("not_found") } };
   await open(page, overrides);
+  const host = field(page, "Host");
+  const before = await host.inputValue();
   let answer = () => {};
   const held = new Promise<void>((done) => (answer = done));
   await page.route(`**${MAIL}:test`, async (route) => {
@@ -314,15 +327,11 @@ test("a late answer that there was no server leaves the one set since", async ({
   });
   await sendTest(page).click();
   overrides[`GET ${MAIL}`] = ELSEWHERE;
-  await refresh(page);
-  await page.getByRole("button", { name: "Show it as it is now" }).click();
-  await expect(field(page, "Host")).toHaveValue("smtp.example.net");
-  const late = page.waitForResponse(`**${MAIL}:test`);
+  await field(page, "Password").focus();
   answer();
-  await (await late).finished();
-  await expect(sendTest(page)).toBeEnabled();
-  await expect(field(page, "Host")).toHaveValue("smtp.example.net");
-  await expect(page.getByRole("alert")).toContainText("The form shows it as it is now.");
+  await expect(page.getByRole("alert")).toContainText("The form still shows it as it was.");
+  await expect(host).toHaveValue(before);
+  await expect(field(page, "Password")).toBeFocused();
 });
 
 test("a test that failed says why and what to do; one without an answer in time is not called unsent", async ({

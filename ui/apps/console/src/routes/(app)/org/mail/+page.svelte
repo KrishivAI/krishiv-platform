@@ -210,13 +210,6 @@
     refusedIn = form;
   }
 
-  /** A test found no server. Its answer may be late: another may be set by now, so the form goes by what is read. */
-  async function ongone(on: number) {
-    if (saved?.version !== on) return;
-    const read = await mail.refetch();
-    if (read.isSuccess && saved?.version === on && read.data?.version !== on) take(read.data ?? null);
-  }
-
   const removeWindow = () => import("#lib/mail/Remove.svelte");
   let removeAsked = $state(false);
   let removeOpen = $state(false);
@@ -298,9 +291,10 @@
           <button type="button" class="k-btn k-btn--ghost" onclick={showNewer}>{m.showNewer()}</button>
         </div>
       {/if}
-      <!-- A test uses the saved settings, which are then not those shown. -->
+      <!-- A test uses the saved settings, which are then not those shown. One that finds no server has the page read
+           again, and what is there by now is said above: the form, where a password may be typed next, stays as it is. -->
       {#if saved && !newer}
-        {#key saved.version}<TestRow version={saved.version} {changed} {ongone} />{/key}
+        {#key saved.version}<TestRow {changed} ongone={() => void mail.refetch()} />{/key}
       {/if}
       <form aria-label={m.formLabel()} novalidate onsubmit={submit}>
         {#if general}

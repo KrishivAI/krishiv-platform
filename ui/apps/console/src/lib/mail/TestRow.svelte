@@ -19,16 +19,13 @@
   import "#lib/health/system.css";
 
   let {
-    version,
     changed,
     ongone,
   }: {
-    /** The version of the saved server. */
-    version: number;
     /** The form has changes that are not saved, which a test would not use. */
     changed: boolean;
-    /** The server says that none is set: the version it was sent with was removed elsewhere. */
-    ongone: (version: number) => void;
+    /** The server says that none is set: the one shown was removed elsewhere. */
+    ongone: () => void;
   } = $props();
 
   const me = createQuery(meQuery);
@@ -46,13 +43,14 @@
       key.done();
       result = { ...now, at: new Date().toISOString() };
     },
-    onError: (error: unknown, on: number) => {
+    onError: (error: unknown) => {
       result = undefined;
-      if (error instanceof ApiError && error.status === 404) ongone(on);
+      if (error instanceof ApiError && error.status === 404) ongone();
     },
     onSettled: async () => {
-      await tick(); // the button was disabled: the focus goes to the answer
-      box?.focus();
+      await tick(); // the button was disabled: the focus goes to the answer, unless the person went on to a field
+      const at = document.activeElement;
+      if (!at || at === document.body || box?.contains(at)) box?.focus();
     },
   }));
   const failed = $derived(result?.is.outcome === "failed" ? result : undefined);
@@ -67,7 +65,7 @@
 </script>
 
 {#snippet send()}
-  <button type="button" class="k-btn" disabled={test.isPending || changed} onclick={() => test.mutate(version)}>
+  <button type="button" class="k-btn" disabled={test.isPending || changed} onclick={() => test.mutate()}>
     {test.isPending ? m.testing() : result?.is.outcome === "sent" ? m.testAgain() : m.test()}
   </button>
 {/snippet}

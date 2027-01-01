@@ -676,6 +676,45 @@ test("without an answer to who is signed in, a one-use link stays covered; for t
   await expect(link).toBeFocused();
 });
 
+test("a one-use link that arrives while the page is covered opens under the cover", async ({ page }) => {
+  const overrides: Overrides = { [`POST ${LINK_FOR}`]: { json: RESET_CODE } };
+  await open(page, PRIYA?.id, overrides);
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route(`**${LINK_FOR}`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await press(page, "Reset sign-in");
+  await page.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
+  overrides["GET /api/v1/me"] = { status: 503, json: ERROR("unavailable") };
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  const again = cover(page).getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible({ timeout: 15_000 });
+  answer();
+  const link = page.getByRole("textbox", { name: "Reset link for Priya Shah" });
+  await expect(link).toBeAttached();
+  expect(await metAt(link)).toBe("Loading");
+  await page.keyboard.press("Tab");
+  await expect(link).not.toBeFocused();
+  overrides["GET /api/v1/me"] = { json: ME };
+  await again.click();
+  await expect(cover(page)).toHaveCount(0);
+  await expect(link).toHaveValue(RESET_CODE.url);
+  expect(await page.evaluate(() => document.activeElement?.closest("dialog") !== null)).toBe(true);
+});
+
+test("someone who is no administrator any more does not get the page back", async ({ page }) => {
+  const overrides: Overrides = {};
+  await open(page, PRIYA?.id, overrides);
+  overrides["GET /api/v1/me"] = { json: { ...ME, organization_admin: false } };
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("heading", { level: 1, name: "Priya Shah" })).toHaveCount(0);
+  await expect(cover(page)).toHaveCount(0);
+  await expect(page.getByText("Priya Shah")).toHaveCount(0);
+  await expect(page.locator("main")).toBeVisible();
+});
+
 test("a sign-out in another tab covers a typed password before the server has said who is there now", async ({
   context,
   page,
