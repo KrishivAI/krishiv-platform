@@ -182,6 +182,7 @@ impl SandboxTask<'_> {
             claim,
             held: Held::new(self.executor, claim, self.timing),
             sandbox: None,
+            taken_over: false,
         };
         let end = match attempt.drive().await {
             Ok(never) => match never {},
@@ -323,6 +324,8 @@ struct Attempt<'a> {
     held: Held<'a>,
     /// The sandbox stored on the attempt.
     sandbox: Option<SandboxId>,
+    /// An earlier holder stored it, and may have closed the log.
+    taken_over: bool,
 }
 
 impl Attempt<'_> {
@@ -336,6 +339,7 @@ impl Attempt<'_> {
             .as_deref()
             .and_then(|r| r.parse::<SandboxId>().ok());
         self.sandbox = stored;
+        self.taken_over = stored.is_some();
         self.held.hold(None).await?;
         if started.deleted {
             return Err(End::Cancelled.into());
@@ -344,7 +348,8 @@ impl Attempt<'_> {
             .timeout
             .unwrap_or(DEFAULT_TIMEOUT)
             .saturating_sub(started.running_for);
-        self.held.deadline = Some(started.asked + time_left);
+        let deadline = started.asked + time_left;
+        self.held.deadline = Some(deadline);
         let id = match stored {
             Some(id) => id,
             None => {
@@ -366,7 +371,14 @@ impl Attempt<'_> {
         let key = key(&claim.holder, id);
         // A fresh id has no sandbox; a stored one may have none, when its holder stopped before it asked.
         let view = match stored {
-            Some(_) => self.look(key).await?,
+            // The task may have ended in time while nobody held the attempt: how it ended is asked before the timeout
+            // counts.
+            Some(_) => {
+                self.held.deadline = Some(deadline.max(now() + self.task.timing.close));
+                let view = self.look(key).await?;
+                self.held.deadline = Some(deadline);
+                view
+            }
             None => None,
         };
         let mut view = match view {
@@ -557,7 +569,8 @@ impl Attempt<'_> {
             attempt: claim.attempt.clone(),
         };
         let log = TaskLog::new(self.task.logs, log);
-        log.close(end, self.task.timing.lease / 4).await;
+        log.close(end, self.taken_over, self.task.timing.lease / 4)
+            .await;
         match self.held.stored(|| executor.finish(claim, end, None)).await {
             Ok(Ended::Written) => Left::Ended,
             Ok(Ended::TakenOver) => Left::TakenOver,

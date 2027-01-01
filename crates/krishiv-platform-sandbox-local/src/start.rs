@@ -310,6 +310,8 @@ impl Inner {
                 .map(|cgroups| cgroups.path(spec.id.as_uuid())),
             end_on_stdin: true,
             end_file: None,
+            // Its log ring counts what it drops.
+            start_mark: None,
         }
     }
 }

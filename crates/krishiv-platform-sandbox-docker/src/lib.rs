@@ -402,7 +402,8 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
         if found.status == ContainerStatus::Created {
             return Ok(Output::default());
         }
-        let (pieces, all) = output::read(&self.inner.engine, &start::name(id), from).await?;
+        let mark = found.labels.get(start::START_MARK).map(String::as_str);
+        let (pieces, all) = output::read(&self.inner.engine, &start::name(id), mark, from).await?;
         Ok(Output {
             pieces,
             complete: all && found.status == ContainerStatus::Exited,
@@ -573,7 +574,15 @@ impl<E: Engine> Inner<E> {
         };
         let identity = (self.config.keys)(spec.id)
             .map_err(|e| unavailable(format!("the agent's key is not made: {e}")))?;
-        let agent = start::agent_config(spec, &self.config, identity, gateway, proxy.is_some())?;
+        let start_mark = Uuid::new_v4().simple().to_string();
+        let agent = start::agent_config(
+            spec,
+            &self.config,
+            identity,
+            gateway,
+            proxy.is_some(),
+            &start_mark,
+        )?;
         let own = start::own_folder(&agent)
             .map_err(|e| unavailable(format!("the sandbox's folder is not packed: {e}")))?;
         self.engine
@@ -584,6 +593,7 @@ impl<E: Engine> Inner<E> {
                 &self.runtime,
                 self.disk.sized,
                 proxy,
+                &start_mark,
             ))
             .await
             .map_err(|e| engine_error(&e))?;

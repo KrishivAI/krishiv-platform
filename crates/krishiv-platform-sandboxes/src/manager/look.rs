@@ -24,6 +24,9 @@ use crate::store::{self, Claim, Fenced};
 const AGENT_LIMIT: Duration = Duration::from_secs(5);
 /// How long a sandbox's code has to end by itself.
 const GRACE: Duration = Duration::from_secs(10);
+/// How long after the end of a task a result that was not kept is asked for again. Shorter than a runner waits for a
+/// sandbox that ended, so the output that comes after it is still in front of the log's last line.
+const RESULTS_AGAIN: Duration = Duration::from_secs(20);
 /// How long a backend may take to say how a sandbox is.
 const OBSERVE_LIMIT: Duration = Duration::from_secs(10);
 /// How long a backend may take to destroy a sandbox.
@@ -356,10 +359,25 @@ impl Inner {
             fenced.kept(kept.names).await?;
             row = fenced.commit().await?;
         }
+        let now = self.now();
+        if missed
+            && over
+            && !stopped
+            && row
+                .finished_at
+                .is_some_and(|ended| now < after(ended, RESULTS_AGAIN))
+        {
+            // The agent gives the results, and while it is there the output has no end: both wait for the next look.
+            let Some(fenced) = self.fence(claim).await? else {
+                return Ok(());
+            };
+            fenced.finish(after(now, LOOK_EVERY)).await?;
+            return Ok(());
+        }
         if self.ships(&row) {
-            if !stopped && !missed {
-                // The output is complete once the agent, which holds it open, is gone. It stays for a result that was
-                // not kept: when the sandbox cannot be destroyed now, the next look asks for that again.
+            if !stopped {
+                // The output is complete once the agent, which holds it open, is gone. What it still has of the results
+                // is given up by now.
                 let stopping = async {
                     let mut agent = in_time(AGENT_LIMIT, self.connect(&row)).await?;
                     in_time(GRACE + AGENT_LIMIT, agent.stop(GRACE)).await

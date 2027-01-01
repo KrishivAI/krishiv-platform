@@ -163,3 +163,46 @@ async fn code_that_may_still_run_is_destroyed_and_not_waited_for() -> TestResult
     assert!(state.log.is_empty() && state.log_asked == 0);
     Ok(())
 }
+
+/// The agent gives the results and holds the output open: it stays for a result that failed, and not for ever.
+#[tokio::test]
+async fn a_result_that_was_not_kept_costs_no_output() -> TestResult {
+    for always in [false, true] {
+        let bench = Bench::new().await?;
+        let manager = bench.manager();
+        let mut request = bench.task();
+        request.results = vec![super::files::result("a", "a")?];
+        let key = bench.start(&manager, request).await?;
+        bench.world.said();
+        let ended = bench.now();
+        {
+            let mut state = bench.world.state();
+            state.home.insert("a".to_owned(), b"a".to_vec());
+            if always {
+                state.keep_fails = Some("a");
+            } else {
+                state.lose_file = Some("a");
+            }
+            state.printed = vec!["1"];
+            state.printed_last = vec!["2", "3"];
+            state.status.state = UserState::Ended;
+            state.status.end = Some(End::Exited(0));
+            state.status.ended_at_ms = Some(ended.as_millisecond());
+        }
+        bench.advance(10);
+        pass(&manager).await?;
+        let view = manager.get(key).await?;
+        assert_ne!(view.state, SandboxState::Destroyed);
+        assert_eq!(view.end, Some(End::Exited(0)));
+        assert!(!bench.world.said().iter().any(|said| said == "stop"));
+
+        bench.advance(10);
+        pass(&manager).await?;
+        let view = manager.get(key).await?;
+        assert_eq!(view.state, SandboxState::Destroyed);
+        assert_eq!(view.results.len(), usize::from(!always));
+        assert!(bench.world.said().iter().any(|said| said == "stop"));
+        assert_eq!(bench.world.state().log, ["1", "2", "3"]);
+    }
+    Ok(())
+}

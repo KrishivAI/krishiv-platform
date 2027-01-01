@@ -156,7 +156,7 @@ async fn lines_are_stored_while_the_task_runs_and_the_last_ones_before_its_end()
         class: "DIVIDE_BY_ZERO".to_owned(),
         message: "why".to_owned(),
     };
-    log.close(&End::Failed(why), CLOSE_WITHIN).await;
+    log.close(&End::Failed(why), false, CLOSE_WITHIN).await;
     assert_eq!(store.messages()?, ["one", "two", "why"]);
     // The second chunk is named by the length of the first; the log was listed once.
     let first = store.lock().chunks[&0].len() as u64;
@@ -222,7 +222,8 @@ async fn a_store_that_fails_or_hangs_costs_no_line_and_no_task() -> TestResult {
 
     store.lock().hangs = true;
     let started = tokio::time::Instant::now();
-    kept.close(&End::Succeeded, Duration::from_secs(60)).await;
+    kept.close(&End::Succeeded, false, Duration::from_secs(60))
+        .await;
     assert_eq!(started.elapsed(), CLOSE_WITHIN);
     assert_eq!(store.messages()?, ["one"]);
     Ok(())
@@ -270,7 +271,7 @@ async fn a_full_log_says_so_once() -> TestResult {
     first.line(&info("one"));
     first.store_waiting().await?;
     first.line(&info("two"));
-    first.close(&End::Succeeded, CLOSE_WITHIN).await;
+    first.close(&End::Succeeded, false, CLOSE_WITHIN).await;
     // A copy that takes the attempt over finds it full.
     let second = log(&store);
     second.line(&info("three"));
@@ -286,7 +287,9 @@ async fn a_full_log_says_so_once() -> TestResult {
 async fn a_closing_line_is_stored_once_and_another_outcome_goes_behind_it() -> TestResult {
     let store = Memory::default();
     for _ in 0..2 {
-        log(&store).close(&End::Succeeded, CLOSE_WITHIN).await;
+        log(&store)
+            .close(&End::Succeeded, false, CLOSE_WITHIN)
+            .await;
     }
     assert_eq!(store.messages()?, ["the task succeeded"]);
     let why = |class: &str| {
@@ -296,13 +299,49 @@ async fn a_closing_line_is_stored_once_and_another_outcome_goes_behind_it() -> T
         })
     };
     for class in ["A", "A", "B"] {
-        log(&store).close(&why(class), CLOSE_WITHIN).await;
+        log(&store).close(&why(class), false, CLOSE_WITHIN).await;
     }
     assert_eq!(store.messages()?, ["the task succeeded", "why", "why"]);
     // A writer with lines of its own closes behind them.
     let more = log(&store);
     more.line(&info("one"));
-    more.close(&why("B"), CLOSE_WITHIN).await;
+    more.close(&why("B"), false, CLOSE_WITHIN).await;
     assert_eq!(store.messages()?[3..], ["one", "why"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closing_line_with_late_output_behind_it_is_not_written_again() -> TestResult {
+    use krishiv_platform_sandbox_backend::{OutputLine, OutputPiece, OutputPlace};
+
+    let store = Memory::default();
+    log(&store)
+        .close(&End::Succeeded, false, CLOSE_WITHIN)
+        .await;
+    for n in 0..OUTPUT_PIECES {
+        let key = log(&store).key;
+        let end = crate::sandbox_output::end_of(&store, &key).await?;
+        // What the task prints is never taken for the platform's line.
+        let text = r#"{"source":"platform","level":"info","message":"late","closing":true}"#;
+        let piece = OutputPiece {
+            lost: false,
+            lines: vec![OutputLine {
+                at: None,
+                text: text.into(),
+            }],
+            next: OutputPlace(n.to_string()),
+        };
+        let kept = crate::sandbox_output::append(&store, &key, &end, &piece).await?;
+        assert!(kept.is_some());
+    }
+    let count = store.messages()?.len();
+    log(&store).close(&End::Succeeded, true, CLOSE_WITHIN).await;
+    assert_eq!(store.messages()?.len(), count);
+
+    // Another outcome goes behind the output, and is the one that counts from then on.
+    for end in [&End::Cancelled, &End::Cancelled] {
+        log(&store).close(end, true, CLOSE_WITHIN).await;
+    }
+    assert_eq!(store.messages()?[count..], ["the task was cancelled"]);
     Ok(())
 }

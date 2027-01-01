@@ -18,7 +18,7 @@ fn files(paths: &[&str]) -> Result<Files, Box<dyn Error>> {
         .collect()
 }
 
-fn result(path: &str, name: &str) -> Result<ResultFile, Box<dyn Error>> {
+pub(super) fn result(path: &str, name: &str) -> Result<ResultFile, Box<dyn Error>> {
     Ok(ResultFile {
         path: path.parse()?,
         name: name.parse()?,
@@ -139,12 +139,18 @@ async fn what_a_task_left_is_kept_before_its_sandbox_goes() -> TestResult {
     assert_ne!(view.state, SandboxState::Destroyed);
     assert_eq!(names(&view), ["run.json", "empty"]);
 
-    // The sandbox was not destroyed, so all of it is done again. What is kept stays.
+    // Two results were not kept, so the sandbox stays for another look, which asks for them again. Then it could not be
+    // destroyed, and all of it is done once more. What is kept stays.
     bench
         .world
         .state()
         .home
         .insert("target/run.json".to_owned(), b"new".to_vec());
+    assert_eq!(bench.world.state().destroy_errors.len(), 1);
+    bench.advance(10);
+    pass(&other).await?;
+    assert_ne!(other.get(key).await?.state, SandboxState::Destroyed);
+    assert!(bench.world.state().destroy_errors.is_empty());
     bench.advance(60);
     pass(&other).await?;
     let view = other.get(key).await?;
@@ -178,6 +184,8 @@ async fn a_result_whose_write_ran_out_of_time_is_not_named() -> TestResult {
         state.keep_hangs = Some("late");
     }
     end(&bench, &manager).await?;
+    bench.advance(10);
+    pass(&manager).await?;
     let view = manager.get(key).await?;
     assert_eq!(view.state, SandboxState::Destroyed);
     assert!(bench.world.state().kept.contains_key("load/late"));
