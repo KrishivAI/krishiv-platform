@@ -58,6 +58,7 @@
   };
 </script>
 
+<!-- The list stands in a box of its own: it sets its margin to 0, which `.stack` loses to. -->
 {#snippet list(label: string, streams: readonly Stream[])}
   <ul class="k-list k-list--facts" aria-label={label}>
     {#each streams as s (s.id)}
@@ -75,7 +76,7 @@
   </ul>
 {/snippet}
 
-<div class="st-parts">
+<div class="stack">
   {#if read.isPending}
     <Loading lines={4} />
   {:else if read.isError && !read.isFetchNextPageError && rows.length === 0}
@@ -94,31 +95,23 @@
       </div>
     {/if}
     {#if rows.length > 0}
-      {@render list(m.listLabel(), rows)}
+      <div>{@render list(m.listLabel(), rows)}</div>
     {:else if !read.hasNextPage}
       <Empty title={m.noneTitle()} body={m.noneBody()} icon="table" heading={2} />
     {/if}
     <More list={read} label={pages.loadMore()} />
   {/if}
   {#if past.length > 0}
-    <section class="st-part">
+    <section class="stack">
       <h2>{m.removedTitle()}</h2>
-      {@render list(m.removedTitle(), past)}
+      <div>{@render list(m.removedTitle(), past)}</div>
       <More list={gone} label={pages.loadMore()} />
     </section>
   {/if}
 </div>
 
 <style>
-  /* A gap, not margins: the lists set their own margin to 0. */
-  .st-parts,
-  .st-part {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
-  }
-  .st-part {
-    gap: var(--space-2);
-    margin-top: var(--space-4);
+  section {
+    margin-top: var(--space-8);
   }
 </style>

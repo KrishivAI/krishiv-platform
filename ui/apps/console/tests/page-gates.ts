@@ -171,8 +171,6 @@ async function screenProblems(page: Page): Promise<string[]> {
       if (Math.abs(off) > 1) out.push(`search ${off} px from the middle of the window`);
     }
     for (const row of document.querySelectorAll<HTMLElement>("[role=tablist], .k-tabs")) {
-      // Known: a compute's tabs do not fit one row of a phone and wrap there (computes.css), until they are redrawn.
-      if (row.matches(".c-tabs") && window.innerWidth < 768) continue;
       const tabs = [...row.children].filter(visible).map((e) => e.getBoundingClientRect());
       const first = tabs[0];
       // Known too: a table's tabs take a second row on a phone once Lineage is one of them, never a third.

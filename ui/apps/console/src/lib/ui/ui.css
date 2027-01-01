@@ -947,11 +947,6 @@ code {
   opacity: 0.55;
   cursor: not-allowed;
 }
-.k-btn .kb {
-  font-family: var(--font-mono);
-  font-weight: 500;
-  font-size: 12px;
-}
 .k-spin {
   width: 16px;
   height: 16px;
@@ -1390,16 +1385,7 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   background: var(--info-bg);
   border-color: transparent;
 }
-.k-badge--live::before {
-  animation: k-pulse 1.6s ease-in-out infinite;
-}
-@keyframes k-pulse {
-  50% {
-    opacity: 0.25;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .k-badge--live::before,
   .k-spin,
   .k-skel {
     animation: none !important;
@@ -1655,9 +1641,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   font: 400 11px/14px var(--font-mono);
   color: var(--muted);
 }
-.k-grid thead th.has-ty {
-  height: 46px;
-}
 .k-grid tbody tr:hover td {
   background: var(--row-hover);
 }
@@ -1682,15 +1665,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-grid td.data,
 .k-grid td.num {
   font: var(--t-data);
-}
-.k-grid td.rn,
-.k-grid th.rn {
-  width: 1%;
-  color: var(--muted);
-  text-align: right;
-  font: 400 12px/20px var(--font-mono);
-  padding: 0 8px;
-  background: var(--bg-subtle);
 }
 .k-grid td .nul {
   color: var(--null);
@@ -1776,9 +1750,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     max-width: none;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .k-grid--cards td.rn {
-    display: none;
   }
 }
 /* A list as a table: the row's "…" menu is its last cell, `td.acts`. On a phone each row is two lines: the name
@@ -2876,63 +2847,7 @@ progress.k-heat::-webkit-progress-value {
   line-height: 1.25;
 }
 
-/* An object page's head (icon, title, meta line, actions), two columns of panels, and a key-value list: the
-   compute and person pages. */
-.obj-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: var(--space-4);
-}
-.obj-head .ic {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: var(--surface-2);
-  color: var(--text);
-  flex: none;
-}
-.obj-head h1 {
-  font: var(--t-page-title);
-  letter-spacing: var(--t-page-title-track);
-  overflow-wrap: anywhere;
-}
-.obj-head .meta {
-  display: flex;
-  gap: 6px 16px;
-  flex-wrap: wrap;
-  align-items: center;
-  color: var(--muted);
-  margin-top: 4px;
-  font-size: 13px;
-}
-.obj-head .actions {
-  margin-left: auto;
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-@media (max-width: 767px) {
-  .obj-head .actions {
-    margin-left: 0;
-    width: 100%;
-  }
-}
-
-.cols2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-  align-items: start;
-}
-@media (max-width: 1023px) {
-  .cols2 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
+/* A key-value list: the compute and person pages. */
 .kv {
   display: grid;
   grid-template-columns: auto 1fr;

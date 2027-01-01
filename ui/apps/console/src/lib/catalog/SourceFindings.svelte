@@ -25,7 +25,7 @@
     <ul aria-label={m.findings()}>
       {#each shown as f, i (i)}
         <li>
-          <span class={["ic", f.severity]}><Icon name={ICON[f.severity]} small /></span>
+          <span class={["muted", f.severity]}><Icon name={ICON[f.severity]} small /></span>
           <div>
             <p>
               {#if f.severity !== "note"}<span class="sr-only">
@@ -77,13 +77,10 @@
     margin: 0;
     overflow-wrap: anywhere;
   }
-  .ic {
-    color: var(--muted);
-  }
-  .ic.refuse {
+  .refuse {
     color: var(--err);
   }
-  .ic.warn {
+  .warn {
     color: var(--warn);
   }
 </style>

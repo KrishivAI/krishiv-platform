@@ -104,7 +104,7 @@
   };
 </script>
 
-<div class="sv-parts">
+<div class="stack">
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page with its tab's list -->
   <p><a href={back}>{m.back()}</a></p>
   {#if missing}
@@ -116,7 +116,7 @@
   {:else}
     {@const note = streamNote(s)}
     {@const wrong = s.last_error}
-    <div class="sv-head">
+    <div class="row">
       <h2>{s.source_object}</h2>
       <span class={badgeClass(streamStateTone(s.state))}>{streamStateText(s.state)}</span>
     </div>
@@ -135,7 +135,7 @@
               </a>
             {/if}
           </p>
-          <p class="sv-class">
+          <p class="muted">
             <code>{wrong.class}</code>
             {joined([
               wrong.sqlstate ? m.sqlstate({ code: wrong.sqlstate }) : "",
@@ -146,11 +146,12 @@
       </div>
     {/if}
     {#if note}<p>{note}</p>{/if}
-    <Facts items={facts(s)} />
-    {#if s.position}<p class="sv-position">{m.position({ position: s.position })}</p>{/if}
+    <!-- In a box of its own: the facts set their margin to 0, which `.stack` loses to. -->
+    <div><Facts items={facts(s)} /></div>
+    {#if s.position}<p class="muted">{m.position({ position: s.position })}</p>{/if}
     {#if editable && s.state !== "removed"}
       {#if s.mode === "changes"}<p>{m.cannotReplay()}</p>{/if}
-      <div class="sv-ends">
+      <div class="row">
         {#if copiesAgain(s)}
           <button class="k-btn" type="button" onclick={() => (doing = "resync")}>{m.resync()}</button>
         {/if}
@@ -158,7 +159,7 @@
       </div>
     {/if}
 
-    <section class="sv-part">
+    <section class="stack">
       <h2>{m.historyTitle()}</h2>
       {#if events.isPending}
         <Loading lines={3} />
@@ -216,31 +217,11 @@
 </div>
 
 <style>
-  /* A gap, not margins: the facts set their own margin to 0. */
-  .sv-parts,
-  .sv-part {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
+  section {
+    margin-top: var(--space-8);
   }
-  .sv-part {
-    gap: var(--space-2);
-    margin-top: var(--space-4);
-  }
-  .sv-head,
-  .sv-ends {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-  }
-  .sv-head > h2,
-  .sv-class,
-  .sv-position {
+  h2,
+  p {
     overflow-wrap: anywhere;
-  }
-  .sv-class,
-  .sv-position {
-    color: var(--muted);
   }
 </style>
