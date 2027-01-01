@@ -419,6 +419,13 @@ export const FORECAST = {
   cost_missing_sizes: [] as string[],
 };
 
+/** `GET …/usage/size-advice`: no compute's size looks wrong. */
+export const SIZE_ADVICE = {
+  from: "2026-11-14",
+  to: "2026-11-27",
+  items: [] as Record<string, unknown>[],
+};
+
 /** `GET …/usage` by person, as an admin reads it. */
 export const USAGE = {
   workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
@@ -3077,6 +3084,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         ? USAGE_DAYS
         : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage/forecast") return FORECAST;
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage/size-advice") return SIZE_ADVICE;
   if (method === "GET" && path === "/api/v1/org/cost-tags") return COST_TAGS;
   const budgetPath = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/budgets(?:\/([^/]+)(\/status)?)?$/.exec(path);
   if (budgetPath) {

@@ -6,7 +6,17 @@ import { readFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import { arrowsOf } from "./arrows";
 import { ERROR } from "./auth-helpers";
-import { BUDGET_STATUS, BUDGETS, CAPABILITIES, NOW, stubApi, USAGE, type Overrides } from "./stubs";
+import {
+  BUDGET_STATUS,
+  BUDGETS,
+  CAPABILITIES,
+  FORECAST,
+  NOW,
+  SIZE_ADVICE,
+  stubApi,
+  USAGE,
+  type Overrides,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -233,6 +243,111 @@ test("the budgets stand under the use, those that need a look in their own words
   await expect(all).toContainText("5,880 core hours used");
   await all.getByRole("link").press("Enter");
   await expect(page).toHaveURL(/\/usage\/budgets\/bud_all$/);
+});
+
+test("an admin sees what the month is expected to cost, this month only", async ({ page }) => {
+  await open(page);
+  await expect(page.getByText("Expected cost this month: about 825,000")).toBeVisible();
+  await page.getByRole("button", { name: "Help: Expected cost" }).click();
+  await expect(page.getByRole("dialog", { name: "Help: Expected cost" })).toContainText(
+    "the median daily cost of the last 7 days",
+  );
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Show last month" }).click();
+  await expect(page.getByText("Expected cost")).toHaveCount(0);
+});
+
+test("without an expected cost the sizes without a rate are named, a young month or a failure says nothing", async ({
+  page,
+}) => {
+  const none = { ...FORECAST, expected: null, pace_days: null };
+  const read = `GET ${API}/usage/forecast`;
+  const overrides: Overrides = { [read]: { json: { ...none, reason: "no_rate", cost_missing_sizes: ["L", "XL"] } } };
+  await open(page, overrides);
+  await expect(page.getByText("because these sizes have no rate: L and XL.")).toBeVisible();
+  const quiet = [{ json: { ...none, reason: "month_too_young" } }, { status: 400, json: ERROR("invalid_request") }];
+  for (const answer of quiet) {
+    overrides[read] = answer;
+    const answered = page.waitForResponse((r) => r.url().endsWith("/usage/forecast"));
+    await page.reload();
+    await answered;
+    await expect(page.getByText("Cost 825,000, at today's rates")).toBeVisible();
+    await expect(page.getByText(/expected cost/i)).toHaveCount(0);
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  }
+});
+
+test("a member is not asked for the expected cost or the advice on sizes", async ({ page }) => {
+  const stubs = await open(page, { [READ]: { json: { ...USAGE, scope: "own" } } });
+  await expect(page.getByText("Only your own use")).toBeVisible();
+  expect(stubs.sent.filter((s) => /forecast|size-advice/.test(s.path))).toEqual([]);
+});
+
+const FIGURES = {
+  queries: 2_400,
+  days_with_queries: 12,
+  days_short_of_memory: 0,
+  spilled_queries: 0,
+  out_of_memory_aborts: 0,
+};
+const ADVICE = [
+  {
+    compute_id: "cmp_1",
+    compute_name: "etl-m",
+    size: "M",
+    advised_size: "L",
+    direction: "larger",
+    reason: "out_of_memory",
+    figures: { ...FIGURES, days_short_of_memory: 4, spilled_queries: 31, out_of_memory_aborts: 1 },
+    running_seconds: 604_800,
+    extra_cost: 43_200,
+    concurrency_lowered_to: 2,
+  },
+  {
+    compute_id: "cmp_2",
+    compute_name: "reports",
+    size: "L",
+    advised_size: "M",
+    direction: "smaller",
+    reason: "low_use",
+    figures: { ...FIGURES, busiest_minute_cpu_ms: 90_000, peak_memory_bytes: 4e9 },
+    running_seconds: 604_800,
+    saving: 28_800,
+  },
+];
+
+test("a compute whose size looks wrong is listed with the reason and what a change costs", async ({ page }) => {
+  await open(page, { [`GET ${API}/usage/size-advice`]: { json: { ...SIZE_ADVICE, items: ADVICE } } });
+  const rows = page.getByRole("list", { name: "Advice on sizes" }).getByRole("listitem");
+  await expect(rows).toHaveCount(2);
+  for (const text of [
+    "M to L",
+    "1 query ran out of memory, 31 queries spilled to disk, on 4 of 12 days",
+    "Auto lowered it to 2 queries at a time",
+    "Costs 43,200 more in 30 days",
+  ])
+    await expect(rows.first()).toContainText(text);
+  await expect(rows.last()).toContainText("L to M");
+  await expect(rows.last()).toContainText("Saves at most 28,800 in 30 days");
+  await expect(rows.last()).not.toContainText("of 12 days");
+  await expect(rows.first().getByRole("link", { name: "etl-m" })).toHaveAttribute("href", "/w/acme/computes/etl-m");
+  await page.getByRole("button", { name: "Help: Advice on sizes" }).click();
+  await expect(page.getByRole("dialog", { name: "Help: Advice on sizes" })).toContainText(
+    "Nov 14, 2026 to Nov 27, 2026",
+  );
+  await page.keyboard.press("Escape");
+  await fitsEverywhere(page, page.locator(".k-page"));
+});
+
+test("no advice is no section, and a failed read says so in its place", async ({ page }) => {
+  const overrides: Overrides = {};
+  await open(page, overrides);
+  await expect(page.getByRole("heading", { name: "Budgets" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Advice on sizes" })).toHaveCount(0);
+  overrides[`GET ${API}/usage/size-advice`] = { status: 400, json: ERROR("invalid_request") };
+  await page.reload();
+  await expect(page.getByRole("heading", { name: "Advice on sizes" })).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(1);
 });
 
 test("usage and its help fit every width, light and dark", async ({ page }) => {
