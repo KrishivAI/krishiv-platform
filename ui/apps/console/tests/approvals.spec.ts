@@ -27,10 +27,7 @@ const MAY_DECIDE: Overrides = {
   [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "approvals"] } },
 };
 const rows = (page: Page) => page.locator("li.k-item").filter({ has: page.locator('a[href*="/approvals/"]') });
-const waits = (page: Page) =>
-  page
-    .getByRole("region", { name: "Waits for you" })
-    .locator("li.k-item", { has: page.locator('a[href*="/approvals/"]') });
+const waits = (page: Page) => rows(page).filter({ hasText: "Waits for you" });
 const row = (page: Page, id: string) => page.locator("li.k-item").filter({ has: page.locator(`a[href$="${id}"]`) });
 const button = (page: Page, name: string) => page.getByRole("main").getByRole("button", { name, exact: true });
 

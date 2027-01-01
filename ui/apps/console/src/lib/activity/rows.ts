@@ -261,7 +261,7 @@ export function requestRow(r: AccessRequest, me: string | undefined): Row {
     name: own
       ? (level ? YOU_ASKED[level] : m.youAskedAccess)({ name: r.name })
       : (level ? ASKS[level] : m.asksAccess)({ who, name: r.name }),
-    // The heading over those that wait for the reader says so already: their line says why the person asks.
+    // The list says that it waits for the reader; the line says why the person asks.
     line: waits ? startOf(plainText(r.message).trim(), HELD) : requestStands(r, me),
     words: r.message,
   };

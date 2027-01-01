@@ -17,6 +17,7 @@
   "byPlatform": "Not reported by the compute",
   "takeOff": "Remove the filter: {filter}",
   "waitsHead": "Waits for you",
+  "waitsLine": "Waits for you. {why}",
   "nowHead": "Running now",
   "todayHead": "Today",
   "yesterdayHead": "Yesterday",
