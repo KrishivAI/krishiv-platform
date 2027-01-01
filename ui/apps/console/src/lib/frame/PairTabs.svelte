@@ -16,7 +16,7 @@
 
 <a
   class="k-tab"
-  href={page === "audit" ? resolve("/(app)/w/[ws]/audit", { ws }) : resolve("/(app)/w/[ws]/settings", { ws })}
+  href={page === "audit" ? resolve("/(app)/w/[ws]/audit", { ws }) : resolve("/(app)/w/[ws]/settings/general", { ws })}
   aria-current={side === "workspace" ? "page" : undefined}
 >
   {sideWorkspace()}

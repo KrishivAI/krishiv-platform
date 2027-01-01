@@ -9,35 +9,53 @@
   import type { Snippet } from "svelte";
   import Icon from "./Icon.svelte";
   import type { IconName } from "./icons.ts";
+  import { initialsOf } from "./initials.ts";
 
   let {
+    id,
     icon,
+    person = false,
     tone,
     name,
     href,
     line,
     end,
+    onclick,
+    open = false,
     children,
   }: {
+    id?: string;
     icon?: IconName;
+    /** The row is a person: their initials stand in place of an icon. */
+    person?: boolean;
     /** The icon says that something is wrong; the line says it in words. */
     tone?: "err" | "warn";
     name: string;
     /** Where the row leads; without it the name is text. */
     href?: string | undefined;
-    line?: string | undefined;
+    line?: string | Snippet | undefined;
     /** At the right: a few words, or buttons. */
     end?: string | Snippet | undefined;
+    /** The name's click, where the row opens beside the list and not as a page. */
+    onclick?: ((event: MouseEvent & { currentTarget: HTMLAnchorElement }) => void) | undefined;
+    /** What the row leads to is shown beside the list. */
+    open?: boolean;
     /** Between the text and the right: small bars. */
     children?: Snippet;
   } = $props();
 </script>
 
-<li class={["k-item", href && "k-item--link"]}>
-  {#if icon}<span class={["ic", tone]}><Icon name={icon} /></span>{/if}
+<li {id} class={["k-item", href && "k-item--link", open && "k-item--open"]}>
+  {#if person}<span class="k-avatar" aria-hidden="true" data-initials={initialsOf(name)}></span>
+  {:else if icon}<span class={["ic", tone]}><Icon name={icon} /></span>{/if}
   <div class="txt">
-    {#if href}<a class="name" {href}>{name}</a>{:else}<span class="name">{name}</span>{/if}
-    {#if line}<span class="line">{line}</span>{/if}
+    {#if href}<a class="name" {href} {onclick} aria-current={open ? "true" : undefined}>{name}</a>{:else}<span
+        class="name"
+      >
+        {name}
+      </span>{/if}
+    {#if typeof line === "string"}{#if line}<span class="line">{line}</span>{/if}
+    {:else if line}<span class="line">{@render line()}</span>{/if}
   </div>
   {@render children?.()}
   {#if typeof end === "string"}<span class="end">{end}</span>

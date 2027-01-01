@@ -6,6 +6,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
+  import type { Snippet } from "svelte";
   import { installationPage, installationRecord, orgPage, orgRecord } from "#lib/audit/queries.ts";
   import Trail from "#lib/audit/Trail.svelte";
   import PairHead from "#lib/frame/PairHead.svelte";
@@ -20,7 +21,7 @@
   const trail = $derived(page.url.searchParams.get("trail") === "installation" ? "installation" : "organization");
 
   const me = createQuery(() => meQuery());
-  // Only for the names the Person field offers: the search works without them.
+  // Only for the names the find box offers: the search works without them.
   const everyone = createQuery(() => peopleQuery());
   const services = createQuery(() => servicePrincipalsQuery());
 
@@ -33,16 +34,14 @@
   );
 </script>
 
-<svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
-
-<div class="k-page">
+{#snippet head(actions: Snippet | undefined)}
   <PairHead
     page="audit"
     side={trail === "installation" ? "installation" : "org"}
     title={m.title()}
-    lead={trail === "installation" ? undefined : m.orgIntro()}
     help={trail === "installation" ? trails.installationIntro() : m.orgHelp()}
     unpairedLabel={trails.trailsLabel()}
+    {...actions && { actions }}
   >
     {#snippet unpaired()}
       {@const here = resolve("/(app)/org/audit")}
@@ -54,6 +53,11 @@
       </a>
     {/snippet}
   </PairHead>
+{/snippet}
+
+<svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
+
+<div class="k-page">
   {#key trail}
     <Trail
       scope={trail === "installation" ? "/install" : "/org"}
@@ -63,6 +67,7 @@
       keep={trail === "installation" ? { trail: "installation" } : {}}
       people={trail === "installation" ? undefined : people}
       me={self}
+      {head}
     />
   {/key}
 </div>

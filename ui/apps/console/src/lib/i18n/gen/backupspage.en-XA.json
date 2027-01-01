@@ -1,0 +1,16 @@
+{
+  "title": "[Báçküpš ·]",
+  "help": "[Å báçküp îš áñ éñçrýptéd çöpý öf thîš îñštáll'š dátábášé. Ît döéš ñöt höld thé fîléš öf tábléš áñd völüméš (türñ öñ véršîöñîñg át thé öbjéçt štöré, ör çöpý ît), thé réçövérý kît, thé çömpütéš' löçál dîškš ör thé dátábášé röléš' páššwördš. Å máñágéd PöštgréŠQL máý ñééd îtš prövîdér'š öwñ báçküpš. ·····················································································································]",
+  "views": "[Báçküpš áñd réštöré ······]",
+  "restoreTab": "[Réštöré ·]",
+  "systemHealth": "[Šýštém ·]",
+  "more": "[Šhöw möré báçküpš ·····]",
+  "enabled": "[Máké báçküpš öñ á šçhédülé ·········]",
+  "keep": "[Báçküpš tö kéép ····]",
+  "target": "[Whéré báçküpš áré képt ·······]",
+  "failed": "[Thé šçhédülé wáš ñöt šávéd: {reason} ·············]",
+  "stale": "[Šöméöñé élšé çháñgéd thé šçhédülé áftér ýöü öpéñéd ît. Ît îš ñöw: {theirs}. Šávé ágáîñ tö répláçé théîrš. ········································]",
+  "listLabel": "[Báçküpš, ñéwéšt fîršt ·······]",
+  "tested": "[téšt réštöré {time} ······]",
+  "took": "[töök {time} ···]"
+}

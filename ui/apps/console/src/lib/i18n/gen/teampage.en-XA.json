@@ -1,0 +1,20 @@
+{
+  "giveAccess": "[Gîvé áççéšš ···]",
+  "about": "[Rölé öf thé téám ·····]",
+  "role": "[Rölé ·]",
+  "roleIn": "[Rölé îñ {workspace} ······]",
+  "change": "[Çháñgé ·]",
+  "changeRole": "[Çháñgé rölé ···]",
+  "changeRoleIn": "[Çháñgé rölé îñ {workspace} ·········]",
+  "viewer": "[Vîéwér: évérýöñé îñ ît réádš whát îš šháréd wîth thé téám ·····················]",
+  "operator": "[Öpérátör: évérýöñé îñ ît áddš dátá áñd rüñš jöbš ··················]",
+  "admin": "[Ådmîñ: évérýöñé îñ ît máñágéš péöplé áñd šéttîñgš ··················]",
+  "none": "[Ñö rölé ýét ···]",
+  "canUse": "[Çáñ üšé ·]",
+  "canUseRow": "[Šéé whát thé téám çáñ üšé ········]",
+  "canUseIn": "[Îñ {workspace} ····]",
+  "canUseLine": "[Tábléš, çömpütéš áñd dášhböárdš, áñd whý ··············]",
+  "given": "[{name} çáñ üšé {data} ñöw. ·········]",
+  "roleSaved": "[{name} háš á ñéw rölé: {role}. ··········]",
+  "roleSavedIn": "[{name} háš á ñéw rölé îñ {workspace}: {role}. ················]"
+}

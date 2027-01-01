@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// People of the organization: the list's filters, and the Add people box read as one person per
-// line.
+// People of the organization: the list's search, their roles and what an action on a person is refused with.
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, ApiError, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/people.ts";
-import { ADD_ROLES, addRoleWord, roleWord, stateWord, type AddRole, type Person } from "#lib/people/state.ts";
+import type { HeldRole } from "#lib/people/places.ts";
+import { ADD_ROLES, roleWord, stateWord, type Person } from "#lib/people/state.ts";
 import { keys } from "#lib/query.ts";
 
 export {
@@ -26,59 +26,31 @@ export type AddedPerson = components["schemas"]["AddedPerson"];
 export type OneUseCode = components["schemas"]["OneUseCode"];
 export type OwnedObject = components["schemas"]["OwnedObject"];
 
-/** The filter chips, in the wireframe's order; `any` shows everyone. */
-export const STATE_FILTERS = ["any", "pending", "active", "deactivated"] as const;
-export type StateFilter = (typeof STATE_FILTERS)[number];
-
-/** The most lines one Add takes: each is its own request and its own invitation link. */
-export const MAX_LINES = 100;
-
-export function filterWord(f: StateFilter): string {
-  return f === "any" ? m.filterAny() : stateWord(f);
-}
-
-/** The people in the chosen state whose name or email holds the search text (any case, spaces at the ends
- * ignored). */
-export function filterPeople(people: readonly Person[], state: StateFilter, search: string): Person[] {
+/** The people whose name, email or state holds the search text (any case, spaces at the ends ignored). */
+export function filterPeople(people: readonly Person[], search: string): Person[] {
   const q = search.trim().toLocaleLowerCase();
-  return people.filter(
-    (p) =>
-      (state === "any" || p.state === state) &&
-      (q === "" || p.name.toLocaleLowerCase().includes(q) || p.email.toLocaleLowerCase().includes(q)),
+  if (q === "") return [...people];
+  return people.filter((p) =>
+    [p.name, p.email, p.state === "active" ? "" : stateWord(p.state)].some((t) => t.toLocaleLowerCase().includes(q)),
   );
 }
 
-/** How many people each chip would show. */
-export function stateCounts(people: readonly Person[]): Record<StateFilter, number> {
-  const out: Record<StateFilter, number> = { any: people.length, pending: 0, active: 0, deactivated: 0 };
-  for (const p of people)
-    if (p.state === "pending" || p.state === "active" || p.state === "deactivated") out[p.state]++;
-  return out;
-}
+/** The strongest role somebody has in one workspace: their `own`, or one that only `teams` of theirs give them. */
+export type Held = { id: string; name: string; role: string; teams: string[]; own: boolean };
 
-/** The teams column: the names, by name; empty when the person is in none. */
-export function teamsText(p: Person): string {
-  return p.teams
-    .map((t) => t.name)
-    .sort((a, b) => a.localeCompare(b))
-    .join(", ");
-}
-
-/** The workspaces column, one `workspace: role` per workspace, by name: the strongest role there, whether the person's
- * own or one of their teams'. A role only teams give names those teams, since it is changed there. The role alone where
- * workspaces are not `named`. The id is the workspace's: two can have the same text. */
-export function workspaceRoles(
-  p: Pick<Person, "workspaces" | "teams">,
+/** Where somebody has a role, by the workspace's name: the strongest one there, whether their own or one of their
+ * teams'. A role only teams give names those teams, since it is changed there. */
+export function heldRoles(
+  p: { workspaces: readonly HeldRole[]; teams: readonly { id: string }[] },
   teams: readonly { id: string; name: string; workspaces: readonly HeldRole[] }[] = [],
-  named = true,
-): { id: string; text: string }[] {
+): Held[] {
   const mine = new Set(p.teams.map((t) => t.id));
   const held = [
     ...p.workspaces.map((w) => ({ ...w, team: undefined })),
     ...teams.filter((t) => mine.has(t.id)).flatMap((t) => t.workspaces.map((w) => ({ ...w, team: t.name }))),
   ];
   const rank = (role: string) => (ADD_ROLES as readonly string[]).indexOf(role);
-  const byId = new Map<string, { id: string; name: string; role: string; teams: string[]; own: boolean }>();
+  const byId = new Map<string, Held>();
   for (const w of held) {
     const best = byId.get(w.id);
     if (!best || rank(w.role) > rank(best.role))
@@ -91,14 +63,25 @@ export function workspaceRoles(
       });
     else if (w.role === best.role && w.team !== undefined) best.teams.push(w.team);
   }
-  return [...byId.values()]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((w) => {
-      const role = named ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role);
-      if (w.own) return { id: w.id, text: role };
-      const through = w.teams.sort((a, b) => a.localeCompare(b)).join(", ");
-      return { id: w.id, text: m.roleThrough({ role, teams: through }) };
-    });
+  for (const w of byId.values()) w.teams.sort((a, b) => a.localeCompare(b));
+  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** `heldRoles` in words, one `workspace: role` each. The role alone where workspaces are not `named`; without
+ * `nameTeams`, no team is named. The id is the workspace's: two can have the same text. */
+export function workspaceRoles(
+  p: Pick<Person, "workspaces" | "teams">,
+  teams: Parameters<typeof heldRoles>[1] = [],
+  named = true,
+  nameTeams = true,
+): { id: string; text: string }[] {
+  return heldRoles(p, teams).map((w) => {
+    const role = named ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role);
+    return {
+      id: w.id,
+      text: w.own || !nameTeams ? role : m.roleThrough({ role, teams: w.teams.join(", ") }),
+    };
+  });
 }
 
 /** Suspend's new owner, for its refusals: their name, a workspace's name by id (the id when unknown), and whether
@@ -152,95 +135,6 @@ export function refusal(error: unknown, name: string, reassign: Reassign = {}): 
   return undefined;
 }
 
-export type LineError = { line: number; text: string; reason: string };
-export type ParsedLines = { people: NewPerson[]; errors: LineError[] };
-
-// One address: something, an @, a domain with a dot. The server checks it again; this only catches a
-// typo before a request.
-const EMAIL = /^[^\s@<>,;]+@[^\s@<>,;]+\.[^\s@<>,;]+$/;
-
-/**
- * The Add people box, one person per line: `Name <email>`, `Name, email` or `email, Name` (a CSV row; a header
- * row `name,email` is skipped), or a bare `email`, whose name is then the part before the @. Blank lines are
- * skipped; an address given twice is added once; a line without one valid address is an error that names it.
- */
-export function parseLines(text: string): ParsedLines {
-  const people: NewPerson[] = [];
-  const errors: LineError[] = [];
-  const seen = new Set<string>();
-  const lines = text.split(/\r?\n/);
-  lines.forEach((raw, i) => {
-    const line = raw.trim();
-    if (line === "") return;
-    if (/^"?name"?\s*[,;\t]\s*"?e-?mail"?$|^"?e-?mail"?\s*[,;\t]\s*"?name"?$/i.test(line)) return;
-    const person = parseLine(line);
-    if (typeof person === "string") {
-      errors.push({ line: i + 1, text: line, reason: person });
-      return;
-    }
-    const key = person.email.toLocaleLowerCase();
-    if (seen.has(key)) return;
-    seen.add(key);
-    people.push(person);
-  });
-  return { people, errors };
-}
-
-/** One line as a person, or the reason it is not one. */
-function parseLine(line: string): NewPerson | string {
-  const unquote = (s: string) =>
-    s
-      .trim()
-      .replace(/^"(.*)"$/, "$1")
-      .trim();
-  const angled = /^(.*)<([^<>]+)>$/.exec(line);
-  let name: string;
-  let email: string;
-  if (angled && /[<>]/.test(angled[1] ?? "")) return m.lineManyEmails();
-  if (angled) {
-    name = unquote(angled[1] ?? "");
-    email = (angled[2] ?? "").trim();
-  } else {
-    const fields = splitFields(line).filter((f) => f !== "");
-    // An address field is one word with an @ after its first character (so "@alice@example.com" is a bad address,
-    // not a handle); a name may hold an @ between words ("Support @ Acme") or be a handle ("@alice").
-    const isAddress = (f: string) => f.lastIndexOf("@") > 0 && !/\s/.test(f);
-    const at = fields.filter(isAddress);
-    if (at.length !== 1) return at.length === 0 ? m.lineNoEmail() : m.lineManyEmails();
-    email = at[0] ?? "";
-    name = fields.filter((f) => !isAddress(f)).join(" ");
-  }
-  if (!EMAIL.test(email)) return m.lineBadEmail({ email });
-  if (name === "") name = email.slice(0, email.indexOf("@"));
-  return { name, email };
-}
-
-/** A CSV row's fields, split at `,`, `;` or a tab outside double quotes, each trimmed and unquoted (`""` is one
- * quote inside a quoted field). */
-export function splitFields(line: string): string[] {
-  const fields: string[] = [];
-  let field = "";
-  let quoted = false;
-  for (let i = 0; i < line.length; i++) {
-    const c = line[i];
-    if (quoted) {
-      if (c === '"' && line[i + 1] === '"') {
-        field += '"';
-        i++;
-      } else if (c === '"') quoted = false;
-      else field += c;
-    } else if (c === '"' && field.trim() === "") {
-      field = "";
-      quoted = true;
-    } else if (c === "," || c === ";" || c === "\t") {
-      fields.push(field.trim());
-      field = "";
-    } else field += c;
-  }
-  fields.push(field.trim());
-  return fields;
-}
-
 /** Everything the person owns (the server's order: workspace, kind, id), every page: Suspend offers to move it all. */
 export const ownedQuery = (id: string) => ({
   queryKey: keys.personOwned(id),
@@ -279,52 +173,4 @@ export function newOwners(people: readonly Person[], leaving: string): Person[] 
 export function nameProblem(name: string): string | undefined {
   if (name.trim() === "") return m.nameRequired();
   return undefined;
-}
-
-/** What Add people sets on each person after their `201`. */
-export type Joining = {
-  teams: readonly { id: string; name: string }[];
-  workspace?: { id: string; name: string };
-  role: AddRole;
-};
-
-/** A workspace as a person's or a team's row names it, with the role held there. */
-type HeldRole = { id: string; name: string; role: string };
-
-/** The workspaces Add people offers: those where the caller is admin, in their own right or through one of their
- * teams, by name. `/w/{ws}/members` and `/w/{ws}/role-bindings` ask for that workspace's admin (X1); being an
- * organization admin is not enough, so any other workspace would only fail for every person. Phase 1's workspace
- * roles are the fixed viewer, operator and admin (X7), so only `admin` passes X1. */
-export function adminWorkspaces(
-  me: { workspaces: readonly HeldRole[]; teams: readonly { id: string }[] },
-  teams: readonly { id: string; workspaces: readonly HeldRole[] }[],
-): { id: string; name: string }[] {
-  const mine = new Set(me.teams.map((t) => t.id));
-  const held = [...me.workspaces, ...teams.filter((t) => mine.has(t.id)).flatMap((t) => t.workspaces)];
-  const byId = new Map<string, { id: string; name: string }>();
-  for (const w of held) if (w.role === "admin") byId.set(w.id, { id: w.id, name: w.name });
-  return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
-}
-
-/** One membership call after an add, in the order they are sent: teams, then the workspace, then its role. */
-export type JoinStep =
-  | { kind: "team"; team: string; name: string }
-  | { kind: "workspace"; ws: string; name: string }
-  | { kind: "role"; ws: string; name: string; role: Exclude<AddRole, "member"> };
-
-export function joinSteps(j: Joining): JoinStep[] {
-  const steps: JoinStep[] = j.teams.map((t) => ({ kind: "team", team: t.id, name: t.name }));
-  if (j.workspace) {
-    steps.push({ kind: "workspace", ws: j.workspace.id, name: j.workspace.name });
-    if (j.role !== "member") steps.push({ kind: "role", ws: j.workspace.id, name: j.workspace.name, role: j.role });
-  }
-  return steps;
-}
-
-/** A failed step as the callout names it, without the workspace's name where workspaces are not `named`. */
-export function joinStepWord(s: JoinStep, named = true): string {
-  if (s.kind === "team") return m.joinTeam({ team: s.name });
-  if (s.kind === "workspace") return named ? m.joinWorkspace({ workspace: s.name }) : m.joinOnlyWorkspace();
-  if (!named) return m.joinOnlyRole({ role: addRoleWord(s.role) });
-  return m.joinRole({ role: addRoleWord(s.role), workspace: s.name });
 }
