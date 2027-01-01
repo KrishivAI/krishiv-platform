@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-import { QueryClient, QueryObserver } from "@tanstack/svelte-query";
+import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { afterEach, expect, it, vi } from "vitest";
 import { api, ApiError } from "../api/client";
 import { jobKeys } from "./keys";
 import type { Job } from "./model";
-import { forgetOthers, jobQuery, keepAnswer, readSaved } from "./one";
+import { keepAnswer } from "./answer";
+import { forgetOthers, jobQuery, readSaved } from "./one";
+import { jobsQuery } from "./queries";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -210,4 +212,84 @@ it("a list's answer from before a job was gone does not bring it back, its first
   for (const l of lists.slice(4)) l.answer([job("job_2", "b")]);
   await vi.waitFor(() => expect(list("first")).toEqual([job("job_2", "b")]));
   for (const s of stop) s();
+});
+
+it("a 403 takes away all that was read of the workspace's jobs and runs, and is not asked for without end", async () => {
+  const sent = reads();
+  const client = new QueryClient();
+  const others = [[...jobKeys.jobs(WS), { q: "" }], jobKeys.run(WS, "run_1"), jobKeys.jobFires(WS), key("job_2")];
+  for (const at of others) client.setQueryData(at, { id: "x" });
+  client.setQueryData(["w", "other", "run", "one", "run_1"], { id: "x" });
+  client.setQueryData(key("job_1"), job("job_1", "a"), { updatedAt: 1 });
+  // One beside it that the page shows too.
+  const stop = new QueryObserver(client, { ...jobQuery(WS, "job_2"), staleTime: Infinity }).subscribe(() => undefined);
+  void client.fetchQuery(jobQuery(WS, "job_1")).catch(() => undefined);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  sent[0]?.answer(refused(403));
+  await vi.waitFor(() => expect(sent).toHaveLength(2));
+  expect(sent[1]?.job).toBe("job_2");
+  for (const at of others) expect(client.getQueryData(at)).toBeUndefined();
+  sent[1]?.answer(refused(403));
+  await settled();
+  expect([data(client, "job_1"), data(client, "job_2")]).toEqual([null, null]);
+  expect(client.getQueryData(["w", "other", "run", "one", "run_1"])).toEqual({ id: "x" });
+  expect(sent).toHaveLength(2);
+  stop();
+});
+
+it("a list's 403 takes away the job that was read, once", async () => {
+  const get = vi.spyOn(api, "GET").mockRejectedValue(refused(403));
+  const client = new QueryClient();
+  const list = { ...jobsQuery(WS), retry: false };
+  client.setQueryData(list.queryKey, { pages: [{ items: [job("job_1", "a")] }], pageParams: [undefined] });
+  client.setQueryData(key("job_1"), job("job_1", "a"));
+  const stop = new InfiniteQueryObserver(client, list).subscribe(() => undefined);
+  await client.refetchQueries({ queryKey: list.queryKey });
+  await settled();
+  expect(data(client, "job_1")).toBeUndefined();
+  expect(client.getQueryData(list.queryKey)).toBeUndefined();
+  const asked = get.mock.calls.length;
+  await settled();
+  expect(get.mock.calls).toHaveLength(asked);
+  expect(asked).toBeLessThanOrEqual(3);
+  stop();
+});
+
+it("a job that is gone, or refused, by one address is not kept by its other one", async () => {
+  for (const status of [404, 403])
+    for (const [gone, left, known] of [
+      ["job_1", "nightly", false],
+      ["Nightly", "job_1", false],
+      ["old_name", "job_1", true],
+    ] as const) {
+      const sent = reads();
+      const client = new QueryClient();
+      client.setQueryData(key(left), job("job_1", "nightly"));
+      client.setQueryData(key("other"), job("job_2", "other"));
+      // By the name it had, only what was read there before tells which job it was.
+      if (known) client.setQueryData(key(gone), job("job_1", "nightly"), { updatedAt: 1 });
+      void client.fetchQuery(jobQuery(WS, gone)).catch(() => undefined);
+      await vi.waitFor(() => expect(sent).toHaveLength(1));
+      sent[0]?.answer(refused(status));
+      await vi.waitFor(() => expect(data(client, left)).toBeUndefined());
+      expect(data(client, gone)).toBeNull();
+      if (status === 404) expect(data(client, "other")).toMatchObject({ id: "job_2" });
+      else expect(data(client, "other")).toBeUndefined();
+      vi.restoreAllMocks();
+    }
+});
+
+it("the next 403 takes away what was read since the one before, and so does a list's first one", async () => {
+  vi.spyOn(api, "GET").mockRejectedValue(refused(403));
+  const client = new QueryClient();
+  for (const read of [
+    () => client.fetchQuery(jobQuery(WS, "job_1")),
+    () => client.fetchQuery(jobQuery(WS, "job_1")),
+    () => client.fetchInfiniteQuery({ ...jobsQuery(WS), retry: false }),
+  ]) {
+    client.setQueryData(key("job_2"), job("job_2", "b"));
+    await read().catch(() => undefined);
+    await vi.waitFor(() => expect(data(client, "job_2")).toBeUndefined());
+  }
+  expect(data(client, "job_1")).toBeNull();
 });

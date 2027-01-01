@@ -55,33 +55,6 @@ export function jobForm(job: Job): JobFormValues {
   };
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
-/** `mine` with what is in it as in `was` taken from `now`. */
-function follow<T extends object>(mine: T, was: T, now: T, but: readonly (keyof T)[] = []): T {
-  const out = { ...now };
-  for (const k of Object.keys({ ...was, ...mine }) as (keyof T)[])
-    if (but.includes(k) || !same(mine[k], was[k])) out[k] = mine[k];
-  return out;
-}
-
-/** What is typed (`v`, from the job `before`), on the version someone else saved meanwhile (`fresh`): only what this
- *  person changed is theirs, and the rest, also what the form does not show, is as that version has it. Steps,
- *  schedules and parameters are this person's lists once one of them was changed. */
-export function rebase(v: JobFormValues, before: Job, fresh: Job): JobFormValues {
-  const was = jobForm(before);
-  const now = jobForm(fresh);
-  const out = follow(v, was, now);
-  if (!same(v.tasks, was.tasks))
-    out.tasks = v.tasks.map((t) => {
-      const by = (all: JobFormValues) => all.tasks.find((o) => o.saved?.key === t.saved?.key);
-      const [a, b] = t.saved ? [by(was), by(now)] : [];
-      // Of another kind by now, its fields are not the ones that were changed. What a step follows goes with the list.
-      return a && b && a.kind === b.kind ? follow(t, a, b, ["key", "known", "after"]) : t;
-    });
-  return out;
-}
-
 /** The `PATCH` body: only what changed (a merge patch); a definition is sent whole and makes the next version. */
 export function patchOf(v: JobFormValues, before: Job): { name?: string; definition?: JobDefinition } {
   const out: { name?: string; definition?: JobDefinition } = {};

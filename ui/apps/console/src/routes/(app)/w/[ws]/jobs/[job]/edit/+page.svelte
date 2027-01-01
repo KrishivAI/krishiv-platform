@@ -28,7 +28,7 @@
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
   import { forgetOthers, jobQuery, readSaved } from "#lib/jobs/one.ts";
-  import { jobForm, patchOf, rebase } from "#lib/jobs/saved.ts";
+  import { jobForm, patchOf } from "#lib/jobs/saved.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
@@ -106,6 +106,7 @@
           askOpen = true;
         }
         if (error instanceof ApiError && error.status === 412) {
+          const { rebase } = await import("#lib/jobs/rebase.ts");
           const fresh = await client.fetchQuery({ ...jobQuery(ws, before.id), staleTime: 0 });
           if (!fresh || base?.id !== fresh.id) throw error;
           // The next Save sends what this person changed against the version now current.
