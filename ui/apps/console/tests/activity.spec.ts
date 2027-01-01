@@ -37,6 +37,11 @@ const here = (page: Page) => tabs(page).locator("[aria-current=page]");
 
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const row = (page: Page, text: string | RegExp) => page.locator("li.k-item").filter({ hasText: text });
+/** The person returns to the page after a while: it reads again what it shows. */
+async function comeBack(page: Page) {
+  await nextPoll(page);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+}
 const wide = (page: Page) => page.setViewportSize({ width: 1440, height: 900 });
 
 test("one heading and the tabs a person may see; the tab is the address and Back returns", async ({ page }) => {
@@ -231,6 +236,35 @@ test("an alert that may no longer be read shows nothing of what was read before"
   await expect(side).toContainText("It is not here any more");
   await expect(side.getByRole("button", { name: "See the rows" })).toHaveCount(0);
   await expect(side).not.toContainText("Late orders by customer");
+  // A later read that fails in another way says nothing of who may see it.
+  pages[`GET ${WS}/alerts/${LATE}`] = { status: 500, json: { error: { code: "internal", message: "It broke." } } };
+  await comeBack(page);
+  await expect(side.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(side.getByRole("button", { name: "See the rows" })).toHaveCount(0);
+  await expect(side).not.toContainText("Late orders by customer");
+});
+
+test("a query's text that the server refused stays away when a later read fails", async ({ page }) => {
+  await wide(page);
+  await runningClock(page);
+  const one = queryRow({ query_id: "q_1", state: "finished", statement_text: "SELECT 'secret'" });
+  const pages: Overrides = {
+    [`GET ${WS}/queries`]: { json: { items: [one] } },
+    [`GET ${WS}/queries/q_1`]: { json: one },
+  };
+  const stubs = await stubApi(page, pages);
+  await page.goto("/w/acme/queries");
+  await stubs.settled();
+  await row(page, "'secret'").getByRole("button").click();
+  const side = page.getByRole("complementary", { name: "Query" });
+  await expect(side).toContainText("SELECT 'secret'");
+  pages[`GET ${WS}/queries/q_1`] = { status: 404, json: { error: { code: "not_found", message: "No such query." } } };
+  await comeBack(page);
+  await expect(side).toContainText("It is not here any more");
+  pages[`GET ${WS}/queries/q_1`] = { status: 500, json: { error: { code: "internal", message: "It broke." } } };
+  await comeBack(page);
+  await expect(side.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(side).not.toContainText("secret");
 });
 
 test("a query that may no longer be read shows no text, though the list beside still has it", async ({ page }) => {

@@ -8,6 +8,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { computesQuery } from "#lib/computes/queries.ts";
+  import { forget } from "#lib/forget.ts";
   import { capital, dataBytes } from "#lib/format.ts";
   import { title } from "#lib/i18n/gen/activity.ts";
   import * as m from "#lib/i18n/gen/activity-details.ts";
@@ -35,9 +36,15 @@
   const goesOn = (s: string | undefined) => s === "queued" || s === "running";
   /** An address may have the engine's id only, which another query can get later: from the first read on, this one is read
    *  by its own key. */
+  let ownKey: string | undefined;
   const one = $derived.by(() => {
     const queryKey = [...keys.queryAll(ws), "row", id] as const;
-    return { queryKey, queryFn: () => readOne(ws, client.getQueryData<QueryRecord>(queryKey)?.id ?? id) };
+    const queryFn = async () => {
+      const read = await readOne(ws, ownKey ?? client.getQueryData<QueryRecord>(queryKey)?.id ?? id);
+      ownKey = read.id;
+      return read;
+    };
+    return { queryKey, queryFn };
   });
   const record = createQuery(() => ({
     ...one,
@@ -48,6 +55,9 @@
   const me = createQuery(() => meQuery());
   // It may be read no longer: then its text, read before, is not shown either.
   const gone = $derived(record.error instanceof ApiError && record.error.status === 404);
+  $effect(() => {
+    if (gone) forget(client, one.queryKey);
+  });
   const r = $derived(gone ? undefined : record.data);
   const live = $derived(goesOn(r?.state));
   const q = $derived(r ? detailOf(r, ranOn(computes.data?.items ?? [], r)?.name) : undefined);
