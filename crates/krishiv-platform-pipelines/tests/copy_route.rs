@@ -1019,7 +1019,7 @@ async fn a_deleted_copy_that_is_made_again_has_nothing_deployed() -> Fallible {
             &orders.db,
             "SELECT coalesce(p.engine_state, '-') || ' ' || count(v.id) FROM pipelines p \
              LEFT JOIN pipeline_versions v ON v.pipeline_id = p.id AND v.state IN ('pending', 'live', 'diverged') \
-             WHERE p.copy_of IS NOT NULL GROUP BY p.id",
+             WHERE p.copy_of IS NOT NULL GROUP BY p.id, p.engine_state",
         )
         .await?;
     assert_eq!(left, ["- 0"]);

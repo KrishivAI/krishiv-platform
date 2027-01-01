@@ -1276,7 +1276,8 @@ class ContextItem(TypedDict):
 
 
 class CopyPipeline(TypedDict):
-    """The copy to make. It writes to schemas of its own and reads everything that it does not build from production."""
+    """The copy to make. It writes to schemas of its own and reads everything that it does not build from production. It
+    needs the right to change the pipeline, because the copy shows its files."""
 
     full: NotRequired[bool]
     isolate: Required["Isolate"]
