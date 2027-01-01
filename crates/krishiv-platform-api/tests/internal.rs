@@ -448,10 +448,10 @@ async fn only_the_listed_kinds_pass_every_internal_route() -> TestResult {
 #[test]
 fn every_kind_is_in_the_generated_list_and_each_entry_admits_someone() -> TestResult {
     let all = callers();
-    // 4 programs x 3 roles, and the data plane's relay; compute, compute:storage-meter, collector, sandbox:session, sandbox:exec,
-    // sandbox:service, sandbox:service:sarathi-worker, sandbox:service:oauth-refresher, sandbox:task, statement; and
-    // a connection without a certificate.
-    assert_eq!(all.len(), 13 + 10 + 1);
+    // 4 programs x 3 roles, and the data plane's `relay` and `external`; compute, compute:storage-meter, collector,
+    // sandbox:session, sandbox:exec, sandbox:service, sandbox:service:sarathi-worker, sandbox:service:oauth-refresher,
+    // sandbox:task, statement; and a connection without a certificate.
+    assert_eq!(all.len(), 14 + 10 + 1);
     for entry in INTERNAL {
         for kind in entry.callers {
             assert!(
