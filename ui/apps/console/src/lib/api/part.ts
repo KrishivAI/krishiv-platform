@@ -15,7 +15,7 @@ export async function putPart(
   url: string,
   bytes: Blob,
   signed: readonly (readonly string[])[],
-  options: { fetch?: typeof globalThis.fetch } = {},
+  options: { fetch?: typeof globalThis.fetch | undefined; signal?: AbortSignal | undefined } = {},
 ): Promise<Response> {
   let target: URL;
   try {
@@ -32,6 +32,13 @@ export async function putPart(
   for (const [name, value] of signed) {
     if (name !== undefined && value !== undefined && name.toLowerCase() !== "content-length") headers.set(name, value);
   }
-  const request = new Request(target, { method: "PUT", headers, body: bytes, credentials: "omit", cache: "no-store" });
+  const request = new Request(target, {
+    method: "PUT",
+    headers,
+    body: bytes,
+    credentials: "omit",
+    cache: "no-store",
+    signal: options.signal ?? null,
+  });
   return (options.fetch ?? globalThis.fetch)(request);
 }

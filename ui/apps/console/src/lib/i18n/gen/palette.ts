@@ -29,7 +29,7 @@ export const palettePlaceholder = (): string => msg("palette", "palettePlacehold
 export const paletteSearching = (): string => msg("palette", "paletteSearching", "Searching…");
 export const paletteMore = (): string => msg("palette", "paletteMore", "More names match. Type more to narrow the list.");
 export const paletteSearchFailed = (): string => msg("palette", "paletteSearchFailed", "Names could not be searched. Type again to retry.");
-export const nameSearchPlaceholder = (): string => msg("palette", "nameSearchPlaceholder", "Part of a name, or catalog.schema.table");
+export const nameSearchPlaceholder = (): string => msg("palette", "nameSearchPlaceholder", "Find a table");
 export const nameSearchNone = (values: { q: string | number }): string => msg("palette", "nameSearchNone", "Nothing you can see matches “{q}”.", values);
 export const nameSearchList = (): string => msg("palette", "nameSearchList", "Matching names");
 export const paletteKindQuery = (): string => msg("palette", "paletteKindQuery", "Query");
