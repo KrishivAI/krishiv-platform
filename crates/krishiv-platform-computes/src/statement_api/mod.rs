@@ -105,7 +105,7 @@ pub use rows::{ResultTypes, STORED_TYPES_MAX};
 pub use session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
     NOT_BY_NAME, NOT_BY_NAME_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE,
-    STATEMENT_GROUPS, WRITE_GROUPS, groups,
+    RIGHTS_GROUP, STATEMENT_GROUPS, WRITE_GROUPS, groups, rights_group, session_groups,
 };
 pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
 pub use task_sessions::{
@@ -195,6 +195,15 @@ pub trait StatementAccess: Send + Sync {
         workspace_id: Uuid,
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<(), ApiError>>;
+
+    /// The `RUN` of a row's owner on the compute, and whether its statements may write, as they are now: for a statement
+    /// that waited for its compute after [`Self::run`] allowed it. A refusal, [`RunDecision::Hidden`] too, has been
+    /// recorded as [`Self::run`] records a denied one; when it cannot be, the answer is an `unavailable` error.
+    fn run_again<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
 
     /// The start gate's outside causes for the organization: the admin run state, the
     /// certificate, the operations workspace.

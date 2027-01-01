@@ -25,7 +25,7 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ComputeId, PersonId, PlatformId, WorkspaceId};
 use platformd::serve::{ServeConfig, start};
-use platformd::settings_file::JobSettings;
+use platformd::settings_file::{JobSettings, MailSettings};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
@@ -70,6 +70,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        mail: MailSettings::default(),
         compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
@@ -197,7 +198,7 @@ async fn exec(db: &TestDb, org: Uuid, ws: Uuid, sql: &'static str, binds: &[Uuid
 /// Whether an answer got past the access decision and the start gate: `200` with a `pending` statement (the
 /// compute is stopped and its start waits on the reconcile loop; no engine is reached yet).
 /// The `compute.run` audit records of the workspace: (principal, principal kind, object, privilege, outcome,
-/// reason, compute, chain), oldest first.
+/// reason, compute, chain), oldest first. The object is its kind alone when the record holds no id.
 type RunRecord = (
     String,
     String,
@@ -205,14 +206,14 @@ type RunRecord = (
     String,
     String,
     String,
-    String,
+    Option<String>,
     serde_json::Value,
 );
 
 async fn run_records(db: &TestDb, ws: Uuid) -> Result<Vec<RunRecord>, Box<dyn Error>> {
     let mut admin = db.connect_admin().await?;
     let rows = sqlx::query_as(
-        "SELECT principal_id, principal_kind, object_kind || '/' || object_id, privilege, outcome, reason_class, \
+        "SELECT principal_id, principal_kind, concat_ws('/', object_kind, object_id), privilege, outcome, reason_class, \
          compute_id, coalesce(chain, 'null'::jsonb) FROM audit_records WHERE workspace_id = $1 AND action = 'compute.run' ORDER BY at, id",
     )
     .bind(ws)
@@ -225,7 +226,7 @@ async fn run_records(db: &TestDb, ws: Uuid) -> Result<Vec<RunRecord>, Box<dyn Er
 async fn denied_tokens(db: &TestDb, ws: Uuid, action: &str) -> Result<Vec<String>, Box<dyn Error>> {
     let mut admin = db.connect_admin().await?;
     let rows = sqlx::query_scalar(
-        "SELECT object_kind || '/' || object_id FROM audit_records \
+        "SELECT concat_ws('/', object_kind, object_id) FROM audit_records \
          WHERE workspace_id = $1 AND action = $2 AND outcome = 'denied' ORDER BY at, id",
     )
     .bind(ws)
@@ -330,7 +331,7 @@ async fn statements_need_run_on_the_compute() -> TestResult {
         "no compute id when hidden: {answer}"
     );
 
-    // The workspace's trail holds the refusal, as the answer does not tell the member.
+    // The workspace's trail holds the refusal of the name, without the compute's id.
     let cmp = ComputeId::from_uuid(etl).to_string();
     let hidden = run_records(&db, ws).await?;
     assert_eq!(hidden.len(), 1, "{hidden:?}");
@@ -345,17 +346,24 @@ async fn statements_need_run_on_the_compute() -> TestResult {
         ),
         (
             PersonId::from_uuid(member).to_string().as_str(),
-            format!("compute/{cmp}").as_str(),
+            "compute",
             "RUN",
             "denied",
             "permission_denied",
         )
     );
-    assert_eq!((recorded_compute, chain), (&cmp, &serde_json::Value::Null));
-    // A compute that is not there leaves none.
+    assert_eq!((recorded_compute, chain), (&None, &serde_json::Value::Null));
+    // A name that names nothing leaves the same record.
     let (status, absent) = post(public, &path, &member_bearer, &body("nothing")).await?;
     assert_eq!(status, 404, "{absent}");
-    assert_eq!(run_records(&db, ws).await?.len(), 1);
+    let both = run_records(&db, ws).await?;
+    assert_eq!(both, [hidden[0].clone(), hidden[0].clone()]);
+    // The route takes a name only, so an id is a name that names nothing.
+    let (status, by_id) = post(public, &path, &member_bearer, &body(&cmp)).await?;
+    assert_eq!(status, 404, "{by_id}");
+    let hidden = run_records(&db, ws).await?;
+    assert_eq!(hidden.len(), 3, "{hidden:?}");
+    assert_eq!(hidden[2], hidden[0]);
 
     // The token route asks the same decision (this `serve` has no signer, so past it the answer is `503`).
     let tokens = format!(
@@ -367,11 +375,22 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     let (status, answer) = post(public, &tokens, &member_bearer, "").await?;
     assert_eq!(status, 404, "a plain member gets no token: {answer}");
     // Hidden by the token route: its own action's record, none of a run.
+    assert_eq!(denied_tokens(&db, ws, "token.compute").await?, ["compute"]);
+    // A name that names nothing: the same answer and the same record.
+    let nothing = tokens.replace("/etl/", "/nothing/");
+    let (status, absent) = post(public, &nothing, &member_bearer, "").await?;
+    assert_eq!(status, 404, "{absent}");
+    let told = |answer: &str| -> Result<serde_json::Value, serde_json::Error> {
+        let mut answer: serde_json::Value = serde_json::from_str(answer)?;
+        answer["error"]["support_id"] = serde_json::Value::Null;
+        Ok(answer)
+    };
+    assert_eq!(told(&absent)?, told(&answer)?);
     assert_eq!(
         denied_tokens(&db, ws, "token.compute").await?,
-        [format!("compute/{cmp}")]
+        ["compute", "compute"]
     );
-    assert_eq!(run_records(&db, ws).await?.len(), 1);
+    assert_eq!(run_records(&db, ws).await?, hidden);
 
     // The same member as a workspace `viewer`: the role gives `RUN` on a compute.
     exec(
@@ -473,7 +492,7 @@ async fn statements_need_run_on_the_compute() -> TestResult {
         "{answer}"
     );
     // The refusal's record: the caller, the compute, `RUN` and the answer's own chain.
-    let records = run_records(&db, ws).await?.split_off(1);
+    let records = run_records(&db, ws).await?.split_off(hidden.len());
     assert_eq!(
         records,
         vec![(
@@ -483,7 +502,7 @@ async fn statements_need_run_on_the_compute() -> TestResult {
             "RUN".to_owned(),
             "denied".to_owned(),
             "permission_denied".to_owned(),
-            cmp.clone(),
+            Some(cmp.clone()),
             refused["error"]["chain"].clone(),
         )]
     );
@@ -515,7 +534,7 @@ async fn statements_need_run_on_the_compute() -> TestResult {
         let (status, answer) = post(public, &path, &bearer, &body("etl")).await?;
         assert_eq!(status, 403, "{answer}");
     }
-    assert_eq!(run_records(&db, ws).await?.len(), 1 + 10);
+    assert_eq!(run_records(&db, ws).await?.len(), hidden.len() + 10);
     // The two past the cap are counted, not lost.
     let counted: (i64, i64) = sqlx::query_as(
         "SELECT count, rows_written FROM audit_denial_counts \
@@ -603,7 +622,7 @@ async fn statements_need_run_on_the_compute() -> TestResult {
     assert_eq!(status, 403, "no token without `RUN`: {answer}");
     assert!(answer.contains("chain"), "{answer}");
     // The decision recorded it, so the access gate leaves no second record.
-    assert_eq!(denied_tokens(&db, ws, "token.compute").await?.len(), 1);
+    assert_eq!(denied_tokens(&db, ws, "token.compute").await?.len(), 2);
 
     // The statement token's route too: one record of the refusal, the run decision's. On a compute of its own, as
     // the refusals on `etl` are past the number written in a minute.

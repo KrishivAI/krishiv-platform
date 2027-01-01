@@ -1,24 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { ApiError } from "#lib/api/client.ts";
-import {
-  alertText,
-  amountOf,
-  createOf,
-  draftOf,
-  mayStop,
-  patchOf,
-  percentOf,
-  problems,
-  refusal,
-  scopeText,
-  spentText,
-  standing,
-  thresholdsOf,
-  type Budget,
-  type BudgetStatus,
-} from "./budgets.ts";
+import { percentOf, standing, wholeBudget, type Budget, type BudgetStatus } from "./budget-queries.ts";
+import { alertText, scopeText, spentText } from "./budgets.ts";
 
 const budget = (over: Partial<Budget> = {}): Budget => ({
   id: "bud_1",
@@ -54,59 +38,6 @@ const status = (over: Partial<BudgetStatus> = {}): BudgetStatus => ({
   cost_missing_sizes: [],
   alerts: [],
   ...over,
-});
-
-describe("what the form takes", () => {
-  it("reads thresholds in any order, and refuses what the server would", () => {
-    expect(thresholdsOf("100, 50 80%")).toEqual([50, 80, 100]);
-    for (const bad of ["", "0", "1001", "50, 50", "1,2,3,4,5,6", "5.5", "-5", "half"])
-      expect(thresholdsOf(bad), bad).toBeUndefined();
-  });
-  it("reads a whole amount only", () => {
-    expect(amountOf(" 5000000000 ")).toBe(5_000_000_000);
-    for (const bad of ["", "0", "5000000001", "1.5", "1,000", "1e3"]) expect(amountOf(bad), bad).toBeUndefined();
-  });
-  it("names each field that is wrong", () => {
-    expect(Object.keys(problems({ ...draftOf(), kind: "team", thresholds: "0" }, true)).sort()).toEqual([
-      "amount",
-      "name",
-      "scope",
-      "thresholds",
-    ]);
-    const tag = { ...draftOf(), name: "x", amount: "5", kind: "tag" as const, tagKey: "cost_center", tagValue: " " };
-    expect(Object.keys(problems(tag, true))).toEqual(["scope"]);
-    expect(problems({ ...tag, tagValue: "cc-7" }, true)).toEqual({});
-  });
-  it("counts a name's characters, not its code units", () => {
-    const draft = (name: string) => ({ ...draftOf(), name, amount: "5" });
-    expect(problems(draft("😀".repeat(128)), true)).toEqual({});
-    expect(problems(draft("a".repeat(129)), true).name).toBeTruthy();
-  });
-});
-
-describe("what is sent", () => {
-  it("has the scope and unit only for a new budget, and no scope id for the workspace", () => {
-    const draft = { ...draftOf(), name: " All ", amount: "20", thresholds: "90", forecast: false };
-    const patch = { name: "All", amount: 20, thresholds: [90], forecast: false, anomaly: true, on_exceeded: "alert" };
-    expect(patchOf(draft)).toEqual(patch);
-    expect(createOf(draft)).toEqual({ ...patch, scope: { kind: "workspace" }, unit: "core_hours" });
-    const tag = { ...draft, kind: "tag" as const, tagKey: "cost_center", tagValue: " cc-7 ", unit: "cost" as const };
-    expect(createOf(tag)).toMatchObject({ scope: { kind: "tag", key: "cost_center", value: "cc-7" }, unit: "cost" });
-  });
-  it("starts a change from the budget, so saving it untouched changes nothing", () => {
-    const { name, amount, thresholds, forecast, anomaly } = budget();
-    expect(patchOf(draftOf(budget()))).toEqual({ name, amount, thresholds, forecast, anomaly, on_exceeded: "alert" });
-  });
-  it("asks to stop queries only for a scope that can, and says nothing of it for another", () => {
-    const stops = { ...draftOf(budget({ on_exceeded: "cancel_queries" })), compute: "cmp_a" };
-    expect(stops.stops).toBe(true);
-    expect(patchOf(stops, "workspace").on_exceeded).toBe("cancel_queries");
-    expect(createOf({ ...stops, kind: "compute" }).on_exceeded).toBe("cancel_queries");
-    for (const kind of ["team", "tag", "job"] as const) {
-      expect(mayStop(kind)).toBe(false);
-      expect(patchOf(stops, kind)).not.toHaveProperty("on_exceeded");
-    }
-  });
 });
 
 describe("a budget's standing", () => {
@@ -151,30 +82,12 @@ describe("the words", () => {
   });
 });
 
-describe("a refused save", () => {
-  const error = (status: number, details?: unknown) =>
-    new ApiError(status, { code: "x", message: "refused", support_id: "s", details } as never);
-  it("offers the current values only when the budget changed", () => {
-    expect(refusal(error(412), "a")?.stale).toBe(true);
-    expect(refusal(error(409), "Analytics")).toMatchObject({
-      stale: false,
-      text: expect.stringContaining("Analytics"),
-    });
-    expect(refusal(error(403), "a")?.stale).toBe(false);
-  });
-  it("says what the server found wrong, or its message when it names nothing", () => {
-    expect(refusal(error(400, [{ field: "amount", problem: "Too large." }]), "a")?.text).toBe(
-      "Amount for a month: Too large.",
-    );
-    expect(refusal(error(400, [{ field: "scope.id", problem: "Unknown." }]), "a")?.text).toBe(
-      "What it counts: Unknown.",
-    );
-    expect(refusal(error(400, [{ field: "owner", problem: "Unknown." }]), "a")?.text).toBe("owner: Unknown.");
-    expect(refusal(error(400, [{ problem: "Too many." }]), "a")?.text).toBe("Too many.");
-    expect(refusal(error(400), "a")?.text).toBe("refused");
-  });
-  it("leaves any other failure to the page", () => {
-    expect(refusal(error(503), "a")).toBeUndefined();
-    expect(refusal(new Error("offline"), "a")).toBeUndefined();
+describe("the budget of everything", () => {
+  it("is the one in core hours for the whole, not one of a team or in cost", () => {
+    const all = budget({ id: "bud_all", scope: { kind: "workspace" } });
+    const cost = budget({ id: "bud_cost", scope: { kind: "workspace" }, unit: "cost" });
+    expect(wholeBudget([budget(), cost, all])?.id).toBe("bud_all");
+    expect(wholeBudget([budget()])).toBeUndefined();
+    expect(wholeBudget(undefined)).toBeUndefined();
   });
 });

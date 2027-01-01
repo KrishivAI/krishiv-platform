@@ -44,7 +44,7 @@ use krishiv_platform_types::{
 use platformd::mcp_proposals::StoreProposals;
 use platformd::mcp_statements::{StoreAudit, StoreComputes, StoreTokens};
 use platformd::serve::{ServeConfig, ServeError, start};
-use platformd::settings_file::JobSettings;
+use platformd::settings_file::{JobSettings, MailSettings};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::UnixStream;
@@ -1032,6 +1032,7 @@ fn programs_config(f: &Fixture, socket: &Path) -> Result<ServeConfig, Box<dyn Er
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        mail: MailSettings::default(),
         compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
@@ -1087,8 +1088,8 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
     .await?;
     assert_eq!(status, 400, "{body}");
     assert!(body.contains(NO_COMPUTE), "{body}");
-    // A live token on a compute: the person has no access to it, so it is not found, one refused record
-    // with the compute.
+    // A live token on a compute: the person has no access to it, so it is not found, one refused record.
+    // The record holds no compute the person may not see.
     let (status, body) = post(
         &socket,
         STATEMENTS,
@@ -1107,7 +1108,7 @@ async fn serve_mounts_the_statement_route_on_the_program_socket() -> TestResult 
                 "denied".to_owned(),
                 None,
                 Some("not_found".to_owned()),
-                Some(f.compute.to_string())
+                None
             ),
         ]
     );

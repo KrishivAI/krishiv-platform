@@ -82,7 +82,7 @@ describe("member rows", () => {
     expect(["person", "team", "service_principal", "agent", "robot"].map(kindWord)).toEqual([
       "Person",
       "Team",
-      "Service principal",
+      "Service account",
       "Agent",
       "robot",
     ]);
@@ -114,7 +114,22 @@ describe("grants", () => {
     expect(objectRef(" main.ops.readings ")).toBe("table/main.ops.readings");
     expect(objectRef("main.ops")).toBe("schema/main.ops");
     expect(objectRef("main")).toBe("catalog/main");
-    for (const bad of ["", "main.", "main..readings", "main ops", "table/", "/x", "a b/c"])
+    expect(objectRef("connection/Shop DB")).toBe("connection/Shop DB");
+    expect(objectRef("main.ops.`Q1.report 2026`")).toBe("table/main.ops.`Q1.report 2026`");
+    expect(objectRef("`a/b`")).toBe("catalog/`a/b`");
+    expect(objectRef("`it``s`.ops")).toBe("schema/`it``s`.ops");
+    for (const bad of [
+      "",
+      "main.",
+      "main..readings",
+      "main ops",
+      "table/",
+      "table/ ",
+      "/x",
+      "a b/c",
+      "main.`ops",
+      "``",
+    ])
       expect(objectRef(bad)).toBeUndefined();
   });
 
@@ -124,6 +139,7 @@ describe("grants", () => {
     expect(objectWord("later")).toBe("later");
     expect(parentRef("table/main.ops.readings")).toBe("schema/main.ops");
     expect(parentRef("schema/main.ops")).toBe("catalog/main");
+    expect(parentRef("table/main.`a.b`.readings")).toBe("schema/main.`a.b`");
     for (const none of ["catalog/main", "table/tbl_order", "compute/c1", "later"])
       expect(parentRef(none)).toBeUndefined();
   });

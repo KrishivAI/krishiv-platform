@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The compute picker, on the SQL page.
+// The compute picker of the SQL page; the notebook has the same one.
 import { expect, test } from "@playwright/test";
-import { NOW, SETTINGS, SIZES, stubApi } from "./stubs";
+import { COMPUTES, NOW, SETTINGS, SIZES, stubApi } from "./stubs";
 import { open } from "./computes-page";
 
 test("the compute picker: default first, the choice kept per workspace, a link to the list", async ({ page }) => {
@@ -95,3 +95,19 @@ test("the picker shows the price an hour on cloud sizes and is absent without a 
   await open(page, "/w/acme/sql", { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: [] } } });
   await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveCount(0);
 });
+
+for (const [state, name, shown] of [
+  ["running", "Compute: etl-m, M, Running", "etl-m"],
+  ["stopped", "Compute: etl-m, M, Stopped", "etl-m Stopped"],
+] as const) {
+  test(`one usable compute is used without a question, and says that it is ${state}`, async ({ page }) => {
+    const only = COMPUTES.items.filter((c) => c.name === "etl-m").map((c) => ({ ...c, state }));
+    await open(page, "/w/acme/sql", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: only } },
+    });
+    const link = page.getByRole("link", { name, exact: true });
+    await expect(link).toHaveText(shown);
+    await expect(link).toHaveAttribute("href", "/w/acme/computes/etl-m");
+    await expect(page.getByRole("button", { name: /Change compute$/ })).toHaveCount(0);
+  });
+}

@@ -1,0 +1,7 @@
+{
+  "computesNone": "None yet",
+  "notWorking": "{n} not working",
+  "runningCount": "{n} running",
+  "starting": "{n} starting",
+  "stopped": "{n} stopped"
+}

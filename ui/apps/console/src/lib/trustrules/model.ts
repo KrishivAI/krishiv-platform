@@ -6,23 +6,15 @@
 import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/trustrules.ts";
-import { keys } from "#lib/query.ts";
-import { everyPage, type TokenScope } from "#lib/tokens/model.ts";
+import type { TokenScope } from "#lib/tokens/sources.ts";
+import { GITLAB, type TrustRule } from "#lib/trustrules/rules.ts";
 
-export type TrustRule = components["schemas"]["TrustRule"];
 export type NewTrustRule = components["schemas"]["NewTrustRule"];
 export type CreatedTrustRule = components["schemas"]["CreatedTrustRule"];
 
 /** The providers the form offers. */
 export const PROVIDERS = ["github", "gitlab", "kubernetes"] as const;
 export type Provider = (typeof PROVIDERS)[number];
-
-export function providerName(provider: string): string {
-  if (provider === "github") return m.github();
-  if (provider === "gitlab") return m.gitlab();
-  if (provider === "kubernetes") return m.kubernetes();
-  return provider;
-}
 
 /** What starts a job. An empty choice sends none: the server then accepts its usual ones, never the last of each
  * list, which another system or person can start. */
@@ -31,7 +23,6 @@ export const GITLAB_SOURCES = ["push", "web", "schedule", "trigger", "api"] as c
 
 export const TOKEN_MINUTES = [5, 15, 30, 60] as const;
 
-const GITLAB = "https://gitlab.com";
 const DAY = 86_400_000;
 
 /** Days ahead; `null` for the organization's longest; `never` for a rule without an end. */
@@ -219,20 +210,6 @@ export function ruleBody(draft: Draft, now: number): { body: NewTrustRule } | { 
 export const claimLines = (rule: Pick<TrustRule, "claims">): string[] =>
   Object.entries(rule.claims).map(([name, value]) => `${name} = ${value}`);
 
-/** The address a rule's tokens come from, where the provider's name does not say it: a cluster, or an own GitLab. */
-export const ownIssuer = ({ provider, issuer }: Pick<TrustRule, "provider" | "issuer">): string | undefined =>
-  provider === "github" || (provider === "gitlab" && issuer === GITLAB) ? undefined : issuer;
-
-/** What a rule is called where one line names it: the provider, the claim that tells its jobs apart, and the issuer
- * where two rules can differ in nothing else. */
-export function ruleName(rule: Pick<TrustRule, "provider" | "claims" | "issuer">): string {
-  const { provider, claims } = rule;
-  const what = claims.sub?.replace(/^system:serviceaccount:/, "") ?? claims.ref ?? claims.environment ?? "";
-  const issuer = ownIssuer(rule);
-  const name = { provider: providerName(provider), what };
-  return issuer ? m.ruleNameFrom({ ...name, issuer }) : m.ruleName(name);
-}
-
 /** The audience a job must ask its platform for: the console's address and the organization. */
 export const audience = (origin: string, organization: string): string => `${origin}/org/${organization}`;
 
@@ -333,18 +310,6 @@ export function example(
   ].join("\n");
 }
 
-export const trustRulesQuery = (service_principal: string) => ({
-  queryKey: keys.trustRules(service_principal),
-  queryFn: () =>
-    everyPage<TrustRule>(async (query) =>
-      body(
-        await api.GET("/api/v1/org/service-principals/{service_principal}/trust-rules", {
-          params: { path: { service_principal }, query },
-        }),
-      ),
-    ),
-});
-
 export const createTrustRule = async (service_principal: string, rule: NewTrustRule): Promise<CreatedTrustRule> =>
   body(
     await api.POST("/api/v1/org/service-principals/{service_principal}/trust-rules", {
@@ -352,9 +317,3 @@ export const createTrustRule = async (service_principal: string, rule: NewTrustR
       body: rule,
     }),
   );
-
-export async function deleteTrustRule(service_principal: string, rule: string): Promise<void> {
-  await api.DELETE("/api/v1/org/service-principals/{service_principal}/trust-rules/{rule}", {
-    params: { path: { service_principal, rule } },
-  });
-}

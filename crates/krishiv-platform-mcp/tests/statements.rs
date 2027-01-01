@@ -75,6 +75,8 @@ struct Fake {
     live: bool,
     compute: Option<&'static str>,
     may_run: bool,
+    /// The caller does not see the compute.
+    hidden: bool,
     run_error: Option<ApiError>,
     rows: usize,
     bytes_cut: bool,
@@ -137,7 +139,9 @@ impl StatementComputes for Fake {
     ) -> BackendFuture<'a, ()> {
         self.note(&format!("may_run {}", compute.id));
         Box::pin(async move {
-            if self.may_run {
+            if self.hidden {
+                Err(ApiError::not_found())
+            } else if self.may_run {
                 Ok(())
             } else {
                 Err(ApiError::permission_denied(
@@ -392,6 +396,21 @@ async fn no_compute_and_no_run_are_refusals_on_the_record() -> TestResult {
     assert_eq!(fake.records()[0].compute_id.as_deref(), Some("cmp_1"));
     // The decision's chain is in the record of a missing grant, and in no other.
     assert_eq!(fake.records()[0].chain, Some(json!([{"check": "grant"}])));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_compute_the_caller_does_not_see_is_not_in_the_record() -> TestResult {
+    let fake = Arc::new(Fake {
+        hidden: true,
+        ..Fake::ok()
+    });
+    let (status, _) = call(router(&fake, mcp())?, &body("SELECT 1")).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(fake.calls(), ["live jti-1", "resolve", "may_run cmp_1"]);
+    assert_eq!(outcomes(&fake), [StatementOutcome::Refused]);
+    assert_eq!(fake.records()[0].compute_id, None);
+    assert_eq!(fake.records()[0].chain, None);
     Ok(())
 }
 

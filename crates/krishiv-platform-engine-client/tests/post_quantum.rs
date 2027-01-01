@@ -71,6 +71,7 @@ async fn negotiated(provider: CryptoProvider) -> Result<Option<String>, Box<dyn 
         operation_id: "00000000-0000-0000-0000-000000000001",
         user_id: "u",
         groups: &[],
+        rights_group: None,
         mode: krishiv_platform_engine_client::SessionMode::Read,
         assertion: None,
         observed: None,

@@ -140,13 +140,18 @@ pub struct Open {
     pub credential: Credential,
 }
 
-/// The first frame of a data connection. The caller is known by its certificate, so it carries no credential.
+/// The first frame of a data connection.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenData {
     /// [`crate::VERSION`] of the sender.
     pub version: u16,
     /// The sandbox the sender means (`sbx_...`).
     pub sandbox: String,
+    /// The credential set by the first control connection. The manager shows it: its certificate alone opens no data
+    /// channel. A caller of the control channel that shows it may only put files into the home, also before the
+    /// identity, and get them from there. Whoever has the data channel's own role has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub control: Option<Sensitive>,
 }
 
 /// The answer to [`Open`] and [`OpenData`].
@@ -332,9 +337,13 @@ impl fmt::Debug for Exec {
 }
 
 /// Write one file: its bytes follow in [`DataRequest::Chunk`] frames, then [`DataRequest::End`].
+///
+/// With a path below the home, the one operation that the agent also takes before the identity files, and only from a
+/// caller that may use the control channel too: what a task's command reads is then there when it starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PutFile {
-    /// The absolute path in the sandbox.
+    /// The absolute path in the sandbox, or a path below its home, without empty parts, `.` and `..`. The folders a path
+    /// below the home lacks are made, and no link on it is followed.
     pub path: String,
     /// The size. Fewer or more bytes before the end is an error, and the file is not replaced.
     pub size: u64,
@@ -345,7 +354,7 @@ pub struct PutFile {
 /// Read one file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GetFile {
-    /// The absolute path in the sandbox.
+    /// The absolute path in the sandbox, or a path below its home, as in [`PutFile`].
     pub path: String,
     /// The most bytes to send; a larger file is [`RefusalCode::TooLarge`].
     pub max_size: u64,

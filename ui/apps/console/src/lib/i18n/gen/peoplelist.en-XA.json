@@ -1,0 +1,19 @@
+{
+  "invite": "[Îñvîté ·]",
+  "asksRead": "[Åškš tö réád {name} ······]",
+  "asksRun": "[Åškš tö rüñ {name} ······]",
+  "asksChange": "[Åškš tö çháñgé {name} ·······]",
+  "asksOther": "[Åškš för áççéšš tö {name} ········]",
+  "asksIn": "[{text}, îñ {workspace} ·······]",
+  "decide": "[Déçîdé ·]",
+  "decideFor": "[Déçîdé áböüt thé réqüéšt öf {name} ············]",
+  "andMore": "[{first}, +{count} ·····]",
+  "find": "[Fîñd á péršöñ ····]",
+  "findPlaceholder": "[Ñámé, émáîl ör štáté ······]",
+  "noneMatchTitle": "[Ñöbödý mátçhéš ····]",
+  "noneMatchBody": "[Löök för áñöthér ñámé, émáîl ör štáté. ··············]",
+  "emptyTitle": "[Ñöbödý héré ýét ····]",
+  "emptyBody": "[Îñvîté thé péöplé whö ñééd áççéšš. Éáçh gétš á lîñk tö šét üp théîr šîgñ-îñ. ·····························]",
+  "forbiddenTitle": "[Öñlý áñ örgáñîzátîöñ ádmîñ šééš thé péöplé ···············]",
+  "forbiddenBody": "[Åšk ýöür örgáñîzátîöñ'š ádmîñ tö ádd šöméöñé ör çháñgé théîr áççéšš. ··························]"
+}

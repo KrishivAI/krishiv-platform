@@ -9,8 +9,9 @@ condition holds. The console has a page for each, and each lists only what you m
 
 ## Who can see and change them
 
-The admins of a workspace can create dashboards and alerts in it. What you create is yours: you can read, change and
-delete it. Everybody else needs the right in the workspace, which its admins have:
+The operators and admins of a workspace can create dashboards in it, and so can anyone who was granted `CREATE DASHBOARD`
+on the workspace. Only its admins can create alerts. What you create is yours: you can read, change and delete it.
+Everybody else needs the right in the workspace, which its admins have:
 
 | To | You need |
 |---|---|

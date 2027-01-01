@@ -79,7 +79,7 @@ pub(crate) fn name_key(name: &str) -> Result<String, ApiError> {
 
 /// The key to look a path's name up by. `None`, which matches no row, for text with U+0000: the database refuses
 /// it and no job's name holds it.
-pub(super) fn path_key(name: &str) -> Option<String> {
+pub(crate) fn path_key(name: &str) -> Option<String> {
     (!name.contains('\0')).then(|| names::name_key(name))
 }
 

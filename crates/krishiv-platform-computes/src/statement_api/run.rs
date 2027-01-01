@@ -14,8 +14,8 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
 use krishiv_platform_api::{ApiJson, Caller, CapScope, HttpError, TokenCap, TraceContext, trace};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
-use krishiv_platform_store::cost_tags;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
+use krishiv_platform_store::{cost_tags, rights_session};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -23,6 +23,7 @@ use super::engine::{ActAs, CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Targ
 use super::load::LoadPlace;
 use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
+use super::start_row::{NotRenewed, renew};
 use super::{
     Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RunDecision, RunRequest, StatementApi,
     StatementBody, body, caller, internal, invalid, store_internal, wait, workspace,
@@ -119,6 +120,12 @@ impl Allowed {
     }
 }
 
+/// The `404` of a compute a statement names: no live one has the name, or the caller may not see it. The answer and
+/// the record of the refusal are the same.
+fn unseen() -> ApiError {
+    ApiError::unseen_name(ComputeId::KIND.name, "RUN")
+}
+
 /// The compute `name` of the workspace, once the caller's `RUN` on it is decided.
 pub(super) async fn allowed(
     api: &StatementApi,
@@ -133,7 +140,7 @@ pub(super) async fn allowed(
             .await
             .map_err(store_internal)?
     else {
-        return Err(HttpError(ApiError::not_found()));
+        return Err(HttpError(unseen()));
     };
     let may_write = match api
         .access
@@ -143,11 +150,7 @@ pub(super) async fn allowed(
     {
         RunDecision::Allowed { may_write } => may_write,
         RunDecision::Hidden => {
-            return Err(HttpError(ApiError::hidden_object(HiddenObject {
-                kind: ComputeId::KIND.name,
-                id: ComputeId::from_uuid(id).to_string(),
-                privilege: "RUN",
-            })));
+            return Err(HttpError(unseen()));
         }
         RunDecision::Denied { chain } => {
             return Err(HttpError(ApiError::permission_denied(
@@ -199,6 +202,14 @@ pub(super) async fn begin(
     run: NewRun,
 ) -> Result<Statement, HttpError> {
     let owner = &allowed.owner;
+    let session_id = rights_session::new(
+        &api.store,
+        owner.org_id,
+        owner.workspace_id,
+        owner.principal,
+    )
+    .await
+    .map_err(store_internal)?;
     // The row first, so a repeat finds it; the gate's refusal then ends it with the refusal's class, which a
     // repeat answers.
     let now = api.clock.now();
@@ -206,7 +217,7 @@ pub(super) async fn begin(
         id: Uuid::now_v7(),
         origin: Origin::Console,
         compute_id: allowed.id,
-        session_id: Uuid::now_v7(),
+        session_id,
         operation_id: Uuid::now_v7(),
         idempotency_key: run.key,
         request_hash: run.request_hash,
@@ -525,10 +536,20 @@ impl Task {
                     };
                     // Before `mode`, which opens the new statement's session.
                     self.make_room(&target, act_as_statement).await;
-                    if let Some(mode) = self.mode(&target).await {
-                        target.mode = mode;
-                        self.submit(target).await;
-                        return;
+                    let (id, session) = (self.row.id, self.row.session_id);
+                    let compute = self.compute.compute_id;
+                    match renew(&self.api, &self.owner, compute, id, session).await {
+                        Ok(now) => {
+                            target.session_id = now.session_id;
+                            let may_write = self.may_write && now.may_write;
+                            if let Some(mode) = self.mode(&target, may_write).await {
+                                target.mode = mode;
+                                self.submit(target).await;
+                                return;
+                            }
+                        }
+                        Err(NotRenewed::Refused(_)) => return,
+                        Err(NotRenewed::Unanswered(_)) => {}
                     }
                     // Nothing was recorded or sent: ask again, the member may be replaced meanwhile.
                     tokio::time::sleep(self.api.start_poll).await;
@@ -594,11 +615,11 @@ impl Task {
         let _ = tokio::time::timeout(ROOM_WAIT, releases).await;
     }
 
-    /// What the statement's session may do on `target`'s member: it writes when the owner's statements may and the
+    /// What the statement's session may do on `target`'s member: it writes when the owner's statements `may_write` and the
     /// member takes such sessions, else it only reads (so a read runs on every engine, and a write is refused with the
     /// reason). `None`: the member gave no answer.
-    async fn mode(&self, target: &Target) -> Option<SessionMode> {
-        if !self.may_write {
+    async fn mode(&self, target: &Target, may_write: bool) -> Option<SessionMode> {
+        if !may_write {
             return Some(SessionMode::Read);
         }
         let asked = tokio::time::timeout(PROGRESS_SLACK, self.api.engine.takes_writes(target));
@@ -616,33 +637,42 @@ impl Task {
         let id = self.row.id;
         let member_id = target.member_id;
         let now = api.clock.now();
-        match statements::submitting(&api.store, owner, id, member_id, target.mode, now).await {
-            Ok(Submitting::Recorded) => {}
-            // It may have been sent, and may have written: a second send could write the same rows again.
-            Ok(Submitting::Same(SessionMode::Write)) => {
-                let row = Statement {
-                    mode: SessionMode::Write,
-                    ..self.row.clone()
-                };
-                reattach(api, owner, &row, member_id, Sent::Maybe).await;
+        let (session, mode) = (target.session_id, target.mode);
+        let found =
+            statements::submitting(&api.store, owner, id, member_id, session, mode, now).await;
+        let (at, mode) = match found {
+            Ok(Submitting::Recorded) => (None, mode),
+            Ok(Submitting::Same(mode)) => (Some(member_id), mode),
+            Ok(Submitting::Other(stored, mode)) => (Some(stored), mode),
+            Ok(Submitting::Closed) | Err(_) => return,
+        };
+        let mut row = Statement {
+            session_id: session,
+            mode,
+            ..self.row.clone()
+        };
+        if let Some(stored) = at {
+            // The row's session was written with its member, by the submit that was first.
+            let Ok(Some(first)) = statements::get(&api.store, owner, id).await else {
                 return;
+            };
+            row.session_id = first.session_id;
+            if first.session_id != session {
+                // `mode` may have opened it on this member; nothing runs in it.
+                release(api, &target).await;
             }
-            Ok(Submitting::Same(stored)) => target.mode = stored,
-            Ok(Submitting::Other(stored, mode)) => {
-                // A row's member is written once: follow the operation where it went.
-                let row = Statement {
-                    mode,
-                    ..self.row.clone()
-                };
+            // It goes again only to the same member, when it only reads, and under the rights it was sent with. One that
+            // may have written could write the same rows again, and a row's member is written once: follow the
+            // operation where it went.
+            let same_rights =
+                rights_session::mark(first.session_id) == rights_session::mark(session);
+            if stored != member_id || mode == SessionMode::Write || !same_rights {
                 reattach(api, owner, &row, stored, Sent::Maybe).await;
                 return;
             }
-            Ok(Submitting::Closed) | Err(_) => return,
+            target.session_id = first.session_id;
+            target.mode = mode;
         }
-        let row = Statement {
-            mode: target.mode,
-            ..self.row.clone()
-        };
         let submission = Submission {
             target,
             text: self.text,

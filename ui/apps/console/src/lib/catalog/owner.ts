@@ -6,10 +6,11 @@
 
 const ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
 const PUBLIC_ID = /^[a-z]+_([0-7][0-9a-hjkmnp-tv-z]{25})$/;
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** A bare UUID, as the catalog and the audit log write one. */
+export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
 /** The UUID of a public id, or the text itself when it is not one. */
-function uuidOf(id: string): string {
+export function uuidOf(id: string): string {
   const body = PUBLIC_ID.exec(id)?.[1];
   if (body === undefined) return id;
   let bits = 0n;

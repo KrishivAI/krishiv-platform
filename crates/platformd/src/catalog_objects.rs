@@ -16,8 +16,9 @@ use krishiv_platform_access::grant_routes::{
     Dropped, GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture, Removable, RemovableFuture,
     workspace_named,
 };
-use krishiv_platform_catalog::api::securable::{Securable, securables};
+use krishiv_platform_catalog::api::securable::{Securable, securable_named, securables};
 use krishiv_platform_catalog::api::wire::SecurableKind;
+use krishiv_platform_catalog::names::RESERVED_PREFIX;
 use krishiv_platform_catalog::volumes::path::{FilePath, VolumePathError};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::clock::{Clock, SystemClock};
@@ -72,7 +73,23 @@ struct CatalogObject {
 }
 
 impl CatalogObject {
-    /// The securables among `ids`, live and in the trash.
+    /// The id of the live securable `name` names (`main.ops.readings`), or the nil id, which is no securable's: a name
+    /// that names nothing is read as one that does, so the two cost the same.
+    async fn id_named(
+        &self,
+        store: &Store,
+        org: Uuid,
+        workspace: Uuid,
+        name: &str,
+    ) -> Result<Uuid, StoreError> {
+        let mut tx = store.workspace(org, workspace).await?;
+        let id = securable_named(&mut tx, self.of, name).await?;
+        tx.commit().await?;
+        Ok(id.unwrap_or_default())
+    }
+
+    /// The securables among `ids`, live and in the trash. Krishiv's own ones (the names under [`RESERVED_PREFIX`])
+    /// are left out, by id as by name: each belongs to one service, and no grant or answer is about them.
     async fn read(
         &self,
         store: &Store,
@@ -85,6 +102,7 @@ impl CatalogObject {
         tx.commit().await?;
         Ok(found
             .into_iter()
+            .filter(|(_, one)| !one.name.starts_with(RESERVED_PREFIX))
             .filter_map(|(id, one)| Some((id, (named(workspace, &one)?, one))))
             .filter(|(_, (path, _))| path.last().is_some_and(|n| n.node.kind == self.kind))
             .collect())
@@ -112,6 +130,10 @@ pub(crate) fn named(workspace: Uuid, one: &Securable) -> Option<Vec<Named>> {
 }
 
 impl ObjectPath for CatalogObject {
+    fn is_id(&self, id: &str) -> bool {
+        Uuid::parse_str(id).is_ok()
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,
@@ -133,8 +155,9 @@ impl ObjectPath for CatalogObject {
         id: &'a str,
     ) -> RemovableFuture<'a> {
         Box::pin(async move {
-            let Ok(id) = Uuid::parse_str(id) else {
-                return Ok(None);
+            let id = match Uuid::parse_str(id) {
+                Ok(id) => id,
+                Err(_) => self.id_named(store, org, workspace, id).await?,
             };
             let mut found = self.read(store, org, workspace, &[id]).await?;
             Ok(found.remove(&id).map(|(path, one)| Removable {
@@ -169,15 +192,28 @@ impl ObjectPath for CatalogObject {
     }
 }
 
-/// The folders of volumes, named `<volume id>/<prefix>`. A folder has no row: it is there when its volume is, whether
+/// The folders of volumes, named `<volume id>/<prefix>` or `<volume name>/<prefix>`. A folder has no row: it is there when its volume is, whether
 /// or not a file lies under it.
 struct VolumePathObject {
     volumes: CatalogObject,
 }
 
+/// `id` at its first `/` outside backquotes: a quoted part of a volume's name may hold one.
+fn split_folder(id: &str) -> (&str, &str) {
+    let mut quoted = false;
+    for (at, c) in id.char_indices() {
+        match c {
+            '`' => quoted = !quoted,
+            '/' if !quoted => return (&id[..at], &id[at + 1..]),
+            _ => {}
+        }
+    }
+    (id, "")
+}
+
 /// The volume and the normalised prefix (ending in `/`) of the folder `id`.
 fn folder_of(id: &str) -> Result<(&str, String), ApiError> {
-    let (volume, prefix) = id.split_once('/').unwrap_or((id, ""));
+    let (volume, prefix) = split_folder(id);
     let prefix = prefix.strip_suffix('/').unwrap_or(prefix);
     let path = FilePath::new(prefix).map_err(|e| prefix_refusal(&e))?;
     if !path.visible() {
@@ -208,6 +244,10 @@ impl ObjectPath for VolumePathObject {
         folder_of(id).map(|_| ())
     }
 
+    fn is_id(&self, id: &str) -> bool {
+        self.volumes.is_id(split_folder(id).0)
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,
@@ -232,15 +272,17 @@ impl ObjectPath for VolumePathObject {
             let Ok((volume, prefix)) = folder_of(id) else {
                 return Ok(None);
             };
-            let Ok(volume) = Uuid::parse_str(volume) else {
-                return Ok(None);
-            };
-            let volume = volume.to_string();
             let found = self
                 .volumes
-                .removable(store, org, workspace, &volume)
+                .removable(store, org, workspace, volume)
                 .await?;
             Ok(found.map(|mut found| {
+                // The stored id, whether `id` gives it or the volume's name.
+                let volume = found
+                    .path
+                    .last()
+                    .map_or("", |n| n.node.id.as_str())
+                    .to_owned();
                 found
                     .path
                     .extend(folder_nodes(&volume, &prefix).map(|node| Named {

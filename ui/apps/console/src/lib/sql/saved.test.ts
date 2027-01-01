@@ -17,6 +17,14 @@ import {
 
 const changed = { status: 409, code: "KRISHIV_FILE_CHANGED" };
 
+describe("isChanged", () => {
+  it("knows the refusal by its class, as the server sends it, or by its code", () => {
+    expect(isChanged({ status: 409, code: "conflict", errorClass: "KRISHIV_FILE_CHANGED" })).toBe(true);
+    expect(isChanged(changed)).toBe(true);
+    expect(isChanged({ status: 409, code: "conflict", errorClass: "KRISHIV_FILE_BUSY" })).toBe(false);
+  });
+});
+
 describe("file paths", () => {
   it("checks the catalog's rules before a call", () => {
     expect(pathProblem("late devices.sql")).toBeNull();
@@ -194,7 +202,7 @@ describe("autosave", () => {
     expect(h.calls[1]?.token).toBe("t0");
   });
 
-  it("a server without files: no Couldn't save, no further writes, nothing holds the page (rc.1 audit)", async () => {
+  it("a server without files: no Couldn't save, no further writes, and the text counts as unsaved (rc.1 audit, EX-P1)", async () => {
     const h = harness(() => {
       throw new FilesNotServed();
     });
@@ -203,7 +211,7 @@ describe("autosave", () => {
     expect(h.calls).toHaveLength(1);
     expect(h.save.state).toBe("unserved");
     expect(h.states).not.toContain("failed");
-    expect(h.save.unsaved).toBe(false);
+    expect(h.save.unsaved).toBe(true);
     h.save.change("SELECT 22");
     await h.save.flush();
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS * 3);
@@ -290,6 +298,53 @@ describe("autosave", () => {
     expect(h.save.state).toBe("saved");
   });
 
+  it("a text undone while its write is on the way counts as unsaved, and is written after it", async () => {
+    let release: (() => void) | undefined;
+    const h = harness((c, n) => {
+      const w = { path: c.path, version_token: `t${n}` };
+      return n === 1 ? new Promise<Written>((ok) => (release = () => ok(w))) : w;
+    });
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    h.save.change("SELECT 1");
+    expect(h.save.unsaved).toBe(true);
+    release?.();
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(h.calls.map((c) => c.text)).toEqual(["SELECT 2", "SELECT 1"]);
+    expect(h.save.unsaved).toBe(false);
+  });
+
+  it("a write without a clear answer may have happened: the text undone since is written again", async () => {
+    const h = harness((c, n) => {
+      if (n === 1) throw { status: 503 };
+      return { path: c.path, version_token: "t1" };
+    });
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    h.save.change("SELECT 1");
+    expect(h.save.unsaved).toBe(true);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(h.calls.map((c) => c.text)).toEqual(["SELECT 2", "SELECT 1"]);
+    expect(h.save.unsaved).toBe(false);
+  });
+
+  it("a refused write stored nothing: the text undone since is saved as it is", async () => {
+    const h = harness(() => {
+      throw { status: 403 };
+    });
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
+    expect(h.save.state).toBe("failed");
+    h.save.change("SELECT 1");
+    expect(h.save.state).toBe("saved");
+    expect(h.save.unsaved).toBe(false);
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS * 2);
+    expect(h.calls).toHaveLength(1);
+  });
+
   it("flush writes at once; dispose forgets a write in flight", async () => {
     const h = harness();
     h.save.opened("a.sql", "SELECT 1", "t0");
@@ -312,5 +367,90 @@ describe("autosave", () => {
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS * 2);
     expect(h.calls).toHaveLength(0);
     expect(h.save.unsaved).toBe(true);
+  });
+
+  it("typing dropped before its write was sent is not sent", async () => {
+    for (const path of ["a.sql", undefined]) {
+      const h = harness();
+      if (path) h.save.opened(path, "SELECT 1", "t0");
+      h.save.change("SELECT 2");
+      const flushed = h.save.flush();
+      h.save.drop();
+      await flushed;
+      expect(h.calls).toHaveLength(0);
+    }
+  });
+
+  it("a copy whose text was dropped is not sent, nor under the next name", async () => {
+    for (const taken of [false, true]) {
+      const h = harness((c) => {
+        if (c.path === "a.sql") return Promise.reject(changed);
+        h.save.drop();
+        return Promise.reject(changed);
+      });
+      h.save.opened("a.sql", "SELECT 1", "t0");
+      h.save.change("SELECT 2");
+      await h.save.flush();
+      const copied = h.save.saveCopy();
+      if (!taken) h.save.drop();
+      await copied;
+      expect(h.calls.map((c) => c.path)).toEqual(taken ? ["a.sql", "a (copy).sql"] : ["a.sql"]);
+    }
+  });
+
+  it("typing whose page was left while it is checked is still written", async () => {
+    const h = harness();
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    const flushed = h.save.flush();
+    h.save.dispose();
+    await flushed;
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it("a query that a project manages is not written again: its text can be saved as a copy", async () => {
+    const h = harness((c) =>
+      c.path === "a.sql"
+        ? Promise.reject({ status: 409, errorClass: "KRISHIV_OBJECT_MANAGED_BY_PROJECT" })
+        : Promise.resolve({ path: c.path, version_token: "t1" }),
+    );
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    await h.save.flush();
+    expect(h.save.state).toBe("conflict");
+    await h.save.flush();
+    expect(h.calls).toHaveLength(1);
+    await h.save.saveCopy();
+    expect(h.save.path).toBe("a (copy).sql");
+  });
+
+  it("a flush that waited for a failing write sends nothing once the typing was dropped", async () => {
+    let fail: (e: unknown) => void = () => {};
+    const h = harness(() => new Promise<Written>((_, reject) => (fail = reject)));
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    const first = h.save.flush();
+    await vi.advanceTimersByTimeAsync(0); // the write is on its way
+    h.save.change("SELECT 3");
+    const waiting = h.save.flush();
+    h.save.dispose();
+    fail(new Error("offline"));
+    await Promise.all([first, waiting]);
+    expect(h.calls).toHaveLength(1);
+  });
+
+  it("a flush that waited for a write refused as changed leaves the choice to the person", async () => {
+    let fail: (e: unknown) => void = () => {};
+    const h = harness(() => new Promise<Written>((_, reject) => (fail = reject)));
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    const first = h.save.flush();
+    await vi.advanceTimersByTimeAsync(0); // the write is on its way
+    h.save.change("SELECT 3");
+    const waiting = h.save.flush();
+    fail(changed);
+    await Promise.all([first, waiting]);
+    expect(h.calls).toHaveLength(1);
+    expect(h.save.state).toBe("conflict");
   });
 });

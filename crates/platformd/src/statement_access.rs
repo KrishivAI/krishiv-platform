@@ -49,7 +49,8 @@
 //! empty chain: the record cannot tell it from a missing grant, as the answer cannot.
 //!
 //! **Uncached** *(mine)*: a statement is one decision, read now; neither an allowed nor a refused answer is
-//! kept, so a revoke holds from the next statement. The replica's 5-second cache
+//! kept, so a revoke holds from the next statement. A statement that waited for its compute is decided again when the
+//! compute serves ([`StatementAccess::run_again`]), before it is submitted. The replica's 5-second cache
 //! ([`krishiv_platform_access::cache::Cache`]) needs the outbox subscription that `serve` does not make yet.
 //!
 //! **Outside causes**, as the compute routes' (CM-T11): an open install has no plan, spending cap or quota and no
@@ -77,7 +78,7 @@ use krishiv_platform_computes::compute_api::StatementsUnavailable;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{RUN_ACTION, RunDecision, StatementAccess};
 use krishiv_platform_computes::statement_token::{capability, unavailable};
-use krishiv_platform_computes::statements::compute_named;
+use krishiv_platform_computes::statements::{Owner, compute_named};
 use krishiv_platform_identity::compute_token::ComputeRun;
 use krishiv_platform_identity::statement_token::StatementCompute;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
@@ -227,7 +228,7 @@ impl DecisionStatements {
             )
             .await?;
         if let RunDecision::Allowed { may_write: writes } = &mut answer {
-            *writes = may_write(&mut tx, caller, workspace_id)
+            *writes = may_write(&mut tx, caller.principal_id, workspace_id)
                 .await
                 .map_err(|e| failure(&e))?;
         }
@@ -324,7 +325,8 @@ impl DecisionStatements {
     }
 
     /// The answer to `RUN` for the principal `principal_id` in work that no request asked for, such as a pipeline's
-    /// checks: a refusal's record is written and committed with it.
+    /// checks, or whose request is over, such as a statement that waited for its compute: a refusal's record is
+    /// written and committed with it.
     pub(crate) async fn decide_background(
         &self,
         org_id: Uuid,
@@ -338,7 +340,7 @@ impl DecisionStatements {
             .await
             .map_err(|e| failure(&e))?;
         let recorder = Recorder::default();
-        let answer = self
+        let mut answer = self
             .decide_and_record(
                 &mut tx,
                 principal_id,
@@ -348,9 +350,17 @@ impl DecisionStatements {
                 compute_id,
             )
             .await?;
-        if answer == RunDecision::Hidden {
-            self.record_hidden(&mut tx, principal_id, &recorder, None, compute_id)
-                .await?;
+        match &mut answer {
+            RunDecision::Allowed { may_write: writes } => {
+                *writes = may_write(&mut tx, principal_id, workspace_id)
+                    .await
+                    .map_err(|e| failure(&e))?;
+            }
+            RunDecision::Hidden => {
+                self.record_hidden(&mut tx, principal_id, &recorder, None, compute_id)
+                    .await?;
+            }
+            RunDecision::Denied { .. } => {}
         }
         commit(tx, !matches!(answer, RunDecision::Allowed { .. })).await?;
         Ok(answer)
@@ -451,10 +461,10 @@ async fn decide_in(
     Ok(decided.pop().map(|decision| (decision, path)))
 }
 
-/// Whether the caller's statements may write: it holds [`MAY_WRITE`] on the workspace (see the module documentation).
+/// Whether the principal's statements may write: it holds [`MAY_WRITE`] on the workspace (see the module documentation).
 async fn may_write(
     tx: &mut TenantTx,
-    caller: &Caller,
+    principal_id: Uuid,
     workspace_id: Uuid,
 ) -> Result<bool, StoreError> {
     let root = [Node {
@@ -462,8 +472,7 @@ async fn may_write(
         id: workspace_id.to_string(),
         owner: None,
     }];
-    let decided =
-        decide_many_in(tx, workspace_id, caller.principal_id, MAY_WRITE, &[&root]).await?;
+    let decided = decide_many_in(tx, workspace_id, principal_id, MAY_WRITE, &[&root]).await?;
     Ok(decided
         .first()
         .is_some_and(|d| d.outcome == Outcome::Allowed))
@@ -681,9 +690,27 @@ impl StatementAccess for DecisionStatements {
         })
     }
 
+    fn run_again<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        Box::pin(self.decide_background(
+            owner.org_id,
+            owner.principal,
+            owner.workspace_id,
+            compute_id,
+        ))
+    }
+
     fn outside(&self, org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(self.outside_of(org_id))
     }
+}
+
+/// The `404` of a compute the path names: no live one has the name, or the caller may not see it.
+fn unseen() -> ApiError {
+    ApiError::unseen_name(ComputeId::KIND.name, "RUN")
 }
 
 /// The compute token route's `RUN` (identity section 3a rule 4): the same decision and the same record of a refusal
@@ -701,9 +728,13 @@ impl ComputeRun for DecisionStatements {
             let (id, _) = compute_named(&self.store, caller.org_id, workspace_id, &key)
                 .await
                 .map_err(|e| failure(&e))?
-                .ok_or_else(ApiError::not_found)?;
-            self.require_run(caller, recorder, workspace_id, id).await?;
-            Ok(id)
+                .ok_or_else(unseen)?;
+            match self.require_run(caller, recorder, workspace_id, id).await {
+                Ok(()) => Ok(id),
+                // The path gave a name, so the refusal does not say that a compute has it.
+                Err(refused) if refused.hides().is_some() => Err(unseen()),
+                Err(refused) => Err(refused),
+            }
         })
     }
 }
@@ -750,7 +781,7 @@ impl DecisionStatements {
             RunDecision::Allowed { .. } => Ok(()),
             RunDecision::Hidden => Err(ApiError::hidden_object(HiddenObject {
                 kind: ComputeId::KIND.name,
-                id: ComputeId::from_uuid(id).to_string(),
+                id: Some(ComputeId::from_uuid(id).to_string()),
                 privilege: "RUN",
             })),
             RunDecision::Denied { chain } => Err(ApiError::permission_denied(
@@ -939,6 +970,114 @@ mod tests {
                 in_operations_workspace: false,
             }
         );
+        Ok(())
+    }
+
+    /// The second answer for a statement that waited is the rights of that moment: an operator's may write, a
+    /// viewer's only reads, and with no role left the compute is hidden and the refusal is recorded.
+    #[tokio::test]
+    async fn a_statement_that_waited_is_asked_again_with_the_rights_of_now()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let db = krishiv_platform_testkit::TestDb::new().await?;
+        let (org, ws, compute, person) = (
+            Uuid::new_v4(),
+            Uuid::new_v4(),
+            Uuid::now_v7(),
+            Uuid::now_v7(),
+        );
+        let owner = Owner {
+            org_id: org,
+            workspace_id: ws,
+            principal: person,
+        };
+        let label = format!("w{}", ws.simple());
+        let mut tx = db.store.organization(org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', $1)")
+            .bind(&label)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+             VALUES ($1, $2, $3, $3, $3, 'local')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(&label)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', 'Mira', 'mira', 'mira@example.com', 'mira@example.com', 'active')",
+        )
+        .bind(org)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut tx = db.store.workspace(org, ws).await?;
+        sqlx::query(
+            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $3)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+             backend, spark_version, owner_principal, created_by) \
+             VALUES ($1, $2, $3, 'etl', 'etl', 'etlaaaaaaaaaaaaaaaaaaaaaaa', 'shared', 'small', 'sql', 'local', \
+             '4.1', $4, $4)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(compute)
+        .bind(Uuid::now_v7())
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+
+        let access = DecisionStatements::new(db.store.clone(), Arc::new(SystemClock));
+        for (role, expected) in [
+            (Some("operator"), RunDecision::Allowed { may_write: true }),
+            (Some("viewer"), RunDecision::Allowed { may_write: false }),
+            (None, RunDecision::Hidden),
+        ] {
+            let mut tx = db.store.workspace(org, ws).await?;
+            sqlx::query("DELETE FROM role_bindings WHERE workspace_id = $1 AND principal_id = $2")
+                .bind(ws)
+                .bind(person)
+                .execute(&mut *tx)
+                .await?;
+            if let Some(role) = role {
+                sqlx::query(
+                    "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+                     VALUES ($1, $2, $3, $4, $3)",
+                )
+                .bind(org)
+                .bind(ws)
+                .bind(person)
+                .bind(role)
+                .execute(&mut *tx)
+                .await?;
+            }
+            tx.commit().await?;
+            let decided = access.run_again(&owner, compute).await?;
+            assert_eq!(decided, expected, "{role:?}");
+        }
+        let mut admin = db.connect_admin().await?;
+        let refused: i64 = sqlx::query_scalar(
+            "SELECT count(*) FROM audit_records \
+             WHERE workspace_id = $1 AND action = 'compute.run' AND outcome = 'denied'",
+        )
+        .bind(ws)
+        .fetch_one(&mut admin)
+        .await?;
+        assert_eq!(refused, 1);
         Ok(())
     }
 

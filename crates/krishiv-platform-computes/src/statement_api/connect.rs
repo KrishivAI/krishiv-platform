@@ -16,8 +16,9 @@
 //!
 //! The writes group's engine role may also run client code and write outside the workspace's catalogs, which only the
 //! no-paths session refuses: the two always go together ([`groups`]), and the mode is confirmed before every plan.
-//! **A person's agent** reads over the member's Flight SQL instead ([`StatementEngine::agent_query`]): the
-//! platform's MCP server's certificate, one read-only call, no operation to keep or release.
+//! **A person's agent** reads over the member's Flight SQL only where [`ConnectEngine::with_agent_tls`] gives the
+//! certificate for it: one read-only call, no operation to keep or release, and no groups, so no mark of the person's
+//! rights. `platformd` gives none.
 //!
 //! A table load's session ([`SessionMode::Load`]) has neither refusal. It is no statement's: the client sends no text into
 //! one, and only a load's own row names one ([`crate::statements::submitting`]), which no statement route reads.
@@ -89,7 +90,7 @@ use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
     NOT_BY_NAME, NOT_BY_NAME_MESSAGE, OPERATION_CANCELED, POSITION_MESSAGE, READ_ONLY,
-    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, groups,
+    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, groups, rights_group, session_groups,
 };
 use crate::statements::Sqlstate;
 

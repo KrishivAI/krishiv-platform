@@ -749,12 +749,13 @@ pub(crate) async fn alert_principal(
 /// What [`submitting`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Submitting {
-    /// The row had no member: `member_id` and the session's mode are recorded now. Submit.
+    /// The row had no member: `member_id`, the session and its mode are recorded now. Submit.
     Recorded,
     /// The row names this member already (a repeat to the same member). Submit again with the same ids: the
     /// engine attaches the same text to the operation it has and answers as the first submit. A refusal of the id
     /// means another text under it, which the platform never sends; the route's reattach then is a guard. The mode
-    /// is the row's, whatever this call asked: the session was opened with it.
+    /// is the row's, whatever this call asked: the session was opened with it. So is the session, which the caller
+    /// reads from the row.
     Same(SessionMode),
     /// The row names another member: a row's member is written once, so the route **never submits** to the
     /// one it has; it reattaches at the stored member, and when that member is gone the row ends
@@ -766,8 +767,8 @@ pub enum Submitting {
 
 /// The route is about to submit a `pending` row to `member_id`: written **before** the call, so a `pending` row
 /// with no member was never submitted ([`NOT_RUN`] past the window) and the reattach has one member to ask. The
-/// member and the session's `mode` are written **once**, together: a row that names one keeps both ([`Submitting::Same`] or [`Submitting::Other`]). The
-/// store holds the window's edge: a row at or past [`RESUBMIT_WINDOW`] from its commit by `at` is
+/// member, the `session_id` submitted under and its `mode` are written **once**, together: a row that names a
+/// member keeps all three ([`Submitting::Same`] or [`Submitting::Other`]). The store holds the window's edge: a row at or past [`RESUBMIT_WINDOW`] from its commit by `at` is
 /// [`Submitting::Closed`]. The row is locked, so this and the housekeeping's end of the row are ordered: either
 /// the member is recorded first (the housekeeping then never ends it [`NOT_RUN`]) or the end comes first and this
 /// answers `Closed`.
@@ -780,6 +781,7 @@ pub async fn submitting(
     owner: &Owner,
     id: Uuid,
     member_id: Uuid,
+    session_id: Uuid,
     mode: SessionMode,
     at: Timestamp,
 ) -> Result<Submitting, StoreError> {
@@ -815,7 +817,7 @@ pub async fn submitting(
     };
     if found == Submitting::Recorded {
         sqlx::query!(
-            "UPDATE console_statements SET member_id = $4, writes = $6, updated_at = to_timestamp($5::bigint / 1000000.0) \
+            "UPDATE console_statements SET member_id = $4, writes = $6, session_id = $7, updated_at = to_timestamp($5::bigint / 1000000.0) \
              WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND member_id IS NULL",
             owner.org_id,
             owner.workspace_id,
@@ -823,6 +825,7 @@ pub async fn submitting(
             member_id,
             at.as_microsecond(),
             writes,
+            session_id,
         )
         .execute(&mut *tx)
         .await?;
@@ -1065,6 +1068,8 @@ pub async fn page_read(
     Ok(done.rows_affected() == 1)
 }
 
+/// The class of a statement whose owner lost `RUN` on the compute while it waited for the compute's start.
+pub const RUN_REFUSED: &str = "KRISHIV_STATEMENT_RUN_REFUSED";
 /// The row's fixed message of a [`NOT_RUN`] end.
 pub const NOT_RUN_MESSAGE: &str =
     "the statement was never submitted: it did not run and is safe to run again";
@@ -1089,6 +1094,8 @@ pub enum NotRun {
     QueueTimeout,
     /// The queue of starts was full, or the start lost its place in it: `KRISHIV_COMPUTE_START_QUEUE_FULL`.
     QueueFull,
+    /// The owner lost `RUN` on the compute while the statement waited for it: [`RUN_REFUSED`].
+    NotAllowed,
 }
 
 impl NotRun {
@@ -1099,6 +1106,7 @@ impl NotRun {
             Self::NoMember => NOT_RUN,
             Self::QueueTimeout => KRISHIV_COMPUTE_START_QUEUE_TIMEOUT,
             Self::QueueFull => KRISHIV_COMPUTE_START_QUEUE_FULL,
+            Self::NotAllowed => RUN_REFUSED,
         }
     }
 
@@ -1112,6 +1120,9 @@ impl NotRun {
             }
             Self::QueueFull => {
                 "too many computes wait to start: the statement did not run; send it again later with a new Idempotency-Key"
+            }
+            Self::NotAllowed => {
+                "you may not run statements on this compute any more: the statement did not run"
             }
         }
     }

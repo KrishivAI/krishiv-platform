@@ -322,6 +322,11 @@ fn restore_refuses_words_it_does_not_know() {
         &["--undo", "x"],
         &["accept"],
         &["release", "now"],
+        &["pipelines", "x"],
+        &["start-pipelines"],
+        &["start-pipelines", "--every"],
+        &["start-pipelines", "--all", "--yes"],
+        &["start-pipelines", "p", "--old-runs-stopped", "q"],
     ] {
         assert_eq!(code(&r.run(words, "")), 64, "{words:?}");
     }
@@ -329,6 +334,25 @@ fn restore_refuses_words_it_does_not_know() {
         assert_eq!(code(&r.run(&[backup, "--kit", &r.kit], "")), 1, "{backup}");
     }
     assert_eq!(r.m.log("docker.log"), "");
+}
+
+/// The words go to platformd as they were typed, and so does a start without the confirmation, which platformd refuses.
+#[test]
+fn the_pipelines_words_reach_platformd() {
+    let r = Restoring::new("rst-pipelines");
+    let all: [&[&str]; 4] = [
+        &["pipelines"],
+        &["start-pipelines", "--all"],
+        &["start-pipelines", "--all", "--old-runs-stopped"],
+        &["start-pipelines", "p", "--old-runs-stopped"],
+    ];
+    let mut expected = String::new();
+    for words in all {
+        assert_eq!(code(&r.run(words, "")), 0, "{words:?}");
+        expected.push_str(&words.join(" "));
+        expected.push('\n');
+    }
+    assert_eq!(r.m.log("restore.log"), expected);
 }
 
 /// The restore container has the owner's URL and the files, no port, and starts only by its profile.

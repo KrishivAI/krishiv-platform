@@ -10,7 +10,7 @@ export const title = (): string => msg("access", "title", "Access");
 export const intro = (): string => msg("access", "intro", "Who is in this workspace and what they may do.");
 export const rules = (): string => msg("access", "rules", "Access is what is granted: no rule takes it away. Only workspace admins see who is here and who can reach what.");
 export const addPeople = (): string => msg("access", "addPeople", "Add people");
-export const addLabel = (): string => msg("access", "addLabel", "Person, team or service principal");
+export const addLabel = (): string => msg("access", "addLabel", "Person, team or service account");
 export const addChoose = (): string => msg("access", "addChoose", "Choose…");
 export const addHelp = (): string => msg("access", "addHelp", "Type the start of a name or email address. People who have not accepted their invitation yet, and teams without an active person, are not found.");
 export const addRequired = (): string => msg("access", "addRequired", "Choose who to add.");

@@ -198,6 +198,25 @@ pub async fn credential(
     .await
 }
 
+/// The id of the storage credential whose name has the key `name_key`.
+///
+/// # Errors
+/// The store failed.
+pub async fn credential_id_of_name(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    name_key: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM storage_credentials WHERE name_key = $1 AND org_id = $2 AND workspace_id = $3",
+    )
+    .bind(name_key)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
 /// The storage credential of the id, locked until the transaction ends. A location that is made on it takes a
 /// key-share lock of the row, so it waits for this one.
 ///
@@ -333,6 +352,25 @@ pub async fn location(
         " FROM external_locations WHERE id = $1 AND org_id = $2 AND workspace_id = $3"
     ))
     .bind(id)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+/// The id of the external location whose name has the key `name_key`.
+///
+/// # Errors
+/// The store failed.
+pub async fn location_id_of_name(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    name_key: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM external_locations WHERE name_key = $1 AND org_id = $2 AND workspace_id = $3",
+    )
+    .bind(name_key)
     .bind(tenant.org_id)
     .bind(tenant.workspace_id)
     .fetch_optional(&mut *conn)

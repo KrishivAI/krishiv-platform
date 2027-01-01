@@ -6,10 +6,6 @@ description: "The Krishiv Data Platform's access model: verbs, grants, workspace
 
 This page is the reference. [Access](../../concepts/access.md) explains how a request is decided.
 
-> **Draft.** The grant routes, `shared` and `access:explain` know the workspace itself only: any other object is `404`
-> there. Grants on catalogs, schemas, tables and computes are part of the decision already, but nothing serves a way
-> to make them yet.
-
 ## Verbs and grants
 
 A grant gives a principal one verb on one object. Objects form a tree: the workspace, and its catalogs,
@@ -22,7 +18,7 @@ no deny rules.
 | `READ` | Read | table, view, volume (`SELECT`, `READ FILES`); catalog, schema: everything in it that can be read, also what is added later, and the use of its secrets | job and pipeline definitions and runs; a secret (use it, never see the value) |
 | `WRITE` | Change content | table, volume (`MODIFY`, `WRITE FILES`) | job, pipeline (edit) |
 | `RUN` | Execute | function (`EXECUTE`) | job, pipeline, compute (run queries on it), app |
-| `CREATE <kind>` | Create children | catalog, schema | workspace: `CREATE CATALOG`, `CREATE COMPUTE`, `CREATE JOB`, `CREATE CONNECTION`, `CREATE APP`, `CREATE PROJECT` |
+| `CREATE <kind>` | Create children | catalog, schema | workspace: `CREATE CATALOG`, `CREATE COMPUTE`, `CREATE JOB`, `CREATE CONNECTION`, `CREATE APP`, `CREATE PROJECT`, `CREATE SAVED_QUERY`, `CREATE DASHBOARD`, `CREATE BRANCH` |
 | `MANAGE` | Grant, configure, delete | every object | every object |
 | `RUN CODE` | Use the code sandbox (agents only) | none | the workspace only |
 
@@ -40,6 +36,26 @@ At the organization level, `MANAGE` is granted on a team or on a service princip
 `USE` means that you may have work run as that service principal; `MANAGE` on it includes this. No role includes it:
 an organization admin who wants to use a service principal grants themselves `USE`, which leaves an audit record.
 An agent is never granted either verb.
+
+### Name an object
+
+The routes for grants, requests for access and `access:explain` take the object as `<kind>/<name>` or `<kind>/<id>`:
+
+| Kind | Example |
+|---|---|
+| `catalog`, `foreign_catalog` | `catalog/main` |
+| `schema` | `schema/main.ops` |
+| `table`, `view`, `metric_view`, `materialized_view`, `streaming_table`, `volume`, `function`, `secret` | `table/main.ops.readings` |
+| `volume_path` (a folder of a volume) | `volume_path/main.ops.files/raw/2026/` |
+| `connection`, `storage_credential`, `external_location`, `compute`, `job`, `tag` | `compute/etl` |
+| `workspace` | its id only: `workspace/ws_…` |
+
+Upper and lower case are the same. Put a part of a dotted name that holds a `.` in backquotes, as in SQL:
+``table/main.ops.`q1.report` ``. In the query of a `GET`, encode the name for a URL.
+
+A grant is on the object, not on the name. It stays when the object gets a new name, and a new object with the old name
+does not get it. An object in the trash is found by its id only. A name that you may not see gets the same answer as a
+name that does not exist.
 
 When you grant something that gives nothing, the answer warns you. `parent_not_visible` means that the grantee
 lacks `USE` on a parent. `already_inherited` means that the grantee already has the verb from higher up.
@@ -71,7 +87,10 @@ From the time you set, new requests are refused and the grant is no longer liste
 | What | When it stops |
 |---|---|
 | Decisions on API routes and the Iceberg catalog | at `expires_at` |
-| A new statement on a compute that read the same table just before | up to about 30 seconds later: the compute keeps what it knows about a table for that long |
+| A new statement on a compute | at `expires_at` |
+| A statement asked for shortly before, which starts to read a table after | up to about 30 seconds later: the compute keeps what it knows about a table for that long |
+| A statement, a table load or an agent's query that waits for its compute to start | at `expires_at`: your rights are checked again when the compute is ready, and without `RUN` it does not run |
+| The statements of a job run that has started | up to about 30 seconds later, for the same reason |
 | A compute that checked `RUN` for you just before | up to 30 seconds later |
 | Whatever reacts to a removed grant, and the `grant.expire` audit record | about a minute later |
 | A storage key that was already handed out | at its own end, at most 15 minutes later |
@@ -79,8 +98,10 @@ From the time you set, new requests are refused and the grant is no longer liste
 | A notebook or Python session, when the grant gave the right to run it | when its sandbox is stopped, about a minute later |
 | A streaming query that is running | not by itself: stop it yourself |
 
-A grant that you remove stops in the same way: a new statement on a compute may still read the table for up to about
-30 seconds.
+A grant that you remove stops in the same way, from the moment you remove it: when it gave a right on data, the next
+statement of that person that needs it is refused. So does a role, a membership or a place in a team that you take away.
+One thing is different, for up to about 30 seconds: a compute that read a table just before may still answer from it
+after the table is dropped.
 
 What the grantee made in the meantime stays theirs. An edit that sends the `ETag` it read before the end can get one
 `412` after it: read the grants again.
@@ -124,12 +145,15 @@ What the roles of a workspace give:
 | Role | Gives |
 |---|---|
 | `viewer` | `USE` on the workspace and its catalogs, except foreign ones, and `RUN` on the computes |
-| `operator` | The same, `RUN` on jobs, and `CREATE CATALOG`, `CREATE COMPUTE` and `CREATE JOB` |
+| `operator` | The same, `RUN` on jobs, and `CREATE` of catalogs, computes, jobs, saved queries, dashboards and branches of the workspace |
 | `admin` | `MANAGE` on the workspace, and so every verb except `RUN CODE`, and `WRITE` in a foreign catalog |
 
-> **Draft.** Making a saved query, a dashboard or an alert takes the role `admin` for now, and a grant does not change
-> that yet. A branch of the whole workspace needs `CREATE BRANCH` on the workspace, which can be granted: send
-> `"verbs": ["CREATE"]` and `"kind": "branch"`, with `object` and `grantee` as for any grant.
+Any of these can also be granted by itself: send `"verbs": ["CREATE"]` and `"kind": "saved_query"` (or `dashboard`,
+`branch` and so on) with the workspace as the `object`. The grant counts for those who are in the workspace, as a member
+or by a role; it lets nobody else in. Who makes a saved query or a dashboard owns it; the role gives no
+right to those of others.
+
+> **Draft.** Making an alert takes the role `admin` for now, and a grant does not change that yet.
 
 ## Members of a workspace
 
