@@ -2,8 +2,9 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 #
-# Proves that a fresh install tests connections to databases outside of it and lists what such a database has, for the release's `live` job
-# (security-scans.yml): the install is what install.sh made from the rendered bundle, with no setting by hand.
+# Proves that a fresh install tests connections to databases outside of it and lists what such a database has, for the
+# release's `live` job (security-scans.yml): the install is what install.sh made from the rendered bundle, with no
+# setting by hand.
 #
 #   TOKEN=<personal token> external-check.sh DIR [PROJECT]
 #
@@ -11,10 +12,10 @@
 # scan-token.sh printed. Looks at the container of the service `external` (its user, its one network, its two mounts),
 # starts a PostgreSQL with TLS and an authority of its own on that network, saves its password as a secret and makes a
 # connection to it. A test of that connection must pass every check but `cdc_setup`. The database is registered as a
-# catalog, which must show its schema, its table and the table's column. A test with the address of the
-# platform's own database in place of the host must end at `reach` with `egress_refused`. One line per step; exit 1
-# with one line on stderr at the first that fails. The token and the password go to curl from files, never argv. The
-# database is removed at the end; the connection, its catalog, its secret and their schema stay, so this is for a scan's install.
+# catalog, which must show its schema, its table and the table's column. A test with the address of the platform's own
+# database in place of the host must end at `reach` with `egress_refused`. One line per step; exit 1 with one line on
+# stderr at the first that fails. The token and the password go to curl from files, never argv. The database is removed
+# at the end; the connection, its catalog, its secret and their schema stay, so this is for a scan's install.
 set -eu
 
 fail() {
