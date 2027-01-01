@@ -28,18 +28,7 @@ export function jobForm(job: Job): JobFormValues {
       retries: String(t.retries ?? 0),
       backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
       timeoutMin: minutes(t.timeout_seconds),
-      saved: {
-        key: t.key,
-        run_if: t.run_if,
-        capture_result: t.capture_result,
-        ingest: t.ingest,
-        image: t.image,
-        command: t.command,
-        parameters: t.parameters,
-        items: t.items,
-        concurrency: t.concurrency,
-        task: t.task,
-      },
+      saved: t,
     })),
     triggers: (triggers ?? []).map((t) => ({
       // The API's schema names only `cron`: a trigger of another kind has none of these.
