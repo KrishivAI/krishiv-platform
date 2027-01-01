@@ -3,7 +3,8 @@
 <!-- Edit a job, `/w/{ws}/jobs/{job}/edit`: the form of the
      current version; Save sends only what changed as a merge patch with `If-Match` of the `version` read (a new
      `definition` makes the next version, a rename alone does not). A `412` keeps what was typed and says someone
-     saved in between: the job's page shows their version, and the next Save goes against it. Runs already started
+     saved in between: when both changes go together, the next Save goes against their version; when they do not, every
+     Save is refused until the person loads the saved job or their change goes with it (`rebase.ts`). Runs already started
      keep the version they started on. A job that runs as someone else saves only if it runs as the saver from then on
      (`403 KRISHIV_JOB_RUN_AS_NOT_ALLOWED`): the page asks, then sends the same change with `run_as` the caller. A job
      that a project deploys shows here but cannot be changed (`KRISHIV_JOB_MANAGED_BY_PROJECT`). -->
@@ -33,6 +34,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
@@ -61,8 +63,17 @@
     askOpen = false;
     untrack(() => save.reset());
   });
-  // Set by a `412`: what to say of the version someone else saved.
-  let conflict = $state<string | undefined>();
+  // Set by a `412`: what to say of the version someone else saved, that version, and, when it and what was typed do
+  // not go together, the words of the button that loads it.
+  let conflict = $state.raw<{ said: string; load?: string; job: Job } | undefined>();
+  function loadOther() {
+    base = conflict!.job;
+    values = jobForm(base);
+    conflict = undefined;
+    save.reset();
+    // The button goes with the question.
+    document.getElementById("main")?.focus();
+  }
   // Set by a refused `run_as`: the save to send again as the caller once they say yes.
   let asking = $state<Save | undefined>();
   let askOpen = $state(false);
@@ -82,34 +93,33 @@
   const save = createMutation(() => ({
     mutationFn: async ({ v, before, asMe }: Save): Promise<Job> => {
       conflict = undefined;
-      const patch = patchOf(v, before);
+      const patch: ReturnType<typeof patchOf> & { run_as?: string } = patchOf(v, before);
       if (Object.keys(patch).length === 0) return before;
-      const sent = asMe ? { ...patch, run_as: await asMe() } : patch;
+      if (asMe) patch.run_as = await asMe();
       try {
         return body(
           await api.PATCH("/api/v1/w/{ws}/jobs/{job}", {
             params: { path: { ws, job: before.id }, header: ifMatch(before.version) },
-            body: sent,
+            body: patch,
           }),
         );
       } catch (error) {
-        if (base?.id !== before.id) throw error;
-        if (
-          !asMe &&
-          error instanceof ApiError &&
-          error.status === 403 &&
-          error.code === "KRISHIV_JOB_RUN_AS_NOT_ALLOWED"
-        ) {
+        if (base?.id !== before.id || !(error instanceof ApiError)) throw error;
+        if (!asMe && error.code === "KRISHIV_JOB_RUN_AS_NOT_ALLOWED") {
           asking = { v, before };
           askOpen = true;
         }
-        if (error instanceof ApiError && error.status === 412) {
-          const { rebase } = await import("#lib/jobs/rebase.ts");
+        if (error.status === 412) {
+          const merge = await import("#lib/jobs/rebase.ts");
           const fresh = await client.fetchQuery({ ...jobQuery(ws, before.id), staleTime: 0 });
           if (!fresh || !values || base?.id !== fresh.id) throw error;
-          // The next Save sends what this person changed against the version now current.
-          ({ values, said: conflict } = rebase($state.snapshot(values), before, fresh));
-          base = fresh;
+          const put = merge.rebase($state.snapshot(values), before, fresh);
+          conflict = { ...put, job: fresh };
+          if (put.values) {
+            // The next Save sends what this person changed against the version now current.
+            values = put.values;
+            base = fresh;
+          }
         }
         throw error;
       }
@@ -135,9 +145,9 @@
   // The address holds the id: the name shows once the job is read.
   const shown = $derived(held?.name ?? name);
   // The form itself and not the patch, which has no place for what is half typed, such as a parameter without a name.
-  const changed = $derived(
-    values !== undefined && base !== undefined && JSON.stringify(values) !== JSON.stringify(jobForm(base)),
-  );
+  const changed = $derived(!!base && JSON.stringify(values) !== JSON.stringify(jobForm(base)));
+
+  const managed = $derived(!!base && isManaged(base));
 
   const runAsMe = () => import("#lib/jobs/RunAsMe.svelte");
   const empty = () => import("#lib/states/Empty.svelte");
@@ -156,10 +166,18 @@
 {/snippet}
 
 {#snippet notes()}
-  {#if conflict !== undefined}
-    <p class="k-callout k-callout--warn" role="alert">{conflict}</p>
+  {#if conflict}
+    <div class="k-callout k-callout--warn" role="alert">
+      <Icon name="warn" />
+      <p>{conflict.said}</p>
+      {#if conflict.load}
+        <div class="acts">
+          <button type="button" class="k-btn" disabled={save.isPending} onclick={loadOther}>{conflict.load}</button>
+        </div>
+      {/if}
+    </div>
   {/if}
-  {#if base && isManaged(base)}
+  {#if managed}
     <p class="k-callout">
       {em.managedNote()}
       <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{ep.managedLink()}</a>
@@ -167,6 +185,7 @@
   {/if}
 {/snippet}
 
+<LeaveGuard {changed} {saved} />
 <!-- A refresh that failed keeps the form and what is typed in it. -->
 {#if values && held}
   {@const before = held}
@@ -174,8 +193,8 @@
     bind:values
     {ws}
     title={before.name}
-    lead={isManaged(before) ? undefined : changed ? em.formUnsaved() : ep.editSub({ next: before.current_version + 1 })}
-    help={isManaged(before) ? undefined : ep.editRunAs({ who: before.run_as.name ?? before.run_as.id })}
+    lead={managed ? undefined : changed ? em.formUnsaved() : ep.editSub({ next: before.current_version + 1 })}
+    help={managed ? undefined : ep.editRunAs({ who: before.run_as.name ?? before.run_as.id })}
     back={beside.current ? undefined : { href: path, label: before.name }}
     cancel={path}
     start={{
@@ -183,17 +202,14 @@
       // Counted in the version that ran: in another one it may be other SQL.
       statement: Number(asked("version")) === before.current_version ? Number(asked("statement")) : 0,
     }}
-    {changed}
     busy={save.isPending}
-    {saved}
-    readonly={isManaged(before)}
-    error={conflict !== undefined || askOpen ? null : save.error}
+    readonly={managed}
+    error={conflict || askOpen ? null : save.error}
     {notes}
     onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
   />
 {:else}
   <!-- What is typed waits for the job to be read again. -->
-  <LeaveGuard {changed} {saved} />
   <div class="k-page">
     <PageHead
       title={missing ? em.notFoundTitle() : shown}

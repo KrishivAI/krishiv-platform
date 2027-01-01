@@ -1231,6 +1231,28 @@ test("a query whose job was deleted can be scheduled again", async ({ page }) =>
   await expect(state(page).getByRole("link")).toHaveCount(0);
 });
 
+test("a query whose job was deleted a moment after it was read can be scheduled again when it is opened", async ({
+  page,
+}) => {
+  const answers: Overrides = { ...SCHEDULING };
+  await stubApi(page, answers);
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  const open = actions(page).getByRole("button", { name: "Schedule" });
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Only check" }).check();
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
+  await expect(link).toBeVisible();
+  await followLink(page, "/w/acme/computes");
+  answers[`GET ${WS}/jobs/job_1`] = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } };
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect(open).toBeVisible();
+  await expect(link).toHaveCount(0);
+});
+
 test("a new query that is not saved is scheduled: the page says when it runs", async ({ page }) => {
   await stubApi(page, { ...SCHEDULING });
   await statements(page, {});
