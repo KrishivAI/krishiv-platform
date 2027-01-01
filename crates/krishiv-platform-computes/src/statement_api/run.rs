@@ -39,7 +39,7 @@ use crate::statements::{
 };
 
 /// `POST /api/v1/w/{ws}/statements`. A request with `read_only` cannot write; with a token, only the scope `write` lets
-/// the statement write.
+/// the statement write. One with `only_running` never starts the compute.
 pub(super) async fn run(
     State(api): State<StatementApi>,
     caught: Caught,
@@ -84,7 +84,7 @@ pub(super) async fn run(
             parameters,
             query_tag: request.query_tag,
             only_reads,
-            only_running: false,
+            only_running: request.only_running,
         },
     )
     .await?;
@@ -409,7 +409,8 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, HttpError> {
 /// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema, and the parameters
 /// and the tag as sent (each only when there is one, so a request without any hashes as it did before they were
 /// taken). The wait is not part of it (a repeat may wait another time). That it only reads is, by its `read_only` or its
-/// token's scope: a repeat that may write is another request, never the first one run in the other mode.
+/// token's scope: a repeat that may write is another request, never the first one run in the other mode. So is
+/// `only_running`: a repeat that may start the compute is another request.
 fn request_hash(request: &RunRequest, compute_id: Uuid, only_reads: bool) -> [u8; 32] {
     let mut canonical = serde_json::json!({
         "text": request.text,
@@ -420,6 +421,9 @@ fn request_hash(request: &RunRequest, compute_id: Uuid, only_reads: bool) -> [u8
     if let Some(map) = canonical.as_object_mut() {
         if only_reads {
             map.insert("only_reads".to_owned(), serde_json::Value::Bool(true));
+        }
+        if request.only_running {
+            map.insert("only_running".to_owned(), serde_json::Value::Bool(true));
         }
         if let Some(named) = request.parameters.as_ref().filter(|p| !p.is_empty()) {
             map.insert(

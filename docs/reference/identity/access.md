@@ -200,6 +200,8 @@ write:
 - **Either session** refuses a file path (`` SELECT * FROM parquet.`/…` ``), `SET` and temporary views. Where writing is
   allowed the class is `KRISHIV_STATEMENT_NOT_ALLOWED`, and client code (a Python function) is refused with it. Each
   statement runs in a session of its own, so a setting or a temporary view would not last to the next statement.
+- **A request with `"only_running": true`** does not start a stopped compute. It answers `409` with the class
+  `KRISHIV_STATEMENT_NOT_RUN`, and nothing ran. Send it again with a new `Idempotency-Key`, or without one.
 - Leave out the request's `catalog` and `schema`: engine 0.3.2 refuses a statement that has one with
   `KRISHIV_STATEMENT_READ_ONLY`. Name each table in full (`catalog.schema.table`).
 - The compute's `system.queries` and `system.sessions` show you your own statements only.

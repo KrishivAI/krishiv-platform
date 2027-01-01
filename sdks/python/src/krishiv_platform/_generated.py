@@ -4054,6 +4054,7 @@ class RunRequest(TypedDict):
 
     catalog: NotRequired[Union[str, None]]
     compute: Required[str]
+    only_running: NotRequired[bool]
     parameters: NotRequired[Union[dict[str, Any], None]]
     positional_parameters: NotRequired[Union[list[Any], None]]
     query_tag: NotRequired[Union[str, None]]

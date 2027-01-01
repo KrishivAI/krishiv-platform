@@ -7561,6 +7561,8 @@ export interface components {
        *     nothing.
        */
       read_only?: boolean;
+      /** @description Only while the compute runs: a stopped compute is not started, and the statement is refused with `409`. */
+      only_running?: boolean;
     };
     /** @enum {string} */
     StatementState: "pending" | "running" | "succeeded" | "failed" | "cancelled";
