@@ -12,9 +12,10 @@
 //! - **The end.** Exit 0 is success. A sandbox that never started is [`End::Lost`], repeated for free. One that ran and
 //!   left no exit code is a failure: what the code did is not known.
 //! - **The timeout.** The manager looks at a sandbox only now and then, so code may have ended in time without anyone
-//!   having seen it when the timeout passes. The sandbox has the same deadline, so the manager's next look says which it
-//!   was: it is waited for, at most [`Timing::close`], before the sandbox is stopped, since a stopped one keeps no
-//!   files. An end before the timeout is the attempt's, whichever copy finds it and however late.
+//!   having seen it when the timeout passes. The sandbox has the same deadline, and one whose code had ended by then
+//!   stays readable for a while, so the manager's next look says which it was: it is waited for, at most
+//!   [`Timing::close`], before the sandbox is stopped, since a stopped one keeps no files. One that has not started is
+//!   stopped at once. An end before the timeout is the attempt's, whichever copy finds it and however late.
 //! - **No two runners.** Before an end that a retry may follow, and before a cancel is recorded, the sandbox is stopped
 //!   and waited for, at most [`Timing::close`].
 //! - **The log.** The sandbox manager puts what the code prints into the attempt's log ([`crate::sandbox_output`]) and
@@ -561,6 +562,12 @@ impl Attempt<'_> {
                 Ok(Ok(Ok(view))) if ended_in_time(&view, self.due) => return Ok(self.seen(&view)),
                 Ok(Ok(Ok(view)))
                     if view.end.is_some() || view.stop.is_some() || view.state.is_final() =>
+                {
+                    return Ok(None);
+                }
+                // No code of it has run yet, so none can have ended.
+                Ok(Ok(Ok(view)))
+                    if matches!(view.state, SandboxState::Requested | SandboxState::Starting) =>
                 {
                     return Ok(None);
                 }

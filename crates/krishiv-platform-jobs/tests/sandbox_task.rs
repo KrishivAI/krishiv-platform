@@ -56,6 +56,8 @@ enum Fate {
     Ending(End, u32),
     /// Runs until it is stopped.
     Runs,
+    /// Waits for a place until it is stopped.
+    Waits,
     /// Ends with this end so long after it was made, which nobody sees before it is stopped.
     Unseen(End, Duration),
     /// Ends with this end as soon as it is made, which a look finds only so long after that.
@@ -155,7 +157,11 @@ impl SandboxService for Fake {
             let id = create.id;
             manager.created.push(create);
             manager.made = Some(Timestamp::now());
-            let view = view(id, SandboxState::Running);
+            let state = match manager.fate {
+                Fate::Waits => SandboxState::Requested,
+                _ => SandboxState::Running,
+            };
+            let view = view(id, state);
             manager.sandboxes.insert(id, view.clone());
             Ok(view)
         })
@@ -216,7 +222,7 @@ impl SandboxService for Fake {
                         sandbox.state = SandboxState::Destroyed;
                         sandbox.stop = Some(StopReason::Deadline);
                     }
-                    Fate::Runs | Fate::Unseen(..) | Fate::Vanishes => {}
+                    Fate::Runs | Fate::Waits | Fate::Unseen(..) | Fate::Vanishes => {}
                 }
             }
             let sandbox = sandbox.clone();
@@ -606,6 +612,35 @@ async fn an_end_before_the_timeout_counts_though_it_is_seen_after() -> TestResul
         assert_eq!(fake.stops(), [StopReason::Deadline]);
         assert_eq!(first(&db, w).await?, expected, "{end:?} after {after} ms");
     }
+    Ok(())
+}
+
+/// Nothing has run in it, so there is no end to wait for.
+#[tokio::test]
+async fn a_sandbox_that_has_not_started_at_the_timeout_is_stopped_at_once() -> TestResult {
+    let mut a = python("a");
+    a["timeout_seconds"] = json!(1);
+    let (db, w) = run(json!([a])).await?;
+    let fake = Fake::new(Fate::Waits);
+    let claim = claim_one(&db).await?;
+    let task = SandboxTask {
+        executor: executor(&db),
+        sandboxes: &fake,
+        launch: &fake,
+        timing: Timing {
+            close: Duration::from_secs(60),
+            ..timing()
+        },
+        keep_every: Duration::from_millis(1),
+        logs: None,
+    };
+    let left = tokio::time::timeout(Duration::from_secs(30), task.run(&claim)).await?;
+    assert_eq!(left, Left::Ended);
+    assert_eq!(fake.stops(), [StopReason::Deadline]);
+    assert_eq!(
+        first(&db, w).await?,
+        "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT"
+    );
     Ok(())
 }
 

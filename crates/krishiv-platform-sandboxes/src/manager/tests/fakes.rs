@@ -15,6 +15,7 @@ use krishiv_platform_sandbox_backend::{
     ObservedState, Output, OutputLine, OutputPiece, OutputPlace, SandboxBackend, SandboxCaps,
     SandboxError, SandboxRef, SandboxSpec,
 };
+use krishiv_platform_testkit::ManualClock;
 use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{
     Credential, FileName, FileNameError, PutIdentity, Sensitive, Status, UserState,
@@ -96,6 +97,8 @@ pub(super) struct State {
     /// How long the identity files are good.
     pub renew_after: SignedDuration,
     pub settings: Result<WorkspaceSettings, SettingsUnavailable>,
+    /// How much time passes while the settings are read, the next time.
+    pub settings_take: SignedDuration,
     pub now: Timestamp,
 }
 
@@ -164,6 +167,7 @@ impl World {
                     workspace: 100,
                 },
             }),
+            settings_take: SignedDuration::ZERO,
             now,
         })))
     }
@@ -585,7 +589,10 @@ impl Identities for FakeIdentities {
 
 /// The workspaces' settings.
 #[derive(Debug)]
-pub(super) struct FakeSettings(pub World);
+pub(super) struct FakeSettings {
+    pub world: World,
+    pub clock: Arc<ManualClock>,
+}
 
 impl Settings for FakeSettings {
     fn workspace<'a>(
@@ -595,8 +602,11 @@ impl Settings for FakeSettings {
         _: &'a RequestedBy,
     ) -> SeamFuture<'a, WorkspaceSettings, SettingsUnavailable> {
         Box::pin(async move {
-            self.0
-                .state()
+            let mut state = self.world.state();
+            let takes = std::mem::take(&mut state.settings_take);
+            self.clock.advance(takes);
+            state.now += takes;
+            state
                 .settings
                 .as_ref()
                 .cloned()

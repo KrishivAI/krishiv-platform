@@ -158,7 +158,13 @@ fn project_ok(project: &str) -> bool {
     let folder = folder.unwrap_or_default();
     let inside = folder.strip_suffix('/').unwrap_or(folder);
     names.len() == 3
-        && names.iter().all(|name| !name.is_empty())
+        && names.iter().all(|name| {
+            // As the catalog's names: no code point that Unicode has not assigned or leaves to private use.
+            !name.is_empty()
+                && name
+                    .chars()
+                    .all(unicode_normalization::char::is_public_assigned)
+        })
         && !project.contains(char::is_control)
         && inside.len() <= MAX_FOLDER_BYTES
         && !inside.contains('\\')
@@ -635,6 +641,7 @@ mod tests {
             "vol://a.b.c/",
             "vol://a.b.c/x.y/z",
             "vol://a.b.c/x/",
+            "vol://a.b.c/\u{e000}",
             "/Volumes/a/b/c/.x/..y",
         ] {
             assert!(pointers(json!({"project": good})).is_empty(), "{good}");
@@ -649,6 +656,9 @@ mod tests {
             "vol://a.b",
             "vol://a.b/c.d",
             "vol://a..c",
+            "vol://a.b.\u{e000}/shop",
+            "vol://a.b.\u{378}/shop",
+            "/Volumes/a/\u{e000}/c",
             "vol://a.b.c.d/x",
             "/Volumes/a/b/c/../x",
             "/Volumes/a/b/c/x/.",

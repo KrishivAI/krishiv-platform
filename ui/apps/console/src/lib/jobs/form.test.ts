@@ -440,6 +440,7 @@ describe("a dbt task", () => {
       "/Volumes/a/b/c/.x/..y/",
       "vol://main.etl.shop",
       "vol://main.etl.shop/dbt",
+      "vol://a.b.c/\uE000",
     ])
       expect(problem(path)).toBeUndefined();
     for (const path of [
@@ -458,6 +459,9 @@ describe("a dbt task", () => {
       "vol://a.b.c/..",
       "vol://a.b.c/x\\y",
       "vol://a.b.c/x\ny",
+      "vol://a.b.\uE000/shop",
+      "vol://a.b.\u0378/shop",
+      "/Volumes/a/\uE000/c",
       "a.b.c",
     ])
       expect(problem(path)).toBeDefined();

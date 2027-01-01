@@ -4,7 +4,8 @@
 //!
 //! The state goes one way: `Waiting` until the identity directory was written once, `Ready` while user code may run,
 //! `Ended` after the sandbox's own command. A stop can come in any of them; from then on nothing is started, and the
-//! agent exits when the stop was answered.
+//! agent exits when the stop was answered. After the deadline of a sandbox whose command had ended, the files it left can
+//! still be read for a short time.
 //!
 //! Everything here runs on one thread. Only the deadline has its own (see [`crate::deadline`]), so that nothing the
 //! agent does can hold it up.
@@ -395,7 +396,7 @@ impl Agent {
         // Its output is the agent's: the launcher's log takes both.
         process.stdin(Stdio::null());
         let before = self.memory_kills();
-        let (_, running) = self.spawn(&mut process)?;
+        let (_, running) = self.spawn(&mut process, false)?;
         self.state.send_modify(|s| {
             s.phase = Phase::Ready;
             s.last_activity_ms = Some(now_ms());
@@ -416,14 +417,28 @@ impl Agent {
             note(format_args!("the record of the end was not sent: {e}"));
         }
         if let Some(file) = &self.config.values_file {
-            let read = match self.not_stopping() {
-                Ok(()) => files::values(&self, file).await,
-                Err(r) => Err(r),
-            };
+            let read = self.left_values(file).await;
             *lock(&self.values) = Some(read);
         }
         self.state
             .send_modify(|s| s.phase = Phase::Ended { end, at_ms });
+    }
+
+    /// Reads the values the command left.
+    async fn left_values(&self, file: &Path) -> Result<Vec<u8>, Refusal> {
+        self.not_stopping()?;
+        let read = files::values(self, file).await;
+        if read.is_ok() || !self.registry.closed() {
+            return read;
+        }
+        // The deadline passed and ended the helper, or refused it: files can be read again once all is ended.
+        while self.registry.clearing() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        if self.is_stopping() {
+            return read;
+        }
+        files::values(self, file).await
     }
 
     /// How a process ended. `before` is [`Self::memory_kills`] from before its start.
@@ -432,7 +447,7 @@ impl Agent {
         match (status.code(), status.signal()) {
             (Some(code), _) => End::Exited(code),
             (None, Some(9)) if self.memory_kills() > before => End::OutOfMemory,
-            // Only the deadline closes the registry without a stop, and then the agent exits too.
+            // Only the deadline closes the registry without a stop.
             (None, Some(9)) if self.registry.closed() && !self.is_stopping() => End::Deadline,
             (None, Some(signal)) => End::Signalled(signal),
             (None, None) => End::Unknown,
@@ -577,11 +592,13 @@ impl Agent {
         Ok(command)
     }
 
+    /// Starts a process. `reads` as in [`Registry::spawn`].
     pub(crate) fn spawn(
         &self,
         command: &mut Command,
+        reads: bool,
     ) -> Result<(std::process::Child, Running), Refusal> {
-        self.registry.spawn(command).map_err(|e| {
+        self.registry.spawn(command, reads).map_err(|e| {
             if self.registry.closed() {
                 stopping()
             } else if e.kind() == std::io::ErrorKind::ArgumentListTooLong {

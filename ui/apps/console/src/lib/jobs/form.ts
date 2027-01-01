@@ -233,7 +233,7 @@ const KEY = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** A volume or a folder in it, as the server's `project_ok` reads it but for the length. */
 const DBT_PROJECT =
-  /^(\/Volumes(\/[^/\p{Cc}]+){3}|vol:\/\/[^./\p{Cc}]+(\.[^./\p{Cc}]+){2})(\/(?!\.{1,2}(\/|$))[^/\\\p{Cc}]+)*\/?$/u;
+  /^(\/Volumes(\/[^/\p{Cc}\p{Cn}\p{Co}]+){3}|vol:\/\/[^./\p{Cc}\p{Cn}\p{Co}]+(\.[^./\p{Cc}\p{Cn}\p{Co}]+){2})(\/(?!\.{1,2}(\/|$))[^/\\\p{Cc}]+)*\/?$/u;
 
 /** `auto`, `shared:<name>` or `job:<size>`, as the server's `compute_ok` reads it. */
 const COMPUTE = /^(auto|(shared|job):.+)$/s;

@@ -26,6 +26,13 @@ use crate::data::{Failed, receiver, sender};
 use crate::listen::Incoming;
 use crate::processes::Running;
 
+/// What a helper does. One that reads is started after the deadline, too (see [`crate::deadline`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Use {
+    Read,
+    Other,
+}
+
 /// How long one step may take, of the helper or of the caller.
 const STEP: Duration = Duration::from_secs(60);
 /// How long a helper has to tidy up after an operation that was given up.
@@ -95,6 +102,7 @@ impl Helper {
         args: &[&OsStr],
         mut limits: SandboxLimits,
         cwd: &Path,
+        what: Use,
     ) -> Result<Self, Refusal> {
         let program = &agent.config().helper;
         limits.read.push(program.clone());
@@ -103,7 +111,7 @@ impl Helper {
         argv.extend(args);
         let mut command = agent.confined(&argv, limits, cwd)?;
         command.stdin(Stdio::piped()).stdout(Stdio::piped());
-        let (mut child, running) = agent.spawn(&mut command)?;
+        let (mut child, running) = agent.spawn(&mut command, what == Use::Read)?;
         Ok(Self {
             running,
             stdin: Some(sender(child.stdin.take().map(OwnedFd::from))?),
@@ -112,20 +120,20 @@ impl Helper {
     }
 
     /// For one file at `path`, as a caller named it. One in the home needs no identity file, so its helper reads none.
-    fn file(agent: &Agent, path: &str) -> Result<Self, Refusal> {
+    fn file(agent: &Agent, path: &str, what: Use) -> Result<Self, Refusal> {
         let cwd = folder(agent, path)?;
         if path.starts_with('/') {
-            Self::files(agent, cwd)
+            Self::files(agent, cwd, what)
         } else {
-            Self::start(agent, &[], agent.config().limits.clone(), cwd)
+            Self::start(agent, &[], agent.config().limits.clone(), cwd, what)
         }
     }
 
     /// For the files of the sandbox: the same limits as user code has.
-    fn files(agent: &Agent, cwd: &Path) -> Result<Self, Refusal> {
+    fn files(agent: &Agent, cwd: &Path, what: Use) -> Result<Self, Refusal> {
         let mut limits = agent.config().limits.clone();
         limits.read.push(agent.config().identity_dir.clone());
-        Self::start(agent, &[], limits, cwd)
+        Self::start(agent, &[], limits, cwd, what)
     }
 
     /// Sends one frame. `false`: the helper takes no more, and its answer says why.
@@ -159,7 +167,7 @@ pub(crate) async fn put(
     writer: &Writer,
     put: PutFile,
 ) -> Result<(), Failed> {
-    let mut helper = Helper::file(agent, &put.path)?;
+    let mut helper = Helper::file(agent, &put.path, Use::Other)?;
     match put_through(&mut helper, reader, put).await {
         Ok(()) => Ok(writer.send(&DataReply::Done).await?),
         Err(e) => {
@@ -240,7 +248,7 @@ pub(crate) async fn get(
     get: GetFile,
 ) -> Result<(), Failed> {
     let mut left = get.max_size;
-    let mut helper = Helper::file(agent, &get.path)?;
+    let mut helper = Helper::file(agent, &get.path, Use::Read)?;
     helper.send(&DataRequest::Get(get)).await?;
     loop {
         let reply = answer(&mut helper, reader).await?;
@@ -266,7 +274,7 @@ pub(crate) async fn list(
 ) -> Result<(), Failed> {
     absolute(&list.path)?;
     let mut left = list.max_entries;
-    let mut helper = Helper::files(agent, Path::new("/"))?;
+    let mut helper = Helper::files(agent, Path::new("/"), Use::Other)?;
     helper.send(&DataRequest::List(list)).await?;
     loop {
         let reply = answer(&mut helper, reader).await?;
@@ -294,7 +302,7 @@ pub(crate) async fn values(agent: &Agent, file: &Path) -> Result<Vec<u8>, Refusa
     let path = file
         .to_str()
         .ok_or_else(|| refusal(RefusalCode::Internal, "the values file's path is not UTF-8"))?;
-    let mut helper = Helper::files(agent, Path::new("/"))?;
+    let mut helper = Helper::files(agent, Path::new("/"), Use::Read)?;
     let get = GetFile {
         path: path.to_owned(),
         max_size: u64::try_from(MAX_VALUES).unwrap_or(u64::MAX),
@@ -320,7 +328,7 @@ pub(crate) async fn write_identity(agent: &Agent, put: PutIdentity) -> Result<()
     let mut limits = agent.config().limits.clone();
     limits.write = vec![dir.clone()];
     let args = [OsStr::new("identity"), dir.as_os_str()];
-    let mut helper = Helper::start(agent, &args, limits, Path::new("/"))?;
+    let mut helper = Helper::start(agent, &args, limits, Path::new("/"), Use::Other)?;
     // One file a frame: together they could be more than a frame takes.
     let files = put.files.into_iter().map(|file| PutIdentity {
         files: vec![file],
