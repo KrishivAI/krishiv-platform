@@ -37,7 +37,7 @@ use crate::server::{Encryption, Server};
 /// The time one mail may take, from the name's resolution to the server's word that it has the message.
 const DEADLINE: Duration = Duration::from_secs(10);
 
-/// The time the goodbye may take after that.
+/// The time the goodbye may take after that; no caller waits for it.
 const GOODBYE: Duration = Duration::from_millis(500);
 
 /// Why a mail was not sent: a closed list.
@@ -160,7 +160,8 @@ impl Sender {
             .any(|named| named.eq_ignore_ascii_case(host))
     }
 
-    /// Hands `mail` to `server`. `Ok` means that the server accepted it, not that it arrived.
+    /// Hands `mail` to `server`. `Ok` means that the server accepted it, not that it arrived; it is given at once, and
+    /// the goodbye is said in a task of its own.
     ///
     /// # Errors
     /// [`Failure`]: the step that failed.
@@ -180,8 +181,11 @@ impl Sender {
                 maybe_taken: given.load(Ordering::Relaxed) && failure.code.is_none(),
                 ..failure
             })?;
-        // Accepted: how the goodbye goes, and whether it is in time, changes nothing.
-        let _ = tokio::time::timeout(self.goodbye, connection.quit()).await;
+        // Accepted: no caller waits for the goodbye, or its own time limit could call a sent mail a timeout.
+        let goodbye = self.goodbye;
+        tokio::spawn(async move {
+            let _ = tokio::time::timeout(goodbye, connection.quit()).await;
+        });
         Ok(())
     }
 

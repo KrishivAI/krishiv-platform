@@ -710,10 +710,11 @@ macro_rules! entry {
         pub static $name: RouteEntry =
             RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit).phase(1).doc($doc);
     };
-    ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, optional_body) => {
+    ($(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr, console_session, optional_body) => {
         $(#[$meta])*
         pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, ORG_ADMIN, $audit)
             .phase(1)
+            .console_session()
             .optional_body()
             .doc($doc);
     };
@@ -792,7 +793,8 @@ entry!(
             "The person and the invitation.",
             schema::<AddedPerson>
         )]
-    )
+    ),
+    console_session
 );
 entry!(
     /// `GET /api/v1/org/people/{person}`.
@@ -867,6 +869,7 @@ entry!(
         Some(schema::<ResetSignIn>),
         &[Answer::json(200, "The reset code.", schema::<OneUseCode>)]
     ),
+    console_session,
     optional_body
 );
 entry!(
@@ -883,6 +886,7 @@ entry!(
         Some(schema::<ResetSignIn>),
         &[Answer::json(200, "The reset code.", schema::<OneUseCode>)]
     ),
+    console_session,
     optional_body
 );
 entry!(
@@ -900,7 +904,8 @@ entry!(
          `403 session_required`.",
         None,
         &[Answer::json(200, "The invitation.", schema::<OneUseCode>)]
-    )
+    ),
+    console_session
 );
 entry!(
     /// `GET /api/v1/org/people/{person}/owned`.

@@ -91,6 +91,17 @@ impl Stand {
     fn saw(&self, text: &str) -> bool {
         self.seen().iter().any(|(_, line)| line.contains(text))
     }
+
+    /// Waits for the goodbye, which is said after the sender has answered.
+    async fn goodbye(&self) -> TestResult {
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while !self.saw("QUIT") {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await?;
+        Ok(())
+    }
 }
 
 /// Talks to one client until it leaves; `true` when the client asked for STARTTLS.
@@ -262,7 +273,8 @@ async fn a_mail_goes_over_tls_and_over_starttls() -> TestResult {
         assert!(stand.saw("RCPT TO:<ana@example.com>"));
         assert!(stand.saw("Subject: Join Example"));
         // A line with one dot in the text does not end the message.
-        assert!(stand.saw("QUIT") && stand.saw(".."));
+        assert!(stand.saw(".."));
+        stand.goodbye().await?;
         let clear: Vec<_> = stand.seen().into_iter().filter(|(tls, _)| !tls).collect();
         let clear: Vec<_> = clear.iter().map(|(_, line)| line.as_str()).collect();
         let expected: &[&str] = if tls {
@@ -463,16 +475,12 @@ async fn a_server_that_says_nothing_is_a_timeout_and_a_silent_goodbye_is_not() -
     Ok(())
 }
 
-/// The goodbye has its own time: with one longer than the whole deadline, an accepted message still was sent.
+/// A caller's own time limit never ends in the goodbye: a server that is silent there has the message.
 #[tokio::test]
-async fn the_wait_for_the_goodbye_is_not_in_the_deadline() -> TestResult {
+async fn no_caller_waits_for_the_goodbye() -> TestResult {
     let stand = stand(reply("QUIT", "")).await?;
-    stand
-        .sender
-        .clone()
-        .with_goodbye(Duration::from_millis(2500))
-        .send(&server(Encryption::Starttls), &mail())
-        .await?;
-    assert!(stand.saw("QUIT"));
-    Ok(())
+    let sender = stand.sender.clone().with_goodbye(Duration::from_secs(600));
+    let to = server(Encryption::Starttls);
+    tokio::time::timeout(Duration::from_secs(60), sender.send(&to, &mail())).await??;
+    stand.goodbye().await
 }
