@@ -3,20 +3,14 @@
 import { sameSession } from "#lib/person.ts";
 import type { Check } from "./saved.ts";
 
-/** For a window that sends what was asked: cancelled before the request went out, it sends nothing. */
-export function unlessClosed(): { check: () => Check; close: (then: () => void) => void } {
-  let closed = false;
-  return {
-    check() {
-      const mine = sameSession();
-      return async (because) => {
-        await mine(because);
-        if (closed) throw because ?? new Error("The window was closed.");
-      };
-    },
-    close(then) {
-      closed = true;
-      then();
-    },
+/**
+ * For a window that sends what was asked: cancelled before the request went out, it sends nothing. `open` is the
+ * window's own state, which Cancel and Escape change at once; the dialog's `close` event comes only later.
+ */
+export function whileOpen(open: () => boolean): Check {
+  const mine = sameSession();
+  return async (because) => {
+    await mine(because);
+    if (!open()) throw because ?? new Error("The window was closed.");
   };
 }

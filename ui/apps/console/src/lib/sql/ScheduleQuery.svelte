@@ -24,7 +24,7 @@
   } from "#lib/jobs/form.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import ScheduleFields from "#lib/jobs/ScheduleFields.svelte";
-  import { unlessClosed } from "./closed.ts";
+  import { whileOpen } from "./closed.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -107,10 +107,10 @@
     };
   }
   type Sent = ReturnType<typeof sentNow>;
-  const open = unlessClosed();
+  let open = $state(true);
   const create = createMutation(() => ({
     mutationFn: async (sent: Sent) => {
-      const mine = open.check();
+      const mine = whileOpen(() => open);
       if (sent.table !== undefined) {
         await client.fetchQuery({ ...lookupQuery(sent.ws, sent.table, "table"), retry: false }).catch((e: unknown) => {
           throw e instanceof ApiError && e.status === 404 ? new NoSuchTable() : e;
@@ -160,13 +160,13 @@
 </script>
 
 <FormDialog
-  open
+  bind:open
   wide
   title={m.scheduleTitle()}
   action={create.isPending ? m.scheduling() : m.schedule()}
   busy={create.isPending}
   onsubmit={submit}
-  onclose={() => open.close(onclose)}
+  {onclose}
   notice={refused ? notice : undefined}
 >
   <Field label={m.name()} error={problems["/name"]}>

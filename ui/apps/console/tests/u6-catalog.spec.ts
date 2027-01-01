@@ -40,7 +40,7 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order",
     ready: "order",
     longReady: "order",
-    controls: 30,
+    controls: 23,
     part: ".cols li:nth-child(2)",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },

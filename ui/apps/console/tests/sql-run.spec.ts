@@ -89,6 +89,8 @@ test("Cancel while a run is being sent cancels that run once it has an id, not t
   script.holdRun = g.held;
   script.state = () => statement("running", { id: "st-2" });
   await page.getByRole("button", { name: "Run", exact: true }).click();
+  // On its way: cancelled before that, it would not be sent at all.
+  await expect.poll(() => calls.filter((c) => c.path.endsWith("/statements") && c.method === "POST").length).toBe(2);
   const cancel = page.getByRole("button", { name: /^Cancel/ });
   await cancel.click();
   await expect(cancel).toBeDisabled(); // "Cancelling…" until the run's id arrives and its cancel answers

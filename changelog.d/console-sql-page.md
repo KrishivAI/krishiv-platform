@@ -53,3 +53,6 @@
   (`LIMIT :amount`) and not for the field of a variant written with a space (`v :amount`). After a sign-out the console
   really asks who is signed in, and the sessions and tokens of the person before are not shown to the next one. In a
   table's Data, Cancel no longer reaches for the run before.
+- Fixed: signing out asks about unsaved work first, while you are still signed in. After that nothing holds the page, so
+  nothing of it, a new token's secret for example, stays for the next person. Cancel and Escape in the windows of Save
+  and Schedule hold from the moment they are pressed.

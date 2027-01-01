@@ -41,6 +41,7 @@ export const myProfile = (): string => msg("frame", "myProfile", "My profile");
 export const myTokens = (): string => msg("frame", "myTokens", "My tokens");
 export const signOut = (): string => msg("frame", "signOut", "Sign out");
 export const signOutEverywhere = (): string => msg("frame", "signOutEverywhere", "Sign out everywhere");
+export const signOutUnsaved = (): string => msg("frame", "signOutUnsaved", "Some of your work here is not saved, and signing out loses it. Sign out?");
 export const signOutFailed = (): string => msg("frame", "signOutFailed", "Sign-out did not finish: you are still signed in. Try again.");
 export const menuHome = (): string => msg("frame", "menuHome", "Home");
 export const menuData = (): string => msg("frame", "menuData", "Data");

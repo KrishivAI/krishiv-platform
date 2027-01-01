@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // A table's page: its head, Columns, Details and its comment.
 import { expect, test } from "@playwright/test";
-import { NOW, OBJECT_ORDER } from "./stubs";
+import { NOW, OBJECT_ORDER, stubApi } from "./stubs";
 import { fitsEverywhere } from "./widths";
 import { open, refusal, axe, fromMenu, tab, tabs, shownPart, factOf, ORDER_PAGE, LOOKUP } from "./catalog-page";
 import { TABLE_HISTORY } from "./table-history";
@@ -86,6 +86,25 @@ test.describe("Catalog explorer and object pages", () => {
     const patch = stubs.sent.find((s) => s.method === "PATCH");
     expect(patch?.request.headers()["if-match"]).toBe('"1"');
     expect(patch?.request.postDataJSON()).toEqual({ comment: "Orders, one row each." });
+  });
+
+  test("comment: Edit comment chosen before the table is read opens the field when it is", async ({ page }) => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => (answer = resolve));
+    const stubs = await stubApi(page, LOOKUP);
+    await page.route(
+      (url) => url.pathname.endsWith("/objects/tbl_order"),
+      async (route) => {
+        await held;
+        await route.fallback();
+      },
+    );
+    await page.goto(ORDER_PAGE);
+    await fromMenu(page, "Edit comment");
+    await expect(page.getByLabel("Comment")).toHaveCount(0);
+    answer();
+    await expect(page.getByLabel("Comment")).toBeFocused();
+    await stubs.settled();
   });
 
   test("comment: Edit comment chosen again keeps what was typed", async ({ page }) => {

@@ -1209,6 +1209,87 @@ test("a save or a schedule cancelled while the console asks who is signed in sen
   expect(jobs.count.asked).toBe(0);
 });
 
+for (const how of ["Cancel", "Escape"]) {
+  for (const what of ["Save", "Schedule"]) {
+    test(`${what}: ${how} holds at once, before the browser says the window is closed`, async ({ page }) => {
+      await stubApi(page);
+      await statements(page, {});
+      const writes = await savedQueries(page, {});
+      const jobs = await hold(page, "POST", `${WS}/jobs`);
+      jobs.answer();
+      await page.goto("/w/acme/sql");
+      await typeSql(page, "SELECT 1");
+      // The window's `close` event never comes to the page here, as if it were still on its way.
+      await page.evaluate(() => addEventListener("close", (e) => e.stopImmediatePropagation(), { capture: true }));
+      const me = await hold(page, "GET", "/api/v1/me");
+      await actions(page).getByRole("button", { name: what, exact: true }).click();
+      const dialog = page.getByRole("dialog");
+      await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+      if (what === "Schedule") await dialog.getByRole("radio", { name: "Only check" }).check();
+      const before = me.count.asked;
+      await dialog.getByRole("button", { name: what, exact: true }).click();
+      await expect.poll(() => me.count.asked).toBeGreaterThan(before);
+      if (how === "Cancel") await dialog.getByRole("button", { name: "Cancel" }).click();
+      else await page.keyboard.press("Escape");
+      await expect(dialog).toHaveCount(0);
+      me.answer();
+      await settle(page);
+      expect(writes).toEqual([]);
+      expect(jobs.count.asked).toBe(0);
+    });
+  }
+}
+
+for (const [from, path] of [
+  ["the menu", "/api/v1/auth/sign-out"],
+  ["the profile", "/api/v1/me/sessions:revoke-all"],
+] as const) {
+  test(`signing out from ${from} asks about an unsaved query first, and nothing holds the page after it`, async ({
+    page,
+  }) => {
+    const stubs = await stubApi(page);
+    await statements(page, {});
+    const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path === path).length;
+    const asked: string[] = [];
+    let yes = false;
+    page.on("dialog", (d) => {
+      asked.push(d.type());
+      void (yes ? d.accept() : d.dismiss());
+    });
+    await page.goto("/w/acme/sql");
+    await typeSql(page, "SELECT 'kept here only'");
+    await followLink(page, from === "the menu" ? "/me/tokens" : "/me");
+    await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveCount(0);
+    const signOut = async () => {
+      if (from === "the menu") {
+        const item = page.getByRole("menuitem", { name: "Sign out", exact: true });
+        // The menu stays open when the person chose to stay.
+        if (!(await item.isVisible())) await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
+        await item.click();
+        return;
+      }
+      const sure = page.getByRole("dialog", { name: "Sign out everywhere?" });
+      if (!(await sure.isVisible()))
+        await page
+          .getByRole("region", { name: "Where you are signed in" })
+          .getByRole("button", { name: "Sign out everywhere" })
+          .click();
+      await sure.getByRole("button", { name: "Sign out everywhere" }).click();
+    };
+    await signOut();
+    await expect.poll(() => asked).toEqual(["confirm"]);
+    await settle(page);
+    expect(posts()).toBe(0);
+    yes = true;
+    await signOut();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in");
+    expect(posts()).toBe(1);
+    // No question of the browser: the session is over, and the page must go.
+    expect(asked).toEqual(["confirm", "confirm"]);
+  });
+}
+
 test("the browser asks before it drops a new query that no file holds, whatever page shows", async ({ page }) => {
   await stubApi(page);
   await statements(page, {});
