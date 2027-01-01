@@ -13,7 +13,7 @@
 //!
 //! The admin service's `GetVersion`, `GetReadiness`, `ListQueries`, `GetResourceGroupConfig` and
 //! `ReplaceResourceGroupConfig` (the compute manager's calls) answer [`State::admin`], with `ListQueries` counting
-//! the running operations. `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
+//! the running operations. The console's cancel route cancels a running operation of the session it names; `ListSessions` and `KillSession` read and change [`State::admin_sessions`], two sessions
 //! a page. `ListResourceGroups` answers [`State::resource_groups`], two a page too, and refuses a page token it did
 //! not give.
 
@@ -193,6 +193,16 @@ pub struct State {
     pub admin: Admin,
     /// The sessions `ListSessions` gives; `KillSession` makes an open one `killed`.
     pub admin_sessions: Vec<AdminSession>,
+    /// More queries of `ListQueries`, beside the running operations. The cancel does not know them.
+    pub admin_queries: Vec<AdminQuery>,
+    /// Called before each answer of `ListQueries`, with how many it has answered: what changes between two lists.
+    pub before_queries: Option<fn(&mut State, usize)>,
+    /// The cancel of a query is done, and its answer is lost.
+    pub cancel_unanswered: bool,
+    /// The engine has no route for the cancel of a query.
+    pub no_cancel_route: bool,
+    /// How many `ListQueries` it has answered.
+    pub queries_answered: usize,
     /// The groups `ListResourceGroups` lists, in this order.
     pub resource_groups: Vec<ResourceGroup>,
     /// The admin service never answers `ListSessions`, as a stalled engine's.
@@ -1026,13 +1036,43 @@ impl UnaryService<ListQueriesRequest> for QueriesSvc {
         let page = usize::try_from(request.get_ref().page_size).unwrap_or(0);
         let mut state = self.0.lock();
         state.maintain();
-        let running = state
+        if let Some(change) = state.before_queries {
+            let answered = state.queries_answered;
+            change(&mut state, answered);
+        }
+        state.queries_answered += 1;
+        let mut running: Vec<AdminQuery> = state
             .ops
-            .values()
-            .filter(|o| o.state == OPERATION_STATE_RUNNING)
-            .count();
-        let queries = vec![AdminQuery {}; running.min(page)];
-        Box::pin(async move { Ok(Response::new(ListQueriesResponse { queries })) })
+            .iter()
+            .filter(|(_, o)| o.state == OPERATION_STATE_RUNNING)
+            .map(|(id, o)| AdminQuery {
+                query_id: id.clone(),
+                session_id: o.session.clone(),
+                // An owner is `user|groups`; the engine lists the user.
+                principal: state.owners.get(&o.session).map_or_else(String::new, |of| {
+                    of.split('|').next().unwrap_or_default().to_owned()
+                }),
+                state: "running".to_owned(),
+                text: o.text.clone(),
+                ..Default::default()
+            })
+            .chain(state.admin_queries.iter().cloned())
+            .collect();
+        running.sort_by(|a, b| a.query_id.cmp(&b.query_id));
+        let from: usize = request.get_ref().page_token.parse().unwrap_or(0);
+        let next = from.saturating_add(page);
+        let next_page_token = if next < running.len() {
+            next.to_string()
+        } else {
+            String::new()
+        };
+        let queries = running.into_iter().skip(from).take(page).collect();
+        Box::pin(async move {
+            Ok(Response::new(ListQueriesResponse {
+                queries,
+                next_page_token,
+            }))
+        })
     }
 }
 
@@ -1130,6 +1170,60 @@ impl UnaryService<GetResourceGroupConfigRequest> for GroupsSvc {
                 file_etag,
             }))
         })
+    }
+}
+
+/// The console's cancel of a query, `/api/internal/queries/<id>/cancel?session=<session>`.
+#[derive(Clone)]
+struct CancelRoute(Fake);
+
+impl NamedService for CancelRoute {
+    // A service is served under `/<name>/`: here the route's own prefix.
+    const NAME: &'static str = "api/internal/queries";
+}
+
+impl CancelRoute {
+    fn answer(&self, uri: &http::Uri) -> (http::StatusCode, &'static str) {
+        const NOT_THERE: (http::StatusCode, &str) =
+            (http::StatusCode::NOT_FOUND, r#"{"error":"not_running"}"#);
+        let mut state = self.0.lock();
+        if state.no_cancel_route {
+            // What the engine's gRPC server answers for a path it does not serve, but for its `grpc-status`.
+            return (http::StatusCode::OK, "");
+        }
+        let id = uri.path().rsplit('/').nth(1).unwrap_or_default();
+        let session = uri.query().and_then(|q| q.strip_prefix("session="));
+        let unanswered = state.cancel_unanswered;
+        match state.ops.get_mut(id) {
+            Some(op)
+                if op.state == OPERATION_STATE_RUNNING && Some(op.session.as_str()) == session =>
+            {
+                op.state = OPERATION_STATE_CANCELLED;
+                if unanswered {
+                    (http::StatusCode::BAD_GATEWAY, "the answer is lost")
+                } else {
+                    (http::StatusCode::OK, r#"{"cancelled":true}"#)
+                }
+            }
+            _ => NOT_THERE,
+        }
+    }
+}
+
+impl tower_service::Service<http::Request<Body>> for CancelRoute {
+    type Response = http::Response<Body>;
+    type Error = Infallible;
+    type Future = BoxFuture<Result<http::Response<Body>, Infallible>>;
+
+    fn poll_ready(&mut self, _cx: &mut Context<'_>) -> Poll<Result<(), Infallible>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, req: http::Request<Body>) -> Self::Future {
+        let (status, body) = self.answer(req.uri());
+        let mut answer = http::Response::new(Body::new(body.to_owned()));
+        *answer.status_mut() = status;
+        Box::pin(async move { Ok(answer) })
     }
 }
 
@@ -1371,6 +1465,7 @@ pub async fn serve_tls(
     tokio::spawn(async move {
         builder
             .add_service(AdminService(svc.clone()))
+            .add_service(CancelRoute(svc.clone()))
             .add_service(svc)
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
             .await
@@ -1390,6 +1485,7 @@ pub async fn serve() -> std::io::Result<(Fake, SocketAddr)> {
     tokio::spawn(async move {
         tonic::transport::Server::builder()
             .add_service(AdminService(svc.clone()))
+            .add_service(CancelRoute(svc.clone()))
             .add_service(svc)
             .serve_with_incoming(tokio_stream::wrappers::TcpListenerStream::new(listener))
             .await
