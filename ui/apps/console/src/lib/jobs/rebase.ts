@@ -154,12 +154,17 @@ function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
     return same(does(linked(t, there)), does(b)) && !!to.set(a.key, b.key);
   };
   const gone = () => was.filter((a) => !to.has(a.key) && !saved(now, a.key));
-  const added = () => now.filter((b) => !saved(was, b.key) && ![...to.values()].includes(b.key));
-  // Not while theirs may be one that was there before, by a new name.
+  const added = () => now.filter((b) => !saved(was, b.key) && !met.has(b.key) && ![...to.values()].includes(b.key));
+  // Whether theirs (`b`) may be `a` by a new name: a step not told yet may be any other such one, but no one that is
+  // told. Not when `a` has the name of another new one of theirs here: then it is that one.
+  const maybe = (a: TaskValues, b: TaskValues) => {
+    const open = (all: TaskValues[]) => (up: string) => (saved(all, up) ? "" : by(to)(up));
+    const mine = saved(v, a.key)?.key.trim();
+    return same(own(linked(a, open(gone()))), own(linked(b, open(added())))) && !added().some((o) => o.key === mine);
+  };
   const both = (t: TaskValues) => {
     const b = t.saved?.key ? undefined : added().find((o) => o.key === t.key.trim());
-    const bare = (o: TaskValues) => own(linked(o, () => ""));
-    if (!b || met.has(b.key) || gone().some((a) => same(bare(a), bare(b)))) return false;
+    if (!b || gone().some((a) => maybe(a, b))) return false;
     return one(t, b, here) && !!met.set(b.key, t.known);
   };
   const find = (): [TaskValues, TaskValues] | undefined => {
