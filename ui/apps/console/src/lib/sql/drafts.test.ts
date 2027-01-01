@@ -5,7 +5,7 @@ import { personIs } from "#lib/person.ts";
 import {
   addToDraft,
   changeJobsMade,
-  forgetJobOfQuery,
+  forgetJob,
   jobOfQuery,
   draftJobs,
   drafts,
@@ -153,10 +153,17 @@ it("jobs the browser's storage does not take are known while the console is open
   expect(jobOfQuery("asha", "q1")).toEqual(one);
   expect(jobOfQuery("asha", "q2")).toBeUndefined();
   expect(jobOfQuery("asha", undefined)).toBeUndefined();
-  changeJobsMade("asha", "mu", (held) => withJob(held, "query:three", { ...one, job: "job_3", query: "q3" }));
-  forgetJobOfQuery("asha", "q3");
-  changeJobsMade("asha", "mu", (held) => held);
-  expect(jobOfQuery("asha", "q3")).toBeUndefined();
+  const three = { ...one, job: "job_3", query: "q3" };
+  changeJobsMade("asha", "mu", (held) => withJob(held, "query:three", three));
+  // Made again under another name of the workspace: the old job's end is not the new one's.
+  const again = { ...three, job: "job_4" };
+  changeJobsMade("asha", "nu", (held) => withJob(held, "query:three", again));
+  forgetJob("asha", "mu", "query:three", three);
+  expect([jobsMade("asha", "mu"), jobOfQuery("asha", "q3")]).toEqual([{}, again]);
+  forgetJob("asha", "nu", "query:three", three);
+  expect(jobsMade("asha", "nu")).toEqual({ "query:three": again });
+  forgetJob("asha", "nu", "query:three", again);
+  expect([jobsMade("asha", "nu"), jobOfQuery("asha", "q3")]).toEqual([{}, undefined]);
   expect(jobOfQuery("ben", "q1")).toBeUndefined();
   // The new query ended: its job is not of the next one.
   endDraft("kappa");

@@ -40,9 +40,12 @@ const BY_QUERY = "";
 export const jobOfQuery = (person: string, id: string | undefined): Made | undefined =>
   id === undefined ? undefined : jobsMade(person, BY_QUERY)[id];
 
-/** Forgets the job of the saved query `id` by its id. */
-export const forgetJobOfQuery = (person: string, id: string): void =>
-  changeJobsMade(person, BY_QUERY, (held) => withoutJob(held, id));
+/** Forgets the job that is gone by its query's path and id. Another job made of the query since stays. */
+export function forgetJob(person: string, ws: string, path: string, gone: Made): void {
+  const without = (at: string) => (held: Jobs) => (held[at]?.job === gone.job ? withoutJob(held, at) : held);
+  changeJobsMade(person, ws, without(path));
+  if (gone.query) changeJobsMade(person, BY_QUERY, without(gone.query));
+}
 
 /** Changes them, whether the workspace shows or not, and tells the page that shows. */
 export function changeJobsMade(person: string, ws: string, change: (held: Jobs) => Jobs): void {

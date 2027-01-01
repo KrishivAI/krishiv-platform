@@ -119,7 +119,7 @@
     draftAsked,
     draftTurn,
     changeJobsMade,
-    forgetJobOfQuery,
+    forgetJob,
     jobOfQuery,
     draftValues,
     endDraft,
@@ -312,10 +312,6 @@
   const idOf = (w: string, path: string): string | undefined => ids[`${w}\n${path}`];
   // A saved query has its job also where its workspace got another name since.
   const made = $derived(jobs[file] ?? jobOfQuery(person, idOf(ws, file)));
-  function jobGone(gone: Made): void {
-    changeJobs(ws, (held) => withoutJob(held, file));
-    if (gone.query) forgetJobOfQuery(person, gone.query);
-  }
   const changeJobs = (w: string, change: (held: Jobs) => Jobs): void => changeJobsMade(person, w, change);
 
   /** What a query's values are kept under in `givenValues`: a file has no id. */
@@ -1187,7 +1183,8 @@
 {#snippet job(made: Made)}
   <Lazy load={() => import("#lib/sql/ScheduledJob.svelte")}>
     {#snippet children(ScheduledJob)}
-      <ScheduledJob {ws} {made} ongone={() => jobGone(made)} />
+      <!-- Each job has its own line: what one says when it is gone is not said of the next. -->
+      {#key made.job}<ScheduledJob {ws} {made} ongone={() => forgetJob(person, ws, file, made)} />{/key}
     {/snippet}
   </Lazy>
 {/snippet}

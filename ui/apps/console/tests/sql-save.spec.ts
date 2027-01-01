@@ -830,6 +830,41 @@ test("a saved query keeps its job after its workspace was renamed, by the new na
   await expect.poll(async () => (await kept()).map(([, jobs]) => jobs)).toEqual(["{}"]);
 });
 
+test("a job made again by the workspace's id stays when the one made by its name is found gone", async ({ page }) => {
+  const answers: Overrides = { ...SCHEDULING };
+  await stubApi(page, answers);
+  await page.clock.setFixedTime(new Date(NOW));
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  const schedule = actions(page).getByRole("button", { name: "Schedule" });
+  const link = page.getByRole("link", { name: "Monday to Friday, 06:30" });
+  const make = async (at: string) => {
+    await page.goto(`/w/${at}/sql/query:${NAME}`);
+    await expect(heading(page)).toHaveText(TITLE);
+    await schedule.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+    await dialog.getByRole("radio", { name: "Only check" }).check();
+    await dialog.getByRole("button", { name: "Schedule" }).click();
+    await expect(link).toBeVisible();
+  };
+  await make("acme");
+  answers[`POST ${WS}/jobs`] = { status: 201, json: { id: "job_2", name: NAME } };
+  answers[`GET ${WS}/jobs/job_2`] = SCHEDULING[`GET ${WS}/jobs/job_1`];
+  answers[`GET ${WS}/jobs/job_1`] = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } };
+  await make(WORKSPACES.items[0]?.id ?? "");
+
+  // By the name the old job is still known first. Its end is not the new one's.
+  const old = page.waitForResponse((r) => r.url().endsWith("/jobs/job_1") && r.status() === 404);
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await old;
+  await expect(link).toHaveAttribute("href", /\/jobs\/job_2$/);
+  await expect(schedule).toHaveCount(0);
+  await page.reload();
+  await expect(link).toHaveAttribute("href", /\/jobs\/job_2$/);
+  await expect(schedule).toHaveCount(0);
+});
+
 test("a schedule is not made when no workspace has the name of the page", async ({ page }) => {
   const stubs = await stubApi(page, { ...SCHEDULING });
   await page.clock.setFixedTime(new Date(NOW));
