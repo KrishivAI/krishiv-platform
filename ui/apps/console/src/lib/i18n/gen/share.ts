@@ -58,11 +58,6 @@ export const parentFailed = (values: { parent: string | number; reason: string |
 export const link = (): string => msg("share", "link", "Link");
 export const linkBody = (): string => msg("share", "linkBody", "The link opens it only for people with access.");
 export const levels = (): string => msg("share", "levels", "What each level allows");
-export const levelUse = (): string => msg("share", "levelUse", "Can use");
-export const levelView = (): string => msg("share", "levelView", "Can view");
-export const levelRun = (): string => msg("share", "levelRun", "Can run");
-export const levelEdit = (): string => msg("share", "levelEdit", "Can edit");
-export const levelManage = (): string => msg("share", "levelManage", "Can manage");
 export const levelUseBody = (): string => msg("share", "levelUseBody", "Use it for their own work.");
 export const levelUseParentBody = (): string => msg("share", "levelUseParentBody", "Open it and see in it what is shared with them.");
 export const levelViewParentBody = (): string => msg("share", "levelViewParentBody", "Open it and read everything in it, also what is added later.");

@@ -2,9 +2,10 @@
 // Copyright 2026 Krishiv AI
 // The only module that touches browser storage (ESLint refuses it elsewhere). It holds layout state and nothing
 // secret: the last workspace, the compute chosen in each workspace's picker, each person's open tabs of the SQL
-// editor in each workspace (paths, never a query's text) and the jobs they made from the queries there (ids and times), the level last given in the Share dialog for each kind of object, the
-// columns chosen in each table, the widths of the page's sections, the one-reload flag of a missing chunk, and the workspaces whose setup page Home already
-// opened since the last sign-in.
+// editor in each workspace (paths, never a query's text) and the jobs they made from the queries there (ids and times),
+// the level last given in the Share dialog for each kind of object, the columns chosen in each table, the widths of the
+// page's sections, the one-reload flag of a missing chunk, the workspaces whose setup page Home already opened since the
+// last sign-in, and the ids of the statements dashboards ran here.
 // Storage may be off (a private window, a policy), so every call survives an exception.
 
 const LAST_WORKSPACE = "krishiv.lastWorkspace";
@@ -16,6 +17,7 @@ const SHARE_LEVEL = "krishiv.shareLevel.";
 const COLUMNS = "krishiv.columns.";
 const SECTIONS = "krishiv.sections";
 const SETUP_SHOWN = "krishiv.setupShown";
+const DASHBOARD_RUNS = "krishiv.dashboardRuns";
 
 function read(store: () => Storage, key: string): string | null {
   try {
@@ -110,6 +112,20 @@ export function takeChunkReload(url: string): boolean {
   if (read(session, CHUNK_RELOADED) === url) return false;
   write(session, CHUNK_RELOADED, url);
   return true;
+}
+
+/** The query history shows the newest 50 of a person; a dashboard may have 48 charts. */
+const RUNS_KEPT = 500;
+
+/** The ids of the queries that dashboards ran in this browser. The query history does not say that a dashboard ran one. */
+export function dashboardRuns(): ReadonlySet<string> {
+  return new Set((read(local, DASHBOARD_RUNS) ?? "").split("\n").filter(Boolean));
+}
+
+export function rememberDashboardRuns(ids: readonly string[]): void {
+  const held = dashboardRuns();
+  const added = ids.filter((id) => !held.has(id));
+  if (added.length > 0) write(local, DASHBOARD_RUNS, [...held, ...added].slice(-RUNS_KEPT).join("\n"));
 }
 
 /** `url` loaded: a later failure there may reload once again. */

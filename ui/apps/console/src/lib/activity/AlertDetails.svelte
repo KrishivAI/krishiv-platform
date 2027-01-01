@@ -12,7 +12,7 @@
   import { alertView } from "#lib/alerts/state.ts";
   import { everyText } from "#lib/alerts/text.ts";
   import { ApiError } from "#lib/api/client.ts";
-  import { savedQueryQuery } from "#lib/dashboards/edit-queries.ts";
+  import { savedQueryQuery } from "#lib/dashboards/saved.ts";
   import { forget } from "#lib/forget.ts";
   import { capital } from "#lib/format.ts";
   import { title } from "#lib/i18n/gen/activity.ts";

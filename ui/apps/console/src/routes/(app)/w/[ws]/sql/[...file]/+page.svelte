@@ -596,7 +596,7 @@
   /** Reads a saved query afresh: the text shown is the one its next save goes over. */
   async function readQuery(w: string, path: string, name: string, target: { io?: SaveIo }) {
     const [{ savedQueryQuery, sqlOf }, { readQuery: readText }] = await Promise.all([
-      loadPart(() => import("#lib/dashboards/edit-queries.ts")),
+      loadPart(() => import("#lib/dashboards/saved.ts")),
       loadPart(() => import("#lib/alerts/query.ts")),
     ]);
     const found = await client.fetchQuery({ ...savedQueryQuery(w, name), staleTime: 0 });
@@ -1084,7 +1084,7 @@
         cancelling = false;
         return;
       }
-      const st = await runStatement(ws, p.text, p.compute, undefined, p.tag, p.parameters);
+      const st = await runStatement(ws, p.text, p.compute, { tag: p.tag, parameters: p.parameters });
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);
       runId = st.id;

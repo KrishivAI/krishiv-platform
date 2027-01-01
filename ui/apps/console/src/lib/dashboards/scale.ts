@@ -115,3 +115,11 @@ export function barPath(from: number, to: number, y: number, thick: number): str
   const n = (v: number) => v.toFixed(1);
   return `M${n(from)} ${n(y)}H${n(to - s)}Q${n(to)} ${n(y)} ${n(to)} ${n(y + r)}V${n(y + thick - r)}Q${n(to)} ${n(y + thick)} ${n(to - s)} ${n(y + thick)}H${n(from)}Z`;
 }
+
+/** An upright bar from the baseline `from` to `to` (both from the top), its data end rounded by up to 4 px. */
+export function columnPath(from: number, to: number, x: number, thick: number): string {
+  const r = Math.min(4, Math.abs(to - from), thick / 2);
+  const s = Math.sign(to - from) * r;
+  const n = (v: number) => v.toFixed(1);
+  return `M${n(x)} ${n(from)}V${n(to - s)}Q${n(x)} ${n(to)} ${n(x + r)} ${n(to)}H${n(x + thick - r)}Q${n(x + thick)} ${n(to)} ${n(x + thick)} ${n(to - s)}V${n(from)}Z`;
+}

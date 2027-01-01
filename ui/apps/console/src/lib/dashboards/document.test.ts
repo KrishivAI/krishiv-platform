@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { hasRows, phoneOrder, readDashboard, variablePlaces } from "./document.ts";
+import { computeKey, computeOf, hasRows, readDashboard, variablePlaces } from "./document.ts";
 
 const panel = (id: string, x: number, y: number, type: string) => ({
   id,
@@ -11,13 +11,30 @@ const panel = (id: string, x: number, y: number, type: string) => ({
   viz: { type },
 });
 
+describe("computeOf", () => {
+  it("is the dashboard's own, else the one named default, and no other", () => {
+    const d = readDashboard({ panels: [] });
+    expect(computeOf({ ...d, compute: "bi" }, ["default"])).toBe("bi");
+    expect(computeOf(d, ["bi", "default"])).toBe("default");
+    expect(computeOf(d, ["bi", "Default"])).toBe("Default");
+    expect(computeOf(d, ["bi"])).toBeUndefined();
+  });
+});
+
+describe("computeKey", () => {
+  it("is one for the names the server takes for one compute", () => {
+    expect(computeKey("ETL")).toBe(computeKey("etl"));
+    expect(computeKey("E\u0301TL")).toBe(computeKey("\u00e9tl"));
+    expect(computeKey("etl-m")).not.toBe(computeKey("etl_m"));
+  });
+});
+
 describe("readDashboard", () => {
   it("puts the panels in reading order, and the numbers first on a phone", () => {
     const d = readDashboard({
       panels: [panel("c", 0, 4, "number"), panel("b", 6, 0, "line"), panel("a", 0, 0, "table")],
     });
     expect(d.panels.map((p) => p.id)).toEqual(["a", "b", "c"]);
-    expect(phoneOrder(d.panels).map((p) => p.id)).toEqual(["c", "a", "b"]);
   });
 
   it("reads a document it does not know without failing", () => {

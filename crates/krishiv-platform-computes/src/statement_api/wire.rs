@@ -38,6 +38,10 @@ pub struct RunRequest {
     #[serde(default)]
     #[schema(min_length = 1, max_length = 128)]
     pub query_tag: Option<String>,
+    /// The statement may only read, whatever you may do: one that would change anything is refused and changes
+    /// nothing.
+    #[serde(default)]
+    pub read_only: bool,
     /// Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
     #[serde(default)]
     pub wait_timeout: Option<u32>,
@@ -56,6 +60,7 @@ impl std::fmt::Debug for RunRequest {
                 &self.positional_parameters.as_ref().map(Vec::len),
             )
             .field("query_tag", &self.query_tag)
+            .field("read_only", &self.read_only)
             .field("wait_timeout", &self.wait_timeout)
             .finish()
     }
