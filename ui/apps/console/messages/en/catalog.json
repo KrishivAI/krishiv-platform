@@ -199,5 +199,6 @@
   "connectedChange": "Last change",
   "connectedAccess": "Who has access",
   "sampleFirst": "First {count} rows",
+  "openTags": "Tags",
   "openSecrets": "Secrets"
 }
