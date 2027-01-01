@@ -3,7 +3,7 @@
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../api/client";
-import { idAt, pipelineQuery, pipelinesQuery, runQuery, versionQuery, versionsQuery } from "./queries";
+import { idAt, keepPipeline, pipelineQuery, pipelinesQuery, runQuery, versionQuery, versionsQuery } from "./queries";
 
 // Loaded when a read is first refused: the tests wait for what it does, not for its loading.
 beforeAll(() => import("./forget"));
@@ -306,6 +306,19 @@ describe("a pipeline that is gone", () => {
     expect(names()).toEqual(left);
     end();
   });
+});
+
+it("the answer to a change is kept at every address the pipeline was read by, and at no other", () => {
+  const client = new QueryClient();
+  const TWO = { id: "pl_2", name: "devices" };
+  const at = (address: string) => client.getQueryData(pipelineQuery(WS, address).queryKey);
+  client.setQueryData(pipelineQuery(WS, "orders").queryKey, ONE as never);
+  client.setQueryData(pipelineQuery(WS, "devices").queryKey, TWO as never);
+  client.setQueryData(versionQuery(WS, "pl_1", 3).queryKey, { id: "pl_1" } as never);
+  const now = { ...ONE, state: "paused" };
+  keepPipeline(client, WS, now as never);
+  expect([at("pl_1"), at("orders"), at("devices"), at("other")]).toEqual([now, now, TWO, undefined]);
+  expect(client.getQueryData(versionQuery(WS, "pl_1", 3).queryKey)).toEqual({ id: "pl_1" });
 });
 
 it("a pipeline is known by what was read at its address, or by an address that is an id", () => {

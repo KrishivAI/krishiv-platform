@@ -37,7 +37,7 @@
     yamlLine,
   } from "./model.ts";
   import type { Pipeline, PipelineFile, PipelinePlan, Problem } from "./model.ts";
-  import { checkPipeline, patchPipeline, pipelineQuery, pipelinesKey, versionQuery } from "./queries.ts";
+  import { checkPipeline, keepPipeline, patchPipeline, pipelineQuery, pipelinesKey, versionQuery } from "./queries.ts";
   import Outline from "./Outline.svelte";
   import { principalInside } from "./people.ts";
   import { changeText, kindText, pathText } from "./text.ts";
@@ -223,7 +223,7 @@
       base = made;
       saved = sent;
       conflict = undefined;
-      client.setQueryData(pipelineQuery(ws, made.id).queryKey, made);
+      keepPipeline(client, ws, made);
       void client.invalidateQueries({ queryKey: [...pipelinesKey(ws), "list"], refetchType: "none" });
       void client.invalidateQueries({ queryKey: [...pipelinesKey(ws), made.id, "versions"], refetchType: "none" });
       said = m.savedAs({ number: String(made.current_version) });

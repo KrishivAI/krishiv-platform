@@ -30,6 +30,7 @@
   import {
     graphQuery,
     idAt,
+    keepPipeline,
     liveRunsQuery,
     pausePipeline,
     pipelineQuery,
@@ -169,7 +170,7 @@
     onSuccess: (done: Done, sent: Of & { verb: Verb }) => {
       if (sent.verb === "run") runKey.done();
       else if (sent.verb !== "restore") holdKey.done();
-      if (done.now) client.setQueryData(pipelineQuery(sent.ws, sent.id).queryKey, done.now);
+      if (done.now) keepPipeline(client, sent.ws, done.now);
       if (done.run && isShown(sent)) queued = done.run.id;
     },
     onError: (error: Error, sent: Of & { verb: Verb }) => {

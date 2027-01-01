@@ -92,6 +92,19 @@ export const pipelineQuery = (ws: string, pipeline: string) => ({
   queryFn: readOf(ws, () => readPipeline(ws, pipeline)),
 });
 
+/** Keeps what a change of a pipeline answered at every address it was read by: a page opened by its name reads that one,
+ *  and the next read may fail. */
+export function keepPipeline(client: QueryClient, ws: string, now: Pipeline): void {
+  client.setQueryData(pipelineQuery(ws, now.id).queryKey, now);
+  client.setQueriesData<Pipeline>(
+    {
+      queryKey: pipelinesKey(ws),
+      predicate: ({ queryKey, state }) => queryKey.length === 4 && (state.data as Pipeline | undefined)?.id === now.id,
+    },
+    now,
+  );
+}
+
 const ID = /^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 
 /** The id of the pipeline at the address `at`, which was read as `read`. Its versions and runs are read by it, and what

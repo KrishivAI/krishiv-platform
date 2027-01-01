@@ -259,6 +259,21 @@ test.describe("a pipeline", () => {
     expect(parts).toEqual([]);
   });
 
+  test("opened by its name, it is paused at once, also when it cannot be read again", async ({ page }) => {
+    const NAMED = `${PIPELINES}/orders_daily`;
+    const overrides: Overrides = {
+      [`GET ${NAMED}`]: { json: ORDERS },
+      [`POST ${ONE}:pause`]: { json: { ...ORDERS, state: "paused" } },
+    };
+    const stubs = await open(page, `${LIST}/orders_daily`, overrides);
+    await page.getByRole("button", { name: /More/ }).click();
+    overrides[`GET ${NAMED}`] = refusal(503, "KRISHIV_UNAVAILABLE", "Not now.");
+    await page.getByRole("menuitem", { name: "Pause" }).click();
+    await expect.poll(() => stubs.sent.map((s) => s.path)).toContain(`${ONE}:pause`);
+    await stubs.settled();
+    await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
+  });
+
   test("a pipeline that is not there says so", async ({ page }) => {
     await open(page, `${LIST}/pl_none`, {
       [`GET ${PIPELINES}/pl_none`]: refusal(404, "KRISHIV_NOT_FOUND", "Not found."),
@@ -585,6 +600,64 @@ test.describe("the editor", () => {
       overrides[`GET ${ONE}${rest}`] = refusal(404, "KRISHIV_NOT_FOUND", "Not found.");
     await readAgain(page, 120);
     await expect(editorText(page, "sql/orders.sql")).toHaveCount(0);
+  });
+
+  test("opened again by a name that is another one's now, the text is the other one's", async ({ page }) => {
+    const other = { ...ORDERS, id: "pl_other", name: "orders_new", current_version: 1 };
+    const overrides: Overrides = {
+      [`GET ${PIPELINES}/orders_daily`]: { json: ORDERS },
+      [`GET ${PIPELINES}/pl_other`]: { json: other },
+      [`GET ${PIPELINES}/pl_other/versions/1`]: {
+        json: { ...version(1, "saved"), files: [{ path: "sql/other.sql", content: "SELECT 'the other'" }] },
+      },
+    };
+    const stubs = await open(page, `${LIST}/orders_daily/edit`, overrides);
+    await expect(files(page).getByText("orders.sql")).toBeVisible();
+    await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Jobs", exact: true }).click();
+    await expect(files(page)).toHaveCount(0);
+    await stubs.settled();
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route(
+      (url) => url.pathname === `${PIPELINES}/orders_daily`,
+      async (route) => {
+        await held;
+        return route.fulfill({ json: other });
+      },
+    );
+    await page.goBack();
+    await expect(page).toHaveURL(/orders_daily\/edit$/);
+    // Whose files they are is not known yet.
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+    await expect(files(page)).toHaveCount(0);
+    answer();
+    await expect(files(page).getByText("other.sql")).toBeVisible();
+    await expect(page).toHaveTitle(/orders_new/);
+  });
+
+  test("files read by its id before do not come back once its name says that they may not be read", async ({
+    page,
+  }) => {
+    const overrides: Overrides = {};
+    const stubs = await open(page, EDIT, overrides);
+    await expect(files(page).getByText("orders.sql")).toBeVisible();
+    await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Jobs", exact: true }).click();
+    await expect(files(page)).toHaveCount(0);
+    await stubs.settled();
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 20_000));
+    overrides[`GET ${PIPELINES}/orders_daily`] = { json: { ...ORDERS, current_version: 4, version: 8 } };
+    overrides[`GET ${ONE}/versions/4`] = { json: version(4, "saved") };
+    await page.evaluate((href) => {
+      const a = document.createElement("a");
+      a.href = href;
+      a.textContent = "by its name";
+      document.querySelector(".k-main")?.append(a);
+    }, `${LIST}/orders_daily/edit`);
+    await page.getByRole("link", { name: "by its name" }).click();
+    await expect(page.getByText("You cannot see the files")).toBeVisible();
+    await stubs.settled();
+    await expect(files(page)).toHaveCount(0);
   });
 
   test("typed text that is hidden is not left without a question", async ({ page }) => {

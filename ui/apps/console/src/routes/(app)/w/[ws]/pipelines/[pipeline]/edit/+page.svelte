@@ -65,12 +65,18 @@
       (from !== undefined && earlier.data !== undefined && !earlier.data.files),
   );
   function begin(of: Pipeline, files: NonNullable<typeof start>["files"]): void {
-    client.setQueryData(pipelineQuery(ws, of.id).queryKey, (now) => now ?? of);
+    // What is known of it by its id may be from before this read, and then its files with it.
+    const { queryKey } = pipelineQuery(ws, of.id);
+    const updatedAt = pipeline.dataUpdatedAt;
+    if (updatedAt > (client.getQueryState(queryKey)?.dataUpdatedAt ?? 0))
+      client.setQueryData(queryKey, of, { updatedAt });
     start = { at, pipeline: of, files };
   }
   $effect(() => {
     if (refused) start = undefined;
     else if (!pipeline.data) return;
+    // The name may be another one's since it was read: the answer on its way says whose text this is.
+    else if (start?.at !== at && pipeline.isFetching) return;
     else if (withheld) {
       if (start?.at !== at || start.files) begin(pipeline.data, undefined);
     } else if (ready && current.data && (start?.at !== at || !start.files)) begin(pipeline.data, current.data.files);

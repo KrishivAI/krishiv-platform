@@ -11,7 +11,7 @@
   import Field from "#lib/ui/Field.svelte";
   import HelpTip from "#lib/ui/HelpTip.svelte";
   import type { Pipeline } from "./model.ts";
-  import { patchPipeline, pipelineQuery, pipelinesKey } from "./queries.ts";
+  import { keepPipeline, patchPipeline, pipelinesKey } from "./queries.ts";
   import { principalText } from "./people.ts";
 
   let {
@@ -37,7 +37,7 @@
   const save = createMutation(() => ({
     mutationFn: (o: { name: string; description: string }) => patchPipeline(ws, pipeline, o),
     onSuccess: (now) => {
-      client.setQueryData(pipelineQuery(ws, pipeline.id).queryKey, now);
+      keepPipeline(client, ws, now);
       name = now.name;
       description = now.description ?? "";
     },
