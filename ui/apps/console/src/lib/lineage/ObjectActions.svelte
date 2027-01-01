@@ -1,11 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- Rename and Drop for a table or a view, each with what the change would affect. Drop goes with the version the page
-     showed: a 412 reads the object again. The server decides who may do either. -->
+     showed: a 412 reads the object again. The server decides who may do either. With `ask` they are opened from the page's
+     own menu and there are no buttons here. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { useQueryClient } from "@tanstack/svelte-query";
-  import { onDestroy } from "svelte";
+  import { onDestroy, untrack } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
   import { addressOf } from "#lib/catalog/address.ts";
@@ -16,7 +17,19 @@
   import ImpactNotice from "./ImpactNotice.svelte";
   import { type DropAnswer, dropObject, nodeKey, renameObject } from "./lineage.ts";
 
-  let { ws, o, ondropped }: { ws: string; o: ObjectItem; ondropped: (answer: DropAnswer) => void } = $props();
+  type What = "rename" | "drop";
+  let {
+    ws,
+    o,
+    ask,
+    ondropped,
+  }: {
+    ws: string;
+    o: ObjectItem;
+    /** What the page's menu asked for; a new object each time. */
+    ask?: { what: What };
+    ondropped: (answer: DropAnswer) => void;
+  } = $props();
 
   const client = useQueryClient();
   const id = $props.id();
@@ -38,12 +51,17 @@
           : m.renameFailed(),
   );
 
-  function open(which: "rename" | "drop") {
+  function open(which: What) {
     failed = undefined;
     name = o.name;
     if (which === "rename") renaming = true;
     else dropping = true;
   }
+
+  $effect(() => {
+    const what = ask?.what;
+    if (what) untrack(() => open(what));
+  });
 
   // Set once the page of this object was left: a late answer then changes what is cached, not where the user is.
   let gone = false;
@@ -93,10 +111,12 @@
   }
 </script>
 
-<div class="a-row">
-  <button class="k-btn k-btn--sm" type="button" onclick={() => open("rename")}>{m.rename()}</button>
-  <button class="k-btn k-btn--sm" type="button" onclick={() => open("drop")}>{m.drop()}</button>
-</div>
+{#if !ask}
+  <div class="a-row">
+    <button class="k-btn k-btn--sm" type="button" onclick={() => open("rename")}>{m.rename()}</button>
+    <button class="k-btn k-btn--sm" type="button" onclick={() => open("drop")}>{m.drop()}</button>
+  </div>
+{/if}
 
 <Confirm
   bind:open={renaming}

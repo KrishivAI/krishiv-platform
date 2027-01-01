@@ -3,7 +3,8 @@
 // The frame when a session ends: sign-out, a 401, and a restricted session's 403.
 import { expect, test } from "@playwright/test";
 import { answerWith, CHALLENGE, ENROLLED, standInPasskey } from "./auth-helpers";
-import { type Overrides, stubApi } from "./stubs";
+import { editPage, SALES_PAGE } from "./dashboards-stubs";
+import { NOW, type Overrides, stubApi } from "./stubs";
 
 for (const [item, path] of [
   ["Sign out", "/api/v1/auth/sign-out"],
@@ -37,6 +38,67 @@ test("a sign-out the server did not finish stays, says so and quotes the support
   await expect(alert).toContainText("s-500");
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
+
+for (const [what, path, field, overrides] of [
+  ["a dashboard", `${SALES_PAGE}/edit`, "Title", editPage()],
+  ["a pipeline", "/w/acme/pipelines/pl_orders/edit", "Text of sql/orders.sql", {}],
+] as const) {
+  test(`signing out of ${what} with unsaved changes: nothing changes meanwhile, and the browser does not ask again`, async ({
+    page,
+  }) => {
+    await page.clock.setFixedTime(new Date(NOW));
+    const stubs = await stubApi(page, overrides);
+    const asked: string[] = [];
+    page.on("dialog", (d) => {
+      asked.push(d.type());
+      // The browser's own question is answered with Stay.
+      void (d.type() === "confirm" ? d.accept() : d.dismiss());
+    });
+    let answers: ((status: number) => void)[] = [];
+    await page.route("**/api/v1/auth/sign-out", async (route) => {
+      const status = await new Promise<number>((r) => answers.push(r));
+      await route.fulfill({ status, json: { error: { code: "internal", message: "failed" } } });
+    });
+    await page.goto(path);
+    await stubs.settled();
+    if (what === "a pipeline")
+      await page.getByRole("region", { name: "Files", exact: true }).getByText("orders.sql").click();
+    const text = page.getByRole("textbox", { name: field, exact: true });
+    await text.click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type("half done");
+    const signOut = async () => {
+      const item = page.getByRole("menuitem", { name: "Sign out", exact: true });
+      if (!(await item.isVisible())) await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
+      await item.click();
+      await expect.poll(() => answers.length).toBe(1);
+    };
+    await signOut();
+    expect(asked).toEqual(["confirm"]);
+    // The page waits for the answer: neither the keys nor the pointer reach it.
+    const box = await page.locator("main").boundingBox();
+    await page.mouse.click((box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + (box?.height ?? 0) / 2);
+    await page.keyboard.type("lost");
+    await page.keyboard.press("Control+z");
+    answers.pop()?.(500);
+    // Still signed in: the page is as it was, and can be changed again.
+    await expect(page.getByRole("alert")).toContainText("Sign-out did not finish");
+    const read = async () => (what === "a dashboard" ? await text.inputValue() : await text.innerText());
+    expect(await read()).toContain("half done");
+    expect(await read()).not.toContain("lost");
+    await page.keyboard.press("Escape");
+    await text.click();
+    await page.keyboard.press("Control+End");
+    await page.keyboard.type(" again");
+    await expect.poll(read).toContain("half done again");
+    answers = [];
+    await signOut();
+    answers.pop()?.(401);
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in");
+    expect(asked).toEqual(["confirm", "confirm"]);
+  });
+}
 
 test("a sign-out answered 401 (no session left) goes to the sign-in page", async ({ page }) => {
   const stubs = await stubApi(page, {
