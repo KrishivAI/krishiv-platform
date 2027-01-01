@@ -160,6 +160,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -256,6 +265,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -412,6 +430,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -781,6 +808,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -883,6 +919,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -975,6 +1020,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1063,6 +1117,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -1336,6 +1399,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1427,6 +1499,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -1514,6 +1595,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -2561,6 +2651,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2629,6 +2728,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -2715,6 +2823,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2783,6 +2900,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -2867,6 +2993,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -2938,6 +3073,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -3109,6 +3253,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -3259,6 +3412,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -3335,6 +3497,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -3452,6 +3623,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -3596,6 +3776,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -3669,6 +3858,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -3810,6 +4008,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -3981,6 +4188,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -4066,6 +4282,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -4205,6 +4430,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -4298,6 +4532,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -4459,6 +4702,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -4609,6 +4861,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -4806,6 +5067,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -4876,6 +5146,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -4971,6 +5250,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5048,6 +5336,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -5133,6 +5430,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5210,6 +5516,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -5367,6 +5682,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -5538,6 +5862,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -5623,6 +5956,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -5762,6 +6104,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -5860,6 +6211,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -5938,6 +6298,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -6117,6 +6486,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -6202,6 +6580,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -6357,6 +6744,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -6443,6 +6839,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -6579,6 +6984,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -6775,6 +7189,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -6864,6 +7287,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -6935,6 +7367,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -7017,6 +7458,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -7109,6 +7559,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -7299,6 +7758,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -7384,6 +7852,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -7521,6 +7998,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -7698,6 +8184,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -7783,6 +8278,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -7918,6 +8422,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -8113,6 +8626,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -8202,6 +8724,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8270,6 +8801,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -8409,6 +8949,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -8506,6 +9055,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -8583,6 +9141,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -8668,6 +9235,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -8744,6 +9320,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -8903,6 +9488,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -9123,6 +9717,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -9208,6 +9811,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -9470,6 +10082,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -9593,6 +10214,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -9747,6 +10377,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -10045,6 +10684,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -10213,6 +10861,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -11123,6 +11780,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -11221,6 +11887,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -11282,6 +11957,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -12279,6 +12963,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -12367,6 +13060,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -12475,6 +13177,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -12747,6 +13458,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -13222,6 +13942,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -13518,6 +14247,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13667,6 +14405,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -13882,6 +14629,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -13982,6 +14738,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -14068,6 +14833,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -14575,6 +15349,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -14662,6 +15445,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -14766,6 +15558,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -14862,6 +15663,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -15060,6 +15870,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -16525,6 +17344,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -16740,6 +17568,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -16849,6 +17686,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -16966,6 +17812,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -17075,6 +17930,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -18417,6 +19281,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -18561,6 +19434,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -19109,6 +19991,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -19290,6 +20181,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -19390,6 +20290,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -19564,6 +20473,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -19776,6 +20694,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -19968,6 +20895,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -20069,6 +21005,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -20223,6 +21168,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -20439,6 +21393,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -20600,6 +21563,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -20892,6 +21864,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -21476,6 +22457,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -21653,6 +22643,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -21748,6 +22747,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -21902,6 +22910,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -22122,6 +23139,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -22252,6 +23278,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -22366,6 +23401,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -22451,6 +23495,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -22970,6 +24023,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -23130,6 +24192,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -23284,6 +24355,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -23378,6 +24458,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -23564,6 +24653,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -23702,6 +24800,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -23808,6 +24915,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -24757,6 +25873,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -24842,6 +25967,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -25015,6 +26149,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -25100,6 +26243,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -25258,6 +26410,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -25392,6 +26553,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -25476,6 +26646,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -25774,6 +26953,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -25868,6 +27056,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -25986,6 +27183,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -26188,6 +27394,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -26373,6 +27588,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -26474,6 +27698,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -26571,6 +27804,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -27036,6 +28278,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -27111,6 +28362,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -28180,6 +29440,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -28278,6 +29547,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -28608,6 +29886,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "requestBody": {
@@ -28710,6 +29997,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -28798,6 +30094,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"
@@ -28943,6 +30248,15 @@
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token.",
+            "in": "header",
+            "name": "X-Krishiv-Expected-Person",
             "required": false,
             "schema": {
               "type": "string"

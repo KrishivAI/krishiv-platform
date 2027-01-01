@@ -15,6 +15,7 @@
   import { untrack } from "svelte";
   import { api, body } from "#lib/api/client.ts";
   import type { components } from "#lib/api/schema.gen.ts";
+  import { readPersonAgain } from "#lib/person.ts";
   import * as m from "#lib/i18n/gen/auth.ts";
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -61,10 +62,14 @@
     }
   });
 
+  // Somebody else may have been signed in on this page before: what is sent from here on is for the one who is now.
+  const known = readPersonAgain();
+
   async function step(credential: Credential, work: () => Promise<void>) {
     busy = true;
     error = undefined;
     try {
+      await known;
       await work();
     } catch (e) {
       if (e instanceof SessionEnded) return onSessionEnded();

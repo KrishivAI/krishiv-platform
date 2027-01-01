@@ -15672,6 +15672,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -15764,6 +15766,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -15839,6 +15843,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -15877,6 +15883,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -15919,6 +15927,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -15959,6 +15969,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -15997,6 +16009,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -16035,6 +16049,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -16075,6 +16091,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -16114,6 +16132,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -16195,6 +16215,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -16234,6 +16256,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -16316,6 +16340,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -16355,6 +16381,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -16436,6 +16464,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -16475,6 +16505,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -16554,6 +16586,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -16594,6 +16628,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -16628,6 +16664,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -16702,6 +16740,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -16789,6 +16829,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -16869,6 +16911,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -16908,6 +16952,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -17001,6 +17047,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -17044,6 +17092,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -17085,6 +17135,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -17126,6 +17178,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -17171,6 +17225,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -17382,6 +17438,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -17495,6 +17553,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -17534,6 +17594,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -17581,6 +17643,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -17632,6 +17696,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -17713,6 +17779,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -17753,6 +17821,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -17828,6 +17898,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -17872,6 +17944,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -17908,6 +17982,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -17989,6 +18065,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -18069,6 +18147,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18108,6 +18188,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18155,6 +18237,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18235,6 +18319,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The id, not a name. */
@@ -18352,6 +18438,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -18432,6 +18520,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18525,6 +18615,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18564,6 +18656,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18609,6 +18703,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18650,6 +18746,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18691,6 +18789,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18736,6 +18836,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18816,6 +18918,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -18901,6 +19005,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -18989,6 +19095,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -19069,6 +19177,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -19108,6 +19218,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -19201,6 +19313,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -19244,6 +19358,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -19331,6 +19447,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -19374,6 +19492,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -19415,6 +19535,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -19456,6 +19578,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -19535,6 +19659,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -19712,6 +19838,8 @@ export interface operations {
                 "If-Match": string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -19817,6 +19945,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -19949,6 +20079,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -20029,6 +20161,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -20068,6 +20202,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -20161,6 +20297,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -20204,6 +20342,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
@@ -20290,6 +20430,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path?: never;
             cookie?: never;
@@ -20370,6 +20512,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id or its name. */
@@ -20409,6 +20553,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id or its name. */
@@ -20456,6 +20602,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id or its name. */
@@ -20497,6 +20645,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id or its name. */
@@ -20612,6 +20762,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -20657,6 +20809,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -20704,6 +20858,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -20747,6 +20903,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -20838,6 +20996,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -20881,6 +21041,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -20962,6 +21124,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -21116,6 +21280,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -21197,6 +21363,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -21236,6 +21404,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -21329,6 +21499,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -21416,6 +21588,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -21457,6 +21631,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -21592,6 +21768,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -21773,6 +21951,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -21877,6 +22057,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -22003,6 +22185,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -22105,6 +22289,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -22190,6 +22376,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -22231,6 +22419,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -22364,6 +22554,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -22486,6 +22678,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -22567,6 +22761,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -22709,6 +22905,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -22792,6 +22990,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -22862,6 +23062,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23077,6 +23279,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23198,6 +23402,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23239,6 +23445,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23371,6 +23579,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23456,6 +23666,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23497,6 +23709,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23748,6 +23962,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23793,6 +24009,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23879,6 +24097,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23924,6 +24144,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -23971,6 +24193,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24057,6 +24281,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24104,6 +24330,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24147,6 +24375,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24190,6 +24420,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24279,6 +24511,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24362,6 +24596,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24403,6 +24639,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24452,6 +24690,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24497,6 +24737,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24540,6 +24782,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24712,6 +24956,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24757,6 +25003,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24804,6 +25052,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24895,6 +25145,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -24982,6 +25234,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -25023,6 +25277,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -25243,6 +25499,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -25292,6 +25550,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -25601,6 +25861,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -25684,6 +25946,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -25725,6 +25989,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -25885,6 +26151,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -25966,6 +26234,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26087,6 +26357,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26130,6 +26402,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26177,6 +26451,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26224,6 +26500,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26271,6 +26549,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26314,6 +26594,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26357,6 +26639,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26404,6 +26688,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26488,6 +26774,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26531,6 +26819,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26646,6 +26936,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26751,6 +27043,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26929,6 +27223,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -26970,6 +27266,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -27115,6 +27413,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -27173,6 +27473,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -27216,6 +27518,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -27259,6 +27563,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -27579,6 +27885,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -27750,6 +28058,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -27793,6 +28103,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -27872,6 +28184,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -27919,6 +28233,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28000,6 +28316,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28041,6 +28359,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28122,6 +28442,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28161,6 +28483,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28208,6 +28532,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28253,6 +28579,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28356,6 +28684,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28428,6 +28758,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28513,6 +28845,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28583,6 +28917,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28677,6 +29013,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28758,6 +29096,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28805,6 +29145,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28846,6 +29188,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28898,6 +29242,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -28979,6 +29325,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29018,6 +29366,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29098,6 +29448,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29193,6 +29545,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29278,6 +29632,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29319,6 +29675,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29528,6 +29886,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29751,6 +30111,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29798,6 +30160,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29841,6 +30205,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29884,6 +30250,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29927,6 +30295,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -29974,6 +30344,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30017,6 +30389,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30060,6 +30434,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30199,6 +30575,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30344,6 +30722,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30486,6 +30866,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30533,6 +30915,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30582,6 +30966,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30707,6 +31093,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30750,6 +31138,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30793,6 +31183,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -30977,6 +31369,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -31071,6 +31465,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -31179,6 +31575,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -31227,6 +31625,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -31377,6 +31777,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -31747,6 +32149,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -31790,6 +32194,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -31837,6 +32243,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -31972,6 +32380,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -32065,6 +32475,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -32152,6 +32564,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -32193,6 +32607,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -32413,6 +32829,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -32512,6 +32930,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -32593,6 +33013,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -32737,6 +33159,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -32820,6 +33244,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -32890,6 +33316,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -33072,6 +33500,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -33159,6 +33589,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -33253,6 +33685,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -33384,6 +33818,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -33473,6 +33909,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -33556,6 +33994,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -33597,6 +34037,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -33646,6 +34088,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -33921,6 +34365,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -34074,6 +34520,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -34133,6 +34581,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -34240,6 +34690,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -34325,6 +34777,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -34375,6 +34829,8 @@ export interface operations {
                 "If-Match"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -34524,6 +34980,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -34569,6 +35027,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -34862,6 +35322,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -34965,6 +35427,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -35023,6 +35487,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -35081,6 +35547,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -35137,6 +35605,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -35193,6 +35663,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -35298,6 +35770,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -35400,6 +35874,8 @@ export interface operations {
                 "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -35481,6 +35957,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */
@@ -35520,6 +35998,8 @@ export interface operations {
             header?: {
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
+                /** @description The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not read with a token. */
+                "X-Krishiv-Expected-Person"?: string;
             };
             path: {
                 /** @description The workspace's id, not its name. */

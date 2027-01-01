@@ -37,6 +37,11 @@ pub const REQUEST_ID: HeaderName = HeaderName::from_static("x-request-id");
 /// cross-site form cannot set it.
 pub const CSRF_HEADER: HeaderName = HeaderName::from_static("x-krishiv-csrf");
 
+/// The header in which a cookie session's state-changing request names the person it is made for, by the id
+/// `GET /api/v1/me` gives. Tabs of one browser share the cookie: when somebody else has signed in meanwhile, the
+/// request is refused with class [`crate::OTHER_PERSON`] and nothing is done.
+pub const EXPECTED_PERSON_HEADER: HeaderName = HeaderName::from_static("x-krishiv-expected-person");
+
 /// No request is open longer than this, except an event stream.
 pub const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
 

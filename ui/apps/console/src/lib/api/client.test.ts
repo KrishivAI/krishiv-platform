@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { personIs, personKnown, readPersonBy } from "../person";
 import { ApiError, ifMatch, makeClient, retryAfterSeconds, serverAnswers } from "./client";
 import { dataPlane } from "./data-plane";
 import { IDEMPOTENT_OPERATIONS } from "./idempotent.gen";
@@ -90,6 +91,66 @@ describe("Idempotency-Key", () => {
 
   it("is not sent with a read", async () => {
     expect(await sent((c) => c.GET("/api/v1/auth/methods"))).toBeNull();
+  });
+});
+
+describe("the person a write is made for", () => {
+  const HEADER = "X-Krishiv-Expected-Person";
+  const refusal = (status: number, cls: string) =>
+    fake(status, { error: { code: "x", class: cls, message: "refused", support_id: "s-1" } });
+  const revoke = (fetch: typeof globalThis.fetch) =>
+    makeClient({ baseUrl: "http://console.test", fetch }).POST("/api/v1/me/sessions:revoke-all");
+  const read = vi.fn(() => Promise.resolve());
+
+  beforeEach(() => {
+    read.mockClear();
+    readPersonBy(read);
+    personIs({ id: "usr_asha" });
+  });
+  afterEach(() => personIs(null));
+
+  it("is named on a write, and neither on a read nor at the sign-in", async () => {
+    const seen: Request[] = [];
+    const client = makeClient({ baseUrl: "http://console.test", fetch: fake(200, {}, seen) });
+    await client.POST("/api/v1/me/sessions:revoke-all");
+    await client.GET("/api/v1/me");
+    await client.POST("/api/v1/auth/sign-out");
+    expect(seen.map((r) => r.headers.get(HEADER))).toEqual(["usr_asha", null, null]);
+  });
+
+  it("is not named while nobody is known", async () => {
+    personIs(null);
+    const seen: Request[] = [];
+    await revoke(fake(200, {}, seen));
+    expect(seen[0]?.headers.has(HEADER)).toBe(false);
+  });
+
+  it("is the one who asked, not the one who signed in while the workspace was looked up", async () => {
+    const seen: Request[] = [];
+    const client = makeClient({
+      baseUrl: "http://console.test",
+      fetch: async (input: RequestInfo | URL) => {
+        const request = input as Request;
+        seen.push(request);
+        if (request.method === "GET") personIs({ id: "usr_ben" });
+        return Response.json({ items: [{ id: "ws_1", name: "acme" }], next_page_token: null });
+      },
+    });
+    await client.POST("/api/v1/w/{ws}/jobs", { params: { path: { ws: "acme" } }, body: {} as never });
+    expect(personKnown()).toBe("usr_ben");
+    expect(seen.map((r) => [r.method, r.headers.get(HEADER)])).toEqual([
+      ["GET", null],
+      ["POST", "usr_asha"],
+    ]);
+  });
+
+  it("is read again when a write finds another one signed in, and after no other refusal", async () => {
+    await expect(revoke(refusal(403, "KRISHIV_PERMISSION_DENIED"))).rejects.toMatchObject({ status: 403 });
+    // The query client opens the sign-in on this one.
+    await expect(revoke(refusal(401, "KRISHIV_UNAUTHENTICATED"))).rejects.toMatchObject({ status: 401 });
+    expect(read).not.toHaveBeenCalled();
+    await expect(revoke(refusal(403, "KRISHIV_OTHER_PERSON"))).rejects.toMatchObject({ status: 403 });
+    expect(read).toHaveBeenCalledOnce();
   });
 });
 

@@ -40,6 +40,12 @@ changes state (`POST`, `PUT`, `PATCH`, `DELETE`), carries a session cookie and h
 also carry an `Origin` that is one of the console's origins and the header `X-Krishiv-Csrf`. Otherwise it is
 refused. A program that sends `Authorization` is not subject to this check.
 
+Such a request may also name the person it is made for, in the header `X-Krishiv-Expected-Person` with the `id` that
+`GET /api/v1/me` answers. When somebody else is signed in, for example because they signed in in another tab of the
+browser, the request is refused with `403 permission_denied` and the class `KRISHIV_OTHER_PERSON`. Nothing was changed
+then, and its `Idempotency-Key` is not used up. Without the header nothing is compared. Reads, requests with
+`Authorization` and the paths under `/api/v1/auth/` are not compared either.
+
 ## Errors
 
 Every error answer, from a handler or from the router itself (an unknown path `404`, a wrong method `405`, a body

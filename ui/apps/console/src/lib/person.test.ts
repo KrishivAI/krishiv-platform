@@ -41,36 +41,53 @@ it("stops work of more than one request when the session is another one", async 
   await expect(second()).rejects.toThrow("The session ended.");
 });
 
-it("asks who is signed in before more is sent: another tab may have changed that", async () => {
+it("knows whom a write is for, also after their session ended, until the next one is known", () => {
+  expect(person.personKnown()).toBeUndefined();
+  person.personIs({ id: "asha" });
+  person.sessionEnded();
+  expect(person.personKnown()).toBe("asha");
+  person.personIs({ id: "ben" });
+  expect(person.personKnown()).toBe("ben");
+  person.personIs(null);
+  expect(person.personKnown()).toBeUndefined();
+});
+
+it("reads again who is signed in only when it took it to be somebody, and never fails", async () => {
+  const read = vi.fn(() => Promise.resolve(person.personIs({ id: "ben" })));
+  person.readPersonBy(read);
+  await person.readPersonAgain();
+  expect(read).not.toHaveBeenCalled();
   person.personIs({ id: "asha" });
   const same = person.sameSession();
-  let now = "asha";
-  person.readPersonBy(() => Promise.resolve(person.personIs({ id: now })));
-  await same();
-  now = "ben";
+  await person.readPersonAgain();
+  expect(read).toHaveBeenCalledOnce();
+  expect(dropped).toBe(1);
   await expect(same()).rejects.toThrow("The session ended.");
-  const unread = new Error("no answer");
-  person.readPersonBy(() => Promise.reject(unread));
-  await expect(person.sameSession()(new Error("taken"))).rejects.toBe(unread);
+  person.readPersonBy(() => Promise.reject(new Error("no answer")));
+  await person.readPersonAgain();
+  expect(person.personKnown()).toBe("ben");
+});
+
+it("reads who is signed in after a write that found nobody, and after no other error", () => {
+  const read = vi.fn(() => Promise.resolve());
+  person.readPersonBy(read);
+  person.personIs({ id: "asha" });
+  for (const other of [undefined, null, new Error("x"), { status: 403 }]) person.signInAfter(other);
+  expect(read).not.toHaveBeenCalled();
+  person.signInAfter({ status: 401 });
+  expect(read).toHaveBeenCalledOnce();
 });
 
 it("goes on for the same person after a new sign-in, and stops for another one", async () => {
   const early = person.samePerson();
   person.personIs({ id: "asha" });
   const same = person.samePerson();
-  let now = "asha";
-  person.readPersonBy(() => Promise.resolve(person.personIs({ id: now })));
   person.sessionEnded();
+  person.personIs({ id: "asha" });
   await Promise.all([early(), same()]);
-  now = "ben";
+  person.personIs({ id: "ben" });
   await expect(same()).rejects.toThrow("Another person is signed in.");
   await expect(early()).rejects.toThrow("Another person is signed in.");
-});
-
-it("goes on when its own read is the first to say who is signed in", async () => {
-  const same = person.samePerson();
-  person.readPersonBy(() => Promise.resolve(person.personIs({ id: "asha" })));
-  await same();
 });
 
 it("does not call one that stopped", () => {

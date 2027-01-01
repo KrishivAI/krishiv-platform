@@ -5,7 +5,7 @@
 // KRISHIV_FILE_CHANGED`: the tab stops saving and says "Changed since you opened it"; nothing is written over
 // another's change without the person's word. No browser framework here, so the controller is tested with plain
 // timers.
-import { samePerson, sameSession } from "#lib/person.ts";
+import { samePerson, sameSession, signInAfter } from "#lib/person.ts";
 
 /** The volume of My files. */
 export const MY_FILES = "me.files";
@@ -259,7 +259,9 @@ export class Autosave {
         if (epoch !== this.#epoch) return;
         this.#done(w, text);
       } catch (e) {
-        if (epoch === this.#epoch) this.#set("failed", e);
+        if (epoch !== this.#epoch) return;
+        this.#set("failed", e);
+        signInAfter(e);
       }
     })();
     this.#writing = p;
@@ -336,6 +338,7 @@ export class Autosave {
       // Refused or not sent, and undone since: what is stored is what shows.
       if (this.#path && !this.#unsure && this.#text === this.#saved) this.#set("saved");
       else this.#set("failed", e);
+      signInAfter(e);
     }
   }
 

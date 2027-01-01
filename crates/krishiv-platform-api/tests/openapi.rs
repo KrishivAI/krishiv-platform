@@ -172,7 +172,16 @@ fn an_action_is_listed_in_its_public_form() -> Result<(), String> {
         .iter()
         .filter_map(|p| p["name"].as_str())
         .collect();
-    assert_eq!(names, ["ws", "job", "Idempotency-Key", "X-Krishiv-Csrf"]);
+    assert_eq!(
+        names,
+        [
+            "ws",
+            "job",
+            "Idempotency-Key",
+            "X-Krishiv-Csrf",
+            "X-Krishiv-Expected-Person"
+        ]
+    );
     assert_eq!(
         run["responses"]["default"]["content"]["application/json"]["schema"]["$ref"],
         "#/components/schemas/ErrorEnvelope"
@@ -297,7 +306,10 @@ fn compatibility_marks_and_version_headers_come_from_the_entry() -> Result<(), S
         .filter(|p| p["in"] == "header")
         .filter_map(|p| p["name"].as_str())
         .collect();
-    assert_eq!(headers, ["If-Match", "X-Krishiv-Csrf"]);
+    assert_eq!(
+        headers,
+        ["If-Match", "X-Krishiv-Csrf", "X-Krishiv-Expected-Person"]
+    );
     assert!(patch["responses"]["200"]["headers"]["ETag"].is_object());
     assert!(patch["responses"]["200"]["headers"]["X-Request-Id"].is_object());
     assert!(patch["requestBody"]["required"] == true);

@@ -18,7 +18,8 @@ use jiff::Timestamp;
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, IDEMPOTENCY_REPLAYED, Idempotency};
 use krishiv_platform_api::{
-    ApiRouter, CSRF_HEADER, Caller, FrameConfig, Listener, RouteEntry, RouteTable,
+    ApiRouter, CSRF_HEADER, Caller, EXPECTED_PERSON_HEADER, FrameConfig, Listener, OTHER_PERSON,
+    RouteEntry, RouteTable,
 };
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::routes::AuthApi;
@@ -1225,6 +1226,45 @@ async fn a_create_and_a_member_add_repeated_under_one_key_are_replayed() -> Test
         (StatusCode::CREATED, &add.body)
     );
     assert_eq!(w.records("team.member_add").await?.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_refused_as_another_persons_leaves_its_key_unused() -> TestResult {
+    let w = World::new().await?;
+    let mut tx = w.db.store.organization(w.org).await?;
+    let origin = session::Origin {
+        client: None,
+        address: None,
+    };
+    let opened = session::open(&mut tx, w.org, w.asha, session::Stage::Full, &origin).await?;
+    tx.commit().await?;
+    let cookie = opened.text.expose().to_owned();
+    let body = json!({"name": "Data"});
+
+    let request = Request::builder()
+        .method("POST")
+        .uri(BASE)
+        .header(header::COOKIE, format!("{}={cookie}", session::COOKIE))
+        .header(header::ORIGIN, CONSOLE)
+        .header(CSRF_HEADER, "1")
+        .header(EXPECTED_PERSON_HEADER, person_wire(Uuid::new_v4()))
+        .header(IDEMPOTENCY_KEY, "k-1")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))?;
+    let refused = w.app.clone().oneshot(request).await?;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let bytes = axum::body::to_bytes(refused.into_body(), usize::MAX).await?;
+    let answer: Value = serde_json::from_slice(&bytes)?;
+    assert_eq!(class(&answer), Some(OTHER_PERSON), "{answer}");
+    assert!(w.records("team.create").await?.is_empty());
+
+    let made = w
+        .keyed(&cookie, "POST", BASE, None, Some("k-1"), Some(body))
+        .await?;
+    assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    assert!(!made.replayed);
+    assert_eq!(w.records("team.create").await?.len(), 1);
     Ok(())
 }
 

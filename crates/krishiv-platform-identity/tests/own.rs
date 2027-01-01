@@ -11,7 +11,9 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::Body;
 use axum::http::{HeaderValue, Request, StatusCode, header};
-use krishiv_platform_api::{ApiRouter, CSRF_HEADER, FrameConfig, Listener, RouteTable};
+use krishiv_platform_api::{
+    ApiRouter, CSRF_HEADER, EXPECTED_PERSON_HEADER, FrameConfig, Listener, OTHER_PERSON, RouteTable,
+};
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::credential::recovery;
 use krishiv_platform_identity::own::{self, OwnPrincipal, SESSION_REQUIRED, TOKEN_SCOPE};
@@ -156,10 +158,25 @@ impl World {
         who: As<'_>,
         body: Option<Value>,
     ) -> Result<Answer, Box<dyn Error>> {
+        self.call_for(&[], method, uri, who, body).await
+    }
+
+    /// [`Self::call`] with an [`EXPECTED_PERSON_HEADER`] of each of `expected`.
+    async fn call_for(
+        &self,
+        expected: &[&str],
+        method: &str,
+        uri: &str,
+        who: As<'_>,
+        body: Option<Value>,
+    ) -> Result<Answer, Box<dyn Error>> {
         let mut request = Request::builder()
             .method(method)
             .uri(uri)
             .header(header::USER_AGENT, "own-test/1");
+        for person in expected {
+            request = request.header(EXPECTED_PERSON_HEADER, *person);
+        }
         match who {
             As::Nobody => {}
             As::Cookie(text) => {
@@ -1156,5 +1173,128 @@ async fn a_person_dismisses_their_own_notice_only_and_once() -> TestResult {
             .iter()
             .all(|r| r.1.as_deref() == Some(mine.as_str()))
     );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_write_made_for_another_person_is_refused_and_does_nothing() -> TestResult {
+    let world = World::new().await?;
+    let cookie = world.full_session("browser").await?;
+    let asha = PersonId::from_uuid(world.person).to_string();
+    let ben = PersonId::from_uuid(Uuid::new_v4()).to_string();
+    let me = world
+        .call("GET", "/api/v1/me", As::Cookie(&cookie), None)
+        .await?;
+    assert_eq!(me.body["id"], asha.as_str(), "the id a page sends");
+
+    let token = || Some(json!({"name": "airflow", "scope": "read"}));
+    let uuid = world.person.to_string();
+    let wrong: [&[&str]; 5] = [
+        &[&ben],
+        &["somebody"],
+        &[""],
+        &[&uuid],
+        // Every value counts: a second one cannot hide behind the first.
+        &[&asha, &ben],
+    ];
+    for expected in wrong {
+        let refused = world
+            .call_for(
+                expected,
+                "POST",
+                "/api/v1/me/tokens",
+                As::Cookie(&cookie),
+                token(),
+            )
+            .await?;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{expected:?}");
+        assert_eq!(code(&refused.body), Some("permission_denied"));
+        assert_eq!(class(&refused.body), Some(OTHER_PERSON));
+        // The session is the other person's, and lives on.
+        assert!(!clears(&refused), "{expected:?}");
+    }
+    assert!(world.records("token.create").await?.is_empty());
+    let listed = world
+        .call("GET", "/api/v1/me/tokens", As::Cookie(&cookie), None)
+        .await?;
+    assert_eq!(listed.status, StatusCode::OK, "{}", listed.body);
+    assert_eq!(listed.body["items"], json!([]));
+
+    // For the person signed in, and for nobody in particular, it is made.
+    for expected in [&[asha.as_str()][..], &[]] {
+        let made = world
+            .call_for(
+                expected,
+                "POST",
+                "/api/v1/me/tokens",
+                As::Cookie(&cookie),
+                token(),
+            )
+            .await?;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+    }
+    assert_eq!(world.records("token.create").await?.len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_enrolment_made_for_another_person_is_refused_too() -> TestResult {
+    let world = World::new().await?;
+    let ben = PersonId::from_uuid(Uuid::new_v4()).to_string();
+    let refused = world
+        .call_for(
+            &[&ben],
+            "POST",
+            "/api/v1/me/credentials/passkey:begin",
+            As::Cookie(&world.enrol_cookie),
+            None,
+        )
+        .await?;
+    assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(class(&refused.body), Some(OTHER_PERSON));
+    Ok(())
+}
+
+#[tokio::test]
+async fn reads_tokens_and_signing_out_do_not_ask_whom_a_request_is_for() -> TestResult {
+    let world = World::new().await?;
+    let cookie = world.full_session("browser").await?;
+    let ben = PersonId::from_uuid(Uuid::new_v4()).to_string();
+
+    let read = world
+        .call_for(&[&ben], "GET", "/api/v1/me", As::Cookie(&cookie), None)
+        .await?;
+    assert_eq!(read.status, StatusCode::OK, "{}", read.body);
+
+    let text = world.token(TokenKind::Personal, TokenScope::Write).await?;
+    let id = world
+        .call("GET", "/api/v1/me/tokens", As::Cookie(&cookie), None)
+        .await?
+        .body["items"][0]["id"]
+        .as_str()
+        .ok_or("the token's id")?
+        .to_owned();
+    let deleted = world
+        .call_for(
+            &[&ben],
+            "DELETE",
+            &format!("/api/v1/me/tokens/{id}"),
+            As::Bearer(&text),
+            None,
+        )
+        .await?;
+    assert_ne!(class(&deleted.body), Some(OTHER_PERSON), "{}", deleted.body);
+
+    let out = world
+        .call_for(
+            &[&ben],
+            "POST",
+            "/api/v1/auth/sign-out",
+            As::Cookie(&cookie),
+            None,
+        )
+        .await?;
+    assert_eq!(out.status, StatusCode::NO_CONTENT, "{}", out.body);
+    assert!(clears(&out));
     Ok(())
 }

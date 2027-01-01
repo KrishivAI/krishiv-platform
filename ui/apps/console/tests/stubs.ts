@@ -2490,6 +2490,36 @@ export async function followLink(page: Page, href: string): Promise<void> {
   await page.waitForURL((url) => url.pathname === path && (query === undefined || url.search === `?${query}`));
 }
 
+/**
+ * The server's check of whom a write is for: one that names another person than `answers` has signed in is refused, and
+ * reaches no other stub. Registered after every other route, as the newest is asked first. Returns what was refused.
+ */
+export async function refuseForOthers(page: Page, answers: Overrides): Promise<string[]> {
+  const refused: string[] = [];
+  await page.route("**/api/v1/**", async (route) => {
+    const request = route.request();
+    const { pathname } = new URL(request.url());
+    const expected = (await request.allHeaders())["x-krishiv-expected-person"];
+    const me = [answers["GET /api/v1/me"]].flat()[0]?.json as { id?: string } | undefined;
+    const signedIn = me?.id ?? ME.id;
+    const checked = request.method() !== "GET" && !pathname.startsWith("/api/v1/auth/");
+    if (!checked || expected === undefined || expected === signedIn) return route.fallback();
+    refused.push(`${request.method()} ${pathname}`);
+    return route.fulfill({
+      status: 403,
+      json: {
+        error: {
+          code: "permission_denied",
+          class: "KRISHIV_OTHER_PERSON",
+          message: "Somebody else is signed in now. Nothing was changed.",
+          support_id: "stub-403",
+        },
+      },
+    });
+  });
+  return refused;
+}
+
 /** Stubs the signed-in API; `overrides` answers a path (`GET /api/v1/me`) with its own status and body. */
 export async function stubApi(page: Page, overrides: Overrides = {}): Promise<Stubs> {
   const sent: Sent[] = [];

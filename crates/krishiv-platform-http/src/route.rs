@@ -105,6 +105,10 @@ pub const SECOND_FACTOR_REQUIRED: &str = "KRISHIV_SECOND_FACTOR_REQUIRED";
 /// The class of the `403` a token gets for what only a console session does.
 pub const SESSION_REQUIRED: &str = "KRISHIV_SESSION_REQUIRED";
 
+/// The class of the `403` a cookie session's request gets that was made for another person than the one signed in
+/// ([`crate::EXPECTED_PERSON_HEADER`]).
+pub const OTHER_PERSON: &str = "KRISHIV_OTHER_PERSON";
+
 /// What a caller must hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Credential {

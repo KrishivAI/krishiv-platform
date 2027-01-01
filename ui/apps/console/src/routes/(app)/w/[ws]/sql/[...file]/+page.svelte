@@ -144,7 +144,7 @@
   } from "#lib/sql/saved.ts";
   import FileTabs from "#lib/sql/FileTabs.svelte";
   import { closeTab, DRAFT, openTab, parseTabs, pushClosed, renameTab, reopen, storeTabs } from "#lib/sql/tabs.ts";
-  import { onOtherPerson, personIs, samePerson, sameSession } from "#lib/person.ts";
+  import { onOtherPerson, personIs, samePerson, sameSession, signInAfter } from "#lib/person.ts";
   import { capabilitiesQuery, meQuery, workspaceIdQuery } from "#lib/session.ts";
   import { rememberSqlTabs, sqlTabs } from "#lib/prefs.ts";
   import type { Bound, QueryValues } from "#lib/sql/query-values.svelte.ts";
@@ -1045,8 +1045,9 @@
     textFailed = false;
     try {
       await openText(record);
-    } catch {
+    } catch (e) {
       if (reopened === record) textFailed = true;
+      signInAfter(e);
     }
   }
 
@@ -1091,6 +1092,7 @@
       callError = e;
       cancelQueued = undefined;
       cancelling = false;
+      signInAfter(e);
     } finally {
       if (token === runToken) submitting = false;
     }

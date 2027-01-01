@@ -19,7 +19,7 @@ use utoipa::openapi::RefOr;
 use utoipa::openapi::schema::{AdditionalProperties, Schema};
 use utoipa::{PartialSchema, ToSchema};
 
-use crate::respond::{CSRF_HEADER, REQUEST_ID};
+use crate::respond::{CSRF_HEADER, EXPECTED_PERSON_HEADER, REQUEST_ID};
 pub use crate::route::QueryParam;
 use crate::route::{Credential, Listener, Method, QueryKind, RouteEntry, RouteTable, Stability};
 
@@ -435,6 +435,13 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         parameters.push(json!({
             "name": header_name(CSRF_HEADER.as_str()), "in": "header", "required": false,
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "schema": {"type": "string"},
+        }));
+        parameters.push(json!({
+            "name": header_name(EXPECTED_PERSON_HEADER.as_str()), "in": "header", "required": false,
+            "description": "The person the request is made for, by the `id` of `GET /api/v1/me`. When a cookie \
+                            session is another person's, nothing is done: `403`, class `KRISHIV_OTHER_PERSON`. Not \
+                            read with a token.",
             "schema": {"type": "string"},
         }));
     }

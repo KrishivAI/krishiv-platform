@@ -2,11 +2,12 @@
 // Copyright 2026 Krishiv AI
 // The module that calls the API with `fetch` (ESLint refuses `fetch` and `EventSource` outside it, `data-plane.ts`,
 // `part.ts` and `stream.ts`). It adds the CSRF
-// header a cookie session needs, an `Idempotency-Key` on the operations in `idempotent.gen.ts`, and turns the
-// error object into one typed error.
+// header a cookie session needs, the person a write is made for, an `Idempotency-Key` on the operations in
+// `idempotent.gen.ts`, and turns the error object into one typed error.
 import createClient, { type Middleware } from "openapi-fetch";
 import { IDEMPOTENT_OPERATIONS } from "./idempotent.gen";
 import type { components, paths } from "./schema.gen";
+import { personKnown, readPersonAgain } from "../person";
 import { publicId } from "./public-id";
 import { type Named, WorkspaceIds } from "./workspace-ids";
 
@@ -61,10 +62,19 @@ function isErrorObject(v: unknown): v is ErrorObject {
   return ["class", "support_id", "sqlstate", "hint"].every((k) => o[k] === undefined || typeof o[k] === "string");
 }
 
+/** Names the person a write is made for: the server refuses it with this class when somebody else is signed in. */
+const EXPECTED_PERSON = "X-Krishiv-Expected-Person";
+const OTHER_PERSON = "KRISHIV_OTHER_PERSON";
+
 const consoleMiddleware = (ids: WorkspaceIds): Middleware => ({
   async onRequest({ request: built, schemaPath }) {
+    // Before anything is waited for: whoever signs in meanwhile is not the one who asked. Signing in and out is for
+    // nobody in particular.
+    const writes = MUTATING.has(built.method) && !schemaPath.startsWith("/api/v1/auth/");
+    const person = writes ? personKnown() : undefined;
     const request = await withServerIds(built, ids);
     request.headers.set("X-Krishiv-Csrf", "1");
+    if (person !== undefined) request.headers.set(EXPECTED_PERSON, person);
     // A key the caller gives is kept: a retry of a write whose answer was lost sends the key of its first try.
     const keyed = MUTATING.has(request.method) && IDEMPOTENT_OPERATIONS.has(`${request.method} ${schemaPath}`);
     if (keyed && !request.headers.has("Idempotency-Key")) {
@@ -80,7 +90,10 @@ const consoleMiddleware = (ids: WorkspaceIds): Middleware => ({
     }
     if (response.status === 401) ids.forget();
     else if (response.status === 404 && schemaPath.includes("{ws}")) ids.notFound();
-    throw await toApiError(response);
+    const error = await toApiError(response);
+    // Reading who it is now drops what the one before typed, and the page starts afresh.
+    if (error.errorClass === OTHER_PERSON) void readPersonAgain();
+    throw error;
   },
 });
 

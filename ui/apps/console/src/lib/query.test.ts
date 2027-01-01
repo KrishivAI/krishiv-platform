@@ -5,7 +5,7 @@ import { api, ApiError } from "./api/client";
 import { makeQueryClient, needsSecondFactor, refreshedBy } from "./frame-query";
 import { keys } from "./query";
 import { meQuery } from "./session";
-import { personIs, samePerson, sameSession } from "./person.ts";
+import { personIs, readPersonAgain, samePerson, sameSession } from "./person.ts";
 
 const err = (status: number, code: string) => new ApiError(status, { code, message: "x", support_id: "s-1" });
 const errWithClass = (status: number, code: string, cls: string) =>
@@ -47,21 +47,23 @@ describe("makeQueryClient", () => {
     expect(onSecondFactor).toHaveBeenCalledTimes(2);
   });
 
-  it("reads who is signed in anew for work of more than one request", async () => {
+  it("reads who is signed in anew, and stops the work of the one before", async () => {
     const client = makeQueryClient();
     let id = "asha";
     const get = vi.spyOn(api, "GET").mockImplementation((() => Promise.resolve({ data: { id } })) as never);
     await client.fetchQuery(meQuery());
     const same = sameSession();
+    await readPersonAgain();
     await same();
     // Another tab of the browser signed in as somebody else.
     id = "ben";
+    await readPersonAgain();
     await expect(same()).rejects.toThrow("The session ended.");
     expect(client.getQueryData(keys.me())).toEqual({ id: "ben" });
     get.mockRestore();
   });
 
-  it("asks who is signed in also when nothing is held any more", async () => {
+  it("reads who is signed in also when nothing is held any more", async () => {
     const client = makeQueryClient();
     let id = "asha";
     const get = vi.spyOn(api, "GET").mockImplementation((() => Promise.resolve({ data: { id } })) as never);
@@ -69,9 +71,11 @@ describe("makeQueryClient", () => {
     const same = samePerson();
     // A sign-out in this tab.
     client.clear();
+    await readPersonAgain();
     await same();
     client.clear();
     id = "ben";
+    await readPersonAgain();
     await expect(same()).rejects.toThrow("Another person is signed in.");
     expect(get).toHaveBeenCalledTimes(3);
     get.mockRestore();

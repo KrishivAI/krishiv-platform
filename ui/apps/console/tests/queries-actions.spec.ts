@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // What a person does with a query of the list: cancel it, run it again.
 import { expect, test, type Page } from "@playwright/test";
-import { followLink, ME, NOW, QUERIES, stubApi } from "./stubs";
+import { followLink, ME, NOW, QUERIES, refuseForOthers, stubApi } from "./stubs";
 import { open, listCalls } from "./queries-page";
 import { fitsEverywhere } from "./widths";
 
@@ -198,21 +198,17 @@ test("a text asked for by one person is not put in the editor of the next one", 
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
   };
   const stubs = await stubApi(page, answers);
-  await page.route(
-    (url) => url.pathname.endsWith("/tickets"),
-    (route) => {
-      // Somebody else signs in in another tab while the first request is on its way.
-      answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
-      return route.fulfill({ status: 404, json: { error: { code: "not_found", message: "not found" } } });
-    },
-  );
+  const refused = await refuseForOthers(page, answers);
   await page.goto("/w/acme/queries");
   await stubs.settled();
+  // Somebody else signs in in another tab.
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
   const me = page.waitForResponse(
     async (r) => new URL(r.url()).pathname === "/api/v1/me" && (await r.text()).includes("usr_ben"),
   );
   await page.getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb/ }).click();
   await me;
+  expect(refused).toEqual(["POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets"]);
   await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
   await followLink(page, "/w/acme/sql");
   await expect(page.getByRole("textbox", { name: /SQL/ })).toBeVisible();

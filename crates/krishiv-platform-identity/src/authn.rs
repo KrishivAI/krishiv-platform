@@ -29,18 +29,25 @@
 //! entries of `me.rs` that read the caller and enrol a second step have it), and removes its [`Caller`] on a public
 //! route, where it counts as no session. [`Signed`] stays, so sign-out ends it; any other public handler that
 //! reads [`Signed`] checks its stage first.
+//!
+//! **Made for somebody else.** All tabs of a browser share the cookie, so a page one person left open would change
+//! things as the person who signed in after them. A page names who it writes for in [`EXPECTED_PERSON_HEADER`]; a
+//! cookie session's state-changing request that names anybody else, or nobody this can read, is answered `403`
+//! class [`OTHER_PERSON`] here: before any handler, and before the request's `Idempotency-Key` is used. Without the
+//! header nothing changes, and a token, which a browser never sends by itself, is not checked. The routes under
+//! [`SIGN_IN_PATHS`] are left out: they are how one person follows another.
 
 use axum::extract::{Request, State};
-use axum::http::HeaderMap;
 use axum::http::header::{AUTHORIZATION, COOKIE, USER_AGENT};
+use axum::http::{HeaderMap, Method};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::{
-    Caller, CallerClient, CallerService, CallerSession, CallerToken, CapScope, HttpError,
-    Restricted, TokenCap,
+    Caller, CallerClient, CallerService, CallerSession, CallerToken, CapScope,
+    EXPECTED_PERSON_HEADER, HttpError, OTHER_PERSON, Restricted, TokenCap,
 };
 use krishiv_platform_store::Store;
-use krishiv_platform_types::{PlatformId as _, SessionId, TokenId};
+use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, SessionId, TokenId};
 use uuid::Uuid;
 
 use crate::common::{Presented, TokenKind, TokenScope};
@@ -48,6 +55,9 @@ use crate::credential::CredentialError;
 use crate::routes::{AuthApi, store_failure};
 use crate::session::{self, Stage};
 use crate::token;
+
+/// Signing in and out, setup, invitations and device codes: [`EXPECTED_PERSON_HEADER`] is not read there.
+const SIGN_IN_PATHS: &str = "/api/v1/auth/";
 
 /// The credential a request presented and what it found: inserted into the request's extensions by
 /// [`authenticate`] for a live session or token. An `enrol` session has one on every route (sign-out reads it),
@@ -112,6 +122,9 @@ pub async fn authenticate(
         Err(e) => return failure(e).into_response(),
     };
     if let Some(signed) = signed {
+        if made_for_another(&signed, &request) {
+            return other_person().into_response();
+        }
         if signed.stage == Some(Stage::Enrol) {
             request.extensions_mut().insert(Restricted);
         }
@@ -150,6 +163,40 @@ pub async fn authenticate(
         request.extensions_mut().insert(signed);
     }
     next.run(request).await
+}
+
+/// Whether `request` would change something as `signed` although it was made for another person. A value that is no
+/// person's id names nobody, so it is another one.
+fn made_for_another(signed: &Signed, request: &Request) -> bool {
+    let safe = matches!(
+        *request.method(),
+        Method::GET | Method::HEAD | Method::OPTIONS
+    );
+    if safe || signed.session().is_none() || request.uri().path().starts_with(SIGN_IN_PATHS) {
+        return false;
+    }
+    request
+        .headers()
+        .get_all(EXPECTED_PERSON_HEADER)
+        .iter()
+        .any(|value| {
+            let person = value
+                .to_str()
+                .ok()
+                .and_then(|text| text.parse::<PersonId>().ok());
+            person.is_none_or(|id| id.as_uuid() != signed.principal_id)
+        })
+}
+
+fn other_person() -> HttpError {
+    HttpError(
+        ApiError::new(
+            ErrorCode::PermissionDenied,
+            "Somebody else is signed in now. Nothing was changed.",
+        )
+        .with_class(OTHER_PERSON, None)
+        .with_hint("Load the page again to go on as the person who is signed in."),
+    )
 }
 
 /// Why a lookup failed: the database, not the credential.

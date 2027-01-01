@@ -13,6 +13,7 @@ import {
   ME,
   NOW,
   queryRow,
+  refuseForOthers,
   stubApi as stub,
   WORKSPACES,
   type Overrides,
@@ -1470,37 +1471,45 @@ async function hold(page: Page, method: string, path: string) {
   return { count, answer };
 }
 
-test("a save or a schedule cancelled while the console asks who is signed in sends nothing", async ({ page }) => {
-  await stubApi(page);
-  await statements(page, {});
-  const writes = await savedQueries(page, {});
-  await page.goto("/w/acme/sql");
-  await typeSql(page, "SELECT 1");
-  const jobs = await hold(page, "POST", `${WS}/jobs`);
-  jobs.answer();
-  const dialog = page.getByRole("dialog");
-  for (const what of ["Save", "Schedule"]) {
-    const me = await hold(page, "GET", "/api/v1/me");
-    await actions(page).getByRole("button", { name: what, exact: true }).click();
-    await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
-    if (what === "Schedule") await dialog.getByRole("radio", { name: "Only check" }).check();
-    // The window may have asked for itself when it opened.
-    const before = me.count.asked;
-    await dialog.getByRole("button", { name: what, exact: true }).click();
-    await expect.poll(() => me.count.asked).toBeGreaterThan(before);
-    await dialog.getByRole("button", { name: "Cancel" }).click();
-    await expect(dialog).toHaveCount(0);
-    me.answer();
-    await settle(page);
-  }
-  expect(writes).toEqual([]);
-  expect(jobs.count.asked).toBe(0);
-});
+/**
+ * Makes the console look up anew which workspace the address names, and holds that answer. The page was opened with the
+ * clock at `NOW`: after a 404 a name is asked for again, once a while has passed.
+ */
+async function lookUpAnew(page: Page) {
+  const gone = (url: URL) => url.pathname === `${WS}/statements`;
+  await page.route(gone, (route) =>
+    route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
+  );
+  const lookUp = await hold(page, "GET", "/api/v1/org/workspaces");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  const refused = page.waitForResponse((r) => gone(new URL(r.url())) && r.status() === 404);
+  await actions(page).getByRole("button", { name: "Run", exact: true }).click();
+  await refused;
+  return lookUp;
+}
 
-for (const how of ["Cancel", "Escape"]) {
-  for (const what of ["Save", "Schedule"]) {
-    test(`${what}: ${how} holds at once, before the browser says the window is closed`, async ({ page }) => {
-      await stubApi(page);
+/** Presses Save or Schedule in its window, which then waits for the look-up that comes before the write. */
+async function pressAndWait(page: Page, what: "Save" | "Schedule") {
+  const lookUp = what === "Save" ? await lookUpAnew(page) : await hold(page, "GET", `${WS}/lookup`);
+  await actions(page).getByRole("button", { name: what, exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+  if (what === "Schedule") await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+  await dialog.getByRole("button", { name: what, exact: true }).click();
+  await expect.poll(() => lookUp.count.asked).toBeGreaterThan(0);
+  return { dialog, answer: lookUp.answer };
+}
+
+for (const what of ["Save", "Schedule"] as const) {
+  for (const [how, late] of [
+    ["Cancel", false],
+    ["Cancel", true],
+    ["Escape", true],
+  ] as const) {
+    const when = late ? ", before the browser says the window is closed" : "";
+    test(`${what}: ${how} during the look-up before it sends nothing${when}`, async ({ page }) => {
+      await page.clock.setFixedTime(new Date(NOW));
+      await stubApi(page, { ...SCHEDULING });
       await statements(page, {});
       const writes = await savedQueries(page, {});
       const jobs = await hold(page, "POST", `${WS}/jobs`);
@@ -1508,19 +1517,13 @@ for (const how of ["Cancel", "Escape"]) {
       await page.goto("/w/acme/sql");
       await typeSql(page, "SELECT 1");
       // The window's `close` event never comes to the page here, as if it were still on its way.
-      await page.evaluate(() => addEventListener("close", (e) => e.stopImmediatePropagation(), { capture: true }));
-      const me = await hold(page, "GET", "/api/v1/me");
-      await actions(page).getByRole("button", { name: what, exact: true }).click();
-      const dialog = page.getByRole("dialog");
-      await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
-      if (what === "Schedule") await dialog.getByRole("radio", { name: "Only check" }).check();
-      const before = me.count.asked;
-      await dialog.getByRole("button", { name: what, exact: true }).click();
-      await expect.poll(() => me.count.asked).toBeGreaterThan(before);
+      if (late)
+        await page.evaluate(() => addEventListener("close", (e) => e.stopImmediatePropagation(), { capture: true }));
+      const { dialog, answer } = await pressAndWait(page, what);
       if (how === "Cancel") await dialog.getByRole("button", { name: "Cancel" }).click();
       else await page.keyboard.press("Escape");
       await expect(dialog).toHaveCount(0);
-      me.answer();
+      answer();
       await settle(page);
       expect(writes).toEqual([]);
       expect(jobs.count.asked).toBe(0);
@@ -1667,6 +1670,7 @@ test("a save does not try another name for the person who signed in in another t
   await statements(page, {});
   const { held, open: answer } = gate();
   const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) }, held);
+  const refused = await refuseForOthers(page, answers);
   await page.goto("/w/acme/sql");
   await expect(heading(page)).toHaveText("New query");
   await sendSave(page, writes);
@@ -1675,6 +1679,56 @@ test("a save does not try another name for the person who signed in in another t
   await expect(page.getByRole("textbox", { name: "SQL statement" })).not.toContainText("market.trades");
   await settle(page);
   expect(writes).toHaveLength(1);
+  // The next name was asked for, for the one who pressed Save.
+  expect(refused).toEqual([`POST ${WS}/saved-queries`]);
+});
+
+test("a save is not made for the person who signed in in another tab before it", async ({ page }) => {
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {};
+  await stubApi(page, answers);
+  await statements(page, {});
+  const writes = await savedQueries(page, {});
+  const refused = await refuseForOthers(page, answers);
+  await page.goto("/w/acme/sql");
+  await typeSql(page, SQL);
+  await actions(page).getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).not.toContainText("market.trades");
+  await settle(page);
+  expect(writes).toEqual([]);
+  expect(refused).toEqual([`POST ${WS}/saved-queries`]);
+});
+
+test("a copy of a query is not made for the person who signed in in another tab", async ({ page }) => {
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {};
+  await stubApi(page, answers);
+  await statements(page, {});
+  const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.route(
+    (url) => url.pathname.startsWith(`${WS}/saved-queries/`),
+    (route) =>
+      route.request().method() === "PATCH"
+        ? route.fulfill({
+            status: 409,
+            json: { error: { code: "conflict", class: "KRISHIV_OBJECT_MANAGED_BY_PROJECT", message: "managed" } },
+          })
+        : route.fallback(),
+  );
+  const refused = await refuseForOthers(page, answers);
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  await typeSql(page, "SELECT 'private'");
+  const problem = page.getByRole("alert", { name: "A project manages this query" });
+  await expect(problem).toBeVisible();
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  await problem.getByRole("button", { name: "Save mine as a copy" }).click();
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).not.toContainText("private");
+  await settle(page);
+  expect(writes).toEqual([]);
+  expect(refused).toEqual([`POST ${WS}/saved-queries`]);
 });
 
 test("a save is not made for the person who signed in while its workspace was looked up", async ({ page }) => {
@@ -1686,28 +1740,11 @@ test("a save is not made for the person who signed in while its workspace was lo
   await page.goto("/w/acme/sql");
   await typeSql(page, SQL);
   // After a 404 the name is looked up anew, as the window opens.
-  const gone = (url: URL) => url.pathname === `${WS}/statements`;
-  await page.route(gone, (route) =>
-    route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
-  );
-  const { held, open: answer } = gate();
-  let asked = 0;
-  await page.route(
-    (url) => url.pathname === "/api/v1/org/workspaces",
-    async (route) => {
-      asked++;
-      await held;
-      return route.fallback();
-    },
-  );
-  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
-  const refused = page.waitForResponse((r) => gone(new URL(r.url())) && r.status() === 404);
-  await actions(page).getByRole("button", { name: "Run", exact: true }).click();
-  await refused;
+  const { count, answer } = await lookUpAnew(page);
   await actions(page).getByRole("button", { name: "Save", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
-  await expect.poll(() => asked).toBe(1);
+  await expect.poll(() => count.asked).toBe(1);
   await dialog.getByRole("button", { name: "Save", exact: true }).click();
   // The page learns of the other person while the look-up is on its way.
   answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
@@ -1726,6 +1763,7 @@ test("an edit that waits to be saved is not written for the person who signed in
   await stubApi(page, answers);
   await statements(page, {});
   const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  const refused = await refuseForOthers(page, answers);
   await page.goto(`/w/acme/sql/query:${NAME}`);
   await expect(heading(page)).toHaveText(TITLE);
   const editor = page.getByRole("textbox", { name: "SQL statement" });
@@ -1735,6 +1773,7 @@ test("an edit that waits to be saved is not written for the person who signed in
   await expect(editor).not.toContainText("private");
   await settle(page);
   expect(writes).toEqual([]);
+  expect(refused).toEqual([`PATCH ${WS}/saved-queries/sqry_${NAME}`]);
 });
 
 test("a session that ends while an edit waits to be saved holds the page once, and sign-in can be reached", async ({
@@ -1748,7 +1787,12 @@ test("a session that ends while an edit waits to be saved holds the page once, a
   const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
   await page.goto(`/w/acme/sql/query:${NAME}`);
   await expect(heading(page)).toHaveText(TITLE);
-  answers["GET /api/v1/me"] = { status: 401, json: { error: { code: "KRISHIV_UNAUTHENTICATED", message: "x" } } };
+  const ended = { status: 401, json: { error: { code: "KRISHIV_UNAUTHENTICATED", message: "x" } } };
+  answers["GET /api/v1/me"] = ended;
+  await page.route(
+    (url) => url.pathname.startsWith(`${WS}/saved-queries/`),
+    (route) => (route.request().method() === "PATCH" ? route.fulfill(ended) : route.fallback()),
+  );
   const asked = () => stubs.sent.filter((s) => s.path === "/api/v1/me").length;
   const before = asked();
   await typeSql(page, "SELECT 'not stored'");
@@ -1809,6 +1853,7 @@ test("no job is made for the person who signed in in another tab during the look
   await statements(page, {});
   await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
   const { count, answer } = await hold(page, "GET", `${WS}/lookup`);
+  const refused = await refuseForOthers(page, answers);
   await page.goto(`/w/acme/sql/query:${NAME}`);
   await expect(heading(page)).toHaveText(TITLE);
   await actions(page).getByRole("button", { name: "Schedule" }).click();
@@ -1822,6 +1867,7 @@ test("no job is made for the person who signed in in another tab during the look
   await me;
   await settle(page);
   expect(stubs.sent.filter((s) => s.path === `${WS}/jobs` && s.method === "POST")).toEqual([]);
+  expect(refused).toEqual([`POST ${WS}/jobs`]);
 });
 
 test("a schedule answered after another query got the name is not that one's", async ({ page }) => {
@@ -1920,6 +1966,7 @@ test("a query does not run for the person who signed in in another tab", async (
   await savedQueries(page, { [NAME]: withValues() });
   const { count, answer } = await hold(page, "POST", `${WS}/statements`);
   answer();
+  const refused = await refuseForOthers(page, answers);
   await page.goto(`/w/acme/sql/query:${NAME}`);
   await page.getByRole("textbox", { name: "least" }).fill("5");
   await stubs.settled();
@@ -1928,6 +1975,7 @@ test("a query does not run for the person who signed in in another tab", async (
   await expect(page.getByRole("textbox", { name: "least" })).not.toHaveValue("5");
   await settle(page);
   expect(count.asked).toBe(0);
+  expect(refused).toEqual([`POST ${WS}/statements`]);
 });
 
 for (const width of [390, 1440])

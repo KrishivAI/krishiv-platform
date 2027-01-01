@@ -34,16 +34,36 @@ export const sessionEnded = (): void => void session++;
 export const readPersonBy = (how: () => Promise<unknown>): void => void (read = how);
 
 /**
- * For work of more than one request. The call it returns throws `because` once the session is another one: a request
- * sent then would do, in the next person's name, what the one before asked for. Another tab of the browser may have
- * changed the session unseen, so the server is asked each time; without its answer nothing more is sent either.
+ * Whom what is sent now is for: the last person known, also after their session ended, so that what they left behind is
+ * refused once somebody else has signed in. Every write names them (`api/client.ts`) and the server compares.
+ */
+export const personKnown = (): string | undefined => current ?? undefined;
+
+/**
+ * Reads again who is signed in when that is another one than the console knows, or may be: after a write refused for
+ * that, and before the first write of somebody who signed in over this page. Never fails.
+ */
+export async function readPersonAgain(): Promise<void> {
+  if (personKnown() !== undefined) await read().catch(() => undefined);
+}
+
+/**
+ * For a write that is no mutation of the query client, which opens the sign-in on a `401` by itself: reads who is
+ * signed in when `error` is one, and that read opens it.
+ */
+export function signInAfter(error: unknown): void {
+  if ((error as { status?: unknown } | null)?.status === 401) void readPersonAgain();
+}
+
+/**
+ * For work of more than one request. The call it returns throws `because` once the session is another one here: a
+ * request sent then would name the next person, and do for them what the one before asked for. A session another tab of
+ * the browser changed is not seen here: the server refuses the write, which still names the one before.
  */
 export function sameSession(): (because?: unknown) => Promise<void> {
   const mine = session;
-  return async (because) => {
-    if (session === mine) await read();
-    if (session !== mine) throw because ?? new Error("The session ended.");
-  };
+  return (because) =>
+    session === mine ? Promise.resolve() : Promise.reject(because ?? new Error("The session ended."));
 }
 
 /**
@@ -52,12 +72,9 @@ export function sameSession(): (because?: unknown) => Promise<void> {
  */
 export function samePerson(): () => Promise<void> {
   let mine = current;
-  return async () => {
+  return () => {
     // Made before the first person was known: it is theirs, as what is typed for another one is dropped.
     mine ??= current;
-    if (current === mine) await read();
-    // That read may be the first to say who it is.
-    mine ??= current;
-    if (current !== mine) throw new Error("Another person is signed in.");
+    return current === mine ? Promise.resolve() : Promise.reject(new Error("Another person is signed in."));
   };
 }
