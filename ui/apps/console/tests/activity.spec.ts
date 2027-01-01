@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { alertPages, LATE, QUERY } from "./alerts-stubs";
 import {
+  followLink,
   CAPABILITIES,
   fullRun,
   JOB_RUNS,
@@ -213,6 +214,36 @@ for (const answer of ["another", "gone"] as const) {
       await expect(page).toHaveURL(/\/w\/acme\/queries/);
     }
     expect(asked).toEqual(["none", "cmp-1"]);
+  });
+}
+
+for (const place of ["the details", "its own page"]) {
+  test(`a link with the engine's id only is read anew on the next visit: ${place}`, async ({ page }) => {
+    const twin = (compute_id: string, statement_text: string) =>
+      queryRow({ query_id: "q_1", state: "finished", compute_id, statement_text });
+    await wide(page);
+    await open(page, "/w/acme/queries", may("queries", "sql"));
+    const asked: string[] = [];
+    await page.route(
+      (url) => url.pathname === `${WS}/queries/q_1`,
+      (route) => {
+        asked.push(new URL(route.request().url()).searchParams.get("compute") ?? "none");
+        // Since the first visit another session's query got the id.
+        return route.fulfill({
+          json: asked.length === 1 ? twin("cmp-1", "SELECT 'old'") : twin("cmp-2", "SELECT 'new'"),
+        });
+      },
+    );
+    const link = place === "the details" ? "/w/acme/queries?open=query:q_1" : "/w/acme/queries/q_1";
+    await page.goto(link);
+    const main = page.locator("body");
+    await expect(main).toContainText("SELECT 'old'");
+    await followLink(page, "/w/acme/computes");
+    await expect(main).not.toContainText("SELECT 'old'");
+    await followLink(page, link);
+    await expect(main).toContainText("SELECT 'new'");
+    await expect(main).not.toContainText("SELECT 'old'");
+    expect(asked).toEqual(["none", "none"]);
   });
 }
 

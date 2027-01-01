@@ -27,7 +27,7 @@
   // The window is for this one compute, not for its name: a deleted compute's name can be taken again.
   // svelte-ignore state_referenced_locally
   const id = compute.id;
-  let replaced = $state(false);
+  let replaced = $state<"before" | "changed">();
   // The compute as this window last read it: the list goes on being read behind it.
   // svelte-ignore state_referenced_locally
   let base = $state.raw(compute);
@@ -54,9 +54,9 @@
 
   /** Goes on from the compute as it is now: what the person left alone follows it. False when somebody else changed what
    *  the person changed too, who then has to look at it again. */
-  function goOnFrom(fresh: Compute): boolean {
+  function goOnFrom(fresh: Compute, sent = false): boolean {
     if (fresh.id !== id) {
-      replaced = true;
+      replaced = sent ? "changed" : "before";
       return false;
     }
     const both: typeof theirs = {};
@@ -75,12 +75,12 @@
   /** False when the person has to look again. */
   async function saveIdle(): Promise<boolean> {
     try {
-      return goOnFrom(await patch(base));
+      return goOnFrom(await patch(base), true);
     } catch (e) {
       if (!(e instanceof ApiError && e.status === 412)) throw e;
       if (!(await readAgain())) return false;
       // A start, a stop or another size moved only the version.
-      return idle === seen.idle || goOnFrom(await patch(base));
+      return idle === seen.idle || goOnFrom(await patch(base), true);
     }
   }
 
@@ -88,7 +88,7 @@
   const save = createMutation(() => ({
     mutationFn: async () => {
       theirs = {};
-      replaced = false;
+      replaced = undefined;
       step = "idle";
       // Read first: a resize names no version, and the version alone does not tell another compute of this name apart.
       if (!(await readAgain())) return false;
@@ -114,7 +114,7 @@
 
 {#snippet notice()}
   {#if replaced}
-    <p role="alert">{m.replaced()}</p>
+    <p role="alert">{replaced === "changed" ? m.replacedChanged({ name: compute.name }) : m.replaced()}</p>
   {:else if save.isError && !sizeError}
     <ErrorState error={save.error} title={step === "size" ? m.sizeFailed() : m.changeFailed()} />
   {/if}

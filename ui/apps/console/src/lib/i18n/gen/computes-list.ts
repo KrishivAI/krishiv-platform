@@ -44,6 +44,7 @@ export const whyQueue = (): string => msg("computes-list", "whyQueue", "It waite
 export const whyCertificate = (): string => msg("computes-list", "whyCertificate", "This server has no valid certificate for it. Ask an admin.");
 export const whyOther = (): string => msg("computes-list", "whyOther", "The details for support say more.");
 export const replaced = (): string => msg("computes-list", "replaced", "This compute was deleted, and another one has its name now. Nothing was changed.");
+export const replacedChanged = (values: { name: string | number }): string => msg("computes-list", "replacedChanged", "This compute was deleted while you saved, and another one is named {name} now. That one got the new idle time, and its size was not changed. Look at it in the list.", values);
 export const gone = (): string => msg("computes-list", "gone", "This compute is not here");
 export const goneBody = (): string => msg("computes-list", "goneBody", "It was deleted, or you may not use it.");
 export const newTitle = (): string => msg("computes-list", "newTitle", "New compute");

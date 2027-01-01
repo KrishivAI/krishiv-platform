@@ -46,6 +46,7 @@
   "whyCertificate": "[Thîš šérvér háš ñö válîd çértîfîçáté för ît. Åšk áñ ádmîñ. ······················]",
   "whyOther": "[Thé détáîlš för šüppört šáý möré. ············]",
   "replaced": "[Thîš çömpüté wáš délétéd, áñd áñöthér öñé háš îtš ñámé ñöw. Ñöthîñg wáš çháñgéd. ······························]",
+  "replacedChanged": "[Thîš çömpüté wáš délétéd whîlé ýöü šávéd, áñd áñöthér öñé îš ñáméd {name} ñöw. Thát öñé göt thé ñéw îdlé tîmé, áñd îtš šîzé wáš ñöt çháñgéd. Löök át ît îñ thé lîšt. ································································]",
   "gone": "[Thîš çömpüté îš ñöt héré ········]",
   "goneBody": "[Ît wáš délétéd, ör ýöü máý ñöt üšé ît. ··············]",
   "newTitle": "[Ñéw çömpüté ···]",
