@@ -794,6 +794,25 @@ test("the same name sent again makes one dashboard when the workspaces cannot be
   expect(stubs.sent.filter((s) => s.method === "POST" && s.path === `${WS}/dashboards`)).toHaveLength(1);
 });
 
+test("the same name makes one dashboard when the first was made while the window was open again", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const posts = () => stubs.sent.filter((s) => s.method === "POST" && s.path === `${WS}/dashboards`).length;
+  const post = await hold(page, "POST", `${WS}/dashboards`);
+  const dialog = await sendNew(page);
+  await expect.poll(() => post.count.asked).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  post.answer();
+  await expect.poll(posts).toBe(1);
+  await stubs.idle();
+  await dialog.getByLabel("Name").fill("Weekly sales");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(posts()).toBe(1);
+});
+
 test("a dashboard made after its page was left is not opened", async ({ page }) => {
   const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
   const { stubs } = await open(page, overrides, "/w/acme/dashboards");
