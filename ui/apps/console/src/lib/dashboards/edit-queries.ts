@@ -33,25 +33,32 @@ const TRIES = 8;
 /** The server's longest name. */
 const MAX_NAME = 64;
 
-/** A dashboard's creation that has no answer yet: how many names were taken before this one, its key, and the compute
- * it was sent with: the same key with another compute would be another request. */
-export type Try = { n: number; key: string; compute: string | null };
+/** A dashboard's creation that has no answer yet: how many names were taken before this one, its key, the compute it
+ * was sent with (the same key with another compute would be another request), and whether it may have been made. */
+export type Try = { n: number; key: string; compute: string | null; unsure?: boolean };
+
+/** The server refused it, so nothing was made. A 409 may be of the same request, still running under its key. */
+const refused = (error: unknown) =>
+  error instanceof ApiError && error.status >= 400 && error.status < 500 && ![408, 409].includes(error.status);
 
 /** Creates an empty dashboard from its title. The server also wants a name of its own kind: where the one made from
  * the title is taken, the next one is tried; a title without a Latin letter gives the same name as every other such one,
  * so counting on would end somewhere. `held` keeps the last try of each title until it is answered: when no answer
  * came, the dashboard may have been made, and the same try again then gets that one and not a second. The names before
- * it are not tried again: one that is free by then would make a second. */
+ * it are not tried again: one that is free by then would make a second. `same` is asked before each name and throws when
+ * another person has signed in: the next name would be made as that person. */
 export async function createNamed(
   ws: string,
   title: string,
   held: Map<string, Try>,
   compute: string | null = null,
+  same: () => Promise<void> = () => Promise.resolve(),
 ): Promise<DashboardObject> {
   const base = nameOf(title) || "dashboard";
   const of = JSON.stringify([ws, title]);
   let last = held.get(of) ?? { n: 1, key: crypto.randomUUID(), compute };
   for (;;) {
+    await same();
     held.set(of, last);
     const { n, key } = last;
     const on = last.compute === null ? {} : { compute: last.compute };
@@ -63,7 +70,12 @@ export async function createNamed(
       held.delete(of);
       return made;
     } catch (error) {
-      if (!nameTaken(error)) throw error;
+      if (!nameTaken(error)) {
+        // Once one sending had no answer, a later refusal does not say that it made nothing.
+        if (!refused(error)) last.unsure = true;
+        else if (!last.unsure) held.delete(of);
+        throw error;
+      }
       // It is known now that this try made nothing: after the last one the names begin again.
       held.delete(of);
       if (n >= TRIES) throw error;
