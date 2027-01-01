@@ -142,6 +142,13 @@ describe("parseLines", () => {
 
   it("takes a handle beside one address as part of the name", () => {
     expect(parseLines("@alice, alice@example.com").people).toEqual([{ name: "@alice", email: "alice@example.com" }]);
+    for (const quoted of [
+      '"@alice", alice@example.com',
+      'alice@example.com, "@alice"',
+      '"@alice", "alice@example.com"',
+    ])
+      expect(parseLines(quoted)).toEqual({ people: [{ name: "@alice", email: "alice@example.com" }], errors: [] });
+    expect(parseLines('"a@example.com", "b@example.com"').people).toHaveLength(2);
     expect(parseLines("@alice\nalice@, bob@example.com").errors).toEqual([
       { line: 1, text: "@alice", reason: "no email address" },
       { line: 2, text: "alice@", reason: '"alice@" is not an email address' },

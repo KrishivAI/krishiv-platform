@@ -54,7 +54,9 @@ export function lineOf({ name, email }: NewPerson): string {
  * parts keep their quotes: what a name holds is no separator to `parseLine` either. */
 function peopleOf(line: string): string[] {
   const parts = splitFields(line, true).filter((f) => f !== "" && f !== '""');
-  const own = parts.filter((f) => /<[^<>]*@[^<>]*>$/.test(f) || (f.lastIndexOf("@") > 0 && !/\s/.test(f)));
+  const own = parts.filter(
+    (f) => /<[^<>]*@[^<>]*>$/.test(f) || (f.replace(/^"/, "").lastIndexOf("@") > 0 && !/\s/.test(f)),
+  );
   return parts.length > 1 && own.length === parts.length ? parts : [line];
 }
 

@@ -98,7 +98,8 @@
   function type(f: MailField, text: string) {
     version ??= saved?.version ?? 0;
     edits[f] = text;
-    if (f === "password") typedFor = text === "" ? undefined : placeOf(values);
+    // From its first letter: what a refresh changes while it is typed is not where it was meant to go.
+    if (f === "password") typedFor = text === "" ? undefined : (typedFor ?? placeOf(values));
     else if (typedFor && f in typedFor) typedFor = { ...typedFor, [f]: text };
     delete refused[f];
     done = "";
