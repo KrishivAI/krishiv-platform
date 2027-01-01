@@ -15,6 +15,7 @@
   import { tick } from "svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
+  import { toChoose } from "#lib/computes/choose.ts";
   import { computesQuery, defaultComputeQuery } from "#lib/computes/queries.ts";
   import * as admin from "#lib/i18n/gen/admin.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -81,7 +82,7 @@
     computeItems.find((x) => x.id === c)?.name ?? (computes.data ? m.computeGone({ compute: c }) : c);
   const orphan = $derived.by(() => {
     const c = shown("compute");
-    return computes.data && c !== "" && !computeItems.some((x) => x.id === c) ? c : undefined;
+    return computes.data && c !== "" && !computeItems.some((x) => x.id === c && toChoose(x)) ? c : undefined;
   });
 
   function type(f: FieldName, text: string) {
@@ -283,8 +284,8 @@
                       {#if !computes.data && shown("compute") !== ""}
                         <option value={shown("compute")}>{shown("compute")}</option>
                       {/if}
-                      {#if orphan}<option value={orphan}>{m.computeGone({ compute: orphan })}</option>{/if}
-                      {#each computeItems as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
+                      {#if orphan}<option value={orphan}>{computeName(orphan)}</option>{/if}
+                      {#each computeItems.filter(toChoose) as c (c.id)}<option value={c.id}>{c.name}</option>{/each}
                     </select>
                     <Icon name="cd" small />
                   </span>
