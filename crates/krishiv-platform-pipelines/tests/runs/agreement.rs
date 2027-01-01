@@ -11,7 +11,7 @@ use tokio::sync::Semaphore;
 use crate::deployed::{Fake, Gate, STOPPED_AFTER_BIND, member};
 
 use super::supervisor::{at_work, claim, continuous, runs, step};
-use super::transfer::{deploy, moved, reassigned, resumed_by, someone};
+use super::transfer::{deploy, moved, person, reassigned, resumed_by, someone};
 use super::*;
 
 /// The state of a pipeline that is active to a server which knows nothing of the wait.
@@ -20,9 +20,11 @@ const UNASKED: &str = "UPDATE pipelines SET owner_unasked = true";
 /// As a server of the version before leaves a run.
 const NO_OWNER: &str = "UPDATE updates SET owner_principal = NULL";
 
-/// The engine says that it runs what it has as the owner of now, which is how it names them.
-const AS_OWNER: &str = "UPDATE updates u SET run_as = p.owner_principal::text \
-                        FROM pipelines p WHERE p.id = u.pipeline_id AND u.run_as IS NOT NULL";
+/// As such a server leaves what it asked the engine: it compared no owner.
+const UNCOMPARED: &str = "UPDATE update_asks SET owner_principal = NULL";
+
+/// The first read of the run that such a server started got no answer, so nobody wrote down whom it works for.
+const UNREAD: &str = "UPDATE updates SET run_as = NULL";
 
 /// Writes the row of a job run that was queued for `by` and repaired by `repaired`.
 async fn job_run_of(it: &Running, job_run: Uuid, by: Uuid, repaired: Uuid) -> Fallible {
@@ -51,7 +53,7 @@ async fn a_run_of_an_older_server_belongs_to_the_owner_its_job_run_was_queued_fo
     let job_run = it.started().await?;
     let token = it.token().await?;
     it.sql(NO_OWNER).await?;
-    it.sql(AS_OWNER).await?;
+    it.sql(UNCOMPARED).await?;
     assert_eq!(
         it.may_commit(token).await?,
         Err(RUN_STALE.to_owned()),
@@ -79,7 +81,7 @@ async fn a_continuous_run_of_an_older_server_belongs_to_the_owner_who_asked_for_
     at_work(&it, &lease).await?;
     let token = it.token().await?;
     it.sql(NO_OWNER).await?;
-    it.sql(AS_OWNER).await?;
+    it.sql(UNCOMPARED).await?;
     assert_eq!(it.may_commit(token).await?, Ok(()));
     step(&it, &lease).await?;
     assert!(it.work.shop().stops.is_empty());
@@ -93,29 +95,153 @@ async fn a_continuous_run_of_an_older_server_belongs_to_the_owner_who_asked_for_
 }
 
 #[tokio::test]
-async fn a_run_that_an_older_server_started_as_another_owner_is_nobodys() -> Fallible {
-    // The engine runs it as somebody else than it was queued for, or has not said as whom.
-    for ran_as in [
-        "UPDATE updates SET run_as = gen_random_uuid()::text",
-        "UPDATE updates SET run_as = NULL",
-    ] {
+async fn a_run_that_the_engine_has_as_somebody_else_commits_nothing_and_is_stopped() -> Fallible {
+    // Queued by an older server, or by one that wrote its owner and then started by an older one.
+    for older_queued_it in [true, false] {
         let it = Running::new().await?;
         it.owned().await?;
         let job_run = it.started().await?;
         let token = it.token().await?;
         let maker = it.case.maker.principal_id;
         job_run_of(&it, job_run, maker, maker).await?;
-        it.sql(NO_OWNER).await?;
-        it.sql(AS_OWNER).await?;
+        if older_queued_it {
+            it.sql(NO_OWNER).await?;
+        }
+        it.sql(UNCOMPARED).await?;
         assert_eq!(it.may_commit(token).await?, Ok(()));
-        it.sql(ran_as).await?;
+        it.sql("UPDATE updates SET run_as = gen_random_uuid()::text")
+            .await?;
         assert_eq!(
             it.may_commit(token).await?,
             Err(RUN_STALE.to_owned()),
-            "{ran_as}"
+            "{older_queued_it}"
         );
         it.step(job_run).await?;
-        assert_eq!(it.work.shop().stops, ["run-1"], "{ran_as}");
+        assert_eq!(it.work.shop().stops, ["run-1"], "{older_queued_it}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_nobody_heard_the_owner_of_waits_for_the_engine_to_say_it() -> Fallible {
+    for same in [true, false] {
+        let it = Running::new().await?;
+        it.owned().await?;
+        let job_run = it.started().await?;
+        let token = it.token().await?;
+        it.sql(UNCOMPARED).await?;
+        it.sql(UNREAD).await?;
+        assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
+        it.work.shop().unreachable = true;
+        assert!(it.try_step(job_run).await.is_err(), "{same}");
+        assert!(it.work.shop().stops.is_empty(), "nothing is decided");
+        {
+            let mut shop = it.work.shop();
+            shop.unreachable = false;
+            if !same {
+                for run in shop.runs.values_mut() {
+                    run.run_as = Some(Uuid::now_v7().to_string());
+                }
+            }
+        }
+        it.step(job_run).await?;
+        if same {
+            assert!(it.work.shop().stops.is_empty());
+            assert_eq!(it.may_commit(token).await?, Ok(()));
+        } else {
+            assert_eq!(it.work.shop().stops, ["run-1"]);
+            assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_the_engine_says_nothing_of_works_for_the_owner_its_ask_compared() -> Fallible {
+    let it = Running::new().await?;
+    it.work.shop().silent = true;
+    let job_run = it.started().await?;
+    assert_eq!(it.may_commit(it.token().await?).await?, Ok(()));
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    assert!(it.work.shop().stops.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_servers_run_that_the_engine_put_off_is_tried_again() -> Fallible {
+    let it = Running::new().await?;
+    it.owned().await?;
+    let maker = it.case.maker.principal_id;
+    let job_run = it.queued().await?;
+    job_run_of(&it, job_run, maker, maker).await?;
+    it.sql(NO_OWNER).await?;
+    it.step(job_run).await?;
+    it.work.shop().not_yet = true;
+    assert!(matches!(it.step(job_run).await?, Progress::Waiting(_)));
+    it.sql(UNCOMPARED).await?;
+    it.work.shop().not_yet = false;
+    it.sql("UPDATE update_asks SET closed_at = closed_at - interval '1 hour'")
+        .await?;
+    for _ in 0..2 {
+        assert_eq!(it.step(job_run).await?, Progress::Running);
+    }
+    assert_eq!(it.last("state").await?, "running");
+    assert_eq!(it.asked().await?, ["1 refused", "2 started"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_servers_ask_that_began_nothing_ends_no_run() -> Fallible {
+    let it = Running::new().await?;
+    it.owned().await?;
+    let job_run = it.queued().await?;
+    it.step(job_run).await?;
+    it.work.shop().late = true;
+    it.step(job_run).await?;
+    it.sql(UNCOMPARED).await?;
+    {
+        let mut shop = it.work.shop();
+        shop.late = false;
+        shop.stopped = true;
+    }
+    assert_eq!(it.step(job_run).await?, Progress::Running, "looked for");
+    it.work.shop().stopped = false;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "asked again");
+    assert_eq!(it.last("state").await?, "running");
+    assert_eq!(it.asked().await?, ["1 stopped", "2 started"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn lineage_names_whom_the_engine_ran_it_as_and_nobody_else() -> Fallible {
+    // The engine says it when the run is over already, or never.
+    for says in [true, false] {
+        let it = Running::new().await?;
+        it.owned().await?;
+        let ana = someone(&it, "person", "active", true).await?;
+        let maker = it.case.maker.principal_id;
+        let job_run = it.started().await?;
+        job_run_of(&it, job_run, maker, maker).await?;
+        it.sql(NO_OWNER).await?;
+        it.sql(UNCOMPARED).await?;
+        it.sql(UNREAD).await?;
+        moved(&it, ana).await?;
+        resumed_by(&it, ana).await?;
+        it.work.says(0, "SUCCEEDED", vec![committed()])?;
+        if !says {
+            for run in it.work.shop().runs.values_mut() {
+                run.run_as = None;
+            }
+        }
+        it.step(job_run).await?;
+        let recorded = it.work.shop().recorded.clone();
+        let readers: Vec<String> = recorded.iter().map(|r| r.principal_id.clone()).collect();
+        let expected = if says {
+            vec![person(maker)]
+        } else {
+            Vec::new()
+        };
+        assert_eq!(readers, expected, "{says}");
     }
     Ok(())
 }

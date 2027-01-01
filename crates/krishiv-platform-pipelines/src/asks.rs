@@ -131,7 +131,8 @@ pub(crate) async fn unproven(tx: &mut TenantTx, pipeline: Uuid) -> Result<bool, 
 }
 
 /// Raises the token of `pipeline` and stores an ask of the run `update` under it, in `tx`, which holds both rows.
-/// `asked_us` is when it was made; now, where it is `None`.
+/// `asked_us` is when it was made; now, where it is `None`. `owner` is whom the run is started for, where the engine's
+/// owner is compared with them.
 pub(crate) async fn store(
     tx: &mut TenantTx,
     pipeline: Uuid,
@@ -139,6 +140,7 @@ pub(crate) async fn store(
     request: Uuid,
     generation: Generation,
     asked_us: Option<i64>,
+    owner: Option<Uuid>,
 ) -> Result<i64, ApiError> {
     let token: i64 = sqlx::query_scalar(
         "UPDATE pipelines SET update_generation = update_generation + 1 WHERE id = $1 RETURNING update_generation",
@@ -149,9 +151,10 @@ pub(crate) async fn store(
     .map_err(sql_error)?;
     sqlx::query(
         "INSERT INTO update_asks (org_id, workspace_id, pipeline_id, update_id, request_id, token, compute_id, \
-         compute_generation, asked_at, under_mark) SELECT u.org_id, u.workspace_id, u.pipeline_id, u.id, $2, $3, $4, \
-         $5, coalesce(to_timestamp($6::bigint / 1000000.0), clock_timestamp()), \
-         p.writer_unproven AND $6::bigint IS NULL FROM updates u JOIN pipelines p ON p.org_id = u.org_id \
+         compute_generation, asked_at, under_mark, owner_principal) \
+         SELECT u.org_id, u.workspace_id, u.pipeline_id, u.id, $2, $3, $4, $5, \
+         coalesce(to_timestamp($6::bigint / 1000000.0), clock_timestamp()), \
+         p.writer_unproven AND $6::bigint IS NULL, $7 FROM updates u JOIN pipelines p ON p.org_id = u.org_id \
          AND p.workspace_id = u.workspace_id AND p.id = u.pipeline_id WHERE u.id = $1",
     )
     .bind(update)
@@ -160,6 +163,7 @@ pub(crate) async fn store(
     .bind(generation.compute_id)
     .bind(generation.number)
     .bind(asked_us)
+    .bind(owner)
     .execute(&mut **tx)
     .await
     .map_err(sql_error)?;

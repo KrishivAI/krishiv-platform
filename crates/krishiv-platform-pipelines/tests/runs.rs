@@ -76,6 +76,9 @@ struct Shop {
     started_again: i64,
     /// The epoch of the attempt that holds the job's task.
     epoch: i64,
+    /// Whom the engine runs a start as: the owner it was last asked by. `silent`: it does not say.
+    runs_as: Option<Uuid>,
+    silent: bool,
     /// Another attempt takes the task over while the engine starts the run.
     taken_over: bool,
     unreachable: bool,
@@ -107,11 +110,11 @@ fn no_answer() -> ApiError {
 }
 
 /// The run the engine makes of an ask.
-fn made_of(ask: &RunAsk, number: usize) -> EngineRun {
+fn made_of(ask: &RunAsk, number: usize, runs_as: Option<Uuid>) -> EngineRun {
     EngineRun {
         run_id: format!("run-{number}"),
         status: "QUEUED".to_owned(),
-        run_as: Some("owner".to_owned()),
+        run_as: runs_as.map(|id| id.to_string()),
         generation: Some(ask.generation),
         error_class: None,
         error_message: None,
@@ -138,12 +141,15 @@ impl Work {
         if shop.late {
             return Err(no_answer());
         }
-        let number = shop.runs.len() + 1;
-        let run = shop
+        let (number, runs_as) = (shop.runs.len() + 1, shop.runs_as);
+        let mut run = shop
             .runs
             .entry(ask.request_id)
-            .or_insert_with(|| made_of(ask, number))
+            .or_insert_with(|| made_of(ask, number, runs_as))
             .clone();
+        if shop.silent {
+            run.run_as = None;
+        }
         if shop.lost {
             return Err(no_answer());
         }
@@ -155,7 +161,8 @@ impl Work {
         let mut shop = self.shop();
         let ask = shop.asks.get(nth).ok_or("no such request")?.clone();
         let number = shop.runs.len() + 1;
-        shop.runs.insert(ask.request_id, made_of(&ask, number));
+        let run = made_of(&ask, number, shop.runs_as);
+        shop.runs.insert(ask.request_id, run);
         Ok(())
     }
 
@@ -190,8 +197,9 @@ impl Runs for Work {
         })
     }
 
-    fn start<'a>(&'a self, _subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineAnswer> {
+    fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, EngineAnswer> {
         Box::pin(async move {
+            self.shop().runs_as = Some(subject.owner);
             let answer = self.answer(ask);
             let held = self.shop().held.take();
             if let Some(held) = held {

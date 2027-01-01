@@ -112,6 +112,8 @@ struct Run {
     request: Uuid,
     engine_version: Option<i64>,
     engine_run: Option<String>,
+    /// The principal that the engine runs it as, in the engine's words.
+    ran_as: Option<String>,
     generation: Option<Generation>,
     sources: Vec<Source>,
     cancel: bool,
@@ -135,7 +137,7 @@ const RUN_COLUMNS: &str = concat!(
      u.wait_reason, u.requested_datasets, u.include_downstream, u.full_refresh, u.selected_datasets, u.request_id, \
      (SELECT v.engine_version FROM pipeline_versions v WHERE v.org_id = u.org_id \
      AND v.workspace_id = u.workspace_id AND v.id = u.pipeline_version_id)::bigint AS engine_version, \
-     u.engine_run_id, u.compute_id, u.compute_generation, u.sources, \
+     u.engine_run_id, u.run_as, u.compute_id, u.compute_generation, u.sources, \
      u.cancel_requested_at IS NOT NULL AS cancel, u.stale_since IS NOT NULL AS stale, u.error_class, u.error_message, \
      (extract(epoch FROM u.asked_at) * 1000000)::bigint AS asked_us, \
      (extract(epoch FROM u.asked_last_at) * 1000000)::bigint AS asked_last_us, \
@@ -167,6 +169,7 @@ impl Run {
             request: row.try_get("request_id").map_err(sql_error)?,
             engine_version: row.try_get("engine_version").map_err(sql_error)?,
             engine_run: row.try_get("engine_run_id").map_err(sql_error)?,
+            ran_as: row.try_get("run_as").map_err(sql_error)?,
             generation: compute
                 .zip(number)
                 .map(|(compute_id, number)| Generation { compute_id, number }),
@@ -390,9 +393,43 @@ impl Pipelines {
         } else if run.state == "resolving" {
             self.launch(run, &subject).await
         } else {
-            let stop = is_to_end(&run, pipeline, &subject);
+            let (run, known) = self.identified(run, &subject).await?;
+            let stop = if known {
+                is_to_end(&run, pipeline, &subject)
+            } else {
+                run.cancel || !pipeline.works_for(Some(subject.owner))
+            };
             self.follow(run, &subject, stop).await
         }
+    }
+
+    /// Asks the engine whom `run` works for, where no row says it: another server began it and did not hear that. Returns
+    /// the run with what is known then, and `false` while the engine cannot be asked: nothing is decided until it can.
+    async fn identified(&self, run: Run, subject: &Subject) -> Result<(Run, bool), ApiError> {
+        let (None, None, Some(id)) = (run.owner, &run.ran_as, &run.engine_run) else {
+            return Ok((run, true));
+        };
+        let who = match self.working()?.runs.read(subject, id).await {
+            Ok(Some(engine)) => engine.run_as,
+            Ok(None) | Err(_) => return Ok((run, false)),
+        };
+        // It works for somebody whom nobody knows, so for nobody who agreed.
+        let Some(who) = who else {
+            return Ok((run, true));
+        };
+        let (mut tx, _, now) = self.relock(&run).await?;
+        if now.over().is_some() || now.engine_run != run.engine_run {
+            return Ok((now, false));
+        }
+        sqlx::query("UPDATE updates SET run_as = $2 WHERE id = $1")
+            .bind(now.id)
+            .bind(&who)
+            .execute(&mut *tx)
+            .await
+            .map_err(sql_error)?;
+        let (_, now) = self.locked(&mut tx, &run).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok((now, true))
     }
 
     /// Asks that the run of the job run `job_run` stops. One that has not started is over at once; [`Self::advance`]
@@ -964,7 +1001,17 @@ impl Pipelines {
             number,
         };
         let request = Uuid::now_v7();
-        let token = asks::store(&mut tx, now.pipeline, now.id, request, generation, None).await?;
+        let owner = Some(subject.owner);
+        let token = asks::store(
+            &mut tx,
+            now.pipeline,
+            now.id,
+            request,
+            generation,
+            None,
+            owner,
+        )
+        .await?;
         sqlx::query(
             "UPDATE updates SET request_id = $2, asked_at = coalesce(asked_at, now()), asked_last_at = now() \
              WHERE id = $1",
@@ -1065,7 +1112,16 @@ impl Pipelines {
             compute_id: place.compute_id,
             number: last_us,
         };
-        asks::store(&mut tx, now.pipeline, now.id, now.request, at, now.asked_us).await?;
+        asks::store(
+            &mut tx,
+            now.pipeline,
+            now.id,
+            now.request,
+            at,
+            now.asked_us,
+            None,
+        )
+        .await?;
         tx.commit().await.map_err(store_error)?;
         Ok(Progress::Running)
     }
@@ -1083,7 +1139,7 @@ impl Pipelines {
             Err(e) if e.code() == ErrorCode::Internal => return Err(e),
             other => other,
         };
-        let (mut tx, pipeline, now) = self.relock(run).await?;
+        let (mut tx, _, now) = self.relock(run).await?;
         if now.state != "resolving" || now.request != run.request {
             return Ok(now.progress());
         }
@@ -1097,6 +1153,8 @@ impl Pipelines {
                     return waits(tx, &now, START_UNCONFIRMED).await;
                 }
                 asks::close(&mut tx, now.pipeline, sent.token, Closed::Stopped).await?;
+                // Nothing began, so whoever made that ask says nothing about whom the run works for any more.
+                let (pipeline, now) = self.locked(&mut tx, run).await?;
                 if is_to_end(&now, &pipeline, subject) {
                     return over(tx, &now, &now.stopped()).await;
                 }
@@ -1232,18 +1290,20 @@ impl Pipelines {
         pipeline: &Row,
     ) -> Result<(), ApiError> {
         let sink = &self.working()?.lineage;
-        // It read with the rights of whoever it was asked for, who may not be the pipeline's owner any more.
-        let (owner, kind) = match run.owner.filter(|owner| *owner != pipeline.owner) {
-            Some(owner) => {
-                let kind: Option<String> =
-                    sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
-                        .bind(owner)
-                        .fetch_optional(&mut **tx)
-                        .await
-                        .map_err(sql_error)?;
-                (owner, kind)
-            }
-            None => (pipeline.owner, pipeline.owner_kind.clone()),
+        // It read with the rights of whoever the engine ran it as, who may not be the pipeline's owner any more.
+        let ran_as = run.ran_as.as_deref().and_then(|id| id.parse().ok());
+        let Some(owner) = ran_as.or(run.owner) else {
+            // Naming the owner of now would say that somebody read what they did not.
+            return Ok(());
+        };
+        let kind: Option<String> = if owner == pipeline.owner {
+            pipeline.owner_kind.clone()
+        } else {
+            sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
+                .bind(owner)
+                .fetch_optional(&mut **tx)
+                .await
+                .map_err(sql_error)?
         };
         let committed = sqlx::query(
             "SELECT t.dataset_name, (extract(epoch FROM t.committed_at) * 1000000)::bigint AS committed_us, \

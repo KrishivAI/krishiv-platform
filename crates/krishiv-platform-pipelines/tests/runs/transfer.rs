@@ -48,7 +48,7 @@ pub(super) async fn someone(it: &Running, kind: &str, state: &str, member: bool)
     Ok(id)
 }
 
-fn person(id: Uuid) -> String {
+pub(super) fn person(id: Uuid) -> String {
     PersonId::from_uuid(id).to_string()
 }
 
