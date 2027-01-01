@@ -12,6 +12,7 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
+  import * as rm from "#lib/i18n/gen/jobs-rerun.ts";
   import { jobKeys } from "./keys.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -67,13 +68,13 @@
     const again = new Set(runs.map((t) => t.key));
     const line = (t: RepairTask) =>
       (tasks.find((d) => d.key === t.key)?.after ?? []).some((k) => again.has(k))
-        ? m.repairAfter()
+        ? rm.repairAfter()
         : t.state
-          ? m.repairRuns()
-          : m.repairNeverRan();
+          ? rm.repairRuns()
+          : rm.repairNeverRan();
     return [
       ...runs.map((t) => ({ key: t.key, runs: true, line: line(t) })),
-      ...tasks.filter((t) => !again.has(t.key)).map((t) => ({ key: t.key, runs: false, line: m.repairKeeps() })),
+      ...tasks.filter((t) => !again.has(t.key)).map((t) => ({ key: t.key, runs: false, line: rm.repairKeeps() })),
     ];
   }
   const canRepair = $derived.by(() => {
@@ -170,14 +171,14 @@
 </script>
 
 {#if REPLAY_SERVED}
-  <button class="k-btn" onclick={() => show("replay")}>{m.replayRun()}</button>
+  <button class="k-btn" onclick={() => show("replay")}>{rm.replayRun()}</button>
 {/if}
 
 <!-- A closed dialog keeps its children, so each one draws its own only while open: a hidden skeleton would count its
      seconds from the page load. -->
 <Confirm
   bind:open={() => open === "repair", (on) => (open = on ? "repair" : undefined)}
-  title={m.repairTitle()}
+  title={rm.repairTitle()}
   action={m.repairRun()}
   busy={repair.isPending || job.isError || (wantsOriginal && original.isError) || !repairs || repairs.length === 0}
   onconfirm={() =>
@@ -188,7 +189,7 @@
 >
   {#if open === "repair"}
     {#if isNotServed(job.error)}
-      <p>{m.rerunJobDeleted()}</p>
+      <p>{rm.rerunJobDeleted()}</p>
     {:else if job.isError}
       <ErrorState error={job.error} onRetry={() => job.refetch()} />
     {:else if !current || !attempts}
@@ -196,15 +197,15 @@
     {:else}
       {#if choice}
         <fieldset class="k-field jb-rerun-from">
-          <legend class="k-label">{m.repairVersionLegend()}</legend>
+          <legend class="k-label">{rm.repairVersionLegend()}</legend>
           <div class="c-radios">
             <label class="k-check">
               <input type="radio" name="{id}-version" value="current" bind:group={version} />
-              {m.repairVersionCurrent({ n: current.current_version })}
+              {rm.repairVersionCurrent({ n: current.current_version })}
             </label>
             <label class="k-check">
               <input type="radio" name="{id}-version" value="original" bind:group={version} />
-              {m.repairVersionOriginal({ n: first ?? 0 })}
+              {rm.repairVersionOriginal({ n: first ?? 0 })}
             </label>
           </div>
         </fieldset>
@@ -212,11 +213,11 @@
       {#if wantsOriginal && original.isError}
         <ErrorState error={original.error} onRetry={() => original.refetch()} />
       {:else if wantsOriginal && original.data === null}
-        <p>{m.repairVersionGone({ n: first ?? 0 })}</p>
+        <p>{rm.repairVersionGone({ n: first ?? 0 })}</p>
       {:else if !repairs}
         <Loading lines={2} />
       {:else if repairs.length === 0}
-        <p>{m.repairNothing()}</p>
+        <p>{rm.repairNothing()}</p>
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
         <div class="jb-rerun" tabindex="0" role="region" aria-label={m.stepsTitle()}>
@@ -228,31 +229,31 @@
         </div>
       {/if}
     {/if}
-    {#if repair.isError}<ErrorState error={repair.error} title={m.repairFailed()} />{/if}
+    {#if repair.isError}<ErrorState error={repair.error} title={rm.repairFailed()} />{/if}
     {#if unfinished}
-      <label class="k-check"><input type="checkbox" bind:checked={accept} /> {m.repairAccept()}</label>
+      <label class="k-check"><input type="checkbox" bind:checked={accept} /> {rm.repairAccept()}</label>
     {/if}
   {/if}
 </Confirm>
 
 <Confirm
   bind:open={() => open === "replay", (on) => (open = on ? "replay" : undefined)}
-  title={m.replayTitle({ run: run.id })}
-  action={m.replayAction()}
+  title={rm.replayTitle({ run: run.id })}
+  action={rm.replayAction()}
   busy={replay.isPending || job.isError || !current || !attempts || split.runs.length === 0}
   onconfirm={() => replay.mutate(sent({ from_task: from }))}
 >
   {#if open === "replay"}
     {#if isNotServed(job.error)}
-      <p>{m.rerunJobDeleted()}</p>
+      <p>{rm.rerunJobDeleted()}</p>
     {:else if job.isError}
       <ErrorState error={job.error} onRetry={() => job.refetch()} />
     {:else if !current || !attempts}
       <Loading lines={3} />
     {:else}
-      <p>{m.replayBody({ n: current.current_version })}</p>
+      <p>{rm.replayBody({ n: current.current_version })}</p>
       <div class="k-field">
-        <label for="{id}-from">{m.replayFrom()}</label>
+        <label for="{id}-from">{rm.replayFrom()}</label>
         <span class="k-select-wrap">
           <select id="{id}-from" class="k-select" bind:value={() => from, (key) => (picked = key)}>
             {#each tasks as t (t.key)}<option value={t.key}>{t.key}</option>{/each}
@@ -261,7 +262,7 @@
         </span>
       </div>
       <dl class="jb-params" aria-live="polite">
-        {#each [[m.replayRuns(), split.runs], [m.replayKeeps(), split.keeps], [m.replayRest(), split.rest]] as const as [word, list] (word)}
+        {#each [[rm.replayRuns(), split.runs], [rm.replayKeeps(), split.keeps], [rm.replayRest(), split.rest]] as const as [word, list] (word)}
           {#if list.length > 0}
             <dt>{word}</dt>
             <dd>
@@ -271,6 +272,6 @@
         {/each}
       </dl>
     {/if}
-    {#if replay.isError}<ErrorState error={replay.error} title={m.replayFailed()} />{/if}
+    {#if replay.isError}<ErrorState error={replay.error} title={rm.replayFailed()} />{/if}
   {/if}
 </Confirm>

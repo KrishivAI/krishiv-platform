@@ -210,6 +210,34 @@ impl EngineSetting {
     }
 }
 
+impl EngineSetting {
+    /// The setting of a new compute that stays on the engine it was made with: `installed`'s minor line, which its
+    /// patch releases match too, or exactly a pre-release, which no line matches.
+    #[must_use]
+    pub fn staying_on(installed: &Version) -> Self {
+        if installed.pre.is_some() {
+            Self::Exact(installed.clone())
+        } else {
+            Self::Line {
+                major: installed.major,
+                minor: installed.minor,
+            }
+        }
+    }
+}
+
+/// Whether a release whose one engine is `shipped` has the version `setting` names. A member starts on the shipped
+/// engine either way; when this is `false`, the compute says so. A text that is no setting or no version is not met.
+#[must_use]
+pub fn meets(shipped: &str, setting: &str) -> bool {
+    match (Version::parse(shipped), EngineSetting::parse(setting)) {
+        (Ok(shipped), Ok(setting)) => EngineCatalog::installed(shipped)
+            .resolve(&setting, None)
+            .is_ok(),
+        _ => shipped == setting,
+    }
+}
+
 impl fmt::Display for EngineSetting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -501,6 +529,33 @@ mod tests {
             KRISHIV_COMPUTE_ENGINE_VERSION_NOT_ALLOWED
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_new_compute_stays_on_the_line_or_on_the_exact_pre_release() -> TestResult {
+        for (installed, setting) in [
+            ("0.4.0", "0.4"),
+            ("1.12.3", "1.12"),
+            ("0.5.0-rc.1", "0.5.0-rc.1"),
+        ] {
+            let stays = EngineSetting::staying_on(&v(installed)?);
+            assert_eq!(stays.to_string(), setting);
+            assert!(meets(installed, setting), "{installed}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_meets_stable_its_line_and_its_version_only() {
+        for setting in ["stable", "0.5", "0.5.1"] {
+            assert!(meets("0.5.1", setting), "{setting}");
+        }
+        for setting in ["0.4", "0.5.0", "lts", "preview", "nonsense"] {
+            assert!(!meets("0.5.1", setting), "{setting}");
+        }
+        // A line never matches a pre-release.
+        assert!(!meets("0.5.0-rc.1", "0.5"));
+        assert!(meets("0.5.0-rc.1", "stable"));
     }
 
     #[test]

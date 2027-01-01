@@ -174,6 +174,7 @@ test("a save by somebody else stops the restore and is said", async ({ page }) =
   const before = reads();
   await panel(page).getByRole("button", { name: "Restore this version" }).click();
   await expect(panel(page).getByRole("alert")).toContainText("Somebody saved in the meantime");
+  // The page says it first and then reads the dashboard again.
   await expect.poll(reads).toBeGreaterThan(before);
   await expect(panel(page).getByRole("button", { name: "Restore this version" })).toBeEnabled();
 });

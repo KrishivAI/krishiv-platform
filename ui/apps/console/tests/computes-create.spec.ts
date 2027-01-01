@@ -14,7 +14,7 @@ test("create XS with an idle stop: POST with an Idempotency-Key, then its page",
   });
   await page.getByRole("link", { name: "New compute" }).click();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("New compute");
-  // The safe defaults: the first size, 30 minutes, stable, a local process.
+  // The safe defaults: the first size, 30 minutes, the engine this release has, a local process.
   await expect(page.getByLabel("Size", { exact: true })).toHaveValue("XS");
   await expect(page.getByRole("radio", { name: "30 minutes" })).toBeChecked();
   await page.getByRole("button", { name: "Create compute" }).click();
@@ -35,7 +35,6 @@ test("create XS with an idle stop: POST with an Idempotency-Key, then its page",
     kind: "shared",
     backend: "local",
     idle_timeout: 900,
-    engine_setting: "stable",
     limits: { concurrency: null, memory_per_query_bytes: null, time_limit_seconds: null },
   });
 });

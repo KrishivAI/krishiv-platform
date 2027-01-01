@@ -20,11 +20,12 @@ function dayOf(t: number): number {
 /** Days from today to the day of `t`, by the calendar: a day of 23 or 25 hours is one day. */
 export const daysFrom = (now: number, t: number): number => (dayOf(t) - dayOf(now)) / 86_400_000;
 
-export function clock(t: number, locale?: string): string {
+export function clock(t: number, locale?: string, seconds = false): string {
   return new Intl.DateTimeFormat(locale, {
     timeZone: timeZone(),
     hour: "2-digit",
     minute: "2-digit",
+    ...(seconds ? { second: "2-digit" } : {}),
     hourCycle: "h23",
   }).format(t);
 }
@@ -51,11 +52,18 @@ export function atText(iso: string | null | undefined, now: number, locale?: str
   return m.atDay({ day: dayText(t, now, locale), time });
 }
 
-/** As a name: "Today, 06:00". */
-export function nameText(iso: string | null | undefined, now: number, locale?: string): string {
+/** As a name: "Today, 06:00". `among` are the times named beside it, this one too: when another one is in the same
+ *  minute, the name has the seconds. */
+export function nameText(
+  iso: string | null | undefined,
+  now: number,
+  locale?: string,
+  among: readonly (string | null | undefined)[] = [],
+): string {
+  const minute = (at: string | null | undefined) => Math.floor(Date.parse(at ?? "") / 60_000);
   const t = Date.parse(iso ?? "");
   if (!Number.isFinite(t)) return "";
-  const time = clock(t, locale);
+  const time = clock(t, locale, among.filter((at) => minute(at) === minute(iso)).length > 1);
   const away = daysFrom(now, t);
   if (away === 0) return m.nameToday({ time });
   if (away === -1) return m.nameYesterday({ time });

@@ -4167,6 +4167,13 @@
             "$ref": "#/components/schemas/LimitEnforcement",
             "description": "How each limit in effect is enforced."
           },
+          "engine_fallback": {
+            "description": "The version a start runs because this release has none that `engine_setting` names; null when it has one, for\na registered compute and on an install without an engine of its own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "engine_setting": {
             "description": "`stable`, `lts`, `preview`, a minor line or an exact version.",
             "type": "string"
@@ -4317,6 +4324,17 @@
               "null"
             ]
           },
+          "start_waiting": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StartWaiting",
+                "description": "What the start of a member waits for, while the platform tries it again until its start timeout; null\notherwise and for a `registered` compute."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "description": "The page state as a word; a `registered` compute is `running` or `unreachable` only.",
             "type": "string"
@@ -4436,7 +4454,7 @@
             ]
           },
           "engine_setting": {
-            "description": "`stable` (the default), `lts`, `preview`, a minor line or an exact version.",
+            "description": "`stable`, `lts`, `preview`, a minor line or an exact version. Absent: the minor line of the engine this release\nships (its exact version when that is a pre-release); `stable` on an install made before 0.2.",
             "type": [
               "string",
               "null"
@@ -19238,6 +19256,29 @@
         "required": [
           "start",
           "end"
+        ],
+        "type": "object"
+      },
+      "StartWaiting": {
+        "description": "`start_waiting`: why a member's start has not been accepted yet, as the compute's event says it.",
+        "properties": {
+          "message": {
+            "description": "What the backend answered.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "A stable word: `local_user_freeing` (a member that ended still holds the user the new one needs) or\n`backend_unavailable` (an open list).",
+            "type": "string"
+          },
+          "since": {
+            "description": "Since when it waits for this (RFC 3339).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "message",
+          "since"
         ],
         "type": "object"
       },

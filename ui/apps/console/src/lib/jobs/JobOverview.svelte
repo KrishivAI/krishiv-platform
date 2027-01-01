@@ -111,6 +111,7 @@
 
   let all = $state(false);
   const listed = $derived(all ? runs : runs.slice(0, FIRST));
+  const times = $derived(runs.map((r) => r.queued_at));
   /** "46 seconds", "Failed after 15 seconds", "Running"; who started it, when it was not the schedule. */
   function runLine(r: Run): string {
     const v = runStateView(r.state);
@@ -167,7 +168,7 @@
             {@const v = runStateView(r.state)}
             <span
               class={["jb-took-bar", v.tone === "err" && "jb-bar--err", v.busy && "jb-bar--busy"]}
-              title={`${nameText(r.queued_at, now, loc)}: ${runLine(r)}`}
+              title={`${nameText(r.queued_at, now, loc, times)}: ${runLine(r)}`}
               {@attach px("height", high(r))}
             ></span>
           {/each}
@@ -179,7 +180,7 @@
       {#each listed as r (r.id)}
         <ListRow
           {...stateIcon(runStateView(r.state))}
-          name={nameText(r.queued_at, now, loc) || r.id}
+          name={nameText(r.queued_at, now, loc, times) || r.id}
           href={href(r.id)}
           line={runLine(r)}
         />
