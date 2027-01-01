@@ -190,19 +190,8 @@ async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> Te
         told: AtomicBool::new(false),
     };
     let writer = workspace(&db).await?;
-    let log = key(writer, 1);
-    let sandbox = SandboxKey {
-        org: OrgId::from_uuid(writer.org_id),
-        workspace: WorkspaceId::from_uuid(writer.workspace_id),
-        id: SandboxId::from_uuid(Uuid::now_v7()),
-    };
-    let by = RequestedBy::Run {
-        job: JobId::from_uuid(Uuid::nil()),
-        run: RunId::from_uuid(log.attempt.run_id),
-        task: log.attempt.task_key.clone(),
-        repair_pass: log.attempt.repair_pass,
-        attempt: log.attempt.attempt,
-    };
+    let log = ended_run(&db, writer, 0).await?;
+    let (sandbox, by) = asked(&log);
     let name = "run_results.json".parse()?;
     let keep = |content: &[u8]| logs.keep(sandbox, &by, &name, content.to_vec());
 
@@ -214,7 +203,7 @@ async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> Te
         "{folder}jobs/{}/load/0-1/result-run_results.json",
         log.attempt.run_id
     ));
-    assert_eq!(std::fs::read(stored)?, b"first");
+    assert_eq!(tokio::fs::read(stored).await?, b"first");
     assert!(logs.chunks(&log).await?.is_empty(), "it is no chunk");
 
     // What the sandbox printed is the log itself.
@@ -243,6 +232,127 @@ async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> Te
     let other = RequestedBy::Notebook(Uuid::nil());
     assert!(logs.output_end(sandbox, &other).await.is_err());
     Ok(())
+}
+
+/// The sandbox of the attempt of `log`, and what asked for it.
+fn asked(log: &LogKey) -> (SandboxKey, RequestedBy) {
+    let sandbox = SandboxKey {
+        org: OrgId::from_uuid(log.holder.org_id),
+        workspace: WorkspaceId::from_uuid(log.holder.workspace_id),
+        id: SandboxId::from_uuid(Uuid::now_v7()),
+    };
+    let by = RequestedBy::Run {
+        job: JobId::from_uuid(Uuid::nil()),
+        run: RunId::from_uuid(log.attempt.run_id),
+        task: log.attempt.task_key.clone(),
+        repair_pass: log.attempt.repair_pass,
+        attempt: log.attempt.attempt,
+    };
+    (sandbox, by)
+}
+
+/// A manager that was cut short tries again whenever it is back, which can be after the run's logs were deleted.
+#[tokio::test]
+async fn a_result_that_comes_after_its_runs_logs_were_deleted_is_not_kept() -> TestResult {
+    let db = TestDb::new().await?;
+    let root = tempfile::tempdir()?;
+    let files = Files::Folder(FolderBackend::new(root.path()));
+    let logs = VolumeLogs {
+        store: db.store.clone(),
+        files: files.clone(),
+        folders: Mutex::default(),
+        told: AtomicBool::new(false),
+    };
+    let writer = workspace(&db).await?;
+    let folder = hidden_volumes(&db, writer).await?;
+    let old = ended_run(&db, writer, 40).await?;
+    let (sandbox, by) = asked(&old);
+    let name = "run_results.json".parse()?;
+    let stored = root.path().join(format!(
+        "{folder}jobs/{}/load/0-1/result-run_results.json",
+        old.attempt.run_id
+    ));
+    let work = LogRetention::over(&db.store, files, 30);
+
+    let mut tx = db.store.cross_organization().await?;
+    let read_before = work.due(&mut tx, Timestamp::now(), None).await?;
+    tx.commit().await?;
+    assert_eq!(read_before.len(), 1);
+    logs.keep(sandbox, &by, &name, b"{}".to_vec()).await?;
+    // The write may land after its caller gave up on it, so the deletion waits an hour from its beginning.
+    removal(&db, &work).await?;
+    for run in &read_before {
+        work.remove(run).await?;
+    }
+    assert!(!marked(&db, &old).await?);
+    assert!(stored.exists());
+    let mut conn = db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE runs SET logs_late_at = logs_late_at - interval '61 minutes' WHERE id = $1",
+    )
+    .bind(old.attempt.run_id)
+    .execute(&mut conn)
+    .await?;
+    removal(&db, &work).await?;
+    assert!(marked(&db, &old).await?);
+    assert!(!stored.exists());
+
+    assert!(
+        logs.keep(sandbox, &by, &name, b"{}".to_vec())
+            .await
+            .is_err()
+    );
+    assert!(!stored.exists(), "nothing would delete it");
+
+    // Nor is what it printed; the manager is told that the log takes no more, so it stops asking.
+    let piece = OutputPiece {
+        lost: false,
+        lines: vec![OutputLine {
+            at: None,
+            text: b"late".to_vec(),
+        }],
+        next: OutputPlace("5".to_owned()),
+    };
+    let from = KeptOutput::default();
+    let kept = logs.append_output(sandbox, &by, &from, &piece).await?;
+    assert_eq!(kept, Some(KeptOutput { full: true, ..from }));
+    assert!(logs.chunks(&old).await?.is_empty());
+
+    // A run that is not there has no logs to go with.
+    let (sandbox, by) = asked(&key(writer, 1));
+    assert!(
+        logs.keep(sandbox, &by, &name, b"{}".to_vec())
+            .await
+            .is_err()
+    );
+    Ok(())
+}
+
+/// The line of a result that was not kept says why, and never the file's name.
+#[test]
+fn a_failed_result_write_is_told_without_the_files_name() {
+    let key = || "v/jobs/r/load/0-1/result-salaries.csv".to_owned();
+    let denied = || std::io::Error::new(std::io::ErrorKind::PermissionDenied, key());
+    for (error, said) in [
+        (
+            StorageError::Io {
+                key: key(),
+                source: denied(),
+            },
+            "storage I/O failed: permission denied",
+        ),
+        (
+            StorageError::WriteUnknown {
+                key: key(),
+                source: Box::new(StorageError::WriteTimeout { key: key() }),
+            },
+            "it may or may not have been written: the store did not answer in time",
+        ),
+        (StorageError::NotFound { key: key() }, "the store failed"),
+    ] {
+        assert!(error.to_string().contains("salaries"), "{error}");
+        assert_eq!(nameless(&error), said);
+    }
 }
 
 #[test]

@@ -60,7 +60,6 @@
     job: m.paletteNewJob,
     pipeline: m.paletteNewPipeline,
     alert: m.paletteNewAlert,
-    compute: m.paletteNewCompute,
   };
   // The page under the palette, as it is when the palette opens.
   const origin = $derived(open && ws !== undefined ? originOf(client, ws, new URL(location.href)) : {});
@@ -68,7 +67,7 @@
   // No word when it does not load: nothing on the page needs it.
   const showKeys = () =>
     void loadPart(() => import("./key-list.ts")).then(
-      (k) => k.showKeyList(kinds.length > 0),
+      (k) => k.showKeyList(),
       () => {},
     );
 

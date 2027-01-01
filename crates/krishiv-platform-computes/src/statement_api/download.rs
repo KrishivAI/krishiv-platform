@@ -36,7 +36,7 @@ use super::read::{
     PAGE_GONE, TYPE_NOT_SHOWN, begin, expired, is_expired, not_succeeded, own_row, read_page,
 };
 use super::{DownloadFormat, StatementApi, internal, store_internal};
-use crate::statements::{self, Owner, Statement, StatementState};
+use crate::statements::{self, Origin, Owner, Statement, StatementState};
 
 /// The class of a download whose result is known to have more rows than the workspace allows.
 pub const TOO_LARGE: &str = "KRISHIV_RESULT_DOWNLOAD_TOO_LARGE";
@@ -62,7 +62,7 @@ pub(super) async fn download(
     format: DownloadFormat,
     recorder: Recorder,
 ) -> Result<Response, HttpError> {
-    let Some(row) = own_row(api, owner, id).await? else {
+    let Some(row) = own_row(api, owner, id, &Origin::Console).await? else {
         let theirs = statements::belongs_to_another(&api.store, owner, id)
             .await
             .map_err(store_internal)?;

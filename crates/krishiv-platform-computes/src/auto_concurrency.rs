@@ -23,6 +23,8 @@
 use std::collections::HashSet;
 
 use jiff::{SignedDuration, Timestamp};
+pub use krishiv_platform_store::records::query_rules::OOM_CLASS;
+use krishiv_platform_store::records::query_rules::WAITED_NS;
 use serde_json::json;
 
 use crate::auto::{Bounds, Reason};
@@ -35,10 +37,6 @@ pub const SLICE: SignedDuration = SignedDuration::from_secs(60);
 pub const SLICES: usize = 5;
 /// The fewest queries a window needs to move anything.
 pub const MIN_QUERIES: usize = 5;
-/// The error class of an out-of-memory abort.
-pub const OOM_CLASS: &str = "KRISHIV_QUERY_ABORTED_OUT_OF_MEMORY";
-/// A wait that counts as a queue: 1 s.
-const WAITED_NS: i64 = 1_000_000_000;
 const SLICE_NS: i128 = 60_000_000_000;
 
 /// One ended query of the compute (`query_history`), as the rule reads it.

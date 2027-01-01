@@ -5,6 +5,7 @@
 use krishiv_platform_api::sandboxes::{
     HomePath, InputFile, MAX_FILE_COUNT, MAX_FILES, MAX_RESULT, MAX_RESULT_COUNT, ResultFile,
 };
+use krishiv_sandbox_protocol::FileName;
 
 use super::*;
 
@@ -68,6 +69,25 @@ async fn the_files_are_in_before_the_command_starts_each_of_them_once() -> TestR
     Ok(())
 }
 
+/// The owner can lose the access while the sandbox is made.
+#[tokio::test]
+async fn no_file_goes_in_for_an_owner_who_may_no_longer_run_it() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    bench.world.state().identity = Some(IdentityError::Refused);
+    let mut request = bench.task();
+    request.files = files(&["a"])?;
+    let key = request.key();
+    manager.create(request).await?;
+    bench.until(&manager, key, SandboxState::Stopping).await?;
+    assert_eq!(bench.world.said(), ["bootstrap"]);
+    assert!(bench.world.state().home.is_empty());
+    bench.advance(61);
+    pass(&manager).await?;
+    assert_eq!(manager.get(key).await?.stop, Some(StopReason::Admin));
+    Ok(())
+}
+
 #[tokio::test]
 async fn what_a_task_left_is_kept_before_its_sandbox_goes() -> TestResult {
     let bench = Bench::new().await?;
@@ -115,7 +135,9 @@ async fn what_a_task_left_is_kept_before_its_sandbox_goes() -> TestResult {
         bench.world.state().kept,
         kept(&[("run.json", "1234"), ("empty", "")])
     );
-    assert_ne!(other.get(key).await?.state, SandboxState::Destroyed);
+    let view = other.get(key).await?;
+    assert_ne!(view.state, SandboxState::Destroyed);
+    assert_eq!(names(&view), ["run.json", "empty"]);
 
     // The sandbox was not destroyed, so all of it is done again. What is kept stays.
     bench
@@ -133,6 +155,118 @@ async fn what_a_task_left_is_kept_before_its_sandbox_goes() -> TestResult {
         bench.world.state().kept,
         kept(&[("run.json", "1234"), ("empty", ""), ("lost.json", "l")])
     );
+    assert_eq!(names(&view), ["run.json", "empty", "lost.json"]);
+    Ok(())
+}
+
+fn names(view: &SandboxView) -> Vec<&str> {
+    view.results.iter().map(FileName::as_str).collect()
+}
+
+/// The store has the file, but nobody heard so in time. The sandbox ends without it, and its caller is not told of it.
+#[tokio::test]
+async fn a_result_whose_write_ran_out_of_time_is_not_named() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let mut request = bench.task();
+    request.results = vec![result("a", "a")?, result("late", "late")?];
+    let key = bench.start(&manager, request).await?;
+    {
+        let mut state = bench.world.state();
+        state.home.insert("a".to_owned(), b"a".to_vec());
+        state.home.insert("late".to_owned(), b"l".to_vec());
+        state.keep_hangs = Some("late");
+    }
+    end(&bench, &manager).await?;
+    let view = manager.get(key).await?;
+    assert_eq!(view.state, SandboxState::Destroyed);
+    assert!(bench.world.state().kept.contains_key("load/late"));
+    assert_eq!(names(&view), ["a"]);
+    Ok(())
+}
+
+/// Only the row tells a result from a file whose write came too late, and both stay as long as the run's logs.
+#[tokio::test]
+async fn the_sweep_keeps_the_names_of_results_as_long_as_the_logs_of_their_run() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager_with(endpoints());
+    // The two requests that leave results, and one that left none.
+    let mut of_run = bench.task();
+    of_run.results = vec![result("a", "a")?];
+    let mut of_route = bench.task();
+    of_route.results = vec![result("a", "a")?];
+    of_route.requested_by = RequestedBy::Route {
+        attempt: TaskAttempt {
+            task: "dbt".into(),
+            ..attempt()
+        },
+        routes: [ComputeRoute::SparkConnect].into(),
+        packages: false,
+    };
+    let mut none = bench.task();
+    none.results = vec![result("none", "none")?];
+    none.requested_by = RequestedBy::Run {
+        job: attempt().job,
+        run: attempt().run,
+        task: "none".into(),
+        repair_pass: 0,
+        attempt: 1,
+    };
+    let mut keys = Vec::new();
+    for request in [of_run, of_route, none] {
+        let run = match &request.requested_by {
+            RequestedBy::Run { run, .. } => *run,
+            RequestedBy::Route { attempt, .. } => attempt.run,
+            _ => return Err("a request of no run".into()),
+        };
+        add_run(&bench, run).await?;
+        let running = bench.world.state().status.clone();
+        let key = bench.start(&manager, request).await?;
+        bench
+            .world
+            .state()
+            .home
+            .insert("a".to_owned(), b"a".to_vec());
+        end(&bench, &manager).await?;
+        assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+        bench.world.state().status = running;
+        keys.push(key);
+    }
+    let [of_run, of_route, none] = keys[..] else {
+        return Err("three sandboxes".into());
+    };
+    bench.advance(400 * 24 * 3600);
+    manager.0.sweep().await;
+    assert_eq!(names(&manager.get(of_run).await?), ["a"]);
+    assert_eq!(names(&manager.get(of_route).await?), ["a"]);
+    let error = refused(manager.get(none).await)?;
+    assert_eq!(error.code(), ErrorCode::NotFound);
+
+    let mut admin = bench.db.connect_admin().await?;
+    sqlx::query("UPDATE runs SET logs_removed_at = now()")
+        .execute(&mut admin)
+        .await?;
+    manager.0.sweep().await;
+    for key in [of_run, of_route] {
+        let error = refused(manager.get(key).await)?;
+        assert_eq!(error.code(), ErrorCode::NotFound);
+    }
+    Ok(())
+}
+
+/// A run whose logs are there; the same one again is no error.
+async fn add_run(bench: &Bench, run: RunId) -> TestResult {
+    let mut admin = bench.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                           run_as_principal) \
+         VALUES ($1, $2, $3, $3, 'j', $3, 'queued', 'manual', $3) ON CONFLICT DO NOTHING",
+    )
+    .bind(bench.org.as_uuid())
+    .bind(bench.workspace.as_uuid())
+    .bind(run.as_uuid())
+    .execute(&mut admin)
+    .await?;
     Ok(())
 }
 

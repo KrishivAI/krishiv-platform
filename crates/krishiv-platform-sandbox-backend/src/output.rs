@@ -33,7 +33,8 @@ pub struct OutputLine {
 pub struct OutputPiece {
     /// Output before these lines was dropped before it was read.
     pub lost: bool,
-    /// The lines; at most [`PIECE_LINES`] with [`PIECE_BYTES`] of text.
+    /// The lines; at most [`PIECE_LINES`] with [`PIECE_BYTES`] of text. None only when output was lost and nothing
+    /// came after it yet.
     pub lines: Vec<OutputLine>,
     /// The place after them.
     pub next: OutputPlace,
@@ -42,7 +43,7 @@ pub struct OutputPiece {
 /// The answer of one read; what is after its last piece is for the next one.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Output {
-    /// At most [`OUTPUT_PIECES`], none of them empty.
+    /// At most [`OUTPUT_PIECES`], each with a line or a loss.
     pub pieces: Vec<OutputPiece>,
     /// Nothing comes after these pieces: the sandbox's processes have ended and all they printed was read.
     pub complete: bool,
@@ -69,7 +70,7 @@ pub struct Pieces {
 }
 
 impl Pieces {
-    /// Output before the next line was dropped.
+    /// Output before the next line was dropped. Without a next line the loss is a piece of its own.
     pub fn lose(&mut self) {
         self.lost = true;
     }
@@ -101,7 +102,7 @@ impl Pieces {
     /// The pieces; `next` is the place after the last line taken.
     #[must_use]
     pub fn finish(mut self, next: impl FnOnce() -> OutputPlace) -> Vec<OutputPiece> {
-        if !self.lines.is_empty() {
+        if self.lost || !self.lines.is_empty() {
             self.seal(next());
         }
         self.done
@@ -167,5 +168,11 @@ mod tests {
         }
         let lost: Vec<bool> = pieces.finish(|| place(3)).iter().map(|p| p.lost).collect();
         assert_eq!(lost, [true, false]);
+
+        let mut pieces = Pieces::default();
+        pieces.lose();
+        let alone = pieces.finish(|| place(3));
+        assert_eq!(alone.len(), 1);
+        assert!(alone[0].lost && alone[0].lines.is_empty());
     }
 }

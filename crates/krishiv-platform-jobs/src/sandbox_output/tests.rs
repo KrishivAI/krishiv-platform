@@ -79,6 +79,17 @@ async fn each_piece_goes_behind_the_last_and_the_log_says_how_far() -> TestResul
 }
 
 #[tokio::test]
+async fn a_loss_without_a_line_is_stored_with_its_place() -> TestResult {
+    let store = Memory::default();
+    let mut lost = piece(&[], "4");
+    lost.lost = true;
+    append(&store, &key(), &KeptOutput::default(), &lost).await?;
+    assert_eq!(store.messages()?, [LOST]);
+    assert_eq!(place(&end_of(&store, &key()).await?), Some("4"));
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_answer_that_was_lost_stores_the_piece_once() -> TestResult {
     let store = Memory::default();
     store.lock().silent = 1;
@@ -137,6 +148,25 @@ async fn a_full_log_says_so_once_and_takes_no_more() -> TestResult {
         append(&store, &key(), &later, &piece(&["b"], "2")).await?,
         Some(later)
     );
+    assert_eq!(store.messages()?, [TOO_LARGE]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn nothing_goes_behind_the_line_that_says_the_log_is_full() -> TestResult {
+    let store = Memory::default();
+    store.lock().before = LOG_BYTES - 5000;
+    let start = end_of(&store, &key()).await?;
+    // The piece has no room, but a closing line would have.
+    let long = "x".repeat(6000);
+    let cut = append(&store, &key(), &start, &piece(&[&long], "1")).await?;
+    let cut = cut.ok_or("the log moved")?;
+    assert!(cut.full && cut.at < LOG_BYTES - 1000);
+    for _ in 0..2 {
+        let log = TaskLog::new(Some(&store), key());
+        log.close(&End::Succeeded, std::time::Duration::from_secs(1))
+            .await;
+    }
     assert_eq!(store.messages()?, [TOO_LARGE]);
     Ok(())
 }

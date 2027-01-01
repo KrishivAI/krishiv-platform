@@ -539,14 +539,16 @@ impl Attempt<'_> {
     async fn settle(&mut self, key: SandboxKey) -> Result<(), Stop> {
         self.held.deadline = None;
         let until = now() + self.task.timing.close;
-        while let Some(left) = until.checked_sub(now()).filter(|left| !left.is_zero()) {
+        let rest = || until.checked_sub(now()).filter(|left| !left.is_zero());
+        while let Some(left) = rest() {
             let call = gone(self.task.sandboxes, key, StopReason::Owner);
             match self.held.renewing(timeout(left, call)).await {
                 Ok(Ok(true)) => return Ok(()),
                 Err(Stop::Left(left)) => return Err(Stop::Left(left)),
                 Ok(_) | Err(Stop::End(..)) => {}
             }
-            match self.held.renewing(sleep(self.task.timing.retry)).await {
+            let pause = rest().unwrap_or_default().min(self.task.timing.retry);
+            match self.held.renewing(sleep(pause)).await {
                 Err(Stop::Left(left)) => return Err(Stop::Left(left)),
                 Ok(()) | Err(Stop::End(..)) => {}
             }

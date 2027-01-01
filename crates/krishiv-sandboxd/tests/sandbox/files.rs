@@ -11,21 +11,18 @@ use krishiv_sandbox_protocol::{
 
 use rustix::process::{Pid, Signal, kill_process};
 
-use crate::support::{Sandbox, refused, runs, until};
+use crate::support::{CONTROL, Sandbox, refused, runs, until};
 
 fn put(sandbox: &Sandbox, path: &str, size: u64, pieces: &[&[u8]]) -> Option<DataReply> {
-    let mut connection = sandbox.data();
-    let path = path.to_owned();
-    connection.send(&DataRequest::Put(PutFile {
-        path,
+    sandbox.data().put(file(path, size), pieces)
+}
+
+fn file(path: &str, size: u64) -> PutFile {
+    PutFile {
+        path: path.to_owned(),
         size,
         mode: 0o640,
-    }));
-    for piece in pieces {
-        connection.send(&DataRequest::Chunk(Bytes(piece.to_vec())));
     }
-    connection.send(&DataRequest::End);
-    connection.next()
 }
 
 fn get(sandbox: &Sandbox, path: &str, max_size: u64) -> Result<Vec<u8>, RefusalCode> {
@@ -180,6 +177,55 @@ fn a_relative_path_only_goes_down() {
     assert!(!sandbox.path("outside/new").exists());
 }
 
+/// User code decides what is in the home, and may read more than the home: a link must not hand that out as a file of
+/// the home.
+#[test]
+fn a_relative_path_follows_no_link() {
+    let readable = tempfile::tempdir().unwrap();
+    std::fs::write(readable.path().join("data"), "of a mount").unwrap();
+    let mount = readable.path().to_owned();
+    let sandbox = Sandbox::start(|c| c.limits.read.push(mount));
+    sandbox.first_control().give_identity();
+    sandbox.sh("mkdir real; printf mine > real/data").ok();
+    for (target, link) in [
+        (sandbox.path("identity/token"), "token"),
+        (sandbox.path("identity"), "identity"),
+        (readable.path().join("data"), "file"),
+        (readable.path().to_owned(), "mount"),
+        (PathBuf::from("real/data"), "own"),
+        (PathBuf::from("real"), "folder"),
+    ] {
+        symlink(target, sandbox.path("home").join(link)).unwrap();
+    }
+    // User code itself reads through them.
+    assert_eq!(
+        sandbox.sh("cat token mount/data").ok(),
+        "the-first-tokenof a mount"
+    );
+    for path in [
+        "token",
+        "identity/token",
+        "file",
+        "mount/data",
+        "own",
+        "folder/data",
+    ] {
+        assert_eq!(
+            get(&sandbox, path, 100),
+            Err(RefusalCode::Invalid),
+            "{path}"
+        );
+    }
+    assert_eq!(get(&sandbox, "real/data", 100), Ok(b"mine".to_vec()));
+    refused(
+        put(&sandbox, "folder/data", 1, &[b"x"]),
+        RefusalCode::Invalid,
+    );
+    // A link in the file's own place is replaced, and not what it leads to.
+    assert_eq!(put(&sandbox, "own", 3, &[b"new"]), Some(DataReply::Done));
+    assert_eq!(sandbox.sh("cat own real/data").ok(), "newmine");
+}
+
 #[test]
 fn a_folder_is_listed_by_its_absolute_path_only() {
     let sandbox = Sandbox::ready();
@@ -195,12 +241,26 @@ fn a_folder_is_listed_by_its_absolute_path_only() {
 #[test]
 fn a_file_goes_in_before_the_identity_and_nothing_comes_out() {
     let sandbox = Sandbox::start(|_| ());
-    assert_eq!(
+    let mut first = sandbox.first_control();
+    let early = |path: &str| {
+        let mut connection = sandbox.connect();
+        let reply = connection.open_data_with(Some(CONTROL));
+        assert!(matches!(reply, DataReply::Opened(_)), "{reply:?}");
+        connection.put(file(path, 3), &[b"new"])
+    };
+    // Only who shows the control credential.
+    refused(
         put(&sandbox, "in/data", 3, &[b"new"]),
-        Some(DataReply::Done)
+        RefusalCode::NotReady,
     );
+    assert!(!sandbox.path("home/in").exists());
+    assert_eq!(early("in/data"), Some(DataReply::Done));
     assert_eq!(get(&sandbox, "in/data", 3), Err(RefusalCode::NotReady));
-    sandbox.first_control().give_identity();
+    // Only into the home.
+    let absolute = sandbox.text("home/more");
+    refused(early(&absolute), RefusalCode::NotAllowed);
+    assert!(!sandbox.path("home/more").exists());
+    first.give_identity();
     assert_eq!(get(&sandbox, "in/data", 3), Ok(b"new".to_vec()));
 }
 

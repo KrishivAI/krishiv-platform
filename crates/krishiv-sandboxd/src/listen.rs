@@ -30,6 +30,9 @@ const ASKS: u32 = 3;
 pub(crate) struct Access {
     pub(crate) control: bool,
     pub(crate) data: bool,
+    /// Whether the data channel wants the control credential too: the certificate is the manager's, which opens the
+    /// channels of every sandbox.
+    pub(crate) proves: bool,
 }
 
 pub(crate) enum Listener {
@@ -129,6 +132,7 @@ impl Caller {
                     access: Access {
                         control: true,
                         data: true,
+                        proves: false,
                     },
                     lingers: false,
                 })

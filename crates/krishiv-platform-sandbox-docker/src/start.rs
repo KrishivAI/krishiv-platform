@@ -153,6 +153,13 @@ pub(crate) fn agent_config(
     toward: IpAddr,
     proxied: bool,
 ) -> Result<Vec<u8>, SandboxError> {
+    // The agent goes by the name alone, so one name for both would give a session's ingress the control channel.
+    if spec.ingress_from.is_some() && config.callers.data.as_ref() == Some(&config.callers.control)
+    {
+        return Err(invalid(
+            "the caller of a session's ports has the name of the caller that controls sandboxes",
+        ));
+    }
     let any = match toward {
         IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
         IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),

@@ -12,6 +12,7 @@ publish = false
 
 [dependencies]
 axum = { workspace = true }
+futures-util = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-store = { workspace = true }

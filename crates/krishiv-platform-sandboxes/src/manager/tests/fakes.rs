@@ -64,6 +64,8 @@ pub(super) struct State {
     pub agent_gone: bool,
     /// The backend does not read the output.
     pub output_fails: bool,
+    /// The backend does not answer for the output while this is set.
+    pub output_hangs: bool,
     /// The log of the task, line by line.
     pub log: Vec<String>,
     /// The log takes no more lines than these.
@@ -83,6 +85,8 @@ pub(super) struct State {
     pub kept: BTreeMap<String, Vec<u8>>,
     /// This one cannot be kept.
     pub keep_fails: Option<&'static str>,
+    /// This one is kept, but the answer never comes, and the manager's time for it runs out.
+    pub keep_hangs: Option<&'static str>,
     /// What the agents were told, in order.
     pub said: Vec<String>,
     /// The identity files' error, if any.
@@ -127,6 +131,7 @@ impl World {
             printed_last: Vec::new(),
             agent_gone: false,
             output_fails: false,
+            output_hangs: false,
             log: Vec::new(),
             log_full: usize::MAX,
             log_asked: 0,
@@ -143,6 +148,7 @@ impl World {
             lose_file: None,
             kept: BTreeMap::new(),
             keep_fails: None,
+            keep_hangs: None,
             said: Vec::new(),
             identity: None,
             identity_names: vec!["token"],
@@ -299,6 +305,9 @@ impl SandboxBackend for FakeBackend {
         from: Option<&OutputPlace>,
     ) -> Result<Output, SandboxError> {
         let id = id_of(r)?;
+        while self.0.state().output_hangs {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
         let state = self.0.state();
         if state.output_fails || !state.objects.contains_key(&id) {
             return Err(SandboxError::NotFound);
@@ -347,7 +356,7 @@ impl Agents for FakeAgents {
                 return Err(AgentError::Unavailable("not a socket".to_owned()));
             };
             let mut state = self.0.state();
-            if state.agent_down {
+            if state.agent_down || state.agent_gone {
                 return Err(AgentError::Unavailable("no answer".to_owned()));
             }
             match credential {
@@ -406,6 +415,9 @@ impl Agents for FakeAgents {
         Box::pin(async move {
             let mut state = self.0.state();
             state.said.push(format!("get {}", path.as_str()));
+            if state.agent_gone {
+                return Err(AgentError::Unavailable("no answer".to_owned()));
+            }
             state.lost(path)?;
             let content = state.home.get(path.as_str()).cloned();
             if content.as_ref().is_some_and(|c| c.len() as u64 > max_size) {
@@ -447,8 +459,7 @@ impl Results for FakeResults {
         content: Vec<u8>,
     ) -> SeamFuture<'a, (), ResultsUnavailable> {
         Box::pin(async move {
-            let mut state = self.0.state();
-            if state.keep_fails == Some(name.as_str()) {
+            if self.0.state().keep_fails == Some(name.as_str()) {
                 return Err(ResultsUnavailable("no answer".into()));
             }
             let task = match requested_by {
@@ -457,7 +468,17 @@ impl Results for FakeResults {
                 _ => return Err(ResultsUnavailable("not of a task".into())),
             };
             let at = format!("{task}/{}", name.as_str());
-            state.kept.entry(at).or_insert(content);
+            let hangs = {
+                let mut state = self.0.state();
+                state.kept.entry(at).or_insert(content);
+                state.keep_hangs == Some(name.as_str())
+            };
+            if hangs {
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(60)).await;
+                tokio::time::resume();
+                std::future::pending::<()>().await;
+            }
             Ok(())
         })
     }
@@ -532,6 +553,10 @@ impl Agent for FakeAgent {
 pub(super) struct FakeIdentities(pub World);
 
 impl Identities for FakeIdentities {
+    fn check<'a>(&'a self, _: &'a Row) -> SeamFuture<'a, (), IdentityError> {
+        Box::pin(async move { self.0.state().identity.clone().map_or(Ok(()), Err) })
+    }
+
     fn files<'a>(
         &'a self,
         _: &'a Row,

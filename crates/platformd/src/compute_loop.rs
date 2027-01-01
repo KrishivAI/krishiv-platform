@@ -517,6 +517,7 @@ pub(crate) async fn run(
     storage_folder: Option<PathBuf>,
     readers: SignerReaders,
     admission: Admission,
+    sizes: SizeList,
     metrics: Arc<Metrics>,
     ingest: IngestService,
     listener_names: ListenerNames,
@@ -561,7 +562,7 @@ pub(crate) async fn run(
     let engine_statements = engine.statements;
     let specs = PlatformSpecs::new(
         engine,
-        SizeList::open_default(),
+        sizes,
         certificates,
         Arc::new(SignerCredentials(readers.slot.clone())),
         listener_names,

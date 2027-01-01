@@ -106,3 +106,60 @@ async fn the_output_of_a_session_goes_nowhere() -> TestResult {
     assert_eq!(state.log_asked, 0);
     Ok(())
 }
+
+/// The end of a task is written down although nothing answers for its output.
+#[tokio::test]
+async fn output_that_hangs_holds_up_no_end() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    {
+        let mut state = bench.world.state();
+        state.printed = vec!["1"];
+        state.output_hangs = true;
+        state.status.state = UserState::Ended;
+        state.status.end = Some(End::Exited(0));
+    }
+    bench.advance(10);
+    let ended = async {
+        // Less than a look gives the output of a running task.
+        for _ in 0..300 {
+            if manager.get(key).await?.end.is_some() {
+                return Ok::<_, Box<dyn Error>>(true);
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok(false)
+    };
+    let seen = async {
+        let seen = ended.await;
+        bench.world.state().output_hangs = false;
+        seen
+    };
+    let (looked, seen) = tokio::join!(pass(&manager), seen);
+    looked?;
+    assert!(seen?, "the end waited for the output");
+    assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+    assert_eq!(bench.world.state().log, ["1"]);
+    Ok(())
+}
+
+/// Code that nobody could stop may print on and on: its sandbox goes at once.
+#[tokio::test]
+async fn code_that_may_still_run_is_destroyed_and_not_waited_for() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    {
+        let mut state = bench.world.state();
+        state.printed = vec!["1"];
+        state.agent_down = true;
+    }
+    manager.stop(key, StopReason::Owner).await?;
+    pass(&manager).await?;
+    assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+    let state = bench.world.state();
+    assert!(state.objects.is_empty());
+    assert!(state.log.is_empty() && state.log_asked == 0);
+    Ok(())
+}
