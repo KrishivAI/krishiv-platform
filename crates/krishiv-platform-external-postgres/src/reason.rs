@@ -81,11 +81,11 @@ impl Reason {
     }
 }
 
-impl std::error::Error for Reason {}
-
-impl fmt::Display for Reason {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
+impl Reason {
+    /// The word of the fixed set. [`Self::ServerError`]'s SQLSTATE is not in it.
+    #[must_use]
+    pub const fn word(&self) -> &'static str {
+        match self {
             Self::DnsFailed => "dns_failed",
             Self::TcpRefused => "tcp_refused",
             Self::TcpTimeout => "tcp_timeout",
@@ -97,9 +97,29 @@ impl fmt::Display for Reason {
             Self::DatabaseMissing => "database_missing",
             Self::PermissionDenied => "permission_denied",
             Self::CapBusy => "cap_busy",
-            Self::ServerError(state) => return write!(f, "server_error({state})"),
+            Self::ServerError(_) => "server_error",
             Self::WorkerLost => "worker_lost",
-        })
+        }
+    }
+
+    /// The SQLSTATE of a [`Self::ServerError`], when the server sent a well-formed one.
+    #[must_use]
+    pub fn sqlstate(&self) -> Option<&str> {
+        match self {
+            Self::ServerError(state) if state != "unknown" => Some(state),
+            _ => None,
+        }
+    }
+}
+
+impl std::error::Error for Reason {}
+
+impl fmt::Display for Reason {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::ServerError(state) => write!(f, "server_error({state})"),
+            _ => f.write_str(self.word()),
+        }
     }
 }
 
@@ -110,7 +130,7 @@ mod tests {
 
     #[test]
     fn each_failure_has_its_word() {
-        let server = |state: &str| ConnectError::Server(Refusal::new(state, Some("secret words")));
+        let server = |state: &str| ConnectError::Server(Refusal::new(state));
         for (error, word) in [
             (server("28P01"), "auth_failed"),
             (server("3D000"), "database_missing"),
@@ -143,5 +163,14 @@ mod tests {
         ] {
             assert_eq!(Reason::of(&error).to_string(), word);
         }
+    }
+    #[test]
+    fn a_malformed_state_is_left_out() {
+        let of = |state: &str| Reason::of(&ConnectError::Server(Refusal::new(state)));
+        assert_eq!(of("53300").sqlstate(), Some("53300"));
+        assert_eq!(of("53300").word(), "server_error");
+        assert_eq!(of("secret words").word(), "server_error");
+        assert_eq!(of("secret words").sqlstate(), None);
+        assert_eq!(of("28P01").sqlstate(), None);
     }
 }

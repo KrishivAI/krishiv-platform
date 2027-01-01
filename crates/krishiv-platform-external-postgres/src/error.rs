@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Why a connection was not made. A value is our own words or a checked SQLSTATE; the one text of the server's that is
-//! kept, [`Refusal::server_message`], is in no `Display` and no `Debug`.
+//! Why a connection was not made. A value is our own words or a checked SQLSTATE; no text of the server's is kept.
 
 use std::error::Error as StdError;
 use std::fmt;
@@ -34,36 +33,23 @@ impl fmt::Display for Asked {
     }
 }
 
-/// The longest server message kept, in characters.
-const MAX_MESSAGE: usize = 500;
-
 /// The server's refusal of a connection.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Refusal {
     sqlstate: String,
-    message: Option<String>,
 }
 
 impl Refusal {
-    /// `message` is kept only for a connection or sign-in error (classes 08 and 28), which name no data.
-    pub(crate) fn new(code: &str, message: Option<&str>) -> Self {
-        let sqlstate = sqlstate(code);
-        let message = message
-            .filter(|_| sqlstate.starts_with("08") || sqlstate.starts_with("28"))
-            .map(|text| text.chars().take(MAX_MESSAGE).collect());
-        Self { sqlstate, message }
+    pub(crate) fn new(code: &str) -> Self {
+        Self {
+            sqlstate: sqlstate(code),
+        }
     }
 
     /// The SQLSTATE, or `unknown`.
     #[must_use]
     pub fn sqlstate(&self) -> &str {
         &self.sqlstate
-    }
-
-    /// The server's words, for the result of a connection test and nowhere else: never a log or a listing.
-    #[must_use]
-    pub fn server_message(&self) -> Option<&str> {
-        self.message.as_deref()
     }
 }
 
@@ -155,10 +141,7 @@ impl ConnectError {
     /// What the driver's error means. Our own errors, from the guard and from TLS, are inside it.
     pub(crate) fn from_driver(error: &tokio_postgres::Error) -> Self {
         if let Some(state) = error.code() {
-            let message = error
-                .as_db_error()
-                .map(tokio_postgres::error::DbError::message);
-            return Self::Server(Refusal::new(state.code(), message));
+            return Self::Server(Refusal::new(state.code()));
         }
         if error.is_closed() {
             return Self::Lost;
@@ -228,21 +211,6 @@ mod tests {
         assert_eq!(sqlstate("28P01"), "28P01");
         for bad in ["", "28p01", "28P011", "a@b.c", "28P0\n"] {
             assert_eq!(sqlstate(bad), "unknown", "{bad:?}");
-        }
-    }
-
-    #[test]
-    fn a_message_is_kept_only_for_classes_08_and_28_and_never_shown() {
-        for (code, kept) in [
-            ("28P01", true),
-            ("08P01", true),
-            ("23505", false),
-            ("42501", false),
-        ] {
-            let refusal = Refusal::new(code, Some("a@b.c"));
-            assert_eq!(refusal.server_message().is_some(), kept, "{code}");
-            let shown = format!("{:?} {}", refusal, ConnectError::Server(refusal.clone()));
-            assert!(!shown.contains("a@b.c"), "{shown}");
         }
     }
 

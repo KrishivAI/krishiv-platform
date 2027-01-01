@@ -22,7 +22,8 @@ struct Ops {
     metrics: Arc<Metrics>,
 }
 
-/// The routes. The program is ready while it has ticket keys and is not stopping. `metrics` is rendered, and the
+/// The routes. The program is ready while `ready` is true (it has ticket keys, or `platformd` answers it) and it is
+/// not stopping. `metrics` is rendered, and the
 /// requests of this listener are not counted in it.
 pub(crate) fn routes(
     ready: watch::Receiver<bool>,

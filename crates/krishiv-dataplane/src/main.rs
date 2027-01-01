@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::Arc;
 
-use krishiv_dataplane::config::DataplaneConfig;
+use krishiv_dataplane::config::Config;
+use krishiv_dataplane::external::{External, harden};
 use krishiv_dataplane::files::NotConnected;
 use krishiv_dataplane::server::Dataplane;
 use krishiv_platform_telemetry::LevelFilter;
@@ -37,18 +38,30 @@ fn signals() -> std::io::Result<impl Future<Output = ()> + Send> {
     })
 }
 
-async fn serve(config: DataplaneConfig) -> Result<(), String> {
+async fn serve(config: Config) -> Result<(), String> {
     let stop = signals().map_err(|e| format!("signals: {e}"))?;
-    let program = Dataplane::bind(config, Arc::new(NotConnected))
-        .await
-        .map_err(|e| e.to_string())?;
-    program.run(stop).await;
+    match config {
+        Config::Dataplane(config) => {
+            let program = Dataplane::bind(config, Arc::new(NotConnected))
+                .await
+                .map_err(|e| e.to_string())?;
+            program.run(stop).await;
+        }
+        Config::External(config) => {
+            let role = External::bind(config).await.map_err(|e| e.to_string())?;
+            role.run(stop).await;
+        }
+    }
     Ok(())
 }
 
 fn start() -> Result<(), String> {
     let path = config_path().ok_or(USAGE)?;
-    let config = DataplaneConfig::load(&path).map_err(|e| e.to_string())?;
+    let config = Config::load(&path).map_err(|e| e.to_string())?;
+    if matches!(config, Config::External(_)) {
+        // Before the first thread and the first password.
+        harden().map_err(|e| e.to_string())?;
+    }
     krishiv_platform_telemetry::init(LevelFilter::INFO).map_err(|e| format!("log: {e}"))?;
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()

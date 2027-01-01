@@ -6,11 +6,12 @@
 //! [`address`] is the rule (only globally routable unicast, after unmapping; a named private host; the cell's
 //! ranges refused); [`resolve`] parses a URL, resolves its name once and judges every address, so the connection
 //! goes to the address that was checked; [`client`] sends one HTTP/1.1 request to that address (TLS with
-//! aws-lc-rs and the webpki roots, no redirect followed unless asked, a deadline and a body limit). `reqwest`
-//! anywhere else in the control plane is a `[forbidden]` line (`xtask/layers.toml`).
+//! aws-lc-rs and the webpki roots, no redirect followed unless asked, a deadline and a body limit); [`own`] reads the
+//! addresses of the machine itself, for the callers that refuse them. `reqwest` anywhere else in the control plane is a `[forbidden]` line (`xtask/layers.toml`).
 
 pub mod address;
 pub mod client;
+pub mod own;
 pub mod resolve;
 pub mod webhook;
 

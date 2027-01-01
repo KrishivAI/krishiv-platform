@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The program's configuration: a TOML file whose `[dataplane]` table holds the keys below. Unknown keys are refused,
+//! The program's configuration: a TOML file with one table, which says what this process is. Unknown keys are refused,
 //! so a misspelt key is an error at start, never a default taken in silence.
+//!
+//! `[dataplane]` is the notebook relay:
 //!
 //! ```toml
 //! [dataplane]
@@ -16,7 +18,20 @@
 //! stop_timeout_ms = 25000                         # what is running at a stop
 //! ```
 //!
-//! Both listeners speak plain HTTP, so both addresses must be loopback ones (`127.0.0.0/8`, `::1`): any other is
+//! `[external]` is the role that reaches customers' databases. It is a process of its own, with a user id of its own, so a
+//! file with both tables is refused:
+//!
+//! ```toml
+//! [external]
+//! ops_listen = "127.0.0.1:9462"                   # /livez, /readyz, /metrics: its only listener
+//! platformd_socket = "/run/krishiv/internal.sock" # where the tasks come from
+//! egress_deny = []                                # ranges it never connects to, like "10.20.0.0/16"
+//! allow_host = false                              # true: also to this machine's addresses and its gateways
+//! max_tests = 4                                   # at once; further ones wait
+//! stop_timeout_ms = 25000                         # what is running at a stop
+//! ```
+//!
+//! Every listener speaks plain HTTP, so its address must be a loopback one (`127.0.0.0/8`, `::1`): any other is
 //! refused at start, a wildcard address too.
 
 use std::net::{IpAddr, SocketAddr};
@@ -24,7 +39,8 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use axum::http::HeaderValue;
-use serde::Deserialize;
+use krishiv_platform_outbound::Cidr;
+use serde::{Deserialize, Deserializer};
 
 /// Why the configuration is not used: the program does not start.
 #[derive(Debug, thiserror::Error)]
@@ -80,7 +96,101 @@ fn check_loopback(key: &'static str, address: SocketAddr) -> Result<(), ConfigEr
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
-    dataplane: DataplaneConfig,
+    dataplane: Option<DataplaneConfig>,
+    external: Option<ExternalConfig>,
+}
+
+/// What a config file makes of this process: one of the two, never both.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Config {
+    /// The notebook relay.
+    Dataplane(DataplaneConfig),
+    /// The role that reaches customers' databases.
+    External(ExternalConfig),
+}
+
+impl Config {
+    /// Parses the text of a config file.
+    ///
+    /// # Errors
+    /// Not TOML, not exactly one of the two tables, an unknown or missing key, a listener that is not on loopback, a
+    /// number out of its range, or a console origin that no browser sends.
+    pub fn parse(text: &str) -> Result<Self, ConfigError> {
+        let file = toml::from_str::<File>(text)?;
+        match (file.dataplane, file.external) {
+            (Some(config), None) => config.checked().map(Self::Dataplane),
+            (None, Some(config)) => config.checked().map(Self::External),
+            _ => Err(ConfigError::Invalid(
+                "the file has either a [dataplane] or an [external] table, and not both",
+            )),
+        }
+    }
+
+    /// Reads and parses a config file.
+    ///
+    /// # Errors
+    /// As [`Config::parse`], or the file cannot be read.
+    pub fn load(path: &Path) -> Result<Self, ConfigError> {
+        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+            path: path.to_owned(),
+            source,
+        })?;
+        Self::parse(&text)
+    }
+}
+
+/// The `[external]` table.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExternalConfig {
+    /// Where `/livez`, `/readyz` and `/metrics` are served: a loopback address.
+    pub ops_listen: SocketAddr,
+    /// `platformd`'s program-internal Unix socket.
+    pub platformd_socket: PathBuf,
+    /// Ranges that no connection is made to, on top of the fixed ones and of the addresses `platformd` names.
+    #[serde(default, deserialize_with = "ranges")]
+    pub egress_deny: Vec<Cidr>,
+    /// Whether a database may be at an address of this machine or at a gateway of its routes (default no). It lifts
+    /// no other rule.
+    #[serde(default)]
+    pub allow_host: bool,
+    /// The tests that run at once (default 4).
+    #[serde(default = "max_tests")]
+    pub max_tests: usize,
+    /// How long a stop waits for the tests that are running, in milliseconds (default 25000).
+    #[serde(default = "stop_timeout")]
+    pub stop_timeout_ms: u64,
+}
+
+fn ranges<'de, D: Deserializer<'de>>(from: D) -> Result<Vec<Cidr>, D::Error> {
+    Vec::<String>::deserialize(from)?
+        .iter()
+        .map(|text| text.parse().map_err(serde::de::Error::custom))
+        .collect()
+}
+
+const fn max_tests() -> usize {
+    4
+}
+
+/// The most tests at once that may be configured.
+const MAX_TESTS: usize = 64;
+
+impl ExternalConfig {
+    fn checked(self) -> Result<Self, ConfigError> {
+        check_loopback("ops_listen", self.ops_listen)?;
+        if !(1..=MAX_TESTS).contains(&self.max_tests) {
+            return Err(ConfigError::Invalid("max_tests is 1 to 64"));
+        }
+        if !(1..=MAX_SHORT_MS).contains(&self.stop_timeout_ms) {
+            return Err(ConfigError::Invalid("stop_timeout_ms is 1 to 60000"));
+        }
+        Ok(self)
+    }
+
+    pub(crate) const fn stop_timeout(&self) -> Duration {
+        Duration::from_millis(self.stop_timeout_ms)
+    }
 }
 
 /// The `[dataplane]` table.
@@ -141,46 +251,28 @@ const MAX_SHORT_MS: u64 = 60_000;
 const MAX_LONG_MS: u64 = 600_000;
 
 impl DataplaneConfig {
-    /// Parses the text of a config file.
-    ///
-    /// # Errors
-    /// Not TOML, an unknown or missing key, a listener that is not on loopback, a number out of its range, or a console
-    /// origin that no browser sends.
-    pub fn parse(text: &str) -> Result<Self, ConfigError> {
-        let config = toml::from_str::<File>(text)?.dataplane;
-        check_loopback("listen", config.listen)?;
-        check_loopback("ops_listen", config.ops_listen)?;
-        if !(1..=MAX_CONNECTIONS).contains(&config.max_connections) {
+    fn checked(self) -> Result<Self, ConfigError> {
+        check_loopback("listen", self.listen)?;
+        check_loopback("ops_listen", self.ops_listen)?;
+        if !(1..=MAX_CONNECTIONS).contains(&self.max_connections) {
             return Err(ConfigError::Invalid("max_connections is 1 to 65536"));
         }
-        for ms in [config.header_timeout_ms, config.stop_timeout_ms] {
+        for ms in [self.header_timeout_ms, self.stop_timeout_ms] {
             if !(1..=MAX_SHORT_MS).contains(&ms) {
                 return Err(ConfigError::Invalid(
                     "header_timeout_ms and stop_timeout_ms are 1 to 60000",
                 ));
             }
         }
-        for ms in [config.request_deadline_ms, config.answer_timeout_ms] {
+        for ms in [self.request_deadline_ms, self.answer_timeout_ms] {
             if !(1..=MAX_LONG_MS).contains(&ms) {
                 return Err(ConfigError::Invalid(
                     "request_deadline_ms and answer_timeout_ms are 1 to 600000",
                 ));
             }
         }
-        config.origin()?;
-        Ok(config)
-    }
-
-    /// Reads and parses a config file.
-    ///
-    /// # Errors
-    /// As [`DataplaneConfig::parse`], or the file cannot be read.
-    pub fn load(path: &Path) -> Result<Self, ConfigError> {
-        let text = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
-            path: path.to_owned(),
-            source,
-        })?;
-        Self::parse(&text)
+        self.origin()?;
+        Ok(self)
     }
 
     /// The console's origin as a header value. It is compared byte by byte with what a browser sends, so a form that no
@@ -234,17 +326,86 @@ mod tests {
     const LEAST: &str = "[dataplane]\nlisten = \"127.0.0.1:1\"\nops_listen = \"127.0.0.1:2\"\n\
         platformd_socket = \"/s\"\nconsole_origin = \"https://c.example.com\"\n";
 
-    #[test]
-    fn the_documented_example_is_the_defaults() {
-        let example: String = include_str!("config.rs")
+    const EXTERNAL: &str =
+        "[external]\nops_listen = \"127.0.0.1:2\"\nplatformd_socket = \"/s\"\n";
+
+    fn relay(text: &str) -> Result<DataplaneConfig, ConfigError> {
+        match Config::parse(text)? {
+            Config::Dataplane(config) => Ok(config),
+            Config::External(_) => Err(ConfigError::Invalid("the other role")),
+        }
+    }
+
+    fn external(text: &str) -> Result<ExternalConfig, ConfigError> {
+        match Config::parse(text)? {
+            Config::External(config) => Ok(config),
+            Config::Dataplane(_) => Err(ConfigError::Invalid("the other role")),
+        }
+    }
+
+    /// The documented example of a table.
+    fn example(table: &str) -> String {
+        include_str!("config.rs")
             .lines()
-            .skip_while(|l| *l != "//! ```toml")
-            .skip(1)
+            .skip_while(|l| *l != format!("//! [{table}]"))
             .take_while(|l| *l != "//! ```")
             .map(|l| format!("{}\n", l.trim_start_matches("//! ")))
-            .collect();
-        let documented = DataplaneConfig::parse(&example).expect("the example");
-        let least = DataplaneConfig::parse(LEAST).expect("the least");
+            .collect()
+    }
+
+    #[test]
+    fn a_file_makes_one_role() {
+        assert!(relay(LEAST).is_ok());
+        assert!(external(EXTERNAL).is_ok());
+        for text in ["".to_owned(), format!("{LEAST}{EXTERNAL}")] {
+            let e = Config::parse(&text).expect_err("not one table");
+            assert!(e.to_string().contains("either"), "{e}");
+        }
+    }
+
+    #[test]
+    fn the_documented_external_example_is_the_defaults() {
+        let documented = external(&example("external")).expect("the example");
+        let least = external(EXTERNAL).expect("the least");
+        let same = ExternalConfig {
+            ops_listen: documented.ops_listen,
+            platformd_socket: documented.platformd_socket.clone(),
+            ..least
+        };
+        assert_eq!(documented, same);
+        assert!(!same.allow_host, "this machine is refused unless asked for");
+    }
+
+    #[test]
+    fn the_external_table_refuses_what_it_cannot_use() {
+        for line in [
+            "listen = \"127.0.0.1:1\"",
+            "allow_loopback = true",
+            "egress_deny = [\"10.0.0.1\"]",
+            "egress_deny = [\"10.0.0.0/33\"]",
+            "max_tests = 0",
+            "max_tests = 65",
+            "stop_timeout_ms = 0",
+            "stop_timeout_ms = 60001",
+        ] {
+            assert!(external(&format!("{EXTERNAL}{line}\n")).is_err(), "{line}");
+        }
+        let open = EXTERNAL.replace("127.0.0.1:2", "0.0.0.0:2");
+        assert!(matches!(
+            external(&open),
+            Err(ConfigError::NotLoopback { .. })
+        ));
+        let denies = external(&format!(
+            "{EXTERNAL}egress_deny = [\"10.20.0.0/16\", \"fd00::/8\"]\n"
+        ))
+        .expect("ranges");
+        assert_eq!(denies.egress_deny.len(), 2);
+    }
+
+    #[test]
+    fn the_documented_example_is_the_defaults() {
+        let documented = relay(&example("dataplane")).expect("the example");
+        let least = relay(LEAST).expect("the least");
         let same = DataplaneConfig {
             listen: documented.listen,
             ops_listen: documented.ops_listen,
@@ -269,7 +430,7 @@ mod tests {
             "stop_timeout_ms = 60001",
         ] {
             assert!(
-                DataplaneConfig::parse(&format!("{LEAST}{line}\n")).is_err(),
+                relay(&format!("{LEAST}{line}\n")).is_err(),
                 "{line}"
             );
         }
@@ -278,7 +439,7 @@ mod tests {
     #[test]
     fn a_plain_listener_is_on_loopback_only() {
         for (key, least) in [("listen", "127.0.0.1:1"), ("ops_listen", "127.0.0.1:2")] {
-            let with = |address: &str| DataplaneConfig::parse(&LEAST.replace(least, address));
+            let with = |address: &str| relay(&LEAST.replace(least, address));
             for address in ["127.0.0.1:0", "127.8.9.10:9460", "[::1]:9460"] {
                 assert!(with(address).is_ok(), "{key} {address}");
             }
@@ -308,7 +469,7 @@ mod tests {
     #[test]
     fn the_origin_is_what_a_browser_sends() {
         let with = |origin: &str| {
-            DataplaneConfig::parse(&LEAST.replace("https://c.example.com", origin)).is_ok()
+            relay(&LEAST.replace("https://c.example.com", origin)).is_ok()
         };
         for origin in [
             "https://c.example.com:8443",
@@ -336,7 +497,7 @@ mod tests {
 
     #[test]
     fn a_missing_file_is_named() {
-        let e = DataplaneConfig::load(Path::new("/nonexistent/dataplane.toml")).expect_err("none");
+        let e = Config::load(Path::new("/nonexistent/dataplane.toml")).expect_err("none");
         assert!(e.to_string().contains("/nonexistent/dataplane.toml"), "{e}");
     }
 }

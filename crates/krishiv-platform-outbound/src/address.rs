@@ -85,6 +85,17 @@ pub struct Cidr {
     prefix: u8,
 }
 
+/// The range of one address; an IPv4-mapped one is the IPv4 address it maps.
+impl From<IpAddr> for Cidr {
+    fn from(address: IpAddr) -> Self {
+        let network = address.to_canonical();
+        Self {
+            network,
+            prefix: if network.is_ipv4() { 32 } else { 128 },
+        }
+    }
+}
+
 /// Why a CIDR text is refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("not a CIDR range: {0:?}")]

@@ -20,7 +20,7 @@ use crate::listener::{Limits, serve};
 use crate::ops;
 
 /// The ops listener's bounds: a few probes and scrapes at once, each short.
-const OPS_LIMITS: Limits = Limits {
+pub(crate) const OPS_LIMITS: Limits = Limits {
     connections: 32,
     header: Duration::from_secs(10),
     answer: Duration::from_secs(10),
@@ -60,7 +60,7 @@ impl std::fmt::Debug for Dataplane {
     }
 }
 
-async fn listen(address: SocketAddr) -> Result<(TcpListener, SocketAddr), BindError> {
+pub(crate) async fn listen(address: SocketAddr) -> Result<(TcpListener, SocketAddr), BindError> {
     let failed = |source| BindError::Listen { address, source };
     let listener = TcpListener::bind(address).await.map_err(failed)?;
     let bound = listener.local_addr().map_err(failed)?;

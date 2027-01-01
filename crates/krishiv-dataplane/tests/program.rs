@@ -20,7 +20,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use krishiv_dataplane::config::DataplaneConfig;
+use krishiv_dataplane::config::{Config, DataplaneConfig};
 use krishiv_dataplane::files::NotConnected;
 use krishiv_dataplane::server::Dataplane;
 use krishiv_notebook_format::CellId;
@@ -136,11 +136,13 @@ impl Running {
         let socket =
             std::env::temp_dir().join(format!("kdp-program-{}-{n}.sock", std::process::id()));
         let _ = std::fs::remove_file(&socket);
-        let mut config = DataplaneConfig::parse(
+        let Config::Dataplane(mut config) = Config::parse(
             "[dataplane]\nlisten = \"127.0.0.1:0\"\nops_listen = \"127.0.0.1:0\"\n\
              platformd_socket = \"/\"\nconsole_origin = \"https://console.example.com\"\n",
         )
-        .unwrap();
+        .unwrap() else {
+            panic!("the relay's config");
+        };
         config.platformd_socket = socket.clone();
         change(&mut config);
         let program = Dataplane::bind(config, files).await.unwrap();
