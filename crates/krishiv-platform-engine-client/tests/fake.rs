@@ -366,7 +366,7 @@ async fn a_writing_session_is_confirmed_or_sent_nothing() -> TestResult {
 #[tokio::test]
 async fn a_load_session_takes_its_own_plans_and_no_text() -> TestResult {
     let (fake, client) = serve().await?;
-    let source = Source {
+    let source = Source::File {
         path: "/lake/.load/1/file".to_owned(),
         format: Format::Parquet,
     };

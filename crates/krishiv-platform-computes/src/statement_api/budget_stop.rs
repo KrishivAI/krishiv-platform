@@ -498,7 +498,7 @@ async fn cancel(
     tx.commit().await?;
     if release {
         // A member that does not answer drops the result by itself.
-        lost::release(engine, statement.id, &target).await;
+        lost::release(engine.as_ref(), statement.id, &target).await;
     }
     Ok(if ended { outcome } else { Outcome::Nothing })
 }
