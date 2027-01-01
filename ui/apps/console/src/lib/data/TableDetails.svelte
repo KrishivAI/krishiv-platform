@@ -5,7 +5,7 @@
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
-  import { createInfiniteQuery, createMutation, createQuery } from "@tanstack/svelte-query";
+  import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { readsQuery } from "#lib/access/manages.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { addressOf } from "#lib/catalog/address.ts";
@@ -15,6 +15,7 @@
   import { objectQuery, ownerQuery } from "#lib/catalog/queries.ts";
   import { USED_BY_SERVED } from "#lib/catalog/served.ts";
   import { statsQuery } from "#lib/catalog/tablestats.ts";
+  import { forget } from "#lib/forget.ts";
   import RowDetails from "#lib/frame/RowDetails.svelte";
   import { menuLabel } from "#lib/frame/labels.ts";
   import { capital } from "#lib/format.ts";
@@ -35,6 +36,10 @@
   const table = createQuery(() => ({ ...objectQuery(ws, id), retry: false }));
   // It may be read no longer: then what was read before is not shown either.
   const gone = $derived(table.error instanceof ApiError && [400, 404].includes(table.error.status));
+  const client = useQueryClient();
+  $effect(() => {
+    if (gone) forget(client, objectQuery(ws, id).queryKey);
+  });
   const o = $derived(gone ? undefined : table.data);
   const names = $derived(o ? nameParts(o.full_name) : []);
   $effect(() => {

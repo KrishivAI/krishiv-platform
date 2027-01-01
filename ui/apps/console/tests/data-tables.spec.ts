@@ -145,6 +145,14 @@ test("a table that may no longer be read shows nothing of what was read before",
   await expect(side).toBeVisible();
   await expect(side).not.toContainText("1.5 million");
   await expect(page.getByRole("button", { name: "Query" })).toHaveCount(0);
+
+  // A later read that fails in another way says nothing of who may see it.
+  pages[`GET ${W}/objects/tbl_order`] = refusal(500, "internal");
+  await nextPoll(page);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+  await expect(page.getByRole("complementary").getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("complementary").filter({ hasText: "1.5 million" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Query" })).toHaveCount(0);
 });
 
 test("without the right to read the rows Query is not offered; a check that fails does not hide it", async ({

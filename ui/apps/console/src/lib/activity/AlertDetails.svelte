@@ -13,6 +13,7 @@
   import { everyText } from "#lib/alerts/text.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { savedQueryQuery } from "#lib/dashboards/edit-queries.ts";
+  import { forget } from "#lib/forget.ts";
   import { capital } from "#lib/format.ts";
   import { title } from "#lib/i18n/gen/activity.ts";
   import * as m from "#lib/i18n/gen/activity-details.ts";
@@ -38,6 +39,9 @@
   const alert = createQuery(() => ({ ...liveAlertQuery(ws, id), retry: false }));
   // It may be read no longer: then what was read before is not shown either.
   const gone = $derived(alert.error instanceof ApiError && alert.error.status === 404);
+  $effect(() => {
+    if (gone) forget(client, alertQuery(ws, id).queryKey);
+  });
   const a = $derived(gone ? undefined : alert.data);
   const doc = $derived(a && readAlert(a.document));
   /** The alert has the query's name only. After a change of the query, the name may be another query's. */

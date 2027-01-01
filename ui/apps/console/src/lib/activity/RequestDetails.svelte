@@ -36,19 +36,13 @@
   const me = createQuery(() => meQuery());
   const requests = createInfiniteQuery(() => requestsQuery(ws));
   const listed = $derived(requests.data?.pages.flatMap((p) => p.items).find((x) => x.id === id));
-  /** The request as it was last seen. Once it is answered, the list of whoever answered does not have it any more. */
-  let seen = $state.raw<AccessRequest>();
-  /** Set by an answer: a read that is older must not open the request again. */
-  let answered = $state.raw<AccessRequest>();
-  /** Somebody else gave the answer first. */
-  let late = $state(false);
-  $effect(() => {
-    if (listed) seen = listed;
-  });
-  const r = $derived.by(() => {
-    const last = listed ?? seen;
-    return last && answered && last.state === "open" ? answered : last;
-  });
+  /** The request this person answered, as it was then: their list does not have it any more. `late`: somebody else gave
+   *  the answer first. Any other request that left the list, and this one for another person, is not shown. */
+  let answered = $state.raw<{ request: AccessRequest; by: string; late: boolean }>();
+  const own = $derived(answered && answered.by === me.data?.id ? answered : undefined);
+  const late = $derived(own?.late ?? false);
+  // A read that is older than the answer must not open the request again.
+  const r = $derived(listed && !(own && listed.state === "open") ? listed : own?.request);
   $effect(() => {
     if (!r && requests.isSuccess && requests.hasNextPage && !requests.isFetching && !requests.isError)
       void requests.fetchNextPage();
@@ -87,17 +81,19 @@
       read = await requests.fetchNextPage();
     }
   }
-  type Answer = { request: AccessRequest; level: Level | undefined; yes: boolean };
+  type Answer = { request: AccessRequest; level: Level | undefined; yes: boolean; by: string };
   type Pages = InfiniteData<{ items: AccessRequest[] }, string>;
   const answer = createMutation(() => ({
     mutationFn: ({ request: q, level: given, yes }: Answer) =>
       yes ? approve(ws, q.id, given ? [...verbsOf(kindOf(q.object), given)] : q.verbs) : decline(ws, q.id),
-    onSuccess: async (given: AccessRequest, { request: q, yes }: Answer) => {
+    // The list can lose the request before the answer is back.
+    onMutate: ({ request, by }: Answer) => void (answered = { request, by, late: false }),
+    onSuccess: async (given: AccessRequest, { request: q, yes, by }: Answer) => {
       // A read that began before the answer would bring the request back as open.
       await client.cancelQueries({ queryKey: requestsKey(ws) });
       // With the rights that were given, which may be others than those asked for.
       const now = { ...q, ...given };
-      answered = now;
+      answered = { request: now, by, late: false };
       client.setQueryData<Pages>(
         requestsKey(ws),
         (old) =>
@@ -109,18 +105,21 @@
       void client.invalidateQueries({ queryKey: requestsKey(ws) });
       if (yes) void client.invalidateQueries({ queryKey: ["w", ws, "grant"] });
     },
-    onError: async (error: unknown, { request: q }: Answer) => {
+    onError: async (error: unknown, { request: q, by }: Answer) => {
       // Somebody else has answered it, or the person who asked cannot be given anything now: the list knows which.
-      if (error instanceof ApiError && error.status === 409) late = (await openNow(q.id)) === false;
+      const open = error instanceof ApiError && error.status === 409 ? await openNow(q.id) : true;
+      // Still open, as far as anyone knows: the list alone says whether it is there.
+      answered = open === true ? undefined : { request: q, by, late: open === false };
     },
     onSettled: () => {
       busy = false;
     },
   }));
   function send(yes: boolean, given?: Level) {
-    if (busy || !r || (yes && !given && mustPick)) return;
+    const by = me.data?.id;
+    if (busy || !r || !by || (yes && !given && mustPick)) return;
     busy = true;
-    answer.mutate({ request: r, level: given, yes });
+    answer.mutate({ request: r, level: given, yes, by });
   }
 </script>
 
