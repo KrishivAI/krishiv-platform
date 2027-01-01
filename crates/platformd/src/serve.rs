@@ -97,10 +97,12 @@ use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::org_mail::{OrgMailer, PasswordSealer};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
+use krishiv_platform_jobs::task_log::LogStore;
 use krishiv_platform_mail::Sender;
 use krishiv_platform_outbound::Rules;
 use krishiv_platform_records::queries::Queries;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
+use krishiv_platform_sandboxes::seams::Results;
 use krishiv_platform_store::migrate::Release;
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::{Store, StoreError};
@@ -126,7 +128,7 @@ use crate::pipeline_checks::ComputeChecks;
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::result_shares::StatementShares;
 use crate::root_key::RootKeys;
-use crate::sandbox_loop::SandboxSettings;
+use crate::sandbox_loop::{SandboxSettings, Setup};
 use crate::seed_sealer::RootSeeds;
 use crate::table_loads;
 use crate::task_logs::VolumeLogs;
@@ -291,6 +293,8 @@ struct Routed {
     ingest: IngestService,
     /// The job loops' sandbox runner slot, filled when the sandbox manager starts.
     sandbox_slot: SandboxSlot,
+    /// Where the sandbox manager keeps the files of tasks.
+    task_results: Option<Arc<dyn Results>>,
 }
 
 /// Builds the start in three stages. Each has its own stack frame: as one function, the locals held while the routes
@@ -545,6 +549,8 @@ fn routes(
         None => pipelines,
     };
     let sandbox_slot = SandboxSlot::default();
+    let task_results = task_logs.clone().map(|logs| logs as Arc<dyn Results>);
+    let task_logs = task_logs.map(|logs| logs as Arc<dyn LogStore>);
     let job_loops = job_loops(
         store,
         engine_authority,
@@ -578,6 +584,7 @@ fn routes(
         alert_work,
         ingest,
         sandbox_slot,
+        task_results,
     }))
 }
 
@@ -630,6 +637,7 @@ async fn finish(
         alert_work,
         ingest,
         sandbox_slot,
+        task_results,
     } = *routed;
     end_stopped_installs(&store).await?;
     let samples = Samples::new(iceberg_state.clone(), bundle);
@@ -765,7 +773,11 @@ async fn finish(
             .and_then(|r| r.folder().map(std::path::Path::to_owned)),
         purge_files,
         signer,
-        sandbox_manager,
+        sandbox_manager: sandbox_manager.map(|(settings, clock)| Setup {
+            settings,
+            clock,
+            results: task_results,
+        }),
         ingest,
         admission: config.admission,
         sizes,

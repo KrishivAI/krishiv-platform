@@ -205,9 +205,9 @@
   // Suspend's new owner: "" keeps the person as owner (the request sends no `reassign_to`).
   let reassignTo = $state("");
   let done = $state("");
-  let failed = $state<unknown>();
-  // The new owner a refused Suspend named, for its refusal's words.
-  let failedTarget = $state<string | undefined>();
+  // A failure carries the person it is about: it can come after the page went to another one. `target` is the new owner
+  // a refused Suspend named.
+  let failed = $state.raw<{ error: unknown; name: string; target: string | undefined } | undefined>();
   // The link carries the person it was made for: it can answer after the page went to another one, and it cannot be
   // read again.
   let code = $state<{ for: Action; code: OneUseCode; person: Person } | undefined>();
@@ -260,10 +260,10 @@
       else if (to === "signout") done = m.signedOutAll({ name: person.name });
       act.reset();
     },
-    onError: (error: unknown, { reassign }: Act) => {
+    onError: (error: unknown, { person, reassign }: Act) => {
       askOpen = false;
-      failed = error;
-      failedTarget = reassign === undefined ? undefined : owners.find((o) => o.id === reassign)?.name;
+      const target = reassign === undefined ? undefined : others.data?.find((o) => o.id === reassign)?.name;
+      failed = { error, name: person.name, target };
     },
     onSettled: () => client.invalidateQueries({ queryKey: keys.personAll() }),
   }));
@@ -323,12 +323,15 @@
       <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{done}</div>
     {/if}
     {#if failed}
-      {@const refused = refusal(failed, p.name, { target: failedTarget, wsName, named: several })}
+      {@const refused = refusal(failed.error, failed.name, { target: failed.target, wsName, named: several })}
       <div {@attach seenNow}>
         {#if refused}
           <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{refused}</div>
         {:else}
-          <ErrorState error={failed} title={m.actionFailedPerson({ name: p.name, reason: reason(failed) })} />
+          <ErrorState
+            error={failed.error}
+            title={m.actionFailedPerson({ name: failed.name, reason: reason(failed.error) })}
+          />
         {/if}
       </div>
     {/if}

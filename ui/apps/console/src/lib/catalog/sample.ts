@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The Sample tab's text and how it shows a value. No DOM, no calls, none of the SQL editor's messages.
+// The Sample tab's text. No DOM, no calls, none of the SQL editor's messages.
 import { qualified } from "./names.ts";
 
 /** Rows a sample reads: the first 100, as the catalog spec's object page says. */
@@ -11,13 +11,16 @@ export function sampleText(parts: readonly string[]): string {
   return `SELECT * FROM ${qualified(...parts)} LIMIT ${SAMPLE_ROWS}`;
 }
 
-/**
- * A value as the grid shows it: the engine's strings as they come (64-bit integers, decimals, dates), nested values
- * as JSON text, and `null` for SQL NULL so the grid marks it apart from the string "null".
- */
-export function cellText(value: unknown): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value === "string") return value;
-  if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
-  return JSON.stringify(value);
+const underWay = new Map<string, Promise<string | undefined>>();
+
+/** Starts a sample, or joins the one of that table still being sent: the tab may close and open again meanwhile. */
+export function sampleOnce(
+  ws: string,
+  text: string,
+  start: () => Promise<string | undefined>,
+): Promise<string | undefined> {
+  const key = `${ws}\n${text}`;
+  const sent = underWay.get(key) ?? start().finally(() => underWay.delete(key));
+  underWay.set(key, sent);
+  return sent;
 }
