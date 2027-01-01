@@ -108,7 +108,10 @@
       ),
   );
 
-  let refusal = $state<{ text: string; hint?: string | undefined } | undefined>();
+  // Loaded once the page is up, not when it is needed: what it says may be that the network is gone.
+  const refusalBox = () => import("#lib/org/BackupRefusal.svelte");
+  onMount(() => void refusalBox().catch(() => undefined));
+  let refusal = $state<{ text: string; hint?: string } | undefined>();
   let asked = $state(false);
   const key = retryKey();
   const request = createMutation(() => ({
@@ -124,23 +127,21 @@
       key.done();
       asked = true;
     } catch (error) {
-      const answer = error instanceof ApiError ? error : undefined;
-      refusal =
-        answer?.errorClass === "backup_running"
-          ? { text: b.nowRunning() }
-          : answer?.status === 403
-            ? { text: b.refused() }
-            : {
-                text: b.nowFailed({ reason: error instanceof Error ? error.message : String(error) }),
-                hint: answer?.body?.hint,
-              };
+      if (error instanceof ApiError && error.errorClass === "backup_running") {
+        refusal = { text: b.nowRunning() };
+      } else if (error instanceof ApiError && error.status === 403) {
+        refusal = { text: b.refused() };
+      } else {
+        const reason = error instanceof Error ? error.message : String(error);
+        const hint = error instanceof ApiError ? error.body?.hint : undefined;
+        refusal = { text: b.nowFailed({ reason }), ...(hint && { hint }) };
+      }
     }
     void client.invalidateQueries({ queryKey: backupsQuery().queryKey });
   }
 
   let changing = $state(false);
   const scheduleWindow = () => import("#lib/org/BackupScheduleWindow.svelte");
-  const refused = () => import("#lib/org/BackupRefusal.svelte");
   const setUp = () => import("#lib/org/BackupSetUp.svelte");
   async function reread() {
     const fresh = await schedule.refetch();
@@ -180,8 +181,8 @@
   />
 
   {#if refusal}
-    {@const said = refusal}
-    <Lazy load={refused}>{#snippet children(BackupRefusal)}<BackupRefusal {...said} />{/snippet}</Lazy>
+    {@const { text, hint } = refusal}
+    <Lazy load={refusalBox}>{#snippet children(Refusal)}<Refusal {text} {hint} />{/snippet}</Lazy>
   {/if}
   {#if asked}
     <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{b.nowDone()}</div>

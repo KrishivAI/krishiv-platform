@@ -23,7 +23,7 @@ pub enum Reason {
     TlsNameMismatch,
     /// The user or the password was not accepted.
     AuthFailed,
-    /// The server asked for a sign-in other than SCRAM.
+    /// The server asked for a sign-in other than SCRAM, or for too few or too many rounds of it.
     AuthMethodRefused,
     /// There is no such database.
     DatabaseMissing,
@@ -60,10 +60,12 @@ impl Reason {
     #[must_use]
     pub fn of(error: &ConnectError) -> Self {
         match error {
-            ConnectError::MethodRefused(_) => Self::AuthMethodRefused,
+            ConnectError::MethodRefused(_)
+            | ConnectError::TooFewRounds { .. }
+            | ConnectError::TooManyRounds { .. } => Self::AuthMethodRefused,
             ConnectError::Server(refusal) => Self::from_sqlstate(refusal.sqlstate()),
             ConnectError::Ended(state) => Self::from_sqlstate(state),
-            ConnectError::SignIn | ConnectError::TooManyRounds { .. } => Self::AuthFailed,
+            ConnectError::SignIn => Self::AuthFailed,
             ConnectError::TlsNotOffered | ConnectError::Tls => Self::TlsFailed,
             ConnectError::TlsName => Self::TlsNameMismatch,
             ConnectError::NotLoopback => Self::EgressRefused,
@@ -118,6 +120,22 @@ mod tests {
                 ConnectError::MethodRefused(Asked::Md5),
                 "auth_method_refused",
             ),
+            // The password may be right: the server never judged it.
+            (
+                ConnectError::TooFewRounds {
+                    rounds: 4_095,
+                    limit: 4_096,
+                },
+                "auth_method_refused",
+            ),
+            (
+                ConnectError::TooManyRounds {
+                    rounds: 100_001,
+                    limit: 100_000,
+                },
+                "auth_method_refused",
+            ),
+            (ConnectError::SignIn, "auth_failed"),
             (ConnectError::Tls, "tls_failed"),
             (ConnectError::TlsName, "tls_name_mismatch"),
             (ConnectError::Timeout, "tcp_timeout"),
