@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// A SQL cell's run: the statement API of the SQL editor. Each cell is its own statement, sent as written: no session
-// joins the cells, so `USE`, `SET` and temporary views do not reach the next one (`startsSessionState`). The run asks
-// for no wait, the state is read until it stops, then the first page of rows. `followStatement` reads a run that
-// another visit started.
+// A SQL cell's run: the statement API of the SQL editor. Each cell is its own statement, sent as written with the
+// notebook's session: the catalog and schema of a `USE` reach the next cell, `SET` and temporary views do not
+// (`endsWithCell`). The run asks for no wait, the state is read until it stops, then the first page of rows.
+// `followStatement` reads a run that another visit started.
 import { api, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { isTerminal } from "#lib/sql/statement.ts";
@@ -18,7 +18,8 @@ export const POLL_MS = 1_000;
 export type SqlRun = { statement?: Statement; page?: ResultPage; error?: unknown };
 
 export type SqlIo = {
-  run(text: string, compute: string): Promise<Statement>;
+  /** `session`: the notebook session on `compute` whose cells share what `USE` sets; without it the cell stands alone. */
+  run(text: string, compute: string, session?: string): Promise<Statement>;
   get(id: string): Promise<Statement>;
   result(id: string): Promise<ResultPage>;
   sleep(ms: number): Promise<void>;
@@ -26,11 +27,11 @@ export type SqlIo = {
 
 export function sqlIo(ws: string): SqlIo {
   return {
-    run: async (text, compute) =>
+    run: async (text, compute, session) =>
       body(
         await api.POST("/api/v1/w/{ws}/statements", {
           params: { path: { ws } },
-          body: { text, compute, wait_timeout: 0 },
+          body: { text, compute, wait_timeout: 0, ...(session && { notebook_session_id: session }) },
         }),
       ),
     get: async (statement) =>
@@ -52,11 +53,11 @@ export function sqlIo(ws: string): SqlIo {
  */
 export function runSqlCell(
   io: SqlIo,
-  req: { text: string; compute: string },
+  req: { text: string; compute: string; session?: string | undefined },
   update: (r: SqlRun) => void,
   stopped: () => boolean = () => false,
 ): Promise<SqlRun> {
-  return follow(io, () => io.run(req.text, req.compute), update, stopped);
+  return follow(io, () => io.run(req.text, req.compute, req.session), update, stopped);
 }
 
 /** Reads a statement that was sent before, to its end and its rows, as `runSqlCell` does for its own. */
@@ -97,14 +98,28 @@ async function follow(
 }
 
 const LEADING_COMMENT = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)/;
-const SESSION_STATE =
-  /^(?:USE|SET|RESET)\b|^CREATE\s+(?:OR\s+REPLACE\s+)?(?:GLOBAL\s+)?TEMP(?:ORARY)?\s+(?:VIEW|FUNCTION)\b/i;
+const USE = /^USE\b/i;
+const CELL_STATE = /^(?:SET|RESET)\b|^CREATE\s+(?:OR\s+REPLACE\s+)?(?:GLOBAL\s+)?TEMP(?:ORARY)?\s+(?:VIEW|FUNCTION)\b/i;
 
-/** The cell's text sets something that ends with its own statement (`USE`, `SET`, a temporary view): the page says so. */
-export function startsSessionState(source: string): boolean {
+function withoutComments(source: string): string {
   let s = source;
   for (let m = LEADING_COMMENT.exec(s); m && m[0] !== ""; m = LEADING_COMMENT.exec(s)) s = s.slice(m[0].length);
-  return SESSION_STATE.test(s);
+  return s;
+}
+
+/** The cell's text sets something that ends with its own statement (`SET`, a temporary view): the page says so. */
+export function endsWithCell(source: string): boolean {
+  return CELL_STATE.test(withoutComments(source));
+}
+
+/** The cell's text is a `USE`: it lasts for the next cells of the same session. */
+export function isUse(source: string): boolean {
+  return USE.test(withoutComments(source));
+}
+
+/** The statement was refused, and not run, because the session it was to run in is gone: a new one has no `USE`. */
+export function lostSession(r: SqlRun): boolean {
+  return r.statement?.state === "failed" && (r.statement.error?.class.startsWith("INVALID_HANDLE.SESSION_") ?? false);
 }
 
 /** The rows a cell shows (past 1,000 rows, "showing 1,000 of N"). */

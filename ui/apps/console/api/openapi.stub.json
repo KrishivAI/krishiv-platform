@@ -34173,6 +34173,10 @@
             "minimum": 0,
             "maximum": 30
           },
+          "notebook_session_id": {
+            "description": "The caller's running notebook session on the compute: its statements run in one engine session, so the\ncatalog and schema a `USE` set last for the next ones. Nothing else of a statement lasts. A change between\nstatements with `read_only` and statements that may write ends that session: the first statement after it is\nrefused and was not run.",
+            "type": ["string", "null"]
+          },
           "query_tag": {
             "description": "The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no\ncontrol characters.",
             "maxLength": 128,

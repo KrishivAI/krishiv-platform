@@ -88,7 +88,15 @@
     type Notebook,
     type NotebookCell,
   } from "#lib/notebooks/model.ts";
-  import { followStatement, runSqlCell, sqlIo, startsSessionState, type SqlRun } from "#lib/notebooks/sqlcell.ts";
+  import {
+    endsWithCell,
+    followStatement,
+    isUse,
+    lostSession,
+    runSqlCell,
+    sqlIo,
+    type SqlRun,
+  } from "#lib/notebooks/sqlcell.ts";
   import SqlOutput from "#lib/notebooks/SqlOutput.svelte";
   import {
     isNotKept,
@@ -160,6 +168,8 @@
     /** The statement of a stored run that is followed: known before its first state comes. */
     execution?: string;
     note?: StoreNote | "not-kept";
+    /** It ran outside the notebook's session. */
+    alone?: boolean;
   };
   let runs = $state<Record<string, CellRun>>({});
   let counter = 0;
@@ -224,6 +234,18 @@
   // The notebook session (its kernels and their compute); made once a compute is known.
   let session = $state<NotebookSession>();
   let sessionAsked: string | undefined;
+  /** The session being made; a SQL cell waits for it, so its `USE` is not lost. */
+  let opening: Promise<void> | undefined;
+  /** A `USE` cell went well in the session, so the cells after it may rely on it. */
+  let useSet = false;
+  /** That session is gone: the page says to run the `USE` cells again. */
+  let useLost = $state(false);
+
+  /** The cells run in a new engine session from here on. */
+  function newSqlSession(): void {
+    if (useSet) useLost = true;
+    useSet = false;
+  }
   // The session's Python kernel and its socket; made again with each read of the notebook.
   let py = $state<PythonKernel>();
   // What the last Clear outputs or Download left to say (a running cell kept its output, a call failed).
@@ -580,11 +602,15 @@
     const c = compute?.name ?? session?.compute ?? undefined;
     try {
       const s = await openSession(ws, file, c);
-      if (!gone && session?.id === old) session = s;
+      if (!gone && session?.id === old) {
+        session = s;
+        newSqlSession();
+      }
     } catch {
       if (session?.id === old) {
         session = undefined;
         sessionAsked = undefined;
+        newSqlSession();
       }
     }
   }
@@ -628,6 +654,7 @@
         const to = compute.name;
         try {
           session = await switchCompute(ws, session.id, to);
+          newSqlSession();
         } catch (e) {
           if (isNamed(e, SESSION_RESTARTED)) {
             await renewSession(session.id);
@@ -652,7 +679,7 @@
       if (session) void followPicker();
       else if (!session && sessionAsked !== id) {
         sessionAsked = id;
-        void openSession(ws, id, c).then(
+        opening = openSession(ws, id, c).then(
           (s) => {
             session = s;
             // Another compute may have been picked while the session was made.
@@ -711,6 +738,16 @@
     void focusCell(r.index, true);
   }
 
+  /** What a cell that went well set for itself only. */
+  function notKept(
+    r: { statement?: SqlRun["statement"]; alone?: boolean },
+    source: string,
+  ): "state" | "use" | undefined {
+    if (r.statement?.state !== "succeeded") return undefined;
+    if (endsWithCell(source)) return "state";
+    return r.alone && isUse(source) ? "use" : undefined;
+  }
+
   /** Runs one cell and answers at its end whether it went well; a cell with nothing to run does. */
   async function execute(c: NotebookCell): Promise<boolean> {
     if ((c.kind !== "sql" && c.kind !== "python") || c.raw || c.source.trim() === "") return true;
@@ -721,10 +758,7 @@
       if (!gone && py?.runs[c.id]) tell(c);
       return ok;
     }
-    // The session's compute, so SQL and Python cells run on one (a refused move keeps the old one); SQL needs no
-    // session: it runs where kernels are off too.
-    const on = session?.compute ?? compute?.name;
-    if (on === undefined) return false;
+    if ((session?.compute ?? compute?.name) === undefined) return false;
     const n = ++counter;
     const no = ++runNo;
     const id = c.id;
@@ -735,9 +769,15 @@
     const stopped = () => runs[id]?.no !== no || gone;
     const store = sqlStore;
     let to: Promise<StoredRun> | undefined;
+    if (!session) await opening;
+    if (stopped()) return false;
+    // The session's compute, so SQL and Python cells run on one (a refused move keeps the old one). SQL needs no
+    // session: where none could be made, the cell runs by itself.
+    const on = session?.compute ?? compute?.name ?? "";
+    const shared = session?.compute === on ? session.id : undefined;
     const r = await runSqlCell(
       sqlIo(ws),
-      { text: source, compute: on },
+      { text: source, compute: on, session: shared },
       (step) => {
         runs[id] = { ...step, ...of, busy: true };
         const execution = step.statement?.id;
@@ -746,8 +786,20 @@
       },
       stopped,
     );
+    // Before the cell's own end: what the session has now does not depend on who reads this run.
+    if (shared !== undefined && shared === session?.id) {
+      if (r.statement?.state === "succeeded" && isUse(source)) {
+        useSet = true;
+        useLost = false;
+      } else if (lostSession(r))
+        useSet = false; // the cell's error says so
+      else if (isNamed(r.error, SESSION_RESTARTED)) {
+        useSet = false;
+        await renewSession(shared);
+      }
+    }
     if (stopped()) return false;
-    runs[id] = { ...r, ...of, busy: false };
+    runs[id] = { ...r, ...of, busy: false, alone: shared === undefined };
     stopWhenKnown.delete(no);
     tell(c);
     void to?.then((t) => storeEnd(id, no, r, t));
@@ -1260,6 +1312,9 @@
           </span>
         </p>
       {/if}
+      {#if useLost}
+        <p class="nb-note nb-note--warn" role="alert"><Icon name="warn" /><span>{m.useLost()}</span></p>
+      {/if}
       {#if outputNote}
         <p class="nb-note" role="status">{outputNote}</p>
       {/if}
@@ -1390,7 +1445,7 @@
                   label={m.result({ n: i + 1 })}
                   earlier={earlier(c)}
                   note={r?.note}
-                  sessionState={r?.statement?.state === "succeeded" && startsSessionState(r.source ?? c.source)}
+                  notKept={r && notKept(r, r.source ?? c.source)}
                   chart={canChart(c) ? chartOf(c) : undefined}
                   onpick={(p) => setChart(c.id, p)}
                 />

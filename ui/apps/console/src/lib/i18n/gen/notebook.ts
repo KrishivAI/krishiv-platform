@@ -104,7 +104,9 @@ export const outputTooLarge = (): string => msg("notebook", "outputTooLarge", "O
 export const sqlNotStored = (): string => msg("notebook", "sqlNotStored", "This result could not be stored. It is gone once you leave the page.");
 export const sqlAnotherRun = (): string => msg("notebook", "sqlAnotherRun", "This result is not stored: another run of this cell is.");
 export const sqlNotKept = (): string => msg("notebook", "sqlNotKept", "This run's result was not kept. Run the cell again to see it.");
-export const sqlNoCarry = (): string => msg("notebook", "sqlNoCarry", "Settings, USE and temporary views last for this cell only. To use them in a query, put both in one Python cell with spark.sql.");
+export const sqlNoCarry = (): string => msg("notebook", "sqlNoCarry", "Settings and temporary views last for this cell only. To use them in a query, put both in one Python cell with spark.sql.");
+export const sqlUseAlone = (): string => msg("notebook", "sqlUseAlone", "The notebook had no session, so this USE lasted for this cell only.");
+export const useLost = (): string => msg("notebook", "useLost", "The notebook has a new session on the compute. Run your USE cells again before the cells that rely on them.");
 export const rowsFirst = (values: { shown: string | number }): string => msg("notebook", "rowsFirst", "Showing the first {shown} rows", values);
 export const earlierVersion = (): string => msg("notebook", "earlierVersion", "Results from an earlier version of this cell");
 export const noTextForm = (): string => msg("notebook", "noTextForm", "This output has no form this page can show.");

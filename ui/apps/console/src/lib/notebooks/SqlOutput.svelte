@@ -23,7 +23,7 @@
     label,
     earlier = false,
     note,
-    sessionState = false,
+    notKept,
     chart,
     onpick,
   }: {
@@ -34,8 +34,8 @@
     /** The output ran another version of the cell's source. */
     earlier?: boolean;
     note?: StoreNote | "not-kept";
-    /** The run set something that ended with its statement. */
-    sessionState?: boolean;
+    /** The run set something that ended with its statement: a setting or temporary view, or a `USE` outside a session. */
+    notKept?: "state" | "use" | undefined;
     /** The columns of the cell's chart; without it the rows are a table. */
     chart?: Picked | undefined;
     onpick?: (p: Picked) => void;
@@ -79,7 +79,7 @@
     },
   );
   const shown = $derived(
-    earlier || note || budget || sessionState || failure !== undefined || table || (!run && stored?.tooLarge),
+    earlier || note || budget || notKept || failure !== undefined || table || (!run && stored?.tooLarge),
   );
 </script>
 
@@ -92,7 +92,7 @@
     {:else if note}
       <p class="nb-quiet nb-notstored">{note === "another-run" ? m.sqlAnotherRun() : m.sqlNotStored()}</p>
     {/if}
-    {#if sessionState}<p class="nb-quiet">{m.sqlNoCarry()}</p>{/if}
+    {#if notKept}<p class="nb-quiet">{notKept === "use" ? m.sqlUseAlone() : m.sqlNoCarry()}</p>{/if}
     {#if !run && stored?.tooLarge}<p class="nb-lost">{m.outputTooLarge()}</p>{/if}
     {#if failure !== undefined}<SqlError error={failure} heading={2} />{/if}
     {#if table && chartRows}

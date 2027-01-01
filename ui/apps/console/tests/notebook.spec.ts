@@ -252,7 +252,12 @@ test("a SQL cell runs as a statement of its own and shows its rows", async ({ pa
   // The query's Profile, on the Query page.
   await expect(await menuItem(page, 1, "Profile")).toHaveAttribute("href", "/w/acme/queries/q_7f3a91");
   expect(relay.statements).toEqual([
-    { text: "SELECT device_id FROM samples.fleet.devices", compute: "default", wait_timeout: 0 },
+    {
+      text: "SELECT device_id FROM samples.fleet.devices",
+      compute: "default",
+      wait_timeout: 0,
+      notebook_session_id: "nbs_1",
+    },
   ]);
 });
 
@@ -432,9 +437,83 @@ test("a setting says it lasts for its cell only", async ({ page }) => {
   const sql = cells(page).nth(1);
   await sql.getByRole("textbox").click();
   await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.insertText("SET x = 1");
+  await runCellN(page, 1);
+  await expect(sql).toContainText("Settings and temporary views last for this cell only.");
+});
+
+/** Writes a `USE` into the SQL cell and runs it. */
+async function runUse(page: Page): Promise<void> {
+  const sql = cells(page).nth(1);
+  await sql.getByRole("textbox").click();
+  await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("USE samples.fleet");
   await runCellN(page, 1);
-  await expect(sql).toContainText("Settings, USE and temporary views last for this cell only.");
+  await expect(sql.getByText("SQL, 1.4 s")).toBeVisible();
+}
+
+test("a USE lasts for the next cells, until the notebook moves to another compute", async ({ page }) => {
+  const relay = await open(page, {
+    overrides: { [`PATCH ${SESSIONS}/nbs_1`]: { status: 200, json: { ...NOTEBOOK_SESSION, compute: "etl-m" } } },
+  });
+  await runUse(page);
+  expect(relay.statements[0]).toMatchObject({ text: "USE samples.fleet", notebook_session_id: "nbs_1" });
+  await expect(cells(page).nth(1)).not.toContainText("for this cell only");
+  await page
+    .locator(".nb-on")
+    .getByRole("button", { name: /default/ })
+    .click();
+  await page.getByRole("menuitemradio", { name: /etl-m/ }).click();
+  const lost = page.getByRole("alert").filter({ hasText: "Run your USE cells again" });
+  await expect(lost).toBeVisible();
+  await runCellN(page, 1);
+  await expect(lost).toHaveCount(0);
+});
+
+test("without a session a SQL cell runs by itself, and a USE says so", async ({ page }) => {
+  const relay = await open(page, {
+    overrides: { [`POST ${SESSIONS}`]: { status: 503, json: { error: { code: "not_ready", message: "no" } } } },
+  });
+  await runUse(page);
+  expect(relay.statements[0]).not.toHaveProperty("notebook_session_id");
+  await expect(cells(page).nth(1)).toContainText("The notebook had no session, so this USE lasted for this cell only.");
+});
+
+test("a cell sent to a session that ended says so, is not sent again, and the next one has a new session", async ({
+  page,
+}) => {
+  await open(page);
+  const sent: unknown[] = [];
+  await page.route(
+    (url) => url.pathname.endsWith("/statements"),
+    async (route: Route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      const body = JSON.parse(route.request().postData() ?? "{}") as Json;
+      sent.push(body.notebook_session_id);
+      if (body.notebook_session_id !== "nbs_1") return route.fallback();
+      return route.fulfill({
+        status: 400,
+        json: {
+          error: {
+            code: "invalid_request",
+            class: "KRISHIV_NOTEBOOK_SESSION_RESTARTED",
+            message: "The notebook's session on this compute has ended. This cell did not run.",
+          },
+        },
+      });
+    },
+  );
+  await page.route(
+    (url) => url.pathname === SESSIONS,
+    // The page's first session may be asked for only now.
+    (route: Route) => route.fulfill({ json: { ...NOTEBOOK_SESSION, id: sent.length === 0 ? "nbs_1" : "nbs_2" } }),
+  );
+  await runCellN(page, 1);
+  await expect(cells(page).nth(1)).toContainText("This cell did not run.");
+  expect(sent).toEqual(["nbs_1"]);
+  await runCellN(page, 1);
+  await expect(cells(page).nth(1).getByText("SQL, 1.4 s")).toBeVisible();
+  expect(sent).toEqual(["nbs_1", "nbs_2"]);
 });
 
 test("a notebook session the server ended is opened again without a word", async ({ page }) => {

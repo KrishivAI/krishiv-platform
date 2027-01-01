@@ -7476,6 +7476,13 @@ export interface components {
       };
       wait_timeout?: number;
       /**
+       * @description The caller's running notebook session on the compute: its statements run in one engine session, so the
+       *     catalog and schema a `USE` set last for the next ones. Nothing else of a statement lasts. A change between
+       *     statements with `read_only` and statements that may write ends that session: the first statement after it is
+       *     refused and was not run.
+       */
+      notebook_session_id?: string | null;
+      /**
        * @description The query's tag: the query list shows it and usage and cost can be grouped by it. 1 to 128 characters, no
        *     control characters.
        */
