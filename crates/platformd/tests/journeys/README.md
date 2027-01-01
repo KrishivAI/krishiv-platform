@@ -18,7 +18,8 @@ stay ignored, because the normal test run has none, and pass with it:
 KRISHIV_PLATFORM_TEST_ENGINE=/path/to/krishiv cargo nextest run -p platformd --test journeys --run-ignored all -E 'test(/j23_automation::s0[3-7]|j18_cost_control::s13/)'
 ```
 
-Keep the default nextest profile for them: `--profile ci` ends a test after 60 seconds, and steps 4 to 6 can take longer.
+`--profile ci` ends a test after 60 seconds, and steps 4 to 6 can take longer: `.config/nextest.toml` gives the four journey
+tests the nightly runs 600 seconds. Use the default profile for any other.
 
 A failing step is an issue for the owner of the PR in its row.
 

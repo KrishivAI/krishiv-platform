@@ -35,8 +35,15 @@ test-group = "database"
 # first and last keys' upserts): back to back at load 13 the slowest case went 43.2 -> 37.1 s and 32.0 -> 28.5 s,
 # about 12%, so at load 18 it would still be about 48 to 54 s, too near 60 to drop the override. 180 seconds (18 x
 # 10 s) is three times that; shrinking the cases would loosen the spec's test. Every other test keeps the 60
-# seconds above (the one named exception; the 2,000-sign-in test of `records_audit` left it with REC-A2: about 5
+# seconds above (the journeys below are the other exception; the 2,000-sign-in test of `records_audit` left it with REC-A2: about 5
 # s).
 [[profile.ci.overrides]]
 filter = "binary(records_denials)"
 slow-timeout = { period = "10s", terminate-after = 18 }
+
+# The journey tests the nightly runs on a real engine. By their own deadlines they may wait 300 to 420 seconds:
+# `s13` waits out a compute's 60 s idle timeout after its statement, `s04` to `s06` wait for job runs, retries and
+# repairs. 600 seconds (60 x 10 s) leaves room for the start.
+[[profile.ci.overrides]]
+filter = "test(/::s13_probes_keep_a_compute_only_for_its_idle_timeout$/) | test(/::s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable$/) | test(/::s05_a_failing_task_retries_then_a_repair_run_fixes_it$/) | test(/::s06_a_job_that_keeps_failing_pauses_itself$/)"
+slow-timeout = { period = "10s", terminate-after = 60 }
