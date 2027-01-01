@@ -667,6 +667,43 @@ test("someone saved in between: what was typed stays, and the next save goes on 
   expect(patches[1]?.request.postDataJSON().definition.tasks[0]).toMatchObject({ key: "first", kind: "condition" });
 });
 
+test("someone renamed and changed the step that was changed here: both are named, as both would run", async ({
+  page,
+}) => {
+  const overrides: Overrides = {
+    ...EDIT,
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      status: 412,
+      json: { error: { code: "precondition_failed", message: "The job changed.", support_id: "stub-412" } },
+    },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      json: {
+        ...DAILY,
+        current_version: 4,
+        version: 8,
+        definition: {
+          ...DAILY.definition,
+          tasks: DAILY.definition.tasks.map((t) => ({
+            ...t,
+            ...(t.key === "extract" ? { key: "load", retries: 7 } : {}),
+            after: ((t as { after?: string[] }).after ?? []).map((up) => (up === "extract" ? "load" : up)),
+          })),
+        },
+      },
+    },
+  };
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/jobs/daily_device_stats/edit");
+  await stubs.settled();
+  await card(page, "extract").click();
+  await tries(page, "3");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText("no step extract any more, but it has a new one: load.");
+  await expect(card(page, "extract")).toBeVisible();
+  await expect(card(page, "load")).toBeVisible();
+});
+
 test("a job that runs as someone else: Save asks, then sends the change as the caller", async ({ page }) => {
   const overrides: Overrides = {
     ...EDIT,
