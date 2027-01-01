@@ -1036,8 +1036,8 @@
   async function openText(record: QueryRecord) {
     const w = ws;
     const mine = sameSession();
-    const { openText } = await loadPart(() => import("#lib/queries/again.ts"));
-    const path = await openText(w, record.statement_text, mine);
+    const { openMasked } = await loadPart(() => import("#lib/queries/again.ts"));
+    const path = await openMasked(w, record.statement_text, mine);
     if (!gone && w === ws) await go(w, path);
   }
 

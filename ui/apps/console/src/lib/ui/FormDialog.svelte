@@ -23,14 +23,15 @@
     danger = false,
     other,
     onsubmit,
+    onback,
     onclose,
     notice,
     children,
   }: {
     open?: boolean;
     title: string;
-    /** The words of the button that sends the form. */
-    action: string;
+    /** The words of the button that sends the form; without it there is nothing to send, only things to choose. */
+    action?: string;
     busy?: boolean;
     /** It cannot be cancelled now: the answer on its way is shown only once. */
     locked?: boolean;
@@ -44,7 +45,9 @@
     danger?: boolean;
     /** In place of Cancel: another button, or none (`null`) when there is nothing left to cancel. */
     other?: Snippet | null;
-    onsubmit: () => void;
+    onsubmit?: () => void;
+    /** This is a second window: its left button goes back to the first one. */
+    onback?: () => void;
     /** It was cancelled or closed. */
     onclose?: () => void;
     /** Between the fields and the buttons, always in sight. */
@@ -108,7 +111,7 @@
     onsubmit={async (e) => {
       e.preventDefault();
       if (busy) return;
-      onsubmit();
+      onsubmit?.();
       await tick();
       toWrong();
     }}
@@ -132,9 +135,13 @@
     <footer>
       {#if other}{@render other()}
       {:else if other === undefined}
-        <button type="button" class="k-btn" disabled={locked} onclick={() => (open = false)}>{m.cancel()}</button>
+        <button type="button" class="k-btn" disabled={locked} onclick={onback ?? (() => (open = false))}>
+          {onback ? m.back() : m.cancel()}
+        </button>
       {/if}
-      <button class={["k-btn", danger ? "k-btn--danger" : !quiet && "k-btn--primary"]} disabled={busy}>{action}</button>
+      {#if action}<button class={["k-btn", danger ? "k-btn--danger" : !quiet && "k-btn--primary"]} disabled={busy}>
+          {action}
+        </button>{/if}
     </footer>
   </form>
 </dialog>

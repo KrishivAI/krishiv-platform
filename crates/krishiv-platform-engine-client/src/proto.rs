@@ -1052,23 +1052,44 @@ message! {
 }
 
 message! {
-    /// `krishiv.admin.v1.ListQueriesRequest` (only the page size: the states default to running and queued).
+    /// `krishiv.admin.v1.ListQueriesRequest` (the states default to running and queued).
     ListQueriesRequest {
         /// The most queries in the answer.
         page_size: i32 = 1 scalar int32,
+        /// Empty for the first page.
+        page_token: String = 2 scalar string,
     }
 }
 
 message! {
-    /// `krishiv.admin.v1.Query`, read only to be counted: its fields are skipped.
-    AdminQuery {}
+    /// `krishiv.admin.v1.Query`: whose it is, what it is, and the id a cancel names it by.
+    AdminQuery {
+        /// Its id.
+        query_id: String = 1 scalar string,
+        /// Its session.
+        session_id: String = 2 scalar string,
+        /// Whose it is, as [`AdminSession::principal`].
+        principal: String = 3 scalar string,
+        /// `queued` or `running` for one that is live.
+        state: String = 4 scalar string,
+        /// `READ`, `WRITE`, `DDL`, `SESSION` or `ADMIN`; empty when the engine has not classified it.
+        statement_class: String = 5 scalar string,
+        /// Its text, which the engine may have cut. It is as written unless the engine's configuration masks it.
+        text: String = 6 scalar string,
+        /// When it was submitted.
+        submitted: Option<Timestamp> = 7 optional message,
+        /// When it started to run.
+        started: Option<Timestamp> = 8 optional message,
+    }
 }
 
 message! {
-    /// `krishiv.admin.v1.ListQueriesResponse` (only `queries`).
+    /// `krishiv.admin.v1.ListQueriesResponse`.
     ListQueriesResponse {
         /// The queries that run or wait.
         queries: Vec<AdminQuery> = 1 repeated message,
+        /// Empty after the last page.
+        next_page_token: String = 2 scalar string,
     }
 }
 

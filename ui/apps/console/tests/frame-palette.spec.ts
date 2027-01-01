@@ -71,8 +71,10 @@ test.describe("palette", () => {
   test("its code does not load: the message goes with the next page", async ({ page }) => {
     const chunks = await refuseNewChunks(page);
     const stubs = await stubApi(page);
-    await page.goto("/w/acme/queries");
+    await page.goto("/w/acme/activity");
     await stubs.settled();
+    // The list is a part of its own: all of the next page's code is here.
+    await expect(page.getByRole("main").getByRole("listitem").first()).toBeVisible();
     await page.goto("/w/acme");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
     chunks.failing = true;

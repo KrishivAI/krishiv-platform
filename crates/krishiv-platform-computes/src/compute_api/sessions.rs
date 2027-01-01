@@ -20,11 +20,11 @@ use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, RawQuery, State};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
-use krishiv_platform_api::audited::{Attempt, Recorder};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::operation::{self, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::no_fields;
-use krishiv_platform_api::{ApiJson, ApiQuery, Caller, HttpError, page};
+use krishiv_platform_api::{ApiJson, ApiQuery, Caller, HttpError, RouteEntry, page};
 use krishiv_platform_engine_client::proto;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::session_grants::{self, Ended};
@@ -35,7 +35,7 @@ use utoipa::ToSchema;
 use uuid::Uuid;
 
 use super::act::{answer, find};
-use super::audit::{attempted, record};
+use super::audit::{attempted, others, record};
 use super::engine_views::{AdminMember, Ready, asked, client, ready};
 use super::read::{no_store, workspace};
 use super::wire::{ComputePrincipal, Privilege};
@@ -119,15 +119,15 @@ impl Open {
     fn key(&self) -> (i64, &str) {
         (self.opened_at.as_microsecond(), &self.session.session_id)
     }
+
+    /// Whether `caller` may know of it: everybody's with `MANAGE`, else their own.
+    fn known(&self, compute: &Ready, caller: &Caller) -> bool {
+        compute.may(Privilege::Manage) || self.principal == caller.principal_id
+    }
 }
 
-/// The sessions open on `compute` that `caller` may see, the oldest first.
-async fn open(
-    api: &ComputeApi,
-    caller: &Caller,
-    compute: &Ready,
-    now: Timestamp,
-) -> Result<Vec<Open>, HttpError> {
+/// The sessions open on `compute`, everybody's, the oldest first.
+async fn open(api: &ComputeApi, compute: &Ready, now: Timestamp) -> Result<Vec<Open>, HttpError> {
     let mut clients = Vec::with_capacity(compute.members.len());
     for member in &compute.members {
         clients.push(client(api, member).await?);
@@ -141,7 +141,6 @@ async fn open(
     })
     .await
     .map_err(|e| e.answer())?;
-    let everybodys = compute.may(Privilege::Manage);
     let mut open: Vec<Open> = answers
         .into_iter()
         .enumerate()
@@ -150,7 +149,7 @@ async fn open(
             // One of no principal of the platform is the engine's own.
             let principal = session.principal.parse::<Uuid>().ok()?;
             let opened_at = session.created.as_ref().and_then(at).unwrap_or(now);
-            (everybodys || principal == caller.principal_id).then_some(Open {
+            Some(Open {
                 opened_at,
                 principal,
                 member,
@@ -162,8 +161,42 @@ async fn open(
     Ok(open)
 }
 
-fn at(time: &proto::Timestamp) -> Option<Timestamp> {
+pub(super) fn at(time: &proto::Timestamp) -> Option<Timestamp> {
     Timestamp::new(time.seconds, time.nanos).ok()
+}
+
+/// Who each of `ids` is, as the lists show them.
+pub(super) async fn principals(
+    api: &ComputeApi,
+    caller: &Caller,
+    ids: impl Iterator<Item = Uuid>,
+) -> Result<HashMap<Uuid, SessionPrincipal>, HttpError> {
+    let ids: HashSet<Uuid> = ids.collect();
+    let ids: Vec<Uuid> = ids.into_iter().collect();
+    let agents = api
+        .access
+        .agents(caller.org_id, &ids)
+        .await
+        .map_err(HttpError)?;
+    let mut named = HashMap::with_capacity(ids.len());
+    for of in ids {
+        let ComputePrincipal { kind, id, name } = api
+            .access
+            .principal(caller.org_id, of)
+            .await
+            .map_err(HttpError)?;
+        let agent = agents.contains(&of);
+        named.insert(
+            of,
+            SessionPrincipal {
+                kind,
+                id,
+                name,
+                agent,
+            },
+        );
+    }
+    Ok(named)
 }
 
 /// The console's word for the way a session came in, from the engine's `transport` and what the client calls itself.
@@ -196,17 +229,17 @@ pub(super) async fn list(
         None => None,
         Some(token) => {
             let key = page::decode(token, &filters, now).map_err(HttpError)?;
-            let opened_at = key.first().and_then(serde_json::Value::as_i64);
-            let id = key.get(1).and_then(serde_json::Value::as_str);
-            Some(
-                opened_at
-                    .zip(id.map(str::to_owned))
-                    .ok_or_else(|| internal("a page token without its key"))?,
-            )
+            let after = match key.as_slice() {
+                [opened_at, id] => opened_at.as_i64().zip(id.as_str().map(str::to_owned)),
+                // Another list's token.
+                _ => None,
+            };
+            Some(after.ok_or_else(|| HttpError(page::no_longer_valid()))?)
         }
     };
     let compute = ready(&api, &caller, workspace_id, &name, "sessions", true).await?;
-    let mut rows = open(&api, &caller, &compute, now).await?;
+    let mut rows = open(&api, &compute, now).await?;
+    rows.retain(|o| o.known(&compute, &caller));
     if let Some((opened_at, id)) = &after {
         rows.retain(|o| o.key() > (*opened_at, id.as_str()));
     }
@@ -219,34 +252,18 @@ pub(super) async fn list(
             .to_owned()
     });
 
-    let ids: HashSet<Uuid> = rows.iter().map(|o| o.principal).collect();
-    let ids: Vec<Uuid> = ids.into_iter().collect();
-    let agents = api
-        .access
-        .agents(caller.org_id, &ids)
-        .await
-        .map_err(HttpError)?;
-    let mut names: HashMap<Uuid, ComputePrincipal> = HashMap::with_capacity(ids.len());
-    for id in ids {
-        let principal = api.access.principal(caller.org_id, id).await;
-        names.insert(id, principal.map_err(HttpError)?);
-    }
+    let names = principals(&api, &caller, rows.iter().map(|o| o.principal)).await?;
     let items = rows
         .into_iter()
         .map(|o| {
-            let ComputePrincipal { kind, id, name } = names
+            let principal = names
                 .get(&o.principal)
                 .cloned()
                 .ok_or_else(|| internal("a session's principal"))?;
             let running = o.session.queries_running > 0;
             let last_active = o.session.last_active.as_ref().and_then(at);
             Ok(ComputeSession {
-                principal: SessionPrincipal {
-                    kind,
-                    id,
-                    name,
-                    agent: agents.contains(&o.principal),
-                },
+                principal,
                 job_run_id: None,
                 client: client_word(&o.session.transport, &o.session.client_type),
                 client_detail: Some(o.session.client_type).filter(|c| !c.is_empty()),
@@ -285,7 +302,9 @@ pub(super) async fn close(
     let (compute_id, member) = match holder(&api, &caller, workspace_id, &name, &session).await {
         Ok(found) => found,
         Err(error) => {
-            return Err(unmade(&api, &caller, (workspace_id, &name), &recorder, error).await);
+            let at = (workspace_id, name.as_str());
+            let route = &super::CLOSE_SESSION;
+            return Err(unmade(&api, &caller, at, &recorder, route, error).await);
         }
     };
     let key = ComputeKey {
@@ -311,23 +330,31 @@ async fn holder(
     session: &str,
 ) -> Result<(Uuid, AdminMember), HttpError> {
     let compute = ready(api, caller, workspace_id, name, "sessions", true).await?;
-    let member = open(api, caller, &compute, Timestamp::now())
+    let found = open(api, &compute, Timestamp::now())
         .await?
         .into_iter()
         .find(|o| o.session.session_id == session)
-        .and_then(|o| compute.members.get(o.member).cloned())
-        // Another's session, for a caller without `MANAGE`, answers as one that is not there.
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
+    if !found.known(&compute, caller) {
+        // Answers as one that is not there; the refusal has its audit record.
+        return Err(others(compute.compute_id));
+    }
+    let member = compute
+        .members
+        .get(found.member)
+        .cloned()
+        .ok_or_else(|| internal("a session's member"))?;
     Ok((compute.compute_id, member))
 }
 
-/// The answer to a close that ended before its transaction: `error`, with the `failed` record of a compute that does
-/// not run or does not answer. A `403` and a `404` have theirs, if any, from the access check.
-async fn unmade(
+/// The answer to a close or a cancel that ended before its transaction: `error`, with the `failed` record of a compute
+/// that does not run or does not answer. A `403` and a `404` have theirs, if any, from the access check.
+pub(super) async fn unmade(
     api: &ComputeApi,
     caller: &Caller,
     (workspace_id, name): (Uuid, &str),
     recorder: &Recorder,
+    route: &'static RouteEntry,
     error: HttpError,
 ) -> HttpError {
     if matches!(error.0.status(), 403 | 404) {
@@ -348,9 +375,7 @@ async fn unmade(
     match begun.await {
         Ok((id, attempt)) => {
             let on = attempted(Some(&id), None);
-            attempt
-                .failed(recorder, &super::CLOSE_SESSION, &on, error)
-                .await
+            attempt.failed(recorder, route, &on, error).await
         }
         // As in `Attempt::failed`: no refusal goes out without its record, and an error of ours is answered as it is.
         Err(unrecorded) if error.0.status() < 500 => unrecorded,
@@ -378,7 +403,10 @@ async fn end(
         .end(
             recorder,
             &super::CLOSE_SESSION,
-            &attempted(Some(&id), None),
+            &Changed {
+                details: &[("session", on.1)],
+                ..attempted(Some(&id), None)
+            },
             made,
         )
         .await
