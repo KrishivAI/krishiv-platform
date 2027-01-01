@@ -471,7 +471,7 @@ macro_rules! conformance {
 }
 
 conformance! {
-    lifecycle commands files output task_end large_values deadline no_leftovers survival confinement
+    lifecycle commands files output halted task_end large_values deadline no_leftovers survival confinement
 }
 
 #[tokio::test]

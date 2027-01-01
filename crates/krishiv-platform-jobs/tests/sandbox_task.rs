@@ -526,18 +526,20 @@ async fn a_stored_sandbox_is_followed_and_a_missing_one_is_asked_for_under_the_s
 #[tokio::test]
 async fn a_task_that_ended_before_it_was_taken_over_keeps_its_outcome_after_the_timeout()
 -> TestResult {
-    for (fate, looks, expected) in [
-        (Fate::Ends(End::Exited(0)), 0, "a 1 succeeded".to_owned()),
+    let timed_out = "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT";
+    let ends = Fate::Ends(End::Exited(0));
+    // The timeout passed a minute ago.
+    for (fate, looks, seconds_ago, expected) in [
+        (ends, 0, Some(90), "a 1 succeeded".to_owned()),
         (
             Fate::Ends(End::Exited(3)),
             0,
+            Some(90),
             format!("a 1 failed {TASK_FAILED}"),
         ),
-        (
-            Fate::Runs,
-            3,
-            "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT".to_owned(),
-        ),
+        (ends, 0, Some(30), timed_out.to_owned()),
+        (ends, 0, None, timed_out.to_owned()),
+        (Fate::Runs, 3, None, timed_out.to_owned()),
     ] {
         let mut a = python("a");
         a["timeout_seconds"] = json!(60);
@@ -556,9 +558,10 @@ async fn a_task_that_ended_before_it_was_taken_over_keeps_its_outcome_after_the_
         {
             let mut manager = fake.lock();
             manager.looks = looks;
-            manager
-                .sandboxes
-                .insert(id, view(id, SandboxState::Running));
+            let mut left = view(id, SandboxState::Running);
+            left.finished_at =
+                seconds_ago.map(|s| jiff::Timestamp::now() - jiff::SignedDuration::from_secs(s));
+            manager.sandboxes.insert(id, left);
         }
         assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
         assert_eq!(first(&db, w).await?, expected);
