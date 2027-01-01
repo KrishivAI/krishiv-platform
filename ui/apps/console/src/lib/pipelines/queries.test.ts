@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/svelte-query";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../api/client";
 import { pipelineQuery, pipelinesQuery, runQuery, versionQuery, versionsQuery } from "./queries";
 
+// Loaded when a read is first refused: the tests wait for what it does, not for its loading.
+beforeAll(() => import("./forget"));
 afterEach(() => vi.restoreAllMocks());
 
 const WS = "acme";
@@ -20,7 +22,7 @@ function server() {
   }) as never);
   return { now, get };
 }
-const settled = () => new Promise((done) => setTimeout(done, 20));
+const settled = () => new Promise((done) => setTimeout(done, 50));
 
 describe.each([403, 404])("a pipeline read before that now answers %i", (status) => {
   it("is taken away with its list and versions, also through a later 503, and is not asked for without end", async () => {
@@ -185,6 +187,46 @@ describe("a pipeline that is gone", () => {
     await settled();
     expect(two.getCurrentResult().data).toBeUndefined();
     expect(names()).toEqual(["orders"]);
+    end();
+  });
+
+  it.each([
+    ["its name, read by its id too", "Orders", "pl_1"],
+    ["its id, read by its name too", "pl_1", "ORDERS"],
+  ])("goes at every address and from the lists: %s", async (_, at, other) => {
+    const { now, client, two, shown, names, end } = setUp();
+    now[at] = now[other] = ONE;
+    await client.fetchQuery(pipelineQuery(WS, at));
+    await client.fetchQuery(pipelineQuery(WS, other));
+    await client.fetchQuery(versionQuery(WS, other, 3));
+    await settled();
+    shown.length = 0;
+    now[at] = 404;
+    now["list"] = 503;
+    await client.fetchQuery({ ...pipelineQuery(WS, at), staleTime: 0 }).catch(() => undefined);
+    await settled();
+    expect(names()).toEqual(["devices"]);
+    for (const read of [pipelineQuery(WS, at), pipelineQuery(WS, other), versionQuery(WS, other, 3)])
+      expect(client.getQueryData(read.queryKey)).toBeUndefined();
+    expect(two.getCurrentResult().data).toEqual(TWO);
+    expect(shown).not.toContain(undefined);
+    end();
+  });
+
+  it.each([
+    [403, undefined],
+    [503, ["orders", "devices"]],
+  ])("is not what a %i to its own read says, after a 404 to a part of it", async (status, left) => {
+    const { now, client, two, names, end } = setUp();
+    await client.fetchQuery(runQuery(WS, "pl_2", "upd_9"));
+    await settled();
+    now["pl_2/updates/{update}"] = 404;
+    now["pl_2"] = status;
+    now["list"] = 503;
+    await client.fetchQuery({ ...runQuery(WS, "pl_2", "upd_9"), staleTime: 0 }).catch(() => undefined);
+    await settled();
+    expect(two.getCurrentResult().data).toBeUndefined();
+    expect(names()).toEqual(left);
     end();
   });
 });

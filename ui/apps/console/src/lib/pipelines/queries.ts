@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pipeline reads and writes. Keys start with `["w", ws, "pipelines"]`, so a write reloads what it changed.
-import type { Query, QueryClient } from "@tanstack/svelte-query";
+import type { QueryClient } from "@tanstack/svelte-query";
 import type { components } from "#lib/api/schema.gen.ts";
 import { LIVE_POLL_MS } from "#lib/queries/live.ts";
-import { resetEach } from "#lib/queries/reset.ts";
 import { going } from "./runs.ts";
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { Pipeline, PipelineFile, PipelinePlan, PipelineVersion } from "./model.ts";
@@ -12,86 +11,6 @@ import type { Pipeline, PipelineFile, PipelinePlan, PipelineVersion } from "./mo
 type Schemas = components["schemas"];
 
 export const pipelinesKey = (ws: string) => ["w", ws, "pipelines"] as const;
-
-/** When what was read was last forgotten, by its key. */
-const forgot = new WeakMap<QueryClient, Map<string, number>>();
-const AGAIN_MS = 30_000;
-
-/** Whether to hide what was read under `key`, or to ask for it again where it stands. `had`: the refused read had an
- *  answer before. One that had none can be asked each time what may still be read is shown, so that is then hidden only
- *  once in a while, else it would be asked for without end. */
-function hides(client: QueryClient, key: readonly string[], had: boolean): boolean {
-  const last = forgot.get(client) ?? new Map<string, number>();
-  const at = key.join("/");
-  const hide = had || !(Math.abs(Date.now() - (last.get(at) ?? -Infinity)) < AGAIN_MS);
-  if (hide) forgot.set(client, last.set(at, Date.now()));
-  return hide;
-}
-
-const wasRead = (q: Query) => q.state.data !== undefined;
-const onItsWay = (q: Query) => q.state.fetchStatus !== "idle";
-
-function askAgain(client: QueryClient, queryKey: readonly string[]): void {
-  client.removeQueries({ queryKey, predicate: wasRead, type: "inactive" });
-  void client.invalidateQueries({ queryKey, predicate: wasRead });
-}
-
-/** Forgets what was read of the workspace's pipelines, also by a read on its way, which may be from before. What a page
- *  still shows is asked for again. */
-function forgetAll(client: QueryClient, ws: string, had: boolean): void {
-  const queryKey = pipelinesKey(ws);
-  const hide = hides(client, queryKey, had);
-  resetEach(client, { queryKey, predicate: (q) => (wasRead(q) ? hide : onItsWay(q)) });
-  if (!hide) askAgain(client, queryKey);
-}
-
-type Listed = { pages: { items: Pipeline[] }[] };
-
-/** Forgets one pipeline that is gone, and takes it out of the lists. What was read of the others stays: a form on one of
- *  them may hold unsaved text. */
-async function forgetOne(client: QueryClient, ws: string, id: string, had: boolean): Promise<void> {
-  const queryKey = [...pipelinesKey(ws), id];
-  const hide = hides(client, queryKey, had);
-  if (hide) resetEach(client, { queryKey, predicate: (q) => wasRead(q) || onItsWay(q) });
-  else askAgain(client, queryKey);
-
-  const inLists = [...pipelinesKey(ws), "list"];
-  // One on its way for the first time may be from before, and has nothing yet to take it out of.
-  if (hide) resetEach(client, { queryKey: inLists, predicate: (q) => !wasRead(q) && onItsWay(q) });
-  const due = new Set(
-    client.getQueryCache().findAll({
-      queryKey: inLists,
-      predicate: (q) => {
-        const pages = (q.state.data as Listed | undefined)?.pages;
-        return !!pages && ((hide && onItsWay(q)) || pages.some((p) => p.items.some((x) => x.id === id)));
-      },
-    }),
-  );
-  const lists = { predicate: (q: Query) => due.has(q) };
-  await client.cancelQueries(lists);
-  client.setQueriesData<Listed>(
-    lists,
-    (now) => now && { ...now, pages: now.pages.map((p) => ({ ...p, items: p.items.filter((x) => x.id !== id) })) },
-  );
-  void client.invalidateQueries(lists);
-}
-
-/** After a `404` to a read of something of pipeline `id`: a run or a version that is not there, a part that a deleted
- *  pipeline has no more, or the pipeline is gone. Only the pipeline's own read tells. */
-async function forgetPart(
-  client: QueryClient,
-  ws: string,
-  id: string,
-  queryKey: readonly unknown[],
-  had: boolean,
-): Promise<void> {
-  if (had) resetEach(client, { queryKey, exact: true });
-  const there = await readPipeline(ws, id).then(
-    () => true,
-    () => false,
-  );
-  if (!there) await forgetOne(client, ws, id, had);
-}
 
 /** A read of pipelines. A 403 or 404 to it takes away what was read before: the person may not read it any more, and it
  *  must not come back when a later read fails in another way. A 403, and a list's 404, are about the whole workspace,
@@ -112,11 +31,18 @@ const readOf =
         const { client, queryKey } = of;
         const had = client.getQueryData(queryKey) !== undefined;
         const id = String(queryKey[3]);
-        // Once this read has ended: it would else be cancelled, and who waits for it not hear why.
+        // Once this read has ended: it would else be cancelled, and who waits for it not hear why. When that part cannot
+        // be loaded, all of the workspace's pipelines are read anew.
         setTimeout(() => {
-          if (error.status === 403 || id === "list") forgetAll(client, ws, had);
-          else if (queryKey.length > 4) void forgetPart(client, ws, id, queryKey, had);
-          else void forgetOne(client, ws, id, had);
+          import("./forget.ts").then(
+            (m) => {
+              if (error.status === 403 || id === "list") m.forgetAll(client, ws, had);
+              else if (queryKey.length > 4) void m.forgetPart(client, ws, id, queryKey, had);
+              else void m.forgetOne(client, ws, id, had);
+            },
+            () =>
+              void client.resetQueries({ queryKey: pipelinesKey(ws), predicate: (q) => q.state.data !== undefined }),
+          );
         });
       }
       throw error;
@@ -155,7 +81,7 @@ export const pipelinesQuery = (ws: string, filter: PipelineFilter) => ({
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
 });
 
-const readPipeline = async (ws: string, pipeline: string): Promise<Pipeline> =>
+export const readPipeline = async (ws: string, pipeline: string): Promise<Pipeline> =>
   body(await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}", { params: { path: { ws, pipeline } } }));
 
 export const pipelineQuery = (ws: string, pipeline: string) => ({

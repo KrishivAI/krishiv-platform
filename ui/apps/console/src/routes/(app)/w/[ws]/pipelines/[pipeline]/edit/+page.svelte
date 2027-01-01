@@ -43,17 +43,24 @@
   let start = $state.raw<{
     id: string;
     pipeline: NonNullable<typeof pipeline.data>;
-    version: NonNullable<typeof current.data>;
+    /** None when the person may read the pipeline but not its files. */
+    files: NonNullable<typeof current.data>["files"];
   }>();
   // Until the person may not read the pipeline, or its files, any more: the text on the page holds what was read.
   const refused = $derived(
     !pipeline.data && pipeline.error instanceof ApiError && [403, 404].includes(pipeline.error.status),
   );
-  const withheld = $derived(current.data !== undefined && !current.data.files);
+  // Either version tells, also when the other could not be read.
+  const withheld = $derived(
+    (current.data !== undefined && !current.data.files) ||
+      (from !== undefined && earlier.data !== undefined && !earlier.data.files),
+  );
   $effect(() => {
     if (refused) start = undefined;
-    else if (ready && pipeline.data && current.data && (start?.id !== id || (withheld && start.version.files)))
-      start = { id, pipeline: pipeline.data, version: current.data };
+    else if (withheld) {
+      if (start?.id !== id || start.files) start = pipeline.data && { id, pipeline: pipeline.data, files: undefined };
+    } else if (ready && pipeline.data && current.data && (start?.id !== id || !start.files))
+      start = { id, pipeline: pipeline.data, files: current.data.files };
   });
   /** What was read was taken away, and no answer says yet whether it may still be read: the text is kept, not shown. */
   const away = $derived(!pipeline.data);
@@ -68,21 +75,20 @@
     )}{frame.productName()}</title
   >
 </svelte:head>
-{#if start?.id === id && start.version.files}
+{#if start?.id === id && start.files}
   {#key id}
-    <div class="text" class:away>
-      <Editor
-        {ws}
-        pipeline={start.pipeline}
-        files={start.version.files}
-        from={from !== undefined && earlier.data?.files ? { number: from, files: earlier.data.files } : undefined}
-        me={me.data?.id}
-        onchanging={(now) => (changing = now)}
-      />
-    </div>
+    <Editor
+      {ws}
+      pipeline={start.pipeline}
+      files={start.files}
+      from={from !== undefined && earlier.data?.files ? { number: from, files: earlier.data.files } : undefined}
+      me={me.data?.id}
+      {away}
+      onchanging={(now) => (changing = now)}
+    />
   {/key}
 {/if}
-{#if start?.id !== id || !start.version.files || away}
+{#if start?.id !== id || !start.files || away}
   <div class="k-page">
     {#if missing}
       <Empty title={p.notFoundTitle()} body={p.notFoundBody()} icon="pipe">
@@ -103,12 +109,3 @@
     {/if}
   </div>
 {/if}
-
-<style>
-  .text {
-    display: contents;
-  }
-  .text.away {
-    display: none;
-  }
-</style>

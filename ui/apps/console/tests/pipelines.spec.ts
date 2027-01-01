@@ -516,6 +516,44 @@ test.describe("the editor", () => {
     await expect(text).toContainText("-- mine");
   });
 
+  test("typed text that is hidden is not left without a question", async ({ page }) => {
+    const overrides: Overrides = {};
+    const stubs = await open(page, EDIT, overrides);
+    await files(page).getByText("orders.sql").click();
+    await type(page, "sql/orders.sql", "-- mine");
+    await stubs.settled();
+    overrides[`GET ${ONE}`] = refusal(503, "KRISHIV_UNAVAILABLE", "Not now.");
+    overrides[`GET ${ONE}/versions/3`] = refusal(403, "KRISHIV_REFUSED", "Refused.");
+    await readAgain(page, 60);
+    const text = editorText(page, "sql/orders.sql");
+    await expect(text).toBeHidden();
+    const jobs = page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Jobs", exact: true });
+    await jobs.click();
+    const ask = page.getByRole("dialog");
+    await expect(ask).toBeVisible();
+    await ask.getByRole("button", { name: "Stay" }).click();
+    await expect(page).toHaveURL(new RegExp(`${EDIT}$`));
+    delete overrides[`GET ${ONE}`];
+    delete overrides[`GET ${ONE}/versions/3`];
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(text).toContainText("-- mine");
+  });
+
+  test("the text goes when an earlier version comes without its files, also while the newest cannot be read", async ({
+    page,
+  }) => {
+    const overrides: Overrides = {};
+    const stubs = await open(page, `${EDIT}?from=2`, overrides);
+    await files(page).getByText("orders.sql").click();
+    await expect(editorText(page, "sql/orders.sql")).toBeVisible();
+    await stubs.settled();
+    overrides[`GET ${ONE}/versions/2`] = { json: version(2, "live") };
+    overrides[`GET ${ONE}/versions/3`] = refusal(503, "KRISHIV_UNAVAILABLE", "Not now.");
+    await readAgain(page, 60);
+    await expect(editorText(page, "sql/orders.sql")).toHaveCount(0);
+    await expect(page.getByText("sum(amount)")).toHaveCount(0);
+  });
+
   test("a dry run names the problems, and a problem opens its line", async ({ page }) => {
     await open(page, EDIT, {
       [`POST ${ONE}:validate`]: refusal(422, "KRISHIV_PIPELINE_GRAPH_INVALID", "The files have a problem.", {

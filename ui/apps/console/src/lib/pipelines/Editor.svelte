@@ -48,6 +48,7 @@
     files,
     from,
     me,
+    away,
     onchanging,
   }: {
     ws: string;
@@ -57,6 +58,8 @@
     /** An earlier version to start from, unsaved. */
     from?: { number: number; files: readonly PipelineFile[] } | undefined;
     me: string | undefined;
+    /** It is not known whether the pipeline may still be read: nothing of it is shown, and the text is kept. */
+    away: boolean;
     /** Whether what a check would change is shown in place of the files. */
     onchanging: (now: boolean) => void;
   } = $props();
@@ -370,7 +373,7 @@
   }
 
   function key(event: KeyboardEvent): void {
-    if (changing) return;
+    if (changing || away) return;
     if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey && event.key.toLowerCase() === "s") {
       event.preventDefault();
       if (document.querySelector("dialog[open]")) return;
@@ -381,6 +384,11 @@
       else shutProblems();
     }
   }
+
+  // Of what is not in the page's own box only the question on leaving stays: unsaved text is there to be lost.
+  $effect(() => {
+    if (away) nameOpen = deleting = false;
+  });
 
   let asking = $state(false);
   let target: URL | null = null;
@@ -407,7 +415,7 @@
 
 <svelte:window onkeydown={key} />
 
-<div class="k-page k-page--full pe" hidden={changing} data-side={side} data-below={below ? "" : undefined}>
+<div class="k-page k-page--full pe" hidden={changing || away} data-side={side} data-below={below ? "" : undefined}>
   <div class="head">
     <PageHead title={base.name} back={{ href: back, label: m.backToPipeline() }}>
       {#snippet badge()}
@@ -685,13 +693,13 @@
       {plan}
       {checking}
       owner={principalInside(base.run_as, me)}
-      shown={changing}
+      shown={changing && !away}
       onback={backToFiles}
       onrecheck={() => void recheck()}
       onended={() => void follow()}
     />
   {:catch error}
-    <div class="k-page"><ErrorState {error} onRetry={() => location.reload()} /></div>
+    {#if !away}<div class="k-page"><ErrorState {error} onRetry={() => location.reload()} /></div>{/if}
   {/await}
 {/if}
 
