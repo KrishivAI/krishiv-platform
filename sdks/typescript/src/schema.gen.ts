@@ -3316,7 +3316,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The grants of `object` (`<kind>/<id>`) the caller may see, with inherited and role rows. */
+        /** The grants of `object` (`<kind>/<id or name>`) the caller may see, with inherited and role rows. */
         get: operations["list_grants"];
         put?: never;
         /** Adds verbs on an object to a grantee, with an end if asked; notifies the members it reaches. */
@@ -5913,7 +5913,7 @@ export interface components {
         AccessRequestCreate: {
             /** @description A message to whoever decides, at most 500 characters. */
             message?: string;
-            /** @description The object, `<kind>/<id>`. */
+            /** @description The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`). */
             object: string;
             /** @description The verbs asked for, at least one: those the kind takes of `USE`, `READ`, `WRITE` and `RUN`. */
             verbs: string[];
@@ -7554,6 +7554,11 @@ export interface components {
             endpoints_note?: components["schemas"]["EndpointsNote"] | null;
             /** @description How each limit in effect is enforced. */
             enforcement: components["schemas"]["LimitEnforcement"];
+            /**
+             * @description The version a start runs because this release has none that `engine_setting` names; null when it has one, for
+             *     a registered compute and on an install without an engine of its own.
+             */
+            engine_fallback?: string | null;
             /** @description `stable`, `lts`, `preview`, a minor line or an exact version. */
             engine_setting: string;
             /** @description The exact version of the member that takes new sessions; null with none. */
@@ -7615,6 +7620,7 @@ export interface components {
             spark_version: string;
             /** @description The start refusal, or null. */
             start_refusal?: string | null;
+            start_waiting?: components["schemas"]["StartWaiting"] | null;
             /** @description The page state as a word; a `registered` compute is `running` or `unreachable` only. */
             state: string;
             /**
@@ -7654,7 +7660,10 @@ export interface components {
             auto?: components["schemas"]["AutoBounds"] | null;
             /** @description A backend the install offers; by default the install's first. */
             backend?: string | null;
-            /** @description `stable` (the default), `lts`, `preview`, a minor line or an exact version. */
+            /**
+             * @description `stable`, `lts`, `preview`, a minor line or an exact version. Absent: the minor line of the engine this release
+             *     ships (its exact version when that is a pre-release); `stable` on an install made before 0.2.
+             */
             engine_setting?: string | null;
             /** @description `registered` only: `grpc+tls://host:port`. */
             flight_sql_url?: string | null;
@@ -9144,7 +9153,7 @@ export interface components {
         };
         /** @description `POST /api/v1/w/{ws}/access:explain`. */
         ExplainRequest: {
-            /** @description The object, `<kind>/<id>`. */
+            /** @description The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`). */
             object: string;
             /**
              * @description The principal asked about; the caller when absent (read, not recorded). Another principal needs
@@ -9601,7 +9610,7 @@ export interface components {
             grantee: string;
             /** @description For `CREATE`, the object kind it creates. */
             kind?: string;
-            /** @description The object, `<kind>/<id>`. */
+            /** @description The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`). */
             object: string;
             /** @description The verbs to add or remove. */
             verbs: string[];
@@ -13481,6 +13490,18 @@ export interface components {
             start: string | null;
             /** @description How long one step is: `<n>d`, `<n>h` or `<n>m`, at least a minute. `1d` when absent. */
             step?: string;
+        };
+        /** @description `start_waiting`: why a member's start has not been accepted yet, as the compute's event says it. */
+        StartWaiting: {
+            /** @description What the backend answered. */
+            message: string;
+            /**
+             * @description A stable word: `local_user_freeing` (a member that ended still holds the user the new one needs) or
+             *     `backend_unavailable` (an open list).
+             */
+            reason: string;
+            /** @description Since when it waits for this (RFC 3339). */
+            since: string;
         };
         /** @description A new copy and the clone that fills it. */
         StartedGitCopy: {
@@ -17534,7 +17555,7 @@ export interface operations {
     list_org_grants: {
         parameters: {
             query: {
-                /** @description The object, `<kind>/<id>`. */
+                /** @description The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`). */
                 object: string;
                 /** @description Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise. */
                 grantee?: string;
@@ -26145,7 +26166,7 @@ export interface operations {
     list_grants: {
         parameters: {
             query: {
-                /** @description The object, `<kind>/<id>`. */
+                /** @description The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`). */
                 object: string;
                 /** @description Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise. */
                 grantee?: string;

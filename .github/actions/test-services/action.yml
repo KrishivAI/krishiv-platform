@@ -85,9 +85,11 @@ runs:
         docker run --rm --entrypoint grep "$image" default_version /usr/share/postgresql/16/extension/pgtap.control
         # fsync off: the data lives for this run only, and each test's DROP DATABASE waits for a checkpoint of all
         # the run's databases (over 50 s, 2 or 3 tests past 60 s, on the lanes' server at load 15; 2026-12-02).
+        # max_connections: four database tests run at once (.config/nextest.toml), each up to a whole platformd with its
+        # pools; Postgres's default of 100 is too few for them.
         # Rootless Docker can pick a host port that is already in use ("bind: address already in use"): try again.
         for try in 1 2 3; do
-          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=ci -p 127.0.0.1::5432 "$image" -c fsync=off >/dev/null && break
+          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=ci -p 127.0.0.1::5432 "$image" -c fsync=off -c max_connections=400 >/dev/null && break
           [ "$try" -lt 3 ] || exit 1
           docker rm -f "$name" >/dev/null 2>&1 || true
           sleep 2

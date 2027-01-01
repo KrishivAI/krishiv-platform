@@ -63,13 +63,15 @@
 
   const idleLabel = (s: number | null) => (s === null ? fm.idleNeverOption() : minutesText(s / 60, true));
   const channelLabel = (c: string) =>
-    c === "stable"
-      ? fm.channelStable()
-      : c === "lts"
-        ? fm.channelLts()
-        : c === "preview"
-          ? fm.channelPreview()
-          : fm.channelPin();
+    c === "default"
+      ? fm.channelDefault()
+      : c === "stable"
+        ? fm.channelStable()
+        : c === "lts"
+          ? fm.channelLts()
+          : c === "preview"
+            ? fm.channelPreview()
+            : fm.channelPin();
   const summary = $derived(
     fm.moreSummary({
       engine: values.channel === "pin" ? values.pin || fm.channelPin() : channelLabel(values.channel),
@@ -145,7 +147,10 @@
     <Radios
       label={m.engineChannel()}
       help={fm.engineHelp()}
-      options={[...CHANNELS, "pin" as const].map((c) => ({ value: c, label: channelLabel(c) }))}
+      options={[...(editing ? [] : ["default" as const]), ...CHANNELS, "pin" as const].map((c) => ({
+        value: c,
+        label: channelLabel(c),
+      }))}
       bind:value={values.channel}
     />
     {#if values.channel === "pin"}

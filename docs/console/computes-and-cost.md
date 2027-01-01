@@ -38,7 +38,7 @@ shows the price of the size, if the install has one.
 | Name | 1 to 63 lower-case letters, digits and dashes, starting with a letter and not ending with a dash. `default` is taken by the compute that setup made |
 | Size | XS (4 CPU cores, 16 GiB of memory), S (8, 32), M (16, 64), L (32, 128) or XL (64, 256) |
 | Stop when idle for | 15 minutes, 30 minutes (the default) or 1 hour, or never |
-| Engine | A channel (stable, long-term support or preview), or a version you pin, such as `0.4` or `0.4.0` |
+| Engine | This release's version (the default), a channel (stable, long-term support or preview), or a version you pin, such as `0.4` or `0.4.0` |
 | Queries at once | A whole number. Empty means the engine's default |
 | Memory per query, GiB | A number with up to 3 decimals. Empty means the engine's default |
 | Time limit per query, minutes | A number with up to 3 decimals that comes to whole seconds: 1.5 is 90 seconds. Empty means the engine's default |
@@ -75,6 +75,12 @@ not.
 
 A start can be refused, for example because the install has no room for one more compute, or because the engine failed
 several times in a row. The console gives the reason.
+
+A start that waits, for example because the backend cannot be reached, is tried again until its time is up. The
+compute's events and the field `start_waiting` of the API say what it waits for.
+
+After an upgrade a compute can be set to an engine version that the new release does not have. It starts on the release's
+engine, and its page says so: "Set to 0.4, runs 0.5.1: this release has no 0.4".
 
 The **Connect** panel on a compute's page has the settings for PySpark, JDBC, Flight SQL and MCP. On an install on one
 machine, drivers cannot reach a compute yet; see [What an install starts](../reference/install.md).
