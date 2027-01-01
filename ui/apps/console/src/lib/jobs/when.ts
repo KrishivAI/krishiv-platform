@@ -21,11 +21,12 @@ function dayOf(t: number, zone = timeZone()): number {
 export const daysFrom = (now: number, t: number, zone = timeZone()): number =>
   (dayOf(t, zone) - dayOf(now, zone)) / 86_400_000;
 
-export function clock(t: number, locale?: string, zone = timeZone()): string {
+export function clock(t: number, locale?: string, zone = timeZone(), seconds = false): string {
   return new Intl.DateTimeFormat(locale, {
     timeZone: zone,
     hour: "2-digit",
     minute: "2-digit",
+    ...(seconds ? { second: "2-digit" } : {}),
     hourCycle: "h23",
   }).format(t);
 }
@@ -77,11 +78,18 @@ export function nextText(iso: string, zone: string | undefined, now: number, loc
   }
 }
 
-/** As a name: "Today, 06:00". */
-export function nameText(iso: string | null | undefined, now: number, locale?: string): string {
+/** As a name: "Today, 06:00". `among` are the times named beside it, this one too: when another one is in the same
+ *  minute, the name has the seconds. */
+export function nameText(
+  iso: string | null | undefined,
+  now: number,
+  locale?: string,
+  among: readonly (string | null | undefined)[] = [],
+): string {
+  const minute = (at: string | null | undefined) => Math.floor(Date.parse(at ?? "") / 60_000);
   const t = Date.parse(iso ?? "");
   if (!Number.isFinite(t)) return "";
-  const time = clock(t, locale);
+  const time = clock(t, locale, timeZone(), among.filter((at) => minute(at) === minute(iso)).length > 1);
   const away = daysFrom(now, t);
   if (away === 0) return m.nameToday({ time });
   if (away === -1) return m.nameYesterday({ time });

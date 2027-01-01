@@ -488,15 +488,12 @@ test("Run again after a lost answer sends the same write, also when the job has 
   page,
 }) => {
   const parameters = { day: "2026-11-27", region: "eu" };
-  const declares = (of: object) => ({ json: { ...DAILY, definition: { ...DAILY.definition, parameters: of } } });
+  let declared: object = { day: "today", region: "eu" };
   const stubs = await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211", {
     [`GET ${WS}/runs/run_211`]: { json: fullRun(211, "succeeded", { parameters }) },
-    // The page's own read and the first try's; the parameter is dropped after that.
-    [`GET ${WS}/jobs/job_daily_device_stats`]: [
-      declares({ day: "today", region: "eu" }),
-      declares({ day: "today", region: "eu" }),
-      declares({ day: "today" }),
-    ],
+    [`GET ${WS}/jobs/job_daily_device_stats`]: {
+      json: () => ({ ...DAILY, definition: { ...DAILY.definition, parameters: declared } }),
+    },
     [`POST ${WS}/jobs/job_daily_device_stats:run`]: [
       { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
       { status: 400, json: { error: { code: "invalid", message: "The job has no parameter region." } } },
@@ -509,6 +506,8 @@ test("Run again after a lost answer sends the same write, also when the job has 
     await again.click();
     await expect.poll(() => posts().length).toBe(n);
     await expect(again).toBeEnabled();
+    // The job drops the parameter after the first try.
+    declared = { day: "today" };
   }
   await expect(page.getByRole("link", { name: "Open the new run" })).toHaveAttribute("href", /\/runs\/run_215$/);
   const keys = posts().map((s) => s.request.headers()["idempotency-key"]);

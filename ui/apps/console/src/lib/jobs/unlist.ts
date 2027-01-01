@@ -12,21 +12,26 @@ type Kept = Listed[] | { pages: { items: Listed[] }[] } | { fires: Listed[] };
 
 /** Takes a job or run that is gone, and a job's runs and fires, out of the lists read before, which are due to be read
  *  again: its name does not come back when that fails. `at` is its address, `id` what was read there. */
-export function unlist(client: QueryClient, ws: string, at: string, id: string | undefined): void {
+export async function unlist(client: QueryClient, ws: string, at: string, id: string | undefined): Promise<void> {
   const others = (all: Listed[]) =>
     all.filter(
       (x) =>
         ![x.id, x.job_id].some((of) => of !== undefined && (of === at || of === id)) &&
         (x.name === undefined || nameKey(x.name) !== nameKey(at)),
     );
-  const lists = {
-    // Jobs, runs and fires (`jobKeys`), and the home page's runs.
+  // Jobs, runs and fires (`jobKeys`), and the home page's runs. A list on its way for the first time has nothing yet to
+  // know it by: that is all but what is read on its own.
+  const found = client.getQueryCache().findAll({
     queryKey: ["w", ws, "run"],
-    predicate: (q: Query) => {
+    predicate: (q) => {
       const kept = q.state.data as object | null | undefined;
+      if (kept === undefined) return q.state.fetchStatus !== "idle" && !q.queryKey.slice(3, 5).includes("one");
       return !!kept && (Array.isArray(kept) || "pages" in kept || "fires" in kept);
     },
-  };
+  });
+  const lists = { predicate: (q: Query) => found.includes(q) };
+  // An answer on its way may be from before it was gone.
+  await client.cancelQueries(lists);
   client.setQueriesData<Kept>(lists, (now) => {
     if (!now) return now;
     if (Array.isArray(now)) return others(now);
