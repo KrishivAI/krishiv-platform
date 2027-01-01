@@ -285,6 +285,9 @@ pub trait Engine: Send + Sync + 'static {
         value: &str,
     ) -> impl Future<Output = Result<Vec<ContainerInfo>, EngineError>> + Send;
 
+    /// Ends a container at once and keeps it; one that does not run or exist is fine.
+    fn kill_container(&self, name: &str) -> impl Future<Output = Result<(), EngineError>> + Send;
+
     /// Ends and removes a container with its volumes that have no name; one that does not exist is fine.
     fn remove_container(&self, name: &str) -> impl Future<Output = Result<(), EngineError>> + Send;
 

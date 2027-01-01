@@ -368,6 +368,20 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
         Ok(Endpoint::Tcp(SocketAddr::new(address, port)))
     }
 
+    async fn halt(&self, r: &SandboxRef) -> Result<(), SandboxError> {
+        let id = self.inner.id_of(r)?;
+        self.to_the_end(move |inner| async move {
+            let turn = inner.turn(id);
+            let _turn = turn.lock().await;
+            if inner.find(id).await?.is_none() {
+                return Ok(());
+            }
+            let killed = inner.engine.kill_container(&start::name(id)).await;
+            killed.map_err(|e| engine_error(&e))
+        })
+        .await
+    }
+
     async fn destroy(&self, r: &SandboxRef) -> Result<(), SandboxError> {
         let id = self.inner.id_of(r)?;
         self.destroy_id(id).await

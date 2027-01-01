@@ -27,6 +27,8 @@ pub trait AnyBackend: Send + Sync + 'static {
         &'a self,
         spec: &'a SandboxSpec,
     ) -> BackendFuture<'a, Result<SandboxRef, SandboxError>>;
+    /// [`SandboxBackend::halt`].
+    fn halt<'a>(&'a self, r: &'a SandboxRef) -> BackendFuture<'a, Result<(), SandboxError>>;
     /// [`SandboxBackend::destroy`].
     fn destroy<'a>(&'a self, r: &'a SandboxRef) -> BackendFuture<'a, Result<(), SandboxError>>;
     /// [`SandboxBackend::destroy_id`].
@@ -63,6 +65,10 @@ impl<B: SandboxBackend + 'static> AnyBackend for B {
         spec: &'a SandboxSpec,
     ) -> BackendFuture<'a, Result<SandboxRef, SandboxError>> {
         Box::pin(SandboxBackend::create(self, spec))
+    }
+
+    fn halt<'a>(&'a self, r: &'a SandboxRef) -> BackendFuture<'a, Result<(), SandboxError>> {
+        Box::pin(SandboxBackend::halt(self, r))
     }
 
     fn destroy<'a>(&'a self, r: &'a SandboxRef) -> BackendFuture<'a, Result<(), SandboxError>> {

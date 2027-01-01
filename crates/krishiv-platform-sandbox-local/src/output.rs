@@ -60,18 +60,17 @@ fn cut(batch: &Batch, unwritten: u64) -> Output {
         seen.at.lines += 1;
     }
     let all = seen.at.bytes == batch.next.bytes;
-    // A loss this answer has no room for is the next one's: its place keeps the old count.
-    let said = counted <= unwritten || all && pieces.lose_after(|| place(&seen));
+    // A read that is as full as it can be may have left lines behind, in front of the loss and of the end mark.
+    let to_end = all && batch.data.len() + MAX_LOG_LINE < READ;
+    // A loss this answer has no room for, or that may lie behind lines still to be read, is the next one's: its place
+    // keeps the old count.
+    let said = counted <= unwritten || to_end && pieces.lose_after(|| place(&seen));
     if said {
         seen.unwritten = unwritten.max(counted);
     }
     Output {
         pieces: pieces.finish(|| place(&seen)),
-        // A read that is as full as it can be may have left lines in front of the end mark.
-        complete: batch.end == Some(End::PipesClosed)
-            && all
-            && said
-            && batch.data.len() + MAX_LOG_LINE < READ,
+        complete: batch.end == Some(End::PipesClosed) && to_end && said,
     }
 }
 
@@ -221,7 +220,17 @@ mod tests {
     fn a_full_read_is_not_the_end() {
         let mut data = vec![b'x'; READ - MAX_LOG_LINE - 1];
         data.push(b'\n');
-        assert!(!cut(&batch(&data, Some(End::PipesClosed)), 0).complete);
+        let mut full = batch(&data, Some(End::PipesClosed));
+        assert!(!cut(&full, 0).complete);
+        // A loss is not said before the lines that are still to be read.
+        full.drops = Some(DropCounters {
+            write_error_bytes: 5,
+            ..DropCounters::default()
+        });
+        let got = cut(&full, 0);
+        assert!(!got.complete && got.pieces.iter().all(|piece| !piece.lost));
+        let last = got.pieces.last().unwrap();
+        assert_eq!(place_of(&last.next).unwrap().unwritten, 0);
         assert!(cut(&batch(b"", Some(End::PipesClosed)), 0).complete);
     }
 

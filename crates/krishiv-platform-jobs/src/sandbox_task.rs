@@ -27,6 +27,7 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
 
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
     CreateSandbox, HomePath, InputFile, KEEP_EVERY, RequestedBy, ResultFile, SandboxFuture,
     SandboxKey, SandboxOwner, SandboxService, SandboxState, SandboxView, StopReason,
@@ -344,10 +345,8 @@ impl Attempt<'_> {
         if started.deleted {
             return Err(End::Cancelled.into());
         }
-        let time_left = started
-            .timeout
-            .unwrap_or(DEFAULT_TIMEOUT)
-            .saturating_sub(started.running_for);
+        let timeout = started.timeout.unwrap_or(DEFAULT_TIMEOUT);
+        let time_left = timeout.saturating_sub(started.running_for);
         let deadline = started.asked + time_left;
         self.held.deadline = Some(deadline);
         let id = match stored {
@@ -377,6 +376,12 @@ impl Attempt<'_> {
                 self.held.deadline = Some(deadline.max(now() + self.task.timing.close));
                 let view = self.look(key).await?;
                 self.held.deadline = Some(deadline);
+                // Not from the deadline: that is never before the question, however long the timeout has passed.
+                let over = (started.running_for + now().saturating_sub(started.asked))
+                    .saturating_sub(timeout);
+                if view.as_ref().is_some_and(|view| ended_late(view, over)) {
+                    return Err(timed_out().into());
+                }
                 view
             }
             None => None,
@@ -586,15 +591,37 @@ fn failed(class: &str, message: &str) -> End {
     })
 }
 
+fn timed_out() -> End {
+    End::TimedOut(Failure {
+        class: TASK_TIMEOUT.to_owned(),
+        message: "the task ran longer than its timeout".to_owned(),
+    })
+}
+
+/// Whether the sandbox's code ended by itself at least `ago` ago.
+fn ended_before(view: &SandboxView, ago: Duration) -> bool {
+    let itself = matches!(
+        view.end,
+        Some(ProcessEnd::Exited(_) | ProcessEnd::Signalled(_) | ProcessEnd::OutOfMemory)
+    );
+    let ago = SignedDuration::try_from(ago);
+    itself
+        && view.finished_at.is_some_and(|finished| {
+            ago.is_ok_and(|ago| Timestamp::now().duration_since(finished) >= ago)
+        })
+}
+
+/// Whether the code ran on past a timeout that passed `over` ago, while nobody held the attempt. An end at an unknown
+/// time counts as late; how code ended that nobody knows the end of stays unknown.
+fn ended_late(view: &SandboxView, over: Duration) -> bool {
+    !over.is_zero()
+        && view.end.is_some_and(|end| end != ProcessEnd::Unknown)
+        && !ended_before(view, over)
+}
+
 /// How the attempt ended, when the sandbox says it.
 fn outcome(view: &SandboxView) -> Option<End> {
     let problem = view.problem.as_ref().map(|p| p.message.as_str());
-    let timed_out = || {
-        End::TimedOut(Failure {
-            class: TASK_TIMEOUT.to_owned(),
-            message: "the task ran longer than its timeout".to_owned(),
-        })
-    };
     if view.state == SandboxState::Refused {
         return Some(failed(
             SANDBOX_REFUSED,

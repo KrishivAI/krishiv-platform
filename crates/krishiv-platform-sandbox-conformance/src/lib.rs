@@ -9,6 +9,7 @@
 //! - [`lifecycle`]: create, the agent's credentials, list, expose, destroy.
 //! - [`commands`]: what a command gives back, its time limit, and what it can see of the credentials.
 //! - [`output`]: what a command prints, read while it runs and after its end.
+//! - [`halted`]: code that is ended without its agent leaves all it printed.
 //! - [`files`]: the file operations, and links that lead where user code may not go.
 //! - [`task_end`] and [`large_values`]: a task's end and its values, also when nobody watched.
 //! - [`deadline`]: the hard limit holds without `platformd`.
@@ -620,6 +621,48 @@ async fn output_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforma
         matches!(gone, Err(SandboxError::NotFound)),
         || format!("the backend answered {gone:?}"),
     )
+}
+
+/// A sandbox that is halted runs no more, and what its code printed is read to its last byte until it is destroyed.
+///
+/// # Errors
+///
+/// [`ConformanceFailure`]: the first step that went wrong.
+pub async fn halted<H: Harness>(h: &H) -> Result<(), ConformanceFailure> {
+    let spec = task(h, "echo one; printf 'last'; sleep 600");
+    let result = halted_of(h, &spec).await;
+    cleaned(h, &[spec.id], result).await
+}
+
+async fn halted_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), ConformanceFailure> {
+    let backend = call("open", h.open().await)?;
+    let r = call("create", backend.create(spec).await)?;
+    let agent = Agent::new(h, &r.channel, spec);
+    drop(agent.claim("claim").await?);
+
+    let mut read = Read::default();
+    let until = Instant::now() + LIMIT;
+    while read.lines.is_empty() && Instant::now() < until {
+        read.more("output while it runs", &backend, &r).await?;
+        sleep(PAUSE).await;
+    }
+    // The line without an end follows the first one at once.
+    sleep(PAUSE).await;
+    call("halt", backend.halt(&r).await)?;
+    call("halt again", backend.halt(&r).await)?;
+    wait_for("observe after halt", &backend, &r, ObservedState::Ended).await?;
+    let until = Instant::now() + LIMIT;
+    while !read.complete && Instant::now() < until {
+        read.more("output after halt", &backend, &r).await?;
+        sleep(PAUSE).await;
+    }
+    check(
+        "output after halt",
+        read.complete && read.lines == ["one", "last"],
+        || format!("the backend gave {read:?}"),
+    )?;
+    call("destroy", backend.destroy(&r).await)?;
+    call("halt after destroy", backend.halt(&r).await)
 }
 
 /// The output read so far.

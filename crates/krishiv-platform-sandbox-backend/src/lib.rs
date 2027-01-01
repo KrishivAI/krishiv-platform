@@ -196,6 +196,10 @@ pub trait SandboxBackend: Send + Sync {
         port: u16,
     ) -> impl Future<Output = Result<Endpoint, SandboxError>> + Send;
 
+    /// End every process of the sandbox and keep what it printed, for [`output`](Self::output) until it is destroyed.
+    /// For a sandbox whose agent cannot be asked to end it. `Ok` means its code runs no more, or nothing was there.
+    fn halt(&self, r: &SandboxRef) -> impl Future<Output = Result<(), SandboxError>> + Send;
+
     /// End the sandbox and remove its object. `Ok` means **it has ended**, or nothing was there; a backend that
     /// only asks for the end waits for it here or answers [`SandboxError::Unavailable`].
     fn destroy(&self, r: &SandboxRef) -> impl Future<Output = Result<(), SandboxError>> + Send;

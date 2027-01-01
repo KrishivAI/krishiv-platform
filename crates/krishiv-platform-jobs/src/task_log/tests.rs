@@ -318,7 +318,7 @@ async fn a_closing_line_with_late_output_behind_it_is_not_written_again() -> Tes
     log(&store)
         .close(&End::Succeeded, false, CLOSE_WITHIN)
         .await;
-    for n in 0..OUTPUT_PIECES {
+    for n in 0..100 {
         let key = log(&store).key;
         let end = crate::sandbox_output::end_of(&store, &key).await?;
         // What the task prints is never taken for the platform's line.
