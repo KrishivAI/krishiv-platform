@@ -16,17 +16,35 @@
   let { ws, made, ongone }: { ws: string; made: Made; ongone: () => void } = $props();
 
   const job = createQuery(() => {
-    const at = made.ws ?? ws;
+    // Taken now: a job found gone takes this link away, and its props with it, before the read has ended.
+    const [name, id, own] = [ws, made.job, made.ws];
+    const at = own ?? name;
     return {
       // Under the page's own name for the workspace, so what the job's pages change is read again here.
-      queryKey: [...jobKeys.job(ws, made.job), at],
+      queryKey: [...jobKeys.job(name, id), at],
       queryFn: async (of: Parameters<ReturnType<typeof jobQuery>["queryFn"]>[0]) => {
-        const read = await jobQuery(at, made.job).queryFn(of);
         // The address says the name as long as it is this workspace's.
-        const now = await workspaceIds.idOf(ws).catch(() => undefined);
-        return read && { ...read, at: made.ws === undefined || now === made.ws ? ws : made.ws };
+        const named = async () => (await workspaceIds.idOf(name).catch(() => undefined)) === own;
+        const read = await jobQuery(at, id)
+          .queryFn(of)
+          .catch(async (e: unknown) => {
+            // What may no longer be read was read by that name too, on the job's own pages.
+            if (at !== name && e instanceof ApiError && [403, 404].includes(e.status) && (await named())) {
+              const { client, queryKey } = of;
+              const gone = await import("#lib/jobs/unlist.ts");
+              // Once this read has ended, as `orGone` does.
+              setTimeout(() => {
+                if (e.status === 403) gone.forgetAll(client, name, true, queryKey);
+                else void gone.unlist(client, name, id, id);
+              });
+            }
+            throw e;
+          });
+        return read && { ...read, at: own === undefined || (await named()) ? name : own };
       },
       retry: false,
+      // The job's own page changes what it read under its own key, not this: it is read each time the query shows.
+      gcTime: 0,
     };
   });
   $effect(() => {
