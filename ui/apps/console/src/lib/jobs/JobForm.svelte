@@ -34,7 +34,6 @@
   import Loading from "#lib/states/Loading.svelte";
   import ComputeSelect from "./ComputeSelect.svelte";
   import MoreOptions from "./MoreOptions.svelte";
-  import JobSummary from "./JobSummary.svelte";
 
   let {
     values = $bindable(),
@@ -60,6 +59,7 @@
   // A job starts with no schedule: a schedule's fields load when there is one to show.
   const scheduleFields = () => import("./ScheduleFields.svelte");
   const dbtFields = () => import("./DbtFields.svelte");
+  const jobSummary = () => import("./JobSummary.svelte");
   const KIND_LABEL = {
     sql: em.kindSql,
     python: em.kindPython,
@@ -505,7 +505,10 @@
         </div>
       </section>
     </fieldset>
-    <JobSummary {values} />
+    <!-- After the form: it repeats the fields, and only a wide window shows it (U6's page budget). -->
+    <Lazy load={jobSummary}>
+      {#snippet children(JobSummary)}<JobSummary {values} />{/snippet}
+    </Lazy>
   </div>
 
   <div class="row jb-actions">
