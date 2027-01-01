@@ -993,11 +993,15 @@ for (const [what, path, type] of [
     (page: Page) => page.getByRole("dialog", { name: "New job" }).getByLabel("Query").fill("SELECT 1"),
   ],
 ] as const) {
-  test(`signing out leads out of the ${what} without the browser's question`, async ({ page }) => {
-    let asked = false;
+  test(`signing out of the ${what} asks once, while the person is still signed in`, async ({ page }) => {
+    // What happened, in order: the question, and the request that ends the session.
+    const order: string[] = [];
     page.on("dialog", (dialog) => {
-      asked = true;
-      void dialog.dismiss();
+      order.push(dialog.type());
+      void dialog.accept();
+    });
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/v1/auth/sign-out")) order.push("sign-out");
     });
     await open(page, path);
     await type(page);
@@ -1007,7 +1011,7 @@ for (const [what, path, type] of [
     await palette.getByRole("combobox").fill("sign out");
     await palette.getByRole("option", { name: "Sign out", exact: true }).click();
     await expect(page).toHaveURL(/\/login$/);
-    expect(asked).toBe(false);
+    expect(order).toEqual(["confirm", "sign-out"]);
   });
 }
 
