@@ -477,6 +477,36 @@ test("an unknown person says so and links back to the list", async ({ page }) =>
   await expect(page.getByRole("link", { name: "Back to People" })).toHaveAttribute("href", "/org/people");
 });
 
+test("a new link that answers after its page went to another person is shown with the person it is for", async ({
+  page,
+}) => {
+  const stubs = await open(page);
+  const path = `/api/v1/org/people/${MEERA?.id}:reinvite`;
+  let release = () => {};
+  const held = new Promise<void>((r) => (release = r));
+  await page.route(`**${path}`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.getByRole("link", { name: "People" }).first().click();
+  await page.getByRole("link", { name: "Meera Kapoor" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Meera Kapoor");
+  const asked = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(":reinvite"));
+  await press(page, "New link");
+  await asked;
+  // Straight to the other's page, which is cached: the same page instance, without the list between.
+  await page.evaluate(() => history.go(-2));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
+  release();
+  const dialog = page.getByRole("dialog", { name: "Invitation ready" });
+  await expect(dialog).toContainText("meera.kapoor@example.com");
+  await expect(dialog).not.toContainText("priya.shah@example.com");
+  await expect(dialog.getByRole("textbox", { name: "Invitation link for Meera Kapoor" })).toHaveValue(
+    "https://console.example.com/invite/inv-again",
+  );
+  expect(sentTo(stubs, "POST", path)).toHaveLength(1);
+});
+
 test("a rename that answers after its page went to another person leaves that person's page and form alone", async ({
   page,
 }) => {
