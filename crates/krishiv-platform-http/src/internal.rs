@@ -95,7 +95,7 @@ impl Program {
     pub const fn bootstrap_roles(self) -> &'static [&'static str] {
         match self {
             Self::Platformd => &[],
-            Self::Dataplane => &["default", "files", "platform-mcp", "relay"],
+            Self::Dataplane => &["default", "external", "files", "platform-mcp", "relay"],
             Self::Router | Self::Collector => &["default"],
         }
     }
