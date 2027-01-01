@@ -185,6 +185,91 @@ async fn a_result_whose_write_ran_out_of_time_is_not_named() -> TestResult {
     Ok(())
 }
 
+/// Only the row tells a result from a file whose write came too late, and both stay as long as the run's logs.
+#[tokio::test]
+async fn the_sweep_keeps_the_names_of_results_as_long_as_the_logs_of_their_run() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager_with(endpoints());
+    // The two requests that leave results, and one that left none.
+    let mut of_run = bench.task();
+    of_run.results = vec![result("a", "a")?];
+    let mut of_route = bench.task();
+    of_route.results = vec![result("a", "a")?];
+    of_route.requested_by = RequestedBy::Route {
+        attempt: TaskAttempt {
+            task: "dbt".into(),
+            ..attempt()
+        },
+        routes: [ComputeRoute::SparkConnect].into(),
+        packages: false,
+    };
+    let mut none = bench.task();
+    none.results = vec![result("none", "none")?];
+    none.requested_by = RequestedBy::Run {
+        job: attempt().job,
+        run: attempt().run,
+        task: "none".into(),
+        repair_pass: 0,
+        attempt: 1,
+    };
+    let mut keys = Vec::new();
+    for request in [of_run, of_route, none] {
+        let run = match &request.requested_by {
+            RequestedBy::Run { run, .. } => *run,
+            RequestedBy::Route { attempt, .. } => attempt.run,
+            _ => return Err("a request of no run".into()),
+        };
+        add_run(&bench, run).await?;
+        let running = bench.world.state().status.clone();
+        let key = bench.start(&manager, request).await?;
+        bench
+            .world
+            .state()
+            .home
+            .insert("a".to_owned(), b"a".to_vec());
+        end(&bench, &manager).await?;
+        assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+        bench.world.state().status = running;
+        keys.push(key);
+    }
+    let [of_run, of_route, none] = keys[..] else {
+        return Err("three sandboxes".into());
+    };
+    bench.advance(400 * 24 * 3600);
+    manager.0.sweep().await;
+    assert_eq!(names(&manager.get(of_run).await?), ["a"]);
+    assert_eq!(names(&manager.get(of_route).await?), ["a"]);
+    let error = refused(manager.get(none).await)?;
+    assert_eq!(error.code(), ErrorCode::NotFound);
+
+    let mut admin = bench.db.connect_admin().await?;
+    sqlx::query("UPDATE runs SET logs_removed_at = now()")
+        .execute(&mut admin)
+        .await?;
+    manager.0.sweep().await;
+    for key in [of_run, of_route] {
+        let error = refused(manager.get(key).await)?;
+        assert_eq!(error.code(), ErrorCode::NotFound);
+    }
+    Ok(())
+}
+
+/// A run whose logs are there; the same one again is no error.
+async fn add_run(bench: &Bench, run: RunId) -> TestResult {
+    let mut admin = bench.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+                           run_as_principal) \
+         VALUES ($1, $2, $3, $3, 'j', $3, 'queued', 'manual', $3) ON CONFLICT DO NOTHING",
+    )
+    .bind(bench.org.as_uuid())
+    .bind(bench.workspace.as_uuid())
+    .bind(run.as_uuid())
+    .execute(&mut admin)
+    .await?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_task_that_was_stopped_leaves_nothing() -> TestResult {
     let bench = Bench::new().await?;

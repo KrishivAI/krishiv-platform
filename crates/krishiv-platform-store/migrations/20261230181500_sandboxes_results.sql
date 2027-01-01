@@ -10,5 +10,8 @@ ALTER TABLE sandboxes ADD COLUMN results jsonb NOT NULL DEFAULT '[]';
 -- The names of those that are kept. A write that was given up on can still reach the store: a file there whose name is
 -- not in this list is no result.
 ALTER TABLE sandboxes ADD COLUMN results_kept text[] NOT NULL DEFAULT '{}';
--- The manager's own transactions write it.
-GRANT UPDATE (results_kept) ON sandboxes TO krishiv_platform_xorg;
+-- The run they are of, set with the first name: the row stays until the logs of that run, and the results beside them,
+-- are deleted. `requested_by` holds the run only as the API writes it.
+ALTER TABLE sandboxes ADD COLUMN results_run uuid;
+-- The manager's own transactions write both.
+GRANT UPDATE (results_kept, results_run) ON sandboxes TO krishiv_platform_xorg;
