@@ -86,16 +86,19 @@
         // Last, with nothing to wait for after it: what follows puts the dashboard where the one signed in sees it.
         stillThey();
         one.seen = opened;
-        return { made, at };
+        return { made, at, again: joined !== undefined };
       } catch (error) {
         if (one) one.seen = Infinity;
         throw error;
       }
     },
-    onSuccess: async ({ made, at }, o) => {
+    onSuccess: async ({ made, at, again }, o) => {
       void client.invalidateQueries({ queryKey: dashboardsKey(o.to), refetchType: "none" });
       if (left) return;
-      client.setQueryData(dashboardQuery(at, made.id).queryKey, made);
+      const { queryKey } = dashboardQuery(at, made.id);
+      // One made by an earlier try may have been changed since, in another tab: its page reads it anew.
+      if (again) client.removeQueries({ queryKey, exact: true });
+      else client.setQueryData(queryKey, made);
       if (o.to !== page.params.ws || o.opened !== opened) return;
       open = false;
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, with the page's own parameter

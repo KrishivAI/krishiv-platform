@@ -755,7 +755,7 @@ test("signing out with unsaved edits asks once, and then nothing holds the page"
     // The browser's own question is answered with Stay.
     void (d.type() === "confirm" ? d.accept() : d.dismiss());
   });
-  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await editIntro(page);
   await page.keyboard.insertText("x");
   await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();

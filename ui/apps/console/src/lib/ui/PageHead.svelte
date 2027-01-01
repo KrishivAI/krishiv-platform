@@ -71,7 +71,7 @@
       {#if help}<HelpTip topic={title} {help} {docs} />{/if}
       {@render badge?.()}
     </div>
-    {#if typeof lead === "string"}<p class="sub">{lead}</p>{:else if lead}<div class="sub">{@render lead()}</div>{/if}
+    {#if typeof lead === "function"}<div class="sub">{@render lead()}</div>{:else if lead}<p class="sub">{lead}</p>{/if}
   </div>
   {#if actions}<div class={["actions", bar && "actions--bar"]}>{@render actions()}</div>{/if}
 </div>
