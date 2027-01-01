@@ -494,6 +494,13 @@
           "instance": {
             "description": "The instance that has the task.",
             "type": "string"
+          },
+          "receipt": {
+            "description": "The `receipt` that came with the password. A test cannot pass without it; a failure needs none.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -528,6 +535,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "receipt": {
+            "description": "What the report of a test that passed has to repeat: it shows that the test was made with this answer.",
+            "type": "string"
+          },
           "tls": {
             "description": "How the server's certificate is checked: `verify-full` or `verify-ca`.",
             "type": "string"
@@ -544,7 +555,8 @@
           "user",
           "password",
           "tls",
-          "expires_in_seconds"
+          "expires_in_seconds",
+          "receipt"
         ],
         "type": "object"
       },
@@ -1733,7 +1745,7 @@
                 }
               }
             },
-            "description": "The test passed, but its secret was never given out.",
+            "description": "The test passed, but the report does not have the receipt that came with its secret.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",

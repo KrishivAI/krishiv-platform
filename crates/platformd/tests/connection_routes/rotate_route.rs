@@ -274,6 +274,59 @@ async fn a_pass_that_waits_while_the_new_password_goes_out_keeps_nothing() -> Te
     Ok(())
 }
 
+/// The hand-over has the only connection across organizations, so an early report reads nothing of the task until the new
+/// password is out.
+#[tokio::test]
+async fn a_pass_that_waits_for_a_database_connection_keeps_nothing() -> TestResult {
+    let mut b = bench().await?;
+    let store = Store::connect_lazy(&StoreConfig {
+        app: b.w.db.options(Role::App),
+        cross_org: b.w.db.options(Role::CrossOrg),
+        position: b.w.db.options(Role::Position),
+        housekeeping: b.w.db.options(Role::Housekeeping),
+        app_max_connections: 4,
+        cross_org_max_connections: 1,
+        acquire_timeout: Duration::from_secs(30),
+    });
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(store, Arc::new(slow)).with_wait(Duration::ZERO);
+    let id = b.rotating().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let mut held = b.w.db.connect_admin().await?;
+    let started = AtomicUsize::new(0);
+    let hold = async {
+        until_released(&b, id).await?;
+        sqlx::query("BEGIN").execute(&mut held).await?;
+        sqlx::query(
+            "SELECT 1 FROM connections WHERE id = (SELECT connection_id FROM connection_tasks WHERE id = $1) \
+             FOR UPDATE",
+        )
+        .bind(id)
+        .execute(&mut held)
+        .await?;
+        while started.load(Ordering::SeqCst) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        // The report waits in the pool, which the database does not show.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        sqlx::query("COMMIT").execute(&mut held).await?;
+        TestResult::Ok(())
+    };
+    let early = async {
+        until_released(&b, id).await?;
+        b.w.until_waiting(1).await?;
+        started.store(1, Ordering::SeqCst);
+        b.finish(id, ONE, all_passed()).await
+    };
+    let (told, early, hold) = tokio::join!(b.resolve(id, ONE), early, hold);
+    hold?;
+    assert_eq!(told?.1["password"], NEW);
+    assert_eq!(early?, StatusCode::CONFLICT);
+    assert_eq!(b.value().await?, MARK);
+    assert_eq!(b.versions().await?, [1, 2]);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_direct_rotation_of_the_secret_wins() -> TestResult {
     let b = bench().await?;

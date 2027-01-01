@@ -382,8 +382,6 @@ pub(super) async fn claim(
 pub(super) struct Held {
     pub(super) at: Place,
     pub(super) one_organization: bool,
-    /// Whether its password was open and about to go out.
-    pub(super) opened: bool,
 }
 
 /// Where the task `id` is, when `instance` has it and its deadline has not passed.
@@ -394,7 +392,7 @@ pub(super) async fn held_by(
 ) -> Result<Option<Held>, StoreError> {
     let mut tx = store.cross_organization().await?;
     let row = sqlx::query(
-        "SELECT org_id, workspace_id, id, opened_at IS NOT NULL AS opened FROM connection_tasks \
+        "SELECT org_id, workspace_id, id FROM connection_tasks \
          WHERE id = $1 AND state = 'claimed' AND claimed_by = $2 AND deadline > now()",
     )
     .bind(id)
@@ -408,7 +406,6 @@ pub(super) async fn held_by(
             Ok::<_, sqlx::Error>(Held {
                 at: place(row)?,
                 one_organization,
-                opened: row.try_get("opened")?,
             })
         })
         .transpose()
@@ -481,18 +478,18 @@ pub(super) async fn release(
     .transpose()
 }
 
-/// Marks the task's value as open, and says how many seconds the task has left. `None`: `instance` does not have the
-/// task any more, so the value goes nowhere.
+/// Marks the task's value as open, and says how many seconds the task has left and the receipt that goes out with the
+/// value. `None`: `instance` does not have the task any more, so the value goes nowhere.
 pub(super) async fn opened(
     conn: &mut PgConnection,
     at: Place,
     instance: &str,
-) -> Result<Option<f64>, sqlx::Error> {
-    sqlx::query_scalar(
-        "UPDATE connection_tasks SET opened_at = clock_timestamp() \
+) -> Result<Option<(f64, String)>, sqlx::Error> {
+    sqlx::query_as(
+        "UPDATE connection_tasks SET opened_at = clock_timestamp(), receipt = gen_random_uuid() \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND released_at IS NOT NULL AND opened_at IS NULL \
          AND state = 'claimed' AND claimed_by = $4 AND deadline > clock_timestamp() \
-         RETURNING extract(epoch FROM deadline - clock_timestamp())::float8",
+         RETURNING extract(epoch FROM deadline - clock_timestamp())::float8, receipt::text",
     )
     .bind(at.tenant.org_id)
     .bind(at.tenant.workspace_id)
@@ -500,6 +497,22 @@ pub(super) async fn opened(
     .bind(instance)
     .fetch_optional(&mut *conn)
     .await
+}
+
+/// The receipt that went out with the task's value. `None`: none did.
+pub(super) async fn receipt(
+    conn: &mut PgConnection,
+    at: Place,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT receipt::text FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+    )
+    .bind(at.tenant.org_id)
+    .bind(at.tenant.workspace_id)
+    .bind(at.id)
+    .fetch_optional(&mut *conn)
+    .await
+    .map(Option::flatten)
 }
 
 /// How a task ends.

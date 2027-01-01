@@ -4,6 +4,7 @@
 //! many, that one instance has it and gets the password once, how each one ends, and that the password is written
 //! nowhere.
 
+use std::collections::HashMap;
 use std::fmt::{Debug, Write as _};
 use std::sync::{Mutex, PoisonError};
 
@@ -65,6 +66,8 @@ struct Bench {
     external: External,
     path: String,
     secret: Uuid,
+    /// The receipt of each task whose password was given out.
+    receipts: Mutex<HashMap<Uuid, Value>>,
     _root: tempfile::TempDir,
 }
 
@@ -93,6 +96,7 @@ async fn bench() -> Result<Bench, Box<dyn Error>> {
         external,
         path: String::new(),
         secret: Uuid::nil(),
+        receipts: Mutex::default(),
         _root: root,
     };
     bench.secret = bench.live_secret("live", MARK).await?;
@@ -289,17 +293,42 @@ impl Bench {
         instance: &str,
     ) -> Result<(StatusCode, Value), Box<dyn Error>> {
         let path = format!("tasks/{}:resolve", OperationId::from_uuid(task));
-        self.call(&path, &json!({"instance": instance})).await
+        let (status, body) = self.call(&path, &json!({"instance": instance})).await?;
+        if status == StatusCode::OK {
+            let receipt = body["receipt"].clone();
+            assert!(receipt.is_string(), "no receipt");
+            let mut receipts = self.receipts.lock().map_err(|e| e.to_string())?;
+            receipts.insert(task, receipt);
+        }
+        Ok((status, body))
     }
 
+    /// Reports `checks` with the receipt of the task, if its password was given out by now.
     async fn finish(
         &self,
         task: Uuid,
         instance: &str,
         checks: Value,
     ) -> Result<StatusCode, Box<dyn Error>> {
+        let receipt = {
+            let receipts = self.receipts.lock().map_err(|e| e.to_string())?;
+            receipts.get(&task).cloned()
+        };
+        self.finish_with(task, instance, checks, receipt).await
+    }
+
+    async fn finish_with(
+        &self,
+        task: Uuid,
+        instance: &str,
+        checks: Value,
+        receipt: Option<Value>,
+    ) -> Result<StatusCode, Box<dyn Error>> {
         let path = format!("tasks/{}:finish", OperationId::from_uuid(task));
-        let body = json!({"instance": instance, "checks": checks});
+        let mut body = json!({"instance": instance, "checks": checks});
+        if let Some(receipt) = receipt {
+            body["receipt"] = receipt;
+        }
         Ok(self.call(&path, &body).await?.0)
     }
 
@@ -440,6 +469,42 @@ async fn a_test_that_waited_behind_another_says_so_after_that_one_ended() -> Tes
     b.edit(END_NOW, alone).await?;
     b.keep_house().await?;
     b.assert_failed(alone, "KRISHIV_CONNECTION_NO_WORKER").await
+}
+
+#[tokio::test]
+async fn a_pass_needs_the_receipt_that_came_with_the_password() -> TestResult {
+    let b = bench().await?;
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    assert_eq!(b.resolve(id, ONE).await?.0, StatusCode::OK);
+    for receipt in [
+        None,
+        Some(Value::Null),
+        Some(json!("")),
+        Some(json!(Uuid::nil().to_string())),
+    ] {
+        assert_eq!(
+            b.finish_with(id, ONE, all_passed(), receipt).await?,
+            StatusCode::CONFLICT
+        );
+    }
+    assert_eq!(b.operation(id).await?.0, "running");
+    assert_eq!(
+        b.finish(id, ONE, all_passed()).await?,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(b.operation(id).await?.0, "succeeded");
+    // A failure needs none.
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    assert_eq!(b.resolve(id, ONE).await?.0, StatusCode::OK);
+    let failed = json!([{"name": "reach", "result": "failed", "reason": "tcp_timeout"}]);
+    assert_eq!(
+        b.finish_with(id, ONE, failed, None).await?,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(b.operation(id).await?.0, "failed");
+    Ok(())
 }
 
 #[tokio::test]
