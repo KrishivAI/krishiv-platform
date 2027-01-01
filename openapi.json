@@ -16229,6 +16229,10 @@
             "$ref": "#/components/schemas/PublicationMode",
             "description": "Who keeps the publication."
           },
+          "server": {
+            "description": "The server it is on, as `host:port`.",
+            "type": "string"
+          },
           "slot_name": {
             "description": "The slot's name on the source.",
             "type": "string"
@@ -16255,6 +16259,7 @@
           "slot_name",
           "publication",
           "publication_mode",
+          "server",
           "database",
           "tables"
         ],
@@ -18373,6 +18378,13 @@
               "null"
             ]
           },
+          "slots": {
+            "description": "What it does with the replication slot on the source. Confirming the request is the yes to it.",
+            "items": {
+              "$ref": "#/components/schemas/PlannedSlot"
+            },
+            "type": "array"
+          },
           "state": {
             "description": "`estimated`, `expired`, `confirmed`, `running`, `done`, `failed` or `cancelled`. More words may come.",
             "type": "string"
@@ -18401,6 +18413,7 @@
           "stream_id",
           "state",
           "estimate",
+          "slots",
           "warnings",
           "created_at",
           "expires_at"
@@ -20055,8 +20068,16 @@
             "description": "The connection to the source.",
             "type": "string"
           },
+          "database": {
+            "description": "The database that the slot is in, as the plan has it.",
+            "type": "string"
+          },
           "publication": {
             "description": "The publication's name, as the plan has it.",
+            "type": "string"
+          },
+          "server": {
+            "description": "The server that the slot is on, as the plan has it.",
             "type": "string"
           },
           "slot_name": {
@@ -20068,7 +20089,9 @@
           "action",
           "connection_id",
           "slot_name",
-          "publication"
+          "publication",
+          "server",
+          "database"
         ],
         "type": "object"
       },

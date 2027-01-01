@@ -47,10 +47,14 @@ pub(crate) struct Stream {
     pub(crate) excluded: bool,
     pub(crate) detached: bool,
     pub(crate) unpublished: bool,
+    /// Whether a run took in something of it.
+    pub(crate) progressed: bool,
 }
 
 const COLUMNS: &str = "SELECT id, connection_id, source_object, target_table, mode, state, last_error_class, excluded, \
-     detached_at IS NOT NULL AS detached, unpublished_at IS NOT NULL AS unpublished FROM ingest_streams";
+     detached_at IS NOT NULL AS detached, unpublished_at IS NOT NULL AS unpublished, \
+     (state IN ('snapshotting', 'streaming', 'degraded') OR position_display IS NOT NULL \
+     OR position_commit IS NOT NULL OR rows_copied > 0) AS progressed FROM ingest_streams";
 
 impl Stream {
     fn of(row: &PgRow) -> Result<Self, sqlx::Error> {
@@ -65,6 +69,7 @@ impl Stream {
             excluded: row.try_get("excluded")?,
             detached: row.try_get("detached")?,
             unpublished: row.try_get("unpublished")?,
+            progressed: row.try_get("progressed")?,
         })
     }
 
@@ -527,6 +532,7 @@ mod tests {
             excluded,
             detached: false,
             unpublished: false,
+            progressed: false,
         }
     }
 

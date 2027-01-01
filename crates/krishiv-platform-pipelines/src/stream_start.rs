@@ -22,7 +22,9 @@ use crate::plan::Planned;
 use crate::resync::slots_in;
 use crate::runs::live_plan;
 use crate::seams::Subject;
-use crate::slot_plan::{PlannedSlot, Reads, SLOT_LOST, SLOT_ORPHANED, reads_of, wanted};
+use crate::slot_plan::{
+    PlannedSlot, Reads, SLOT_LOST, SLOT_ORPHANED, only_recorded, reads_of, wanted,
+};
 use crate::slot_seams::{HeldSlot, ResyncStart, SlotStanding, SlotStart, Slots, StreamStart};
 use crate::streams::{
     self, Cause, FAILED, REMOVED, RESYNC_PENDING, RESYNCING, Stream, bring, current, fail, found,
@@ -47,6 +49,8 @@ struct Request {
     by: Uuid,
     /// What the person was told that it does with the slot.
     slots: Vec<PlannedSlot>,
+    /// Whether a run took it up before. What it said about the slot is done then, and is no yes to do it again.
+    used: bool,
 }
 
 fn tag_of(request: Uuid) -> String {
@@ -68,8 +72,8 @@ fn wants_resync(stream: &Stream) -> bool {
 
 async fn request_of(tx: &mut TenantTx, stream: Uuid) -> Result<Option<Request>, ApiError> {
     sqlx::query(
-        "SELECT id, slots, coalesce(confirmed_by, requested_by) AS by FROM resync_requests \
-         WHERE stream_id = $1 AND state IN ('confirmed', 'running') FOR UPDATE",
+        "SELECT id, slots, state = 'running' AS used, coalesce(confirmed_by, requested_by) AS by \
+         FROM resync_requests WHERE stream_id = $1 AND state IN ('confirmed', 'running') FOR UPDATE",
     )
     .bind(stream)
     .fetch_optional(&mut **tx)
@@ -80,6 +84,7 @@ async fn request_of(tx: &mut TenantTx, stream: Uuid) -> Result<Option<Request>, 
             id: row.try_get("id").map_err(sql_error)?,
             by: row.try_get("by").map_err(sql_error)?,
             slots: slots_in(row.try_get("slots").map_err(sql_error)?)?,
+            used: row.try_get("used").map_err(sql_error)?,
         })
     })
     .transpose()
@@ -161,7 +166,8 @@ impl Starting<'_> {
         Ok(Ready::Go(starts))
     }
 
-    /// Who said yes to `change`: the person who confirmed one of the syncs asked for in `live` that has it.
+    /// Who said yes to `change`: the person who confirmed one of the syncs asked for in `live` that has it,
+    /// if no run took that up yet.
     async fn yes_to(
         &self,
         tx: &mut TenantTx,
@@ -170,6 +176,7 @@ impl Starting<'_> {
     ) -> Result<Option<Uuid>, ApiError> {
         for stream in live.iter().filter(|stream| wants_resync(stream)) {
             if let Some(request) = request_of(tx, stream.id).await?
+                && !request.used
                 && change.is_in(&request.slots)
             {
                 return Ok(Some(request.by));
@@ -188,11 +195,20 @@ impl Starting<'_> {
     ) -> Result<Part, ApiError> {
         let asked = live.iter().any(|stream| wants_resync(stream));
         let others = |stream: &&&Stream| !wants_resync(stream);
+        // A failed deploy's record of a slot that the live version does not read, and that nothing made, is none.
+        let slot = slot.filter(|slot| !only_recorded(slot) || reads.fit(slot));
         match slot.map(|slot| (slot, slot.standing)) {
             Some((slot, SlotStanding::Usable)) => {
                 let (id, name) = (slot.id, slot.slot_name.clone());
                 let kept = (id, name, slot.publication.clone(), slot.managed);
-                self.start(tx, (connection, reads), kept, live, removed)
+                // The slot is yet to be made, so what came before it was read through one that is gone. The new slot
+                // begins after the changes in between.
+                let (gap, whole): (Vec<&Stream>, Vec<&Stream>) =
+                    live.iter().copied().partition(|stream| {
+                        only_recorded(slot) && stream.progressed && !wants_resync(stream)
+                    });
+                self.fail_all(tx, gap.iter(), SLOT_LOST).await?;
+                self.start(tx, (connection, reads), kept, &whole, removed)
                     .await
                     .map(Part::Start)
             }

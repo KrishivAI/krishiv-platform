@@ -394,7 +394,7 @@ pub(super) async fn drop_asked(
     Ok(())
 }
 
-/// A worker takes the drop `task`. `false` when the slot's drop is not that task any more.
+/// A worker takes the drop `task`. `false` when the slot's drop is not that task any more, or a worker has it already.
 pub(super) async fn drop_handed_out(
     conn: &mut PgConnection,
     at: Tenant,
@@ -403,7 +403,8 @@ pub(super) async fn drop_handed_out(
 ) -> Result<bool, sqlx::Error> {
     let taken = sqlx::query(
         "UPDATE cdc_slots SET drop_started_at = clock_timestamp(), drop_handed_out = true, updated_at = now(), \
-         version = version + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND drop_task_id = $4",
+         version = version + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND drop_task_id = $4 \
+         AND NOT drop_handed_out",
     )
     .bind(at.org_id)
     .bind(at.workspace_id)

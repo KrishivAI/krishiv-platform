@@ -76,7 +76,8 @@ pub trait SourceTasks: Send + Sync {
     ///
     /// A pipeline's next slot has the same name on the same server, so an old task must not run late. The worker calls
     /// [`life::hand_out_drop`](super::life::hand_out_drop) before it touches the source, leaves the source alone when
-    /// that answers nothing, and else has closed its connection within the time that it answers.
+    /// that answers nothing (also for a task that it got a second time), and else has closed its connection within the
+    /// time that it answers.
     fn drop_slot<'a>(
         &'a self,
         tx: &'a mut TenantTx,

@@ -76,7 +76,7 @@ A pipeline that [follows the changes of a database](load-data.md#follow-the-chan
 slot there, and the source keeps its log for that slot. So a deploy that makes or drops one needs a yes of its own.
 
 The plan lists them under `slots`: what it does (`create` or `drop`), the connection, the slot, the publication, the
-tables and the limit on the log. Send each one back with the deploy, with the plan's `fingerprint`:
+server and database, the tables and the limit on the log. Send each one back with the deploy, with the plan's `fingerprint`:
 
 ```json
 {
@@ -87,6 +87,7 @@ tables and the limit on the log. Send each one back with the deploy, with the pl
       "connection_id": "con_…",
       "slot_name": "krishiv_…",
       "publication": "krishiv_orders",
+      "server": "db.example.com:5432",
       "database": "shop"
     }
   ]
@@ -94,7 +95,7 @@ tables and the limit on the log. Send each one back with the deploy, with the pl
 ```
 
 Without it the answer is `409` with the class `KRISHIV_CDC_CONFIRMATION_REQUIRED`, and `details.slots` lists what is left
-to confirm. A confirmation that matches nothing in the plan is refused too. The console does not ask for it yet.
+to confirm. A confirmation that matches nothing in the plan is refused too, also one for another server. The console does not ask for it yet.
 
 A deployed pipeline cannot change to another publication, and a deploy waits for no slot: while the old one is
 `dropping` or `orphaned` it is refused.

@@ -292,6 +292,62 @@ async fn what_was_open_ends_and_the_policies_are_forced_again() -> TestResult {
     Ok(())
 }
 
+/// The backup does not know what happened on the sources since, so nothing there is dropped or made by itself.
+#[tokio::test]
+async fn a_slot_that_was_made_or_dropped_waits_for_a_person() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("SET session_replication_role = replica")
+        .execute(&mut admin)
+        .await?;
+    let common = [
+        ("org_id", "$id"),
+        ("workspace_id", "$id"),
+        ("connection_id", "$id"),
+        ("created_by", "$id"),
+        ("id", "gen_random_uuid()"),
+    ];
+    for (name, origin, state) in [
+        ("'creating'", "'managed'", "'creating'"),
+        ("'active'", "'managed'", "'active'"),
+        ("'watched'", "'watched'", "'active'"),
+    ] {
+        let own = [("slot_name", name), ("origin", origin), ("state", state)];
+        let row: Vec<_> = common.iter().chain(&own).copied().collect();
+        seed(&mut admin, "cdc_slots", &row).await?;
+    }
+    let dropping = [
+        ("slot_name", "'dropping'"),
+        ("origin", "'managed'"),
+        ("state", "'dropping'"),
+        ("drop_task_id", "$id"),
+        ("drop_started_at", "now() - interval '2 hours'"),
+        ("drop_handed_out", "true"),
+        ("next_drop_at", "now()"),
+    ];
+    let row: Vec<_> = common.iter().chain(&dropping).copied().collect();
+    seed(&mut admin, "cdc_slots", &row).await?;
+
+    let mut owner = db.connect(Role::Owner).await?;
+    restore::begin(&mut owner, times()?).await?;
+    let after: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' ', slot_name, state, orphan_cause, creation_unsure, drop_handed_out, \
+         num_nonnulls(drop_task_id, drop_started_at, next_drop_at), version) FROM cdc_slots ORDER BY slot_name",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(
+        after,
+        [
+            "active active f f 0 1",
+            "creating creating t f 0 2",
+            "dropping orphaned check_refused f f 0 2",
+            "watched active f f 0 1",
+        ]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn readers_of_events_are_sent_past_every_position_they_can_hold() -> TestResult {
     let db = TestDb::new().await?;

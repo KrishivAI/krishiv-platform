@@ -65,6 +65,7 @@ fn planned(action: SlotAction) -> PlannedSlot {
         slot_name: "krishiv_a".to_owned(),
         publication: "krishiv_a".to_owned(),
         publication_mode: PublicationMode::Managed,
+        server: "db.example.com:5432".to_owned(),
         database: "shop".to_owned(),
         tables: vec!["public.orders".to_owned()],
         wal_limit_bytes: None,
@@ -77,6 +78,7 @@ fn yes(action: SlotAction) -> SlotConfirmation {
         connection_id: ConnectionId::from_uuid(CONNECTION).to_string(),
         slot_name: "krishiv_a".to_owned(),
         publication: "krishiv_a".to_owned(),
+        server: "db.example.com:5432".to_owned(),
         database: "shop".to_owned(),
     }
 }
@@ -88,6 +90,7 @@ fn held(standing: SlotStanding) -> HeldSlot {
         slot_name: "krishiv_a".to_owned(),
         publication: "krishiv_a".to_owned(),
         managed: true,
+        server: "db.example.com:5432".to_owned(),
         database: "shop".to_owned(),
         standing,
         begun: true,
@@ -194,6 +197,11 @@ fn each_change_of_a_slot_needs_its_own_yes() {
         ..yes(SlotAction::Create)
     };
     assert!(confirmed(&plan, &[elsewhere]).is_err());
+    let elsewhere = SlotConfirmation {
+        server: "db2.example.com:5432".to_owned(),
+        ..yes(SlotAction::Create)
+    };
+    assert!(confirmed(&plan, &[elsewhere]).is_err());
     assert!(confirmed(&[], &[yes(SlotAction::Create)]).is_err());
 }
 
@@ -216,6 +224,11 @@ fn a_sync_does_nothing_to_the_slot_that_was_not_told() {
     assert!(told(&both, &both[1..]).is_err());
     let elsewhere = PlannedSlot {
         database: "billing".to_owned(),
+        ..create.clone()
+    };
+    assert!(told(&[elsewhere], &both).is_err());
+    let elsewhere = PlannedSlot {
+        server: "db.example.com:5433".to_owned(),
         ..create
     };
     assert!(told(&[elsewhere], &both).is_err());

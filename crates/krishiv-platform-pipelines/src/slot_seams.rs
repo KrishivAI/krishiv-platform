@@ -26,6 +26,8 @@ pub struct ChangeRead {
 /// What is known of a source before a slot is made on it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SourceFacts {
+    /// The server of the connection, as `host:port`.
+    pub server: String,
     /// The database of the connection.
     pub database: String,
     /// How much log the source keeps for a slot; absent where it is not known or has no bound.
@@ -45,6 +47,8 @@ pub struct WantedSlot {
     pub publication: String,
     /// Whether Krishiv makes, changes and drops the publication.
     pub managed: bool,
+    /// The server it is on, as `host:port`.
+    pub server: String,
     /// The database it is in.
     pub database: String,
     /// The tables that are read through it, as `schema.table`.
@@ -79,6 +83,8 @@ pub struct HeldSlot {
     pub publication: String,
     /// Whether Krishiv makes, changes and drops the publication.
     pub managed: bool,
+    /// The server it is on, as `host:port`.
+    pub server: String,
     /// The database it is in.
     pub database: String,
     /// Where it is in its life.

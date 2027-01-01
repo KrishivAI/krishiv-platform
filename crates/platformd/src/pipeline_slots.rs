@@ -36,7 +36,7 @@ const fn place(subject: &Subject) -> Tenant {
     }
 }
 
-fn held(row: LifeRow) -> HeldSlot {
+fn held(row: LifeRow, server: String) -> HeldSlot {
     HeldSlot {
         id: row.id,
         begun: row.state != "creating" || row.begun(),
@@ -49,6 +49,7 @@ fn held(row: LifeRow) -> HeldSlot {
         },
         publication: row.publication.unwrap_or_default(),
         managed: row.publication_mode.as_deref() == Some("managed"),
+        server,
         database: row.database_name.unwrap_or_default(),
         slot_name: row.slot_name,
         retained_wal_bytes: row.retained_wal_bytes,
@@ -68,6 +69,7 @@ impl Slots for CatalogSlots {
             let facts =
                 life::source_facts(tx, place(subject), connection, subject.pipeline_id).await?;
             Ok(SourceFacts {
+                server: facts.server,
                 database: facts.database,
                 wal_limit_bytes: facts.wal_limit_bytes,
                 read_by: facts.read_by,
@@ -81,8 +83,13 @@ impl Slots for CatalogSlots {
         subject: &'a Subject,
     ) -> SeamFuture<'a, Vec<HeldSlot>> {
         Box::pin(async move {
-            let rows = life::of_pipeline(tx, place(subject), subject.pipeline_id).await?;
-            Ok(rows.into_iter().map(held).collect())
+            let at = place(subject);
+            let mut slots = Vec::new();
+            for row in life::of_pipeline(tx, at, subject.pipeline_id).await? {
+                let server = life::server_of(tx, at, row.connection_id).await?;
+                slots.push(held(row, server.unwrap_or_default()));
+            }
+            Ok(slots)
         })
     }
 
@@ -105,6 +112,7 @@ impl Slots for CatalogSlots {
                 slot_name: wanted.slot_name.clone(),
                 publication: wanted.publication.clone(),
                 managed_publication: wanted.managed,
+                server: wanted.server.clone(),
                 database: wanted.database.clone(),
                 tables: wanted.tables.clone(),
                 wal_limit_bytes: wanted.wal_limit_bytes,

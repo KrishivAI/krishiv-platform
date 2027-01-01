@@ -16,6 +16,8 @@ use super::*;
 
 const ORDERS: &str = "public.orders";
 const ITEMS: &str = "public.items";
+const SERVER: &str = "crm.example.com:5432";
+const ELSEWHERE: &str = "other.example.com:5432";
 
 /// A slot in the record, with what the real one keeps beside what a pipeline sees.
 #[derive(Clone)]
@@ -38,6 +40,10 @@ struct Book {
     reserved: Vec<Vec<String>>,
     reports: Vec<SlotReport>,
     reading: Option<bool>,
+    /// How often the connection was looked at.
+    looks: usize,
+    /// After so many looks the connection is to another server.
+    moves_after: Option<usize>,
 }
 
 impl Record {
@@ -52,6 +58,13 @@ impl Record {
     fn stands(&self, standing: SlotStanding) {
         for kept in &mut self.book().kept {
             kept.slot.standing = standing;
+        }
+    }
+
+    /// A run had the permission to make the slots.
+    fn begun(&self) {
+        for kept in &mut self.book().kept {
+            kept.slot.begun = true;
         }
     }
 
@@ -74,11 +87,14 @@ impl Slots for Record {
         connection: Uuid,
     ) -> SeamFuture<'a, SourceFacts> {
         Box::pin(async move {
-            let book = self.book();
+            let mut book = self.book();
+            let moved = book.moves_after.is_some_and(|looks| book.looks >= looks);
+            book.looks += 1;
             let other = book.kept.iter().find(|kept| {
                 kept.slot.connection_id == connection && kept.pipeline != subject.pipeline_id
             });
             Ok(SourceFacts {
+                server: if moved { ELSEWHERE } else { SERVER }.to_owned(),
                 database: "crm".to_owned(),
                 wal_limit_bytes: Some(1 << 30),
                 read_by: other.map(|kept| kept.pipeline),
@@ -109,6 +125,15 @@ impl Slots for Record {
         Box::pin(async move {
             let mut book = self.book();
             book.reserved.push(wanted.tables.clone());
+            // As the real one does: the record of a slot that nothing made gives way to another publication.
+            book.kept.retain(|kept| {
+                kept.pipeline != subject.pipeline_id
+                    || kept.slot.connection_id != wanted.connection_id
+                    || kept.slot.begun
+                    || kept.slot.standing != SlotStanding::Usable
+                    || (kept.slot.managed == wanted.managed
+                        && kept.slot.publication == wanted.publication)
+            });
             let there = book.kept.iter().find(|kept| {
                 kept.pipeline == subject.pipeline_id
                     && kept.slot.connection_id == wanted.connection_id
@@ -128,6 +153,7 @@ impl Slots for Record {
                     slot_name: wanted.slot_name.clone(),
                     publication: wanted.publication.clone(),
                     managed: wanted.managed,
+                    server: wanted.server.clone(),
                     database: wanted.database.clone(),
                     standing: SlotStanding::Usable,
                     begun: false,
@@ -317,7 +343,7 @@ impl Cdc {
                 json!({
                     "action": slot["action"], "connection_id": slot["connection_id"],
                     "slot_name": slot["slot_name"], "publication": slot["publication"],
-                    "database": slot["database"],
+                    "server": slot["server"], "database": slot["database"],
                 })
             })
             .collect();
@@ -490,6 +516,7 @@ async fn a_slot_is_made_only_after_a_yes_to_the_very_slot_of_the_plan() -> Falli
     assert_eq!(slot["slot_name"], name);
     assert_eq!(slot["publication"], name);
     assert_eq!(slot["publication_mode"], "managed");
+    assert_eq!(slot["server"], SERVER);
     assert_eq!(slot["tables"], json!([ITEMS, ORDERS]));
     assert_eq!(slot["wal_limit_bytes"], 1 << 30);
 
@@ -507,6 +534,8 @@ async fn a_slot_is_made_only_after_a_yes_to_the_very_slot_of_the_plan() -> Falli
         ("slot_name", json!("krishiv_other")),
         ("publication", json!("other")),
         ("action", json!("drop")),
+        ("server", json!(ELSEWHERE)),
+        ("database", json!("other")),
     ] {
         let mut wrong = yes.clone();
         wrong["slot_confirmations"][0][field] = other;
@@ -529,6 +558,7 @@ async fn a_slot_is_made_only_after_a_yes_to_the_very_slot_of_the_plan() -> Falli
 #[tokio::test]
 async fn a_deploy_that_reads_the_source_no_more_drops_the_slot_after_a_yes() -> Fallible {
     let cdc = Cdc::deployed().await?;
+    cdc.record.begun();
     cdc.files(Vec::new());
     let plan = cdc.plan().await?;
     assert_eq!(plan.body["slots"][0]["action"], "drop", "{}", plan.body);
@@ -557,6 +587,7 @@ async fn a_deploy_that_reads_the_source_no_more_drops_the_slot_after_a_yes() -> 
 #[tokio::test]
 async fn another_table_of_the_source_needs_no_confirmation() -> Fallible {
     let cdc = Cdc::deployed().await?;
+    cdc.record.begun();
     cdc.files(vec![read("crm", ORDERS), read("crm", "public.refunds")]);
     cdc.it.case.deployed().await?;
     assert_eq!(cdc.record.count(), 1);
@@ -587,6 +618,7 @@ async fn a_source_has_one_reader() -> Fallible {
             slot_name: "krishiv_other".to_owned(),
             publication: "krishiv_other".to_owned(),
             managed: true,
+            server: SERVER.to_owned(),
             database: "crm".to_owned(),
             standing: SlotStanding::Usable,
             begun: true,
@@ -607,6 +639,7 @@ async fn a_source_has_one_reader() -> Fallible {
 #[tokio::test]
 async fn the_publication_of_a_slot_does_not_change_under_it() -> Fallible {
     let cdc = Cdc::deployed().await?;
+    cdc.record.begun();
     cdc.files(vec![ChangeRead {
         publication: Some("theirs".to_owned()),
         ..read("crm", ORDERS)
@@ -666,6 +699,7 @@ async fn a_pause_says_what_it_risks_and_shows_in_the_streams() -> Fallible {
 #[tokio::test]
 async fn a_deleted_pipeline_drops_its_slot_and_comes_back_with_streams_to_sync() -> Fallible {
     let cdc = Cdc::deployed().await?;
+    cdc.record.begun();
     let name = cdc.slot_name()?;
     let bare = cdc.delete("").await?;
     assert_eq!(bare.class(), CONFIRMATION_REQUIRED, "{}", bare.body);
@@ -965,6 +999,7 @@ async fn a_detached_table_leaves_alone_and_its_end_waits_for_both_reports() -> F
 #[tokio::test]
 async fn a_deploy_adds_a_detached_table_again_only_after_the_files_left_it_out() -> Fallible {
     let cdc = Cdc::deployed().await?;
+    cdc.record.begun();
     let id = cdc.id_of(ORDERS).await?;
     let body = json!({ "source_object": ORDERS, "reason": "moved" });
     let done = cdc
@@ -1199,6 +1234,114 @@ async fn a_lost_slot_fails_its_streams_and_a_confirmed_sync_makes_it_again() -> 
         cdc.states().await?,
         [lost[0].as_str(), "public.orders resyncing"]
     );
+
+    // It is lost once more before the copy is done. The yes was to one drop, which was made.
+    cdc.ends(2, job_run).await?;
+    cdc.record.stands(SlotStanding::Lost);
+    cdc.it.started().await?;
+    assert!(cdc.told(3)?.is_empty());
+    assert_eq!(cdc.record.book().drops.len(), 1, "no second drop");
+    assert_eq!(cdc.states().await?, lost);
+    let shown = cdc.request(&request).await?;
+    assert_eq!(shown["state"], "failed");
+    assert_eq!(shown["last_error_class"], SLOT_LOST);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slot_that_no_run_made_is_confirmed_by_each_deploy() -> Fallible {
+    let cdc = Cdc::deployed().await?;
+    cdc.files(vec![read("crm", ORDERS)]);
+    let plan = cdc.plan().await?;
+    assert_eq!(actions(&plan.body["slots"]), ["create"], "{}", plan.body);
+    let without = cdc.it.case.deploy(&json!({})).await?;
+    assert_eq!(without.class(), CONFIRMATION_REQUIRED, "{}", without.body);
+
+    // It may also have another publication, as nothing of it is on the source.
+    cdc.files(vec![ChangeRead {
+        publication: Some("theirs".to_owned()),
+        ..read("crm", ORDERS)
+    }]);
+    cdc.deploy_confirmed().await?;
+    assert_eq!(cdc.record.count(), 1);
+    assert_eq!(cdc.record.book().kept[0].slot.publication, "theirs");
+    assert!(cdc.record.book().drops.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slot_made_anew_by_a_deploy_does_not_hide_the_changes_in_between() -> Fallible {
+    let (cdc, job_run) = Cdc::streaming().await?;
+    cdc.ends(0, job_run).await?;
+    // The slot went, by hand for example, and no run has started since.
+    cdc.record.stands(SlotStanding::Dropping);
+    cdc.record.dropped();
+    cdc.files(vec![
+        read("crm", ORDERS),
+        read("crm", ITEMS),
+        read("crm", "public.refunds"),
+    ]);
+    cdc.deploy_confirmed().await?;
+
+    cdc.it.started().await?;
+    let start = cdc.told_one(1)?;
+    assert_eq!(start.permission, SlotPermission::CreateConfirmed);
+    let objects: Vec<&str> = start.streams.iter().map(|s| s.object.as_str()).collect();
+    assert_eq!(objects, ["public.refunds"]);
+    assert_eq!(
+        cdc.states().await?,
+        [
+            format!("public.items failed {SLOT_LOST}"),
+            format!("public.orders failed {SLOT_LOST}"),
+            "public.refunds pending".to_owned()
+        ]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_record_of_a_failed_deploy_is_not_the_slot_of_the_live_version() -> Fallible {
+    let (cdc, job_run) = Cdc::streaming().await?;
+    cdc.ends(0, job_run).await?;
+    {
+        let mut book = cdc.record.book();
+        let kept = book.kept.first_mut().ok_or("no slot")?;
+        kept.slot.begun = false;
+        kept.slot.managed = false;
+        kept.slot.publication = "theirs".to_owned();
+        kept.made = false;
+    }
+    let request = cdc.asked_resync(ORDERS).await?;
+    let shown = cdc.request(&request).await?;
+    assert_eq!(actions(&shown["slots"]), ["create"]);
+
+    cdc.it.started().await?;
+    assert!(cdc.told(1)?.is_empty(), "nobody confirmed a slot for it");
+    cdc.confirm(&request).await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_yes_is_to_a_slot_on_one_server() -> Fallible {
+    let cdc = Cdc::planned(vec![read("crm", ORDERS)]).await?;
+    let yes = cdc.yes().await?;
+    let before = cdc.record.book().looks;
+    let without = cdc.it.case.deploy(&json!({})).await?;
+    assert_eq!(without.class(), CONFIRMATION_REQUIRED, "{}", without.body);
+    let looks = cdc.record.book().looks;
+
+    // The connection changes between the plan that the deploy makes and the record of the slot.
+    cdc.record.book().moves_after = Some(looks + (looks - before));
+    let late = cdc.it.case.deploy(&yes).await?;
+    assert_eq!(late.status, StatusCode::CONFLICT, "{}", late.body);
+    assert_eq!(cdc.record.count(), 0, "nothing was recorded");
+    assert_eq!(cdc.it.case.states().await?, ["1 pending"]);
+
+    // It has changed before the deploy.
+    let old = cdc.it.case.deploy(&yes).await?;
+    assert_eq!(old.status, StatusCode::BAD_REQUEST, "{}", old.body);
+    cdc.deploy_confirmed().await?;
+    assert_eq!(cdc.record.book().kept[0].slot.server, ELSEWHERE);
     Ok(())
 }
 
@@ -1293,6 +1436,22 @@ async fn a_slot_that_is_gone_after_the_yes_is_not_made_again_by_it() -> Fallible
 }
 
 #[tokio::test]
+async fn a_sync_makes_no_slot_on_a_server_that_was_not_told() -> Fallible {
+    let (cdc, job_run) = Cdc::streaming().await?;
+    cdc.ends(0, job_run).await?;
+    cdc.record.stands(SlotStanding::Dropping);
+    cdc.record.dropped();
+    let request = cdc.asked_resync(ORDERS).await?;
+    assert_eq!(cdc.request(&request).await?["slots"][0]["server"], SERVER);
+    cdc.record.book().moves_after = Some(0);
+    let answer = cdc.confirm(&request).await?;
+    assert_eq!(answer.class(), CONFIRMATION_REQUIRED, "{}", answer.body);
+    assert_eq!(facts(&answer, "slots")[0]["server"], ELSEWHERE);
+    assert_eq!(cdc.request(&request).await?["state"], "estimated");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_start_that_waits_for_one_slot_gives_no_permission_for_another() -> Fallible {
     let cdc = Cdc::planned(vec![read("crm", ORDERS), read("erp", "public.stock")]).await?;
     cdc.deploy_confirmed().await?;
@@ -1351,6 +1510,7 @@ async fn a_deploy_that_came_to_nothing_is_no_yes_for_the_next() -> Fallible {
                 slot_name: name.clone(),
                 publication: name.clone(),
                 managed: true,
+                server: SERVER.to_owned(),
                 database: "crm".to_owned(),
                 standing: SlotStanding::Usable,
                 begun: false,

@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::checks::{bad_field, internal};
 use crate::pipelines::Pipelines;
 use crate::plan::{FLOW_UNSUPPORTED, Planned};
-use crate::runs::{NOT_DEPLOYED, live_plan};
+use crate::runs::live_plan;
 use crate::seams::{DatasetClass, DryRun, Source, Subject};
 use crate::slot_seams::{HeldSlot, SlotStanding, Slots, WantedSlot};
 
@@ -65,6 +65,8 @@ pub struct PlannedSlot {
     pub publication: String,
     /// Who keeps the publication.
     pub publication_mode: PublicationMode,
+    /// The server it is on, as `host:port`.
+    pub server: String,
     /// The database it is in.
     pub database: String,
     /// The tables that are read through it, as `schema.table`.
@@ -85,6 +87,8 @@ pub struct SlotConfirmation {
     pub slot_name: String,
     /// The publication's name, as the plan has it.
     pub publication: String,
+    /// The server that the slot is on, as the plan has it.
+    pub server: String,
     /// The database that the slot is in, as the plan has it.
     pub database: String,
 }
@@ -95,6 +99,7 @@ impl SlotConfirmation {
             && self.connection_id == planned.connection_id
             && self.slot_name == planned.slot_name
             && self.publication == planned.publication
+            && self.server == planned.server
             && self.database == planned.database
     }
 }
@@ -107,6 +112,7 @@ impl PlannedSlot {
             slot_name: wanted.slot_name.clone(),
             publication: wanted.publication.clone(),
             publication_mode: mode_of(wanted.managed),
+            server: wanted.server.clone(),
             database: wanted.database.clone(),
             tables: wanted.tables.clone(),
             wal_limit_bytes: wanted.wal_limit_bytes,
@@ -120,6 +126,7 @@ impl PlannedSlot {
             slot_name: slot.slot_name.clone(),
             publication: slot.publication.clone(),
             publication_mode: mode_of(slot.managed),
+            server: slot.server.clone(),
             database: slot.database.clone(),
             tables: Vec::new(),
             wal_limit_bytes: None,
@@ -134,6 +141,7 @@ impl PlannedSlot {
             && self.slot_name == other.slot_name
             && self.publication == other.publication
             && self.publication_mode == other.publication_mode
+            && self.server == other.server
             && self.database == other.database
     }
 
@@ -157,6 +165,16 @@ pub(crate) struct Reads {
     pub(crate) connection: String,
     pub(crate) publication: Option<String>,
     pub(crate) tables: BTreeSet<ReadTable>,
+}
+
+impl Reads {
+    /// Whether `slot` has the publication that these are read through.
+    pub(crate) fn fit(&self, slot: &HeldSlot) -> bool {
+        match &self.publication {
+            Some(provided) => !slot.managed && slot.publication == *provided,
+            None => slot.managed,
+        }
+    }
 }
 
 /// The name of a pipeline's slots, and of the publications that Krishiv makes for them: 34 characters that
@@ -255,6 +273,7 @@ pub(crate) async fn wanted(
         publication: reads.publication.clone().unwrap_or_else(|| name.clone()),
         managed: reads.publication.is_none(),
         slot_name: name,
+        server: facts.server,
         database: facts.database,
         tables: tables.into_iter().collect(),
         wal_limit_bytes: facts.wal_limit_bytes,
@@ -297,11 +316,9 @@ pub(crate) async fn changes(
         };
     };
     let mut held = slots.of_pipeline(tx, subject).await?;
-    if held.iter().any(only_recorded) {
-        // A deploy that came to nothing left the record. Whoever deploys now has confirmed no slot yet.
-        let live = read_by_live(tx, subject.pipeline_id).await?;
-        held.retain(|slot| !only_recorded(slot) || live.contains(&slot.connection_id));
-    }
+    // Nothing of these is on the source. A deploy that came to nothing may have left the record, so it is nobody's yes to
+    // the slot that the next run makes.
+    held.retain(|slot| !only_recorded(slot));
     let mut planned = Vec::new();
     for (connection, reads) in &reads {
         let wanted = wanted(slots.as_ref(), tx, subject, *connection, reads).await?;
@@ -310,19 +327,7 @@ pub(crate) async fn changes(
             continue;
         };
         in_the_way(slot)?;
-        if slot.publication != wanted.publication || slot.managed != wanted.managed {
-            return Err(ApiError::new(
-                ErrorCode::NotReady,
-                format!(
-                    "The slot `{}` reads the publication `{}`, and the files name another one.",
-                    slot.slot_name, slot.publication
-                ),
-            )
-            .with_class(FLOW_UNSUPPORTED, None)
-            .with_hint(
-                "Deploy without the tables of this connection first, which drops the slot, and then with them.",
-            ));
-        }
+        same_publication(slot, reads)?;
     }
     let unused = held.iter().filter(|slot| {
         !reads.contains_key(&slot.connection_id)
@@ -332,18 +337,27 @@ pub(crate) async fn changes(
     Ok(planned)
 }
 
-/// Whether nothing of `slot` is on the source: no run had the permission to make it.
-fn only_recorded(slot: &HeldSlot) -> bool {
-    slot.standing == SlotStanding::Usable && !slot.begun
+/// Refuses to read through `slot` what the files read through another publication.
+fn same_publication(slot: &HeldSlot, reads: &Reads) -> Result<(), ApiError> {
+    if reads.fit(slot) {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        ErrorCode::NotReady,
+        format!(
+            "The slot `{}` reads the publication `{}`, and the files name another one.",
+            slot.slot_name, slot.publication
+        ),
+    )
+    .with_class(FLOW_UNSUPPORTED, None)
+    .with_hint(
+        "Deploy without the tables of this connection first, which drops the slot, and then with them.",
+    ))
 }
 
-/// The connections whose changes the live version of `pipeline` reads.
-async fn read_by_live(tx: &mut TenantTx, pipeline: Uuid) -> Result<BTreeSet<Uuid>, ApiError> {
-    match live_plan(tx, pipeline).await {
-        Ok((_, live)) => Ok(reads_of(&live.run, &live.sources)?.into_keys().collect()),
-        Err(e) if e.class() == Some(NOT_DEPLOYED) => Ok(BTreeSet::new()),
-        Err(e) => Err(e),
-    }
+/// Whether nothing of `slot` is on the source: no run had the permission to make it.
+pub(crate) fn only_recorded(slot: &HeldSlot) -> bool {
+    slot.standing == SlotStanding::Usable && !slot.begun
 }
 
 /// What a sync again of a table read through `connection` does with the slot there, for the live version of `subject`.
@@ -361,7 +375,9 @@ pub(crate) async fn resync_changes(
     let mut changes = Vec::new();
     if let Some(slot) = slot {
         match slot.standing {
-            SlotStanding::Usable => return Ok(changes),
+            SlotStanding::Usable if !only_recorded(slot) => return Ok(changes),
+            // The next run makes it, if it is the one that the live version reads.
+            SlotStanding::Usable => {}
             SlotStanding::Lost => changes.push(PlannedSlot::drop_of(slot)),
             SlotStanding::Dropping => {}
             SlotStanding::Orphaned => in_the_way(slot)?,
@@ -375,6 +391,9 @@ pub(crate) async fn resync_changes(
             "The deployed version does not read this source any more.",
         )
     })?;
+    if slot.is_some_and(|slot| only_recorded(slot) && reads.fit(slot)) {
+        return Ok(changes);
+    }
     let wanted = wanted(slots, tx, subject, connection, reads).await?;
     changes.push(PlannedSlot::create(&wanted));
     Ok(changes)
@@ -394,6 +413,18 @@ pub(crate) fn told(changes: &[PlannedSlot], said: &[PlannedSlot]) -> Result<(), 
     .with_class(CONFIRMATION_REQUIRED, None)
     .with_hint("Ask again for the table to be synced, and confirm the new request.")
     .with_facts(facts))
+}
+
+/// The refusal to record a slot that the confirmed plan does not have.
+fn not_as_planned(wanted: &WantedSlot) -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        format!(
+            "The replication slot `{}` or its connection changed since the plan that was confirmed.",
+            wanted.slot_name
+        ),
+    )
+    .with_hint("Look at the plan again, and deploy it.")
 }
 
 /// Refuses a slot that is on its way out.
@@ -586,8 +617,18 @@ impl Pipelines {
             .slots
             .as_ref()
             .ok_or_else(|| internal("a deployed version reads changes and nothing keeps slots"))?;
+        let held = slots.of_pipeline(tx, subject).await?;
         for (connection, reads) in &reads {
             let wanted = wanted(slots.as_ref(), tx, subject, *connection, reads).await?;
+            let there = held
+                .iter()
+                .find(|slot| slot.connection_id == *connection && !only_recorded(slot));
+            match there {
+                Some(slot) => same_publication(slot, reads)?,
+                // The run makes what is recorded here, so it must be what a person confirmed with this plan.
+                None if PlannedSlot::create(&wanted).is_in(&planned.slots) => {}
+                None => return Err(not_as_planned(&wanted)),
+            }
             slots.reserve(tx, subject, &wanted, by).await?;
         }
         Ok(())

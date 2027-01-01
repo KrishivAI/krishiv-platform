@@ -233,6 +233,7 @@ impl World {
             slot_name: format!("krishiv_{}", pipeline.simple()),
             publication: format!("krishiv_{}", pipeline.simple()),
             managed_publication: true,
+            server: "db.example.com:5432".into(),
             database: "shop".into(),
             tables: vec!["public.orders".into()],
             wal_limit_bytes: None,
@@ -631,6 +632,7 @@ async fn a_drop_that_waited_for_a_worker_has_its_whole_time_from_then() -> TestR
         .ok_or("the lost drop was not asked again")?;
     assert!(!w.take(&first).await?, "the lost one never starts");
     assert!(w.take(&second).await?);
+    assert!(!w.take(&second).await?, "handed out once");
     let done = DropEnd::Done {
         confirmed_lsn: None,
     };
@@ -682,15 +684,30 @@ async fn a_record_that_nothing_used_takes_what_the_next_deploy_asks_for() -> Tes
 }
 
 #[tokio::test]
-async fn a_slot_is_not_recorded_for_a_database_that_the_connection_left() -> TestResult {
+async fn a_slot_is_not_recorded_for_a_server_or_database_that_the_connection_left() -> TestResult {
     let w = World::new().await?;
-    let mut new = w.slot_of(w.pipeline);
-    new.database = "another".into();
-    let refused = w.reserve(&new).await?;
-    assert_eq!(
-        refused.err().map(|error| error.code()),
-        Some(ErrorCode::Conflict)
-    );
+    let new = w.slot_of(w.pipeline);
+    let database = NewSlot {
+        database: "another".into(),
+        ..new.clone()
+    };
+    let host = NewSlot {
+        server: "db2.example.com:5432".into(),
+        ..new.clone()
+    };
+    let port = NewSlot {
+        server: "db.example.com:5433".into(),
+        ..new.clone()
+    };
+    for left in [database, host, port] {
+        let refused = w.reserve(&left).await?;
+        assert_eq!(
+            refused.err().map(|error| error.code()),
+            Some(ErrorCode::Conflict),
+            "{left:?}"
+        );
+    }
+    w.reserve(&new).await??;
     Ok(())
 }
 
@@ -810,6 +827,9 @@ async fn one_pipeline_reads_a_source() -> TestResult {
     let mut tx = w.tx().await?;
     let facts = life::source_facts(&mut tx, w.at, w.connection, other.pipeline_id).await?;
     assert_eq!(facts.read_by, Some(w.pipeline));
+    assert_eq!(facts.server, "db.example.com:5432");
+    let server = life::server_of(&mut tx, w.at, w.connection).await?;
+    assert_eq!(server, Some(facts.server));
     let own = life::source_facts(&mut tx, w.at, w.connection, w.pipeline).await?;
     assert_eq!(own.read_by, None);
     tx.rollback().await?;

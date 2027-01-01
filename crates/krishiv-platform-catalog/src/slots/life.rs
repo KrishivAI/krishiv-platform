@@ -81,6 +81,8 @@ pub struct NewSlot {
     pub publication: String,
     /// Whether the platform makes the publication. It then has the slot's name.
     pub managed_publication: bool,
+    /// The server that the plan had, as `host:port`. It is compared and not kept.
+    pub server: String,
     /// The database of the source.
     pub database: String,
     /// The tables it is for, as `schema.table`.
@@ -174,15 +176,49 @@ async fn locked(
         .ok_or_else(|| gone(what))
 }
 
+/// The port of a connection that names none.
+const DEFAULT_PORT: u64 = 5432;
+
 /// What is known of a source before a slot is made on it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceFacts {
+    /// The server of the connection, as `host:port`.
+    pub server: String,
     /// The database of the connection.
     pub database: String,
     /// The log that the source may keep for a slot, when a reading of one on this connection said so.
     pub wal_limit_bytes: Option<i64>,
     /// Another pipeline that has a slot there.
     pub read_by: Option<Uuid>,
+}
+
+/// The server that `options` of a connection to a database name, as `host:port`.
+fn server_in(options: &Map<String, Value>) -> String {
+    let host = options
+        .get("host")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let port = options
+        .get("port")
+        .and_then(Value::as_u64)
+        .unwrap_or(DEFAULT_PORT);
+    format!("{host}:{port}")
+}
+
+/// The server of `connection_id`, as `host:port`; none when there is no such connection. It stays the same while a
+/// pipeline has a slot there.
+///
+/// # Errors
+/// `500` when the database fails.
+pub async fn server_of(
+    tx: &mut TenantTx,
+    at: Tenant,
+    connection_id: Uuid,
+) -> Result<Option<String>, ApiError> {
+    let connection = connections_store::get(tx, at, connection_id)
+        .await
+        .map_err(db_failed)?;
+    Ok(connection.map(|connection| server_in(&connection.options)))
 }
 
 /// What is known of the source behind `connection_id`, for the pipeline `pipeline_id`.
@@ -210,6 +246,7 @@ pub async fn source_facts(
         ));
     };
     Ok(SourceFacts {
+        server: server_in(&connection.options),
         database: database.to_owned(),
         wal_limit_bytes: store::newest_bound(tx, at, connection_id)
             .await
@@ -280,10 +317,12 @@ pub async fn reserve(tx: &mut TenantTx, by: Author, new: &NewSlot) -> Result<Uui
             .await
             .map_err(db_failed)?
             .ok_or_else(ApiError::not_found)?;
-        if now.options.get("database").and_then(Value::as_str) != Some(new.database.as_str()) {
+        if now.options.get("database").and_then(Value::as_str) != Some(new.database.as_str())
+            || server_in(&now.options) != new.server
+        {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
-                "The connection was changed to another database in the meantime.",
+                "The connection was changed to another server or database in the meantime.",
             )
             .with_hint("Look at the plan again, and deploy it."));
         }
@@ -610,8 +649,10 @@ async fn end_operation(
 }
 
 /// Hands the drop `task_id` to a worker, which must call this before it touches the source, and commit it. Answers how
-/// long the worker may take until its connection is closed. `None` when that task no longer holds the drop: the worker
-/// then leaves the source alone.
+/// long the worker may take until its connection is closed. `None` when that task no longer holds the drop, or was
+/// handed out before: the worker then leaves the source alone. Two workers with one task could otherwise run one after
+/// the other, and the later one drop the pipeline's next slot. For a worker that died the sweep asks again, as another
+/// task.
 ///
 /// The limit counts from here and not from when the drop was asked, since a task may wait for a worker for long. So
 /// the sweep never asks for a second drop, and no next slot with this name is made, while this one may be at work.
@@ -695,7 +736,7 @@ pub async fn end_drop(
 pub(super) async fn forget(tx: &mut TenantTx, at: Tenant, row: &LifeRow) -> Result<(), ApiError> {
     if row.drop_task_id.is_some() && row.drop_handed_out {
         return Err(
-            ApiError::new(ErrorCode::NotReady, "A drop of this slot is running.")
+            ApiError::new(ErrorCode::Conflict, "A drop of this slot is running.")
                 .with_hint("It ends within five minutes. Then look at the slot again."),
         );
     }

@@ -689,6 +689,7 @@ mod tests {
             slot_name: "krishiv_a".to_owned(),
             publication: "krishiv_a".to_owned(),
             publication_mode: PublicationMode::Managed,
+            server: "db.example.com:5432".to_owned(),
             database: "shop".to_owned(),
             tables: Vec::new(),
             wal_limit_bytes: None,
