@@ -18,8 +18,12 @@ describe("keptRows", () => {
   it("does not keep those of a query that had the name before", () => {
     const kept = keptRows();
     kept.of("st1", late, "sqry_a/1");
-    // Until the new run says what it ran, they may be its own.
+    // A dashboard's run does not say what it reads: they may be its own.
     expect(kept.of(undefined, late)(rows, last("st1"))).toBe(rows);
+    // One that starts has not read it yet, then it has and waits for its statement.
+    expect(kept.of(undefined, late, "")(rows, last("st1"))).toBeUndefined();
+    expect(kept.of(undefined, late, "sqry_b/1")(rows, last("st1"))).toBeUndefined();
+    expect(kept.of(undefined, late, "sqry_a/1")(rows, last("st1"))).toBe(rows);
     expect(kept.of("st2", late, "sqry_a/1")(rows, last("st1"))).toBe(rows);
     expect(kept.of("st3", late, "sqry_b/1")(rows, last("st1"))).toBeUndefined();
   });

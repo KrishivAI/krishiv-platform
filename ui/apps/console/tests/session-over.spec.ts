@@ -42,17 +42,28 @@ async function open(page: Page, path: string, change: (page: Page) => Promise<vo
 }
 
 for (const { what, path, change } of PAGES) {
-  test(`${what}: signing out asks no more than once`, async ({ page }) => {
+  test(`${what}: signing out asks once, before the session ends, and then nothing holds the page`, async ({ page }) => {
     await open(page, path, change);
-    let asked = 0;
-    page.on("dialog", (dialog) => {
-      asked += 1;
-      void dialog.accept();
+    const calls: string[] = [];
+    page.on("request", (r) => {
+      if (r.url().endsWith("/auth/sign-out")) calls.push("sign-out");
     });
+    let answer = false;
+    page.on("dialog", (dialog) => {
+      calls.push(dialog.type());
+      void (answer ? dialog.accept() : dialog.dismiss());
+    });
+    const signOut = page.getByRole("menuitem", { name: "Sign out", exact: true });
+    const at = page.url();
     await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
-    await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+    await signOut.click();
+    await expect.poll(() => calls).toEqual(["confirm"]);
+    expect(page.url()).toBe(at);
+    // The menu is still open.
+    answer = true;
+    await signOut.click();
     await expect(page).toHaveURL(/\/login$/);
-    expect(asked).toBe(1);
+    expect(calls).toEqual(["confirm", "confirm", "sign-out"]);
   });
 
   test(`${what}: a session that ended opens the sign-in page without a question`, async ({ page }) => {

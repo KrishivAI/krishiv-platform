@@ -176,7 +176,12 @@
       />
     </div>
   {/if}
-  <RowsTo ws={pinned} {to} {tried} missing={create.error instanceof NoSuchTable ? create.variables?.table : undefined} />
+  <RowsTo
+    ws={pinned}
+    {to}
+    {tried}
+    missing={create.error instanceof NoSuchTable ? create.variables?.table : undefined}
+  />
   <ComputeSelect
     {ws}
     {idIn}

@@ -294,11 +294,34 @@ test("the preview of a query made again under its name does not show the rows of
   const next = { id: "st-slow", compute: "bi", submitted_at: NOW };
   overrides[`POST ${WS}/statements`] = { json: { ...next, state: "queued" } };
   overrides[`GET ${WS}/statements/st-slow`] = { json: { ...next, state: "running" } };
-  const asked = page.waitForRequest((r) => r.url().endsWith("/statements/st-slow"));
+  // Each step is held: the read of the query, the submission, and then the statement runs.
+  const hold = async (url: string) => {
+    let letGo = () => {};
+    const held = new Promise<void>((done) => (letGo = done));
+    await page.route(`**${url}`, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    return letGo;
+  };
+  const read = await hold(`${WS}/saved-queries/${again}`);
+  const submit = await hold(`${WS}/statements`);
+  const noOld = async () => {
+    await expect(dialog.getByText(/^Loading /)).toBeAttached();
+    await expect(dialog.getByText("Lindqvist AB")).toHaveCount(0);
+  };
+  const reading = page.waitForRequest((r) => r.url().endsWith(`/saved-queries/${again}`));
   await dialog.getByRole("button", { name: "Run" }).click();
+  await reading;
+  await noOld();
+  const submitting = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/statements"));
+  read();
+  await submitting;
+  await noOld();
+  const asked = page.waitForRequest((r) => r.url().endsWith("/statements/st-slow"));
+  submit();
   await asked;
-  await expect(dialog.getByText(/^Loading /)).toBeAttached();
-  await expect(dialog.getByText("Lindqvist AB")).toHaveCount(0);
+  await noOld();
 });
 
 test("a table waits for the end of its run: until then the query may be one that writes", async ({ page }) => {

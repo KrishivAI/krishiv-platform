@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { readDashboard } from "./document.ts";
-import { ranFor } from "./ran.ts";
+import { draftRun, ranFor } from "./ran.ts";
 
 const doc = (sql: string, more: object = {}) =>
   readDashboard({
@@ -33,5 +33,15 @@ describe("ranFor", () => {
     for (const other of [{ time_range: "last_24h" }, { compute: "etl" }])
       expect(ranFor(run(4), { 4: doc("SELECT 1", other) }, three, panel)).toBeUndefined();
     expect(ranFor(undefined, { 3: three }, three, panel)).toBeUndefined();
+  });
+});
+
+describe("draftRun", () => {
+  it("says what a run reads before it has a statement", () => {
+    expect(draftRun("a", { state: "starting", saved: "sqry_a/1" })).toEqual({ panel: "a", saved: "sqry_a/1" });
+    const run = { statement_id: "st-1" };
+    expect(draftRun("a", { state: "ran", run, saved: "sqry_a/1" })).toEqual({ panel: "a", ...run, saved: "sqry_a/1" });
+    expect(draftRun("a", { state: "parameters" })).toBeUndefined();
+    expect(draftRun("a", undefined)).toBeUndefined();
   });
 });

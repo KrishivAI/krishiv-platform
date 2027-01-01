@@ -10,9 +10,10 @@ import { complete, type Bound } from "./bind.ts";
 import type { Dashboard, PanelRun, Source } from "./document.ts";
 import { valuesOf } from "./ran.ts";
 
-/** `saved`: the saved query as it was run, by `savedMark`; an SQL text has none, nor has a query that could not be read. */
+/** `saved`: the saved query as it was run, by `savedMark`; an SQL text has none, nor has a query that could not be read.
+ * While it starts: of the query being run, `""` until that is read. */
 export type Draft =
-  | { state: "starting" }
+  | { state: "starting"; saved?: string | undefined }
   /** It reads a name that nothing here gives a value. */
   | { state: "parameters"; saved?: string | undefined }
   | { state: "ran"; run: Omit<PanelRun, "panel" | "saved">; saved?: string | undefined };
@@ -62,11 +63,14 @@ export class Drafts {
     const key = this.keyOf(source, compute, d);
     if (this.#held[key]?.state === "starting") return;
     this.#asked[JSON.stringify(source)] = true;
-    this.#keep(key, { state: "starting" });
+    this.#keep(key, { state: "starting", saved: source.type === "saved_query" ? "" : undefined });
     let saved: string | undefined;
     try {
       let query: Bound | null = source.type === "sql" ? { text: source.sql, parameters: {} } : null;
-      if (source.type === "saved_query") ({ saved, bound: query } = await this.#read(source.name, d));
+      if (source.type === "saved_query") {
+        ({ saved, bound: query } = await this.#read(source.name, d));
+        this.#keep(key, { state: "starting", saved });
+      }
       if (!complete(query)) {
         this.#keep(key, { state: "parameters", saved });
         return;
