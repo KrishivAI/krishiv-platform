@@ -200,6 +200,29 @@ test.describe("live changes", () => {
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 
+  test("the tables no longer read say when they could not be read, and a page without rows leads on", async ({
+    page,
+  }) => {
+    const REMOVED = `GET ${STREAMS}?pipeline_id=pl_orders&page_size=100&state=removed`;
+    const error = { code: "unavailable", message: "Try again.", details: {}, support_id: "stub-3" };
+    const refused = { status: 503, json: { error } };
+    const more = {
+      // The console asks three times before it says so.
+      [REMOVED]: [refused, refused, refused, { json: { items: [], next_page_token: "r2" } }],
+      [`${REMOVED}&page_token=r2`]: { json: { items: [GONE] } },
+    };
+    await open(page, `${PAGE}?tab=streams`, served([LIVE], more));
+    await expect(page.getByRole("list", { name: "Tables read live" }).getByRole("listitem")).toHaveCount(1);
+    await expect(page.getByRole("heading", { level: 2, name: "No longer read" })).toBeVisible();
+    const again = page.getByRole("button", { name: "Try again" });
+    await fitsEverywhere(page, again);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await again.click();
+    await expect(again).toHaveCount(0);
+    await page.getByRole("button", { name: "Load more" }).click();
+    await expect(page.getByRole("list", { name: "No longer read" })).toContainText("public.carts");
+  });
+
   test("a table's page shows its history, and words it does not know as they are", async ({ page }) => {
     await open(page, `${PAGE}?tab=streams&stream=${STUCK.id}`, served([STUCK]));
     const rows = page.getByRole("region", { name: "What happened" }).getByRole("row");

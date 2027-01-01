@@ -35,6 +35,9 @@
   const rows = $derived(read.data?.pages.flatMap((p) => p.items) ?? []);
   const past = $derived(gone.data?.pages.flatMap((p) => p.items) ?? []);
   const holder = $derived(holdsTheLog(rows));
+  /** A list whose first page was not read has no row to show. */
+  const failed = $derived(read.isError && !read.isFetchNextPageError && rows.length === 0);
+  const goneFailed = $derived(gone.isError && !gone.isFetchNextPageError && past.length === 0);
 
   const number = (n: number) => new Intl.NumberFormat(locale()).format(n);
   function line(s: Stream): string {
@@ -79,7 +82,7 @@
 <div class="stack">
   {#if read.isPending}
     <Loading lines={4} />
-  {:else if read.isError && !read.isFetchNextPageError && rows.length === 0}
+  {:else if failed}
     <ErrorState read error={read.error} onRetry={() => void read.refetch()} />
   {:else}
     {#if holder}
@@ -101,11 +104,17 @@
     {/if}
     <More list={read} label={pages.loadMore()} />
   {/if}
-  {#if past.length > 0}
+  <!-- While the list above failed, its error stands for both. Nothing is said while this one loads: most pipelines
+       have no such table, and its title would come and go. -->
+  {#if past.length > 0 || gone.hasNextPage || (goneFailed && !failed && !read.isPending)}
     <section class="stack">
       <h2>{m.removedTitle()}</h2>
-      <div>{@render list(m.removedTitle(), past)}</div>
-      <More list={gone} label={pages.loadMore()} />
+      {#if goneFailed}
+        <ErrorState read error={gone.error} onRetry={() => void gone.refetch()} />
+      {:else}
+        {#if past.length > 0}<div>{@render list(m.removedTitle(), past)}</div>{/if}
+        <More list={gone} label={pages.loadMore()} />
+      {/if}
     </section>
   {/if}
 </div>
