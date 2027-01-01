@@ -11,18 +11,20 @@ const THEIRS = "ws_01jde6x3rgf8xsrbaebxn7q37c";
 const REFUSED = ["w", "x", "run", "job", "one", "job_1", "x"];
 const clients: QueryClient[] = [];
 
-/** A client where a page shows the job that was read at `/w/acme`, or had shown it; each later read stays on its way. */
-function opened(readAt: number, { shown = true } = {}) {
+/** A client where a page shows the job that was read at `/w/<ws>`, or had shown it; each later read stays on its way. */
+function opened(ws: string, { shown = true } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity, retry: false } } });
   clients.push(client);
   client.mount();
-  const queryKey = jobKeys.job("acme", "job_2");
-  client.setQueryData(queryKey, { id: "job_2", name: "nightly" }, { updatedAt: readAt });
+  const queryKey = jobKeys.job(ws, "job_2");
+  client.setQueryData(queryKey, { id: "job_2", name: "nightly" });
   const queryFn = vi.fn(() => new Promise<never>(() => undefined));
   if (shown) new QueryObserver(client, { queryKey, queryFn }).subscribe(() => undefined);
   return { client, queryFn, now: () => client.getQueryData(queryKey) };
 }
-const whose = (held: { id: string; since: number } | undefined) => vi.spyOn(workspaceIds, "held").mockReturnValue(held);
+/** The workspaces that the name `acme` has stood for; an id is its own. */
+const acmeWas = (...was: string[]) =>
+  vi.spyOn(workspaceIds, "stoodFor").mockImplementation((ws, id) => ws === id || (ws === "acme" && was.includes(id)));
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -30,37 +32,48 @@ afterEach(() => {
 });
 
 describe("a query's job that is gone", () => {
+  // `null`, not `undefined`: the job's editor keeps its form for a read that was only started anew.
   it.each([
-    ["this workspace's", { id: OURS, since: 5 }],
-    ["nobody's by the last list", undefined],
-  ])("hides a job open under a name that is %s", (_, held) => {
-    whose(held);
-    const page = opened(10);
+    ["by the workspace's name", "acme", [OURS]],
+    ["by its name that is another workspace's by now, whenever the answer came", "acme", [OURS, THEIRS]],
+    ["by its id", OURS, []],
+  ])("hides an open job that was read %s", (_, ws, was) => {
+    acmeWas(...was);
+    const page = opened(ws);
     forgetJobsOf(page.client, OURS, REFUSED, undefined);
     expect(page.now()).toBeNull();
     expect(page.queryFn).toHaveBeenCalledTimes(1);
   });
 
-  it("hides a job that was read before its workspace's name became another's", () => {
-    whose({ id: THEIRS, since: 20 });
-    const page = opened(10);
-    forgetJobsOf(page.client, OURS, REFUSED, undefined);
-    expect(page.now()).toBeUndefined();
-    expect(page.queryFn).toHaveBeenCalledTimes(1);
-  });
-
-  it("keeps another workspace's open job on the page while it is read again", () => {
-    whose({ id: THEIRS, since: 5 });
-    const page = opened(10);
+  it.each([
+    ["by its name", "acme"],
+    ["by its id", THEIRS],
+  ])("neither hides nor reads again another workspace's open job, read %s", (_, ws) => {
+    acmeWas(THEIRS);
+    const page = opened(ws);
     forgetJobsOf(page.client, OURS, REFUSED, undefined);
     expect(page.now()).toMatchObject({ id: "job_2" });
-    expect(page.queryFn).toHaveBeenCalledTimes(1);
+    expect(page.queryFn).not.toHaveBeenCalled();
   });
 
-  it("drops what no page shows, whosever the name is", () => {
-    whose({ id: THEIRS, since: 5 });
-    const page = opened(10, { shown: false });
+  it("hides all of it when it could not be learnt whose the job was", () => {
+    acmeWas(THEIRS);
+    const page = opened("acme");
+    forgetJobsOf(page.client, undefined, REFUSED, undefined);
+    expect(page.now()).toBeNull();
+  });
+
+  it("drops what no page shows", () => {
+    acmeWas(OURS, THEIRS);
+    const page = opened("acme", { shown: false });
     forgetJobsOf(page.client, OURS, REFUSED, undefined);
     expect(page.now()).toBeUndefined();
+  });
+
+  it("leaves out the address that was forgotten already", () => {
+    acmeWas(OURS);
+    const page = opened("acme");
+    forgetJobsOf(page.client, OURS, REFUSED, "acme");
+    expect(page.now()).toMatchObject({ id: "job_2" });
   });
 });
