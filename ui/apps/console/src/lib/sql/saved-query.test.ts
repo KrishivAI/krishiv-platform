@@ -68,6 +68,15 @@ describe("saving", () => {
     expect(api.POST).toHaveBeenCalledTimes(1);
   });
 
+  it("asks before each name whether the copy is still wanted", async () => {
+    vi.mocked(api.POST).mockRejectedValue(taken());
+    const io = savedQueryIo("w", query("late", 3, { title: "Late" }));
+    let left = 2;
+    const mine = () => (left-- > 0 ? Promise.resolve() : Promise.reject(new Error("dropped")));
+    await expect(io.write("query:late", "SELECT 2", undefined, mine)).rejects.toThrow("dropped");
+    expect(api.POST).toHaveBeenCalledTimes(2);
+  });
+
   it("does not try again after another refusal", async () => {
     vi.mocked(api.POST).mockRejectedValue(new ApiError(403, undefined));
     await expect(createSavedQuery("w", "Late", "SELECT 1", new Map())).rejects.toMatchObject({ status: 403 });

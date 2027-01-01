@@ -67,6 +67,12 @@ it("goes on for the same person after a new sign-in, and stops for another one",
   await expect(early()).rejects.toThrow("Another person is signed in.");
 });
 
+it("goes on when its own read is the first to say who is signed in", async () => {
+  const same = person.samePerson();
+  person.readPersonBy(() => Promise.resolve(person.personIs({ id: "asha" })));
+  await same();
+});
+
 it("does not call one that stopped", () => {
   let other = 0;
   person.onOtherPerson(() => other++)();

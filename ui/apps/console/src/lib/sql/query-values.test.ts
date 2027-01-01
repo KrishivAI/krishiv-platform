@@ -22,6 +22,23 @@ describe("QueryValues", () => {
     expect(v.forJob("SELECT `v`:amount, :amount").sql).toBe("SELECT `v`:amount, CAST(:amount AS BIGINT)");
   });
 
+  it("tells a field after a name from a value after a word of SQL, as the engine does", () => {
+    const v = new QueryValues([p("amount", "long")]);
+    for (const field of ["v :amount", "t.v :amount", "v:amount", "CASE WHEN a THEN b END :amount", "1 :amount"])
+      expect(v.used(`SELECT ${field} FROM t`), field).toEqual([]);
+    for (const read of [
+      "SELECT :amount",
+      "SELECT a FROM t LIMIT :amount",
+      "SELECT a BETWEEN 1 AND :amount",
+      "SELECT CASE WHEN a THEN :amount ELSE 1 END",
+      "SELECT a FROM t WHERE a like :amount",
+      "SELECT 'a' :amount",
+      "SELECT a + :amount",
+      "SELECT a -- v\n, :amount",
+    ])
+      expect(v.used(read), read).toHaveLength(1);
+  });
+
   it("takes a parameter after a hint", () => {
     const v = new QueryValues([p("amount", "long", "5")]);
     for (const sql of ["SELECT /*+ BROADCAST(t) */ :amount FROM t", "SELECT /*+ COALESCE(1) */ /* a */ :amount FROM t"])

@@ -59,6 +59,10 @@
     for (const path in ids) delete ids[path];
     asks = [];
   });
+  // On a server without files a new query's text is kept in this window only, also while another page shows.
+  globalThis.addEventListener?.("beforeunload", (e) => {
+    if (Object.values(draftSaves).some((a) => a.unsaved)) e.preventDefault();
+  });
 </script>
 
 <script lang="ts">
@@ -423,8 +427,8 @@
     let at = f;
     const a: Autosave = new Autosave({
       io: {
-        write: (path, text, token) =>
-          target.io ? target.io.write(path, text, token) : writeFile(w, path, text, token),
+        write: (path, text, token, mine) =>
+          target.io ? target.io.write(path, text, token, mine) : writeFile(w, path, text, token),
       },
       starter: starterOf(w, starter()),
       onState: (st, error) => {
@@ -716,8 +720,8 @@
   beforeNavigate((nav) => {
     const { willUnload, cancel, to } = nav;
     if (willUnload) {
-      // The new query too when a file shows: on a server without files its text is kept in this window only.
-      if (save?.unsaved || Object.values(draftSaves).some((a) => a.unsaved)) cancel();
+      // The new queries are asked for above, whatever page shows.
+      if (save?.unsaved) cancel();
       return;
     }
     const a = save;
@@ -1032,6 +1036,13 @@
     try {
       await same();
       if (token !== runToken) return;
+      // Cancelled before it was sent: nothing runs.
+      if (cancelQueued === token) {
+        runId = undefined;
+        cancelQueued = undefined;
+        cancelling = false;
+        return;
+      }
       const st = await runStatement(ws, p.text, p.compute, { tag: p.tag, parameters: p.parameters });
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);

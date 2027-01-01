@@ -30,16 +30,36 @@ const TYPES: Record<string, { sql: string; is: (text: string) => boolean; ask: (
 /** A type of a later server binds as text. */
 const typeOf = (p: QueryParameter) => TYPES[p.type] ?? TYPES.string!;
 
-/** Where `sql` reads `:name`: not in `::name`, nor in the field of a variant (`v:name`, `` `v`:name ``, `f(v) :name`). */
+/** The words a value may follow, as the engine has them (`parameter_markers` of its parser): its reserved words, those
+ * that start a clause and its operators. After any other word, and after `END`, `:name` is a field. */
+const BEFORE_VALUE = new Set(
+  (
+    "all and anti any as authorization between both by call case cast check cluster collate collation collations " +
+    "column constraint create cross current_date current_path current_schema current_time current_timestamp " +
+    "current_user default distinct distribute div else escape except execute false fetch filter for foreign from " +
+    "full grant group having ilike in inner intersect interval into is join lateral leading left like limit minus " +
+    "natural not null offset on only or order outer overlaps pivot primary qualify recursive references regexp " +
+    "right rlike select semi session_user set some sort sql table tablesample then time to trailing union unique " +
+    "unknown unpivot user using values watermark when where window with within"
+  ).split(" "),
+);
+
+/** Where `sql` reads `:name`: not in `::name`, nor in the field of a variant (`v:name`, `v :name`, `` `v`:name ``,
+ * `f(v) :name`). */
 function reads(sql: string, name: string): number[] {
   // What a hint ends with is not a value: `/*+ BROADCAST(t) */ :name`.
   const code = codeOf(sql, ";");
   return [...code.matchAll(new RegExp(`(?<![\\w:]):${name}\\b`, "g"))]
     .map((found) => found.index)
     .filter((at) => {
-      // A value has ended before a field. Quoted text is blanked in `code` but for its first place.
-      const before = code.slice(0, at).trimEnd().length - 1;
-      return !/[)\]`"']/.test(sql[before] ?? "");
+      // A value has ended before a field.
+      const before = code.slice(0, at).trimEnd();
+      const last = before.length - 1;
+      // Quoted text is blanked in `code` but for its first place. A name has fields; a text goes on with a value.
+      if (code[last] !== sql[last]) return !/[`"]/.test(sql[last] ?? "");
+      if (/[)\]]$/.test(before)) return false;
+      const word = /[\p{L}\p{N}_]+$/u.exec(before)?.[0];
+      return word === undefined || BEFORE_VALUE.has(word.toLowerCase());
     });
 }
 

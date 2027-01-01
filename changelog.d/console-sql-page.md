@@ -48,3 +48,8 @@
   that was about to be sent. Changes to a query that a project manages can be saved as a copy. "Run again" shows the
   text it opened, not the query that was open last. A value after a hint (`/*+ … */ :amount`) is bound, and a schedule
   answered late stays with a query that was opened again and saved meanwhile.
+- Fixed: a run, a save, a schedule or a copy that is cancelled before it was sent is not sent any more. The browser also
+  asks before it drops an unsaved new query while another page shows. A value is asked for after a word of SQL
+  (`LIMIT :amount`) and not for the field of a variant written with a space (`v :amount`). After a sign-out the console
+  really asks who is signed in, and the sessions and tokens of the person before are not shown to the next one. In a
+  table's Data, Cancel no longer reaches for the run before.

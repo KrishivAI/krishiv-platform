@@ -40,7 +40,7 @@ export async function openText(ws: string, masked: string | null | undefined, mi
     return written.path;
   } catch (e) {
     if (!(e instanceof FilesNotServed)) throw e;
-    await mine(e);
+    await mine();
     draftAsked.add(ws);
     addToDraft(ws, text);
     return DRAFT;

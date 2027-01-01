@@ -21,7 +21,7 @@
   } from "#lib/jobs/form.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import ScheduleFields from "#lib/jobs/ScheduleFields.svelte";
-  import { sameSession } from "#lib/person.ts";
+  import { unlessClosed } from "./closed.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -81,9 +81,10 @@
     };
   }
   type Sent = ReturnType<typeof sentNow>;
+  const open = unlessClosed();
   const create = createMutation(() => ({
     mutationFn: async (sent: Sent) => {
-      const mine = sameSession();
+      const mine = open.check();
       await tableIsThere(client, sent.ws, sent.table);
       await mine();
       return body(await api.POST("/api/v1/w/{ws}/jobs", { params: { path: { ws: sent.ws } }, body: sent.job }));
@@ -126,7 +127,7 @@
   action={create.isPending ? m.scheduling() : m.schedule()}
   busy={create.isPending}
   onsubmit={submit}
-  {onclose}
+  onclose={() => open.close(onclose)}
   notice={refused ? notice : undefined}
 >
   <Field label={m.name()} error={problems["/name"]}>
