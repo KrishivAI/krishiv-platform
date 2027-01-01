@@ -247,8 +247,11 @@ pub struct SandboxSpec {
     pub egress: Egress,
     /// What it may reach inside the cell. Empty with [`Egress::DenyAll`].
     pub in_cell_endpoints: Vec<InCellEndpoint>,
-    /// Who may open its data channel and port; nobody without one.
+    /// Who may open its data channel and port; nobody without one, but for `manager_files`.
     pub ingress_from: Option<IngressRole>,
+    /// Whether the sandbox manager opens the data channel of this [`Profile::Task`], to put the files its command reads
+    /// and to take the files it leaves. The port stays closed.
+    pub manager_files: bool,
     /// What the control channel opens with the first time.
     pub bootstrap: BootstrapCredential,
     /// How long it may be idle, in whole seconds. The manager enforces it.
@@ -299,6 +302,9 @@ pub enum SpecProblem {
     /// A session nobody may reach, or a task somebody may.
     #[error("a session names who reaches it and a task nobody")]
     Ingress,
+    /// A session whose data channel the manager opens: it is the ingress role's alone.
+    #[error("the manager moves files of a task only")]
+    ManagerFiles,
     /// An in-cell endpoint with port 0, or with the name of another one.
     #[error("the in-cell endpoint `{0}` has no port or is named twice")]
     Endpoint(String),
@@ -356,6 +362,9 @@ impl SandboxSpec {
         self.validate_limits()?;
         if self.ingress_from.is_some() != (self.profile == Profile::Session) {
             return Err(SpecProblem::Ingress);
+        }
+        if self.manager_files && self.profile != Profile::Task {
+            return Err(SpecProblem::ManagerFiles);
         }
         if self.local_user == Some(0) {
             return Err(SpecProblem::Root);
@@ -452,6 +461,7 @@ impl SandboxSpec {
             egress,
             in_cell_endpoints,
             ingress_from,
+            manager_files,
             bootstrap: _,
             idle_limit,
             hard_limit_at,
@@ -524,6 +534,10 @@ impl SandboxSpec {
         });
         h.bytes(&hard_limit_at.as_nanosecond().to_be_bytes());
         h.option(local_user.as_ref(), |h, uid| h.number(u64::from(*uid)));
+        // Only when it is set: the specs from before this field keep their hash.
+        if *manager_files {
+            h.text("manager_files");
+        }
         h.finish()
     }
 }
@@ -691,6 +705,7 @@ mod tests {
                 port: 15002,
             }],
             ingress_from: Some(IngressRole::KernelRelay),
+            manager_files: false,
             bootstrap: BootstrapCredential::new("hidden-bootstrap".into()),
             idle_limit: Some(Duration::from_secs(3600)),
             hard_limit_at: Timestamp::UNIX_EPOCH,
@@ -711,6 +726,11 @@ mod tests {
     fn a_session_and_a_task_are_accepted() {
         assert_eq!(session().validate(), Ok(()));
         assert_eq!(task().validate(), Ok(()));
+        let with_files = SandboxSpec {
+            manager_files: true,
+            ..task()
+        };
+        assert_eq!(with_files.validate(), Ok(()));
         let alone = SandboxSpec {
             egress: Egress::DenyAll,
             in_cell_endpoints: Vec::new(),
@@ -778,6 +798,7 @@ mod tests {
             ),
             (|s| s.egress = Egress::DenyAll, SpecProblem::DeniedEndpoints),
             (|s| s.ingress_from = None, SpecProblem::Ingress),
+            (|s| s.manager_files = true, SpecProblem::ManagerFiles),
             (|s| s.local_user = Some(0), SpecProblem::Root),
         ];
         for (change, problem) in cases {
@@ -1007,6 +1028,7 @@ mod tests {
             ("disk", |s| s.size.disk_bytes += 1),
             ("no command arguments", |s| s.command = Some(Vec::new())),
             ("command", |s| s.command = Some(vec!["ab".into()])),
+            ("manager files", |s| s.manager_files = true),
             ("command split", |s| {
                 s.command = Some(vec!["a".into(), "b".into()]);
             }),
