@@ -29,7 +29,7 @@ use crate::api::DeployPipeline;
 use crate::checks::{bad_field, internal, not_found, sql_error};
 use crate::copies::graph::{origin, schemas};
 use crate::copies::touch;
-use crate::datasets::{bind_table, retire, write_datasets};
+use crate::datasets::{bind_table, now_live, retire, write_datasets};
 use crate::pipelines::{
     Pipelines, Row, Target, VERSION_SELECT, Which, denied, next_number, not_by_project, version_of,
 };
@@ -309,7 +309,8 @@ impl Pipelines {
                     .await?
             }
         };
-        self.bind(deploys, lock, &subject, &version).await?;
+        self.bind(deploys, lock, &subject, &version, caller.principal_id)
+            .await?;
         lock.check().await.map_err(store_error)?;
         Ok((subject, version))
     }
@@ -574,15 +575,16 @@ impl Pipelines {
     }
 
     /// Step 4: writes down the sources of `version` and makes its missing tables. It can be repeated. A refusal is kept
-    /// with the version, which waits for a person; any other error leaves it to the sweeper.
+    /// with the version, which waits for a person; any other error leaves it to the sweeper. `by` is who deploys it.
     pub(crate) async fn bind(
         &self,
         deploys: &Deploys,
         lock: &mut SessionLock,
         subject: &Subject,
         version: &Version,
+        by: Uuid,
     ) -> Result<(), ApiError> {
-        let made = self.bind_once(deploys, lock, subject, version).await;
+        let made = self.bind_once(deploys, lock, subject, version, by).await;
         let why = match &made {
             Ok(()) => None,
             Err(e) if refused(e) => Some(kept(e)),
@@ -612,6 +614,7 @@ impl Pipelines {
         lock: &mut SessionLock,
         subject: &Subject,
         version: &Version,
+        by: Uuid,
     ) -> Result<(), ApiError> {
         let planned = version
             .plan
@@ -631,13 +634,14 @@ impl Pipelines {
             .await?;
         if origin(&mut tx, subject).await?.is_some() {
             // The plan asked too, but the right may have gone since, and the schemas are only made here.
-            let owner = Caller {
-                org_id: subject.org_id,
-                principal_id: subject.owner,
-            };
             self.copying()?
                 .targets
-                .make(&mut tx, &owner, subject, &schemas(&planned.run)?)
+                .make(
+                    &mut tx,
+                    &makers(by, subject),
+                    subject,
+                    &schemas(&planned.run)?,
+                )
                 .await?;
         }
         write_datasets(&mut tx, subject, &planned.run.members).await?;
@@ -674,6 +678,21 @@ impl Pipelines {
         }
         Ok(())
     }
+}
+
+/// Who needs the right to make the schemas of a copy that `by` deploys: that person, and the owner, who gets them.
+pub(crate) fn makers(by: Uuid, subject: &Subject) -> Vec<Caller> {
+    let mut makers = vec![by];
+    if by != subject.owner {
+        makers.push(subject.owner);
+    }
+    makers
+        .into_iter()
+        .map(|principal_id| Caller {
+            org_id: subject.org_id,
+            principal_id,
+        })
+        .collect()
 }
 
 /// Makes `dataset_sources` hold the sources of `planned`. A source that is no longer read keeps its row, retired, once
@@ -846,6 +865,7 @@ pub(crate) async fn go_live(
     if let Some(plan) = version.plan.clone() {
         retire(tx, subject.pipeline_id, &Planned::of(plan)?.run.members).await?;
     }
+    now_live(tx, subject.pipeline_id).await?;
     touch(tx, subject.pipeline_id).await
 }
 

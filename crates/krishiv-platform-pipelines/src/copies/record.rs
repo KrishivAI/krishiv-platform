@@ -11,7 +11,7 @@
 use krishiv_platform_api::Caller;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
 
@@ -23,6 +23,7 @@ use crate::pipelines::{
 use crate::project::{Files, LIMIT_EXCEEDED, move_storage, wrong};
 use crate::runs::NOT_DEPLOYED;
 use crate::seams::CopySchemas;
+use crate::settle::DEPLOY_NOT_SENT;
 use crate::storage::StorageUri;
 
 /// The class of a copy of a pipeline that is a copy itself.
@@ -193,7 +194,8 @@ impl Pipelines {
     }
 
     /// Brings a deleted copy back with its id, folder and schemas, on the version that runs now.
-    /// What it builds stays as it was where the call chooses nothing.
+    /// What it builds stays as it was where the call chooses nothing. One that was paused or has triggers is paused, so
+    /// that a deploy starts nothing by itself.
     async fn bring_back(
         &self,
         tx: &mut TenantTx,
@@ -211,12 +213,20 @@ impl Pipelines {
         let files = Hashed::of(files).await?;
         let version = Uuid::now_v7();
         let number = next_number(tx, id).await?;
-        // What it had deployed is not what it has now: it runs again once the version made here is deployed.
+        // What it had deployed is not what it has now: it runs again once the version made here is deployed. A deploy
+        // that never ended failed, or the next one that fails would open it again.
         sqlx::query(
-            "UPDATE pipeline_versions SET state = 'superseded', deploy_ended_at = coalesce(deploy_ended_at, now()) \
-             WHERE pipeline_id = $1 AND state IN ('pending', 'live', 'diverged')",
+            "UPDATE pipeline_versions SET deploy_ended_at = coalesce(deploy_ended_at, now()), \
+             state = CASE WHEN deploy_step = 5 THEN 'superseded' ELSE 'failed' END, \
+             step_error = CASE WHEN deploy_step = 5 THEN step_error ELSE $2 END \
+             WHERE pipeline_id = $1 AND (state IN ('pending', 'live', 'diverged') \
+             OR (state = 'superseded' AND deploy_step IN (3, 4)))",
         )
         .bind(id)
+        .bind(json!({
+            "class": DEPLOY_NOT_SENT,
+            "message": "The copy was deleted before this deploy ended.",
+        }))
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
@@ -224,7 +234,9 @@ impl Pipelines {
             .await?;
         sqlx::query(
             "UPDATE pipelines SET deleted_at = NULL, deleted_by = NULL, version = version + 1, updated_at = now(), \
-             engine_state = NULL, current_version_id = $2, base_version = $3, \
+             engine_state = CASE WHEN engine_state IN ('paused', 'stopped') THEN engine_state \
+             WHEN EXISTS (SELECT 1 FROM pipeline_triggers t WHERE t.pipeline_id = pipelines.id) THEN 'paused' END, \
+             current_version_id = $2, base_version = $3, \
              sampled = CASE WHEN $4 = '{}'::jsonb AND $5::jsonb IS NULL THEN sampled ELSE $5 END, \
              selection = CASE WHEN $4 = '{}'::jsonb THEN selection ELSE $4 END WHERE id = $1",
         )

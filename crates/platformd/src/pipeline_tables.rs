@@ -328,14 +328,18 @@ impl CopyTargets for CatalogTables {
     fn make<'a>(
         &'a self,
         tx: &'a mut TenantTx,
-        caller: &'a Caller,
+        callers: &'a [Caller],
         subject: &'a Subject,
         schemas: &'a BTreeSet<(String, String)>,
     ) -> SeamFuture<'a, ()> {
         Box::pin(async move {
-            let view = sight(&self.state, caller, subject.workspace_id)
-                .await
-                .map_err(refusal)?;
+            let mut views = Vec::with_capacity(callers.len());
+            for caller in callers {
+                let view = sight(&self.state, caller, subject.workspace_id)
+                    .await
+                    .map_err(refusal)?;
+                views.push(view);
+            }
             for (catalog, schema) in schemas {
                 let named = CatalogRef::Named(catalog.clone());
                 let found = store::resolve_catalog(&mut *tx, &named)
@@ -362,14 +366,21 @@ impl CopyTargets for CatalogTables {
                     }
                     return Err(schema_taken(catalog, schema));
                 }
-                let may = view
-                    .as_ref()
-                    .is_some_and(|v| v.may(Verb::Create(Kind::Schema), Object::Catalog(&found)));
-                if !may {
+                let refused = views.iter().position(|view| {
+                    !view
+                        .as_ref()
+                        .is_some_and(|v| v.may(Verb::Create(Kind::Schema), Object::Catalog(&found)))
+                });
+                if refused.is_some() || views.is_empty() {
+                    let who = if refused == Some(1) {
+                        "its owner"
+                    } else {
+                        "you"
+                    };
                     return Err(ApiError::new(
                         ErrorCode::PermissionDenied,
                         format!(
-                            "The copy needs a schema in the catalog `{catalog}`, and you may not create one there."
+                            "The copy needs a schema in the catalog `{catalog}`, and {who} may not create one there."
                         ),
                     ));
                 }

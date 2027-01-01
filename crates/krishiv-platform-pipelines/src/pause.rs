@@ -10,19 +10,20 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse as _, Response},
 };
-use krishiv_platform_api::{HttpError, audited::Attempt, idempotency, store_error};
+use krishiv_platform_api::{Caller, HttpError, audited::Attempt, idempotency, store_error};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode, PipelineUpdateId, PlatformId as _};
-use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::{
     checks::sql_error,
+    copies::CopyRow,
     deploy::subject_of,
     pipelines::{Pipelines, Row, Target, Which, by_id, denied, stored},
     record::By,
     routes::{PAUSE, RESUME},
     runs::{NOT_DEPLOYED, cancel_waiting},
+    seams::Subject,
 };
 
 /// The class of a refusal of a run because the pipeline is paused.
@@ -32,11 +33,7 @@ pub const AWAITING_OWNER: &str = "KRISHIV_PIPELINE_AWAITING_OWNER";
 
 /// Refuses a run of a pipeline that is not to run.
 pub(crate) fn may_start(row: &Row) -> Result<(), ApiError> {
-    if row
-        .copy
-        .as_ref()
-        .is_some_and(|copy| copy.expires_us <= jiff::Timestamp::now().as_microsecond())
-    {
+    if row.copy.as_ref().is_some_and(CopyRow::is_over) {
         return Err(
             ApiError::new(ErrorCode::Conflict, "This copy is past its end date.")
                 .with_hint("Extend it with `:extend`, then run it."),
@@ -53,6 +50,23 @@ pub(crate) fn may_start(row: &Row) -> Result<(), ApiError> {
     }
 }
 
+fn not_deployed() -> ApiError {
+    ApiError::new(ErrorCode::Conflict, "This pipeline is not deployed.")
+        .with_class(NOT_DEPLOYED, None)
+        .with_hint("Deploy it first. A deployed pipeline can be paused and resumed.")
+}
+
+/// Whether the pipeline has a deployed version. A copy that came back paused has none until its next deploy.
+async fn has_version(tx: &mut TenantTx, pipeline: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pipeline_versions WHERE pipeline_id = $1 AND state IN ('live', 'diverged'))",
+    )
+    .bind(pipeline)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)
+}
+
 fn awaiting_owner() -> ApiError {
     ApiError::new(
         ErrorCode::Conflict,
@@ -63,6 +77,33 @@ fn awaiting_owner() -> ApiError {
 }
 
 impl Pipelines {
+    /// Cancels the run of `subject` that has not started, with its job run, and answers which one that was. The
+    /// pipeline's row is held.
+    pub(crate) async fn cancel_unstarted(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        subject: &Subject,
+    ) -> Result<Option<Uuid>, ApiError> {
+        let waiting: Option<(Uuid, Option<Uuid>)> = sqlx::query_as(
+            "SELECT id, job_run_id FROM updates \
+             WHERE pipeline_id = $1 AND state IN ('queued', 'waiting') FOR UPDATE",
+        )
+        .bind(subject.pipeline_id)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        let Some((id, job_run)) = waiting else {
+            return Ok(None);
+        };
+        let working = self.working()?;
+        cancel_waiting(tx, (subject.org_id, subject.workspace_id, id)).await?;
+        if let Some(job_run) = job_run {
+            working.queue.cancel(tx, caller, subject, job_run).await?;
+        }
+        Ok(Some(id))
+    }
+
     /// Pauses a pipeline, or lets a paused one run again.
     pub(crate) async fn set_paused(
         &self,
@@ -115,11 +156,7 @@ impl Pipelines {
             }));
         }
         let Some(state) = row.engine_state.clone() else {
-            return Err(
-                ApiError::new(ErrorCode::Conflict, "This pipeline is not deployed.")
-                    .with_class(NOT_DEPLOYED, None)
-                    .with_hint("Deploy it first. A deployed pipeline can be paused and resumed."),
-            );
+            return Err(not_deployed());
         };
         // Whoever starts it lends it the owner's rights, so only the owner does that. A pause would hide the wait.
         if state == "awaiting_owner" && (paused || by.caller.principal_id != row.owner) {
@@ -127,30 +164,16 @@ impl Pipelines {
         }
         let next = if paused { "paused" } else { "active" };
         if state != next {
+            if !paused && !has_version(tx, row.id).await? {
+                return Err(not_deployed());
+            }
             let mut cancelled = None;
             if paused {
-                let waiting = sqlx::query(
-                    "SELECT id, job_run_id FROM updates \
-                     WHERE pipeline_id = $1 AND state IN ('queued', 'waiting') FOR UPDATE",
-                )
-                .bind(row.id)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(sql_error)?;
-                if let Some(run) = waiting {
-                    let id: Uuid = run.try_get("id").map_err(sql_error)?;
-                    let job_run: Option<Uuid> = run.try_get("job_run_id").map_err(sql_error)?;
-                    let working = self.working()?;
-                    cancel_waiting(tx, (by.caller.org_id, ws, id)).await?;
-                    let subject = subject_of(by.caller.org_id, ws, &row);
-                    if let Some(job_run) = job_run {
-                        working
-                            .queue
-                            .cancel(tx, &by.caller, &subject, job_run)
-                            .await?;
-                    }
-                    cancelled = Some(PipelineUpdateId::from_uuid(id).to_string());
-                }
+                let subject = subject_of(by.caller.org_id, ws, &row);
+                cancelled = self
+                    .cancel_unstarted(tx, &by.caller, &subject)
+                    .await?
+                    .map(|id| PipelineUpdateId::from_uuid(id).to_string());
             }
             sqlx::query("UPDATE pipelines SET engine_state = $2, updated_at = now() WHERE id = $1")
                 .bind(row.id)

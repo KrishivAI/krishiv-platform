@@ -4,13 +4,15 @@
 //! The end of copies: every copy past its end date goes to the trash with its schemas.
 
 use krishiv_platform_api::audited::{Changed, record_for};
-use krishiv_platform_api::store_error;
+use krishiv_platform_api::{Caller, store_error};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_store::restore;
 use krishiv_platform_types::{ApiError, PipelineId, PlatformId as _};
 use uuid::Uuid;
 
+use super::CopyRow;
 use crate::checks::sql_error;
+use crate::deploy::subject_of;
 use crate::pipelines::{Pipelines, Which, find};
 
 /// The audit action of a copy that ended by its date.
@@ -27,8 +29,8 @@ pub struct Ended {
 
 impl Pipelines {
     /// Puts every copy past its end date in the trash, with its schemas. A copy whose deploy runs
-    /// waits for the next look, and so does one with an open run: past its end date it starts no
-    /// other. Nothing ends while a restore holds the installation.
+    /// waits for the next look, and so does one with a run under way: past its end date it starts no
+    /// other, and one that has not started is cancelled. Nothing ends while a restore holds the installation.
     ///
     /// # Errors
     /// When the store cannot be read. A failure of one copy is in the answer instead.
@@ -77,6 +79,18 @@ impl Pipelines {
         let Some(row) = find(&mut tx, &text, Which::LiveLocked).await? else {
             return Ok(false);
         };
+        // The end date may have moved since the look, and another replica may have been first.
+        if !row.copy.as_ref().is_some_and(CopyRow::is_over) {
+            return Ok(false);
+        }
+        // A run that waits for a compute or for its turn would keep the copy for as long as that takes.
+        let owner = Caller {
+            org_id: org,
+            principal_id: row.owner,
+        };
+        let cancelled = self
+            .cancel_unstarted(&mut tx, &owner, &subject_of(org, ws, &row))
+            .await?;
         // A run starts under the pipeline's row, which is held here.
         let runs: bool = sqlx::query_scalar(
             "SELECT EXISTS (SELECT 1 FROM updates WHERE pipeline_id = $1 AND ended_at IS NULL)",
@@ -86,9 +100,11 @@ impl Pipelines {
         .await
         .map_err(sql_error)?;
         if runs {
+            if cancelled.is_some() {
+                tx.commit().await.map_err(store_error)?;
+            }
             return Ok(false);
         }
-        // The end date may have moved since the look, and another replica may have been first.
         let due = sqlx::query(
             "UPDATE pipelines SET deleted_at = now(), deleted_by = owner_principal, \
              version = version + 1, updated_at = now() \

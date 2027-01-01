@@ -21,7 +21,7 @@ use crate::api::{ChangedDataset, PipelineChanges, PipelinePlan, PlannedDataset};
 use crate::checks::{bad_field, internal, not_found, sql_error};
 use crate::copies::Copied;
 use crate::copies::graph::{origin, schemas};
-use crate::deploy::{Deploys, subject_of};
+use crate::deploy::{Deploys, makers, subject_of};
 use crate::pipelines::{Pipelines, Row, Target, Which, contents, denied, number_of};
 use crate::project::Files;
 use crate::record::By;
@@ -258,7 +258,12 @@ impl Pipelines {
             // Only for the checks below, which look at the schemas: the transaction is rolled back.
             self.copying()?
                 .targets
-                .make(&mut tx, caller, subject, &schemas(&run)?)
+                .make(
+                    &mut tx,
+                    &makers(caller.principal_id, subject),
+                    subject,
+                    &schemas(&run)?,
+                )
                 .await?;
         }
         let engine_id: Option<Uuid> =

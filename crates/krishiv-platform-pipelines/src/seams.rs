@@ -483,13 +483,13 @@ pub trait CopyTargets: Send + Sync + 'static {
     /// with its id in `schemas.copy_of`. One that is there must have that id already.
     ///
     /// # Errors
-    /// `PermissionDenied`, with the catalog, where one is missing and `caller` may not create a schema there. A
-    /// `Conflict` of the class [`NAME_TAKEN`](crate::pipelines::NAME_TAKEN) when a schema that is not this copy's has
+    /// `PermissionDenied`, with the catalog, where one is missing and one of `callers` may not create a schema there:
+    /// whoever acts comes first, then the owner when that is somebody else. A `Conflict` of the class [`NAME_TAKEN`](crate::pipelines::NAME_TAKEN) when a schema that is not this copy's has
     /// the name.
     fn make<'a>(
         &'a self,
         tx: &'a mut TenantTx,
-        caller: &'a Caller,
+        callers: &'a [Caller],
         subject: &'a Subject,
         schemas: &'a BTreeSet<(String, String)>,
     ) -> SeamFuture<'a, ()>;

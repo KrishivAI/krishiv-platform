@@ -63,6 +63,8 @@ struct World {
     rows: BTreeMap<String, u64>,
     /// The catalog that nobody may create a schema in.
     closed: Option<&'static str>,
+    /// The person who may create no schema.
+    closed_to: Option<Uuid>,
     refuses: bool,
     /// A deploy of a copy is at the gate: its plan is made, and nothing of it is bound.
     at_gate: bool,
@@ -277,7 +279,7 @@ impl CopyTargets for Twin {
     fn make<'a>(
         &'a self,
         _tx: &'a mut TenantTx,
-        _caller: &'a Caller,
+        callers: &'a [Caller],
         subject: &'a Subject,
         schemas: &'a BTreeSet<(String, String)>,
     ) -> SeamFuture<'a, ()> {
@@ -296,6 +298,15 @@ impl CopyTargets for Twin {
                         return Err(ApiError::new(
                             ErrorCode::PermissionDenied,
                             format!("You may not create a schema in `{catalog}`."),
+                        ));
+                    }
+                    None if callers
+                        .iter()
+                        .any(|by| world.closed_to == Some(by.principal_id)) =>
+                    {
+                        return Err(ApiError::new(
+                            ErrorCode::PermissionDenied,
+                            "One of them may not create a schema.",
                         ));
                     }
                     None if !binds => {}
@@ -999,6 +1010,122 @@ async fn a_right_that_goes_while_the_copy_is_deployed_makes_no_schema() -> Falli
 }
 
 #[tokio::test]
+async fn a_schema_of_a_copy_needs_the_right_of_who_deploys_and_of_its_owner() -> Fallible {
+    for owner_loses_it in [true, false] {
+        let mut orders = Orders::deployed().await?;
+        let gate = Arc::new(Semaphore::new(0));
+        orders.twin.gate = Some(gate.clone());
+        orders.copy(orders.asha, &mine()).await?;
+        assert_eq!(orders.ended().await?, "succeeded -");
+        let (id, _) = orders.row().await?;
+        orders.twin.world().changed.insert("main.sales.daily");
+
+        // Omar deploys the copy that Asha owns. The right goes when the plan was allowed.
+        let admin = orders.app_of(orders.owner, &["read", "manage"])?;
+        let at = orders.at(&PipelineId::from_uuid(id).to_string(), ":deploy");
+        let loser = if owner_loses_it {
+            orders.asha
+        } else {
+            orders.owner
+        };
+        let nothing = json!({});
+        let (refused, planned) = tokio::join!(send(&admin, "POST", &at, Some(&nothing)), async {
+            for _ in 0..600 {
+                if orders.twin.world().at_gate {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            let mut world = orders.twin.world();
+            world.closed_to = Some(loser.principal_id);
+            gate.add_permits(10);
+            world.at_gate
+        });
+        assert!(planned, "the plan was allowed");
+        let refused = refused?;
+        assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+        let world = orders.twin.world();
+        assert!(world.schemas.is_empty(), "{:?}", world.schemas);
+        assert!(world.tables.keys().all(|(of, _)| *of != id));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deploy_that_never_ended_does_not_come_back_with_its_copy() -> Fallible {
+    // Before and after another deploy took its place.
+    for left in [
+        "UPDATE pipeline_versions SET state = 'pending', deploy_step = 3, deploy_ended_at = NULL WHERE state = 'live' \
+         AND pipeline_id = $1",
+        "UPDATE pipeline_versions SET state = 'superseded', deploy_step = 4 WHERE state = 'live' AND pipeline_id = $1",
+    ] {
+        let orders = Orders::deployed().await?;
+        orders.copy(orders.asha, &mine()).await?;
+        assert_eq!(orders.ended().await?, "succeeded -");
+        let (id, _) = orders.row().await?;
+        let copy = PipelineId::from_uuid(id).to_string();
+        orders.twin.world().changed.insert("main.sales.daily");
+        orders.deploy(&copy).await?;
+        orders.sql(left, id).await?;
+
+        let app = orders.app(orders.asha)?;
+        let gone = send(&app, "DELETE", &orders.at(&copy, ""), None).await?;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+        orders.copy(orders.asha, &mine()).await?;
+        assert_eq!(orders.ended().await?, "succeeded -");
+        assert_eq!(orders.standing().await?, ["- 0"]);
+
+        orders.twin.world().refuses = true;
+        let refused = orders.refused_deploy(&app, &copy).await?;
+        assert_eq!(refused, "The engine refused it.");
+        assert_eq!(orders.standing().await?, ["- 0"], "{left}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_copy_that_was_paused_or_has_triggers_comes_back_paused() -> Fallible {
+    for paused in [true, false] {
+        let orders = Orders::deployed().await?;
+        orders.copy(orders.asha, &mine()).await?;
+        assert_eq!(orders.ended().await?, "succeeded -");
+        let (id, _) = orders.row().await?;
+        let copy = PipelineId::from_uuid(id).to_string();
+        orders.twin.world().changed.insert("main.sales.daily");
+        orders.deploy(&copy).await?;
+        orders
+            .sql(
+                if paused {
+                    "UPDATE pipelines SET engine_state = 'paused' WHERE id = $1"
+                } else {
+                    "INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) \
+                     SELECT org_id, workspace_id, gen_random_uuid(), id, 'target_lag', \
+                     '{\"seconds\": 86400}', owner_principal FROM pipelines \
+                     WHERE id = $1"
+                },
+                id,
+            )
+            .await?;
+        let app = orders.app(orders.asha)?;
+        let gone = send(&app, "DELETE", &orders.at(&copy, ""), None).await?;
+        assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+        orders.copy(orders.asha, &mine()).await?;
+        assert_eq!(orders.ended().await?, "succeeded -");
+        assert_eq!(orders.standing().await?, ["paused 0"]);
+
+        // There is nothing to run yet, and its deploy starts nothing.
+        let early = send(&app, "POST", &orders.at(&copy, ":resume"), None).await?;
+        assert_eq!(early.class(), NOT_DEPLOYED, "{}", early.body);
+        orders.deploy(&copy).await?;
+        assert_eq!(orders.standing().await?, ["paused 1"]);
+        let resumed = send(&app, "POST", &orders.at(&copy, ":resume"), None).await?;
+        assert_eq!(resumed.status, StatusCode::OK, "{}", resumed.body);
+        assert_eq!(orders.standing().await?, ["active 1"]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_deleted_copy_that_is_made_again_has_nothing_deployed() -> Fallible {
     let orders = Orders::deployed().await?;
     // A copy that chose no datasets, deployed by hand: one that chose some is built again when it comes back.
@@ -1129,6 +1256,34 @@ impl Orders {
         Err("the copy was not deployed".into())
     }
 
+    /// Deploys the copy as soon as the server is done with it, and answers why the engine refused it.
+    async fn refused_deploy(&self, app: &Router, copy: &str) -> Fallible<String> {
+        let deploys = self.twin.world().deploys;
+        for _ in 0..100 {
+            let at = self.at(copy, ":deploy");
+            let answer = send(app, "POST", &at, Some(&json!({}))).await?;
+            assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+            if self.twin.world().deploys > deploys {
+                return Ok(answer.message().to_owned());
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        Err("the engine was not asked".into())
+    }
+
+    /// Changes one row, or the rows of one pipeline.
+    async fn sql(&self, statement: &'static str, id: Uuid) -> Fallible {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.place.org, self.place.ws)
+            .await?;
+        let done = sqlx::query(statement).bind(id).execute(&mut *tx).await?;
+        assert!(done.rows_affected() > 0, "{statement}");
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// The engine's state of the copy, and how many of its versions count as deployed.
     async fn standing(&self) -> Fallible<Vec<String>> {
         self.place
@@ -1253,6 +1408,40 @@ async fn a_diff_leaves_out_a_dataset_whose_name_is_another_table_by_now() -> Fal
         }
     }
     assert_eq!(names(&orders.diff(&copy).await?).len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_diff_compares_the_tables_of_the_live_version_while_another_deploy_is_open() -> Fallible {
+    let orders = Orders::deployed().await?;
+    let (copy, schema) = orders.changed(&json!({})).await?;
+    let id = copy.parse::<PipelineId>()?.as_uuid();
+    let table = (id, format!("{schema}.orders"));
+    orders.twin.world().rows.insert(table.1.clone(), 5);
+    orders
+        .twin
+        .world()
+        .rows
+        .insert("main.sales.orders".to_owned(), 5);
+
+    // A deploy bound another table for the dataset, and is not live yet. The name still is the live one's.
+    let bound = "UPDATE pipeline_datasets SET table_id = gen_random_uuid() WHERE pipeline_id = $1 \
+                 AND name LIKE '%.orders'";
+    orders.sql(bound, id).await?;
+    let both = ["main.sales.daily", "main.sales.orders"];
+    assert_eq!(names(&orders.diff(&copy).await?), both);
+
+    // Now the name is the new table, which the live version never wrote.
+    orders
+        .twin
+        .world()
+        .tables
+        .insert(table.clone(), Uuid::now_v7());
+    assert_eq!(names(&orders.diff(&copy).await?), ["main.sales.daily"]);
+
+    // It counts once its deploy is live.
+    orders.deploy(&copy).await?;
+    assert_eq!(names(&orders.diff(&copy).await?), both);
     Ok(())
 }
 

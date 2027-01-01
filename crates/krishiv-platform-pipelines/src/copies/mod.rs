@@ -58,6 +58,11 @@ pub(crate) struct CopyRow {
 }
 
 impl CopyRow {
+    /// Whether its end date has passed: it starts no run any more.
+    pub(crate) fn is_over(&self) -> bool {
+        self.expires_us <= jiff::Timestamp::now().as_microsecond()
+    }
+
     /// The copy's columns, or `None` for a pipeline that is not a copy.
     pub(crate) fn of(row: &PgRow) -> Result<Option<Self>, sqlx::Error> {
         let Some(of) = row.try_get::<Option<Uuid>, _>("copy_of")? else {

@@ -62,7 +62,7 @@ impl Pipelines {
             return Err(not_a_copy());
         };
         let tables = &*self.deploys()?.tables;
-        let (_, mine) = live_plan(&mut tx, row.id).await?;
+        let (version, mine) = live_plan(&mut tx, row.id).await?;
         let copied = mine
             .copied
             .ok_or_else(|| internal("a version of a copy does not say what it was copied from"))?;
@@ -79,8 +79,8 @@ impl Pipelines {
         })?;
         let (mine, theirs) = (by_name(&mine.run.members), by_name(&theirs.run.members));
         let tables_of = [
-            bound(&mut tx, row.id).await?,
-            bound(&mut tx, copy.of).await?,
+            bound(&mut tx, row.id, version.id).await?,
+            bound(&mut tx, copy.of, production.id).await?,
         ];
         let sampled = copy.sample()?;
         let mut datasets = Vec::new();
@@ -116,17 +116,35 @@ fn by_name(members: &[Member]) -> BTreeMap<&str, &Member> {
         .collect()
 }
 
-/// The table of each dataset of a pipeline, as its deploy bound it.
-async fn bound(tx: &mut TenantTx, pipeline: Uuid) -> Result<BTreeMap<String, Uuid>, ApiError> {
-    let rows: Vec<(String, Uuid)> = sqlx::query_as(
-        "SELECT name, table_id FROM pipeline_datasets \
-         WHERE pipeline_id = $1 AND retired_at IS NULL AND table_id IS NOT NULL",
+/// The table of each dataset of a pipeline in its live version, which must still be `version`: the plan was read before,
+/// and another version may have other tables. What an unfinished deploy bound is not in it.
+async fn bound(
+    tx: &mut TenantTx,
+    pipeline: Uuid,
+    version: Uuid,
+) -> Result<BTreeMap<String, Uuid>, ApiError> {
+    let rows: Vec<(Option<String>, Option<Uuid>)> = sqlx::query_as(
+        "SELECT d.name, d.live_table_id FROM pipeline_versions v \
+         LEFT JOIN pipeline_datasets d ON d.org_id = v.org_id AND d.workspace_id = v.workspace_id \
+         AND d.pipeline_id = v.pipeline_id AND d.live_table_id IS NOT NULL \
+         WHERE v.id = $2 AND v.pipeline_id = $1 AND v.state = 'live'",
     )
     .bind(pipeline)
+    .bind(version)
     .fetch_all(&mut **tx)
     .await
     .map_err(sql_error)?;
-    Ok(rows.into_iter().collect())
+    if rows.is_empty() {
+        return Err(ApiError::new(
+            ErrorCode::Conflict,
+            "One of the two pipelines was deployed in the meantime.",
+        )
+        .with_hint("Ask again."));
+    }
+    Ok(rows
+        .into_iter()
+        .filter_map(|(name, table)| name.zip(table))
+        .collect())
 }
 
 /// One dataset in the copy and in production, `None` where it is not.

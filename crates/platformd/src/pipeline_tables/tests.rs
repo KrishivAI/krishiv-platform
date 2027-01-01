@@ -990,14 +990,14 @@ async fn a_copy_makes_its_schemas_once_and_leaves_those_of_others() -> TestResul
 
     async fn make(
         world: &World,
-        caller: &Caller,
+        callers: &[Caller],
         subject: &Subject,
         catalog: &str,
         schema: &str,
     ) -> Result<Result<(), ApiError>, Box<dyn Error>> {
         let mut tx = world.tx().await?;
         let wanted = BTreeSet::from([(catalog.to_owned(), schema.to_owned())]);
-        let made = CopyTargets::make(&world.tables, &mut tx, caller, subject, &wanted).await;
+        let made = CopyTargets::make(&world.tables, &mut tx, callers, subject, &wanted).await;
         if made.is_ok() {
             tx.commit().await?;
         } else {
@@ -1015,12 +1015,45 @@ async fn a_copy_makes_its_schemas_once_and_leaves_those_of_others() -> TestResul
             ..ALL
         },
     )?;
-    let error = refusal_of(make(&world, caller, subject, "main", "sales_asha").await?)?;
+    let error = refusal_of(
+        make(
+            &world,
+            std::slice::from_ref(caller),
+            subject,
+            "main",
+            "sales_asha",
+        )
+        .await?,
+    )?;
     assert_eq!(error.code(), ErrorCode::PermissionDenied);
     assert!(error.message().contains("`main`"), "{}", error.message());
 
+    // The owner of the copy must be able to make it too, whoever deploys.
     world.rules.set(world.caller.principal_id, ALL)?;
-    make(&world, caller, subject, "main", "sales_asha").await??;
+    let owner = Caller {
+        principal_id: Uuid::new_v4(),
+        ..*caller
+    };
+    world.rules.set(
+        owner.principal_id,
+        Rights {
+            create: false,
+            ..ALL
+        },
+    )?;
+    let both = [*caller, owner];
+    let error = refusal_of(make(&world, &both, subject, "main", "sales_asha").await?)?;
+    assert_eq!(error.code(), ErrorCode::PermissionDenied);
+    assert!(error.message().contains("its owner"), "{}", error.message());
+
+    make(
+        &world,
+        std::slice::from_ref(caller),
+        subject,
+        "main",
+        "sales_asha",
+    )
+    .await??;
     let mut tx = world.tx().await?;
     let row: (Uuid, Option<Uuid>) =
         sqlx::query_as("SELECT owner_id, copy_of FROM schemas WHERE name = 'sales_asha'")
@@ -1037,18 +1070,52 @@ async fn a_copy_makes_its_schemas_once_and_leaves_those_of_others() -> TestResul
             ..ALL
         },
     )?;
-    make(&world, caller, subject, "main", "sales_asha").await??;
+    make(
+        &world,
+        std::slice::from_ref(caller),
+        subject,
+        "main",
+        "sales_asha",
+    )
+    .await??;
 
     // Neither production's schema nor another copy's.
-    let error = refusal_of(make(&world, caller, subject, "main", "sales").await?)?;
+    let error = refusal_of(
+        make(
+            &world,
+            std::slice::from_ref(caller),
+            subject,
+            "main",
+            "sales",
+        )
+        .await?,
+    )?;
     assert_eq!(error.class(), Some(NAME_TAKEN));
     let other = Subject {
         pipeline_id: Uuid::new_v4(),
         ..subject.clone()
     };
-    let error = refusal_of(make(&world, caller, &other, "main", "sales_asha").await?)?;
+    let error = refusal_of(
+        make(
+            &world,
+            std::slice::from_ref(caller),
+            &other,
+            "main",
+            "sales_asha",
+        )
+        .await?,
+    )?;
     assert_eq!(error.class(), Some(NAME_TAKEN));
-    let error = refusal_of(make(&world, caller, subject, "gone", "sales_asha").await?)?;
+    let error = refusal_of(
+        make(
+            &world,
+            std::slice::from_ref(caller),
+            subject,
+            "gone",
+            "sales_asha",
+        )
+        .await?,
+    )?;
     assert_eq!(error.code(), ErrorCode::NotFound);
     Ok(())
 }

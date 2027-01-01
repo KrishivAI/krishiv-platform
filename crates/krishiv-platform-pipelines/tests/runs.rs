@@ -24,7 +24,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use axum::Router;
 use axum::http::StatusCode;
-use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send, send_with};
+use common::{ALL, Answer, Fallible, Scratch, Setup, Workspace, app, pipelines, send, send_with};
 use deployed::{Case, FILTERED, member};
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::{
@@ -496,6 +496,7 @@ fn setup(case: &Case, work: &Work, holds: &'static [&'static str]) -> Setup {
             Arc::new(work.clone()),
         )),
         calendar: Some(Arc::new(Hourly)),
+        copies: Some(Arc::<Scratch>::default()),
         ..case.fake.setup(holds)
     }
 }
@@ -743,6 +744,46 @@ async fn a_copy_past_its_end_date_starts_nothing_until_it_is_extended() -> Falli
     let longer = it.call(":extend").await?;
     assert_eq!(longer.status, StatusCode::OK, "{}", longer.body);
     it.queued().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_waits_when_its_copy_ends_is_never_started() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    it.work.shop().not_yet = true;
+    it.step(job_run).await?;
+    let asked = it.work.shop().asks.len();
+    it.past_its_end().await?;
+    it.work.shop().not_yet = false;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    assert_eq!(it.work.shop().asks.len(), asked, "the engine is not asked");
+    assert_eq!(it.last("state").await?, "cancelled");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_copy_ends_though_a_run_of_it_waits_and_not_while_one_is_under_way() -> Fallible {
+    let it = Running::new().await?;
+    let under_way = it.started().await?;
+    let waits = it.queued().await?;
+    it.past_its_end().await?;
+    let swept = it.pipelines.sweep_copies().await;
+    let swept = swept.map_err(|e| e.message().to_owned())?;
+    assert!(swept.ended.is_empty(), "{swept:?}");
+    assert!(swept.skipped.is_empty(), "{swept:?}");
+    assert_eq!(it.work.shop().cancelled, [waits]);
+    assert_eq!(it.step(under_way).await?, Progress::Running);
+
+    let it = Running::new().await?;
+    let copy = it.pipeline().await?;
+    let waits = it.queued().await?;
+    it.past_its_end().await?;
+    let swept = it.pipelines.sweep_copies().await;
+    let swept = swept.map_err(|e| e.message().to_owned())?;
+    assert_eq!(swept.ended, [copy]);
+    assert_eq!(it.work.shop().cancelled, [waits]);
+    assert_eq!(it.last("state").await?, "cancelled");
     Ok(())
 }
 
