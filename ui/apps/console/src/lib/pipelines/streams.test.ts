@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { api } from "#lib/api/client.ts";
 import {
   copiesAgain,
   eventText,
   holdsTheLog,
+  listedBy,
   reasonProblem,
   roughTime,
+  stoppedQuery,
   streamErrorText,
   streamHref,
   streamsQuery,
@@ -92,4 +95,32 @@ it("is read more often while a table moves", () => {
   expect(every("resyncing")).toBe(5_000);
   expect(every("streaming")).toBe(30_000);
   expect(streamsQuery("acme", "pl", true).refetchInterval({ state: { data: { pages: [] } } })).toBe(false);
+});
+
+describe("what the server is asked for", () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it("is every stopped table of the pipeline, however many pages they are on", async () => {
+    const answers = [
+      { items: [stream("a", { state: "failed" })], next_page_token: "t2" },
+      { items: [], next_page_token: "t3" },
+      { items: [stream("z", { state: "failed" })] },
+    ];
+    const get = vi
+      .spyOn(api, "GET")
+      .mockImplementation((() => Promise.resolve({ data: answers.shift(), response: new Response() })) as never);
+    expect((await stoppedQuery("acme", "pl_1").queryFn()).map((s) => s.id)).toEqual(["a", "z"]);
+    const asked = get.mock.calls.map((c) => (c[1] as { params: { query: object } }).params.query);
+    expect(asked).toMatchObject([
+      { pipeline_id: "pl_1", state: "failed" },
+      { page_token: "t2", state: "failed" },
+      { page_token: "t3", state: "failed" },
+    ]);
+  });
+
+  it("goes by the id of the pipeline that was read, never by its address", () => {
+    expect(listedBy({ id: "pl_1" })).toBe("pl_1");
+    expect(listedBy({ id: "pl_1", deleted_at: "2027-01-01T00:00:00Z" })).toBeUndefined();
+    expect(listedBy(undefined)).toBeUndefined();
+  });
 });

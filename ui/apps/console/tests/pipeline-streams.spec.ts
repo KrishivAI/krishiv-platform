@@ -87,6 +87,9 @@ const EVENTS = [
 const served = (streams: Stream[], more: Overrides = {}): Overrides => ({
   [`GET ${ONE}`]: { json: ORDERS },
   [`GET ${STREAMS}?pipeline_id=pl_orders&page_size=100`]: { json: { items: streams } },
+  [`GET ${STREAMS}?pipeline_id=pl_orders&page_size=100&state=failed`]: {
+    json: { items: streams.filter((s) => s.state === "failed") },
+  },
   [`GET ${STREAMS}?pipeline_id=pl_orders&page_size=100&state=removed`]: { json: { items: [GONE] } },
   ...Object.fromEntries(
     [...streams, GONE].flatMap((s) => [
@@ -124,6 +127,17 @@ test.describe("live changes", () => {
     await expect(page.getByText("KRISHIV_INGEST_MERGE_FAILED")).toBeVisible();
     await expect(page.getByText("SQLSTATE 23505, constraint orders_pkey")).toBeVisible();
     await expect(page.getByText("gets no more changes")).toHaveCount(0);
+  });
+
+  test("a pipeline opened by its name asks for its tables by its id", async ({ page }) => {
+    const byName = { [`GET ${PIPELINES}/orders_daily`]: { json: ORDERS } };
+    const stubs = await open(page, "/w/acme/pipelines/orders_daily", served([LIVE, STUCK], byName));
+    await page.getByRole("link", { name: "See why" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: "public.orders" })).toBeVisible();
+    await page.getByRole("link", { name: "Live changes" }).click();
+    await expect(page.getByRole("list", { name: "Tables read live" }).getByRole("listitem")).toHaveCount(2);
+    const asked = stubs.sent.filter((s) => s.path === STREAMS).map((s) => new URL(s.request.url()).searchParams);
+    expect(new Set(asked.map((q) => q.get("pipeline_id")))).toEqual(new Set(["pl_orders"]));
   });
 
   test("a pipeline that reads nothing live has no such tab", async ({ page }) => {

@@ -92,6 +92,16 @@ describe("a slot's row", () => {
   it("says nothing of a reader once the slot is lost", () => {
     expect(row({ wal_status: "lost", active: false }).says).toHaveLength(1);
   });
+  it("is lost when the server says so, whatever the figures say", () => {
+    const alerts = [{ kind: "lost", severity: "critical", since: null }];
+    const LOST = "Lost: its log is gone, so what reads it has missed changes and must start again";
+    expect(row({ alerts, retained_wal_bytes: 2 * GIB })).toEqual({ tone: "err", says: [LOST] });
+    expect(row({ alerts, safe_wal_size: GIB }).says).toEqual([LOST]);
+    expect(row({ alerts, checked_at: null })).toEqual({ tone: "err", says: [LOST] });
+    const ours = row({ alerts, origin: "managed", state: "active" });
+    expect(ours.says[0]).toBe(LOST);
+    expect(ours.says).not.toContain("active");
+  });
   it("shows the state of a slot that Krishiv made, also one this console does not know", () => {
     expect(row({ origin: "managed", state: "moving" }).says).toContain("moving");
   });

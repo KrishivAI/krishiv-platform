@@ -2,7 +2,16 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import { checkRequest, isOf, newAnswers, readCheck, refusedOf, verdict } from "./source-setup.ts";
+import {
+  checkRequest,
+  isOf,
+  newAnswers,
+  publicationOf,
+  publicationOk,
+  readCheck,
+  refusedOf,
+  verdict,
+} from "./source-setup.ts";
 
 const answers = (over = {}) => ({ ...newAnswers(), tables: "orders", ...over });
 
@@ -36,12 +45,26 @@ describe("what a check found", () => {
 });
 
 describe("whether an answer is still about what the form says", () => {
-  it("is so until an answer changes, whatever was accepted of the log", () => {
-    const asked = { request: checkRequest(answers(), true) };
-    expect(asked.request.allow_unbounded_wal).toBe(true);
+  it("is so until an answer changes", () => {
+    const asked = { request: checkRequest(answers()) };
     expect(isOf(asked, answers())).toBe(true);
     expect(isOf(asked, answers({ tables: "orders\nlines" }))).toBe(false);
     expect(isOf(asked, answers({ service: "other" }))).toBe(false);
+  });
+  it("is not once a log without a limit is accepted, or no longer accepted", () => {
+    const accepted = { request: checkRequest(answers({ unbounded: true })) };
+    expect(accepted.request.allow_unbounded_wal).toBe(true);
+    expect(isOf(accepted, answers({ unbounded: true }))).toBe(true);
+    expect(isOf(accepted, answers())).toBe(false);
+    expect(isOf({ request: checkRequest(answers()) }, answers({ unbounded: true }))).toBe(false);
+  });
+  it("has no name of a publication that Krishiv makes, not even one typed before", () => {
+    const managed = answers({ publication: "managed", publicationName: "" });
+    expect(publicationOf(managed)).toBeUndefined();
+    expect(publicationOk(managed)).toBe(true);
+    expect(checkRequest(managed).publication_name).toBe("krishiv");
+    expect(publicationOf(answers({ publicationName: "shop" }))).toBe("shop");
+    expect(publicationOk(answers({ publicationName: " " }))).toBe(false);
   });
   it("says an error on a field until that field is changed", () => {
     const error = new ApiError(400, {
@@ -50,12 +73,12 @@ describe("whether an answer is still about what the form says", () => {
       support_id: "s",
       details: [{ field: "publication_name", problem: "is too long" }],
     });
-    const sent = checkRequest(answers({ publicationName: "x" }), false);
+    const sent = checkRequest(answers({ publicationName: "x" }));
     expect(refusedOf(error, sent, sent)).toEqual({ publication_name: "is too long" });
-    expect(refusedOf(error, sent, checkRequest(answers({ publicationName: "x", tables: "a" }), false))).toEqual({
+    expect(refusedOf(error, sent, checkRequest(answers({ publicationName: "x", tables: "a" })))).toEqual({
       publication_name: "is too long",
     });
-    expect(refusedOf(error, sent, checkRequest(answers(), false))).toEqual({});
+    expect(refusedOf(error, sent, checkRequest(answers()))).toEqual({});
     expect(refusedOf(error, undefined, sent)).toEqual({});
   });
 });

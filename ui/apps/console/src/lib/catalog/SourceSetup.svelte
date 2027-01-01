@@ -23,6 +23,7 @@
     isOf,
     newAnswers,
     placed,
+    publicationOk,
     refusedOf,
     verdict,
     type Checked,
@@ -53,7 +54,7 @@
   let asked = $state(false);
   let role = $state("krishiv_cdc");
   let newRole = $state(true);
-  const complete = $derived(!readTables(answers.tables).problem && answers.publicationName.trim() !== "");
+  const complete = $derived(!readTables(answers.tables).problem && publicationOk(answers));
 
   let writing = $state(false);
   const write = createMutation(() => ({
@@ -69,12 +70,15 @@
     },
     onSuccess: () => (writing = false),
   }));
-  const scriptRequest = $derived<ScriptRequest>({ role, ...checkRequest(answers, false), new_role: newRole });
+  const scriptRequest = $derived<ScriptRequest>({
+    role,
+    ...checkRequest({ ...answers, unbounded: false }),
+    new_role: newRole,
+  });
   const scriptRefused = $derived(refusedOf(write.error, write.variables, scriptRequest));
   const spaced = $derived(role.trim() !== "" && role !== role.trim());
 
   let checking = $state(false);
-  let unbounded = $state(false);
   const leaving = new AbortController();
   $effect(() => () => leaving.abort());
   const check = createMutation(() => ({
@@ -83,13 +87,17 @@
     onSuccess: (found, request) => (checked = { request, found }),
     onError: (error, request) => (checked = { request, error }),
   }));
-  const request = $derived(checkRequest(answers, unbounded));
+  const request = $derived(checkRequest(answers));
   const checkRefused = $derived(refusedOf(checked?.error, checked?.request, request));
   const noRole = $derived(
     checked?.error instanceof ApiError && checked.error.errorClass === "KRISHIV_CDC_NO_REPLICATION_ROLE",
   );
-  /** Asked only of a server that the check refused for it: with a limit there is nothing to accept. */
-  const noLimit = $derived(checked?.found?.findings.some((f) => f.code === "wal_unbounded") ?? false);
+  /** Asked only of a server that the check refused for it. It stays once it was accepted, so that it can be undone. */
+  const noLimit = $derived(
+    answers.unbounded ||
+      checked?.request.allow_unbounded_wal === true ||
+      checked?.found?.findings.some((f) => f.code === "wal_unbounded") === true,
+  );
   /** On a page, an old check of other answers would be read as one of these. */
   const old = $derived(checked !== undefined && onPage !== undefined && !isOf(checked, answers));
 
@@ -130,7 +138,7 @@
 {/snippet}
 {#snippet accept()}
   {#if noLimit}
-    <label class="k-check"><input type="checkbox" bind:checked={unbounded} />{m.unbounded()}</label>
+    <label class="k-check"><input type="checkbox" bind:checked={answers.unbounded} />{m.unbounded()}</label>
   {/if}
 {/snippet}
 {#snippet reader()}
@@ -166,8 +174,9 @@
     <p role="status" class:sr-only={said === "" || found}>{said}</p>
     {#if found}
       <SourceFindings check={found} />
-      {#if onPage}{@render accept()}{/if}
     {/if}
+    <!-- It is an answer too: a check before it was given is old then, and the box must not go with it. -->
+    {#if onPage}{@render accept()}{/if}
     {#if !check.isPending && !checking && !old}{@render failed()}{/if}
   {/if}
 </section>

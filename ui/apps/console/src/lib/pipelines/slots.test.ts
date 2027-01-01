@@ -21,8 +21,27 @@ describe("the slots of a deploy", () => {
   it("are confirmed one by one, also when they share a name", () => {
     expect(confirmations([create, drop], {})).toEqual([]);
     expect(confirmations([create, drop], { [slotKey(drop)]: true, [slotKey(create)]: false })).toEqual([
-      { action: "drop", connection_id: "con_old", slot_name: "krishiv_01", publication: "krishiv_pub" },
+      {
+        action: "drop",
+        connection_id: "con_old",
+        slot_name: "krishiv_01",
+        publication: "krishiv_pub",
+        database: "shop",
+      },
     ]);
+  });
+
+  it("are confirmed anew when a new check changes anything that was said of them", () => {
+    const ticked = { [slotKey(create)]: true };
+    expect(confirmations([{ ...create }], ticked)).toHaveLength(1);
+    for (const other of [
+      { publication: "other_pub" },
+      { publication_mode: "managed" as const },
+      { database: "shop_2" },
+      { wal_limit_bytes: null },
+      { tables: ["public.orders", "public.lines"] },
+    ])
+      expect(confirmations([{ ...create, ...other }], ticked), JSON.stringify(other)).toEqual([]);
   });
 
   it("go with the deploy only when they are ticked", () => {

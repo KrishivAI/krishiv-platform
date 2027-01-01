@@ -70,8 +70,13 @@ const statement = (target: string, reader: string, options: readonly (readonly [
     "",
   ].join("\n");
 
-/** One streaming table for each table of a PostgreSQL source. */
-export const postgresFiles = (into: Into, tables: readonly CdcTable[], publication: string): PipelineFile[] => {
+/** One streaming table for each table of a PostgreSQL source. Without a publication Krishiv makes one for the pipeline:
+ *  the SQL that names one is the SQL of a publication that is there already. */
+export const postgresFiles = (
+  into: Into,
+  tables: readonly CdcTable[],
+  publication: string | undefined,
+): PipelineFile[] => {
   const targets = targetNames(tables);
   return [
     project(into),
@@ -82,7 +87,7 @@ export const postgresFiles = (into: Into, tables: readonly CdcTable[], publicati
           statement(targets[i] ?? t.table, "read_cdc", [
             ["connection", into.connection],
             ["table", sourceName(t)],
-            ["publication", publication],
+            ...(publication === undefined ? [] : [["publication", publication] as const]),
           ]),
         )
         .join("\n"),

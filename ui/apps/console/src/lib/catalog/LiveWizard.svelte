@@ -39,7 +39,15 @@
   } from "./live-files.ts";
   import SchemaFields from "./SchemaFields.svelte";
   import { readTables } from "./slots.ts";
-  import { checkRequest, isOf, newAnswers, refusedOf, type Checked } from "./source-setup.ts";
+  import {
+    checkRequest,
+    isOf,
+    newAnswers,
+    publicationOf,
+    publicationOk,
+    refusedOf,
+    type Checked,
+  } from "./source-setup.ts";
   import SourceFields from "./SourceFields.svelte";
   import SourceSetup from "./SourceSetup.svelte";
 
@@ -65,10 +73,10 @@
   let checked = $state.raw<Checked>();
   const tables = $derived(readTables(answers.tables));
   const many = $derived(tables.tables.length > MAX_STREAMS ? m.many({ count: MAX_STREAMS }) : undefined);
-  const sourceOk = $derived(!tables.problem && !many && answers.publicationName.trim() !== "");
+  const sourceOk = $derived(!tables.problem && !many && publicationOk(answers));
   const passed = $derived(checked?.found?.passes === true && isOf(checked, answers));
   const refused = $derived({
-    ...refusedOf(checked?.error, checked?.request, checkRequest(answers, false)),
+    ...refusedOf(checked?.error, checked?.request, checkRequest(answers)),
     ...(many ? { tables: many } : {}),
   });
 
@@ -89,7 +97,7 @@
     const into = { name: name.trim(), catalog, schema, connection: of.name };
     return topics
       ? kafkaFiles(into, topic.trim(), format, table.trim())
-      : postgresFiles(into, tables.tables, answers.publicationName);
+      : postgresFiles(into, tables.tables, publicationOf(answers));
   });
   const ready = $derived(files !== undefined && (topics || passed));
 

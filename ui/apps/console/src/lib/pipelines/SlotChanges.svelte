@@ -36,10 +36,10 @@
 
 <h3 id="{uid}-h">{m.title()}</h3>
 <ul aria-labelledby="{uid}-h">
-  {#each slots as s (slotKey(s))}
+  {#each slots as s, i (slotKey(s))}
     {@const key = slotKey(s)}
     <li>
-      <div class="what" id="{uid}-{key}">
+      <div class="what" id="{uid}-{i}">
         <strong>{s.action === "drop" ? m.drop({ slot: s.slot_name }) : m.create({ slot: s.slot_name })}</strong>
         <p>{m.inDatabase({ database: s.database })}</p>
         {#each lines(s) as line (line)}<p>{line}</p>{/each}
@@ -48,7 +48,7 @@
         <input
           type="checkbox"
           {disabled}
-          aria-describedby="{uid}-{key}"
+          aria-describedby="{uid}-{i}"
           checked={ticked[key] === true}
           onchange={(e) => (ticked = { ...ticked, [key]: e.currentTarget.checked })}
         />

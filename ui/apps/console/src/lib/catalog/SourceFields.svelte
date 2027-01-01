@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- What to copy from a PostgreSQL source and by which publication: asked by the setup script, the setup check and the
-     wizard for live changes. `children` stands after the tables. -->
+     wizard for live changes. A publication that Krishiv makes gets its name from Krishiv, so none is asked for then.
+     `children` stands after the tables. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
   import * as m from "#lib/i18n/gen/livechanges.ts";
@@ -40,19 +41,6 @@
   {/snippet}
 </Field>
 {@render children?.()}
-<Field label={m.publication()} error={(asked && name.trim() === "" ? m.need() : undefined) ?? refused.publication_name}>
-  {#snippet control(at)}
-    <input
-      class="k-input"
-      autocomplete="off"
-      autocapitalize="none"
-      spellcheck="false"
-      {...at}
-      bind:value={answers.publicationName}
-    />
-  {/snippet}
-</Field>
-{#if name.trim() !== "" && name !== name.trim()}<p class="muted" role="status">{m.spaced()}</p>{/if}
 <Radios
   label={m.owner()}
   options={[
@@ -61,6 +49,24 @@
   ]}
   bind:value={answers.publication}
 />
+{#if answers.publication !== "managed"}
+  <Field
+    label={m.publication()}
+    error={(asked && name.trim() === "" ? m.need() : undefined) ?? refused.publication_name}
+  >
+    {#snippet control(at)}
+      <input
+        class="k-input"
+        autocomplete="off"
+        autocapitalize="none"
+        spellcheck="false"
+        {...at}
+        bind:value={answers.publicationName}
+      />
+    {/snippet}
+  </Field>
+  {#if name.trim() !== "" && name !== name.trim()}<p class="muted" role="status">{m.spaced()}</p>{/if}
+{/if}
 <Field label={m.service()}>
   {#snippet control(at)}
     <select class="k-select" {...at} bind:value={answers.service}>

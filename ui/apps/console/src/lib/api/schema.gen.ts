@@ -12626,6 +12626,8 @@ export interface components {
       slot_name: string;
       /** @description The publication's name, as the plan has it. */
       publication: string;
+      /** @description The database that the slot is in, as the plan has it. */
+      database: string;
     };
     /** @description What to confirm with a pause. */
     PausePipeline: {

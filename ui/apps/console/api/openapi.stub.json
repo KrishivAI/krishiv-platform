@@ -45525,9 +45525,13 @@
           "publication": {
             "description": "The publication's name, as the plan has it.",
             "type": "string"
+          },
+          "database": {
+            "description": "The database that the slot is in, as the plan has it.",
+            "type": "string"
           }
         },
-        "required": ["action", "connection_id", "slot_name", "publication"],
+        "required": ["action", "connection_id", "slot_name", "publication", "database"],
         "type": "object",
         "additionalProperties": false
       },

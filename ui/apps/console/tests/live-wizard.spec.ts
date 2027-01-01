@@ -114,6 +114,49 @@ test("a check that fails, or answers changed after one that passed, makes no pip
   expect(stubs.made()).toEqual([]);
 });
 
+test("a publication that Krishiv makes is not named, neither in the form nor in the SQL", async ({ page }) => {
+  test.skip(!LIVE_CHANGES_SERVED, LATER);
+  const stubs = await open(page, POSTGRES);
+  await field(page, "Tables").fill("orders");
+  await field(page, "Publication name").fill("");
+  await page.getByRole("radio", { name: "Krishiv" }).check();
+  await expect(field(page, "Publication name")).toHaveCount(0);
+  await toSales(page);
+  await page.getByRole("button", { name: "Check the setup" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "The source is ready." })).toHaveCount(1);
+  await make(page).click();
+  await expect(page).toHaveURL(/\/pipelines\/pl_live\/edit$/);
+  expect(stubs.made()[0]?.files[1]?.content).toContain("read_cdc");
+  expect(stubs.made()[0]?.files[1]?.content).not.toContain("publication");
+  const asked = stubs.sent.find((s) => s.path === `${CON}:cdc-check`)?.request.postDataJSON() as object;
+  expect(asked).toMatchObject({ publication: "managed", publication_name: "krishiv" });
+});
+
+test("a log without a limit counts as accepted only while its box is ticked", async ({ page }) => {
+  test.skip(!LIVE_CHANGES_SERVED, LATER);
+  const unbounded = { code: "wal_unbounded", severity: "refuse", message: "No limit.", fix: null, table: null };
+  const ends = (passes: boolean): Overrides => ({
+    [`GET ${W}/operations/op_cdc`]: {
+      json: { ...OP, state: "succeeded", progress: { passes, findings: passes ? [] : [unbounded], add_tables: null } },
+    },
+  });
+  const overrides = { ...POSTGRES, ...ends(false) };
+  const stubs = await open(page, overrides);
+  const box = page.getByRole("checkbox", { name: "Go on although the server sets no limit for its log" });
+  await field(page, "Tables").fill("orders");
+  await toSales(page);
+  await page.getByRole("button", { name: "Check the setup" }).click();
+  await box.check();
+  await expect(page.getByText("The answers have changed since the check.")).toBeVisible();
+  Object.assign(overrides, ends(true));
+  await page.getByRole("button", { name: "Check the setup" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "The source is ready." })).toHaveCount(1);
+  await box.uncheck();
+  await make(page).click();
+  await expect(page.getByRole("alert")).toContainText("Check the setup first.");
+  expect(stubs.made()).toEqual([]);
+});
+
 test("a topic with changes from Debezium goes into a table of changes, and a taken name is said", async ({ page }) => {
   test.skip(!LIVE_CHANGES_SERVED, LATER);
   const taken = {

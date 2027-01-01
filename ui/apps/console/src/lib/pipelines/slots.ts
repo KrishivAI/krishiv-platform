@@ -8,8 +8,8 @@ import type { components } from "#lib/api/schema.gen.ts";
 export type PlannedSlot = components["schemas"]["PlannedSlot"];
 type Confirmation = components["schemas"]["SlotConfirmation"];
 
-/** One change of a plan. A pipeline's slots share one name, so the connection tells them apart. */
-export const slotKey = (s: PlannedSlot): string => `${s.action}:${s.connection_id}:${s.slot_name}`;
+/** One change of a plan with all that is shown of it: what was ticked is this and nothing that differs in any part. */
+export const slotKey = (s: PlannedSlot): string => JSON.stringify(s);
 
 /** The confirmations of the changes in `slots` that were ticked. */
 export const confirmations = (
@@ -18,7 +18,13 @@ export const confirmations = (
 ): Confirmation[] =>
   slots
     .filter((s) => ticked[slotKey(s)] === true)
-    .map(({ action, connection_id, slot_name, publication }) => ({ action, connection_id, slot_name, publication }));
+    .map(({ action, connection_id, slot_name, publication, database }) => ({
+      action,
+      connection_id,
+      slot_name,
+      publication,
+      database,
+    }));
 
 export interface SlotAtStake {
   name: string;

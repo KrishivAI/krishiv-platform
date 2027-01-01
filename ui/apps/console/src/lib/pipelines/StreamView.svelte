@@ -63,7 +63,7 @@
     (s !== undefined && s.pipeline_id !== pipeline) ||
       (stream.error instanceof ApiError && stream.error.status === 404),
   );
-  const reread = () => client.invalidateQueries({ queryKey: [...pipelinesKey(ws), pipeline] });
+  const reread = () => client.invalidateQueries({ queryKey: pipelinesKey(ws) });
 
   // The stream is read again by itself; another state means that its history has grown.
   let before: string | undefined;

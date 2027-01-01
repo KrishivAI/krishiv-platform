@@ -40,7 +40,7 @@
   } from "#lib/pipelines/queries.ts";
   import { runStateText } from "#lib/pipelines/runs-text.ts";
   import Runs from "#lib/pipelines/Runs.svelte";
-  import { broken, streamHref, streamsQuery, TAB_PARTS } from "#lib/pipelines/streams.ts";
+  import { listedBy, stoppedQuery, streamHref, streamsQuery, TAB_PARTS } from "#lib/pipelines/streams.ts";
   import { slotsAtStake, type SlotAtStake } from "#lib/pipelines/slots.ts";
   import { principalText } from "#lib/pipelines/people.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
@@ -84,12 +84,11 @@
   const next = $derived(nextRun(triggers.data?.triggers ?? []));
   const byLag = $derived(triggers.data?.triggers.some((t) => t.trigger.kind === "target_lag") === true);
 
-  const streams = createInfiniteQuery(() => ({
-    ...streamsQuery(ws, id),
-    enabled: LIVE_CHANGES_SERVED && p !== undefined && !p.deleted_at,
-  }));
+  const by = $derived(LIVE_CHANGES_SERVED ? listedBy(p) : undefined);
+  const streams = createInfiniteQuery(() => ({ ...streamsQuery(ws, by ?? ""), enabled: by !== undefined }));
+  const failed = createQuery(() => ({ ...stoppedQuery(ws, by ?? ""), enabled: by !== undefined }));
   const read = $derived(streams.data?.pages.flatMap((s) => s.items) ?? []);
-  const stopped = $derived(read.filter(broken));
+  const stopped = $derived(failed.data ?? []);
   const stream = $derived(page.url.searchParams.get("stream"));
   // The address asks for it also where all tables were removed.
   const reads = $derived(
@@ -334,14 +333,14 @@
       {#key stream}
         <Lazy load={() => import("#lib/pipelines/StreamView.svelte")} loading={Loading}>
           {#snippet children(StreamView)}
-            <StreamView {ws} pipeline={id} id={stream} me={me.data?.id} {editable} back={streamList} />
+            <StreamView {ws} pipeline={p.id} id={stream} me={me.data?.id} {editable} back={streamList} />
           {/snippet}
         </Lazy>
       {/key}
     {:else if tab === "streams"}
       <Lazy load={() => import("#lib/pipelines/Streams.svelte")} loading={Loading}>
         {#snippet children(Streams)}
-          <Streams {ws} pipeline={id} />
+          <Streams {ws} pipeline={p.id} />
         {/snippet}
       </Lazy>
     {:else if tab === "runs"}

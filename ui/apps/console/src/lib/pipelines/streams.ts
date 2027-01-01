@@ -63,9 +63,6 @@ export const streamErrorText = (errorClass: string): string =>
   (Object.hasOwn(ERRORS, errorClass) ? ERRORS[errorClass]?.() : undefined) ?? m.errorOther();
 export const isOrphaned = (s: Stream): boolean => s.last_error?.class === ORPHANED;
 
-/** Its tables get no more changes until a person does something. */
-export const broken = (s: Stream): boolean => s.state === "failed";
-
 /** The failed or troubled table that makes its source keep the most log while other tables read through the same
  * connection. A lost slot keeps nothing. */
 export function holdsTheLog(streams: readonly Stream[]): Stream | undefined {
@@ -136,29 +133,54 @@ const MOVING = ["pending", "snapshotting", "resync_pending", "resyncing"];
 const pollMs = (streams: readonly Stream[]): number =>
   streams.some((s) => MOVING.includes(s.state)) ? LIVE_POLL_MS : WATCH_POLL_MS;
 
+/** What the server lists a pipeline's tables by: its id, also where the address of the page has its name. None before the
+ *  pipeline is read, and none once it is deleted. */
+export const listedBy = (p: Pick<Schemas["Pipeline"], "id" | "deleted_at"> | undefined): string | undefined =>
+  p && !p.deleted_at ? p.id : undefined;
+
 const streamsKey = (ws: string, pipeline: string) => [...pipelinesKey(ws), pipeline, "streams"] as const;
+
+const streamsPage = async (ws: string, pipeline: string, state?: string, token?: string) =>
+  body(
+    await api.GET("/api/v1/w/{ws}/ingest/streams", {
+      params: {
+        path: { ws },
+        query: {
+          pipeline_id: pipeline,
+          page_size: 100,
+          ...(state ? { state } : {}),
+          ...(token ? { page_token: token } : {}),
+        },
+      },
+    }),
+  );
 
 /** The tables a pipeline reads, or with `removed` those it read once. A short page may have a next one. */
 export const streamsQuery = (ws: string, pipeline: string, removed = false) => ({
   queryKey: [...streamsKey(ws, pipeline), removed ? "removed" : "read"] as const,
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
-    body(
-      await api.GET("/api/v1/w/{ws}/ingest/streams", {
-        params: {
-          path: { ws },
-          query: {
-            pipeline_id: pipeline,
-            page_size: 100,
-            ...(removed ? { state: "removed" } : {}),
-            ...(pageParam ? { page_token: pageParam } : {}),
-          },
-        },
-      }),
-    ),
+  queryFn: ({ pageParam }: { pageParam: string | undefined }) =>
+    streamsPage(ws, pipeline, removed ? "removed" : undefined, pageParam),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
   refetchInterval: (q: { state: { data?: { pages: { items: Stream[] }[] } } }) =>
     removed ? (false as const) : pollMs(q.state.data?.pages.flatMap((p) => p.items) ?? []),
+});
+
+/** Every table that gets no more changes until a person does something. Asked for on its own: the list is read page by
+ *  page, and one that stopped can stand on any of them. */
+export const stoppedQuery = (ws: string, pipeline: string) => ({
+  queryKey: [...streamsKey(ws, pipeline), "failed"] as const,
+  queryFn: async () => {
+    const stopped: Stream[] = [];
+    let token: string | undefined;
+    do {
+      const page = await streamsPage(ws, pipeline, "failed", token);
+      stopped.push(...page.items);
+      token = page.next_page_token ?? undefined;
+    } while (token);
+    return stopped;
+  },
+  refetchInterval: WATCH_POLL_MS,
 });
 
 export const streamQuery = (ws: string, pipeline: string, stream: string) => ({

@@ -33,6 +33,12 @@ describe("the files of a PostgreSQL source", () => {
         "  table => 'public.\"order lines\"',\n  publication => 'krishiv'\n);\n",
     );
   });
+  it("name no publication when Krishiv makes it", () => {
+    expect(sql(postgresFiles(INTO, [t("public", "orders")], undefined))).toBe(
+      "CREATE STREAMING TABLE orders\nAS SELECT * FROM STREAM read_cdc(\n  connection => 'crm',\n" +
+        "  table => 'public.orders'\n);\n",
+    );
+  });
   it("keep a name from ending its text", () => {
     const files = postgresFiles(
       { ...INTO, name: 'a"\nstorage: x', connection: "o'brien\\" },

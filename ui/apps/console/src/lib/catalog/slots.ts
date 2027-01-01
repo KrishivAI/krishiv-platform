@@ -35,14 +35,15 @@ export const slotsQuery = (ws: string, con: string) => ({
   select: (all: Slot[]) => all.filter((s) => s.connection_id === con),
 });
 
-/** What is wrong with the log that a slot holds back, from its figures alone. */
+/** What is wrong with the log that a slot holds back. */
 export type Alert =
   | { kind: "lost"; tone: "err" }
   | { kind: "room"; tone: "err" | "warn"; bytes: number; seconds: number | undefined }
   | { kind: "no_limit"; tone: "err" | "warn"; bytes: number };
 
 export function alertOf(s: Slot): Alert | undefined {
-  if (s.wal_status === "lost") return { kind: "lost", tone: "err" };
+  // The server also finds that the slot itself is gone or cut off, which no figure says.
+  if (s.wal_status === "lost" || s.alerts?.some((a) => a.kind === "lost")) return { kind: "lost", tone: "err" };
   const kept = s.retained_wal_bytes;
   const bound = s.wal_bound;
   if (bound == null) {
@@ -120,15 +121,17 @@ export function slotRow(
   locale: string,
   when: (at: string) => string,
 ): { tone: "err" | "warn" | undefined; says: string[] } {
-  const lost = orphaned(s);
-  const ours = s.origin === "watched" ? [] : lost ? [] : [m.ours(), s.state];
-  const failed = s.last_check_error ? [m.checkFailed({ reason: s.last_check_error })] : [];
-  const told = [...(lost ? [orphanText(s)] : []), ...reported(s, when)];
-  const warns = told.length || failed.length ? "warn" : undefined;
-  if (s.checked_at == null) return { tone: warns, says: [...told, m.never(), ...failed, ...ours] };
   const alert = alertOf(s);
+  const lost = alert?.kind === "lost";
+  const left = orphaned(s);
+  // The state is that of Krishiv's own record, which can still say `active` of a slot that is gone.
+  const ours = s.origin === "watched" || left ? [] : [m.ours(), ...(lost ? [] : [s.state])];
+  const failed = s.last_check_error ? [m.checkFailed({ reason: s.last_check_error })] : [];
+  const told = [...(left ? [orphanText(s)] : []), ...reported(s, when)];
+  const warns = told.length || failed.length ? "warn" : undefined;
+  if (s.checked_at == null && !lost) return { tone: warns, says: [...told, m.never(), ...failed, ...ours] };
   const old = unseen(s, now);
-  const silent = alert?.kind === "lost" || s.alerts?.some((a) => a.kind === "inactive");
+  const silent = lost || s.alerts?.some((a) => a.kind === "inactive");
   const reader = s.active == null || silent ? [] : [s.active ? m.reader() : m.noReader()];
   const kept =
     alert || s.retained_wal_bytes == null ? [] : [m.kept({ bytes: dataBytes(s.retained_wal_bytes, locale) })];
@@ -137,7 +140,7 @@ export function slotRow(
     says: [
       ...(alert ? [alertText(alert, locale)] : []),
       ...told,
-      ...(old ? [m.asOf({ when: when(s.checked_at) })] : []),
+      ...(old && s.checked_at != null ? [m.asOf({ when: when(s.checked_at) })] : []),
       ...failed,
       ...reader,
       ...kept,

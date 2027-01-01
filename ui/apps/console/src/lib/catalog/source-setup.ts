@@ -18,13 +18,20 @@ export interface SourceAnswers {
   publicationName: string;
   publication: NonNullable<CheckRequest["publication"]>;
   service: NonNullable<CheckRequest["service"]>;
+  /** A server without a limit for the log that it keeps is accepted. */
+  unbounded: boolean;
 }
 export const newAnswers = (): SourceAnswers => ({
   tables: "",
   publicationName: "krishiv",
   publication: "provided",
   service: "self_managed",
+  unbounded: false,
 });
+/** The name of the admin's publication; undefined when Krishiv makes one, whose name it chooses itself. */
+export const publicationOf = (a: SourceAnswers): string | undefined =>
+  a.publication === "managed" ? undefined : a.publicationName;
+export const publicationOk = (a: SourceAnswers): boolean => publicationOf(a)?.trim() !== "";
 
 export interface Finding {
   code: string;
@@ -98,13 +105,14 @@ export async function checkSource(
   return found;
 }
 
-/** The names go as typed: PostgreSQL takes a space at either end, and without it the name is another one. */
-export const checkRequest = (a: SourceAnswers, unbounded: boolean): CheckRequest => ({
-  publication_name: a.publicationName,
+/** The names go as typed: PostgreSQL takes a space at either end, and without it the name is another one. The server
+ *  wants a publication's name also where it makes its own: the usual one goes then, and not what was typed before. */
+export const checkRequest = (a: SourceAnswers): CheckRequest => ({
+  publication_name: publicationOf(a) ?? newAnswers().publicationName,
   tables: readTables(a.tables).tables,
   publication: a.publication,
   service: a.service,
-  ...(unbounded ? { allow_unbounded_wal: true } : {}),
+  ...(a.unbounded ? { allow_unbounded_wal: true } : {}),
 });
 
 /** One check as the page knows it: what was asked, and the answer or the error. */
@@ -117,9 +125,8 @@ export interface Checked {
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
-/** Whether the check is about these answers. To take a source without a limit for its log is part of the check. */
-export const isOf = (c: Checked, a: SourceAnswers): boolean =>
-  same(c.request, checkRequest(a, c.request.allow_unbounded_wal === true));
+/** Whether the check is about these answers, with what is accepted of the log now. */
+export const isOf = (c: Checked, a: SourceAnswers): boolean => same(c.request, checkRequest(a));
 
 /** What the server said of the fields that `request` still sends as `sent` did. */
 export function refusedOf<R extends object>(error: unknown, sent: R | undefined, request: R): Problems {

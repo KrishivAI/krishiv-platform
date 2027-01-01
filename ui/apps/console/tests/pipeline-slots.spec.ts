@@ -97,8 +97,8 @@ test("a deploy waits until each slot is confirmed, and sends what was confirmed"
   expect(sent?.request.postDataJSON()).toEqual({
     fingerprint: "fp-1",
     slot_confirmations: [
-      { action: "create", connection_id: "con_shop", slot_name: NAME, publication: "krishiv_pub" },
-      { action: "drop", connection_id: "con_old", slot_name: NAME, publication: "krishiv_pub" },
+      { action: "create", connection_id: "con_shop", slot_name: NAME, publication: "krishiv_pub", database: "shop" },
+      { action: "drop", connection_id: "con_old", slot_name: NAME, publication: "krishiv_pub", database: "old_shop" },
     ],
   });
 });
