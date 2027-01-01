@@ -76,6 +76,11 @@ fn words(reason: &str) -> Option<(&'static str, &'static str)> {
             "No trusted TLS connection could be made.",
             "Turn on TLS on the server, with a certificate from an authority that the platform trusts.",
         ),
+        "ca_unusable" => (
+            "The connection's certificate authority cannot be used.",
+            "Give the connection the certificate of the authority that signed the server's (`tls_ca`), as PEM. \
+             `verify-ca` needs one.",
+        ),
         "tls_name_mismatch" => (
             "The server's certificate is for another name.",
             "Use a host name that the certificate has, or give the server a certificate for this one.",

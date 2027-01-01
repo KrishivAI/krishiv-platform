@@ -16,6 +16,7 @@
 //! What the person who asked for a task may do was checked when they asked. It is not asked again at the release, which
 //! comes at most a claim's wait and [`RUNS`] later; that person never sees the value.
 
+use std::net::IpAddr;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -106,6 +107,12 @@ pub struct ExternalTarget<'a> {
     pub password: &'a str,
     /// How the server's certificate is checked: `verify-full` or `verify-ca`.
     pub tls: &'a str,
+    /// The authorities that the server's certificate may come from, as PEM. Left out: the public ones.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tls_ca: Option<&'a str>,
+    /// The platform's own addresses at this moment. No connection is made to them, on any port.
+    #[schema(value_type = Vec<String>)]
+    pub refuse: &'a [IpAddr],
     /// The seconds until the task's deadline, when its session has to be closed.
     pub expires_in_seconds: f64,
 }
@@ -184,7 +191,7 @@ pub static RESOLVE: RouteEntry = RouteEntry::internal(
         Answer::json(409, MORE_ORGANIZATIONS, schema::<ErrorEnvelope>),
         Answer::json(
             503,
-            "The secret cannot be opened now.",
+            "The secret cannot be opened now, or the platform's own addresses cannot be looked up.",
             schema::<ErrorEnvelope>,
         ),
     ],
@@ -246,11 +253,23 @@ pub trait ConnectionSecrets: Send + Sync {
     -> ValueFuture<'_>;
 }
 
+/// What [`PlatformAddresses::now`] answers.
+pub type AddressesFuture<'a> =
+    std::pin::Pin<Box<dyn Future<Output = Result<Vec<IpAddr>, Cause>> + Send + 'a>>;
+
+/// The addresses at which the platform's own parts are. A connection could name one of them, and the process that
+/// connects cannot know them: it has no setting of `platformd`'s.
+pub trait PlatformAddresses: Send + Sync {
+    /// All of them, as they are now. An error when one cannot be told: then no test may run.
+    fn now(&self) -> AddressesFuture<'_>;
+}
+
 /// The state of the routes.
 #[derive(Clone)]
 pub struct External {
     store: Store,
     secrets: Arc<dyn ConnectionSecrets>,
+    addresses: Arc<dyn PlatformAddresses>,
     closed: Arc<watch::Sender<bool>>,
     wait: Duration,
 }
@@ -262,12 +281,17 @@ impl std::fmt::Debug for External {
 }
 
 impl External {
-    /// The tasks in `store`, whose secrets `secrets` opens.
+    /// The tasks in `store`, whose secrets `secrets` opens, and which connect to none of `addresses`.
     #[must_use]
-    pub fn new(store: Store, secrets: Arc<dyn ConnectionSecrets>) -> Self {
+    pub fn new(
+        store: Store,
+        secrets: Arc<dyn ConnectionSecrets>,
+        addresses: Arc<dyn PlatformAddresses>,
+    ) -> Self {
         Self {
             store,
             secrets,
+            addresses,
             closed: Arc::new(watch::Sender::new(false)),
             wait: CLAIM_WAIT,
         }
@@ -342,6 +366,18 @@ impl External {
             return Err(more_organizations());
         }
         let at = held.at;
+        // Before the release: a test that has nothing to refuse gets no password, and none is on record.
+        let refuse = match self.addresses.now().await {
+            Ok(addresses) => addresses,
+            Err(why) => {
+                self.give_up(at, End::AddressesUnknown).await?;
+                return Err(ApiError::new(
+                    ErrorCode::Unavailable,
+                    "The platform's own addresses cannot be looked up now.",
+                )
+                .with_cause(why));
+            }
+        };
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
         let release = tasks::release(&mut tx, at, instance)
             .await
@@ -398,7 +434,7 @@ impl External {
             )
             .await;
         match opened {
-            Ok(value) => match target_of(&release.options, &value) {
+            Ok(value) => match target_of(&release.options, &value, &refuse) {
                 Some(target) => self.answer(at, instance, release.connection, target).await,
                 None => {
                     self.give_up(at, End::SecretUnavailable).await?;
@@ -531,7 +567,11 @@ fn more_organizations() -> ApiError {
 }
 
 /// Where a task with these options connects, with no time yet. `None`: an option or the password cannot be sent.
-fn target_of<'a>(options: &'a Options, password: &'a [u8]) -> Option<ExternalTarget<'a>> {
+fn target_of<'a>(
+    options: &'a Options,
+    password: &'a [u8],
+    refuse: &'a [IpAddr],
+) -> Option<ExternalTarget<'a>> {
     let text = |name: &str| options.get(name)?.as_str();
     Some(ExternalTarget {
         host: text("host")?,
@@ -540,6 +580,8 @@ fn target_of<'a>(options: &'a Options, password: &'a [u8]) -> Option<ExternalTar
         user: text("user")?,
         password: std::str::from_utf8(password).ok()?,
         tls: text("tls")?,
+        tls_ca: text("tls_ca"),
+        refuse,
         expires_in_seconds: 0.0,
     })
 }
@@ -547,6 +589,8 @@ fn target_of<'a>(options: &'a Options, password: &'a [u8]) -> Option<ExternalTar
 /// The answer that holds the password, written into one buffer that is zeroed when it is dropped. The buffer never
 /// grows: a buffer that moves leaves its old bytes behind.
 fn body_of(target: &ExternalTarget<'_>) -> Option<Zeroizing<Vec<u8>>> {
+    // An address is 39 bytes at most, with quotes and a comma.
+    const ADDRESS: usize = 42;
     // JSON writes a byte as six at most.
     let texts = [
         target.host,
@@ -554,12 +598,14 @@ fn body_of(target: &ExternalTarget<'_>) -> Option<Zeroizing<Vec<u8>>> {
         target.user,
         target.password,
         target.tls,
+        target.tls_ca.unwrap_or_default(),
     ];
     let room = texts
         .iter()
         .map(|t| t.len())
         .sum::<usize>()
-        .checked_mul(6)?;
+        .checked_mul(6)?
+        .checked_add(target.refuse.len().checked_mul(ADDRESS)?)?;
     let mut body = Zeroizing::new(Vec::with_capacity(room.checked_add(512)?));
     serde_json::to_writer(&mut *body, target).ok()?;
     Some(body)
@@ -656,6 +702,7 @@ mod tests {
             ("database", "sales"),
             ("user", "krishiv"),
             ("tls", "verify-full"),
+            ("tls_ca", "a\nb\n"),
         ]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.into()))
@@ -663,20 +710,25 @@ mod tests {
         .collect();
         // A control character is the longest that JSON writes.
         let password = "\u{1}".repeat(4096);
-        let target = target_of(&options, password.as_bytes()).map(|target| ExternalTarget {
+        // The longest that an address is written.
+        let refuse = vec![IpAddr::from([0xabcd_u16; 8]); 40];
+        let target = target_of(&options, password.as_bytes(), &refuse).map(|target| ExternalTarget {
             expires_in_seconds: 1.0 / 3.0,
             ..target
         });
         let body = target.as_ref().and_then(body_of).unwrap_or_default();
         assert!(body.len() > 6 * password.len());
         // Written once, the buffer kept the room it was made with.
-        let texts = 10 + 5 + 7 + 11 + password.len();
-        assert!(body.capacity() >= texts * 6 + 512 && body.capacity() < texts * 6 + 1024);
+        let room = (10 + 5 + 7 + 11 + 4 + password.len()) * 6 + refuse.len() * 42;
+        assert!(body.capacity() >= room + 512 && body.capacity() < room + 1024);
         let read: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
         assert_eq!(read["password"], password);
         assert_eq!(read["port"], 5432);
+        assert_eq!(read["tls_ca"], "a\nb\n");
+        assert_eq!(read["refuse"].as_array().map(Vec::len), Some(40));
+        assert_eq!(read["refuse"][0], "abcd:abcd:abcd:abcd:abcd:abcd:abcd:abcd");
         // A password that is not text cannot be sent.
-        assert!(target_of(&options, &[0xff]).is_none());
+        assert!(target_of(&options, &[0xff], &refuse).is_none());
     }
 
     #[test]

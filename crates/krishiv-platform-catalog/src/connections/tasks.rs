@@ -52,6 +52,9 @@ pub const CHANGED: &str = "KRISHIV_CONNECTION_CHANGED";
 /// The class of a task whose secret could not be opened.
 pub const SECRET_UNAVAILABLE: &str = "KRISHIV_CONNECTION_SECRET_UNAVAILABLE";
 
+/// The class of a task that was refused its password, because `platformd` could not say which addresses are its own.
+pub const ADDRESSES_UNKNOWN: &str = "KRISHIV_CONNECTION_ADDRESSES_UNKNOWN";
+
 /// The waiting tasks that one look for a claim reads.
 const LOOKED_AT: i64 = 16;
 
@@ -480,6 +483,8 @@ pub(super) enum End {
     Changed,
     /// Its secret could not be opened.
     SecretUnavailable,
+    /// The platform's own addresses, which a test never connects to, could not be looked up.
+    AddressesUnknown,
     /// It waited too long, behind another one of its connection or not.
     Waited { busy: bool },
     /// Its instance did not report its end in time.
@@ -517,11 +522,17 @@ impl End {
                 "The connection's secret could not be opened.",
                 "Ask the platform's administrator to look at `platformd`'s log.",
             ),
+            Self::AddressesUnknown => (
+                ErrorCode::Unavailable,
+                ADDRESSES_UNKNOWN,
+                "The platform could not look up its own addresses, which a test never connects to.",
+                "Ask the platform's administrator to look at `platformd`'s log.",
+            ),
             Self::Waited { busy: false } => (
                 ErrorCode::Unavailable,
                 NO_WORKER,
                 "No data plane took the test in time.",
-                "This release has no part that runs tests yet.",
+                "Ask the platform's administrator whether the data plane's role `external` runs.",
             ),
             Self::Waited { busy: true } => (
                 ErrorCode::NotReady,

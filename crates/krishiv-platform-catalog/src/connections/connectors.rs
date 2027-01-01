@@ -96,6 +96,8 @@ pub enum ConnectorFieldType {
     Boolean,
     /// A list of `host:port` servers, with commas between them.
     Servers,
+    /// One or more certificates as PEM text, and nothing else. They are public: an answer shows them.
+    Certificates,
 }
 
 /// A place for one secret of a kind.
@@ -209,6 +211,10 @@ impl From<&OptionField> for ConnectorField {
             OptionKind::Flag => {}
             OptionKind::AlwaysOn => field.fixed = true,
             OptionKind::Servers => field.field_type = ConnectorFieldType::Servers,
+            OptionKind::Certificates => {
+                field.field_type = ConnectorFieldType::Certificates;
+                field.max_length = Some(super::check::MAX_CERTIFICATES);
+            }
         }
         field
     }
@@ -287,6 +293,11 @@ mod tests {
             field("host"),
             json!({"name": "host", "type": "host", "required": true, "default": null, "max_length": 253,
                    "fixed": false, "moves_secrets": true})
+        );
+        assert_eq!(
+            field("tls_ca"),
+            json!({"name": "tls_ca", "type": "certificates", "required": false, "default": null,
+                   "max_length": 65536, "fixed": false, "moves_secrets": true})
         );
         assert_eq!(field("read.read_only")["fixed"], json!(true));
         assert_eq!(field("read.read_only")["default"], json!(true));

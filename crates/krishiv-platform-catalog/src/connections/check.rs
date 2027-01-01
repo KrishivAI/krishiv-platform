@@ -8,6 +8,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::Ipv6Addr;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use krishiv_platform_types::{ApiError, FieldProblem};
 use serde_json::{Map, Value};
 
@@ -82,6 +84,8 @@ pub enum OptionKind {
     AlwaysOn,
     /// A list of `host:port` servers, with commas between them.
     Servers,
+    /// One or more certificates as PEM, of at most [`MAX_CERTIFICATES`] bytes. They are public, and shown.
+    Certificates,
 }
 
 /// What an option that is not set means.
@@ -124,6 +128,15 @@ const MAX_ROWS: i64 = 1_000_000_000_000;
 /// How many brokers one connection may name: a client needs only a few to find the rest.
 pub(super) const MAX_SERVERS: usize = 16;
 
+/// The most bytes of the certificates of one connection.
+pub(super) const MAX_CERTIFICATES: usize = 64 * 1024;
+
+/// The option for how a server's certificate is checked, its value that checks the authority alone, and the option
+/// with the authorities, without which that value trusts nobody.
+const TLS: &str = "tls";
+const VERIFY_CA: &str = "verify-ca";
+const TLS_CA: &str = "tls_ca";
+
 /// A Kafka cluster, always over TLS with a SASL login.
 ///
 /// Provisional: the engine exports no Kafka manifest yet, and the design names no fields.
@@ -159,10 +172,11 @@ pub static POSTGRES: Manifest = Manifest {
         option("database", OptionKind::Text(MAX_PG_NAME), Unset::Required),
         option("user", OptionKind::Text(MAX_PG_NAME), Unset::Required),
         moving(
-            "tls",
-            OptionKind::Choice(&["verify-full", "verify-ca"]),
+            TLS,
+            OptionKind::Choice(&["verify-full", VERIFY_CA]),
             Unset::Word("verify-full"),
         ),
+        moving(TLS_CA, OptionKind::Certificates, Unset::Absent),
         option(
             "read.max_sessions",
             OptionKind::Number(1, 64),
@@ -286,6 +300,15 @@ impl Manifest {
                 problems.push(problem(&named, "It is required."));
             }
         }
+        // Anybody can have a certificate from a public authority, so without the host's name one proves nothing.
+        let named = format!("options.{TLS_CA}");
+        if options.get(TLS).is_some_and(|tls| tls == VERIFY_CA)
+            && !options.contains_key(TLS_CA)
+            && !problems.iter().any(|p| p.field == named)
+        {
+            let text = "It is required with `verify-ca`: the certificate of the authority that signed the server's.";
+            problems.push(problem(&named, text));
+        }
         options
     }
 
@@ -407,6 +430,16 @@ impl OptionKind {
                     format!("It must be 1 to {MAX_SERVERS} servers as host:port, with commas between them.")
                 })
             }
+            Self::Certificates => {
+                let pem = value.as_str().and_then(canonical_certificates);
+                pem.map(Value::String).ok_or_else(|| {
+                    format!(
+                        "It must be one or more certificates as PEM and nothing else, of at most {} KiB. A private \
+                         key does not belong here.",
+                        MAX_CERTIFICATES / 1024
+                    )
+                })
+            }
             Self::Text(max) => match value.as_str() {
                 Some(text)
                     if !text.trim().is_empty()
@@ -474,6 +507,52 @@ fn canonical_servers(list: &str) -> Option<String> {
     };
     let servers: BTreeSet<String> = list.split(',').map(server).collect::<Option<_>>()?;
     (servers.len() <= MAX_SERVERS).then(|| Vec::from_iter(servers).join(","))
+}
+
+/// The certificates in one spelling: each between its two lines, with no text around them. `None` for anything else,
+/// so that a file which holds a private key too is refused whole.
+fn canonical_certificates(pem: &str) -> Option<String> {
+    const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
+    const END: &str = "-----END CERTIFICATE-----";
+    if pem.len() > MAX_CERTIFICATES {
+        return None;
+    }
+    let mut all = String::with_capacity(pem.len());
+    let mut lines = pem.lines().map(str::trim).filter(|line| !line.is_empty());
+    while let Some(line) = lines.next() {
+        if line != BEGIN {
+            return None;
+        }
+        let mut body = String::new();
+        loop {
+            match lines.next()? {
+                END => break,
+                line => body.push_str(line),
+            }
+        }
+        if !is_certificate(&STANDARD.decode(&body).ok()?) {
+            return None;
+        }
+        all.extend([BEGIN, "\n"]);
+        // Base64 is ASCII, so no character is cut.
+        for line in body.as_bytes().chunks(64) {
+            all.extend([std::str::from_utf8(line).ok()?, "\n"]);
+        }
+        all.extend([END, "\n"]);
+    }
+    // The lines of a text without line ends are longer here than there.
+    (!all.is_empty() && all.len() <= MAX_CERTIFICATES).then_some(all)
+}
+
+/// Whether the bytes have a certificate's outer form: one sequence that fills them, which starts with a sequence. A
+/// private key starts with a number. Whether the certificate can be trusted is for the test of the connection.
+fn is_certificate(der: &[u8]) -> bool {
+    let (length, rest) = match der {
+        [0x30, 0x81, n, rest @ ..] => (usize::from(*n), rest),
+        [0x30, 0x82, a, b, rest @ ..] => (usize::from(u16::from_be_bytes([*a, *b])), rest),
+        _ => return false,
+    };
+    rest.len() == length && rest.first() == Some(&0x30)
 }
 
 fn problem(field: &str, problem: &str) -> FieldProblem {
@@ -678,7 +757,7 @@ mod tests {
             Value::Object(shown),
             json!({
                 "host": "db.example.com", "port": 5432, "database": "orders", "user": "reader",
-                "tls": "verify-full", "read.max_sessions": 4, "read.statement_timeout_seconds": 300,
+                "tls": "verify-full", "tls_ca": null, "read.max_sessions": 4, "read.statement_timeout_seconds": 300,
                 "read.read_only": true, "read.replica_host": null, "read.max_estimated_rows": 10_000_000,
                 "read.parallel_min_rows": 1_000_000, "read.parallel_on_primary": false,
                 "read.large_scan_hint": "managers",
@@ -750,7 +829,8 @@ mod tests {
             (json!({"read.max_sessions": 8}), false),
             (json!({"host": "evil.example.com"}), true),
             (json!({"port": 5433}), true),
-            (json!({"tls": "verify-ca"}), true),
+            (json!({"tls": "verify-ca", "tls_ca": certificate(1)}), true),
+            (json!({"tls_ca": certificate(1)}), true),
             (json!({"read.replica_host": "evil.example.com"}), true),
         ] {
             let text = change.to_string();
@@ -761,6 +841,96 @@ mod tests {
             )?;
             assert_eq!(POSTGRES.moves_secret(&old, &next.options), moves, "{text}");
         }
+        Ok(())
+    }
+
+    /// Bytes of a certificate's outer form, as PEM.
+    fn certificate(fill: u8) -> String {
+        let mut der = vec![0x30, 0x81, 0x92, 0x30, 0x81, 0x8f];
+        der.extend([fill; 0x8f]);
+        pem("CERTIFICATE", &der)
+    }
+
+    fn pem(label: &str, der: &[u8]) -> String {
+        let text = STANDARD.encode(der);
+        let lines: Vec<&str> = text
+            .as_bytes()
+            .chunks(64)
+            .filter_map(|line| std::str::from_utf8(line).ok())
+            .collect();
+        format!(
+            "-----BEGIN {label}-----\n{}\n-----END {label}-----\n",
+            lines.join("\n")
+        )
+    }
+
+    #[test]
+    fn the_authorities_are_certificates_and_nothing_else() {
+        let (one, two) = (certificate(1), certificate(2));
+        let both = format!("{one}{two}");
+        assert_eq!(canonical_certificates(&one).as_ref(), Some(&one));
+        assert_eq!(canonical_certificates(&both).as_ref(), Some(&both));
+        // As another system writes it.
+        let other = format!("\r\n{}\r\n{two}", one.replace('\n', "\r\n"));
+        assert_eq!(canonical_certificates(&other).as_ref(), Some(&both));
+
+        // The outer form of a private key: a sequence that starts with a number.
+        let mut key = vec![0x30, 0x81, 0x92, 0x02, 0x01, 0x00];
+        key.extend([7; 0x8f]);
+        let broken = |at: usize| one.chars().take(at).collect::<String>();
+        for refused in [
+            String::new(),
+            "\n".to_owned(),
+            "marker".to_owned(),
+            pem("PRIVATE KEY", &key),
+            format!("{one}{}", pem("PRIVATE KEY", &key)),
+            format!("{}{one}", pem("RSA PRIVATE KEY", &key)),
+            pem("CERTIFICATE", &key),
+            pem("CERTIFICATE", &[]),
+            format!("{one}marker"),
+            format!("marker\n{one}"),
+            broken(one.len() - 3),
+            broken(40),
+            one.replace("MIGS", "M!GS"),
+            one.repeat(MAX_CERTIFICATES / one.len() + 1),
+        ] {
+            assert_eq!(canonical_certificates(&refused), None, "{refused}");
+            let found = problems(new("Orders", "postgres", {
+                let mut options = orders();
+                options.insert("tls_ca".to_owned(), refused.clone().into());
+                options
+            }));
+            let [problem] = found.as_slice() else {
+                unreachable!("one problem: {found:?}");
+            };
+            assert_eq!(problem.field, "options.tls_ca");
+            assert!(!problem.problem.contains("marker") && !problem.problem.contains("MIGS"));
+        }
+    }
+
+    #[test]
+    fn an_authority_alone_is_checked_only_against_ones_own() -> Result<(), ApiError> {
+        let verify_ca = || options(json!({"tls": "verify-ca"}));
+        let fields = |found: Vec<FieldProblem>| -> Vec<String> {
+            found.into_iter().map(|p| p.field).collect()
+        };
+        let old = || new("Orders", "postgres", orders());
+        assert_eq!(
+            fields(problems(changed(old()?, None, Some(verify_ca())))),
+            ["options.tls_ca"]
+        );
+        let both = options(json!({"tls": "verify-ca", "tls_ca": certificate(1)}));
+        let with = || changed(old()?, None, Some(both.clone()));
+        assert_eq!(with()?.options["tls_ca"], certificate(1));
+        let without = options(json!({"tls_ca": null}));
+        assert_eq!(
+            fields(problems(changed(with()?, None, Some(without)))),
+            ["options.tls_ca"]
+        );
+        // One that an older release stored keeps its other parts changeable.
+        let mut stored = old()?;
+        stored.options.extend(verify_ca());
+        assert_eq!(changed(stored, Some("Sales"), None)?.name, "Sales");
         Ok(())
     }
 
@@ -940,6 +1110,7 @@ mod tests {
         assert_eq!(
             refused_fields(json!({
                 "tls": "verify-ca",
+                "tls_ca": certificate(1),
                 "read.read_only": true,
                 "read.large_scan_hint": "everyone",
                 "read.parallel_on_primary": true,

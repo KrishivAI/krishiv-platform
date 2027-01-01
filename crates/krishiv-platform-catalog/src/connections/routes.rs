@@ -65,8 +65,13 @@ pub struct ConnectionOptions {
     /// The user to sign in as. Required for a new connection. An answer shows it to a caller with `MANAGE` only, as
     /// it does with every option below.
     pub user: Option<String>,
-    /// How the server's certificate is checked: `verify-full` (the default) or `verify-ca`.
+    /// How the server's certificate is checked: `verify-full` (the default: its authority and the host's name) or
+    /// `verify-ca` (its authority alone, which then has to be in `tls_ca`).
     pub tls: Option<String>,
+    /// The authorities that the server's certificate may come from: one or more certificates as PEM, of at most 64
+    /// KiB, and nothing else. With it these alone are trusted; without it the public ones are.
+    #[schema(max_length = 65536)]
+    pub tls_ca: Option<String>,
     /// The sessions that the workspace opens at once at most: 1 to 64, and 4 unless it is given.
     #[serde(rename = "read.max_sessions")]
     #[schema(minimum = 1, maximum = 64)]
