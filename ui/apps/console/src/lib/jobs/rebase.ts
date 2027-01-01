@@ -111,6 +111,13 @@ const linked = (t: TaskValues, name: (up: string) => string): TaskValues => ({
 });
 const ups = (t: TaskValues) => [t.expression, t.after, t.when, t.saved?.items];
 const by = (to: Names) => (up: string) => to.get(up) ?? up;
+/** Whether a new step here (`t`) and one of theirs are the same one: they do the same after the same steps and on the
+ *  same branches, where `name` gives the steps theirs follows their names here. Waiting for what either one waits for
+ *  would not do: those may be on opposite branches, and it would never run. */
+const one = (t: TaskValues, theirs: TaskValues, name: (up: string) => string) => {
+  const b = linked(theirs, name);
+  return same([does(t), t.when, [...t.after].sort()], [does(b), b.when, [...b.after].sort()]);
+};
 const renamed = (all: TaskValues[], to: Names): TaskValues[] =>
   all.map((t) => {
     const key = by(to)(t.key);
@@ -124,7 +131,17 @@ function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
   const to = new Map<string, string>();
   // By the key each was saved with and not by its name here, and then by the one it has there.
   const old = new Map(v.flatMap((t) => (t.saved?.key ? [[t.known, t.saved.key]] : [])));
-  const there = (up: string) => by(to)(by(old)(up));
+  // A new step here is one of theirs only when it is the same one, whatever old name it has: its own by theirs.
+  const met = new Map<string, string>();
+  const there = (up: string) => {
+    const key = old.get(up);
+    return key === undefined ? ([...met].find(([, mine]) => mine === up)?.[0] ?? "") : by(to)(key);
+  };
+  const here = (up: string) => met.get(up) ?? [...old.keys()].find((mine) => there(mine) === up) ?? "";
+  const both = (t: TaskValues) => {
+    const b = t.saved?.key || saved(was, t.key.trim()) ? undefined : saved(now, t.key.trim());
+    return !!b && !met.has(b.key) && ![...to.values()].includes(b.key) && one(t, b, here) && !!met.set(b.key, t.known);
+  };
   const alike = (a: TaskValues) => {
     const t = saved(v, a.key);
     const b = t && saved(now, t.key.trim());
@@ -146,7 +163,7 @@ function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
   };
   // Asked once more after each, as one that reads it can be the same only then.
   for (;;) {
-    if (was.some(alike)) continue;
+    if (was.some(alike) || v.some(both)) continue;
     const pair = find();
     if (!pair) return to;
     to.set(pair[0].key, pair[1].key);
@@ -191,14 +208,13 @@ function steps(
   // The names the steps have here, by the key each was saved with.
   const names = new Map(typed.flatMap((t) => (t.saved?.key ? [[t.saved.key, t.known]] : [])));
   const v = [...typed];
-  // One both added alike, by one name, is one step. What it reads and the condition it is behind must be the same steps
-  // too and not only have one name: so these come first, and it is asked once more after each.
+  // One both added alike, by one name, is one step. What it reads and waits for must be the same steps too and not only
+  // have one name: so these come first, and it is asked once more after each.
   const alike = (t: TaskValues, i: number) => {
     const key = t.key.trim();
     const b = t.saved?.key || saved(was, key) ? undefined : saved(now, key);
     if (!b || names.has(b.key) || typed.findIndex((o) => o.key.trim() === key) !== i) return false;
-    const theirs = linked(b, (up) => names.get(up) ?? "");
-    if (!same([does(t), t.when], [does(theirs), theirs.when])) return false;
+    if (!one(t, b, (up) => names.get(up) ?? "")) return false;
     v[i] = { ...t, saved: b.saved };
     return !!names.set(b.key, t.known);
   };
@@ -263,16 +279,8 @@ function steps(
   const merged = v.map((t) => {
     const a = saved(was, t.saved?.key);
     const b = saved(now, t.saved?.key);
-    // Added by both alike: it follows what either put it behind.
-    if (!a && b) {
-      const theirs = links(b);
-      const when = { ...t.when, ...theirs.when };
-      const after = [...new Set([...t.after, ...theirs.after])];
-      return {
-        t: { ...t, saved: savedAs(b), after, ...(Object.keys(when).length > 0 ? { when } : {}) },
-        gone: false,
-      };
-    }
+    // Added by both alike.
+    if (!a && b) return { t: { ...t, saved: savedAs(b) }, gone: false };
     if (!a || !b)
       return {
         t,
