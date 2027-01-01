@@ -143,7 +143,11 @@ impl Commits for Quoted {
 
 /// A lab whose schema `lab.n` holds the empty table `t (a BIGINT)`, and ben, who may read and write it.
 pub(super) async fn lab_with_a_writer() -> Result<(Lab, Uuid), Box<dyn Error>> {
-    let lab = Lab::new(&["lab"], false).await?;
+    with_a_writer(Lab::new(&["lab"], false).await?).await
+}
+
+/// [`lab_with_a_writer`] in `lab`, which has the catalog `lab` and nothing in it.
+pub(super) async fn with_a_writer(lab: Lab) -> Result<(Lab, Uuid), Box<dyn Error>> {
     lab.post("/namespaces", &serde_json::json!({"namespace": ["n"]}))
         .await?;
     lab.post(

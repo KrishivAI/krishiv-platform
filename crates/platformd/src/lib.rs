@@ -21,6 +21,7 @@ pub mod compute_specs;
 mod computes_mount;
 pub mod config;
 pub mod connection_access;
+pub mod connection_secrets;
 pub mod doctor;
 mod event_collectors;
 pub mod flag_routes;
@@ -155,6 +156,7 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_records::report_route::report_entries());
     entries.extend(krishiv_platform_notebooks::routes::entries());
     entries.extend(krishiv_platform_notebooks::internal::entries());
+    entries.extend(krishiv_platform_catalog::connections::external::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(krishiv_platform_pipelines::entries());
     entries.extend(krishiv_platform_projects::routes::project_entries());

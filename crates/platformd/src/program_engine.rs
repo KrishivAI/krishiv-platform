@@ -20,6 +20,10 @@
 //! The same engine is the housekeeping's [`EngineReattach`](krishiv_platform_computes::statement_api::EngineReattach)
 //! (`serve` registers it), so a process that took over another's rows asks their members with the same material.
 //!
+//! **An agent's query** is submitted as every other statement ([`StatementEngine::agent_query`] answers `None`): a
+//! member's Flight SQL takes no groups, and so not the mark of its person's rights
+//! ([`krishiv_platform_store::rights_session`]).
+//!
 //! **Act-as (C-6):** given [`Assertions`] ([`ProgramEngine::signing`]), each call of a statement on a member of the
 //! `statement` path carries the assertion the `platform` signer signs for it, naming the compute-internal listener
 //! as its issuer and the program certificate's name as its actor. Before the signer is loaded or the listener is
@@ -33,20 +37,16 @@ use krishiv_platform_api::internal::Program;
 use krishiv_platform_computes::backend::MemberId;
 use krishiv_platform_computes::local::server_name;
 use krishiv_platform_computes::statement_api::{
-    ActAs, AgentQuery, CancelAnswer, ConnectEngine, KEEP_EVERY, NoAnswer, PageLimits, PageRead,
-    Progress, ResultTypes, StatementEngine, StatementSigner, Submission, Submitted, Target,
-    TlsSource,
+    ActAs, CancelAnswer, ConnectEngine, KEEP_EVERY, NoAnswer, PageLimits, PageRead, Progress,
+    ResultTypes, StatementEngine, StatementSigner, Submission, Submitted, Target, TlsSource,
 };
 use krishiv_platform_engine_client::TlsMaterial;
-use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::load::LoadPlan;
-use krishiv_platform_identity::authority::{
-    Authority, AuthorityError, Issued, McpCertificate, ROLE_STATEMENTS, StatementsCertificate,
-};
+use krishiv_platform_identity::authority::{ROLE_STATEMENTS, StatementsCertificate};
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::statement::StatementAssertion;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
-use tokio::sync::{OnceCell, mpsc};
+use tokio::sync::OnceCell;
 use uuid::Uuid;
 
 use crate::install_authority::InstallAuthority;
@@ -75,33 +75,13 @@ fn no_read() -> NoAnswer {
 /// The material for each member from `certificate`: the install root as the trust anchor, the current program
 /// certificate (renewed when due) and the member's server name.
 pub fn tls_source(certificate: Arc<StatementsCertificate>) -> TlsSource {
-    material_from(move |now| {
-        let issued = certificate.current(now)?;
-        Ok((certificate.authority(), issued))
-    })
-}
-
-/// As [`tls_source`], from the certificate the MCP data tools present.
-fn mcp_tls_source(certificate: Arc<McpCertificate>) -> TlsSource {
-    material_from(move |now| {
-        let issued = certificate.current(now)?;
-        Ok((certificate.authority(), issued))
-    })
-}
-
-fn material_from(
-    current: impl Fn(SystemTime) -> Result<(Arc<Authority>, Issued), AuthorityError>
-    + Send
-    + Sync
-    + 'static,
-) -> TlsSource {
     Arc::new(move |member| {
-        let (authority, issued) = current(SystemTime::now()).map_err(|e| {
+        let issued = certificate.current(SystemTime::now()).map_err(|e| {
             log("statement_engine", &format!("program certificate: {e}"));
             NoAnswer(NO_RENEWAL.into())
         })?;
         Ok(TlsMaterial {
-            ca_pem: authority.root_pem().to_owned(),
+            ca_pem: certificate.authority().root_pem().to_owned(),
             cert_pem: issued.chain_pem,
             key_pem: issued.key_pem,
             domain: server_name(MemberId(member)),
@@ -264,15 +244,6 @@ impl ProgramEngine {
                 return Err(no_read());
             }
         };
-        // Read with the statements certificate, so this answers from what is already kept.
-        let mcp = match authority.mcp_certificate().await {
-            Ok(Some(certificate)) => certificate,
-            Ok(None) => return Err(no_engine()),
-            Err(e) => {
-                log_error("statement_engine", Some("program certificate"), &e);
-                return Err(no_read());
-            }
-        };
         Ok(self
             .engine
             .get_or_init(|| async {
@@ -290,32 +261,12 @@ impl ProgramEngine {
                     }
                     None => ConnectEngine::new(tls, self.keep_every),
                 }
-                .with_agent_tls(mcp_tls_source(mcp))
             })
             .await)
     }
 }
 
 impl StatementEngine for ProgramEngine {
-    fn agent_query<'a>(
-        &'a self,
-        member_id: Uuid,
-        address: &'a str,
-        who: Named<'a>,
-        sql: &'a str,
-        max_bytes: usize,
-        messages: mpsc::Sender<Vec<u8>>,
-    ) -> Option<AgentQuery<'a>> {
-        // Always `Some`: the engine built here has the agent certificate.
-        Some(Box::pin(async move {
-            let engine = self.engine().await?;
-            match engine.agent_query(member_id, address, who, sql, max_bytes, messages) {
-                Some(query) => query.await,
-                None => Err(no_engine()),
-            }
-        }))
-    }
-
     fn takes_writes<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>> {
         Box::pin(async move { self.engine().await?.takes_writes(target).await })
     }
@@ -373,6 +324,8 @@ impl StatementEngine for ProgramEngine {
 
 #[cfg(test)]
 mod tests {
+    use krishiv_platform_engine_client::flight::Named;
+    use krishiv_platform_identity::authority::Authority;
     use uuid::Uuid;
 
     use super::*;
@@ -399,6 +352,20 @@ mod tests {
         assert_eq!(engine.cancel(&target).await.map(|_| ()), Err(no_engine()));
         engine.release(&target).await;
         assert!(!engine.engine.initialized(), "no engine is built");
+    }
+
+    /// Flight SQL would leave out the mark of the person's rights, so no query is offered to it.
+    #[test]
+    fn an_agents_query_is_submitted_as_every_other_statement() {
+        let engine = ProgramEngine::new(None);
+        let who = Named {
+            user_id: "u",
+            actor: "cli_1",
+            token_id: "j1",
+        };
+        let (messages, _rows) = tokio::sync::mpsc::channel(1);
+        let asked = engine.agent_query(Uuid::new_v4(), "127.0.0.1:1", who, "SELECT 1", 1, messages);
+        assert!(asked.is_none());
     }
 
     #[test]

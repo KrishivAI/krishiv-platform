@@ -7,13 +7,15 @@
 //! Who may run on the compute is decided by the caller, before. The statement is a row of `console_statements` with
 //! origin `mcp` or `lineage`: the public statement routes never show it, and nothing is kept to read later.
 //!
-//! A person's `run_query` goes to the member over Flight SQL, as their agent: one call whose rows are
-//! taken as they arrive, up to the statement's bounds, and which the engine stops when the call is dropped, so it leaves
-//! no session to release. Flight SQL carries no
-//! signed act-as token, so a member that takes one, an agent's own call and an analysis use Spark Connect.
+//! Every statement goes to the member over Spark Connect, in a session of its own that carries its owner's rights mark.
+//! An engine client may answer a person's `run_query` over Flight SQL instead ([`AgentQuery`]), as their agent: one call
+//! whose rows are taken as they arrive, up to the statement's bounds, and which the engine stops when the call is
+//! dropped, so it leaves no session to release. `platformd`'s does not: the engine takes no groups on that service, so
+//! nothing would carry the mark.
 //!
-//! `run_query` asks for the compute's start and waits for it. An analysis does not: on a compute that serves nothing at
-//! that moment it answers [`McpRefused::NotServing`] and leaves no row open.
+//! `run_query` asks for the compute's start and waits for it; its owner's rights are then read again ([`renew`]).
+//! An analysis does not wait: on a compute that serves nothing at that moment it answers
+//! [`McpRefused::NotServing`] and leaves no row open.
 //!
 //! The work is a task of its own, so a client that hangs up stops nothing half way. Every end does the same three
 //! things: cancel what still runs, write the row's end, release the engine session. Rows read so far are answered
@@ -43,8 +45,10 @@ use super::housekeeping::end_of;
 use super::read::release;
 use super::rows::{self, RowError};
 use super::session_mode::{ENGINE_NOT_READ_ONLY, OPERATION_CANCELED, READ_ONLY};
-use super::start_row::{NotAsked, ask_start, end_unsubmitted, not_run, stopped_before};
-use super::{StatementApi, internal, store_internal};
+use super::start_row::{
+    NotAsked, NotRenewed, allowed_now, ask_start, end_unsubmitted, not_run, renew, stopped_before,
+};
+use super::{AgentCall, RefusalRecord, RestsOn, StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
 use crate::statement_history::keep_error;
@@ -69,8 +73,8 @@ const IPC_END: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
 pub enum ReadFor {
     /// The platform MCP's `run_query`.
     Tool {
-        /// The token's `jti`.
-        jti: String,
+        /// The agent's call: its token and its tool.
+        call: AgentCall,
         /// The agent's client id, when a person's agent calls; `None` when the principal calls itself.
         actor: Option<String>,
     },
@@ -281,17 +285,31 @@ struct Work {
     trace: Option<TraceContext>,
 }
 
+/// The member a statement goes to, which its row names.
+struct Reached {
+    member_id: Uuid,
+    address: String,
+    /// The session to submit in.
+    session_id: Uuid,
+    act_as: Option<ActAs>,
+}
+
 impl Work {
     async fn drive(self, mut answer: Answer) {
-        let (member_id, address, act_as) = match self.reach(&mut answer).await {
-            Ok(member) => member,
+        let Reached {
+            member_id,
+            address,
+            session_id,
+            act_as,
+        } = match self.reach(&mut answer).await {
+            Ok(reached) => reached,
             Err(refused) => {
                 let _ = answer.send(Err(refused));
                 return;
             }
         };
         if let ReadFor::Tool {
-            jti,
+            call,
             actor: Some(actor),
         } = &self.statement.read_for
             && act_as.is_none()
@@ -300,7 +318,7 @@ impl Work {
             let who = Named {
                 user_id: &user,
                 actor,
-                token_id: jti,
+                token_id: &call.jti,
             };
             let text = &self.statement.text;
             // One message waits at most, so the engine sends no faster than the rows are taken.
@@ -323,7 +341,7 @@ impl Work {
                 member_id,
                 address,
                 principal: self.owner.principal,
-                session_id: self.session_id,
+                session_id,
                 operation_id: self.operation_id,
                 engine_handle: None,
                 mode: SessionMode::Read,
@@ -479,16 +497,15 @@ impl Work {
 
     /// Writes the row, asks for the compute's start and waits for a member: until the statement's time, or until
     /// the client hangs up. A row that gets no member ends here.
-    async fn reach(
-        &self,
-        answer: &mut Answer,
-    ) -> Result<(Uuid, String, Option<ActAs>), McpRefused> {
+    async fn reach(&self, answer: &mut Answer) -> Result<Reached, McpRefused> {
         let api = &self.api;
         let now = api.clock.now();
         let new = NewStatement {
             id: self.id,
             origin: match &self.statement.read_for {
-                ReadFor::Tool { jti, .. } => Origin::Mcp { jti: jti.clone() },
+                ReadFor::Tool { call, .. } => Origin::Mcp {
+                    jti: call.jti.clone(),
+                },
                 ReadFor::Lineage { .. } => Origin::Lineage,
                 ReadFor::Check => Origin::Check,
             },
@@ -512,12 +529,16 @@ impl Work {
             Err(StatementError::TooManyAtOnce) => return Err(McpRefused::api(too_many_at_once())),
             Err(StatementError::Store(e)) => return Err(McpRefused::store(e)),
         }
-        let (member_id, address, act_as_statement) = match &self.statement.read_for {
-            ReadFor::Tool { .. } => {
+        let ((member_id, address, act_as_statement), session_id) = match &self.statement.read_for {
+            ReadFor::Tool { call, .. } => {
                 self.ask_start().await?;
-                self.member(answer).await?
+                (
+                    self.member(answer).await?,
+                    self.still_allowed(answer, call).await?,
+                )
             }
-            ReadFor::Lineage { .. } | ReadFor::Check => self.member_now().await?,
+            // They wait for nothing since their caller decided.
+            ReadFor::Lineage { .. } | ReadFor::Check => (self.member_now().await?, self.session_id),
         };
         // From here the row names its member: a row that ended meanwhile is never submitted.
         match statements::submitting(
@@ -525,16 +546,18 @@ impl Work {
             &self.owner,
             self.id,
             member_id,
+            session_id,
             SessionMode::Read,
             api.clock.now(),
         )
         .await
         {
-            Ok(Submitting::Recorded | Submitting::Same(_)) => Ok((
+            Ok(Submitting::Recorded | Submitting::Same(_)) => Ok(Reached {
                 member_id,
                 address,
-                ActAs::on(act_as_statement, self.id, now),
-            )),
+                session_id,
+                act_as: ActAs::on(act_as_statement, self.id, now),
+            }),
             Ok(Submitting::Other(..) | Submitting::Closed) => Err(McpRefused::NoAnswer(
                 Cause::new("the statement ended before its submit"),
             )),
@@ -562,6 +585,46 @@ impl Work {
         })
     }
 
+    /// The session to submit in, once the owner's rights were read again ([`renew`]). A statement that may not go on
+    /// ends its row, and so does one whose time is up, or whose client hung up, when the rights are read.
+    async fn still_allowed(&self, answer: &Answer, call: &AgentCall) -> Result<Uuid, McpRefused> {
+        let (owner, compute) = (&self.owner, self.compute.compute_id);
+        let rests = RestsOn {
+            agent: Some(call.clone()),
+            ..RestsOn::default()
+        };
+        // The tool call has one record of its own, which says that it was refused while its client waits.
+        let record = RefusalRecord::Caller;
+        let renewed = renew(
+            &self.api,
+            owner,
+            compute,
+            self.id,
+            self.session_id,
+            &rests,
+            record,
+        );
+        match renewed.await {
+            Ok(_) if self.is_over(answer) => {
+                end_unsubmitted(&self.api, owner, self.id, &End::NotStarted).await;
+                Err(McpRefused::Starting)
+            }
+            Ok(now) => Ok(now.session_id),
+            Err(NotRenewed::Refused(error)) => {
+                if answer.is_closed() {
+                    // The call was recorded as cancelled when its client hung up, so the decision records this.
+                    let record = RefusalRecord::Decision;
+                    let _ = allowed_now(&self.api, owner, compute, &rests, record).await;
+                }
+                Err(McpRefused::api(error))
+            }
+            Err(NotRenewed::Unanswered(error)) => {
+                end_unsubmitted(&self.api, owner, self.id, &End::NotStarted).await;
+                Err(McpRefused::api(error))
+            }
+        }
+    }
+
     /// Waits for a member until the statement's time, or until the client hangs up.
     async fn member(&self, answer: &mut Answer) -> Result<(Uuid, String, bool), McpRefused> {
         loop {
@@ -570,7 +633,7 @@ impl Work {
                 not_run(&self.api, &self.owner, self.id, NotRun::NoMember).await;
                 return Err(McpRefused::api(stopped_before()));
             }
-            if answer.is_closed() || Instant::now() >= self.until {
+            if self.is_over(answer) {
                 end_unsubmitted(&self.api, &self.owner, self.id, &End::NotStarted).await;
                 return Err(McpRefused::Starting);
             }
@@ -607,6 +670,11 @@ impl Work {
 
     async fn waiting(&self) -> Result<Waiting, krishiv_platform_store::StoreError> {
         statements::waiting_for_start(&self.api.store, &self.compute, &self.statement.outside).await
+    }
+
+    /// Whether the statement's time is up, or the client hung up.
+    fn is_over(&self, answer: &Answer) -> bool {
+        answer.is_closed() || Instant::now() >= self.until
     }
 
     /// The statement's time is up, or the client hung up.

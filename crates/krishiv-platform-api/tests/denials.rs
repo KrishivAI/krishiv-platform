@@ -467,7 +467,7 @@ async fn a_hidden_object_is_recorded_and_answers_as_a_missing_one() -> TestResul
     assert_eq!(records.len(), 2, "{records:?}");
     for r in &records {
         assert_eq!(r["outcome"], "denied");
-        assert_eq!(r["reason"], "permission_denied");
+        assert_eq!(r["reason"], "hidden_object");
         assert_eq!(
             r["object"],
             format!("workspace {}", WorkspaceId::from_uuid(f.workspace))
@@ -497,6 +497,7 @@ async fn a_hidden_object_of_the_body_is_recorded_for_an_entry_with_its_own_recor
     assert_eq!(records.len(), 1, "{records:?}");
     assert_eq!(records[0]["object"], format!("compute {}", f.etl));
     assert_eq!(records[0]["privilege"], "RUN");
+    assert_eq!(records[0]["reason"], "hidden_object");
     Ok(())
 }
 

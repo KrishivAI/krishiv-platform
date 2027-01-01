@@ -60,6 +60,7 @@ use sqlx::Row as _;
 use uuid::Uuid;
 
 use crate::access_check::{ACCESS_CHECK, confirmed_program};
+use crate::compute_internal::METRIC_VIEWS_ROOT;
 use crate::install_authority::ProgramCertificates;
 use crate::log_text::error_text;
 use crate::member_storage::{MemberStorage, folder_url};
@@ -109,6 +110,8 @@ pub struct MemberEngine {
     pub statements: bool,
     /// Whether it takes [`MANAGED_PIPELINES_KEY`] (0.4.0 or later); an older engine refuses it at start.
     pub pipelines: bool,
+    /// Whether it takes a catalog's `option.metricViewsUrl` (0.4.0 or later); an older engine refuses it at start.
+    pub metric_views: bool,
 }
 
 impl MemberEngine {
@@ -149,7 +152,7 @@ pub struct CatalogWiring {
     /// The managed storage; a workspace's folder on this machine is `<local folder>/o/<org>/w/<ws>/`.
     pub storage: MemberStorage,
     /// The compute-internal listener's root as a member reaches it (`http://127.0.0.1:<port>`, no final `/`): the
-    /// statement path's issuer and the root of its keys and token routes.
+    /// statement path's issuer, and the root of its keys, token and metric view routes.
     pub listener_root: String,
 }
 
@@ -279,6 +282,12 @@ impl PlatformSpecs {
                 region,
             },
         };
+        let metric_views_url = self.engine.metric_views.then(|| {
+            format!(
+                "{}{METRIC_VIEWS_ROOT}/{}",
+                wiring.listener_root, key.workspace_id
+            )
+        });
         let made = catalog_settings(&CatalogInputs {
             iceberg_root: &wiring.iceberg_root,
             workspace_name: &workspace,
@@ -291,6 +300,7 @@ impl PlatformSpecs {
                 },
                 ActAsPath::MemberToken => CatalogAuth::MemberToken,
             },
+            metric_views_url: metric_views_url.as_deref(),
         })
         .map_err(invalid)?;
         // The engine refuses at start an allowed root that is not an existing folder, and a workspace's folder is

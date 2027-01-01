@@ -11,7 +11,7 @@
 //!   the record cannot be written the answer is that failure, not the `403`.
 //! - **A `404` that hides something** is a refusal too and leaves the same record, which names what the caller does not
 //!   see ([`unseen`]). For what is not there the same work is done and rolled back, so that neither the time nor a failure
-//!   to record tells the two apart.
+//!   to record tells the two apart. Its reason is [`HIDDEN_REASON`], which the audit search shows to admins only.
 //! - **Both records name the token** the call was sent with: a refusal by a token's scope may be of a principal who
 //!   holds the privilege.
 //! - **A table's create** is recorded when the table goes live, in the swap's transaction: a stage that never commits is
@@ -27,7 +27,7 @@ use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_record,
 };
-use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
+use krishiv_platform_store::records::denials::{Denial, HIDDEN_REASON, Verdict, count_denial};
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::{
     ErrorCode, PersonId, PlatformId, ServicePrincipalId, TagPolicyId, WorkspaceId,
@@ -345,7 +345,7 @@ pub(crate) async fn denied(
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let table = RecordTable::Workspace;
-    let why = (privilege, policies);
+    let why = (ErrorCode::PermissionDenied.as_str(), privilege, policies);
     write_denied(&mut tx, table, &by, act, subject, why, now).await?;
     tx.commit().await
 }
@@ -364,7 +364,7 @@ pub(crate) async fn unseen(
 ) -> Result<(), StoreError> {
     let there = hidden.is_some();
     let subject = hidden.unwrap_or_else(Subject::nothing);
-    let why = (privilege, &[][..]);
+    let why = (HIDDEN_REASON, privilege, &[][..]);
     write_denied(&mut tx, table, &by, act, &subject, why, now).await?;
     if there {
         tx.commit().await
@@ -373,20 +373,20 @@ pub(crate) async fn unseen(
     }
 }
 
-/// Counts a refusal and, within the caps, writes its record. It is for want of `privilege`, or made by `policies`.
+/// Counts a refusal and, within the caps, writes its record with `reason`. It is for want of `privilege`, or made by
+/// `policies`.
 async fn write_denied(
     tx: &mut TenantTx,
     table: RecordTable,
     by: &By<'_>,
     act: Act,
     subject: &Subject,
-    (privilege, policies): (&str, &[Uuid]),
+    (reason, privilege, policies): (&str, &str, &[Uuid]),
     now: Timestamp,
 ) -> Result<(), StoreError> {
     let (kind, party) = party(tx, by.writer.principal).await?;
     let id = subject.record_id();
     let token = by.token.map(|t| t.0.to_string());
-    let reason = ErrorCode::PermissionDenied.as_str();
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
         table,

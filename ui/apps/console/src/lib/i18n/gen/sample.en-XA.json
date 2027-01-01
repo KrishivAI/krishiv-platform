@@ -1,0 +1,16 @@
+{
+  "sampleLoad": "[Löád šámplé dátá ·····]",
+  "sampleNote": "[TPÇ-H šámplé dátá, áböüt 30 MB, löádéd îñtö šámpléš.tpçh. ·····················]",
+  "sampleLegal": "[Géñérátéd wîth tpçhgéñ-çlî fröm thé TPÇ-H šçhémá; ñöt á TPÇ Béñçhmárk réšült. ·····························]",
+  "sampleInstalling": "[Löádîñg thé šámplé dátá ········]",
+  "sampleInstalled": "[Šámplé dátá löádéd îñ šámpléš.tpçh ············]",
+  "sampleFailed": "[Löádîñg thé šámplé dátá fáîléd. ···········]",
+  "sampleUnknown": "[Çöüld ñöt réád höw thé löádîñg göéš. Ît máý štîll bé rüññîñg. ·······················]",
+  "sampleEndUnknown": "[Thé löádîñg éñdéd, büt ît îš ñöt kñöwñ whéthér thé šámplé dátá îš théré. ···························]",
+  "samplePresent": "[Thé šámplé dátá îš álréádý löádéd îñ šámpléš.tpçh. ··················]",
+  "sampleQuery": "[Rüñ thé šámplé qüérý îñ thé ŠQL édîtör: ··············]",
+  "sampleRetry": "[Löád ágáîñ ··]",
+  "sampleNoRight": "[Löádîñg thé šámplé dátá ñéédš thé rîght tö çréáté á çátálög. Åšk á wörkšpáçé ádmîñ. ································]",
+  "queryEditor": "[Ör rüñ thé šámplé qüérý îñ thé ŠQL édîtör ···············]",
+  "sampleUse": "[Üšé šámplé dátá ····]"
+}

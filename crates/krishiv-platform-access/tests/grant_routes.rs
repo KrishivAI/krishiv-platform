@@ -519,7 +519,10 @@ async fn a_member_without_manage_is_refused_and_recorded_a_stranger_gets_404() -
     );
     // The reason is the one the flood counter keys on (Fable adbc678c6 nit 1).
     let reasons: Vec<Option<String>> = w.records().await?.into_iter().map(|r| r.2).collect();
-    assert_eq!(reasons, vec![Some("permission_denied".to_owned()); 3]);
+    assert_eq!(
+        reasons,
+        ["permission_denied", "permission_denied", "hidden_object"].map(|r| Some(r.to_owned()))
+    );
     Ok(())
 }
 
@@ -888,6 +891,37 @@ async fn the_answer_shows_inherited_rows_warnings_and_only_ones_own_rows_without
         "{got:?}"
     );
     assert!(answer.get("owner").is_none(), "{answer}");
+
+    // Without MANAGE, asking about somebody else of one's own team answers as asking about anybody does: the team's
+    // rows would say that both are in it.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)")
+        .bind(w.org)
+        .bind(w.team)
+        .bind(w.outsider)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    for other in [w.outsider, w.sp] {
+        let (status, answer) = w.get(w.viewer, &compute, Some(&sp(other))).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(items(&answer).is_empty(), "{answer}");
+        assert_eq!(answer["warnings"], json!([]), "{answer}");
+        assert!(answer.get("owner").is_none(), "{answer}");
+    }
+    // About oneself and one's own team the rows stay, and who manages the object sees the other's teams too.
+    for (who, about) in [
+        (w.viewer, person(w.viewer)),
+        (w.viewer, team.clone()),
+        (w.admin, sp(w.outsider)),
+    ] {
+        let (status, answer) = w.get(who, &compute, Some(&about)).await?;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert!(
+            items(&answer).iter().any(|(g, _, _)| *g == team),
+            "{about}: {answer}"
+        );
+    }
 
     // A stranger cannot see the workspace: 404.
     let (status, _) = w.get(w.stranger, &compute, None).await?;

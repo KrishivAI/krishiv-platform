@@ -304,6 +304,7 @@ impl S3Lab {
                 listener_root: &format!("http://{address}"),
                 member,
             },
+            metric_views_url: None,
         })?;
         let compute = compute_of(&db, org, ws).await?;
         let mut settings = made.settings.clone();

@@ -61,6 +61,7 @@ Deleting a credential ends the tokens it bought. Suspending or deleting the agen
 These are refused when the grant is made, with `KRISHIV_AGENT_GRANT_NOT_ALLOWED`:
 
 - `MANAGE` or `WRITE` on anything;
+- `CREATE` of any kind of object: who makes an object owns it;
 - `READ` of a secret's value (using a secret through a connection stays allowed);
 - a workspace role; the `viewer` role it has from being admitted is the only one.
 

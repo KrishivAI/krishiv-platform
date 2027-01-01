@@ -9,22 +9,22 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_api::sandboxes::RequestedBy;
+use krishiv_platform_api::sandboxes::{HomePath, RequestedBy, SandboxKey};
 use krishiv_platform_sandbox_backend::{
     EgressEnforcement, Endpoint, ImageKind, InstallId, Isolation, Listed, Observed, ObservedState,
     SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec,
 };
 use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{
-    Credential, FileNameError, PutIdentity, Sensitive, Status, UserState,
+    Credential, FileName, FileNameError, PutIdentity, Sensitive, Status, UserState,
 };
 use serde_json::{Map, json};
 
 use crate::network::WorkspaceNetwork;
 use crate::row::Row;
 use crate::seams::{
-    Agent, AgentError, Agents, Identities, IdentityError, IdentityFiles, SeamFuture, Settings,
-    SettingsUnavailable, WorkspaceSettings,
+    Agent, AgentError, Agents, Identities, IdentityError, IdentityFiles, Results,
+    ResultsUnavailable, SeamFuture, Settings, SettingsUnavailable, WorkspaceSettings,
 };
 use crate::store::SessionLimits;
 
@@ -60,6 +60,16 @@ pub(super) struct State {
     /// The agent never answers.
     pub agent_hangs: bool,
     pub status: Status,
+    /// The files in the sandboxes' homes.
+    pub home: BTreeMap<String, Vec<u8>>,
+    /// The first time this file is put in or asked for, the agent does not answer.
+    pub lose_file: Option<&'static str>,
+    /// The files that were kept, by attempt and name.
+    pub kept: BTreeMap<String, Vec<u8>>,
+    /// This one cannot be kept.
+    pub keep_fails: Option<&'static str>,
+    /// This one is kept, but the answer never comes, and the manager's time for it runs out.
+    pub keep_hangs: Option<&'static str>,
     /// What the agents were told, in order.
     pub said: Vec<String>,
     /// The identity files' error, if any.
@@ -109,6 +119,11 @@ impl World {
                 busy: false,
                 last_activity_ms: None,
             },
+            home: BTreeMap::new(),
+            lose_file: None,
+            kept: BTreeMap::new(),
+            keep_fails: None,
+            keep_hangs: None,
             said: Vec::new(),
             identity: None,
             identity_names: vec!["token"],
@@ -309,6 +324,90 @@ impl Agents for FakeAgents {
             Ok(Box::new(FakeAgent(self.0.clone())) as Box<dyn Agent>)
         })
     }
+
+    fn put_file<'a>(
+        &'a self,
+        _: &'a Endpoint,
+        _: SandboxId,
+        path: &'a HomePath,
+        content: &'a [u8],
+    ) -> SeamFuture<'a, (), AgentError> {
+        Box::pin(async move {
+            let mut state = self.0.state();
+            state.said.push(format!("put {}", path.as_str()));
+            state.lost(path)?;
+            state
+                .home
+                .insert(path.as_str().to_owned(), content.to_vec());
+            Ok(())
+        })
+    }
+
+    fn get_file<'a>(
+        &'a self,
+        _: &'a Endpoint,
+        _: SandboxId,
+        path: &'a HomePath,
+        max_size: u64,
+    ) -> SeamFuture<'a, Option<Vec<u8>>, AgentError> {
+        Box::pin(async move {
+            let mut state = self.0.state();
+            state.said.push(format!("get {}", path.as_str()));
+            state.lost(path)?;
+            let content = state.home.get(path.as_str()).cloned();
+            if content.as_ref().is_some_and(|c| c.len() as u64 > max_size) {
+                return Err(AgentError::Unavailable("it refused: TooLarge".to_owned()));
+            }
+            Ok(content)
+        })
+    }
+}
+
+impl State {
+    fn lost(&mut self, path: &HomePath) -> Result<(), AgentError> {
+        if self.lose_file.take_if(|p| *p == path.as_str()).is_some() {
+            return Err(AgentError::Unavailable("no answer".to_owned()));
+        }
+        Ok(())
+    }
+}
+
+/// The place for the files of tasks.
+#[derive(Debug)]
+pub(super) struct FakeResults(pub World);
+
+impl Results for FakeResults {
+    fn keep<'a>(
+        &'a self,
+        _: SandboxKey,
+        requested_by: &'a RequestedBy,
+        name: &'a FileName,
+        content: Vec<u8>,
+    ) -> SeamFuture<'a, (), ResultsUnavailable> {
+        Box::pin(async move {
+            if self.0.state().keep_fails == Some(name.as_str()) {
+                return Err(ResultsUnavailable("no answer".into()));
+            }
+            let task = match requested_by {
+                RequestedBy::Run { task, .. } => task,
+                RequestedBy::Route { attempt, .. } => &attempt.task,
+                _ => return Err(ResultsUnavailable("not of a task".into())),
+            };
+            let at = format!("{task}/{}", name.as_str());
+            let hangs = {
+                let mut state = self.0.state();
+                state.kept.entry(at).or_insert(content);
+                state.keep_hangs == Some(name.as_str())
+            };
+            if hangs {
+                tokio::time::pause();
+                tokio::time::advance(Duration::from_secs(60)).await;
+                tokio::time::resume();
+                std::future::pending::<()>().await;
+            }
+            Ok(())
+        })
+    }
 }
 
 struct FakeAgent(World);
@@ -348,6 +447,10 @@ impl Agent for FakeAgent {
 pub(super) struct FakeIdentities(pub World);
 
 impl Identities for FakeIdentities {
+    fn check<'a>(&'a self, _: &'a Row) -> SeamFuture<'a, (), IdentityError> {
+        Box::pin(async move { self.0.state().identity.clone().map_or(Ok(()), Err) })
+    }
+
     fn files<'a>(
         &'a self,
         _: &'a Row,

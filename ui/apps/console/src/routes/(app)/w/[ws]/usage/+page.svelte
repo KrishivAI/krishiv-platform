@@ -26,6 +26,7 @@
   import ListRow from "#lib/ui/ListRow.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
   import { budgetsQuery, budgetStatusQuery, percentOf, wholeBudget } from "#lib/usage/budget-queries.ts";
+  import { forecastQuery } from "#lib/usage/advice.ts";
   import { csvName, csvOf } from "#lib/usage/csv.ts";
   import { saveCsv } from "#lib/csv.ts";
   import { usageKeys as keys } from "#lib/usage/keys.ts";
@@ -50,6 +51,7 @@
 
   const PAGE = 50;
   const loadBudgets = () => import("#lib/usage/Budgets.svelte");
+  const loadAdvice = () => import("#lib/usage/SizeAdvice.svelte");
 
   const ws = $derived(page.params.ws ?? "");
   const view = $derived(parseView(shownUrl().searchParams));
@@ -86,6 +88,13 @@
   const budget = $derived(view.period === "month" ? wholeBudget(budgets.data) : undefined);
   const status = createQuery(() => ({ ...budgetStatusQuery(ws, budget?.id ?? ""), enabled: budget !== undefined }));
   const settled = $derived(view.period !== "month" || (!budgets.isPending && (!budget || !status.isPending)));
+
+  // For admins only, as is the sight of everyone's use. The page works without it, so a failure says nothing.
+  const everyones = $derived(usage.data?.scope === "workspace" && view.period === "month");
+  const forecast = createQuery(() => ({ ...forecastQuery(ws), enabled: everyones }));
+  const expected = $derived(everyones ? forecast.data : undefined);
+
+  const noRate = $derived(expected?.reason === "no_rate" && expected.cost_missing_sizes.length > 0);
 
   const caps = createQuery(() => capabilitiesQuery(ws));
   const mayOpenAccess = $derived(caps.data?.menu.includes("access") ?? false);
@@ -169,7 +178,8 @@
     const notes: string[] = [];
     if (of.basis !== "hours") notes.push(m.noHours());
     if (of.cores_missing_sizes.length > 0) notes.push(m.coresMissing({ sizes: list.format(of.cores_missing_sizes) }));
-    if (has.cost && of.cost_missing_sizes.length > 0)
+    // One size without a rate leaves no cost at all. An admin reads it above, with the expected cost.
+    if (!noRate && of.cost_missing_sizes.length > 0)
       notes.push(m.costMissing({ sizes: list.format(of.cost_missing_sizes) }));
     if (of.not_metered_computes.length > 0)
       notes.push(m.notMeteredLine({ names: list.format(of.not_metered_computes.map((c) => c.name)) }));
@@ -217,6 +227,16 @@
       <p class="muted cost">
         {m.costLine({ n: nf.format(u.totals.cost) })}<HelpTip topic={m.cost()} help={m.costHelp()} />
       </p>
+    {/if}
+    {#if expected?.expected != null}
+      <p class="muted cost">
+        {m.expected({ amount: nf.format(expected.expected) })}<HelpTip
+          topic={m.expectedTopic()}
+          help={m.expectedHow({ count: expected.pace_days ?? 7 })}
+        />
+      </p>
+    {:else if expected && noRate}
+      <p class="muted cost">{m.expectedNoRate({ sizes: list.format(expected.cost_missing_sizes) })}</p>
     {/if}
     {#if u?.scope === "own"}<p class="muted">{m.ownOnly()}</p>{/if}
 
@@ -272,6 +292,11 @@
   <Lazy load={loadBudgets}>
     {#snippet children(Budgets)}<Budgets {ws} />{/snippet}
   </Lazy>
+  {#if everyones}
+    <Lazy load={loadAdvice}>
+      {#snippet children(SizeAdvice)}<SizeAdvice {ws} />{/snippet}
+    </Lazy>
+  {/if}
 </div>
 
 <style>

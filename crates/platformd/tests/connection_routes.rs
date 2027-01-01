@@ -28,6 +28,9 @@ use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
 
+#[path = "connection_routes/test_route.rs"]
+mod test_route;
+
 type TestResult = Result<(), Box<dyn Error>>;
 
 /// A workspace with the secret `main.sales.pg` of `boss`, who holds no role; `admin` is the workspace's admin, the

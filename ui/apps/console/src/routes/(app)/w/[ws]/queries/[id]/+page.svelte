@@ -45,12 +45,17 @@
 
   const ws = $derived(page.params.ws ?? "");
   const id = $derived(page.params.id ?? "");
-  // The server reads a query by the engine's id alone: the running or queued one, else the newest that ended.
+  // The engine's id alone may name several: the running or queued one, else the newest that ended. A link that knows
+  // the compute and the session names one.
+  const at = $derived.by(() => {
+    const [compute, session] = ["compute", "session"].map((name) => page.url.searchParams.get(name));
+    return compute && session ? { compute, session } : undefined;
+  });
   const live = (s: string | undefined) => s === "queued" || s === "running";
 
   const record = createQuery(() => ({
-    queryKey: keys.query(ws, id),
-    queryFn: () => readRecord(ws, id),
+    queryKey: keys.query(ws, id, at),
+    queryFn: () => readRecord(ws, id, at),
     // A query still queued or running is read again until it finishes (no `query.state` event in phase 1).
     refetchInterval: (q: { state: { data?: QueryRecord } }) => (live(q.state.data?.state) ? LIVE_POLL_MS : false),
     retry: false,
@@ -115,7 +120,7 @@
 
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const again = createMutation(() => ({
-    mutationFn: () => openAgain(ws, { id }),
+    mutationFn: () => openAgain(ws, { id }, at),
     onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
   }));
 </script>

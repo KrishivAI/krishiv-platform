@@ -170,6 +170,7 @@ impl Loads {
     ) -> Result<Done, ApiError> {
         let engine = |step, time| EngineLoad {
             operation_id: job.operation_id,
+            volume: job.load.volume,
             file,
             format: job.load.format,
             step,

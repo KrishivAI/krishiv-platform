@@ -68,7 +68,7 @@ use krishiv_platform_records::serve::{InProcess, IngestService};
 use krishiv_platform_records::write::Member;
 
 use crate::access_check::SessionAccess;
-use crate::compute_internal::{ICEBERG_ROOT, router_over};
+use crate::compute_internal::{ICEBERG_ROOT, METRIC_VIEWS_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
@@ -76,6 +76,7 @@ mod history;
 mod job_loops;
 mod load_route;
 mod loads;
+mod metric_views;
 mod object_store;
 mod pipeline_checks;
 mod rights;
@@ -569,6 +570,16 @@ struct Lab {
 impl Lab {
     /// With the managed catalogs `catalogs`, and the sample installed as asha when `samples`.
     async fn new(catalogs: &[&str], samples: bool) -> Result<Self, Box<dyn Error>> {
+        Self::started(catalogs, samples, false).await
+    }
+
+    /// [`Self::new`], its member told where metric views are when `metric_views`: an engine before 0.4.0 does not
+    /// start with that setting.
+    async fn started(
+        catalogs: &[&str],
+        samples: bool,
+        metric_views: bool,
+    ) -> Result<Self, Box<dyn Error>> {
         let db = krishiv_platform_testkit::TestDb::new().await?;
         let (org, ws, asha, member) = (
             Uuid::new_v4(),
@@ -627,12 +638,15 @@ impl Lab {
         // The member's settings, as the spec resolver makes them (its managed folder made first).
         let folder = workspace_folder(root.folder().ok_or("a folder root")?, org, ws)?;
         let names: Vec<String> = catalogs.iter().map(|&c| c.to_owned()).collect();
+        let metric_views_url =
+            metric_views.then(|| format!("http://{address}{METRIC_VIEWS_ROOT}/{ws}"));
         let made = catalog_settings(&CatalogInputs {
             iceberg_root: &format!("http://{address}{ICEBERG_ROOT}/"),
             workspace_name: "w",
             catalogs: &names,
             storage: CatalogStorage::Folder(&folder),
             auth: CatalogAuth::MemberToken,
+            metric_views_url: metric_views_url.as_deref(),
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
         // The compute's name in the engine's events, which records ingest compares. A backend sets it as
@@ -800,15 +814,19 @@ impl Lab {
         Ok(id)
     }
 
-    /// Grants `verb` on the `kind` named `name`, the only one of its name here, to `grantee`, as asha.
+    /// Grants `verb` on the `kind` named `name`, the only one of its name here, to `grantee`, as asha. A verb for one
+    /// kind of object names it after a space (`CREATE view`).
     async fn grant(&self, grantee: Uuid, verb: &str, kind: &str, name: &str) -> TestResult {
         let find = match kind {
             "catalog" => "SELECT id FROM catalogs WHERE workspace_id = $1 AND name = $2",
             "schema" => "SELECT id FROM schemas WHERE workspace_id = $1 AND name = $2",
-            "table" => "SELECT id FROM objects WHERE workspace_id = $1 AND name = $2",
+            "table" | "metric_view" => {
+                "SELECT id FROM objects WHERE workspace_id = $1 AND name = $2"
+            }
             "compute" => "SELECT id FROM computes WHERE workspace_id = $1 AND name = $2",
             other => return Err(format!("no kind {other}").into()),
         };
+        let (verb, of) = verb.split_once(' ').unwrap_or((verb, ""));
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         let object: Uuid = sqlx::query_scalar(find)
             .bind(self.ws)
@@ -817,13 +835,14 @@ impl Lab {
             .await?;
         sqlx::query(
             "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
-             granted_by) VALUES ($1, $2, gen_random_uuid(), $3, $4::text, $5, '', $6, $7)",
+             granted_by) VALUES ($1, $2, gen_random_uuid(), $3, $4::text, $5, $6, $7, $8)",
         )
         .bind(self.org)
         .bind(self.ws)
         .bind(kind)
         .bind(object)
         .bind(verb)
+        .bind(of)
         .bind(grantee)
         .bind(self.asha)
         .execute(&mut *tx)

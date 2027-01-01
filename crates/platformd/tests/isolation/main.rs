@@ -257,6 +257,8 @@ struct Side {
     /// A connection of the workspace, and a replication slot watched on it.
     connection: Uuid,
     slot: Uuid,
+    /// A test of the connection that waits.
+    connection_task: Uuid,
     /// A storage credential of the workspace, and the external location on it.
     storage_credential: Uuid,
     location: Uuid,
@@ -298,6 +300,7 @@ impl Side {
             self.branch,
             self.connection,
             self.slot,
+            self.connection_task,
             self.storage_credential,
             self.location,
         ] {
@@ -444,6 +447,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         branch,
         connection,
         slot,
+        connection_task,
         storage_credential,
         location,
     ] = std::array::from_fn(|_| Uuid::new_v4());
@@ -519,6 +523,13 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             "INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
              VALUES ($1, $2, $4, $5, 'shop', 'watched', 'created', $3)",
             vec![slot, connection],
+        ),
+        (
+            "INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id, \
+                                           secret_version, connection_version, deadline, created_by) \
+             VALUES ($1, $2, $4, $5, 'test', jsonb_build_object('host', $4::text), 'password', $4, 1, 1, \
+                     now() + interval '1 day', $3)",
+            vec![connection_task, connection],
         ),
         (
             "INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
@@ -686,6 +697,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         figure,
         connection,
         slot,
+        connection_task,
         storage_credential,
         location,
         token: made.text.expose().to_owned(),

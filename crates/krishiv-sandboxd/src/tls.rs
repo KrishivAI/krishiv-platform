@@ -82,6 +82,7 @@ impl Tls {
         let access = Access {
             control: name == self.control,
             data: self.data.as_deref() == Some(name),
+            proves: name == self.control,
         };
         (access.control || access.data).then_some(access)
     }

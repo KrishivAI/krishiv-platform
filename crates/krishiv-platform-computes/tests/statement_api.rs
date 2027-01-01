@@ -31,30 +31,31 @@ use krishiv_platform_api::statement_start::{
 };
 use krishiv_platform_api::task_session::{OpenAnswer, TaskSession, TaskSessions as _};
 use krishiv_platform_api::{
-    ApiRouter, Caller, CapScope, FrameConfig, Listener, RouteEntry, RouteTable, TokenCap,
-    TraceContext, trace,
+    ApiRouter, Caller, CallerToken, CapScope, FrameConfig, Listener, RouteEntry, RouteTable,
+    TokenCap, TraceContext, trace,
 };
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
     self, CancelAnswer, Column, ConnectEngine, ConnectSessions, EngineFailure, KEEP_EVERY,
     NO_COLUMNS, NOT_FINISHED, NoAnswer, PAGE_GONE, Page, PageLimits, PageRead, Progress,
-    ResultTypes, RunDecision, START_GONE, StatementAccess, StatementApi, StatementEngine,
-    Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
+    RefusalRecord, RestsOn, ResultTypes, RunDecision, START_GONE, StatementAccess, StatementApi,
+    StatementEngine, Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
 };
 use krishiv_platform_computes::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
-    ROW_TOO_LARGE, Sqlstate, Submitting,
+    ROW_TOO_LARGE, RUN_REFUSED, Sqlstate, Submitting,
 };
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{ParamType, ParamValue, Parameters, SessionMode};
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::rights_session;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::Clock as _;
 use krishiv_platform_types::{
-    ApiError, ComputeId, PlatformId, StatementId, SupportId, WorkspaceId,
+    ApiError, ComputeId, ErrorCode, PlatformId, StatementId, SupportId, TokenId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -266,7 +267,41 @@ impl AccessCheck for Gate {
 
 /// `RUN` by compute: absent means allowed.
 #[derive(Default)]
-struct Access(Mutex<HashMap<Uuid, RunDecision>>);
+struct Access {
+    decisions: Mutex<HashMap<Uuid, RunDecision>>,
+    rests: Rests,
+}
+
+fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What a request rested on, and whether it still holds: the answer when it ended, and each time it was asked.
+#[derive(Default)]
+struct Rests {
+    ended: Mutex<Option<ErrorCode>>,
+    asked: Mutex<Vec<(RestsOn, RefusalRecord)>>,
+}
+
+impl Rests {
+    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<ApiError> {
+        held(&self.asked).push((rests.clone(), record));
+        held(&self.ended).map(|code| ApiError::new(code, "ended"))
+    }
+}
+
+impl Access {
+    fn decided(&self, compute_id: Uuid) -> RunDecision {
+        held(&self.decisions)
+            .get(&compute_id)
+            .cloned()
+            .unwrap_or(RunDecision::Allowed { may_write: false })
+    }
+
+    fn now(&self, compute_id: Uuid, decision: RunDecision) {
+        held(&self.decisions).insert(compute_id, decision);
+    }
+}
 
 impl StatementAccess for Access {
     fn name_key(&self, name: &str) -> String {
@@ -280,15 +315,27 @@ impl StatementAccess for Access {
         _workspace_id: Uuid,
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
-        Box::pin(async move {
-            Ok(self
-                .0
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .get(&compute_id)
-                .cloned()
-                .unwrap_or(RunDecision::Allowed { may_write: false }))
-        })
+        Box::pin(async move { Ok(self.decided(compute_id)) })
+    }
+
+    fn run_again<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        compute_id: Uuid,
+        _record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        Box::pin(async move { Ok(self.decided(compute_id)) })
+    }
+
+    fn still_rests<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        rests: &'a RestsOn,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+        let ended = self.rests.still(rests, record);
+        Box::pin(async move { Ok(ended) })
     }
 
     fn record_hidden<'a>(
@@ -352,6 +399,10 @@ async fn authenticate(mut request: Request, next: Next) -> Response {
             workspaces: Vec::new().into(),
         });
     }
+    if let Some(token) = header_id(&request, "x-test-token") {
+        let token = CallerToken(TokenId::from_uuid(token));
+        request.extensions_mut().insert(token);
+    }
     next.run(request).await
 }
 
@@ -377,6 +428,36 @@ fn replica(
 }
 
 impl World {
+    /// A right of someone in the workspace changes, as every writer of grants and roles raises this.
+    async fn rights_change(&self) -> TestResult {
+        let mut admin = self.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) VALUES ($1, $2, 1) \
+             ON CONFLICT (org_id, workspace_id) DO UPDATE SET version = workspace_permission_versions.version + 1",
+        )
+        .bind(self.key.org_id)
+        .bind(self.key.workspace_id)
+        .execute(&mut admin)
+        .await?;
+        Ok(())
+    }
+
+    /// The session the row names.
+    async fn session(&self, id: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = id.parse::<StatementId>()?.as_uuid();
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org_id, self.key.workspace_id)
+            .await?;
+        Ok(
+            sqlx::query_scalar("SELECT session_id FROM console_statements WHERE id = $1")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?,
+        )
+    }
+
     /// The routes of a process started after this one's end.
     fn restart(&mut self) -> TestResult {
         let api = StatementApi::new(
@@ -842,7 +923,7 @@ async fn a_statement_writes_only_where_its_caller_and_its_member_allow_it() -> T
         let w = World::new(&format!("stmtmode{n}")).await?;
         serving(&w).await?;
         w.access
-            .0
+            .decisions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(w.key.compute_id, RunDecision::Allowed { may_write });
@@ -882,7 +963,7 @@ async fn a_token_without_the_scope_write_runs_statements_that_only_read() -> Tes
         let w = World::new(&format!("stmtscope{scope}")).await?;
         serving(&w).await?;
         w.access
-            .0
+            .decisions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -920,6 +1001,41 @@ async fn a_token_without_the_scope_write_runs_statements_that_only_read() -> Tes
         let response = w.app.clone().oneshot(cancel).await?;
         assert_eq!(response.status(), StatusCode::OK, "{scope}");
     }
+    Ok(())
+}
+
+/// A request with `read_only` cannot write, whatever its caller may do: the engine refuses it, and the member is not
+/// asked whether it takes writes. The same key without the field is another request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_only_reads_cannot_write() -> TestResult {
+    let w = World::new("stmtreadonly").await?;
+    serving(&w).await?;
+    w.access
+        .decisions
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    {
+        let mut script = w.engine.script();
+        script.takes_writes = true;
+        script.refuse_writes_that_only_read = true;
+    }
+    let request = |read_only: Value| json!({"text": "INSERT INTO t VALUES (1)", "compute": "ETL", "wait_timeout": SETTLE_WAIT, "read_only": read_only});
+    let (status, body) = w.run(request(json!(true)), Some("same")).await?;
+    assert_eq!((status, &body["state"]), (StatusCode::OK, &json!("failed")));
+    assert_eq!(body["error"]["class"], "TEST_WRITE_IN_READ_ONLY", "{body}");
+    {
+        let script = w.engine.script();
+        let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
+        assert_eq!((modes, script.modes_asked), (vec![SessionMode::Read], 0));
+    }
+    let (status, body) = w.run(request(json!(false)), Some("same")).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "idempotency_mismatch");
+    // Anything but true or false is refused, not read as false.
+    let (status, body) = w.run(request(json!("yes")), None).await?;
+    assert!(status.is_client_error(), "{status}: {body}");
+    assert_eq!(w.engine.script().submitted.len(), 1);
     Ok(())
 }
 
@@ -969,7 +1085,7 @@ async fn a_token_without_the_scope_write_cancels_no_open_statement_that_may_writ
     for scope in ["read", "run"] {
         let w = World::new(&format!("stmtcancelscope{scope}")).await?;
         w.access
-            .0
+            .decisions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -1044,7 +1160,7 @@ async fn a_repeated_write_is_followed_and_never_sent_again() -> TestResult {
     let w = World::new("stmtwriteonce").await?;
     serving(&w).await?;
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -1088,7 +1204,7 @@ async fn a_submit_follows_a_row_that_another_member_took_first() -> TestResult {
     let w = World::new("stmtmodeother").await?;
     let first = serving(&w).await?;
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -1116,6 +1232,7 @@ async fn a_submit_follows_a_row_that_another_member_took_first() -> TestResult {
         &owner,
         id.parse::<StatementId>()?.as_uuid(),
         other,
+        Uuid::new_v4(),
         SessionMode::Read,
         w.clock.now(),
     )
@@ -1387,18 +1504,22 @@ async fn refusals_before_any_row() -> TestResult {
     assert_eq!(status, StatusCode::BAD_REQUEST, "unknown fields: {body}");
 
     w.access
-        .0
+        .decisions
         .lock()
         .map_err(|e| e.to_string())?
         .insert(w.key.compute_id, RunDecision::Hidden);
     let (status, body) = w.run(select("SELECT 1"), None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "hidden means absent: {body}");
-    w.access.0.lock().map_err(|e| e.to_string())?.insert(
-        w.key.compute_id,
-        RunDecision::Denied {
-            chain: json!(["no RUN"]),
-        },
-    );
+    w.access
+        .decisions
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(
+            w.key.compute_id,
+            RunDecision::Denied {
+                chain: json!(["no RUN"]),
+            },
+        );
     let (status, body) = w.run(select("SELECT 1"), None).await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["chain"], json!(["no RUN"]));
@@ -1523,6 +1644,145 @@ async fn a_statement_on_a_stopped_compute_waits_for_the_start() -> TestResult {
     let body = w.state_until(&id, |b| b["state"] == "running").await?;
     assert!(body["started_at"].is_string(), "{body}");
     assert_eq!(w.engine.script().submitted[0].target.member_id, member_id);
+    Ok(())
+}
+
+/// A start takes minutes: what the owner may do is read again once a member serves, and a statement that may not run
+/// any more is sent to nobody.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_whose_owner_may_not_run_any_more_when_the_compute_serves_did_not_run()
+-> TestResult {
+    for (label, decision) in [
+        (
+            "stmtagainno",
+            RunDecision::Denied {
+                chain: json!([{"missing": "RUN"}]),
+            },
+        ),
+        ("stmtagainhid", RunDecision::Hidden),
+    ] {
+        let w = World::new(label).await?;
+        let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+        let id = id_of(&body)?;
+        assert_eq!(body["state"], "pending", "the compute starts: {body}");
+        w.access.now(w.key.compute_id, decision);
+        serving(&w).await?;
+        let body = w.state_until(&id, |b| b["state"] == "failed").await?;
+        assert_eq!(class_of(&body), Some(RUN_REFUSED), "{body}");
+        w.tasks_ended().await?;
+        let (_, member_id, ..) = w.stored(&id).await?;
+        assert_eq!(member_id, None, "{label}");
+        assert!(w.engine.script().submitted.is_empty(), "{label}");
+    }
+    Ok(())
+}
+
+/// The API token a statement came with is read again too: once it ended, the statement is sent to nobody. A statement
+/// of a signed-in person names nothing to read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_whose_token_ended_while_the_compute_started_did_not_run() -> TestResult {
+    let token = Uuid::from_u128(5);
+    for (label, sent, ended, state) in [
+        ("stmttokend", Some(token), true, "failed"),
+        ("stmttoklive", Some(token), false, "running"),
+        ("stmttoknone", None, true, "running"),
+    ] {
+        let w = World::new(label).await?;
+        w.engine.script().progress = Some(Progress::Running);
+        let mut request = Request::post(format!("/api/v1/w/{}/statements", w.ws()))
+            .header("x-test-org", w.key.org_id.to_string())
+            .header("x-test-principal", w.principal.to_string())
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(token) = sent {
+            request = request.header("x-test-token", token.to_string());
+        }
+        let request = request.body(Body::from(select("SELECT 1").to_string()))?;
+        let response = w.app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{label}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let id = id_of(&serde_json::from_slice(&body)?)?;
+        *held(&w.access.rests.ended) = ended.then_some(ErrorCode::Unauthenticated);
+        serving(&w).await?;
+        let body = w.state_until(&id, |b| b["state"] == state).await?;
+        let refused = state == "failed";
+        assert_eq!(w.engine.script().submitted.is_empty(), refused, "{label}");
+        if refused {
+            assert_eq!(class_of(&body), Some(RUN_REFUSED), "{body}");
+            w.tasks_ended().await?;
+        }
+        let named = sent.map(|token| {
+            let rests = RestsOn {
+                token: Some(CallerToken(TokenId::from_uuid(token))),
+                ..RestsOn::default()
+            };
+            (rests, RefusalRecord::Decision)
+        });
+        let asked = held(&w.access.rests.asked).clone();
+        assert_eq!(asked, Vec::from_iter(named), "{label}");
+    }
+    Ok(())
+}
+
+/// The right to write is read again too, and one that came meanwhile is not given to a statement asked for without it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_writes_only_if_its_owner_still_may_when_the_compute_serves() -> TestResult {
+    for (n, (before, after, mode)) in [
+        (true, true, SessionMode::Write),
+        (true, false, SessionMode::Read),
+        (false, true, SessionMode::Read),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let w = World::new(&format!("stmtagainw{n}")).await?;
+        {
+            let mut script = w.engine.script();
+            script.progress = Some(Progress::Running);
+            script.takes_writes = true;
+        }
+        let allowed = |may_write| RunDecision::Allowed { may_write };
+        w.access.now(w.key.compute_id, allowed(before));
+        let (_, body) = w.run(select("INSERT INTO t VALUES (1)"), Some("k")).await?;
+        let id = id_of(&body)?;
+        w.access.now(w.key.compute_id, allowed(after));
+        serving(&w).await?;
+        w.state_until(&id, |b| b["state"] == "running").await?;
+        let script = w.engine.script();
+        let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
+        assert_eq!(modes, [mode], "{n}");
+    }
+    Ok(())
+}
+
+/// The session carries the mark of its owner's rights at the submit, not at the request: the row's own session while
+/// they are the same, else a new one, which the row then names for every later call.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_is_submitted_in_a_session_of_its_owners_rights_at_that_time() -> TestResult {
+    for (label, change) in [("stmtagainsame", false), ("stmtagainnew", true)] {
+        let w = World::new(label).await?;
+        w.engine.script().progress = Some(Progress::Running);
+        let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+        let id = id_of(&body)?;
+        let before = w.session(&id).await?;
+        if change {
+            w.rights_change().await?;
+        }
+        serving(&w).await?;
+        w.state_until(&id, |b| b["state"] == "running").await?;
+        let submitted: Vec<_> = {
+            let script = w.engine.script();
+            script
+                .submitted
+                .iter()
+                .map(|s| s.target.session_id)
+                .collect()
+        };
+        assert_eq!(submitted, [w.session(&id).await?], "{label}");
+        let marks = [before, submitted[0]].map(rights_session::mark);
+        assert!(marks.iter().all(Option::is_some), "{label}");
+        assert_eq!(marks[0] != marks[1], change, "{label}");
+        assert_eq!(before != submitted[0], change, "{label}");
+    }
     Ok(())
 }
 
@@ -2207,7 +2467,7 @@ async fn a_cancel_of_an_expired_or_foreign_statement_is_recorded_a_missing_one_i
         records,
         [
             &json!(["query.cancel", "allowed", null]),
-            &json!(["query.cancel", "denied", "permission_denied"]),
+            &json!(["query.cancel", "denied", "hidden_object"]),
             &json!(["query.cancel", "failed", "KRISHIV_STATEMENT_EXPIRED"]),
         ]
     );
@@ -2499,7 +2759,7 @@ async fn a_refused_download_is_recorded_and_a_missing_statement_is_not() -> Test
         records,
         [
             &json!(["result.download", "failed", NOT_FINISHED]),
-            &json!(["result.download", "denied", "permission_denied"]),
+            &json!(["result.download", "denied", "hidden_object"]),
             &json!(["result.download", "failed", "KRISHIV_STATEMENT_EXPIRED"]),
         ]
     );
@@ -2782,6 +3042,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
     let request = |compute| StartStatements {
         workspace_id: w.key.workspace_id,
         compute,
+        only_running: false,
         recorder: &recorder,
         statements: ["SELECT :a", "SELECT 2"]
             .map(|text| StartStatement {
@@ -2821,7 +3082,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
         (RunDecision::Denied { chain: json!([]) }, (403, None)),
     ] {
         w.access
-            .0
+            .decisions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(w.key.compute_id, decision);
@@ -2838,7 +3099,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
             .all(|s| s.target.mode == SessionMode::Read)
     );
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -2851,6 +3112,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
     let write = StartStatements {
         workspace_id: w.key.workspace_id,
         compute: Some("etl"),
+        only_running: false,
         recorder: &recorder,
         statements: vec![StartStatement {
             text: "INSERT INTO t VALUES (1)".to_owned(),
@@ -2891,6 +3153,7 @@ async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
     let request = StartStatements {
         workspace_id: w.key.workspace_id,
         compute: Some("etl"),
+        only_running: false,
         recorder: &recorder,
         statements: vec![StartStatement {
             text: "SELECT 1".to_owned(),
@@ -2903,6 +3166,52 @@ async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
         .map(|s| s.as_ref().err().and_then(ApiError::class))
         .collect();
     assert_eq!(classes, [Some("KRISHIV_COMPUTE_STOPPED")]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_only_for_a_running_compute_does_not_start_it() -> TestResult {
+    let w = World::new("stmtapionlyrun").await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = |only_running| StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        only_running,
+        recorder: &recorder,
+        statements: vec![StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::None,
+        }],
+    };
+    let class = |started: &[Result<_, ApiError>]| {
+        let error = started.first().and_then(|s| s.as_ref().err());
+        error.and_then(ApiError::class).map(str::to_owned)
+    };
+    let not_run = Some("KRISHIV_STATEMENT_NOT_RUN".to_owned());
+
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), not_run);
+    assert_eq!(desired(&w).await?, "stopped");
+    // Without the flag the same statement asks for the start; one that comes while it waits is still refused.
+    let started = api.start(&caller, request(false)).await?;
+    assert_eq!(class(&started), None);
+    assert_eq!(desired(&w).await?, "queued");
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), not_run);
+
+    serving(&w).await?;
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), None);
     Ok(())
 }
 
@@ -2940,7 +3249,7 @@ async fn another_module_reads_a_statements_rows() -> TestResult {
     let w = World::new("stmtapiread").await?;
     serving(&w).await?;
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -2999,7 +3308,7 @@ async fn a_read_answers_an_engines_error_by_its_class() -> TestResult {
     assert_eq!(answer.outcome, ReadOutcome::Failed { class });
 
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Hidden);

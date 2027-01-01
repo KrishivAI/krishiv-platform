@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use krishiv_sandbox_protocol::{
     AgentConfig, ChannelFrame as _, ControlReply, ControlRequest, Credential, DataReply,
-    DataRequest, End, Endpoints, FileName, IdentityFile, Open, PutIdentity, Refusal, RefusalCode,
-    SandboxLimits, Sensitive, Status, UserState, VERSION,
+    DataRequest, End, Endpoints, FileName, IdentityFile, Open, OpenData, PutIdentity, Refusal,
+    RefusalCode, SandboxLimits, Sensitive, Status, UserState, VERSION,
 };
 use rustix::process::DumpableBehavior;
 use sha2::{Digest as _, Sha256};
@@ -30,7 +30,7 @@ use tokio::time::Instant;
 
 use crate::channel::{Reader, Writer, refusal};
 use crate::deadline::{Deadline, now_ms};
-use crate::listen::{Caller, Connection, Listener};
+use crate::listen::{Access, Caller, Connection, Listener};
 use crate::processes::{self, Registry, Running};
 use crate::record::Record;
 use crate::{control, data, enter, files, note, trust};
@@ -173,7 +173,7 @@ async fn connection(agent: Arc<Agent>, caller: Caller, opening: OwnedSemaphorePe
         }
         Ok(Ok(kind)) if DataRequest::KINDS.contains(&kind) => {
             if access.data {
-                data::serve(&agent, &mut reader, writer, opening).await;
+                data::serve(&agent, &mut reader, writer, opening, access).await;
             } else {
                 let reply = DataReply::Refused(wrong_caller());
                 let _ = writer.send(&reply).await;
@@ -313,6 +313,23 @@ impl Agent {
         let version = version(open.version)?;
         *held = next;
         Ok(version)
+    }
+
+    /// Checks the first frame of a data connection and answers the version to speak. Who [`Access::proves`] must show
+    /// the control credential. One that is shown must be right in any case.
+    pub(crate) fn admit_data(&self, open: &OpenData, access: Access) -> Result<u16, Refusal> {
+        let valid = match (&open.control, *lock(&self.held)) {
+            (Some(control), Held::Control(expected)) => same(&hash(control), &expected),
+            (Some(_), Held::Bootstrap(_)) => false,
+            (None, _) => !access.proves,
+        };
+        if !valid || open.sandbox != self.config.sandbox {
+            return Err(refusal(
+                RefusalCode::NotAllowed,
+                "the caller may not open this sandbox's data channel",
+            ));
+        }
+        version(open.version)
     }
 
     pub(crate) fn set_deadline(&self, at_ms: i64) {
@@ -477,9 +494,10 @@ impl Agent {
     }
 
     /// Takes a place for one operation of the data channel. It is given back when the returned value is dropped.
-    pub(crate) fn begin(self: &Arc<Self>) -> Result<Operation, Refusal> {
+    /// `early` is an operation that may come before the identity.
+    pub(crate) fn begin(self: &Arc<Self>, early: bool) -> Result<Operation, Refusal> {
         self.not_stopping()?;
-        if self.state.borrow().phase == Phase::Waiting {
+        if !early && self.state.borrow().phase == Phase::Waiting {
             return Err(refusal(
                 RefusalCode::NotReady,
                 "the sandbox has no identity yet",

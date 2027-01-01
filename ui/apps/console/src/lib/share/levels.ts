@@ -71,7 +71,7 @@ const sameVerbs = (a: readonly string[], b: readonly string[]): boolean =>
 /** The levels `kind` has, weakest first; none for a kind the console does not know. */
 export const levelsOf = (kind: string): Level[] => LEVELS.filter((l) => verbsOf(kind, l).length > 0);
 
-/** The levels an agent may be given: the server refuses it `WRITE`, `MANAGE` and a secret's `READ`. */
+/** The levels an agent may be given: the server refuses it `WRITE`, `MANAGE`, `CREATE` and a secret's `READ`. */
 export const agentLevels = (kind: string): Level[] =>
   kind === "secret" ? [] : levelsOf(kind).filter((l) => l !== "edit" && l !== "manage");
 

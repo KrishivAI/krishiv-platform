@@ -96,6 +96,7 @@ The three `KRISHIV_OBJECT_STORE_STS_` settings are refused unless the key mode i
 | `KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS` | `false` | Give members the workspace's catalogs |
 | `KRISHIV_COMPUTES_LOCAL_ENGINE_STATEMENTS` | `false` | Needs `..._ENGINE_CATALOGS=true`. Leave it off where jobs read or write workspace catalogs |
 | `KRISHIV_COMPUTES_LOCAL_ENGINE_PIPELINES` | `false` | Needs `..._ENGINE_CATALOGS=true` and an engine of 0.4.0 or later: members check pipelines whose state is in the workspace's own folder |
+| `KRISHIV_COMPUTES_LOCAL_ENGINE_METRIC_VIEWS` | `false` | Needs `..._ENGINE_CATALOGS=true` and an engine of 0.4.0 or later: members keep [metric views](../console/metric-views.md) in the workspace's catalogs |
 
 The Compose form sets ports 8480 to 8499, which is room for ten members.
 

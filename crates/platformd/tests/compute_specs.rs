@@ -30,6 +30,7 @@ use krishiv_platform_engine_client::fake::{self, Admin};
 use krishiv_platform_identity::authority::{Authority, ISSUER_LIFE, LOCK_WAIT, ListenerNames};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{AdminTrust, ComputeId, PlatformId as _, WorkspaceId};
+use platformd::compute_internal::METRIC_VIEWS_ROOT;
 use platformd::compute_specs::{
     ADMIN_TRUST, COMPUTE_ID_KEY, CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine,
     PlatformSpecs, RESULT_CACHE_KEY, admin_tls,
@@ -86,6 +87,7 @@ fn specs(certificates: &ProgramCertificates, member_id: bool) -> PlatformSpecs {
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         SizeList::open_default(),
         certificates.clone(),
@@ -174,6 +176,7 @@ async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestRes
                     access_check,
                     statements: false,
                     pipelines: false,
+                    metric_views: false,
                 },
                 SizeList::open_default(),
                 certificates.clone(),
@@ -238,6 +241,7 @@ async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         SizeList::open_default(),
         certificates()?,
@@ -271,6 +275,7 @@ async fn a_member_named_like_the_program_listener_gets_no_certificate() -> TestR
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         SizeList::open_default(),
         certificates()?,
@@ -756,6 +761,10 @@ async fn a_member_declares_its_workspaces_live_catalogs_in_its_managed_folder() 
         "an engine that is not said to take it refuses it at start"
     );
     assert!(
+        !config.iter().any(|(k, _)| k.contains("metricViewsUrl")),
+        "nor the address of the metric views: {config:?}"
+    );
+    assert!(
         workspace_folder.is_dir(),
         "the engine refuses an allowed root that is not an existing folder: made before the spec names it"
     );
@@ -816,6 +825,7 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
         access_check: false,
         statements,
         pipelines: statements,
+        metric_views: statements,
     };
     let made = |statements| -> Result<PlatformSpecs, Box<dyn Error>> {
         Ok(PlatformSpecs::new(
@@ -865,6 +875,11 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
     assert_eq!(
         get("krishiv.pipeline.managedStorageRoot"),
         Some(format!("file://{}/o/{org}/w/{ws}/_pipelines", storage.display()).as_str())
+    );
+    // The listener's metric view routes of this workspace, by its id.
+    assert_eq!(
+        get("krishiv.catalog.main.option.metricViewsUrl"),
+        Some(format!("http://127.0.0.1:7443{METRIC_VIEWS_ROOT}/{ws}").as_str())
     );
     let assertion = "krishiv.auth.impersonation.assertion";
     assert_eq!(

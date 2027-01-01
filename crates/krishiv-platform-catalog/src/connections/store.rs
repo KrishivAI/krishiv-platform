@@ -185,6 +185,25 @@ pub async fn lock(
     row.as_ref().map(connection).transpose()
 }
 
+/// The version of a secret's value that is the current one.
+///
+/// # Errors
+/// The store failed.
+pub(super) async fn secret_version(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    secret: Uuid,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT current_version FROM secrets WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .bind(secret)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
 /// The refs as the column holds them.
 fn refs(refs: &BTreeMap<String, Uuid>) -> Result<String, sqlx::Error> {
     serde_json::to_string(refs).map_err(|e| sqlx::Error::Encode(Box::new(e)))

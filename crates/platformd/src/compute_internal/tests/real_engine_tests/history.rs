@@ -44,7 +44,9 @@ async fn fails(
     statements::insert(store, &owner, &row).await?;
     let now = jiff::Timestamp::now();
     let mode = SessionMode::Read;
-    let recorded = statements::submitting(store, &owner, row.id, lab.member, mode, now).await?;
+    let recorded =
+        statements::submitting(store, &owner, row.id, lab.member, row.session_id, mode, now)
+            .await?;
     assert!(matches!(recorded, Submitting::Recorded), "{text}");
     let submission = Submission {
         target: Target {

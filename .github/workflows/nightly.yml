@@ -89,7 +89,7 @@ jobs:
             | test(=a_signed_in_client_runs_a_select_on_a_real_engine)
           NEEDS_NEWER: >-
             test(/_in_a_session_that_writes$/)
-            | test(/real_engine_tests::(history|job_loops|loads|object_store|pipeline_checks|task_sessions|writes)::/)
+            | test(/real_engine_tests::(history|job_loops|load_route|loads|metric_views|object_store|pipeline_checks|task_sessions|writes)::/)
             | test(/::only_the_writes_group_writes_and_only_through_the_workspace_s_catalog$/)
             | test(/::a_statement_that_may_write_writes_what_its_owner_s_grants_allow$/)
         run: |

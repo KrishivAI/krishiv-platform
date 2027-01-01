@@ -14,8 +14,9 @@ use jiff::Timestamp;
 use krishiv_platform_sandbox_backend::Endpoint;
 use krishiv_platform_types::{PlatformId as _, SandboxId};
 use krishiv_sandbox_protocol::{
-    ControlReply, ControlRequest, Credential, FileName, Opened, PutIdentity, Refusal, RefusalCode,
-    Sensitive, SetDeadline, Status, Stop, UserState, VERSION, decode, encode,
+    Bytes, ControlReply, ControlRequest, Credential, DataReply, DataRequest, FileName, Opened,
+    PutFile, PutIdentity, Refusal, RefusalCode, Sensitive, SetDeadline, Status, Stop, UserState,
+    VERSION, decode, encode,
 };
 use rustls::client::ResolvesClientCert;
 use rustls::crypto::aws_lc_rs::{default_provider, sign::any_supported_type};
@@ -343,4 +344,209 @@ async fn without_a_certificate_no_tcp_connection_is_made() {
     assert_eq!(why(agent), "there is no certificate to show it");
     let accepted = tokio::time::timeout(Duration::from_millis(50), listener.accept()).await;
     assert!(accepted.is_err(), "nobody connected");
+}
+
+/// An agent's data channel: it reads whole requests until `more` says no, and answers then.
+async fn data<S>(
+    mut stream: S,
+    mut more: impl FnMut(&DataRequest) -> Option<Vec<DataReply>>,
+) -> Vec<DataRequest>
+where
+    S: AsyncRead + AsyncWrite + Unpin,
+{
+    let (mut read, mut requests) = (Vec::new(), Vec::new());
+    loop {
+        while let Some((request, len)) = decode::<DataRequest>(&read).unwrap() {
+            read.drain(..len);
+            let replies = more(&request);
+            requests.push(request);
+            for reply in replies.into_iter().flatten() {
+                let bytes = encode(&reply).unwrap();
+                if stream.write_all(&bytes).await.is_err() {
+                    return requests;
+                }
+            }
+        }
+        if stream.read_buf(&mut read).await.unwrap_or(0) == 0 {
+            return requests;
+        }
+    }
+}
+
+struct DataSocket {
+    path: std::path::PathBuf,
+    agent: JoinHandle<Vec<DataRequest>>,
+}
+
+impl Drop for DataSocket {
+    fn drop(&mut self) {
+        drop(std::fs::remove_file(&self.path));
+    }
+}
+
+fn data_socket(
+    more: impl FnMut(&DataRequest) -> Option<Vec<DataReply>> + Send + 'static,
+) -> DataSocket {
+    let path = std::env::temp_dir().join(format!("ksa-{}", Uuid::now_v7()));
+    let listener = UnixListener::bind(&path).unwrap();
+    let agent = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        data(stream, more).await
+    });
+    DataSocket { path, agent }
+}
+
+fn data_opened(request: &DataRequest) -> Option<Vec<DataReply>> {
+    matches!(request, DataRequest::Open(_))
+        .then(|| vec![DataReply::Opened(Opened { version: VERSION })])
+}
+
+fn data_refused(code: RefusalCode) -> DataReply {
+    DataReply::Refused(Refusal {
+        code,
+        message: SECRET.to_owned(),
+    })
+}
+
+fn sandbox() -> SandboxId {
+    SandboxId::from_uuid(Uuid::from_u128(1))
+}
+
+async fn put(socket: &DataSocket, content: &[u8]) -> Result<(), AgentError> {
+    let channels = ControlChannels::new(key(1), None);
+    let channel = Endpoint::Unix(socket.path.clone());
+    let path = "in/a.txt".parse().unwrap();
+    channels.put_file(&channel, sandbox(), &path, content).await
+}
+
+async fn get(replies: Vec<DataReply>, max_size: u64) -> Result<Option<Vec<u8>>, AgentError> {
+    let mut replies = Some(replies);
+    let socket = data_socket(move |request| match request {
+        DataRequest::Get(_) => replies.take(),
+        other => data_opened(other),
+    });
+    let channels = ControlChannels::new(key(1), None);
+    let channel = Endpoint::Unix(socket.path.clone());
+    let path = "out/a.txt".parse().unwrap();
+    channels
+        .get_file(&channel, sandbox(), &path, max_size)
+        .await
+}
+
+#[tokio::test]
+async fn a_file_goes_in_whole_and_in_pieces() {
+    for len in [0, 5, 64 * 1024, 200_000] {
+        let content: Vec<u8> = (0..len).map(|n| (n % 251) as u8).collect();
+        let mut socket = data_socket(|request| match request {
+            DataRequest::End => Some(vec![DataReply::Done]),
+            other => data_opened(other),
+        });
+        assert_eq!(put(&socket, &content).await, Ok(()));
+        let requests = (&mut socket.agent).await.unwrap();
+        let DataRequest::Open(open) = &requests[0] else {
+            panic!("{:?}", requests[0])
+        };
+        assert_eq!(
+            (open.version, &open.sandbox),
+            (VERSION, &sandbox().to_string())
+        );
+        // What the manager gives the agent in the first control connection.
+        assert_eq!(open.control, Some(key(1).credential(sandbox())));
+        assert_eq!(
+            requests[1],
+            DataRequest::Put(PutFile {
+                path: "in/a.txt".to_owned(),
+                size: len as u64,
+                mode: 0o644,
+            })
+        );
+        let sent: Vec<u8> = requests
+            .iter()
+            .filter_map(|request| match request {
+                DataRequest::Chunk(Bytes(piece)) => Some(piece.clone()),
+                _ => None,
+            })
+            .flatten()
+            .collect();
+        assert!(sent == content, "{len}");
+        assert_eq!(requests.last(), Some(&DataRequest::End));
+    }
+}
+
+/// The agent says no and closes while the content is still on its way: more than a socket holds.
+#[tokio::test]
+async fn a_refusal_in_the_middle_of_a_file_is_told() {
+    let path = std::env::temp_dir().join(format!("ksa-{}", Uuid::now_v7()));
+    let listener = UnixListener::bind(&path).unwrap();
+    let socket = DataSocket {
+        path,
+        agent: tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut read = Vec::new();
+            for reply in [
+                DataReply::Opened(Opened { version: VERSION }),
+                data_refused(RefusalCode::TooLarge),
+            ] {
+                while decode::<DataRequest>(&read).unwrap().is_none() {
+                    stream.read_buf(&mut read).await.unwrap();
+                }
+                let (_, len) = decode::<DataRequest>(&read).unwrap().unwrap();
+                read.drain(..len);
+                stream.write_all(&encode(&reply).unwrap()).await.unwrap();
+            }
+            Vec::new()
+        }),
+    };
+    let error = put(&socket, &vec![0; 8 << 20]).await.unwrap_err();
+    assert_eq!(
+        error,
+        AgentError::Unavailable("it refused: TooLarge".to_owned())
+    );
+}
+
+/// No refusal on the data channel is one of the credential, which would make the manager try the other one.
+#[tokio::test]
+async fn a_failure_of_the_data_channel_is_never_the_credentials() {
+    for answers in [
+        vec![data_refused(RefusalCode::NotAllowed)],
+        vec![DataReply::Opened(Opened {
+            version: VERSION + 1,
+        })],
+        vec![DataReply::Done],
+    ] {
+        let mut answers = Some(answers);
+        let socket = data_socket(move |_| answers.take());
+        let error = put(&socket, b"a").await.unwrap_err();
+        assert!(matches!(error, AgentError::Unavailable(_)), "{error:?}");
+        assert!(!error.to_string().contains(SECRET), "{error}");
+    }
+}
+
+#[tokio::test]
+async fn a_file_comes_out_whole_or_not_at_all() {
+    let chunk = |text: &str| DataReply::Chunk(Bytes(text.into()));
+    let whole = get(vec![chunk("ab"), chunk("cd"), DataReply::Done], 4).await;
+    assert_eq!(whole, Ok(Some(b"abcd".to_vec())));
+    assert_eq!(get(vec![DataReply::Done], 4).await, Ok(Some(Vec::new())));
+    let missing = get(vec![data_refused(RefusalCode::NotFound)], 4).await;
+    assert_eq!(missing, Ok(None));
+    for (replies, why) in [
+        (
+            vec![data_refused(RefusalCode::TooLarge)],
+            "it refused: TooLarge",
+        ),
+        (
+            vec![chunk("ab"), chunk("cde")],
+            "it sends more than was asked for",
+        ),
+        (
+            vec![DataReply::Entries(Vec::new())],
+            "its answer is to another request",
+        ),
+    ] {
+        assert_eq!(
+            get(replies, 4).await,
+            Err(AgentError::Unavailable(why.to_owned()))
+        );
+    }
 }
