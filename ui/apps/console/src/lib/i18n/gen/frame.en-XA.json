@@ -16,8 +16,6 @@
   "newJob": "[Jöb ·]",
   "newDashboard": "[Dášhböárd ··]",
   "newAlert": "[Ålért ·]",
-  "groupOperate": "[Rüññîñg ·]",
-  "groupPeople": "[Åççéšš ·]",
   "workspaceChoose": "[{ws}. Çháñgé wörkšpáçé ·······]",
   "waiting": {
     "one": "[{count} réqüéšt wáîtîñg ········]",
@@ -59,6 +57,7 @@
   "menuAudit": "[Åüdît ·]",
   "menuUsage": "[Üšágé ·]",
   "menuSettings": "[Šéttîñgš ··]",
+  "menuGeneral": "[Géñérál šéttîñgš ·····]",
   "menuMore": "[Möré ·]",
   "helpAbout": "[Hélp: {topic} ····]",
   "learnMore": "[Léárñ möré ··]",

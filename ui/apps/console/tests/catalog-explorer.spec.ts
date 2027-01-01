@@ -55,6 +55,18 @@ test.describe("Catalog explorer and object pages", () => {
     );
   });
 
+  test("a person without the settings pages reaches the tags they may use from the menu", async ({ page }) => {
+    await open(page, "/w/acme/catalog", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+        json: { ...CAPABILITIES, pages: CAPABILITIES.pages.filter((p) => p !== "settings") },
+      },
+    });
+    await page.getByRole("button", { name: "More actions: Catalog" }).click();
+    await page.getByRole("menuitem", { name: "Tags" }).click();
+    await expect(page).toHaveURL("/w/acme/settings/tags");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tags");
+  });
+
   const CATALOGS_AT = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs";
   const MAY_CREATE = {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {

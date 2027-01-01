@@ -1,0 +1,10 @@
+{
+  "lineNoEmail": "[ñö émáîl áddréšš ·····]",
+  "lineManyEmails": "[möré tháñ öñé émáîl áddréšš ·········]",
+  "lineBadEmail": "[\"{email}\" îš ñöt áñ émáîl áddréšš ············]",
+  "joinTeam": "[téám {team} ···]",
+  "joinWorkspace": "[wörkšpáçé {workspace} ·······]",
+  "joinOnlyWorkspace": "[thé wörkšpáçé ····]",
+  "joinOnlyRole": "[rölé {role} ···]",
+  "joinRole": "[rölé {role} îñ {workspace} ·········]"
+}

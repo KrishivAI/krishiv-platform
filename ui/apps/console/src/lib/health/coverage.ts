@@ -4,7 +4,8 @@
 // its causes in words. The server's cause words are open, so one this console does not know is shown as it is. Pure
 // functions, so every case is unit-tested without a page.
 import type { components } from "#lib/api/schema.gen.ts";
-import * as m from "#lib/i18n/gen/health.ts";
+import * as words from "#lib/i18n/gen/health-causes.ts";
+import { WEEKS } from "./queries.ts";
 
 export type Coverage = components["schemas"]["RuleCoverage"];
 export type Week = components["schemas"]["CoverageWeek"];
@@ -13,18 +14,18 @@ export type Week = components["schemas"]["CoverageWeek"];
 export const CAUSES_SHOWN = 3;
 
 const CAUSES: Readonly<Record<string, () => string>> = {
-  query_error: m.causeQueryError,
-  data_error: m.causeDataError,
-  permission: m.causePermission,
-  not_found: m.causeNotFound,
-  out_of_memory: m.causeOutOfMemory,
-  time_limit: m.causeTimeLimit,
-  compute_stopped: m.causeComputeStopped,
-  compute_lost: m.causeComputeLost,
-  storage: m.causeStorage,
-  network: m.causeNetwork,
-  platform_fault: m.causePlatformFault,
-  engine_fault: m.causeEngineFault,
+  query_error: words.causeQueryError,
+  data_error: words.causeDataError,
+  permission: words.causePermission,
+  not_found: words.causeNotFound,
+  out_of_memory: words.causeOutOfMemory,
+  time_limit: words.causeTimeLimit,
+  compute_stopped: words.causeComputeStopped,
+  compute_lost: words.causeComputeLost,
+  storage: words.causeStorage,
+  network: words.causeNetwork,
+  platform_fault: words.causePlatformFault,
+  engine_fault: words.causeEngineFault,
 };
 
 export function causeName(cause: string): string {
@@ -55,9 +56,6 @@ export function weekCauses(w: Pick<Week, "causes">): { shown: { cause: string; c
     others: w.causes.slice(CAUSES_SHOWN).reduce((sum, c) => sum + c.count, 0),
   };
 }
-
-/** How many weeks the page asks for, and an answer has when all of them are kept. */
-export const WEEKS = 4;
 
 /** For how many days history is kept, when that is too short for the weeks the page shows. */
 export function cutAfterDays(c: Pick<Coverage, "weeks" | "kept_days">): number | undefined {

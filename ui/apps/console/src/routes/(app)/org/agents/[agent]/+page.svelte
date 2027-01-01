@@ -1,13 +1,14 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- One agent: who answers for it, what it is for, its credentials and its history. Suspending it ends its tokens;
-     changing the owner ends its credentials too. -->
+<!-- One AI agent, a service account that somebody answers for: its role, who that is, what it does, how it signs in and
+     what it can use. Suspending it ends its tokens; changing who answers for it ends its credentials too. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
+  import { ownerOf, purposeProblem, reasonProblem, refusalText, softwareProblem } from "#lib/agents/model.ts";
   import {
     type Agent,
     AGENT_CREDENTIAL_EVENTS,
@@ -15,51 +16,41 @@
     type AgentOwner,
     agentQuery,
     ownerName,
-    ownerOf,
-    purposeProblem,
-    reasonProblem,
-    refusalText,
-    softwareProblem,
-    stateTone,
-    stateWord,
-  } from "#lib/agents/model.ts";
-  import TextField from "#lib/agents/TextField.svelte";
+  } from "#lib/agents/queries.ts";
+  import RoleRows from "#lib/agents/RoleRows.svelte";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { getLive } from "#lib/api/live.svelte.ts";
   import { objectHistory, searchOf } from "#lib/audit/search.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
+  import * as w from "#lib/i18n/gen/accountpage.ts";
   import * as m from "#lib/i18n/gen/agents.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import "#lib/people/people.css";
-  import "#lib/profile/profile.css";
   import { keys } from "#lib/query.ts";
   import Empty from "#lib/states/Empty.svelte";
+  import { joined } from "#lib/settings/joined.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
-  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import ListRow from "#lib/ui/ListRow.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
 
-  // Loaded apart, to keep the page under its size budget. Credentials load with the page, whichever tab is open.
+  // Loaded apart, to keep the page under its size budget.
   const credentials = () => import("#lib/agents/Credentials.svelte");
-  const ownerField = () => import("#lib/agents/OwnerField.svelte");
+  const canUse = () => import("#lib/serviceprincipals/CanUse.svelte");
+  const windows = () => import("#lib/agents/windows.ts");
 
   const agentId = $derived(page.params.agent ?? "");
-  const tab = $derived(page.url.searchParams.get("tab") === "credentials" ? "credentials" : "overview");
-  const back = { href: resolve("/(app)/org/agents"), label: m.title() };
+  const back = { href: resolve("/(app)/org/service-principals"), label: w.back() };
   const one = createQuery(() => agentQuery(agentId));
   const client = useQueryClient();
-  const id = $props.id();
 
   $effect(() => getLive()?.watch([...AGENT_EVENTS, ...AGENT_CREDENTIAL_EVENTS]));
 
   const a = $derived(one.data);
   const missing = $derived(one.error instanceof ApiError && one.error.status === 404);
   const forbidden = $derived(one.error instanceof ApiError && one.error.status === 403);
-  const date = $derived(new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" }));
   const dateTime = $derived(
     new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
   );
@@ -76,10 +67,13 @@
       : "",
   );
 
+  const seenNow = (el: HTMLElement) => el.scrollIntoView({ block: "center" });
   let done = $state("");
   // One form at a time. Each opening has its own number; a save carries the one it was sent from.
   let form = $state<"" | "change" | "owner">("");
   let opened = 0;
+  // One of the windows was asked for: their code is loaded then.
+  let asked = $state(false);
 
   function shown(kind: "change" | "owner", on: boolean) {
     if (!on && form === kind) form = "";
@@ -149,6 +143,7 @@
     stale = false;
     change.reset();
     opened += 1;
+    asked = true;
     form = "change";
   }
 
@@ -197,6 +192,7 @@
     ownerWrong = "";
     transfer.reset();
     opened += 1;
+    asked = true;
     form = "owner";
   }
 
@@ -269,7 +265,7 @@
       // confirmation stays open too.
       if (agentId !== one.id) return;
       removeOpen = false;
-      await goto(resolve("/(app)/org/agents"));
+      await goto(resolve("/(app)/org/service-principals"));
     },
     onError: (error: unknown, one: Agent) => {
       if (agentId !== one.id) return;
@@ -303,60 +299,27 @@
 </script>
 
 <svelte:head>
-  <title>{a?.name ?? m.title()} · {frame.areaOrganization()} · {frame.productName()}</title>
+  <title>{a?.name ?? w.back()} · {frame.areaOrganization()} · {frame.productName()}</title>
 </svelte:head>
-
-{#snippet tabs()}
-  {@const here = resolve("/(app)/org/agents/[agent]", { agent: agentId })}
-  <a class="k-tab" href={here} aria-current={tab === "overview" ? "page" : undefined}>{m.overview()}</a>
-  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- `here` is resolved -->
-  <a class="k-tab" href="{here}?tab=credentials" aria-current={tab === "credentials" ? "page" : undefined}>
-    {m.credentials()}
-  </a>
-{/snippet}
 
 <div class="k-page">
   {#if missing}
     <PageHead title={m.missingTitle()} {back} />
     <Empty title={m.missingTitle()} body={m.missingBody()} icon="cpu" heading={2}>
-      {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/agents")}>{m.all()}</a>{/snippet}
+      {#snippet actions()}<a class="k-btn" href={resolve("/(app)/org/service-principals")}>{w.toList()}</a>{/snippet}
     </Empty>
   {:else if forbidden}
-    <PageHead title={m.title()} {back} />
+    <PageHead title={w.back()} {back} />
     <Empty title={m.forbiddenTitle()} body={m.forbiddenBody()} icon="lock" heading={2} />
   {:else if one.isError && !a}
-    <PageHead title={m.title()} {back} />
+    <PageHead title={w.back()} {back} />
     <ErrorState error={one.error} onRetry={() => one.refetch()} />
   {:else if !a}
-    <PageHead title={m.title()} {back} />
+    <PageHead title={w.back()} {back} />
     <Loading lines={5} />
   {:else}
-    <PageHead
-      title={a.name}
-      {back}
-      lead={m.made({ date: date.format(Date.parse(a.created_at)) })}
-      {tabs}
-      tabsLabel={m.views()}
-    >
-      {#snippet badge()}
-        <span class="k-badge k-badge--{stateTone(a.state)}">{stateWord(a.state)}</span>
-      {/snippet}
+    <PageHead title={a.name} {back} lead={m.isAgent()}>
       {#snippet actions()}
-        {#if a.state === "suspended"}
-          <button
-            class="k-btn"
-            disabled={resume.isPending}
-            onclick={() => {
-              clearAnswers();
-              resume.mutate(a);
-            }}
-          >
-            {resume.isPending ? m.resuming() : m.resume()}
-          </button>
-        {/if}
-        <button class="k-btn" disabled={change.isPending || transfer.isPending} onclick={openChange}>
-          {m.change()}
-        </button>
         <MoreMenu name={a.name}>
           {#snippet items(close)}
             {@const item = (run: () => void) => () => {
@@ -364,29 +327,6 @@
               run();
             }}
             {@const past = resolve("/(app)/org/audit") + searchOf(objectHistory("agent", a.id))}
-            <button
-              type="button"
-              role="menuitem"
-              disabled={change.isPending || transfer.isPending}
-              onclick={item(openOwner)}
-            >
-              {m.transfer()}
-            </button>
-            {#if a.state !== "suspended"}
-              <button
-                type="button"
-                role="menuitem"
-                disabled={suspend.isPending}
-                onclick={item(() => {
-                  clearAnswers();
-                  why = "";
-                  whyWrong = "";
-                  suspendOpen = true;
-                })}
-              >
-                {m.suspend()}
-              </button>
-            {/if}
             <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolve() with the query string behind it -->
             <a role="menuitem" href={past} onclick={close}>{m.history()}</a>
             <button
@@ -397,6 +337,7 @@
               onclick={item(() => {
                 clearAnswers();
                 removing = a;
+                asked = true;
                 removeOpen = true;
               })}
             >
@@ -407,12 +348,12 @@
       {/snippet}
     </PageHead>
 
-    <!-- A later read that fails leaves the page as it is: a secret in Credentials is shown only once. -->
+    <!-- A later read that fails leaves the page as it is: a secret in a window is shown only once. -->
     {#if one.isError}
       <ErrorState error={one.error} onRetry={() => one.refetch()} />
     {/if}
     {#if done}
-      <div class="k-callout k-callout--plain" role="status"><Icon name="check" />{done}</div>
+      <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{done}</div>
     {/if}
     {#if removeStale}
       <div class="k-callout k-callout--warn" role="alert"><Icon name="warn" />{m.removeStale({ name: a.name })}</div>
@@ -443,110 +384,183 @@
       </div>
     {/if}
 
-    {#if tab === "overview"}
-      <section class="k-panel p-section" aria-labelledby="{id}-v">
-        <div class="k-panel-head"><h2 id="{id}-v">{m.overview()}</h2></div>
-        <div class="k-panel-body">
-          <dl class="p-facts">
-            <dt>{m.ownerLabel()}</dt>
-            <dd>{ownerName(a)} ({a.owner.kind === "team" ? m.ownerTeam() : m.ownerPerson()})</dd>
-            <dt>{m.purposeLabel()}</dt>
-            <dd>{a.purpose}</dd>
-            <dt>{m.software()}</dt>
-            <dd>{a.software || m.none()}</dd>
-          </dl>
-        </div>
-      </section>
-    {/if}
-
-    <!-- Hidden, not taken away: a secret shown once stays while the other tab is read. -->
-    <section class="p-section" aria-label={m.credentials()} hidden={tab !== "credentials"}>
-      <Lazy load={credentials}>
-        {#snippet children(Credentials)}
-          {#key a.id}<Credentials agent={a} />{/key}
+    {#key a.id}
+      <RoleRows who={a} onsaved={(text) => (done = text)} />
+    {/key}
+    <ul class="k-list k-list--facts a-more" aria-label={w.aboutIt()}>
+      {#snippet changeOwner()}
+        <button
+          type="button"
+          class="k-btn k-btn--ghost"
+          aria-label={w.changeOwner()}
+          disabled={change.isPending || transfer.isPending}
+          onclick={openOwner}
+        >
+          {w.change()}
+        </button>
+      {/snippet}
+      {#snippet changeDoes()}
+        <button
+          type="button"
+          class="k-btn k-btn--ghost"
+          aria-label={w.changeDoes()}
+          disabled={change.isPending || transfer.isPending}
+          onclick={openChange}
+        >
+          {w.change()}
+        </button>
+      {/snippet}
+      <ListRow
+        icon={a.owner.kind === "team" ? "users" : "user"}
+        name={w.answers()}
+        line={ownerName(a)}
+        end={changeOwner}
+      />
+      <ListRow icon="cpu" name={w.does()} line={joined([a.purpose, a.software ?? ""])} end={changeDoes} />
+    </ul>
+    <Lazy load={credentials}>
+      {#snippet children(Credentials)}
+        {#key a.id}<Credentials agent={a} {now} />{/key}
+      {/snippet}
+    </Lazy>
+    {#key a.id}
+      <Lazy load={canUse}>
+        {#snippet children(CanUse)}
+          <CanUse who={{ id: a.id, name: a.name, kind: "agent" }} ongiven={(text) => (done = text)} />
         {/snippet}
       </Lazy>
+    {/key}
+
+    <section class="k-part">
+      <ul class="k-list k-list--facts">
+        {#snippet suspendIt()}
+          <button
+            type="button"
+            class="k-btn k-btn--ghost"
+            disabled={suspend.isPending}
+            onclick={() => {
+              clearAnswers();
+              why = "";
+              whyWrong = "";
+              asked = true;
+              suspendOpen = true;
+            }}
+          >
+            {w.suspend()}
+          </button>
+        {/snippet}
+        {#snippet resumeIt()}
+          <button
+            type="button"
+            class="k-btn k-btn--ghost"
+            disabled={resume.isPending}
+            onclick={() => {
+              clearAnswers();
+              resume.mutate(a);
+            }}
+          >
+            {w.resume()}
+          </button>
+        {/snippet}
+        <ListRow
+          icon="x"
+          tone={a.state === "suspended" ? "warn" : undefined}
+          name={a.state === "suspended" ? w.suspendedRow() : w.suspend()}
+          line={a.state === "suspended" ? w.suspendedLine() : w.suspendLine()}
+          end={a.state === "suspended" ? resumeIt : suspendIt}
+        />
+      </ul>
     </section>
 
-    <FormDialog
-      bind:open={() => form === "change", (on) => shown("change", on)}
-      title={m.changeTitle()}
-      action={change.isPending ? m.saving() : m.save()}
-      busy={change.isPending}
-      onsubmit={submitChange}
-    >
-      {#snippet notice()}
-        {#if stale}
-          <div class="k-callout k-callout--warn" role="alert">
-            <Icon name="warn" />
-            <div class="stack">
-              <p>{m.changeStale({ name: a.name })}</p>
-              <p>{m.changeStaleNow({ purpose: base?.purpose ?? "", software: base?.software || m.none() })}</p>
-            </div>
-          </div>
-        {:else if change.isError}
-          <ErrorState
-            error={change.error}
-            title={m.changeFailed({ name: a.name, reason: refusalText(change.error) })}
-          />
-        {/if}
-      {/snippet}
-      <TextField bind:value={purpose} label={m.purposeLabel()} help={m.purposeHelp()} error={wrong.purpose} />
-      <TextField bind:value={software} label={m.softwareLabel()} help={m.softwareHelp()} error={wrong.software} />
-    </FormDialog>
-    <FormDialog
-      bind:open={() => form === "owner", (on) => shown("owner", on)}
-      title={m.transferTitle()}
-      action={transfer.isPending ? m.transferring() : m.transfer()}
-      busy={transfer.isPending}
-      onsubmit={submitOwner}
-    >
-      {#snippet notice()}
-        {#if transfer.isError}
-          <ErrorState error={transfer.error} title={m.transferFailed({ reason: refusalText(transfer.error) })} />
-        {/if}
-      {/snippet}
-      {#if form === "owner"}
-        <Lazy load={ownerField}>
-          {#snippet children(OwnerField)}
-            <OwnerField bind:value={owner} bind:select={ownerInput} help={m.transferHelp()} error={ownerWrong} />
-          {/snippet}
-        </Lazy>
-      {/if}
-    </FormDialog>
-    <Confirm
-      bind:open={suspendOpen}
-      title={m.suspendTitle({ name: a.name })}
-      action={m.suspend()}
-      danger
-      busy={suspend.isPending}
-      onconfirm={confirmSuspend}
-    >
-      <p>{m.suspendBody()}</p>
-      <TextField
-        bind:value={why}
-        bind:input={whyInput}
-        label={m.reasonLabel()}
-        help={m.reasonHelp()}
-        error={whyWrong}
-      />
-    </Confirm>
-    <Confirm
-      bind:open={removeOpen}
-      title={m.removeTitle({ name: (removing ?? a).name })}
-      action={m.remove()}
-      danger
-      busy={remove.isPending}
-      onconfirm={() => {
-        if (removing) remove.mutate(removing);
-      }}
-    >
-      <p>{m.removeBody()}</p>
-    </Confirm>
+    {#if asked}
+      <Lazy load={windows}>
+        {#snippet children(ui)}
+          <ui.FormDialog
+            bind:open={() => form === "change", (on) => shown("change", on)}
+            title={m.changeTitle()}
+            action={change.isPending ? m.saving() : m.save()}
+            busy={change.isPending}
+            onsubmit={submitChange}
+          >
+            {#snippet notice()}
+              {#if stale}
+                <div class="k-callout k-callout--warn" role="alert">
+                  <Icon name="warn" />
+                  <div class="stack">
+                    <p>{m.changeStale({ name: a.name })}</p>
+                    <p>{m.changeStaleNow({ purpose: base?.purpose ?? "", software: base?.software || m.none() })}</p>
+                  </div>
+                </div>
+              {:else if change.isError}
+                <ErrorState
+                  error={change.error}
+                  title={m.changeFailed({ name: a.name, reason: refusalText(change.error) })}
+                />
+              {/if}
+            {/snippet}
+            <ui.TextField bind:value={purpose} label={m.purposeLabel()} help={m.purposeHelp()} error={wrong.purpose} />
+            <ui.TextField
+              bind:value={software}
+              label={m.softwareLabel()}
+              help={m.softwareHelp()}
+              error={wrong.software}
+            />
+          </ui.FormDialog>
+          <ui.FormDialog
+            bind:open={() => form === "owner", (on) => shown("owner", on)}
+            title={m.transferTitle()}
+            action={transfer.isPending ? m.transferring() : m.transfer()}
+            busy={transfer.isPending}
+            onsubmit={submitOwner}
+          >
+            {#snippet notice()}
+              {#if transfer.isError}
+                <ErrorState error={transfer.error} title={m.transferFailed({ reason: refusalText(transfer.error) })} />
+              {/if}
+            {/snippet}
+            {#if form === "owner"}
+              <ui.OwnerField bind:value={owner} bind:select={ownerInput} help={m.transferHelp()} error={ownerWrong} />
+            {/if}
+          </ui.FormDialog>
+          <ui.Confirm
+            bind:open={suspendOpen}
+            title={m.suspendTitle({ name: a.name })}
+            action={m.suspend()}
+            danger
+            busy={suspend.isPending}
+            onconfirm={confirmSuspend}
+          >
+            <p>{m.suspendBody()}</p>
+            <ui.TextField
+              bind:value={why}
+              bind:input={whyInput}
+              label={m.reasonLabel()}
+              help={m.reasonHelp()}
+              error={whyWrong}
+            />
+          </ui.Confirm>
+          <ui.Confirm
+            bind:open={removeOpen}
+            title={m.removeTitle({ name: (removing ?? a).name })}
+            action={m.remove()}
+            danger
+            busy={remove.isPending}
+            onconfirm={() => {
+              if (removing) remove.mutate(removing);
+            }}
+          >
+            <p>{m.removeBody()}</p>
+          </ui.Confirm>
+        {/snippet}
+      </Lazy>{/if}
   {/if}
 </div>
 
 <style>
+  /* One list with the role above it. */
+  .a-more {
+    border-top: 0;
+  }
   .a-text {
     overflow-wrap: anywhere;
   }
