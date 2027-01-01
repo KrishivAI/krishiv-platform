@@ -420,7 +420,7 @@ test("a job that is gone while its form has changes: leaving still asks", async 
   await page.getByRole("link", { name: "Activity" }).click();
   await expect(ask).toBeVisible();
   await ask.getByRole("button", { name: "Leave" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/queries$/);
+  await expect(page).toHaveURL(/\/w\/acme\/activity$/);
 });
 
 test("another job that has the name by now is changed from its own definition, not from the one that is gone", async ({
@@ -1021,7 +1021,7 @@ test("on a phone, leaving through More shows the question over the form", async 
   await more.click();
   await page.getByRole("link", { name: "Activity" }).click();
   await ask.getByRole("button", { name: "Leave" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/queries$/);
+  await expect(page).toHaveURL(/\/w\/acme\/activity$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
 });
 

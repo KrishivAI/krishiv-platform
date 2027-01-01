@@ -8,6 +8,10 @@
 .ad-page > .k-page-head {
   margin-bottom: var(--space-6);
 }
+/* A row goes by the column's width, not by the page's: name and line stay one above the other. */
+.ad-page .k-list {
+  container-type: inline-size;
+}
 .ad-stack {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

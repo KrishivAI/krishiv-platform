@@ -396,7 +396,8 @@
     const mine = turn;
     const on = compute.name;
     try {
-      if (!(await checked) || mine !== turn || volId === undefined) return;
+      // Only the address's own file waits for its check: what that found says nothing about one chosen since.
+      if ((mine === 0 && !(await checked)) || mine !== turn || volId === undefined) return;
       const found = await currentVersion(ws, volId, path);
       if (mine !== turn) return;
       version = found;

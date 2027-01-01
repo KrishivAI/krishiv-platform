@@ -5,7 +5,7 @@ import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served.ts";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/computes", ready: "Computes", controls: 25, part: ".k-page .k-list" },
+  { path: "/w/acme/computes", ready: "Computes", controls: 19, part: ".k-page .k-list" },
   {
     path: "/w/acme/computes?open=etl-m",
     ready: /^(Computes|etl-m)$/,

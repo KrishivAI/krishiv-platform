@@ -250,6 +250,7 @@ test.describe("Add data", () => {
     await expect(typeOf(page, "order_id")).toBeVisible();
     await page.getByLabel("Separator").selectOption({ label: "Semicolon" });
     await page.getByRole("button", { name: "Read the file again" }).click();
+    await change(page);
     await expect(typeOf(page, "only")).toHaveValue("bigint");
     await expect(typeOf(page, "order_id")).toHaveCount(0);
     await expect(page.getByRole("radiogroup", { name: "1 row in only does not read as bigint" })).toBeVisible();
