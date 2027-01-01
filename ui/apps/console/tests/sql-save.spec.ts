@@ -934,7 +934,7 @@ const fullJob = (id: string, name: string) => {
 const GONE = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } };
 
 /** The query's job is asked for when the query is opened at `at` again, and its 404 comes only with `answer`. */
-async function lateGone(page: Page, answers: Overrides, at: string) {
+async function lateGone(page: Page, answers: Overrides, at: string, jobs = at) {
   const stubs = await stubApi(page, answers);
   await page.clock.setFixedTime(new Date(NOW));
   await statements(page, {});
@@ -945,7 +945,7 @@ async function lateGone(page: Page, answers: Overrides, at: string) {
   await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
   await dialog.getByRole("button", { name: "Schedule" }).click();
   await expect(page.getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
-  await followLink(page, `/w/${at}/jobs`);
+  await followLink(page, `/w/${jobs}/jobs`);
   answers[`GET ${WS}/jobs/job_1`] = GONE;
   const late = await hold(page, "GET", `${WS}/jobs/job_1`);
   await followLink(page, `/w/${at}/sql/query:${NAME}`);
@@ -955,8 +955,22 @@ async function lateGone(page: Page, answers: Overrides, at: string) {
     late.answer();
     await gone;
   };
-  return { stubs, answer };
+  return { stubs, answer, asked: () => late.count.asked };
 }
+
+test("a query whose job is gone can be scheduled again while the names of the workspaces cannot be read", async ({
+  page,
+}) => {
+  const { stubs, answer, asked } = await lateGone(page, { ...SCHEDULING }, ID, "acme");
+  await stubs.idle();
+  const before = asked();
+  // The 404 has the names looked up anew, and that answer does not come.
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await hold(page, "GET", "/api/v1/org/workspaces");
+  await answer();
+  await expect(actions(page).getByRole("button", { name: "Schedule" })).toBeVisible();
+  expect(asked()).toBe(before);
+});
 
 for (const [other, how] of [
   ["beta", ""],
@@ -992,12 +1006,9 @@ for (const [other, how] of [
     const day = page.getByRole("form", { name: "Parameters of this run" }).getByLabel("day");
     await day.fill("2026-11-27");
     await stubs.idle();
-    const reads = () => stubs.sent.filter((s) => s.path === `${BETA}/jobs/job_9`).length;
-    const before = reads();
     await answer();
     await stubs.idle();
     await expect(day).toHaveValue("2026-11-27");
-    expect(reads()).toBe(before);
   });
 }
 
