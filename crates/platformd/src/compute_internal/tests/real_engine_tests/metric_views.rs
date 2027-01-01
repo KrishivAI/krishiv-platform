@@ -25,11 +25,33 @@ fn totals(name: &str, even: i64, odd: i64) -> String {
     )
 }
 
-/// Runs `text` as `who`, who may not: it fails.
-async fn refused(lab: &Lab, who: Uuid, text: &str) -> TestResult {
+/// Reads `lab.n.<name>` and checks nothing: when it fails, the read was refused.
+fn read(name: &str) -> String {
+    format!("SELECT odd, measure(total) AS s FROM lab.n.{name} GROUP BY odd")
+}
+
+/// Why a statement is refused.
+#[derive(Clone, Copy)]
+enum Why {
+    /// The object of this name is absent, or hidden from the person, which must look the same.
+    Absent(&'static str),
+    /// The person sees the object and lacks the right.
+    Denied,
+}
+
+/// Runs `text` as `who`, who may not: it fails for the reason `why` and no other.
+async fn refused(lab: &Lab, who: Uuid, text: &str, why: Why) -> TestResult {
     let end = lab.writing(who, text).await?;
-    failure(end).map_err(|e| format!("{text}: {e}\n{}", lab.log()))?;
-    Ok(())
+    let f = failure(end).map_err(|e| format!("{text}: {e}\n{}", lab.log()))?;
+    let (class, says) = match why {
+        Why::Absent(name) => ("TABLE_OR_VIEW_NOT_FOUND", format!("`{name}`")),
+        Why::Denied => ("KRISHIV_CATALOG_FAILURE", "HTTP 403".to_owned()),
+    };
+    if f.class == class && f.message.contains(&says) {
+        return Ok(());
+    }
+    let (got, message, log) = (&f.class, &f.message, lab.log());
+    Err(format!("{text}: expected {class} with {says}, got {got}: {message}\n{log}").into())
 }
 
 #[tokio::test]
@@ -43,7 +65,7 @@ async fn a_metric_view_is_created_read_replaced_and_dropped_within_each_person_s
     succeeds(&lab, asha, &totals("mv", 2, 4)).await?;
 
     // Ben reads the source: what he lacks is the view.
-    refused(&lab, ben, &totals("mv", 2, 4)).await?;
+    refused(&lab, ben, &read("mv"), Why::Absent("mv")).await?;
     lab.grant(ben, "READ", "metric_view", "mv").await?;
     succeeds(&lab, ben, &totals("mv", 2, 4)).await?;
 
@@ -52,25 +74,25 @@ async fn a_metric_view_is_created_read_replaced_and_dropped_within_each_person_s
     lab.grant(eve, "USE", "catalog", "lab").await?;
     lab.grant(eve, "USE", "schema", "n").await?;
     lab.grant(eve, "READ", "metric_view", "mv").await?;
-    refused(&lab, eve, &totals("mv", 2, 4)).await?;
+    refused(&lab, eve, &read("mv"), Why::Absent("t")).await?;
     lab.grant(eve, "READ", "table", "t").await?;
     succeeds(&lab, eve, &totals("mv", 2, 4)).await?;
 
     // A new view needs `CREATE VIEW` on the schema.
-    refused(&lab, ben, &create("VIEW", "his", "max(a)")).await?;
+    refused(&lab, ben, &create("VIEW", "his", "max(a)"), Why::Denied).await?;
     lab.grant(ben, "CREATE view", "schema", "n").await?;
     succeeds(&lab, ben, &create("VIEW", "his", "max(a)")).await?;
     succeeds(&lab, ben, &totals("his", 2, 3)).await?;
 
     // Another person's view needs `MANAGE`; a refused change changes nothing.
     let replace = create("OR REPLACE VIEW", "mv", "sum(a) * 10");
-    refused(&lab, ben, &replace).await?;
-    refused(&lab, ben, "DROP VIEW lab.n.mv").await?;
+    refused(&lab, ben, &replace, Why::Denied).await?;
+    refused(&lab, ben, "DROP VIEW lab.n.mv", Why::Denied).await?;
     succeeds(&lab, asha, &totals("mv", 2, 4)).await?;
     lab.grant(ben, "MANAGE", "metric_view", "mv").await?;
     succeeds(&lab, ben, &replace).await?;
     succeeds(&lab, asha, &totals("mv", 20, 40)).await?;
     succeeds(&lab, ben, "DROP VIEW lab.n.mv").await?;
-    refused(&lab, asha, &totals("mv", 20, 40)).await?;
+    refused(&lab, asha, &read("mv"), Why::Absent("mv")).await?;
     succeeds(&lab, asha, &totals("his", 2, 3)).await
 }

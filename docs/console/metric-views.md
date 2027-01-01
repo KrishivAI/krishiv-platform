@@ -18,6 +18,9 @@ metric uses the same definition. You query it by wrapping each measure in `measu
   `KRISHIV_COMPUTES_LOCAL_ENGINE_METRIC_VIEWS` to `true` (see [Settings](../reference/settings.md)); a compute that is
   already running takes the change when it next starts. Do not set the second one for an older engine: its computes
   then do not start. Computes on Kubernetes do not keep metric views yet.
+- For local computes, also `KRISHIV_LISTEN_COMPUTE_INTERNAL` (a loopback address, such as `127.0.0.1:8472`) and
+  `KRISHIV_STORAGE_ROOT` (a `file://` folder). Without either, computes get no workspace catalogs at all, and only a
+  line in the platform's log says so.
 - A session of Spark 4.2 or later. The SQL editor has one; a PySpark client gets the Spark version it was made for, so
   PySpark 4.1 or older cannot run `CREATE VIEW ... WITH METRICS`.
 
