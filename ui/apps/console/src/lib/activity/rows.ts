@@ -304,7 +304,8 @@ export type Source = { rows: readonly Row[]; more: boolean };
 /**
  * How far back the page can show every source: the newest of the last rows of those that have more. Below it a row of
  * one source would stand where rows of another are not read yet. 0 when all is read. What goes on now, waits for the
- * person or is quiet has no place in time and does not count.
+ * person or is quiet has no place in time and counts only where a source has read nothing else: its next page can still
+ * hold rows that are newer than those of the others.
  */
 export function horizon(sources: readonly Source[]): number {
   return Math.max(
@@ -312,7 +313,8 @@ export function horizon(sources: readonly Source[]): number {
     ...sources
       .filter((s) => s.more)
       .map((s) => {
-        const times = s.rows.filter(timed).map((r) => r.at);
+        const past = s.rows.filter(timed);
+        const times = (past.length > 0 ? past : s.rows).map((r) => r.at);
         return times.length > 0 ? Math.min(...times) : 0;
       }),
   );

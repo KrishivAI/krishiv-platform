@@ -4,7 +4,8 @@
 <script lang="ts">
   import "#lib/computes/computes.css";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { ApiError } from "#lib/api/client.ts";
+  import { ApiError, workspaceIds } from "#lib/api/client.ts";
+  import { savingTo } from "#lib/computes/saving.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
@@ -27,7 +28,8 @@
     /** What the new query declares besides its text and title. */
     like?: Like;
     onclose: () => void;
-    onsaved: (query: { id: string; name: string }, title: string) => void | Promise<void>;
+    /** `at`: what an address calls the workspace it was saved in: the name, or the id once another one has the name. */
+    onsaved: (query: { id: string; name: string }, title: string, at: string) => void | Promise<void>;
   } = $props();
 
   const client = useQueryClient();
@@ -37,22 +39,26 @@
 
   const keys: CreateKeys = new Map();
   let open = $state(true);
+  // The workspace the window was opened in: the query goes there, also when another one has the name by the save.
+  const idIn = savingTo();
+  // The save asks again when this fails.
+  // svelte-ignore state_referenced_locally
+  void idIn(ws).catch(() => undefined);
 
   /** As it was when it was sent: the answer may come after this window has gone. */
   type Sent = { ws: string; name: string; sql: string; like?: Like; onsaved: typeof onsaved };
   const save = createMutation(() => ({
-    mutationFn: (sent: Sent) =>
-      createSavedQuery(
-        sent.ws,
-        sent.name,
-        sent.sql,
-        keys,
-        sent.like,
-        whileOpen(() => open),
-      ),
-    onSuccess: (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
+    mutationFn: async (sent: Sent) => {
+      // Before the look-up: whoever signs in during it is not the one who pressed Save.
+      const mine = whileOpen(() => open);
+      return createSavedQuery(await idIn(sent.ws), sent.name, sent.sql, keys, sent.like, mine);
+    },
+    onSuccess: async (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
       void client.invalidateQueries({ queryKey: ["w", sent.ws, "saved-query"] });
-      void sent.onsaved(q, titleOf(q));
+      const id = await idIn(sent.ws);
+      // By its id as well when it cannot be learnt whose the name is now.
+      const now = await workspaceIds.idOf(sent.ws).catch(() => undefined);
+      void sent.onsaved(q, titleOf(q), now === id ? sent.ws : id);
     },
   }));
   const refused = $derived.by(() => {

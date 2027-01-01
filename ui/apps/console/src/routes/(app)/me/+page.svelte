@@ -25,7 +25,7 @@
   import { resolve } from "$app/paths";
   import { loadPart } from "#lib/nav.ts";
   import { leaveSession } from "#lib/session-over.ts";
-  import { maySignOut } from "#lib/unsaved.ts";
+  import { maySignOut, whileStill } from "#lib/unsaved.ts";
   import {
     type Credential,
     credentialsQuery,
@@ -329,14 +329,15 @@
   }));
   let everywhereOpen = $state(false);
   const everywhere = createMutation(() => ({
-    mutationFn: async () => {
-      try {
-        await api.POST("/api/v1/me/sessions:revoke-all");
-      } catch (e) {
-        // A `401`: this session had already ended, so there is nothing left to sign out.
-        if (!(e instanceof ApiError && e.status === 401)) throw e;
-      }
-    },
+    mutationFn: () =>
+      whileStill(async () => {
+        try {
+          await api.POST("/api/v1/me/sessions:revoke-all");
+        } catch (e) {
+          // A `401`: this session had already ended, so there is nothing left to sign out.
+          if (!(e instanceof ApiError && e.status === 401)) throw e;
+        }
+      }),
     onMutate: () => report(""),
     onSuccess: () => {
       client.clear();

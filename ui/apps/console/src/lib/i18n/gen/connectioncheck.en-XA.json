@@ -1,0 +1,15 @@
+{
+  "checkTitle": "[Whát thîš çöññéçtîöñ çáñ dö ·········]",
+  "checkNever": "[Thîš çöññéçtîöñ háš ñöt bééñ téštéd ýét. ··············]",
+  "checkWhen": "[Téštéd {when} ····]",
+  "checkVersion": "[Pöštgréš {version} ······]",
+  "checkRun": "[Téšt thé çöññéçtîöñ ······]",
+  "checkRunning": "[Téštîñg thé çöññéçtîöñ… ········]",
+  "checkFailed": "[Thé téšt dîd ñöt fîñîšh ········]",
+  "checkFailedBody": "[Máké šüré á çömpüté îš rüññîñg, théñ téšt ágáîñ. ··················]",
+  "canQuery": "[Qüérý îtš tábléš ·····]",
+  "canReplicate": "[Çöpý çháñgéš îñtö thé láké ·········]",
+  "canFreshRead": "[Réád thé ñéwéšt röwš öf á çöpîéd táblé ··············]",
+  "canSync": "[Wrîté láké tábléš báçk tö ît ··········]",
+  "checkByAddress": "[Thé dátábášé döéš ñöt šáý whîçh öñé ît îš, šö á šéçöñd áddréšš öf ît löökš lîké áñöthér dátábášé. ·····································]"
+}

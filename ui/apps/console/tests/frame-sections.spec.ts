@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The section beside a page: its border dragged, moved with the arrow keys and double-clicked, the button that closes
-// and opens it, and the layout that is there again after a reload. The settings are the page that has one.
+// and opens it, and the layout that is there again after a reload. A person's own pages have one.
 import { expect, test, type Page } from "@playwright/test";
 import { stubApi } from "./stubs";
 
-const section = (page: Page) => page.getByRole("complementary", { name: "Settings" });
+const section = (page: Page) => page.getByRole("complementary", { name: "Your account" });
 const border = (page: Page) => page.getByRole("separator", { name: "Width of the left section" });
 const width = async (page: Page) => Math.round((await section(page).boundingBox())?.width ?? 0);
 async function open(page: Page) {
   const stubs = await stubApi(page);
-  await page.goto("/w/acme/access");
+  await page.goto("/me/tokens");
   await stubs.settled();
-  await expect(section(page).getByRole("link", { name: "Access" })).toBeVisible();
+  await expect(section(page).getByRole("link").first()).toBeVisible();
 }
 async function drag(page: Page, by: number) {
   const box = await border(page).boundingBox();

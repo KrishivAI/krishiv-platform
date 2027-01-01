@@ -316,6 +316,13 @@ describe("horizon", () => {
     expect(horizon(sources)).toBe(70);
     expect(horizon(sources.map((s) => ({ ...s, more: false })))).toBe(0);
   });
+
+  it("is the last row of a source that has read only rows that wait, as its next page can hold newer ones", () => {
+    const waiting = { rows: [row("a", { at: 95, waits: true }), row("b", { at: 85, waits: true })], more: true };
+    const runs = { rows: [row("c", { at: 90 }), row("d", { at: 20 })], more: true };
+    expect(horizon([waiting, runs])).toBe(85);
+    expect(horizon([waiting])).toBe(85);
+  });
 });
 
 describe("find", () => {

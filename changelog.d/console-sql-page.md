@@ -58,3 +58,8 @@
   and Schedule hold from the moment they are pressed.
 - Fixed: Schedule makes its job in the workspace its window was opened in, also when another workspace has the name by
   then, and it shows only to a person who may create jobs.
+- Fixed: signing out from a dashboard or pipeline with unsaved changes asks once, before the session ends, and nothing on
+  the page can be changed while the server answers. The link to a scheduled query's job opens it in its own workspace,
+  also when another one has the name by then.
+- Fixed: a query is saved in the workspace its Save window was opened in, also when another one has the name by then. A
+  session that ends while a change to a saved query waits to be saved says so once, and sign-in can be reached.

@@ -142,6 +142,7 @@ fn task<H: Harness>(h: &H, script: &str) -> SandboxSpec {
         profile: Profile::Task,
         command: Some(["sh", "-c", script].map(str::to_owned).to_vec()),
         ingress_from: None,
+        manager_files: false,
         ..h.spec()
     }
 }
@@ -401,8 +402,8 @@ async fn commands_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Confor
     Ok(())
 }
 
-/// Files go in, come back and are listed; a size limit, a relative path and a link that leads where user code may
-/// not go are refused.
+/// Files go in, come back and are listed, also by a path in the home; a size limit, a path that climbs out of the home
+/// and a link that leads where user code may not go are refused.
 ///
 /// # Errors
 ///
@@ -437,6 +438,13 @@ async fn files_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforman
         Err(refusal) => format!("the agent refused: {refusal:?}"),
     })?;
 
+    let step = "get a file by its path in the home";
+    let back = agent.get(step, "data", size).await?;
+    check(step, back.as_ref() == Ok(&content), || match back {
+        Ok(other) => format!("{} other bytes came back", other.len()),
+        Err(refusal) => format!("the agent refused: {refusal:?}"),
+    })?;
+
     for (step, path, max_size, code) in [
         (
             "get a file over the limit",
@@ -444,7 +452,12 @@ async fn files_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforman
             size - 1,
             RefusalCode::TooLarge,
         ),
-        ("get a relative path", "data", size, RefusalCode::Invalid),
+        (
+            "get a path that climbs",
+            "../data",
+            size,
+            RefusalCode::Invalid,
+        ),
     ] {
         let answer = agent.get(step, path, max_size).await?;
         check(step, answer.as_ref().is_err_and(|r| r.code == code), || {

@@ -4,8 +4,7 @@
      its buttons above the menu. -->
 <script lang="ts">
   import "./row-details.css";
-  import { onMount, type Snippet } from "svelte";
-  import { layout } from "#lib/frame/section-layout.svelte.ts";
+  import type { Snippet } from "svelte";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import PageHead from "#lib/ui/PageHead.svelte";
 
@@ -33,9 +32,7 @@
     children: Snippet;
   } = $props();
 
-  // A section that the person had shut opens again for the row they pick.
-  onMount(() => layout.show("right"));
-  showSection("right", () => (phone ? undefined : { label, body: section, close }));
+  showSection("right", () => (phone ? undefined : { label, body: section, onclose: close }));
 </script>
 
 {#snippet section()}

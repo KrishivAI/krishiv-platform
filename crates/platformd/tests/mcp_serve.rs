@@ -36,7 +36,7 @@ use platformd::compute_specs::MemberEngine;
 use platformd::init::{self, parse_args};
 use platformd::programs_tls::ProgramsTlsConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
-use platformd::settings_file::JobSettings;
+use platformd::settings_file::{JobSettings, MailSettings};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use serde_json::{Value, json};
@@ -137,6 +137,7 @@ fn config(
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        mail: MailSettings::default(),
         compute: Default::default(),
         computes: Some(Computes::Local(LocalComputes {
             engine: MemberEngine {

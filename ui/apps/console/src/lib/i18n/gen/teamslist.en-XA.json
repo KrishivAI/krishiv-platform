@@ -1,0 +1,22 @@
+{
+  "newTeam": "[Ñéw téám ··]",
+  "create": "[Çréáté téám ···]",
+  "createFailed": "[Thé téám wáš ñöt çréátéd. {reason} ············]",
+  "persons": {
+    "one": "[{count} péršöñ ····]",
+    "other": "[{count} péöplé ····]"
+  },
+  "members": {
+    "one": "[{count} mémbér ····]",
+    "other": "[{count} mémbérš ····]"
+  },
+  "nobody": "[Ñöbödý ýét ··]",
+  "find": "[Fîñd á téám ···]",
+  "findPlaceholder": "[Téám ñámé ··]",
+  "noneMatchTitle": "[Ñö téám mátçhéš ····]",
+  "noneMatchBody": "[Löök för áñöthér ñámé. ·······]",
+  "emptyTitle": "[Ñö téámš ýét ···]",
+  "emptyBody": "[Gîvé á téám áççéšš öñçé, áñd évérýöñé îñ ît háš ît. ···················]",
+  "forbiddenTitle": "[Öñlý áñ örgáñîzátîöñ ádmîñ šééš thé téámš ···············]",
+  "forbiddenBody": "[Åšk ýöür örgáñîzátîöñ'š ádmîñ tö ádd ýöü tö á téám ör tö çháñgé öñé. ··························]"
+}
