@@ -215,7 +215,7 @@ pub static POSTGRES: Manifest = Manifest {
         "reach",
         "tls",
         "login",
-        "version",
+        "database",
         "read_tables",
         "cdc_setup",
     ],
