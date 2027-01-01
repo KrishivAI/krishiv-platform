@@ -24,7 +24,7 @@
   } from "#lib/jobs/form.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import ScheduleFields from "#lib/jobs/ScheduleFields.svelte";
-  import { sameSession } from "#lib/person.ts";
+  import { unlessClosed } from "./closed.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -45,7 +45,8 @@
     name: string;
     /** The values each run binds, as they were when the window opened. */
     parameters?: ParameterValues[];
-    onclose: () => void;
+    /** `sending`: a request is on its way, so an answer may still come. */
+    onclose: (sending: boolean) => void;
     onscheduled: (job: { id: string; name: string; expression: string }) => void;
   } = $props();
 
@@ -107,9 +108,10 @@
     };
   }
   type Sent = ReturnType<typeof sentNow>;
+  const open = unlessClosed();
   const create = createMutation(() => ({
     mutationFn: async (sent: Sent) => {
-      const mine = sameSession();
+      const mine = open.check();
       if (sent.table !== undefined) {
         await client.fetchQuery({ ...lookupQuery(sent.ws, sent.table, "table"), retry: false }).catch((e: unknown) => {
           throw e instanceof ApiError && e.status === 404 ? new NoSuchTable() : e;
@@ -165,7 +167,7 @@
   action={create.isPending ? m.scheduling() : m.schedule()}
   busy={create.isPending}
   onsubmit={submit}
-  {onclose}
+  onclose={() => open.close(() => onclose(create.isPending))}
   notice={refused ? notice : undefined}
 >
   <Field label={m.name()} error={problems["/name"]}>

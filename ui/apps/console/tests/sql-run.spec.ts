@@ -100,6 +100,29 @@ test("Cancel while a run is being sent cancels that run once it has an id, not t
     .toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-2:cancel"]);
 });
 
+test("Cancel before a run was sent sends nothing", async ({ page }) => {
+  const calls = await open(page, {});
+  const g = gate();
+  let asked = 0;
+  await page.route(
+    (url) => url.pathname === "/api/v1/me",
+    async (route) => {
+      asked++;
+      await g.held;
+      return route.fallback();
+    },
+  );
+  const run = page.getByRole("button", { name: "Run", exact: true });
+  await run.click();
+  await expect.poll(() => asked).toBe(1);
+  await page.getByRole("button", { name: /^Cancel/ }).click();
+  g.open();
+  await expect(run).toBeEnabled();
+  expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  await run.click();
+  await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
+});
+
 test("a statement without rows says it is done", async ({ page }) => {
   await open(page, {
     state: () => statement("succeeded", { statement_kind: "command", elapsed_ms: 220 }),

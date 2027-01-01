@@ -46,6 +46,10 @@
     for (const path in ids) delete ids[path];
     asks = [];
   });
+  // A new query's text is kept in this window only, also while another page shows. Text of the console's own is no loss.
+  globalThis.addEventListener?.("beforeunload", (e) => {
+    if (Object.keys(drafts).some((w) => drafts[w]?.trim() && drafts[w] !== starterOf(w, ""))) e.preventDefault();
+  });
 </script>
 
 <script lang="ts">
@@ -273,6 +277,10 @@
     asks = asks.filter((a) => a !== asked);
     if (asking === asked) asking = undefined;
   }
+  function cancelled(asked: Asked, sending: boolean): void {
+    if (sending) asking = undefined;
+    else answered(asked);
+  }
   // The jobs made here, by the path of the query they were made from.
   let jobs = $derived(jobsMade(person, ws));
   $effect(() => onJobsMade(() => (jobs = jobsMade(person, ws))));
@@ -382,9 +390,9 @@
     let at = f;
     const a: Autosave = new Autosave({
       io: {
-        write: async (path, text, token) => {
+        write: async (path, text, token, mine) => {
           if (!target.io) throw new Error("this query was not read yet");
-          return target.io.write(path, text, token);
+          return target.io.write(path, text, token, mine);
         },
       },
       starter: starterOf(w, starter()),
@@ -636,9 +644,8 @@
   beforeNavigate((nav) => {
     const { willUnload, cancel, to } = nav;
     if (willUnload) {
-      // The new query of any workspace too, whatever shows: its text is kept in this window only.
-      const typed = Object.keys(drafts).some((w) => drafts[w]?.trim() && drafts[w] !== starterOf(w, starter()));
-      if (save?.unsaved || typed) cancel();
+      // The new queries are asked for above, whatever page shows.
+      if (save?.unsaved) cancel();
       return;
     }
     const a = save;
@@ -922,8 +929,9 @@
     const mine = sameSession();
     const { openText } = await loadPart(() => import("#lib/queries/again.ts"));
     await mine();
-    openText(w, record.statement_text);
-    if (!gone && w === ws) await go(w, DRAFT);
+    await openText(w, record.statement_text, async () => {
+      if (!gone && w === ws) await go(w, DRAFT);
+    });
   }
 
   async function openReopened(record: QueryRecord) {
@@ -954,6 +962,13 @@
     try {
       await same();
       if (token !== runToken) return;
+      // Cancelled before it was sent: nothing runs.
+      if (cancelQueued === token) {
+        runId = undefined;
+        cancelQueued = undefined;
+        cancelling = false;
+        return;
+      }
       const st = await runStatement(ws, p.text, p.compute, undefined, p.tag, p.parameters);
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);
@@ -1451,7 +1466,7 @@
         sql={asked.sql}
         title={file === DRAFT ? "" : nameOf(file)}
         like={asked.like}
-        onclose={() => (asking = undefined)}
+        onclose={(sending) => cancelled(asked, sending)}
         onsaved={savedAs.bind(undefined, asked)}
       />
     {/snippet}
@@ -1465,7 +1480,7 @@
         sql={asked.sql}
         name={file === DRAFT ? "" : nameOfTitle(nameOf(file))}
         parameters={asked.parameters}
-        onclose={() => (asking = undefined)}
+        onclose={(sending) => cancelled(asked, sending)}
         onscheduled={scheduled.bind(undefined, asked)}
       />
     {/snippet}

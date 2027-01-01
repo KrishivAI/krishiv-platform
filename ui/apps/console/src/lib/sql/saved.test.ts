@@ -348,6 +348,31 @@ describe("autosave", () => {
     expect(h.calls).toHaveLength(0);
   });
 
+  it("a copy whose text was dropped is not sent: its create is told so before each request", async () => {
+    const told: string[] = [];
+    const save: Autosave = new Autosave({
+      starter: "SELECT 1",
+      io: {
+        write: async (_path, _text, token, mine) => {
+          if (token !== undefined) throw changed;
+          await mine?.();
+          told.push("first name");
+          save.drop();
+          await mine?.();
+          told.push("next name");
+          return { path: "a (copy).sql", version_token: "t1" };
+        },
+      },
+      onState: () => {},
+    });
+    save.opened("a.sql", "SELECT 1", "t0");
+    save.change("SELECT 2");
+    await save.flush();
+    expect(save.state).toBe("conflict");
+    await save.saveCopy();
+    expect(told).toEqual(["first name"]);
+  });
+
   it("typing whose page was left while it is checked is still written", async () => {
     const h = harness();
     h.save.opened("a.sql", "SELECT 1", "t0");

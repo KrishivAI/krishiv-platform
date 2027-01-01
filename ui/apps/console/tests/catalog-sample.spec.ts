@@ -58,6 +58,26 @@ test.describe("Catalog explorer and object pages", () => {
     await expect.poll(() => runs(stubs)).toEqual([ASKED, ASKED]);
   });
 
+  test("Data: Cancel waits until the new run is there, and never stops the one before", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, SAMPLE);
+    await dataTab(page);
+    const panel = shownPart(page);
+    await expect(panel.getByRole("table", { name: "Data" })).toBeVisible();
+    const g = gate();
+    await page.route(
+      (url) => url.pathname === `${API}/statements`,
+      async (route) => {
+        await g.held;
+        return route.fallback();
+      },
+    );
+    await panel.getByRole("button", { name: "Read again" }).click();
+    await expect(panel.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    g.open();
+    await expect(panel.getByRole("table", { name: "Data" })).toBeVisible();
+    expect(stubs.sent.filter((s) => s.path.endsWith(":cancel"))).toEqual([]);
+  });
+
   test("Data: a stopped compute is started only when asked, and it says what that costs", async ({ page }) => {
     const stopped = COMPUTES.items.filter((c) => c.name === "default").map((c) => ({ ...c, state: "stopped" }));
     const stubs = await open(page, ORDER_PAGE, { ...SAMPLE, [`GET ${API}/computes`]: { json: { items: stopped } } });

@@ -114,8 +114,7 @@
 
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const again = createMutation(() => ({
-    mutationFn: () => openAgain(ws, { id }),
-    onSuccess: () => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })),
+    mutationFn: () => openAgain(ws, { id }, () => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" }))),
   }));
 </script>
 

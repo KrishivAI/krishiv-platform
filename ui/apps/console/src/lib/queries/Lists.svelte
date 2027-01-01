@@ -123,10 +123,9 @@
     // Loaded on the click: it brings the editor's drafts along, which these lists do not need (U5).
     mutationFn: async (q: QuerySummary) => {
       const { openAgain } = await loadPart(() => import("#lib/queries/again.ts"));
-      await openAgain(ws, q);
+      await openAgain(ws, q, () => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })));
     },
     onMutate: () => onfailed(undefined),
-    onSuccess: () => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })),
     onError: (error: unknown) => onfailed({ title: lm.runAgainFailed({ reason: reason(error) }), error }),
   }));
 

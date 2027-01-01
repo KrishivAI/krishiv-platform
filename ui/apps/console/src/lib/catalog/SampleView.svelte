@@ -164,7 +164,9 @@
   {:else if busy}
     <div class="s-line">
       <span role="status">{stopped ? t.sampleStarting({ compute: compute.name }) : t.sampleRunning()}</span>
-      <button class="k-btn k-btn--sm" type="button" onclick={cancel} disabled={!runId}>{t.sampleCancel()}</button>
+      <button class="k-btn k-btn--sm" type="button" onclick={cancel} disabled={starting || !runId}>
+        {t.sampleCancel()}
+      </button>
     </div>
     {#if notCancelled !== undefined && notCancelled === runId}
       <p class="s-note" role="alert">{t.sampleNotCancelled()}</p>

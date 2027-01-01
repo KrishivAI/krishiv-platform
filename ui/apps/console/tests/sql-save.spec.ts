@@ -995,9 +995,7 @@ test("another person who signed in in another tab finds nothing of the last one 
   expect(writes).toEqual([]);
 });
 
-test("what was typed before the console could not learn who is signed in is not the next person's", async ({
-  page,
-}) => {
+test("nothing can be typed while the console could not learn who is signed in", async ({ page }) => {
   const answers: NonNullable<Parameters<typeof stubApi>[1]> = {
     "GET /api/v1/me": { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "x" } } },
   };
@@ -1005,10 +1003,11 @@ test("what was typed before the console could not learn who is signed in is not 
   await statements(page, {});
   await page.goto("/w/acme/sql");
   const editor = page.getByRole("textbox", { name: "SQL statement" });
-  await typeSql(page, "SELECT 'private'");
   const again = page.locator(".sqlx-res").getByRole("button", { name: "Try again" });
   await expect(again).toBeVisible({ timeout: 10_000 });
   await expect(editor).toHaveAttribute("aria-readonly", "true");
+  await typeSql(page, "SELECT 'private'");
+  await expect(editor).not.toContainText("private");
   answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
   await again.click();
   await expect(again).toHaveCount(0);
@@ -1180,6 +1179,52 @@ async function hold(page: Page, method: string, path: string) {
   );
   return { count, answer };
 }
+
+test("a save or a schedule cancelled while the console asks who is signed in sends nothing", async ({ page }) => {
+  await stubApi(page);
+  await statements(page, {});
+  const writes = await savedQueries(page, {});
+  await page.goto("/w/acme/sql");
+  await typeSql(page, "SELECT 1");
+  const jobs = await hold(page, "POST", `${WS}/jobs`);
+  jobs.answer();
+  const dialog = page.getByRole("dialog");
+  for (const what of ["Save", "Schedule"]) {
+    const me = await hold(page, "GET", "/api/v1/me");
+    await actions(page).getByRole("button", { name: what, exact: true }).click();
+    await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+    if (what === "Schedule") await dialog.getByRole("radio", { name: "Only check" }).check();
+    // The window may have asked for itself when it opened.
+    const before = me.count.asked;
+    await dialog.getByRole("button", { name: what, exact: true }).click();
+    await expect.poll(() => me.count.asked).toBeGreaterThan(before);
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toHaveCount(0);
+    me.answer();
+    await settle(page);
+  }
+  expect(writes).toEqual([]);
+  expect(jobs.count.asked).toBe(0);
+});
+
+test("the browser asks before it drops a new query that no file holds, whatever page shows", async ({ page }) => {
+  await stubApi(page);
+  await statements(page, {});
+  const asks = () =>
+    page.evaluate(() => {
+      const leaving = new Event("beforeunload", { cancelable: true });
+      dispatchEvent(leaving);
+      return leaving.defaultPrevented;
+    });
+  await page.goto("/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  expect(await asks()).toBe(false);
+  await typeSql(page, "SELECT 'kept here only'");
+  await expect.poll(asks).toBe(true);
+  await followLink(page, "/w/acme/queries");
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveCount(0);
+  expect(await asks()).toBe(true);
+});
 
 /** One more round of the page: a late answer has been taken by then. */
 const settle = (page: Page) => page.evaluate(() => new Promise((r) => setTimeout(r, 500)));

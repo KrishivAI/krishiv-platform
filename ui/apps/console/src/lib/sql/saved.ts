@@ -5,7 +5,7 @@
 // says "Changed since you opened it"; nothing is written over
 // another's change without the person's word. No browser framework here, so the controller is tested with plain
 // timers.
-import { samePerson } from "#lib/person.ts";
+import { samePerson, sameSession } from "#lib/person.ts";
 
 /** Write this long after the last change. */
 export const AUTOSAVE_IDLE_MS = 2_000;
@@ -56,9 +56,13 @@ function refused(e: unknown): boolean {
   return status !== undefined && status >= 400 && status < 500 && status !== 408;
 }
 
+/** Throws once nothing more of a piece of work may be sent: `because`, or why. */
+export type Check = (because?: unknown) => Promise<void>;
+
 export type SaveIo = {
-  /** Writes `text` at `path`; `token` undefined asks for a new one beside it. */
-  write(path: string, text: string, token: string | undefined): Promise<Written>;
+  /** Writes `text` at `path`; `token` undefined asks for a new one beside it. `mine` is asked before each request of a
+   * create, which may take more than one. */
+  write(path: string, text: string, token: string | undefined, mine?: Check): Promise<Written>;
 };
 
 export type Timers = {
@@ -193,7 +197,7 @@ export class Autosave {
     // the one that conflicted.
     const p = (async () => {
       try {
-        const w = await this.#io.write(base, text, undefined);
+        const w = await this.#io.write(base, text, undefined, this.#mine());
         if (epoch !== this.#epoch) return;
         this.#done(w, text);
       } catch (e) {
@@ -231,13 +235,26 @@ export class Autosave {
     this.dispose();
   }
 
+  #kept(): void {
+    if (this.#dropped) throw new Error("The text was dropped.");
+  }
+
+  /** For a create: the same session, and the typing was not dropped. */
+  #mine(): Check {
+    const mine = sameSession();
+    return async (because) => {
+      await mine(because);
+      this.#kept();
+    };
+  }
+
   async #write(path: string, text: string, epoch: number): Promise<void> {
     this.#set("saving");
     const token = this.#token;
     let sent = false;
     try {
       await this.#same();
-      if (this.#dropped) throw new Error("The text was dropped.");
+      this.#kept();
       sent = true;
       const w = await this.#io.write(path, text, token);
       if (epoch !== this.#epoch) return;

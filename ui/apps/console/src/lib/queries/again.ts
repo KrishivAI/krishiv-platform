@@ -13,18 +13,28 @@ import type { QuerySummary } from "./model.ts";
  * keep, with its values masked, so the person reads it (a first line says so) and runs it there. What they typed in
  * the new query before stays above it.
  */
-export async function openAgain(ws: string, q: Pick<QuerySummary, "id">): Promise<void> {
+export async function openAgain(ws: string, q: Pick<QuerySummary, "id">, move: () => Promise<void>): Promise<void> {
   const mine = sameSession();
   const record = body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: q.id } } }));
   await mine();
-  openText(ws, record.statement_text);
+  await openText(ws, record.statement_text, move);
 }
 
-/** The same with a record's text that was read already. */
-export function openText(ws: string, masked: string | null | undefined): void {
+/** The same with a record's text that was read already. `move` goes to the SQL page. */
+export async function openText(
+  ws: string,
+  masked: string | null | undefined,
+  move: () => Promise<void>,
+): Promise<void> {
   if (!masked) throw new Error(m.runAgainNoText());
   draftAsked.add(ws);
   addToDraft(ws, `-- ${m.againMasked()}\n${masked}\n`);
+  try {
+    await move();
+  } finally {
+    // The page took it when it opened. After a move that did not happen, the next visit shows the last tab as ever.
+    draftAsked.delete(ws);
+  }
 }
 
 /**
