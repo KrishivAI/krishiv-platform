@@ -1778,6 +1778,40 @@ async fn a_whole_run_with_a_full_refresh_computes_what_is_live_when_it_starts() 
 }
 
 #[tokio::test]
+async fn a_run_that_begins_again_forgets_a_dataset_that_is_gone() -> Fallible {
+    let it = Running::new().await?;
+    let deploys = async |fingerprint: &str, members: Vec<Member>| {
+        {
+            let mut world = it.case.fake.world();
+            world.fingerprint = fingerprint.to_owned();
+            world.members = members;
+        }
+        it.case.deployed().await
+    };
+    let orders = || member("orders", DatasetClass::Unchanged);
+    let added = |name| member(name, DatasetClass::Added);
+    deploys("g2", vec![orders(), added("old"), added("told")]).await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    assert_eq!(
+        it.datasets().await?,
+        ["old queued", "orders queued", "told queued"]
+    );
+    it.sql("UPDATE table_refreshes SET lineage_recorded = true WHERE dataset_name = 'told'")
+        .await?;
+
+    deploys("g3", vec![orders()]).await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "begins again");
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    assert_eq!(
+        it.datasets().await?,
+        ["orders queued", "told queued"],
+        "what lineage knows stays"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_last_event_of_an_open_run_stays_however_old_it_is() -> Fallible {
     let it = Running::new().await?;
     it.started().await?;

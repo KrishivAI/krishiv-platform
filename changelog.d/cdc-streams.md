@@ -9,6 +9,8 @@
 - Added: A pipeline can be deployed with datasets that read through a PostgreSQL or Kafka connection. The person who
   deploys it and its owner both need `USE` on the connection.
 - Changed: The host, port and database of a connection cannot change while a pipeline has a replication slot there.
+- Changed: A pipeline run that the engine has not started yet waits while the pipeline is deployed, and then runs the
+  new version.
 - Changed: A workspace whose pipelines have replication slots on a source database is not deleted until the slots are
   dropped.
 - Upgrade: A migration adds the tables `ingest_streams`, `ingest_events` and `resync_requests`, and columns to

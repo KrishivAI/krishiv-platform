@@ -822,7 +822,17 @@ impl Pipelines {
             datasets.push(member.name.clone());
             states.push(if chosen { "queued" } else { "not_selected" });
         }
-        // A run that begins again keeps which commits lineage knows, and nothing else.
+        // A run that begins again keeps which commits lineage knows, and nothing else. A dataset that the version of
+        // before had and this one has not would otherwise end with the run as if it had been computed.
+        sqlx::query(
+            "DELETE FROM table_refreshes WHERE update_id = $1 AND NOT lineage_recorded \
+             AND dataset_name <> ALL($2)",
+        )
+        .bind(run.id)
+        .bind(&datasets)
+        .execute(&mut *tx)
+        .await
+        .map_err(sql_error)?;
         sqlx::query(
             "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, dataset_id, state) \
              SELECT $1, $2, $3, d.name, (SELECT p.id FROM pipeline_datasets p WHERE p.pipeline_id = $4 \
