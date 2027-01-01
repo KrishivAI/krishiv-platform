@@ -10,9 +10,10 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import type { Grid, Panel, PanelRun, Source, Viz } from "./document.ts";
-  import { savedQueryQuery, sqlOf, type SavedQuerySummary } from "./edit-queries.ts";
-  import { filledIn, vizAs, type Form, type PanelPatch, type Raw } from "./edit.ts";
-  import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import type { SavedQuerySummary } from "./edit-queries.ts";
+  import { savedQueryQuery, sqlOf } from "./saved.ts";
+  import { filledIn, showable, vizAs, type Form, type PanelPatch, type Raw } from "./edit.ts";
+  import { keptRows, panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { MAX_SERIES, MOST } from "./rows.ts";
 
   let {
@@ -44,7 +45,7 @@
     /** Fields guessed from the columns: not a step to undo. */
     fill: (viz: Viz) => void;
     place: (grid: Grid) => void;
-    /** Runs the panel's SQL; undefined when no compute can. */
+    /** Runs the panel's query; undefined when no compute can. */
     start: (() => void) | undefined;
     remove: () => void;
     back: () => void;
@@ -56,9 +57,13 @@
   const statement = createQuery(() => panelStatementQuery(ws, id));
   const done = $derived(statement.data?.state === "succeeded");
   const most = $derived(MOST[panel.viz.type]);
-  const rows = createQuery(() => panelRowsQuery(ws, id, most, done && most > 0));
-  /** While the SQL is edited the columns of its last run stay to choose from. */
-  const columns = $derived(rows.data?.columns);
+  const kept = keptRows();
+  const rows = createQuery(() => ({
+    ...panelRowsQuery(ws, id, most, done && most > 0),
+    placeholderData: kept.of(id, panel.source, run?.saved),
+  }));
+  /** While the SQL is edited the columns of its last run stay to choose from; those of another query do not. */
+  const columns = $derived(rows.data && showable(rows.data.columns));
   const numbers = $derived(columns?.filter((c) => isNumeric(c.type)).map((c) => c.name) ?? []);
 
   $effect(() => {
@@ -106,7 +111,11 @@
       sql = await client.fetchQuery(savedQueryQuery(ws, was.name)).then(sqlOf, () => "");
     }
     // The person may have left the panel while the text was on its way: there is no panel then.
-    if ((panel as Panel | undefined)?.source === was) patch({ source: { type, sql } });
+    if ((panel as Panel | undefined)?.source !== was) return;
+    const ran = id;
+    patch({ source: { type, sql } });
+    // Its text is the SQL now, so its columns stay to choose from.
+    if (ran && sql !== "") kept.becomes(ran, { type, sql });
   }
 
   const listed = (names: readonly string[], now: string) =>
@@ -153,6 +162,14 @@
     {:else}
       <input class="k-input mono" id="{uid}-{key}" value={now} oninput={(event) => set(event.currentTarget.value)} />
     {/if}
+  </div>
+{/snippet}
+
+{#snippet runs(ready: boolean)}
+  <div>
+    <button type="button" class="k-btn k-btn--sm" disabled={running || !start || !ready} onclick={() => start?.()}>
+      <Icon name="play" small />{running ? e.running() : e.run()}
+    </button>
   </div>
 {/snippet}
 
@@ -208,16 +225,7 @@
           value={sql}
           oninput={(event) => patch({ source: { type: "sql", sql: event.currentTarget.value } }, `sql ${panel.id}`)}
         ></textarea>
-        <div>
-          <button
-            type="button"
-            class="k-btn k-btn--sm"
-            disabled={running || !start || sql.trim() === ""}
-            onclick={() => start?.()}
-          >
-            <Icon name="play" small />{running ? e.running() : e.run()}
-          </button>
-        </div>
+        {@render runs(sql.trim() !== "")}
       </div>
     {:else}
       {@const name = panel.source.type === "saved_query" ? panel.source.name : ""}
@@ -239,6 +247,7 @@
           </select>
           <Icon name="cd" small />
         </span>
+        {@render runs(name !== "")}
         {#if queries?.length === 0}<span class="help">{e.queriesNone()}</span>{/if}
       </div>
       {#if queriesError}<ErrorState error={queriesError} />{/if}

@@ -120,11 +120,13 @@ test("a secret: its access is a dialog from the list", async ({ page }) => {
 
 for (const [what, path, overrides] of [
   ["an alert", LATE_PAGE, alertPages()],
+  // A dashboard has it in its "More" menu.
   ["a dashboard", SALES_PAGE, salesPage()],
 ] as const) {
   test(`${what} takes no grants: its link can be copied, and nothing offers to share it`, async ({ page }) => {
     const stubs = await open(page, path, { ...overrides, ...MANAGER });
-    await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
+    if (path === SALES_PAGE) await page.getByRole("button", { name: "More actions: Sales" }).click();
+    await expect(page.getByRole(path === SALES_PAGE ? "menuitem" : "button", { name: "Copy link" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
     await expect(accessTab(page)).toHaveCount(0);
     const asked = stubs.sent.filter((s) => `${s.method} ${s.path}` === EXPLAIN).map((s) => s.request.postData() ?? "");

@@ -41,6 +41,10 @@ export const queriesIn = (values: { month: string | number }): string => msg("us
 export const percentUsed = (values: { n: string | number }): string => msg("usage", "percentUsed", "{n} percent used", values);
 export const costLine = (values: { n: string | number }): string => msg("usage", "costLine", "Cost {n}, at today's rates", values);
 export const costHelp = (): string => msg("usage", "costHelp", "In the smallest unit of your operator's currency.");
+export const expected = (values: { amount: string | number }): string => msg("usage", "expected", "Expected cost this month: about {amount}", values);
+export const expectedTopic = (): string => msg("usage", "expectedTopic", "Expected cost");
+export const expectedHow = (values: { count: number }): string => plural("usage", "expectedHow", {"one":"The cost so far, and the cost of the last full day for each day left, at the rates set now.","other":"The cost so far, and the median daily cost of the last {count} days for each day left, at the rates set now. A day without use counts as 0."} as { other: string }, values);
+export const expectedNoRate = (values: { sizes: string | number }): string => msg("usage", "expectedNoRate", "The cost and the expected cost are not known, because these sizes have no rate: {sizes}.", values);
 export const ownOnly = (): string => msg("usage", "ownOnly", "Only your own use");
 export const usedBy = (): string => msg("usage", "usedBy", "Used by");
 export const byPerson = (): string => msg("usage", "byPerson", "person");
@@ -61,7 +65,7 @@ export const noHours = (): string => msg("usage", "noHours", "Core hours are kep
 export const notMeteredLine = (values: { names: string | number }): string => msg("usage", "notMeteredLine", "Not metered, so in no total here: {names}.", values);
 export const reportedLine = (values: { names: string | number }): string => msg("usage", "reportedLine", "Reported by computes that are not run here, so not checked and in no total: {names}.", values);
 export const coresMissing = (values: { sizes: string | number }): string => msg("usage", "coresMissing", "Some core hours are missing, because the cores of these sizes are not known: {sizes}.", values);
-export const costMissing = (values: { sizes: string | number }): string => msg("usage", "costMissing", "Some cost is missing, because these sizes have no rate: {sizes}.", values);
+export const costMissing = (values: { sizes: string | number }): string => msg("usage", "costMissing", "The cost is not known, because these sizes have no rate: {sizes}.", values);
 export const truncated = (values: { shown: string | number }): string => msg("usage", "truncated", "Only {shown} rows are listed, and not always the largest. The total counts all.", values);
 export const jobHours = (values: { kinds: string | number }): string => msg("usage", "jobHours", "Hours are known by job for these kinds of task only: {kinds}.", values);
 export const jobNoHours = (): string => msg("usage", "jobNoHours", "Hours are not measured by job yet.");
