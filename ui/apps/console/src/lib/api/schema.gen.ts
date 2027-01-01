@@ -7582,6 +7582,11 @@ export interface components {
        *     control characters.
        */
       query_tag?: string | null;
+      /**
+       * @description The statement may only read, whatever you may do: one that would change anything is refused and changes
+       *     nothing.
+       */
+      read_only?: boolean;
     };
     /** @enum {string} */
     StatementState: "pending" | "running" | "succeeded" | "failed" | "cancelled";
@@ -8075,12 +8080,14 @@ export interface components {
         [key: string]: string;
       };
     };
-    /** @description A run in a job's strip of recent runs. Not yet in the jobs routes: the console's proposal. */
+    /** @description A run in a job's strip of recent runs. */
     RunBrief: {
       id: string;
       state: string;
       /** Format: date-time */
       queued_at: string;
+      /** Format: date-time */
+      ended_at?: string | null;
     };
     /** @description A job as the API answers it. */
     Job: {
@@ -8112,6 +8119,7 @@ export interface components {
        * @description The row's version (TA4.5), also the `ETag`; `PATCH` and `DELETE` take it in `If-Match`.
        */
       version: number;
+      last_ended_run?: components["schemas"]["RunBrief"] | null;
       /** @description The last 10 runs, newest first, for the jobs list strip. Not yet in the jobs routes: the console's proposal. */
       recent_runs?: components["schemas"]["RunBrief"][];
     };
@@ -9091,6 +9099,8 @@ export interface components {
     };
     /** @description `POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller. */
     RunDashboard: {
+      /** @description Only while the compute runs: a stopped compute is not started, and each panel says that it did not run. */
+      only_running?: boolean;
       /** @description Only these panels, by `id`; every panel when absent. */
       panels?: string[] | null;
       /**
@@ -9108,6 +9118,12 @@ export interface components {
       variables?: {
         [key: string]: string;
       };
+      /**
+       * Format: int64
+       * @description Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one, whichever
+       *     it is, when absent.
+       */
+      version?: number | null;
     };
     /** @description The answer of a run: what each panel reads its rows from. */
     DashboardRun: {
