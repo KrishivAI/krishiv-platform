@@ -19,6 +19,16 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
   return stubs;
 }
 
+/** A step in the picture of the steps, and the section with its fields. */
+const card = (page: Page, key: string) => page.locator(".fl-card").filter({ hasText: key });
+const fields = (page: Page, name: string) => page.getByRole("complementary", { name, exact: true });
+const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
+/** The tries of a step as a number of its own. */
+async function tries(page: Page, retries: string) {
+  await page.getByLabel("If it fails").selectOption("Other…");
+  await page.getByLabel("Retries").fill(retries);
+}
+
 const CREATED = job("nightly_stats", []);
 
 test("a two-task job with a daily schedule, its next run in its time zone", async ({ page }) => {
@@ -26,35 +36,43 @@ test("a two-task job with a daily schedule, its next run in its time zone", asyn
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { status: 201, json: CREATED },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_nightly_stats": { json: CREATED },
   });
-  await page.getByRole("link", { name: "New job" }).click();
+  await page.getByRole("link", { name: "New", exact: true }).click();
+  await page.getByRole("dialog", { name: "New job" }).getByRole("link", { name: "Several steps" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/new$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("New job");
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("nightly_stats");
+  // It runs every day at 02:00 from the start, here in another time zone.
+  await page.getByLabel("Time zone").selectOption("Asia/Kolkata");
+  await expect(page.getByText("Next run:")).toHaveText("Next run: Fri, Nov 27, 02:00 (Thu, Nov 26, 20:30 UTC)");
 
-  await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
-  await page.getByLabel("Key").first().fill("extract");
+  // The new step's name takes focus, and it runs after the last one.
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await expect(fields(page, "task_1").getByLabel("Name", { exact: true })).toBeFocused();
+  await page.getByLabel("Name", { exact: true }).fill("extract");
   await page.getByLabel("Statement 1").fill("INSERT OVERWRITE stats SELECT * FROM raw");
-  await page.getByRole("button", { name: "Add a task" }).click();
-  // The new task's key takes focus and it runs after the last one.
-  await expect(page.getByLabel("Key").nth(1)).toBeFocused();
-  await page.getByLabel("Key").nth(1).fill("aggregate");
-  // The server does not run Python tasks yet, so a new task has no such type.
-  await expect(page.getByLabel("Type").nth(1).getByRole("option")).toHaveText(["SQL"]);
-  const second = page.getByRole("group", { name: "Task 2: aggregate" });
+  await page.getByRole("button", { name: "Add a step" }).click();
+  const second = fields(page, "aggregate");
+  await expect(fields(page, "task_2").getByLabel("Name", { exact: true })).toBeFocused();
+  await page.getByLabel("Name", { exact: true }).fill("aggregate");
   await expect(second.getByRole("checkbox", { name: "extract" })).toBeChecked();
+  // The server runs only SQL steps in a new job, so no type is asked for.
+  await expect(page.getByLabel("Type")).toHaveCount(0);
 
-  // A task without a statement is stopped here, at the statement.
-  await page.getByRole("button", { name: "Create job" }).click();
+  // A step without a statement is stopped here, at the statement, also from another part.
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(fields(page, "Settings")).toBeVisible();
+  await save(page).click();
   await expect(page.getByRole("alert")).toHaveText("1 field needs a change before saving.");
   await expect(second.getByLabel("Statement 1")).toBeFocused();
-  await expect(page.getByText("A SQL task has at least one statement.")).toBeVisible();
+  await expect(page.getByText("A SQL step has at least one statement.")).toBeVisible();
+  await expect(card(page, "aggregate")).toContainText("Needs a change");
   await second.getByLabel("Statement 1").fill("SELECT count(*) FROM stats");
+  await expect(card(page, "aggregate")).toContainText("SQL");
 
-  await page.getByRole("button", { name: "Add a schedule" }).click();
-  await page.getByLabel("Time zone").selectOption("Asia/Kolkata");
-  await expect(page.getByText("Next run:")).toHaveText("Next run: Fri, Nov 27, 02:00 AM (Thu, Nov 26, 08:30 PM UTC)");
   const preview = stubs.sent.findLast((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview");
   expect(new URL(preview?.request.url() ?? "http://x").searchParams.get("time_zone")).toBe("Asia/Kolkata");
 
-  await page.getByRole("button", { name: "Create job" }).click();
+  await save(page).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_nightly_stats$/);
   const post = stubs.sent.find((s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs");
   expect(post?.request.postDataJSON()).toEqual({
@@ -115,13 +133,14 @@ test("the server's problems land at their fields, and a schedule's problem shows
     },
   });
   await page.getByLabel("Name", { exact: true }).fill("bad_zone");
+  await page.getByRole("button", { name: "Add a step" }).click();
   await page.getByLabel("Statement 1").fill("SELECT 1");
-  await page.getByRole("button", { name: "Add a schedule" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByLabel("Repeats").selectOption("Cron");
   await page.getByLabel("Cron", { exact: true }).fill("0 25 * * *");
   await expect(page.getByText("field 2 of the cron expression is not valid: out of range")).toBeVisible();
 
-  await page.getByRole("button", { name: "Create job" }).click();
+  await save(page).click();
   await expect(page.getByLabel("Time zone")).toBeFocused();
   await expect(page.getByLabel("Time zone")).toHaveAttribute("aria-invalid", "true");
   await expect(page.getByText("unknown time zone")).toBeVisible();
@@ -132,6 +151,402 @@ const EDIT: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats": { json: DAILY },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { items: [] } },
 };
+
+const JOB_PATH = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs";
+
+test("a job that a file starts: its trigger shows as saved and is sent back unchanged", async ({ page }) => {
+  const event = { kind: "file_arrived", path: "/Volumes/main/sales/in", glob: "*.csv", min_interval_seconds: 60 };
+  const saved = { ...DAILY, definition: { ...DAILY.definition, triggers: [event] } };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: { json: saved },
+    [`PATCH ${JOB_PATH}/job_daily_device_stats`]: { json: { ...saved, version: 8 } },
+  });
+  const settings = fields(page, "Settings");
+  await expect(settings).toContainText("When a file arrives in /Volumes/main/sales/in, matching *.csv");
+  await expect(settings).toContainText("This is kept as saved; it cannot be changed here.");
+  await expect(settings.getByLabel("Repeats")).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "Settings" })).toContainText(
+    "On an event",
+  );
+  await card(page, "extract").click();
+  await tries(page, "2");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  const sent = stubs.sent.find((s) => s.method === "PATCH")?.request.postDataJSON() as {
+    definition: { triggers: unknown };
+  };
+  expect(sent.definition.triggers).toEqual([event]);
+});
+
+test("of two file triggers the one to remove can be told from the other", async ({ page }) => {
+  const at = (seconds: number) => ({
+    kind: "file_arrived",
+    path: "/Volumes/main/sales/in",
+    min_interval_seconds: seconds,
+  });
+  const [often, seldom] = [at(60), at(3600)];
+  const saved = { ...DAILY, definition: { ...DAILY.definition, triggers: [often, seldom] } };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: { json: saved },
+    [`PATCH ${JOB_PATH}/job_daily_device_stats`]: { json: { ...saved, version: 8 } },
+  });
+  const one = fields(page, "Settings")
+    .getByRole("group", { name: /^Schedule/ })
+    .filter({ hasText: "at most once every 1 minute" });
+  await one.getByRole("button", { name: /^Remove/ }).click();
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  const sent = stubs.sent.find((s) => s.method === "PATCH")?.request.postDataJSON() as {
+    definition: { triggers: unknown };
+  };
+  expect(sent.definition.triggers).toEqual([seldom]);
+});
+
+test("a job that may no longer be read leaves nothing in the form, and what was typed is there when it can be again", async ({
+  page,
+}) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [
+      { json: DAILY },
+      { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+      { json: DAILY },
+    ],
+  });
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  let later = Date.parse(NOW);
+  const readAgain = async () => {
+    await page.clock.setFixedTime(new Date((later += 600_000)));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  };
+  await readAgain();
+  await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await readAgain();
+  await expect(page.getByRole("main").getByText("Try again.")).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await readAgain();
+  await expect(name).toHaveValue("typed_name");
+});
+
+test("a list refused beside the form takes the form away until the job can be read again", async ({ page }) => {
+  const overrides: Overrides = { ...EDIT };
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/jobs/daily_device_stats/edit");
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  await expect(page.locator(".jb-side")).toBeVisible();
+  await stubs.settled();
+  const down = { status: 503, json: { error: { code: "unavailable", message: "Try again." } } };
+  const read = `GET ${JOB_PATH}/daily_device_stats`;
+  const before = overrides[read];
+  overrides[read] = down;
+  overrides[`GET ${JOB_PATH}`] = { status: 403, json: { error: { code: "forbidden", message: "You may not." } } };
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("main").getByText("Try again.")).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await expect(page.getByRole("main").getByText("extract")).toHaveCount(0);
+  if (before) overrides[read] = before;
+  else Reflect.deleteProperty(overrides, read);
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 1_200_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(name).toHaveValue("typed_name");
+});
+
+const GONE = { status: 404, json: { error: { code: "not_found", message: "Not found." } } };
+for (const [by, job] of [
+  ["name", "daily_device_stats"],
+  ["id", DAILY.id],
+] as const)
+  for (const late of ["save", "list"] as const) {
+    test(`a job that may no longer be read before the ${late} is answered shows nothing of it, opened by ${by}`, async ({
+      page,
+    }) => {
+      await open(page, `/w/acme/jobs/${job}/edit`, {
+        ...EDIT,
+        [`GET ${JOB_PATH}/${DAILY.id}`]: GONE,
+        [`GET ${JOB_PATH}/${job}`]: [{ json: DAILY }, GONE],
+      });
+      let answer = () => {};
+      const held = new Promise<void>((done) => (answer = done));
+      let saving = false;
+      await page.route(`**${JOB_PATH}/${DAILY.id}`, async (route) => {
+        if (route.request().method() !== "PATCH") return route.fallback();
+        saving = true;
+        if (late === "save") await held;
+        await route.fulfill({ json: { ...DAILY, name: "newer_name", version: 8 } });
+      });
+      let listed = false;
+      await page.route(
+        (url) => url.pathname === JOB_PATH,
+        async (route) => {
+          // The list read again after the save.
+          if (saving && late === "list") {
+            listed = true;
+            await held;
+          }
+          return route.fallback();
+        },
+      );
+      await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+      await save(page).click();
+      await expect.poll(() => (late === "save" ? saving : listed)).toBe(true);
+      await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      const gone = page.getByRole("heading", { level: 1, name: "No such job" });
+      await expect(gone).toBeVisible();
+      answer();
+      // Moving on takes a moment: none comes.
+      const moved = page.waitForURL((url) => !url.pathname.endsWith("/edit"), { timeout: 3_000 });
+      expect(await moved.then(() => true).catch(() => false)).toBe(false);
+      await expect(gone).toBeVisible();
+      await expect(page.getByText("newer_name")).toHaveCount(0);
+    });
+  }
+
+test("a job renamed on its page by name: the old name is read again and shows nothing of it", async ({ page }) => {
+  const renamed = { ...DAILY, name: "newer_name", version: 8 };
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/${DAILY.id}`]: { json: renamed },
+    [`PATCH ${JOB_PATH}/${DAILY.id}`]: { json: renamed },
+  });
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  let asked = 0;
+  await page.route(`**${JOB_PATH}/daily_device_stats`, async (route) => {
+    asked++;
+    await held;
+    await route.fulfill({ json: { ...DAILY, id: "job_replacement", description: "The new one", version: 1 } });
+  });
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("newer_name");
+  await page.goBack();
+  await expect(page).toHaveURL(/\/jobs\/daily_device_stats\/edit$/);
+  await expect.poll(() => asked).toBe(1);
+  // Until that read is answered there is no form to change the renamed job with.
+  await expect(save(page)).toHaveCount(0);
+  answer();
+  await expect(save(page)).toBeVisible();
+  await expect(fields(page, "Settings").getByLabel("Name", { exact: true })).toHaveValue("daily_device_stats");
+});
+
+test("a job whose reading again after the save fails: its page shows that, and nothing from before the save", async ({
+  page,
+}) => {
+  const DOWN = { status: 503, json: { error: { code: "unavailable", message: "Try again." } } };
+  const renamed = { ...DAILY, name: "newer_name", version: 8 };
+  await open(page, `/w/acme/jobs/${DAILY.id}/edit`, {
+    ...EDIT,
+    [`GET ${JOB_PATH}/${DAILY.id}`]: [{ json: DAILY }, { json: renamed }],
+    [`PATCH ${JOB_PATH}/${DAILY.id}`]: { json: renamed },
+  });
+  let down = true;
+  await page.route(`**${JOB_PATH}/${DAILY.id}`, (route) =>
+    down && route.request().method() === "GET" ? route.fulfill(DOWN) : route.fallback(),
+  );
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats$/);
+  const main = page.getByRole("main");
+  await expect(main.getByText("Try again.")).toBeVisible();
+  await expect(main.getByRole("button", { name: "Run now" })).toHaveCount(0);
+  await expect(main.getByText("daily_device_stats", { exact: true })).toHaveCount(0);
+  down = false;
+  await main.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("newer_name");
+});
+
+test("a job opened by its name and renamed: that name is read again, and another job has it by now", async ({
+  page,
+}) => {
+  const renamed = { ...DAILY, name: "newer_name", version: 8 };
+  const other = { ...DAILY, id: "job_replacement", description: "The new one", paused: true, version: 1 };
+  await open(page, "/w/acme/jobs/daily_device_stats", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [{ json: DAILY }, { json: other }],
+    [`GET ${JOB_PATH}/${DAILY.id}`]: [{ json: DAILY }, { json: renamed }],
+    [`PATCH ${JOB_PATH}/${DAILY.id}`]: { json: renamed },
+  });
+  await page.getByRole("link", { name: "Change", exact: true }).click();
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("newer_name");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("newer_name");
+  await page.goBack();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/jobs\/daily_device_stats$/);
+  await expect(page.getByRole("link", { name: "Change", exact: true })).toHaveAttribute(
+    "href",
+    "/w/acme/jobs/job_replacement/edit",
+  );
+});
+
+test("Pause answered late, and the job cannot be read then: its editor keeps what is typed, and leaving asks", async ({
+  page,
+}) => {
+  await open(page, "/w/acme/jobs/daily_device_stats", EDIT);
+  let down = false;
+  let refused = 0;
+  await page.route(`**${JOB_PATH}/${DAILY.id}`, (route) => {
+    if (!down || route.request().method() !== "GET") return route.fallback();
+    refused += 1;
+    return route.fulfill({ status: 503, json: { error: { code: "unavailable", message: "Try again." } } });
+  });
+  const waiting = Promise.withResolvers<void>();
+  await page.route(`**${JOB_PATH}/${DAILY.id}:pause`, async (route) => {
+    await waiting.promise;
+    await route.fulfill({ json: { ...DAILY, paused: true } });
+  });
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Pause" }).click();
+  await page.getByRole("link", { name: "Change", exact: true }).click();
+  const typed = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await typed.fill("typed_meanwhile");
+  down = true;
+  waiting.resolve();
+  await expect.poll(() => refused).toBeGreaterThan(0);
+  await expect(typed).toHaveValue("typed_meanwhile");
+  await page.goBack();
+  await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toBeVisible();
+  await expect(page).toHaveURL(/\/edit$/);
+});
+
+test("a job that is gone while its form has changes: leaving still asks", async ({ page }) => {
+  await open(page, `/w/acme/jobs/${DAILY.id}/edit`, {
+    ...EDIT,
+    [`GET ${JOB_PATH}/${DAILY.id}`]: [{ json: DAILY }, GONE],
+  });
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("typed_meanwhile");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  const gone = page.getByRole("heading", { level: 1, name: "No such job" });
+  await expect(gone).toBeVisible();
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await page.getByRole("link", { name: "Activity" }).click();
+  await expect(ask).toBeVisible();
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/queries$/);
+});
+
+test("another job that has the name by now is changed from its own definition, not from the one that is gone", async ({
+  page,
+}) => {
+  const other = { ...DAILY, id: "job_replacement", description: "The new one", version: 1, current_version: 1 };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [
+      { json: DAILY },
+      { status: 404, json: { error: { code: "not_found", message: "Not found." } } },
+      { json: other },
+    ],
+    [`PATCH ${JOB_PATH}/job_replacement`]: { json: { ...other, name: "newer_name", version: 2 } },
+  });
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await expect(name).toHaveValue("daily_device_stats");
+  let later = Date.parse(NOW);
+  const readAgain = async () => {
+    await page.clock.setFixedTime(new Date((later += 600_000)));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  };
+  await readAgain();
+  await expect(page.getByRole("heading", { level: 1, name: "No such job" })).toBeVisible();
+  await readAgain();
+  await expect(name).toHaveValue("daily_device_stats");
+  await name.fill("newer_name");
+  await save(page).click();
+  await expect
+    .poll(() => stubs.sent.filter((s) => s.method === "PATCH").map((s) => [s.path, s.request.postDataJSON()]))
+    .toEqual([[`${JOB_PATH}/job_replacement`, { name: "newer_name" }]]);
+});
+
+test("another job has the name while the form has changes: they stay, and are saved to their own job", async ({
+  page,
+}) => {
+  const other = { ...DAILY, id: "job_replacement", description: "The new one", version: 1, current_version: 1 };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [{ json: DAILY }, { json: other }],
+    [`PATCH ${JOB_PATH}/${DAILY.id}`]: { json: { ...DAILY, name: "typed_name", version: 8 } },
+  });
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats\/edit$/);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(name).toHaveValue("typed_name");
+  // Leaving still asks, and Stay keeps it.
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await page.getByRole("link", { name: "Activity" }).click();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await save(page).click();
+  await expect
+    .poll(() => stubs.sent.filter((s) => s.method === "PATCH").map((s) => [s.path, s.request.postDataJSON()]))
+    .toEqual([[`${JOB_PATH}/${DAILY.id}`, { name: "typed_name" }]]);
+});
+
+test("a container step is shown as kept", async ({ page }) => {
+  const tasks = [
+    { key: "export", kind: "container", image: "registry.example/tool@sha256:00", command: ["tool"] },
+    { key: "report", kind: "sql", statements: ["SELECT 1"], after: ["export"] },
+  ];
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: { json: { ...DAILY, definition: { ...DAILY.definition, tasks } } },
+  });
+  await expect(card(page, "export")).toContainText("Container");
+  await card(page, "export").click();
+  await expect(page.getByText("This step's image and command are kept as saved.")).toBeVisible();
+});
+
+test("a step that runs nothing itself has no tries and no time limit", async ({ page }) => {
+  const tasks = [
+    { key: "extract", kind: "sql", statements: ["SELECT 1"] },
+    { key: "enough", kind: "condition", expression: "1 > 0", after: ["extract"] },
+    { key: "regions", kind: "for_each", items: ["eu"], task: { kind: "sql", statements: ["SELECT 1"] } },
+  ];
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: { json: { ...DAILY, definition: { ...DAILY.definition, tasks } } },
+  });
+  for (const [key, count] of [
+    ["extract", 1],
+    ["enough", 0],
+    ["regions", 0],
+  ] as const) {
+    await card(page, key).click();
+    await expect(fields(page, key).getByLabel("Name", { exact: true })).toBeVisible();
+    await expect(fields(page, key).getByLabel("If it fails")).toHaveCount(count);
+    await expect(fields(page, key).getByLabel("Stop it after")).toHaveCount(count);
+  }
+});
+
+test("a refresh that fails keeps the form and what is typed in it", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/daily_device_stats`]: [
+      { json: DAILY },
+      { status: 503, json: { error: { code: "unavailable", message: "Try again." } } },
+    ],
+  });
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  const reads = () => stubs.sent.filter((s) => s.method === "GET" && s.path === `${JOB_PATH}/daily_device_stats`);
+  await expect.poll(() => reads().length).toBeGreaterThan(1);
+  await stubs.settled();
+  await expect(name).toHaveValue("typed_name");
+});
 
 test("every refusal of a save is read: at the type, the compute and the schedules, and one no field has", async ({
   page,
@@ -156,22 +571,26 @@ test("every refusal of a save is read: at the type, the compute and the schedule
       },
     },
   });
-  await page.getByText("More options").first().click();
-  await page.getByLabel("Retries").first().fill("2");
-  await page.getByRole("button", { name: "Save a new version" }).click();
-  // A task saved as Python keeps its type; the answer's first field takes focus.
-  const kind = page.getByLabel("Type").nth(1);
+  await card(page, "extract").click();
+  await tries(page, "2");
+  await save(page).click();
+  // A step saved as Python keeps its type; the answer's first field takes focus, in the part that has it.
+  const kind = fields(page, "aggregate").getByLabel("Type");
   await expect(kind).toBeFocused();
   await expect(kind).toHaveValue("python");
   await expect(kind).toHaveAccessibleDescription("python tasks are not run yet");
-  const compute = page.getByLabel("Compute", { exact: true });
-  await expect(compute).toHaveAttribute("aria-invalid", "true");
-  await expect(compute).toHaveAccessibleDescription(/^no such compute/);
-  await expect(page.getByRole("region", { name: "When it runs" })).toContainText("a job has at most 10 triggers");
   const callout = page.getByRole("alert");
   await expect(callout).toContainText("4 fields need a change before saving.");
   await expect(callout).toContainText("/definition/tasks/1/run_if: run_if needs after");
   await expect(callout).not.toContainText("no such compute");
+  // The settings have the other two, and their row says so.
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Settings" });
+  await expect(row).toContainText("Needs a change");
+  await row.getByRole("button").click();
+  const compute = page.getByLabel("Runs on", { exact: true });
+  await expect(compute).toHaveAttribute("aria-invalid", "true");
+  await expect(compute).toHaveAccessibleDescription(/^no such compute/);
+  await expect(fields(page, "Settings")).toContainText("a job has at most 10 triggers");
 });
 
 test("Edit sends only the changed definition with If-Match, and a rename alone", async ({ page }) => {
@@ -181,21 +600,20 @@ test("Edit sends only the changed definition with If-Match, and a rename alone",
       json: { ...DAILY, current_version: 4, version: 8 },
     },
   });
-  await page.getByRole("button", { name: "More actions: daily_device_stats" }).click();
-  await page.getByRole("menuitem", { name: "Edit" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Edit daily_device_stats");
+  await page.getByRole("link", { name: "Change", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("daily_device_stats");
   await expect(page.getByText("Saving makes version 4.")).toBeVisible();
-  await expect(page.getByLabel("Statement 2")).toHaveValue("SELECT 2");
+  await card(page, "aggregate").click();
   await expect(page.getByLabel("File", { exact: true })).toHaveValue("jobs/aggregate.py");
-  const more = page.getByText("More options");
-  // What is set reads on the closed part.
-  await expect(more.nth(1)).toContainText("Time limit (min): 60");
-  await more.nth(1).click();
-  await expect(page.getByLabel("Time limit (min)").nth(1)).toHaveValue("60");
-
-  await page.getByText("More options").first().click();
-  await page.getByLabel("Retries").first().fill("2");
-  await page.getByRole("button", { name: "Save a new version" }).click();
+  await expect(page.getByLabel("Stop it after")).toHaveValue("60");
+  // Its own number of tries is none of the usual answers, so its fields show.
+  await expect(page.getByLabel("Retries")).toHaveValue("1");
+  await card(page, "extract").click();
+  await expect(card(page, "extract")).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByLabel("Statement 2")).toHaveValue("SELECT 2");
+  await tries(page, "2");
+  await expect(page.getByText("Your change is not saved yet")).toBeVisible();
+  await save(page).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   const patch = stubs.sent.find((s) => s.method === "PATCH");
   expect(patch?.request.headers()["if-match"]).toBe('"7"');
@@ -215,16 +633,17 @@ test("a rename makes no version; a task's new key follows into the after lists",
     },
   });
   await page.getByLabel("Name", { exact: true }).fill("device_stats");
-  await page.getByRole("button", { name: "Save a new version" }).click();
+  await save(page).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   expect(stubs.sent.find((s) => s.method === "PATCH")?.request.postDataJSON()).toEqual({ name: "device_stats" });
 
   await page.goto("/w/acme/jobs/daily_device_stats/edit");
-  await page.getByLabel("Key").first().fill("load");
-  await page.getByLabel("Key").first().blur();
-  const second = page.getByRole("group", { name: "Task 2: aggregate" });
-  await expect(second.getByRole("checkbox", { name: "load" })).toBeChecked();
-  await expect(second.getByRole("checkbox", { name: "extract" })).toHaveCount(0);
+  await card(page, "extract").click();
+  await fields(page, "extract").getByLabel("Name", { exact: true }).fill("load");
+  await page.getByLabel("Name", { exact: true }).blur();
+  await card(page, "aggregate").click();
+  await expect(page.getByRole("checkbox", { name: "load" })).toBeChecked();
+  await expect(page.getByRole("checkbox", { name: "extract" })).toHaveCount(0);
 });
 
 test("someone saved in between: what was typed stays, and the next save goes on their version", async ({ page }) => {
@@ -235,7 +654,16 @@ test("someone saved in between: what was typed stays, and the next save goes on 
       json: { error: { code: "precondition_failed", message: "The job changed.", support_id: "stub-412" } },
     },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
-      json: { ...DAILY, current_version: 4, version: 8 },
+      json: {
+        ...DAILY,
+        current_version: 4,
+        version: 8,
+        definition: {
+          ...DAILY.definition,
+          pause_after_failures: 5,
+          tasks: [{ key: "first", kind: "condition", expression: "1 = 1" }, ...DAILY.definition.tasks],
+        },
+      },
     },
   };
   // stubApi reads this object on each call, so a later answer is set by changing it.
@@ -243,20 +671,85 @@ test("someone saved in between: what was typed stays, and the next save goes on 
   const stubs = await stubApi(page, overrides);
   await page.goto("/w/acme/jobs/daily_device_stats/edit");
   await stubs.settled();
-  await page.getByText("More options").first().click();
-  await page.getByLabel("Retries").first().fill("3");
-  await page.getByRole("button", { name: "Save a new version" }).click();
+  await card(page, "extract").click();
+  await tries(page, "3");
+  await save(page).click();
   await expect(page.getByRole("alert")).toContainText("Someone saved this job while you were editing.");
   await expect(page.getByRole("alert")).toContainText("version 4");
-  await expect(page.getByLabel("Retries").first()).toHaveValue("3");
+  await expect(page.getByLabel("Retries")).toHaveValue("3");
+  // The step they put before it is there, and the chosen one is still the one that was open.
+  await expect(card(page, "first")).toBeVisible();
+  await expect(fields(page, "extract").getByLabel("Name", { exact: true })).toHaveValue("extract");
 
   overrides["PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats"] = {
     json: { ...DAILY, current_version: 5, version: 9 },
   };
-  await page.getByRole("button", { name: "Save a new version" }).click();
+  await save(page).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   const patches = stubs.sent.filter((s) => s.method === "PATCH");
   expect(patches.map((s) => s.request.headers()["if-match"])).toEqual(['"7"', '"8"']);
+  // What they changed is not taken back.
+  expect(patches[1]?.request.postDataJSON()).toMatchObject({ definition: { pause_after_failures: 5 } });
+  expect(patches[1]?.request.postDataJSON().definition.tasks[0]).toMatchObject({ key: "first", kind: "condition" });
+});
+
+test("someone renamed the step that was changed here: it is asked, and nothing is saved before the answer", async ({
+  page,
+}) => {
+  const overrides: Overrides = {
+    ...EDIT,
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      status: 412,
+      json: { error: { code: "precondition_failed", message: "The job changed.", support_id: "stub-412" } },
+    },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      json: {
+        ...DAILY,
+        current_version: 4,
+        version: 8,
+        definition: {
+          ...DAILY.definition,
+          tasks: DAILY.definition.tasks.map((t) => ({
+            ...t,
+            ...(t.key === "extract" ? { key: "load", retries: 7 } : {}),
+            after: ((t as { after?: string[] }).after ?? []).map((up) => (up === "extract" ? "load" : up)),
+          })),
+        },
+      },
+    },
+  };
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/jobs/daily_device_stats/edit");
+  await stubs.settled();
+  await card(page, "extract").click();
+  await tries(page, "3");
+  await save(page).click();
+  const question = page.getByRole("alert");
+  await expect(question).toContainText("These differ: step extract.");
+  await expect(page.getByLabel("Retries")).toHaveValue("3");
+  await expect(card(page, "load")).toHaveCount(0);
+  await fitsEverywhere(page, question);
+  // Saving again sends the version the form was opened on, so the server refuses it, and the question stays.
+  await save(page).click();
+  const patches = () => stubs.sent.filter((s) => s.method === "PATCH").map((s) => s.request.headers()["if-match"]);
+  await expect.poll(patches).toEqual(['"7"', '"7"']);
+  const other = question.getByRole("button", { name: "Drop mine, load the saved job" });
+  await other.focus();
+  await page.keyboard.press("Enter");
+  await expect(question).toHaveCount(0);
+  await expect(page.locator("#main")).toBeFocused();
+  await expect(card(page, "extract")).toHaveCount(0);
+  await card(page, "load").click();
+  await expect(page.getByLabel("Retries")).toHaveValue("7");
+
+  overrides["PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats"] = {
+    json: { ...DAILY, current_version: 5, version: 9 },
+  };
+  await tries(page, "2");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  expect(patches()).toEqual(['"7"', '"7"', '"8"']);
 });
 
 test("a job that runs as someone else: Save asks, then sends the change as the caller", async ({ page }) => {
@@ -280,9 +773,9 @@ test("a job that runs as someone else: Save asks, then sends the change as the c
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, overrides);
   await page.goto("/w/acme/jobs/daily_device_stats/edit");
-  await page.getByText("More options").first().click();
-  await page.getByLabel("Retries").first().fill("2");
-  await page.getByRole("button", { name: "Save a new version" }).click();
+  await card(page, "extract").click();
+  await tries(page, "2");
+  await save(page).click();
   const dialog = page.getByRole("dialog", { name: "Run this job as you?" });
   await fitsEverywhere(page, dialog, { modal: true });
   await expect(dialog).toContainText("This job runs as Priya Shah.");
@@ -298,29 +791,31 @@ test("a job that runs as someone else: Save asks, then sends the change as the c
   expect(patches[1]).toMatchObject({ run_as: "m-1", definition: { tasks: [{ retries: 2 }, { retries: 1 }] } });
 });
 
-test("a schedule is picked without cron, and a problem under More options opens it", async ({ page }) => {
+test("a schedule is picked without cron, and a problem in a closed part opens it", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs/new", {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { status: 201, json: CREATED },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_nightly_stats": { json: CREATED },
   });
   await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await page.getByRole("button", { name: "Add a step" }).click();
   await page.getByLabel("Statement 1").fill("SELECT 1");
-  await page.getByRole("button", { name: "Add a schedule" }).click();
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByLabel("Repeats").selectOption("Every week");
   await page.getByLabel("Day of the week").selectOption("Friday");
-  await page.getByLabel("Time", { exact: true }).fill("06:45");
+  await page.getByLabel("At", { exact: true }).fill("06:45");
   await expect(page.getByLabel("Cron", { exact: true })).toHaveCount(0);
 
-  const more = page.getByText("More options").first();
-  await more.click();
-  await page.getByLabel("Retries").fill("many");
-  await more.click();
-  await expect(page.getByLabel("Retries")).toBeHidden();
-  await page.getByRole("button", { name: "Create job" }).click();
-  await expect(page.getByLabel("Retries")).toBeFocused();
-  await page.getByLabel("Retries").fill("1");
+  // A mistake under More options of the settings, then another step's fields on screen.
+  const limit = page.getByLabel("Time limit of a run (min)");
+  await page.getByText("More options").click();
+  await limit.fill("many");
+  await card(page, "task_1").click();
+  await expect(limit).toHaveCount(0);
+  await save(page).click();
+  await expect(limit).toBeFocused();
+  await limit.fill("90");
 
-  await page.getByRole("button", { name: "Create job" }).click();
+  await save(page).click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_nightly_stats$/);
   const post = stubs.sent.find((s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs");
   const sent = post?.request.postDataJSON() as { definition: { compute: string; triggers: { expression: string }[] } };
@@ -352,19 +847,437 @@ test("an ingest task is shown as kept, in the form and in the job's tasks, and f
     [`GET ${jobs}/load_shop`]: { json: load },
     [`GET ${jobs}/job_load_shop`]: { json: load },
     [`GET ${jobs}/job_load_shop/backfills`]: { json: { items: [] } },
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { runs: [] } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs": { json: { items: [] } },
   });
-  await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
+  await card(page, "load_shop").click();
+  await expect(page.getByText("This step's source and tables are kept as saved.")).toBeVisible();
   // After a switch away, the saved type is still offered.
-  const kind = page.locator('select[id$="-t0-kind"]');
+  const kind = page.getByLabel("Type");
   await kind.selectOption("sql");
   await kind.selectOption("ingest");
-  await expect(page.getByText("This task's source and tables are kept as saved.")).toBeVisible();
+  await expect(page.getByText("This step's source and tables are kept as saved.")).toBeVisible();
   await fitsEverywhere(page, page.getByRole("main"));
 
   await page.goto("/w/acme/jobs/job_load_shop");
   await stubs.settled();
-  await page.getByRole("link", { name: "Tasks" }).last().click();
+  await page.getByRole("link", { name: "Steps in detail" }).last().click();
   await expect(page.getByRole("main").getByText("Ingest").first()).toBeVisible();
   await fitsEverywhere(page, page.getByRole("main"));
+});
+
+const POST = "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs";
+
+test("New asks what to run; a query is saved as a job of one step", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs", {
+    [POST]: { status: 201, json: CREATED },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_nightly_stats": { json: CREATED },
+  });
+  // By keyboard alone, and Escape and Back lead one window back.
+  await page.getByRole("link", { name: "New", exact: true }).focus();
+  await page.keyboard.press("Enter");
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  await expect(dialog).toContainText("What should run?");
+  await dialog.getByRole("button", { name: "A query" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\?new=query$/);
+  await expect(dialog.getByLabel("Query")).toBeFocused();
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await expect(page).toHaveURL(/\?new=job$/);
+  await dialog.getByRole("button", { name: "A query" }).click();
+  await fitsEverywhere(page, dialog, { modal: true });
+
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByLabel("Query")).toHaveAccessibleDescription(/^Type the query to run\./);
+  await expect(dialog.getByLabel("Name", { exact: true })).toHaveAttribute("aria-invalid", "true");
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toHaveLength(0);
+
+  await dialog.getByLabel("Query").fill("INSERT OVERWRITE stats SELECT * FROM raw");
+  await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await dialog.getByLabel("At", { exact: true }).fill("07:00");
+  await dialog.getByLabel("Time zone").selectOption("Asia/Kolkata");
+  await dialog.getByLabel("If it fails").selectOption("Try once more, after 1 minute");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_nightly_stats$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+  expect(post?.request.postDataJSON()).toEqual({
+    name: "nightly_stats",
+    definition: {
+      tasks: [
+        {
+          key: "main",
+          kind: "sql",
+          statements: ["INSERT OVERWRITE stats SELECT * FROM raw"],
+          after: [],
+          retries: 1,
+          retry_backoff_seconds: 60,
+          timeout_seconds: null,
+        },
+      ],
+      triggers: [{ kind: "cron", expression: "0 7 * * *", time_zone: "Asia/Kolkata", overlap: "skip" }],
+      parameters: {},
+      timeout_seconds: null,
+      compute: "auto",
+    },
+  });
+});
+
+test("a refused query job keeps what was typed and says why; closing leaves the list", async ({ page }) => {
+  await open(page, "/w/acme/jobs?new=query", {
+    [POST]: {
+      status: 409,
+      json: { error: { code: "conflict", message: "A job named daily_device_stats exists.", support_id: "stub-409" } },
+    },
+  });
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  await dialog.getByLabel("Query").fill("SELECT 1");
+  await dialog.getByLabel("Name", { exact: true }).fill("daily_device_stats");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("A job named daily_device_stats exists.");
+  await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+});
+
+test("on a phone a step is a page of its own, and the phone's Back leads to the form", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      json: { ...DAILY, current_version: 4, version: 8 },
+    },
+  });
+  const title = page.getByRole("heading", { level: 1 });
+  const row = page.getByRole("button", { name: "extract", exact: true });
+  await row.click();
+  await expect(title).toHaveText("extract");
+  await expect(title).toBeFocused();
+  await page.getByLabel("Statement 1").fill("SELECT 3");
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(title).toHaveText("daily_device_stats");
+  await expect(row).toBeFocused();
+  await row.click();
+  await expect(page.getByLabel("Statement 1")).toHaveValue("SELECT 3");
+  await page.goBack();
+  await expect(title).toHaveText("daily_device_stats");
+  await expect(page).toHaveURL(/\/edit$/);
+  await expect(save(page)).toBeInViewport({ ratio: 1 });
+  // A problem of a step opens it there.
+  await row.click();
+  await page.getByLabel("Name", { exact: true }).fill("");
+  await page.getByRole("button", { name: "Done" }).click();
+  await save(page).click();
+  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
+  await expect(page.getByLabel("Statement 1")).toBeVisible();
+  await page.getByLabel("Name", { exact: true }).fill("extract");
+  await page.getByRole("button", { name: "Done" }).click();
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  expect(stubs.sent.filter((s) => s.method === "PATCH")).toHaveLength(1);
+});
+
+for (const width of [1000, 1440]) {
+  test(`a step's name is typed letter by letter at ${width} px, and names its section meanwhile`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await open(page, "/w/acme/jobs/daily_device_stats/edit", EDIT);
+    await page.getByRole("button", { name: "Add a step" }).click();
+    const name = page.getByLabel("Name", { exact: true });
+    await expect(name).toBeFocused();
+    await name.press("ControlOrMeta+a");
+    // To the page and not to the field: a letter goes to what has the focus.
+    await page.keyboard.type("publish", { delay: 30 });
+    await expect(fields(page, "publish").getByLabel("Name", { exact: true })).toHaveValue("publish");
+    await expect(name).toBeFocused();
+  });
+}
+
+test("a step is taken out, and the ones after it no longer wait for it", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", EDIT);
+  await card(page, "extract").click();
+  await page.getByRole("button", { name: "Remove this step" }).click();
+  await expect(card(page, "extract")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add a step" })).toBeFocused();
+  await card(page, "aggregate").click();
+  await expect(page.getByRole("checkbox")).toHaveCount(0);
+});
+
+test("leaving asks only when something was changed, and Stay keeps what was typed", async ({ page }) => {
+  await open(page, "/w/acme/jobs/new");
+  const cancel = page.getByRole("link", { name: "Cancel", exact: true });
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await cancel.click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+  await page.goBack();
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("nightly_stats");
+  await cancel.click();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await expect(ask).toBeHidden();
+  await expect(page).toHaveURL(/\/jobs\/new$/);
+  await expect(name).toHaveValue("nightly_stats");
+  await page.getByRole("navigation").getByRole("link", { name: "Data", exact: true }).first().click();
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/catalog/);
+});
+
+test("a time limit of its own keeps its field while it is emptied and typed again", async ({ page }) => {
+  await open(page, "/w/acme/jobs/new");
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByLabel("Stop it after").selectOption("Other…");
+  const limit = page.getByLabel("Time limit (min)");
+  await limit.fill("7");
+  await limit.fill("");
+  await expect(limit).toBeFocused();
+  await limit.pressSequentially("60");
+  await expect(limit).toHaveValue("60");
+  await expect(page.getByLabel("Stop it after")).toHaveValue("own");
+});
+
+for (const [what, status, error, to] of [
+  ["over", 401, { code: "KRISHIV_UNAUTHENTICATED" }, /\/login\?next=/],
+  [
+    "short of its second step",
+    403,
+    { code: "permission_denied", class: "KRISHIV_SECOND_FACTOR_REQUIRED" },
+    /\/enrol\?next=/,
+  ],
+] as const) {
+  const refused = { [POST]: { status, json: { error: { ...error, message: "no", support_id: "s-1" } } } };
+
+  test(`a session that is ${what} leads out of the job editor without a question`, async ({ page }) => {
+    await open(page, "/w/acme/jobs/new", refused);
+    await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
+    await page.getByRole("button", { name: "Add a step" }).click();
+    await page.getByLabel("Statement 1").fill("SELECT 1");
+    await save(page).click();
+    await expect(page).toHaveURL(to);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  test(`a session that is ${what} leads out of the New job window without a question`, async ({ page }) => {
+    await open(page, "/w/acme/jobs?new=query", refused);
+    const dialog = page.getByRole("dialog", { name: "New job" });
+    await dialog.getByLabel("Query").fill("SELECT 1");
+    await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    await expect(page).toHaveURL(to);
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+}
+
+for (const [what, path, type] of [
+  ["job editor", "/w/acme/jobs/new", (page: Page) => page.getByLabel("Name", { exact: true }).fill("nightly_stats")],
+  [
+    "New job window",
+    "/w/acme/jobs?new=query",
+    (page: Page) => page.getByRole("dialog", { name: "New job" }).getByLabel("Query").fill("SELECT 1"),
+  ],
+] as const) {
+  test(`signing out of the ${what} asks once, before the session ends`, async ({ page }) => {
+    const asked: string[] = [];
+    let stay = true;
+    page.on("dialog", (dialog) => {
+      asked.push(`${dialog.type()}: ${dialog.message()}`);
+      void (stay ? dialog.dismiss() : dialog.accept());
+    });
+    const ended: string[] = [];
+    page.on("request", (r) => void (r.url().endsWith("/auth/sign-out") && ended.push(r.method())));
+    await open(page, path);
+    await type(page);
+    // The window covers the menu: the palette's command, opened by its keys, works in both.
+    const signOut = async () => {
+      await page.keyboard.press("Control+k");
+      const palette = page.getByRole("dialog", { name: "Search and commands" });
+      await palette.getByRole("combobox").fill("sign out");
+      await palette.getByRole("option", { name: "Sign out", exact: true }).click();
+    };
+    const question = "confirm: Some of your work here is not saved, and signing out loses it. Sign out?";
+    await signOut();
+    await expect.poll(() => asked).toEqual([question]);
+    expect(ended).toEqual([]);
+    await expect(page).not.toHaveURL(/\/login$/);
+    stay = false;
+    await signOut();
+    await expect(page).toHaveURL(/\/login$/);
+    expect(asked).toEqual([question, question]);
+    expect(ended).toEqual(["POST"]);
+  });
+}
+
+test("on a phone, leaving through More shows the question over the form", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "/w/acme/jobs/new");
+  const name = page.getByLabel("Name", { exact: true });
+  await name.fill("nightly_stats");
+  const more = page.getByRole("button", { name: "More", exact: true });
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await more.click();
+  await page.getByRole("link", { name: "Activity" }).click();
+  await expect(ask).toBeVisible();
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await expect(ask).toBeHidden();
+  await expect(name).toHaveValue("nightly_stats");
+  await more.click();
+  await page.getByRole("link", { name: "Activity" }).click();
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/queries$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
+});
+
+test("leaving while a save runs asks, and its answer does not lead away from the page chosen", async ({ page }) => {
+  await open(page, "/w/acme/jobs/new");
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/v1/w/*/jobs", async (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    await held;
+    await route.fulfill({ status: 201, json: CREATED });
+  });
+  await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByLabel("Statement 1").fill("SELECT 1");
+  await save(page).click();
+  await page.getByRole("navigation").getByRole("link", { name: "Data", exact: true }).first().click();
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/catalog/);
+  const answered = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/jobs"));
+  answer();
+  await answered;
+  await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+  await expect(page).toHaveURL(/\/w\/acme\/catalog/);
+});
+
+for (const [how, at] of [
+  ["Escape", /\/w\/acme\/jobs$/],
+  ["Back", /\?new=job$/],
+] as const) {
+  test(`a query job saved after ${how} does not lead to its page`, async ({ page }) => {
+    await open(page, "/w/acme/jobs?new=query");
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route("**/api/v1/w/*/jobs", async (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      await held;
+      await route.fulfill({ status: 201, json: CREATED });
+    });
+    const dialog = page.getByRole("dialog", { name: "New job" });
+    await dialog.getByLabel("Query").fill("SELECT 1");
+    await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+    await dialog.getByRole("button", { name: "Create" }).click();
+    if (how === "Escape") {
+      await page.keyboard.press("Escape");
+      await page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave" }).click();
+    } else await dialog.getByRole("button", { name: "Back" }).click();
+    await expect(page).toHaveURL(at);
+    // The list is read again once the job is saved.
+    const reread = page.waitForResponse((r) => r.request().method() === "GET" && /\/jobs(\?|$)/.test(r.url()));
+    answer();
+    await reread;
+    if (how === "Escape") await page.getByRole("link", { name: "New", exact: true }).click();
+    await dialog.getByRole("button", { name: "A query" }).click();
+    await expect(page).toHaveURL(/\?new=query$/);
+    // Empty, so that the same job is not made twice.
+    await expect(dialog.getByLabel("Query")).toHaveValue("");
+  });
+}
+
+test("the window for a query asks before what is typed is lost; Stay keeps it", async ({ page }) => {
+  // From another page of the console: "New" takes the place of the list in the history, so Back leads there.
+  await open(page, "/w/acme/jobs/daily_device_stats");
+  await page.getByRole("navigation").getByRole("link", { name: "Jobs", exact: true }).first().click();
+  await page.getByRole("link", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  // Nothing typed: it closes at once.
+  await dialog.getByRole("button", { name: "A query" }).click();
+  await expect(dialog.getByLabel("Query")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+  await expect(dialog).toHaveCount(0);
+
+  await page.getByRole("link", { name: "New", exact: true }).click();
+  await dialog.getByRole("button", { name: "A query" }).click();
+  await dialog.getByLabel("Query").fill("SELECT 1");
+  // Escape, the first window's Cancel, and the browser's Back.
+  await page.keyboard.press("Escape");
+  await expect(ask).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(ask).toBeHidden();
+  await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
+  await dialog.getByRole("button", { name: "Back" }).click();
+  await expect(page).toHaveURL(/\?new=job$/);
+  await dialog.getByRole("button", { name: "Cancel" }).click();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await dialog.getByRole("button", { name: "A query" }).click();
+  await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
+  await page.goBack();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await expect(page).toHaveURL(/\?new=query$/);
+  await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
+  await page.keyboard.press("Escape");
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+});
+
+test("the browser's Back, asked and confirmed, leaves the form behind in the history", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats");
+  await page.getByRole("navigation").getByRole("link", { name: "Jobs", exact: true }).first().click();
+  await page.getByRole("link", { name: "New", exact: true }).click();
+  await page.getByRole("dialog", { name: "New job" }).getByRole("link", { name: "Several steps" }).click();
+  await expect(page).toHaveURL(/\/jobs\/new$/);
+  await page.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await page.goBack();
+  await page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs(\?new=job)?$/);
+  await page.goBack();
+  await expect(page).toHaveURL(/\/jobs\/daily_device_stats$/);
+});
+
+test("on a phone the only step taken out leaves no step in the history", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await open(page, "/w/acme/jobs");
+  await page.getByRole("link", { name: "New", exact: true }).click();
+  await page.getByRole("dialog", { name: "New job" }).getByRole("link", { name: "Several steps" }).click();
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByRole("button", { name: "Remove this step" }).click();
+  await expect(page.getByRole("button", { name: "Add a step" })).toBeFocused();
+  await page.goBack();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs(\?new=job)?$/);
+});
+
+test("a parameter's value typed before its name is a change: leaving asks", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", EDIT);
+  await page.getByRole("main").getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByText("More options").click();
+  await page.getByRole("button", { name: "Add a parameter" }).click();
+  await page
+    .getByLabel(/^Value of parameter/)
+    .last()
+    .fill("2026-11-27");
+  await page.getByRole("link", { name: "Cancel", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Leave without saving?" })).toBeVisible();
+});
+
+test("what happens while the last run is going is under More options, and is sent", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      json: { ...DAILY, current_version: 4, version: 8 },
+    },
+  });
+  const going = page.getByLabel("If the last run is still going");
+  await expect(going).toBeHidden();
+  await page.getByText("More options").click();
+  await going.selectOption("Queue it");
+  await expect(page.locator("summary")).toContainText("If the last run is still going: Queue it");
+  // Saving is no leaving: nothing asks.
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  const patch = stubs.sent.find((s) => s.method === "PATCH");
+  const sent = patch?.request.postDataJSON() as { definition: { triggers: { overlap: string }[] } };
+  expect(sent.definition.triggers.map((t) => t.overlap)).toEqual(["queue"]);
 });

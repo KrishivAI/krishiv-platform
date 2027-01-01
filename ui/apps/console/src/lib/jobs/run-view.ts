@@ -8,6 +8,14 @@ import type { State } from "#lib/ui/flow/state.ts";
 import type { Bar, TimelineRow } from "#lib/ui/flow/timeline.ts";
 import { attemptStateView, type Attempt, type TaskDef } from "./model.ts";
 import { runTasks, type RunTask } from "./run-tasks.ts";
+import { longText } from "./when.ts";
+
+/** How long an ended attempt took, in words; none while it moves or when it never started. */
+export function attemptTook(a: Attempt, locale?: string): string | undefined {
+  const from = Date.parse(a.started_at ?? "");
+  const to = Date.parse(a.ended_at ?? "");
+  return Number.isFinite(from) && Number.isFinite(to) ? longText(Math.max(0, to - from), locale) : undefined;
+}
 
 /** What the address says is open: `task=`, and `attempt=<repair pass>.<attempt>` for one that is not the newest. */
 export type RunView = { task?: string; attempt?: { pass: number; attempt: number } };
@@ -59,7 +67,8 @@ export function runGraph(
     (t.after ?? [])
       .filter((from) => known.has(from))
       .map((from): GraphEdge => {
-        const branch = t.when?.[from];
+        // A step may be named `constructor`, which every object has.
+        const branch = t.when && Object.hasOwn(t.when, from) ? t.when[from] : undefined;
         const label = branch === undefined ? {} : { label: branch ? run.branchTrue() : run.branchFalse() };
         return { from, to: t.key, ...label };
       }),

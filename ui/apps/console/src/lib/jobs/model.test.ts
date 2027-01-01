@@ -7,6 +7,7 @@ import {
   waitReasonText,
   type Attempt,
   definitionText,
+  stepOf,
   firstFires,
   type JobFire,
   nextRun,
@@ -21,10 +22,10 @@ import {
   runStateView,
   runTook,
   triggerKindText,
-  triggerText,
   type Job,
   type Run,
 } from "./model.ts";
+import { isMoving, whileMoving } from "./moving.ts";
 
 const job = (id: string, states: string[], extra: Partial<Job> = {}): Job => ({
   id,
@@ -42,6 +43,31 @@ const job = (id: string, states: string[], extra: Partial<Job> = {}): Job => ({
   ...extra,
 });
 
+describe("the step an attempt belongs to", () => {
+  it("is the step itself, or the one whose item it is", () => {
+    expect(stepOf("extract")).toBe("extract");
+    expect(stepOf("each.0")).toBe("each");
+    expect(stepOf("load_2.12")).toBe("load_2");
+  });
+});
+
+describe("a job whose row still changes", () => {
+  it("has a run that has not ended", () => {
+    for (const state of RUN_STATES)
+      expect(isMoving(job("a", ["succeeded", state])), state).toBe(runStateView(state).busy);
+    expect(isMoving(job("a", []))).toBe(false);
+  });
+
+  it("is read again soon while one moves, slowly while an older one than those named may, else not", () => {
+    const every = (...jobs: Job[]) => whileMoving({ state: { data: { pages: [{ items: jobs }] } } });
+    const ended = Array<string>(9).fill("succeeded");
+    expect(every(job("a", ended), job("b", ["running"]))).toBe(5_000);
+    expect(every(job("a", ended), job("b", [...ended, "failed"]))).toBe(30_000);
+    expect(every(job("a", ended))).toBe(false);
+    expect(whileMoving({ state: {} })).toBe(false);
+  });
+});
+
 describe("run states", () => {
   it("knows the server's states and reads a newer one as unknown", () => {
     for (const s of RUN_STATES) expect(runState(s)).toBe(s);
@@ -57,17 +83,34 @@ describe("run states", () => {
 
 describe("the list", () => {
   it("keeps the failing filter in the address", () => {
-    expect(parseJobFilters(new URLSearchParams("failing=1"))).toEqual({ q: "", failing: true, compute: "" });
-    expect(parseJobFilters(new URLSearchParams(""))).toEqual({ q: "", failing: false, compute: "" });
-    expect(jobFilterSearch({ q: "", failing: true, compute: "" })).toBe("?failing=1");
-    expect(jobFilterSearch({ q: " ", failing: false, compute: "" })).toBe("");
-    expect(parseJobFilters(new URLSearchParams("q= daily "))).toEqual({ q: "daily", failing: false, compute: "" });
-    expect(jobFilterSearch({ q: "daily load", failing: true, compute: "" })).toBe("?q=daily+load&failing=1");
+    expect(parseJobFilters(new URLSearchParams("failing=1"))).toEqual({
+      q: "",
+      failing: true,
+      compute: "",
+      mine: false,
+    });
+    expect(parseJobFilters(new URLSearchParams(""))).toEqual({ q: "", failing: false, compute: "", mine: false });
+    expect(jobFilterSearch({ q: "", failing: true, compute: "", mine: false })).toBe("?failing=1");
+    expect(jobFilterSearch({ q: " ", failing: false, compute: "", mine: false })).toBe("");
+    expect(parseJobFilters(new URLSearchParams("q= daily "))).toEqual({
+      q: "daily",
+      failing: false,
+      compute: "",
+      mine: false,
+    });
+    expect(jobFilterSearch({ q: "daily load", failing: true, compute: "", mine: false })).toBe(
+      "?q=daily+load&failing=1",
+    );
   });
   it("keeps the compute filter in the address", () => {
-    const f = { q: "", failing: false, compute: "shared:analytics" };
+    const f = { q: "", failing: false, compute: "shared:analytics", mine: false };
     expect(jobFilterSearch(f)).toBe("?compute=shared%3Aanalytics");
     expect(parseJobFilters(new URLSearchParams(jobFilterSearch(f)))).toEqual(f);
+  });
+  it("keeps Only mine in the address", () => {
+    const f = { q: "", failing: false, compute: "", mine: true };
+    expect(jobFilterSearch(f)).toBe("?mine=1");
+    expect(parseJobFilters(new URLSearchParams("?mine=1"))).toEqual(f);
   });
   it("names a principal by its name, else its id", () => {
     expect(principalText({ kind: "person", id: "usr_1", name: "Asha" })).toBe("Asha");
@@ -137,14 +180,6 @@ describe("job detail", () => {
     expect(triggerKindText("table_updated")).toBe("table_updated");
   });
 
-  it("says a trigger in words with its overlap rule", () => {
-    expect(triggerText({ kind: "cron", expression: "0 2 * * *", time_zone: "Asia/Kolkata", overlap: "skip" })).toBe(
-      "Cron 0 2 * * * in Asia/Kolkata. A run still going at the next time skips that one.",
-    );
-    expect(triggerText({ kind: "cron", expression: "0 2 * * *", time_zone: "UTC" })).toBe("Cron 0 2 * * * in UTC.");
-    expect(triggerText({ kind: "file_arrived" as "cron", expression: "", time_zone: "UTC" })).toBe("file_arrived");
-  });
-
   it("shows the definition as two-space JSON", () => {
     expect(definitionText(job("a", []))).toBe(`${JSON.stringify(job("a", []).definition, null, 2)}\n`);
   });
@@ -163,7 +198,7 @@ const attempt = (task_key: string, attempt: number, state: string, extra: Partia
 
 describe("a run's attempts", () => {
   it("names the attempt-only states and reads the shared ones as a run's", () => {
-    expect(attemptStateView("upstream_failed")).toMatchObject({ word: "Upstream failed", tone: "warn" });
+    expect(attemptStateView("upstream_failed")).toMatchObject({ word: "Did not run", tone: "plain" });
     expect(attemptStateView("lost").tone).toBe("err");
     expect(attemptStateView("pending").busy).toBe(true);
     expect(attemptStateView("succeeded")).toMatchObject({ word: "Succeeded", tone: "ok" });

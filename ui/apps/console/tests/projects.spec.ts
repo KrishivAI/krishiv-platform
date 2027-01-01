@@ -20,7 +20,8 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
 
 test("from Jobs to a target and the deployment that failed, then to its job", async ({ page }) => {
   await open(page, "/w/acme/jobs");
-  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await page.getByRole("button", { name: "More actions: Jobs" }).click();
+  await page.getByRole("menuitem", { name: "Projects", exact: true }).click();
   const list = page.getByRole("region", { name: "List of projects and their targets" });
   const dev = list.getByRole("row").filter({ hasText: "sales / dev" });
   await expect(dev).toContainText("You have not deployed it");
@@ -128,7 +129,8 @@ test("a job that a project deploys says so, and its Edit page is read-only", asy
     [`${API}/jobs/daily_device_stats`]: { json: managed },
   };
   await open(page, "/w/acme/jobs", overrides);
-  await expect(page.getByRole("row").filter({ hasText: "daily_device_stats" })).toContainText("Managed by a project");
+  const row = page.getByRole("list", { name: "List of jobs" }).getByRole("listitem");
+  await expect(row.filter({ hasText: "daily_device_stats" })).toContainText("Managed by a project");
   await page.goto("/w/acme/jobs/daily_device_stats/edit");
   await expect(page.getByRole("textbox").first()).toBeDisabled();
 });
@@ -147,8 +149,12 @@ test("the Edit page of a managed job offers a working Reload when its form does 
     [`${API}/jobs`]: { json: { items: [managed] } },
     [`${API}/jobs/daily_device_stats`]: { json: managed },
   });
-  await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
+  // The steps and the fields beside them are two parts: each says it in its own place.
+  const notLoaded = { name: "This part of the page did not load" };
+  await expect(page.getByRole("main").getByRole("heading", notLoaded)).toBeVisible();
+  const fields = page.getByRole("complementary", { name: "Settings" });
+  await expect(fields.getByRole("heading", notLoaded)).toBeVisible();
   failing = refuse = false;
-  await page.getByRole("main").getByRole("button", { name: "Reload" }).click();
+  await fields.getByRole("button", { name: "Reload" }).click();
   await expect(page.getByRole("textbox").first()).toBeDisabled();
 });

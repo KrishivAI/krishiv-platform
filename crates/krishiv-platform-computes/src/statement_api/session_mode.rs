@@ -53,13 +53,13 @@ pub const NOT_BY_NAME_MESSAGE: &str = "A statement reads and writes tables by na
 pub const NO_PATH_GRANT_MESSAGE: &str = "This statement reads or writes outside the workspace's catalogs, where nobody \
      has a right. Name the table with its catalog and schema: catalog.schema.table.";
 
-/// What the refusal of a request's `catalog` with a `schema` says: the engine sets them with a `USE`, which it does
-/// not support of a namespace in a declared catalog, as every workspace catalog is.
-pub(super) const POSITION_MESSAGE: &str = "In this release a statement cannot start in a schema of a workspace catalog. Leave \
-     out `schema`, and name each table with its schema: schema.table, or catalog.schema.table.";
+/// What the refusal of a request's `catalog` with a `schema` says: an engine before 0.4.0 does not support the `USE`
+/// they need of a namespace in a declared catalog, as every workspace catalog is.
+pub(super) const POSITION_MESSAGE: &str = "The compute's engine version cannot start a statement in a schema of a workspace \
+     catalog. Leave out `schema`, and name each table with its schema: schema.table, or catalog.schema.table.";
 
-/// What a [`READ_ONLY`] refusal of a request's `catalog` or `schema` says: the engine (0.3.2) refuses to set them in a
-/// session that only reads.
+/// What a [`READ_ONLY`] refusal of a request's `catalog` or `schema` says: an engine before 0.4.0 refuses to set them in
+/// a session that only reads.
 pub const READ_ONLY_POSITION_MESSAGE: &str = "The compute's engine version takes no `catalog` or `schema` with a \
      statement. Leave both out, and name each table in full: catalog.schema.table.";
 

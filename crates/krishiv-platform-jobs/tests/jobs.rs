@@ -1374,6 +1374,34 @@ async fn failing_lists_the_jobs_whose_latest_ended_run_failed() -> Result<(), Bo
     assert_eq!(names(&failing.body), vec!["c", "a"]);
     let fine = send(&owner, "GET", &format!("{jobs}?failing=false"), None, None).await?;
     assert_eq!(names(&fine.body), vec!["d", "b"]);
+    // Two runs at once: the one queued first ends last, and its result is the job's, also when ten newer runs hide it.
+    let d1 = run("d").await?;
+    for _ in 0..10 {
+        let newer = run("d").await?;
+        end_run(&f, &newer, "succeeded", "now() - interval '1 hour'").await?;
+    }
+    end_run(&f, &d1, "failed", "now()").await?;
+    let failing = send(&owner, "GET", &format!("{jobs}?failing=true"), None, None).await?;
+    assert_eq!(names(&failing.body), vec!["d", "c", "a"]);
+    // Each job says the result the filters go by.
+    let all = send(&owner, "GET", &jobs, None, None).await?;
+    let results: Vec<_> = all.body["items"]
+        .as_array()
+        .ok_or("no items")?
+        .iter()
+        .map(|job| job["last_ended_run"]["state"].clone())
+        .collect();
+    assert_eq!(
+        json!(results),
+        json!(["failed", "timed_out", "succeeded", "failed"])
+    );
+    let recent = &all.body["items"][0]["recent_runs"];
+    assert!(recent.as_array().is_some_and(|runs| {
+        runs.len() == 10 && runs.iter().all(|run| run["state"] == "succeeded")
+    }));
+    created(&owner, &jobs, sql_job("e")).await?;
+    let new = send(&owner, "GET", &format!("{jobs}/e"), None, None).await?;
+    assert_eq!(new.body.get("last_ended_run"), Some(&Value::Null));
     Ok(())
 }
 

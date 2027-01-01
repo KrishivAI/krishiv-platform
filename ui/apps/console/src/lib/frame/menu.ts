@@ -92,11 +92,8 @@ export const isRequests = (id: string): boolean => id === "requests" || id === "
  * an area whose page ships in a later release: its entry
  * stays hidden, as a menu entry that leads to "Not found" would. Add an id here with its page.
  *
- * "jobs" has its pages but not its entry: the engine this release pins (`engine-version.toml`) cannot run a job's SQL
- * task. Row CN-E1, which moves the pin, puts "jobs" back here and "job" back in `NEW_PAGES`.
- *
- * "pipelines" has its pages but not its entry for the same reason: that engine cannot check or deploy a pipeline. The
- * move of the pin adds "pipelines" here and "pipeline" to `NEW_PAGES`, with the server's `capability_lists.rs`.
+ * "pipelines" has its pages but not its entry: the server connects no engine to deploy to yet. The change that does adds
+ * "pipelines" here and "pipeline" to `NEW_PAGES`, with the server's `capability_lists.rs`.
  */
 export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "home",
@@ -105,6 +102,7 @@ export const WORKSPACE_PAGES: ReadonlySet<string> = new Set([
   "files",
   "dashboards",
   "alerts",
+  "jobs",
   "computes",
   "queries",
   "monitoring",
@@ -126,6 +124,7 @@ export const NEW_PAGES: ReadonlySet<string> = new Set([
   "connection",
   "alert",
   "compute",
+  "job",
   ...(TABLE_LOADS_SERVED ? ["table"] : []),
 ]);
 

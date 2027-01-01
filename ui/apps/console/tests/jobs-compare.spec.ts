@@ -31,18 +31,18 @@ test("211 worked, 212 failed: the page names the changed statement", async ({ pa
   await expect(page.getByLabel("Run B", { exact: true })).toHaveValue("run_212");
   expect(await arrowsOf(page.getByLabel("Run A", { exact: true }))).toBe(1);
   await expect(page.getByRole("status")).toContainText(
-    "Different: the outcome, the job version, the definition, the parameters, and the results of 2 tasks.",
+    "Different: the outcome, the job version, the definition, the parameters, and the results of 2 steps.",
   );
   const runs = page.getByRole("region", { name: "The two runs side by side" });
   await expect(runs.getByRole("row").filter({ hasText: "Job version" })).toContainText("Changed");
   await expect(runs.getByRole("row").filter({ hasText: "Parameter day" })).toContainText("2026-11-27");
   await expect(runs.getByRole("row").filter({ hasText: "Took" })).not.toContainText("Changed");
 
-  const tasks = page.getByRole("region", { name: "Tasks of both runs" });
+  const tasks = page.getByRole("region", { name: "Steps of both runs" });
   await expect(tasks.getByRole("row").filter({ hasText: "extract" })).toContainText("Failed");
   await expect(tasks.getByRole("row").filter({ hasText: "aggregate" })).toContainText("Did not run");
   await expect(tasks).not.toContainText("prepare");
-  await expect(page.getByText("2 of 3 tasks differ.")).toBeVisible();
+  await expect(page.getByText("2 of 3 steps differ.")).toBeVisible();
   // What differs comes first; what is the same shows when asked.
   await expect(runs.getByRole("row").nth(1)).toContainText("Outcome");
   await expect(runs.getByRole("row").filter({ hasText: "Queued" })).toHaveCount(0);
@@ -51,7 +51,7 @@ test("211 worked, 212 failed: the page names the changed statement", async ({ pa
   await expect(tasks.getByRole("row").filter({ hasText: "prepare" })).not.toContainText("Changed");
   await expect(tasks.getByRole("row").last()).toContainText("prepare");
 
-  const diff = page.getByRole("region", { name: "Change of Task extract: statements" });
+  const diff = page.getByRole("region", { name: "Change of Step extract: statements" });
   await expect(diff.locator(".del")).toHaveText("  try_divide(sum(temp_c), count(*)) AS avg_temp");
   await expect(diff.locator(".add")).toHaveText("  sum(temp_c) / count(*) AS avg_temp");
   await expect(diff.locator(".ctx")).toHaveCount(2);
@@ -61,7 +61,7 @@ test("211 worked, 212 failed: the page names the changed statement", async ({ pa
 
 test("the run page opens Compare runs with its run on the right", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats/runs/run_212", { ...COMPARE_PAGE });
-  await page.getByRole("button", { name: "More actions: Run run_212" }).click();
+  await page.getByRole("button", { name: "More actions: Yesterday, 02:00" }).click();
   await page.getByRole("menuitem", { name: "Compare with another run" }).click();
   await expect(page).toHaveURL(/\/compare\?a=run_211&b=run_212$/);
   await expect(page.getByLabel("Run B", { exact: true })).toHaveValue("run_212");
@@ -75,9 +75,9 @@ test("a pair with no difference says so in one line; Swap turns the sides", asyn
     [`GET ${API}/runs/run_212/tasks`]: COMPARE_PAGE[`GET ${API}/runs/run_211/tasks`]!,
   });
   await expect(page.getByRole("status")).toHaveText(
-    "No difference in the outcome, the version, the definition, the parameters or the tasks.",
+    "No difference in the outcome, the version, the definition, the parameters or the steps.",
   );
-  await expect(page.getByText("No task differs.")).toBeVisible();
+  await expect(page.getByText("No step differs.")).toBeVisible();
   // Both ran the same version, so no definition is read.
   expect(stubs.sent.filter((s) => s.path.endsWith("/versions"))).toEqual([]);
   await expect(page.getByRole("heading", { name: "Changes of the definition" })).toHaveCount(0);
@@ -129,7 +129,7 @@ test("a run that is gone, a run that still moves, a deleted job", async ({ page 
   overrides[`GET ${API}/runs/run_212`] = { json: fullRun(212, "failed", { job_version: null }) };
   await page.reload();
   await expect(page.getByRole("status")).toContainText("The definitions cannot be compared");
-  await expect(page.getByRole("region", { name: "Tasks of both runs" })).toContainText("Not known");
+  await expect(page.getByRole("region", { name: "Steps of both runs" })).toContainText("Not known");
   await page.goto(COMPARE);
   await expect(page.getByRole("heading", { name: "No such job" })).toBeVisible();
 });
@@ -148,5 +148,5 @@ test("a version past the first page of the list is found; versions that fail to 
     return route.fulfill({ json: second ? { items: [two] } : { items: [three], next_page_token: "v2" } });
   });
   await again.click();
-  await expect(page.getByRole("region", { name: "Change of Task extract: statements" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Change of Step extract: statements" })).toBeVisible();
 });

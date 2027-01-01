@@ -4,8 +4,8 @@ description: "The console's Pipelines pages: write a pipeline's files, check the
 
 # Pipelines
 
-> **Draft.** The menu has no **Pipelines** entry yet: a deploy needs an engine later than the one this release is built
-> against, and answers `KRISHIV_PIPELINE_DEPLOY_UNAVAILABLE` until then. The pages open by address, for example
+> **Draft.** The menu has no **Pipelines** entry yet: this release cannot deploy a pipeline, and a
+> deploy answers `KRISHIV_PIPELINE_DEPLOY_UNAVAILABLE`. The pages open by address, for example
 > `/w/sales/pipelines` for the workspace `sales`.
 
 A pipeline is a set of files that define datasets, such as materialized views and streaming tables, and what each one

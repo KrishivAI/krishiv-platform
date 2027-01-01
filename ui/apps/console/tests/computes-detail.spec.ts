@@ -204,6 +204,7 @@ test("the Queries tab lists this compute's queries and leads to all of them", as
     stubs.sent
       .filter((s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries")
       .map((s) => new URL(s.request.url()).searchParams.get("compute"));
+  // The link shows before the list is asked for.
   await expect.poll(() => reads().length).toBeGreaterThan(0);
   expect(new Set(reads()).size).toBe(1);
   expect(reads()[0]).toBeTruthy();

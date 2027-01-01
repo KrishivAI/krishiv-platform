@@ -10,7 +10,8 @@
   import { attemptStateView, runStateView, type Attempt, type Run } from "#lib/jobs/model.ts";
   import { runTasksQuery } from "#lib/jobs/queries.ts";
   import { gridCells, gridTasks, runViewSearch } from "#lib/jobs/run-view.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
+  import { nameText } from "#lib/jobs/when.ts";
+  import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import RunGrid from "#lib/ui/flow/RunGrid.svelte";
@@ -35,7 +36,7 @@
   // Read again while the run goes on, and after its end until no attempt is left open in what was read.
   const reads = createQueries(() => ({
     queries: runs.map((r) => ({
-      ...runTasksQuery(ws, r.id),
+      ...runTasksQuery(ws, r.id, r),
       refetchInterval: (query: { state: { data?: Attempt[] | undefined } }) =>
         runStateView(r.state).busy || query.state.data?.some((a) => attemptStateView(a.state).busy)
           ? LIVE_POLL_MS
@@ -51,6 +52,7 @@
     }),
   );
   const cells = $derived(new Map(read.map((r) => [r.run.id, r.cells])));
+  const times = $derived(read.map((r) => r.run.queued_at));
   const href = (run: string) => resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job, run });
 </script>
 
@@ -66,7 +68,7 @@
     <RunGrid
       runs={read.map(({ run }) => ({
         id: run.id,
-        title: run.queued_at ? startedText(run.queued_at, now, locale()) : run.id,
+        title: run.queued_at ? nameText(run.queued_at, now, locale(), times) : run.id,
         state: runStateView(run.state),
         href: href(run.id),
       }))}
@@ -79,7 +81,7 @@
         return state && { state, href: href(run.id) + runViewSearch({ task: task.id }) };
       }}
       label={t.gridLabel()}
-      taskHead={m.colTask()}
+      runHead={m.colRun()}
     />
   {/if}
 </section>
