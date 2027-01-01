@@ -12,6 +12,8 @@ export const CONNECTION_SESSIONS_SERVED: boolean = true;
 export const FOREIGN_CATALOGS_SERVED: boolean = true;
 /** A compute's session reads the tables of an outside database: the Query button on such a table. */
 export const FOREIGN_QUERY_SERVED: boolean = true;
+/** `POST /api/v1/w/{ws}/jobs` with an ingest task whose source is such a catalog: "Copy tables" on a schema's page. */
+export const FOREIGN_COPY_SERVED: boolean = true;
 /**
  * `GET /api/v1/w/{ws}/lineage/graph` and `GET /api/v1/w/{ws}/lineage/impact`: the Lineage tab, and the Rename and Drop
  * buttons that show what a change would affect.

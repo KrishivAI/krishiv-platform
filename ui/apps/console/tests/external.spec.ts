@@ -5,7 +5,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
-import { CAPABILITIES, CRM, FOREIGN, NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES, CAPABILITIES_CREATE_JOB, CRM, FOREIGN, NOW, searched, stubApi, type Overrides } from "./stubs";
 
 const DB_NOTHING = "Nothing to show here";
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -635,5 +635,119 @@ test.describe("register an external Postgres and browse it", () => {
     await open(page, "/w/acme/catalog/__database/gone", { [`GET ${W}/lookup`]: { status: 404, json: notFound } });
     await expect(page.getByRole("button", { name: /Try again|Retry/ })).toHaveCount(0);
     await expect(page.getByText(DB_NOTHING)).toBeVisible();
+  });
+});
+
+test.describe("copy tables of a registered database on a schedule", () => {
+  const JOBS = `POST ${W}/jobs`;
+  const COPIER: Overrides = {
+    ...CRM,
+    ...searched(false, ["sch_raw", "schema", "main.raw"], ["tbl_raw", "table", "main.raw.raw_orders"]),
+    [`GET ${W}/me/capabilities`]: { json: CAPABILITIES_CREATE_JOB },
+    [`GET ${W}/catalogs/cat_crm/schemas/sales/tables/orders`]: {
+      json: {
+        id: "orders",
+        name: "orders",
+        kind: "table",
+        columns: [
+          { name: "id", type: "bigint", nullable: false, key_position: 1 },
+          { name: "note", type: "text", nullable: true },
+          { name: "created_at", type: "timestamp with time zone", nullable: false },
+        ],
+      },
+    },
+    [`GET ${W}/catalogs/cat_crm/schemas/sales/tables/log`]: { json: { id: "log", name: "log", kind: "table" } },
+    [JOBS]: refusal(503, "unavailable"),
+  };
+  const sentJobs = (stubs: Awaited<ReturnType<typeof open>>) =>
+    stubs.sent.filter((s) => s.method === "POST" && s.path === `${W}/jobs`).map((s) => s.request.postDataJSON());
+  const into = (page: Page) => page.getByRole("combobox", { name: "Put them in" });
+  async function chooseRaw(page: Page) {
+    await into(page).fill("raw");
+    await expect(page.getByRole("option")).toHaveCount(1);
+    await page.getByRole("option", { name: "main.raw" }).click();
+  }
+
+  test("a schema's page leads to it, and the job replaces the chosen copies every day", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__database/crm/sales", COPIER);
+    await page.getByRole("link", { name: "Copy tables" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Copy tables");
+    await expect(page.getByText("About 120 thousand rows")).toBeVisible();
+    await page.getByRole("checkbox", { name: "orders" }).check();
+    await page.getByRole("checkbox", { name: "log" }).check();
+    await chooseRaw(page);
+    await page.getByLabel("At, UTC").fill("03:30");
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.getByRole("button", { name: "Copy 2 tables" }).click();
+    await expect(page.getByText("The job was not created")).toBeVisible();
+    expect(sentJobs(stubs)[0]).toMatchObject({
+      name: "Copy crm.sales",
+      definition: {
+        tasks: [
+          {
+            kind: "ingest",
+            ingest: {
+              source: { catalog: "crm" },
+              into: "main.raw",
+              streams: [
+                { table: "sales.orders", mode: "full" },
+                { table: "sales.log", mode: "full" },
+              ],
+            },
+          },
+        ],
+        triggers: [{ kind: "cron", expression: "30 3 * * *", time_zone: "UTC", overlap: "skip" }],
+      },
+    });
+    await expect(page.getByRole("checkbox", { name: "orders" })).toBeChecked();
+  });
+
+  test("adding only new rows asks for a column that grows, and a hidden table says why not", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__database/crm/sales?copy", COPIER);
+    await page.getByRole("checkbox", { name: "orders" }).check();
+    await chooseRaw(page);
+    await page.getByRole("radio", { name: "Add only new rows" }).check();
+    const column = page.getByRole("combobox", { name: "New rows of orders by" });
+    await expect(column.getByRole("option")).toHaveText(["Choose a column", "id", "created_at"]);
+    await page.getByRole("button", { name: "Copy 1 table" }).click();
+    await expect(column).toBeFocused();
+    expect(sentJobs(stubs)).toEqual([]);
+    await column.selectOption("id");
+    await page.getByRole("checkbox", { name: "log" }).check();
+    await expect(page.getByText("You cannot see the columns of log.")).toBeVisible();
+    await page.getByRole("checkbox", { name: "log" }).uncheck();
+    await page.getByRole("button", { name: "Copy 1 table" }).click();
+    await expect.poll(() => sentJobs(stubs).length).toBe(1);
+    expect(sentJobs(stubs)[0].definition.tasks[0].ingest.streams).toEqual([
+      { table: "sales.orders", mode: "append", cursor: "id", late_rows: "accepted" },
+    ]);
+  });
+
+  test("nothing chosen is said at its field, and a name in use at the name", async ({ page }) => {
+    const stubs = await open(page, "/w/acme/catalog/__database/crm/sales?copy", {
+      ...COPIER,
+      [JOBS]: {
+        status: 409,
+        json: { error: { code: "conflict", class: "KRISHIV_JOB_NAME_TAKEN", message: "taken", support_id: "s1" } },
+      },
+    });
+    await page.getByRole("button", { name: "Copy tables" }).click();
+    await expect(page.getByRole("checkbox", { name: "orders" })).toBeFocused();
+    await expect(page.getByText("Choose at least one table.")).toBeVisible();
+    await expect(page.getByText("Choose a schema from the list.")).toBeVisible();
+    expect(sentJobs(stubs)).toEqual([]);
+    await page.getByRole("checkbox", { name: "orders" }).check();
+    await chooseRaw(page);
+    await page.getByRole("button", { name: "Copy 1 table" }).click();
+    await expect(page.getByText("A job already has this name.")).toBeVisible();
+    await expect(field(page, "Job name")).toBeFocused();
+    await field(page, "Job name").fill("Copy of sales");
+    await expect(page.getByText("A job already has this name.")).toHaveCount(0);
+  });
+
+  test("a person who may not create a job is not offered a copy", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__database/crm/sales?copy", CRM);
+    await expect(page.getByRole("table", { name: "Tables" })).toBeVisible();
+    await expect(page.getByText("Copy tables")).toHaveCount(0);
   });
 });

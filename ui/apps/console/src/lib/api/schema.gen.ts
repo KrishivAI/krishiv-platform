@@ -10161,7 +10161,10 @@ export interface components {
       misfit?: components["schemas"]["LoadMisfit"];
       /** @description The column's name, in the file and in the table. */
       name: string;
-      /** @description `string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp` or `decimal(precision, scale)`. */
+      /**
+       * @description `string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp`, `timestamp_ntz` or
+       *     `decimal(precision, scale)`.
+       */
       type: string;
     };
     /**

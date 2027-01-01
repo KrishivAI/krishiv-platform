@@ -1,0 +1,42 @@
+{
+  "title": "[Çöpý tábléš ···]",
+  "tablesOf": "[Tábléš öf {name} ·····]",
+  "rows": {
+    "one": "[Åböüt {count} röw ·····]",
+    "other": "[Åböüt {rows} röwš ·····]"
+  },
+  "dotted": "[Å ñámé wîth á döt îñ ît çáññöt bé çöpîéd. ···············]",
+  "schemaDotted": "[Tábléš öf thîš šçhémá çáññöt bé çöpîéd ··············]",
+  "schemaDottedBody": "[Å šçhémá ör çátálög wîth á döt îñ îtš ñámé çáññöt bé çöpîéd. ······················]",
+  "needTable": "[Çhööšé át léášt öñé táblé. ·········]",
+  "sameName": "[Théšé ñáméš dîffér öñlý îñ çápîtálš, šö théîr çöpîéš wöüld bé öñé táblé: {names}. Çhööšé öñé öf thém. ·······································]",
+  "into": "[Püt thém îñ ···]",
+  "intoHelp": "[Thé šçhémá thé çöpîéš gö tö. Éáçh çöpý gétš îtš táblé'š ñámé, áñd ñö öthér táblé théré máý hávé thát ñámé. ·········································]",
+  "intoPlaceholder": "[çátálög.šçhémá ····]",
+  "needInto": "[Çhööšé á šçhémá fröm thé lîšt. ··········]",
+  "repeats": "[Répéátš ·]",
+  "at": "[Åt, ÜTÇ ·]",
+  "each": "[Éáçh tîmé ··]",
+  "full": "[Çöpý évérýthîñg ágáîñ ·······]",
+  "fullLine": "[Çháñgéd áñd délétéd röwš áré rîght töö ··············]",
+  "append": "[Ådd öñlý ñéw röwš ·····]",
+  "appendLine": "[Yöü çhööšé á çölümñ thát öñlý gröwš, šüçh áš çréátéd_át ····················]",
+  "cursor": "[Ñéw röwš öf {table} bý ·······]",
+  "cursorHelp": "[Å rüñ çöpîéš thé röwš ábövé thé hîghéšt válüé çöpîéd šö fár. Å röw wîth áñ émptý válüé îš ñévér çöpîéd, áñd á röw šávéd láté wîth á löwér válüé îš mîššéd. ····························································]",
+  "cursorChoose": "[Çhööšé á çölümñ ····]",
+  "cursorReading": "[Réádîñg thé çölümñš… ······]",
+  "cursorHidden": "[Yöü çáññöt šéé thé çölümñš öf {table}. Åšk för réád áççéšš tö ît. ························]",
+  "cursorNone": "[{table} háš ñö whölé ñümbér ör tîméštámp çölümñ. Üšé “Çöpý évérýthîñg ágáîñ” för ît. ································]",
+  "needCursor": "[Çhööšé á çölümñ thát öñlý gröwš. ···········]",
+  "jobName": "[Jöb ñámé ··]",
+  "jobNameHelp": "[Thé jöb thát mákéš thé çöpîéš. Yöü çáñ çháñgé îtš šçhédülé théré látér. ···························]",
+  "jobNameStart": "[Çöpý {name} ···]",
+  "needJobName": "[Éñtér á ñámé öf át möšt 128 çháráçtérš. ··············]",
+  "jobNameTaken": "[Å jöb álréádý háš thîš ñámé. Éñtér áñöthér öñé. ·················]",
+  "submit": {
+    "one": "[Çöpý {count} táblé ······]",
+    "other": "[Çöpý {count} tábléš ······]"
+  },
+  "creating": "[Çréátîñg thé jöb… ·····]",
+  "failed": "[Thé jöb wáš ñöt çréátéd ········]"
+}

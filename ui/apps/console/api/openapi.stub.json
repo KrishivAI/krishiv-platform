@@ -39517,7 +39517,7 @@
             "type": "string"
           },
           "type": {
-            "description": "`string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp` or `decimal(precision, scale)`.",
+            "description": "`string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp`, `timestamp_ntz` or\n`decimal(precision, scale)`.",
             "type": "string"
           }
         },

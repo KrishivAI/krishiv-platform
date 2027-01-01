@@ -1,0 +1,42 @@
+{
+  "title": "Copy tables",
+  "tablesOf": "Tables of {name}",
+  "rows": {
+    "one": "About {count} row",
+    "other": "About {rows} rows"
+  },
+  "dotted": "A name with a dot in it cannot be copied.",
+  "schemaDotted": "Tables of this schema cannot be copied",
+  "schemaDottedBody": "A schema or catalog with a dot in its name cannot be copied.",
+  "needTable": "Choose at least one table.",
+  "sameName": "These names differ only in capitals, so their copies would be one table: {names}. Choose one of them.",
+  "into": "Put them in",
+  "intoHelp": "The schema the copies go to. Each copy gets its table's name, and no other table there may have that name.",
+  "intoPlaceholder": "catalog.schema",
+  "needInto": "Choose a schema from the list.",
+  "repeats": "Repeats",
+  "at": "At, UTC",
+  "each": "Each time",
+  "full": "Copy everything again",
+  "fullLine": "Changed and deleted rows are right too",
+  "append": "Add only new rows",
+  "appendLine": "You choose a column that only grows, such as created_at",
+  "cursor": "New rows of {table} by",
+  "cursorHelp": "A run copies the rows above the highest value copied so far. A row with an empty value is never copied, and a row saved late with a lower value is missed.",
+  "cursorChoose": "Choose a column",
+  "cursorReading": "Reading the columns…",
+  "cursorHidden": "You cannot see the columns of {table}. Ask for read access to it.",
+  "cursorNone": "{table} has no whole number or timestamp column. Use “Copy everything again” for it.",
+  "needCursor": "Choose a column that only grows.",
+  "jobName": "Job name",
+  "jobNameHelp": "The job that makes the copies. You can change its schedule there later.",
+  "jobNameStart": "Copy {name}",
+  "needJobName": "Enter a name of at most 128 characters.",
+  "jobNameTaken": "A job already has this name. Enter another one.",
+  "submit": {
+    "one": "Copy {count} table",
+    "other": "Copy {count} tables"
+  },
+  "creating": "Creating the job…",
+  "failed": "The job was not created"
+}

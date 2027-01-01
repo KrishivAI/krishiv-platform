@@ -199,7 +199,8 @@ not list is left out.
 }
 ```
 
-- The types are `string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp` and `decimal(precision, scale)`.
+- The types are `string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp`, `timestamp_ntz` and
+  `decimal(precision, scale)`. A `timestamp_ntz` is a date and time without a time zone.
 - `misfit` says what happens to a value that does not fit the type. With `fail`, the default, the load fails and no
   row is written. With `empty`, the value becomes null.
 - A `double` or `decimal` value loaded as `int` or `bigint` loses its fraction, without an error. Use `double` or
@@ -242,7 +243,8 @@ a load that the compute refuses is there as `compute.run`.
 > database yet either. The API takes a [test](#test-one), but the part of the data plane that runs it is not in this
 > release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database can be [registered](#register-a-database) in the
 > catalog, but its schemas and tables are read by the same part, so opening it answers `KRISHIV_FOREIGN_NO_WORKER`.
-> [Queries](#query-it-in-place) look a table up in the same lists, so they wait for that part too.
+> [Queries](#query-it-in-place) and [copies](#copy-tables-on-a-schedule) look a table up in the same lists, so they wait
+> for that part too.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
 database, which user, and which secret holds the password. It belongs to a workspace. A connection is for reading; it
@@ -476,6 +478,38 @@ The platform's administrator allows it: it needs engine 0.4.0 or newer and
 `KRISHIV_COMPUTES_LOCAL_ENGINE_FOREIGN_CATALOGS=true`. For a database at a private address,
 `KRISHIV_COMPUTES_LOCAL_ENGINE_FOREIGN_NETWORKS` must name its network. See the
 [settings](../reference/settings.md).
+
+### Copy tables on a schedule
+
+A copy is a table of your own, so a query of it does not read the database. Use copies for tables that many people read,
+or that are too large to read in place. A job makes them again on a schedule.
+
+1. Open a schema of the database and choose **Copy tables**.
+2. Choose the tables, and the schema to put them in. Each copy gets its table's name.
+3. Choose how often the job runs, and at what time in UTC.
+4. Under **Each time**, choose what a run does:
+
+   | Choice | What a run does | Use it when |
+   |---|---|---|
+   | **Copy everything again** | Reads the whole table and replaces the copy's rows | Rows change or are deleted |
+   | **Add only new rows** | Reads the rows above the highest value copied so far, and adds them | Rows are only added, and the table is large |
+
+   **Add only new rows** asks for a column for each table: a whole number or a timestamp that only grows, such as `id` or
+   `created_at`.
+5. Choose **Copy**. This creates a job and opens it. The first copy is made when the schedule says so; start a run to
+   have it now.
+
+With **Add only new rows**, the copy does not follow changes and deletions. A row that is saved late, with a value below
+the highest one copied, is not copied, and neither is a row whose column is empty. Choose **Copy everything again** when
+no row may be missing.
+
+- **Rights.** The job runs as you. You need `CREATE JOB` on the workspace, `USE` on the database's catalog, `READ` on
+  each table, and the right to create tables in the schema that you copy to.
+- **Names.** A table whose name, or whose schema's name, has a dot in it cannot be copied.
+- **Settings.** The same settings of the platform must be on as for [a query in place](#query-it-in-place).
+
+A table that fails does not stop the others. What a run does in detail, its errors, and how to make such a job through
+the API are in [ingest tasks](../reference/jobs/ingest-tasks.md#copy-tables-of-a-database).
 
 ### When the lists cannot be read
 
