@@ -2696,6 +2696,7 @@ dependencies = [
  "unicode-normalization",
  "utoipa",
  "uuid",
+ "zeroize",
 ]
 
 [[package]]
@@ -4322,6 +4323,8 @@ dependencies = [
  "toml 1.2.3+spec-1.1.0",
  "tonic",
  "tower",
+ "tracing",
+ "tracing-subscriber",
  "url",
  "utoipa",
  "uuid",
