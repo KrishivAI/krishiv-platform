@@ -6,10 +6,11 @@ use std::error::Error;
 
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
+use sqlx::Connection as _;
 use uuid::Uuid;
 
 /// The migration that adds the column.
-const MIGRATION: i64 = 20_261_231_120_000;
+const MIGRATION: i64 = 20_270_101_120_000;
 
 #[tokio::test]
 async fn an_undeployed_pipeline_that_a_deactivation_gave_away_waits_for_its_owner()
@@ -48,6 +49,7 @@ async fn an_undeployed_pipeline_that_a_deactivation_gave_away_waits_for_its_owne
         ("given and deployed", other, Some("awaiting_owner")),
         ("kept", maker, None),
     ] {
+        let id = Uuid::new_v4();
         sqlx::query(
             "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
                                     current_version_id, created_by, engine_state) \
@@ -55,11 +57,19 @@ async fn an_undeployed_pipeline_that_a_deactivation_gave_away_waits_for_its_owne
         )
         .bind(org)
         .bind(ws)
-        .bind(Uuid::new_v4())
+        .bind(id)
         .bind(name)
         .bind(now)
         .bind(maker)
         .bind(state)
+        .execute(&mut *tx)
+        .await?;
+        // Its version has the pipeline's own id here.
+        sqlx::query(
+            "INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, created_by) \
+             SELECT org_id, workspace_id, id, id, 1, '[]', 'api', created_by FROM pipelines WHERE id = $1",
+        )
+        .bind(id)
         .execute(&mut *tx)
         .await?;
     }
