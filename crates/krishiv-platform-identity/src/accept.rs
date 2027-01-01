@@ -159,7 +159,7 @@ impl Accepting<'_> {
             .await
             .map_err(|_| internal("the password did not hash"))?;
         let mut tx = self.begin(PASSWORD_METHOD).await?;
-        self.locked(&mut tx).await?;
+        let Coded { email, .. } = self.locked(&mut tx).await?;
         let used: Option<(Uuid, String)> = sqlx::query_as(
             "UPDATE invitations SET used_at = clock_timestamp() \
              WHERE org_id = $1 AND hash = $2 AND used_at IS NULL AND expires_at > clock_timestamp() \
@@ -205,7 +205,12 @@ impl Accepting<'_> {
         session::end_enrol(&mut tx, self.org_id, person)
             .await
             .map_err(database)?;
-        self.enrol(tx, &Coded { person, kind }, "password").await
+        let coded = Coded {
+            person,
+            kind,
+            email,
+        };
+        self.enrol(tx, &coded, "password").await
     }
 
     /// A reset of only the second step: the code and the current password together open the enrolment window. The
