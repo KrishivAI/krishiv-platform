@@ -35,7 +35,10 @@ pub(crate) fn read(ring: &Path, from: Option<&OutputPlace>) -> Result<Output, Sa
 fn cut(batch: &Batch, unwritten: u64) -> Output {
     let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
     let lines = batch.data.split_inclusive(|byte| *byte == b'\n');
-    let counted = batch.drops.map_or(0, |drops| drops.write_error_bytes);
+    // As it was before the lines were read: a later count can be of output behind lines this read did not see.
+    let counted = batch
+        .drops_before
+        .map_or(0, |drops| drops.write_error_bytes);
     let mut seen = Seen {
         at: Place {
             writer: batch.next.writer,
@@ -169,7 +172,7 @@ mod tests {
         };
         let with = |data: &[u8], bytes: u64| {
             let mut batch = batch(data, None);
-            batch.drops = Some(DropCounters {
+            batch.drops_before = Some(DropCounters {
                 write_error_bytes: bytes,
                 ..DropCounters::default()
             });
@@ -190,6 +193,13 @@ mod tests {
         assert_eq!(lost(&cut(&with(b"", 9), 5)), [(true, 0, 9)]);
         // A read without a count keeps the last one.
         assert_eq!(lost(&cut(&batch(b"four\n", None), 9)), [(false, 1, 9)]);
+        // Counted while the lines were read: more lines may lie in front of it, so the next answer says it.
+        let mut meanwhile = with(b"five\n", 9);
+        meanwhile.drops = Some(DropCounters {
+            write_error_bytes: 12,
+            ..DropCounters::default()
+        });
+        assert_eq!(lost(&cut(&meanwhile, 9)), [(false, 1, 9)]);
         // An answer without room for it leaves it to the next one, and is not the last.
         let mut full = with(&b"\n".repeat(PIECE_LINES * OUTPUT_PIECES), 5);
         full.end = Some(End::PipesClosed);
@@ -223,7 +233,7 @@ mod tests {
         let mut full = batch(&data, Some(End::PipesClosed));
         assert!(!cut(&full, 0).complete);
         // A loss is not said before the lines that are still to be read.
-        full.drops = Some(DropCounters {
+        full.drops_before = Some(DropCounters {
             write_error_bytes: 5,
             ..DropCounters::default()
         });

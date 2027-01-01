@@ -24,6 +24,8 @@ pub(crate) struct Stored {
     /// Written by another copy just before the next write.
     ahead: Vec<u8>,
     hangs: bool,
+    /// How long a read takes.
+    slow: Duration,
     lists: u32,
 }
 
@@ -91,7 +93,11 @@ impl LogStore for Memory {
     }
 
     fn read<'a>(&'a self, _: &'a LogKey, start: u64) -> LogFuture<'a, Vec<u8>> {
-        Box::pin(async move { Ok(self.call()?.chunks.get(&start).cloned().unwrap_or_default()) })
+        Box::pin(async move {
+            let slow = self.lock().slow;
+            sleep(slow).await;
+            Ok(self.call()?.chunks.get(&start).cloned().unwrap_or_default())
+        })
     }
 
     fn write<'a>(&'a self, _: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
@@ -335,6 +341,8 @@ async fn a_closing_line_with_late_output_behind_it_is_not_written_again() -> Tes
         assert!(kept.is_some());
     }
     let count = store.messages()?.len();
+    // To read all of it would take longer than the log's end may.
+    store.lock().slow = CLOSE_WITHIN / 10;
     log(&store).close(&End::Succeeded, true, CLOSE_WITHIN).await;
     assert_eq!(store.messages()?.len(), count);
 
