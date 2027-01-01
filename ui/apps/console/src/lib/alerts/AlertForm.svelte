@@ -16,7 +16,8 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { nameOf } from "#lib/dashboards/edit.ts";
-  import { savedQueriesQuery, savedQueryQuery } from "#lib/dashboards/edit-queries.ts";
+  import { savedQueriesQuery } from "#lib/dashboards/edit-queries.ts";
+  import { savedQueryQuery } from "#lib/dashboards/saved.ts";
   import * as m from "#lib/i18n/gen/alerts-edit.ts";
   import * as d from "#lib/i18n/gen/alerts-detail.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";

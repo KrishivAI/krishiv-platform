@@ -37,16 +37,6 @@ export function rowCount(s: StatsItem): RowCount {
   return { rows: s.total_records };
 }
 
-const DATA = new Set(["append", "overwrite", "delete"]);
-
-/**
- * Whether a commit counts as a data change, by the server's rule for loads: an append, overwrite or delete does, and
- * so does publishing a branch (`forward`). A compaction does not, nor does a rollback: it changes the rows a reader
- * sees, but brings back older data.
- */
-export const bringsData = (s: StatsItem): boolean =>
-  s.moved == null ? DATA.has(s.operation ?? "") : s.moved === "forward";
-
 /** An instant as milliseconds of the wall clock in `timeZone`, which is what the chart's axis prints. */
 export function wallClock(iso: string, timeZone?: string): number {
   const parts = new Intl.DateTimeFormat("en-US", {

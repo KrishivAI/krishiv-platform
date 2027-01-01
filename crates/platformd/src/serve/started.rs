@@ -89,6 +89,8 @@ pub struct Started {
     pub(super) run_logs: RunLogs,
     /// The router table's streams, which end when the copy stops.
     pub(super) router_relay: Option<Arc<RouterRelay>>,
+    /// The data plane's claims of connection tasks, whose waits end when the copy stops.
+    pub(super) external: krishiv_platform_catalog::connections::external::External,
 }
 
 impl fmt::Debug for Started {

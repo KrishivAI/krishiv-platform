@@ -32,6 +32,10 @@ describe("pickCompute", () => {
     expect(pickCompute([c("default"), c("etl")], "gone", undefined)).toBeNull();
     expect(pickCompute([c("default"), c("etl")], "etl", undefined)?.name).toBe("etl");
   });
+  it("takes the only usable compute at once, whatever was stored and while the default loads", () => {
+    expect(pickCompute([c("etl")], "gone", undefined)?.name).toBe("etl");
+    expect(pickCompute([c("etl")], null, "id-gone")?.name).toBe("etl");
+  });
   it("is null with no usable compute", () => {
     expect(pickCompute([], "etl", null)).toBeNull();
   });

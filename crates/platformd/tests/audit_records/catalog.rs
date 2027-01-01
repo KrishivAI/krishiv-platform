@@ -36,7 +36,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 50] = [
+const OPERATIONS: [&str; 51] = [
     "abort_file_upload",
     "change_result_share",
     "complete_file_upload",
@@ -77,6 +77,7 @@ const OPERATIONS: [&str; 50] = [
     "set_table_maintenance",
     "set_workspace_maintenance",
     "start_file_upload",
+    "test_connection",
     "undrop_catalog",
     "undrop_object",
     "undrop_schema",
@@ -252,6 +253,12 @@ async fn connections(run: &mut Run<'_>) -> TestResult {
         .await?;
     run.fails("update_connection", stale(&id, json!({"name": "shop"})))
         .await?;
+    run.made("test_connection", to(&id)).await?;
+    run.fails(
+        "test_connection",
+        with(&id, json!({"options": {"port": 0}})),
+    )
+    .await?;
     run.fails("delete_connection", stale(&id, Value::Null))
         .await?;
     slots(run, &id).await?;

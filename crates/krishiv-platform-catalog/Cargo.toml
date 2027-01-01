@@ -32,6 +32,7 @@ tracing = { workspace = true }
 unicode-normalization = { workspace = true }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["v4", "v7"] }
+zeroize = { workspace = true }
 
 [dev-dependencies]
 axum = { workspace = true, features = ["http1", "tokio"] }
