@@ -899,6 +899,42 @@ describe("rebase: a save after someone else's", () => {
     expect(guard).toMatchObject({ expression: "tasks.mine.state == 'failed'", after: ["mine"] });
     expect(out.find((t) => t.key === "check")).toMatchObject({ after: ["got"] });
   });
+  it.each(["b", "a"])("knows a condition both added alike on %s, and one both renamed that reads it", (up) => {
+    const reads = (key: string, on: string) => ({
+      key,
+      kind: "condition",
+      expression: `tasks.${on}.state == 'succeeded'`,
+      after: [on],
+    });
+    const as = (...more: unknown[]) => {
+      const job = structuredClone(JOB);
+      job.definition.tasks = [
+        { key: "a", kind: "sql", statements: ["SELECT 1"] },
+        { key: "b", kind: "sql", statements: ["SELECT 2"] },
+        ...more,
+      ] as typeof job.definition.tasks;
+      return job;
+    };
+    const was = as(reads("ok", "a"));
+    const on = as(reads("fresh", up), reads("check", "fresh"), {
+      key: "load",
+      kind: "sql",
+      statements: ["INSERT INTO t SELECT 1"],
+      after: ["check"],
+    });
+    const v = jobForm(was);
+    v.tasks[2]!.key = "check";
+    settleKeys(v);
+    Object.assign(v.tasks[2]!, { expression: "tasks.fresh.state == 'succeeded'", after: ["fresh"] });
+    v.tasks.push(
+      { ...emptyTask("fresh"), kind: "condition", expression: `tasks.${up}.state == 'succeeded'`, after: [up] },
+      { ...emptyTask("load"), statements: ["INSERT INTO t SELECT 1"], after: ["check"] },
+    );
+    const out = definitionOf(rebase(v, was, on)).tasks;
+    expect(out.map((t) => t.key).sort()).toEqual(["a", "b", "check", "fresh", "load"]);
+    expect(out.find((t) => t.key === "check")).toMatchObject({ after: ["fresh"] });
+    expect(out.find((t) => t.key === "load")).toMatchObject({ after: ["check"] });
+  });
   it("has a step once that both added alike, when a name is there twice or the names stand in another order", () => {
     const before = structuredClone(JOB);
     before.definition.tasks = [
