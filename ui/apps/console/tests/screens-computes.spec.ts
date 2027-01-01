@@ -16,5 +16,5 @@ pagePictures([
     overrides: { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE } },
   },
   { name: "compute", path: "/w/acme/computes/etl-m", ready: "etl-m", at: NOW },
-  { name: "compute-edit", path: "/w/acme/computes/etl-m/edit", ready: "Edit etl-m", at: NOW },
+  { name: "compute-stopped", path: "/w/acme/computes/bi", ready: "bi", at: NOW },
 ]);

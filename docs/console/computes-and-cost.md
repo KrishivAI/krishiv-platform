@@ -12,8 +12,8 @@ A compute is an engine server that runs your statements. **Computes** in the con
 Each row shows a compute's name, what it does now, such as "Running, 2 queries now", and the letter of its size. Choose
 a row for its details: the size, when it stops by itself, this month's use, who can use it and the queries that run on
 it now. They open beside the list, or as a page of their own on a phone. **Start**, **Stop** and **Change** are there,
-for those who may do that, and **All details** opens the compute's page with its events, sessions and settings. A
-compute you may not use is not in the list.
+for those who may do that, and **Connect a program** opens the compute's page. A compute you may not use is not in the
+list.
 
 | State | What it means |
 |---|---|
@@ -49,21 +49,48 @@ On an install on one machine a size is a plan and not a limit: the engine keeps 
 memory, but nothing stops its process from using more. See [What an install starts](../reference/install.md).
 
 **Change** in the details sets another size or idle stop. A running compute starts again with the new size, and queries
+that run at that moment may be lost.
+
+## The page of a compute
+
+The page has the code to connect a program, who is connected now, the engine and the limits, and what happened to the
+compute, newest first.
+
+**Connect a program** shows the code for Python, PySpark, JDBC and an AI agent; **Copy code** copies it. The code is
+there while the compute runs. On an install on one machine, drivers cannot reach a compute yet; see
+[What an install starts](../reference/install.md).
+
+**Connected now** names each person and program that is connected. Those who may manage the compute can end a connection
+with **End**.
+
+**Change** beside **Engine and limits** opens a window for these settings:
+
+| Setting | Values |
+|---|---|
+| Name | 1 to 63 lower-case letters, digits and dashes, starting with a letter and not ending with a dash. `default` is taken by the compute that setup made |
+| Size | XS (4 CPU cores, 16 GiB of memory), S (8, 32), M (16, 64), L (32, 128) or XL (64, 256), as far as the install offers them, with the price of an hour if the install has one |
+| Stops when idle for | 15 minutes, 30 minutes (the default) or 1 hour, or never |
+
+On an install on one machine a size is a plan and not a limit: the engine keeps its queries within 80% of the size's
+memory, but nothing stops its process from using more. See [What an install starts](../reference/install.md).
+
+**Change** in the details sets another size or idle stop. A running compute starts again with the new size, and queries
 that run at that moment may be lost. **Engine and limits** in the same window opens a page for the other settings:
 
 | Setting | Values |
 |---|---|
 | Engine | A channel (stable, long-term support or preview), or a version you pin, such as `0.4` or `0.4.0` |
 | Queries at once | A whole number. Empty means the engine's default |
-| Memory per query, GiB | A number with up to 3 decimals. Empty means the engine's default |
+| Memory per query, GB | A number with up to 3 decimals. Empty means the engine's default |
 | Time limit per query, minutes | A number with up to 3 decimals that comes to whole seconds: 1.5 is 90 seconds. Empty means the engine's default |
 
 A new engine version or new limits are used from the next restart. The name cannot be changed. Whether a compute is a
 local process or a Docker container is set through the API when it is made (`backend`); the console leaves it to the
 install.
 
-If someone else changed the compute while you were typing, **Save** tells you so. A setting that only they changed now
-shows their value. For a setting you both changed, the form keeps yours and names theirs: check it, then save again.
+If someone else changed the compute while you were typing, **Save** does not overwrite it. A setting that only they
+changed now shows their value. For a setting you both changed, the window keeps yours and names theirs: check it, then
+save again.
 
 ## Start, stop and delete
 
@@ -86,13 +113,10 @@ several times in a row. The console gives the reason.
 A start that waits, for example because the backend cannot be reached, is tried again until its time is up. The
 compute's line in the list says what it waits for. "This server already runs as many computes as it can" means that
 every port for computes is taken: stop another compute. The server's own words are in the details, under **Details for
-support**, in the compute's events and in the field `start_waiting` of the API.
+support**, and in the field `start_waiting` of the API.
 
 After an upgrade a compute can be set to an engine version that the new release does not have. It starts on the release's
 engine, and its page says so: "Set to 0.4, runs 0.5.1: this release has no 0.4".
-
-The **Connect** panel on a compute's page has the settings for PySpark, JDBC, Flight SQL and MCP. On an install on one
-machine, drivers cannot reach a compute yet; see [What an install starts](../reference/install.md).
 
 The [access model](../reference/identity/access.md) explains the verbs and roles.
 

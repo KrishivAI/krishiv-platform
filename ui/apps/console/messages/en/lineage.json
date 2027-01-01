@@ -76,7 +76,7 @@
   "dropTitle": "Drop {name}?",
   "dropKeptTable": "You can bring it back until {date}, with its rows and who can use it.",
   "dropKeptView": "You can bring it back until {date}, with who can use it.",
-  "dropKeptAWhile": "You can bring it back for a while from Recently deleted.",
+  "dropKeptAWhile": "You can bring it back from Recently deleted, which says until when.",
   "dropForGood": "It cannot be brought back.",
   "dropViews": "Without it these views fail, and so do views built on them:",
   "dropFailed": "The object was not dropped",

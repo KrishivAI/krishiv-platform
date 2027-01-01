@@ -13,16 +13,9 @@ export const refusalCrashLoop = (): string => msg("compute", "refusalCrashLoop",
 export const refusalCertificateUnavailable = (): string => msg("compute", "refusalCertificateUnavailable", "Its certificate is not available yet.");
 export const refusalStoppedByUser = (): string => msg("compute", "refusalStoppedByUser", "Someone stopped it. It starts again only with Start.");
 export const sizeLine = (values: { size: string | number; cpu: string | number; memory: string | number }): string => msg("compute", "sizeLine", "{size}, {cpu} vCPU, {memory}", values);
-export const idleAfter = (values: { duration: string | number }): string => msg("compute", "idleAfter", "after {duration}", values);
-export const idleIn = (values: { duration: string | number }): string => msg("compute", "idleIn", "in {duration}", values);
-export const idleNever = (): string => msg("compute", "idleNever", "Never");
 export const minutes = (values: { count: number }): string => plural("compute", "minutes", {"one":"{count} min","other":"{count} min"} as { other: string }, values);
 export const hours = (values: { count: number }): string => plural("compute", "hours", {"one":"{count} hour","other":"{count} hours"} as { other: string }, values);
-export const durationHm = (values: { h: string | number; min: string | number }): string => msg("compute", "durationHm", "{h} h {min} min", values);
 export const minutesLong = (values: { count: number }): string => plural("compute", "minutesLong", {"one":"{count} minute","other":"{count} minutes"} as { other: string }, values);
-export const stopsWhenIdle = (): string => msg("compute", "stopsWhenIdle", "Stops when idle");
-export const idleAfterLong = (values: { duration: string | number }): string => msg("compute", "idleAfterLong", "after {duration} without a query", values);
-export const idleNeverLong = (): string => msg("compute", "idleNeverLong", "Never: it runs, and costs, until someone stops it");
 export const healthNotChecked = (): string => msg("compute", "healthNotChecked", "not checked yet");
 export const healthDns = (): string => msg("compute", "healthDns", "its name does not resolve");
 export const healthConnectionRefused = (): string => msg("compute", "healthConnectionRefused", "connection refused");

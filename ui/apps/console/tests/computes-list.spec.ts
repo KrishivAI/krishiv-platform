@@ -85,7 +85,10 @@ test("the details of a compute stand beside the list, and close gives the focus 
     "href",
     `/w/acme/queries/q_1?compute=${running.compute_id}&session=${running.session_id}`,
   );
-  await expect(details.getByRole("link", { name: "All details" })).toHaveAttribute("href", "/w/acme/computes/etl-m");
+  await expect(details.getByRole("link", { name: "Connect a program" })).toHaveAttribute(
+    "href",
+    "/w/acme/computes/etl-m",
+  );
   await expect(pick(page, "etl-m")).toHaveAttribute("aria-current", "true");
   // Another row takes its place, and one step back leaves the page of the list.
   await pick(page, "bi").click();

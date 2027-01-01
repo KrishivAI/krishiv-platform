@@ -10,7 +10,6 @@ import {
   mergeEdit,
   patchBody,
   refusedField,
-  sameEdit,
   validate,
   type FormValues,
 } from "./form";
@@ -75,7 +74,6 @@ describe("the checks", () => {
 describe("bodies", () => {
   it("reads a compute back into the form", () => {
     expect(formFrom(COMPUTE)).toMatchObject({
-      idle: 900,
       channel: "stable",
       concurrency: "8",
       memoryGib: "4",
@@ -85,7 +83,6 @@ describe("bodies", () => {
   });
   it("patches only what changed", () => {
     expect(patchBody(formFrom(COMPUTE), COMPUTE)).toEqual({});
-    expect(patchBody({ ...formFrom(COMPUTE), idle: null }, COMPUTE)).toEqual({ idle_timeout: null });
     expect(patchBody({ ...formFrom(COMPUTE), channel: "lts" }, COMPUTE)).toEqual({ engine_setting: "lts" });
     expect(patchBody({ ...formFrom(COMPUTE), concurrency: "" }, COMPUTE)).toEqual({ limits: { concurrency: null } });
     expect(patchBody({ ...formFrom(COMPUTE), memoryGib: "1.5" }, COMPUTE)).toEqual({
@@ -108,7 +105,7 @@ describe("bodies", () => {
     expect(formFrom(ODD)).toMatchObject({ memoryGib: "0.25", timeLimitMin: "1.667" });
   });
   it("never writes back a limit the person did not touch", () => {
-    expect(patchBody({ ...formFrom(ODD), idle: 1800 }, ODD)).toEqual({ idle_timeout: 1800 });
+    expect(patchBody({ ...formFrom(ODD), channel: "lts" }, ODD)).toEqual({ engine_setting: "lts" });
     expect(patchBody({ ...formFrom(ODD), concurrency: "4" }, ODD)).toEqual({ limits: { concurrency: 4 } });
   });
   it("does not check a limit the person left as it was", () => {
@@ -117,10 +114,9 @@ describe("bodies", () => {
     expect(validate(start, start)).toEqual({});
     expect(validate({ ...start, memoryGib: "0" }).memoryGib).toBeDefined();
   });
-  it("sameEdit compares only what an edit changes, in the compute's own numbers", () => {
-    expect(sameEdit(COMPUTE, { ...COMPUTE, generation: 4, state: "stopped" })).toBe(true);
-    expect(sameEdit(COMPUTE, { ...COMPUTE, idle_timeout: 3600 })).toBe(false);
-    expect(sameEdit(COMPUTE, { ...COMPUTE, limits: { ...COMPUTE.limits, concurrency: 2 } })).toBe(false);
+  it("changedGroups compares only what an edit changes, in the compute's own numbers", () => {
+    expect(changedGroups(COMPUTE, { ...COMPUTE, generation: 4, state: "stopped", idle_timeout: 3600 })).toEqual([]);
+    expect(changedGroups(COMPUTE, { ...COMPUTE, engine_setting: "lts" })).toEqual(["engine"]);
     // 1,024 and 2,048 bytes both show as 0 GiB, and still differ.
     const small = { ...COMPUTE, limits: { ...COMPUTE.limits, memory_per_query_bytes: 1024 } };
     expect(changedGroups(small, { ...small, limits: { ...small.limits, memory_per_query_bytes: 2048 } })).toEqual([
@@ -140,36 +136,38 @@ describe("bodies", () => {
 
 describe("mergeEdit (after a 412 from someone else's change)", () => {
   it("takes their value where this person did not touch the field, and keeps the typed one where they did", () => {
-    // Opened at idle 900 s and memory 4 GiB; this person sets idle to Never, someone else memory to 8 GiB.
-    const typed = { ...formFrom(COMPUTE), idle: null };
+    const typed = { ...formFrom(COMPUTE), concurrency: "4" };
     const fresh = { ...COMPUTE, generation: 9, limits: { ...COMPUTE.limits, memory_per_query_bytes: 8 * GIB } };
     const merged = mergeEdit(typed, COMPUTE, fresh);
     expect(merged.both).toEqual([]);
-    expect(merged.taken).toEqual(["memoryGib"]);
-    expect(merged.values).toMatchObject({ idle: null, memoryGib: "8" });
+    expect(merged.values).toMatchObject({ concurrency: "4", memoryGib: "8" });
     // The next save sends only this person's own change.
-    expect(patchBody(merged.values, fresh)).toEqual({ idle_timeout: null });
+    expect(patchBody(merged.values, fresh)).toEqual({ limits: { concurrency: 4 } });
   });
   it("keeps the typed value of a field both changed, and names it", () => {
-    const typed = { ...formFrom(COMPUTE), idle: null, concurrency: "4" };
-    const fresh = { ...COMPUTE, idle_timeout: 3600, engine_setting: "lts" };
+    const typed = { ...formFrom(COMPUTE), channel: "preview" as const, concurrency: "4" };
+    const fresh = {
+      ...COMPUTE,
+      engine_setting: "lts",
+      limits: { ...COMPUTE.limits, time_limit_seconds: 600 },
+    };
     const merged = mergeEdit(typed, COMPUTE, fresh);
-    expect(merged.both).toEqual(["idle"]);
-    expect(merged.taken).toEqual(["engine"]);
-    expect(merged.values).toMatchObject({ idle: null, channel: "lts", concurrency: "4" });
-    expect(patchBody(merged.values, fresh)).toEqual({ idle_timeout: null, limits: { concurrency: 4 } });
+    expect(merged.both).toEqual(["engine"]);
+    expect(merged.values).toMatchObject({ channel: "preview", concurrency: "4", timeLimitMin: "10" });
+    expect(patchBody(merged.values, fresh)).toEqual({ engine_setting: "preview", limits: { concurrency: 4 } });
   });
-  it("counts a field both set to the same value as taken", () => {
-    const typed = { ...formFrom(COMPUTE), idle: 3600 };
-    const merged = mergeEdit(typed, COMPUTE, { ...COMPUTE, idle_timeout: 3600 });
-    expect(merged).toMatchObject({ both: [], taken: ["idle"] });
+  it("sends nothing for a field both set to the same value", () => {
+    const fresh = { ...COMPUTE, limits: { ...COMPUTE.limits, concurrency: 4 } };
+    const merged = mergeEdit({ ...formFrom(COMPUTE), concurrency: "4" }, COMPUTE, fresh);
+    expect(merged.both).toEqual([]);
+    expect(patchBody(merged.values, fresh)).toEqual({});
   });
   it("lets a save go when an untouched limit that opened below the form's precision was changed by someone else", () => {
     const before = { ...COMPUTE, limits: { ...COMPUTE.limits, memory_per_query_bytes: 1024 } };
     const fresh = { ...before, limits: { ...before.limits, memory_per_query_bytes: 2048 } };
-    const merged = mergeEdit({ ...formFrom(before), idle: null }, before, fresh);
+    const merged = mergeEdit({ ...formFrom(before), concurrency: "4" }, before, fresh);
     expect(validate(merged.values, formFrom(fresh))).toEqual({});
-    expect(patchBody(merged.values, fresh)).toEqual({ idle_timeout: null });
+    expect(patchBody(merged.values, fresh)).toEqual({ limits: { concurrency: 4 } });
   });
   it("puts the server's field errors on their field", () => {
     expect(fieldOfError("KRISHIV_COMPUTE_NAME_TAKEN")).toBe("name");

@@ -6,7 +6,6 @@
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/compute.ts";
 import { waitsForStart } from "./choose.ts";
-import { SERVED, type ServedPart } from "./served.ts";
 
 export { badgeClass } from "./badge.ts";
 export { price, stateView, type Tone } from "./state.ts";
@@ -56,31 +55,6 @@ export function healthText(reason: HealthReason): string {
 export function takesSessions(state: ComputeState): boolean {
   return state === "running" || state === "upgrading";
 }
-
-/** The tabs of the compute detail: a view the server does not answer yet has none (`served.ts`), and a `registered`
- * compute has no Workload (the platform reads none of its views). */
-export function detailTabs(
-  c: Pick<Compute, "backend"> | undefined,
-  served: Readonly<Record<ServedPart, boolean>> = SERVED,
-): readonly [DetailTab, ...DetailTab[]] {
-  const rest = DETAIL_TABS.filter((t) => {
-    if (t === "overview") return false;
-    if (t === "queries" || t === "access" || t === "settings") return true;
-    return served[t] && !(t === "workload" && c?.backend === "registered");
-  });
-  return ["overview", ...rest];
-}
-
-export type DetailTab = "overview" | "queries" | "sessions" | "workload" | "events" | "access" | "settings";
-export const DETAIL_TABS: readonly DetailTab[] = [
-  "overview",
-  "queries",
-  "sessions",
-  "workload",
-  "events",
-  "access",
-  "settings",
-];
 
 /** The sentence for a refusal (the page shows the one it sends). */
 export function refusalText(refusal: StartRefusal): string {
@@ -146,27 +120,9 @@ export function minutesText(minutes: number, long = false): string {
   return long ? m.minutesLong({ count: minutes }) : m.minutes({ count: minutes });
 }
 
-/** The list's "Stops when idle" cell: `in 22 min` while it runs with a deadline, `after 30 min`, or `Never`. */
-export function idleCell(c: Pick<Compute, "idle_timeout" | "idle_stop_at" | "state">, now: number): string {
-  if (c.idle_timeout == null) return m.idleNever();
-  if (c.state === "running" && c.idle_stop_at) {
-    const left = Math.max(1, Math.ceil((Date.parse(c.idle_stop_at) - now) / 60_000));
-    return m.idleIn({ duration: minutesText(left) });
-  }
-  return m.idleAfter({ duration: minutesText(Math.round(c.idle_timeout / 60)) });
-}
-
 /** The idle stops the form offers (wireframe compute-edit: 15 min, 30 min default, 1 hour, never), in seconds. */
 export const IDLE_CHOICES: readonly (number | null)[] = [900, 1800, 3600, null];
 export const IDLE_DEFAULT = 1800;
-
-/** `3 h 39 min`, `12 min`: how long since a time. */
-export function since(iso: string, now: number): string {
-  const total = Math.max(0, Math.floor((now - Date.parse(iso)) / 60_000));
-  const h = Math.floor(total / 60);
-  const min = total % 60;
-  return h > 0 ? m.durationHm({ h, min }) : m.minutes({ count: min });
-}
 
 /** The class of a run that the server refused because its compute is stopped. */
 export const COMPUTE_STOPPED = "KRISHIV_COMPUTE_STOPPED";

@@ -1,31 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The row actions of the Queries pages, Cancel and Run again. In a file of its own, loaded on the click: the list
-// itself needs neither, and Run again brings the SQL editor's drafts along (U5).
+// What a query's own page and details do with it, Cancel and Run again. In a file of its own, loaded on the click:
+// Run again brings the SQL editor's drafts along (U5).
 import { api, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/queries.ts";
 import { sameSession } from "#lib/person.ts";
 import { addToDraft, draftAsked } from "#lib/sql/drafts.ts";
-import type { QuerySummary } from "./model.ts";
-import { readRecord } from "./record.ts";
 
 /**
- * A query's text opened again in the SQL editor, never run from here: the record holds the text the system tables
- * keep, with its values masked, so the person reads it (a first line says so) and runs it there. It goes into the
- * workspace's new query; what they typed there before stays above it. `move` goes to the SQL page.
- * `mine` stops it once the session is another one.
+ * A query's recorded text opened again in the SQL editor, never run from here: the system tables keep it with its values
+ * masked, so the person reads it (a first line says so) and runs it there. It goes into the workspace's new query; what
+ * they typed there before stays above it. `move` goes to the SQL page. `mine` stops it once the session is another one.
  */
-export async function openAgain(
-  ws: string,
-  q: Pick<QuerySummary, "id" | "compute_id" | "session">,
-  move: () => Promise<void>,
-  mine = sameSession(),
-): Promise<void> {
-  const record = await readRecord(ws, q.id, { compute: q.compute_id, session: q.session });
-  await openMasked(ws, record.statement_text, move, mine);
-}
-
-/** The same with a record's text that was read already. */
 export async function openMasked(
   ws: string,
   masked: string | null | undefined,

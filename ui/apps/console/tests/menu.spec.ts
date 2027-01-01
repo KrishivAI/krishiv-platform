@@ -3,7 +3,7 @@
 // The menu and what a person makes from anywhere: the entries of a full report, the requests that wait, the pages
 // behind Data and Activity, the palette's "New ..." commands, the list of keys, and the menu at every screen size, light and dark.
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES, lookedUp, type Overrides, runningClock, stubApi } from "./stubs";
+import { CAPABILITIES, EXTERNAL, lookedUp, type Overrides, runningClock, stubApi } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const CREATE = ["CREATE"];
@@ -119,15 +119,15 @@ test("New query on a table names it and starts from it", async ({ page }) => {
 });
 
 test("Cancel on a page a command opened leads back to where the person was", async ({ page }) => {
-  await open(page, "/w/acme/catalog/main/sales");
+  await open(page, "/w/acme/catalog/main/sales", EXTERNAL);
   await run(page, "New alert");
   await expect(page).toHaveURL(/\/alerts\/new$/);
   await page.getByRole("link", { name: "Cancel" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/catalog\/main\/sales$/);
-  // Opened by its address there is no page to go back to: the compute.
-  await page.goto("/w/acme/computes/etl-m/edit");
+  // Opened by its address there is no page to go back to: the connection.
+  await page.goto("/w/acme/catalog/__connections/con_crm/edit");
   await page.getByRole("link", { name: "Cancel" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/computes\/etl-m$/);
+  await expect(page).toHaveURL(/\/__connections\/con_crm$/);
 });
 
 test("? lists the keys, and is a character while a person types", async ({ page }) => {

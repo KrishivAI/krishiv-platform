@@ -242,7 +242,7 @@ test("a drop still goes ahead when its effects cannot be read, and a changed obj
   await fromMenu(page, "Drop");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("The views that use it could not be read. You can go on without them.");
-  await expect(dialog).toContainText("You can bring it back for a while from Recently deleted.");
+  await expect(dialog).toContainText("You can bring it back from Recently deleted, which says until when.");
   await dialog.getByRole("button", { name: "Drop", exact: true }).click();
   await expect(dialog).toContainText("The object changed since you opened it.");
 });

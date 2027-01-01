@@ -30,7 +30,7 @@ export const state = (): string => msg("computes-list", "state", "State");
 export const runningNow = (): string => msg("computes-list", "runningNow", "Running now");
 export const change = (): string => msg("computes-list", "change", "Change");
 export const changeSize = (): string => msg("computes-list", "changeSize", "Change size");
-export const allDetails = (): string => msg("computes-list", "allDetails", "All details");
+export const connectProgram = (): string => msg("computes-list", "connectProgram", "Connect a program");
 export const startFailed = (values: { name: string | number }): string => msg("computes-list", "startFailed", "{name} did not start", values);
 export const failed = (values: { name: string | number }): string => msg("computes-list", "failed", "{name} failed", values);
 export const stopFailed = (values: { name: string | number }): string => msg("computes-list", "stopFailed", "{name} did not stop", values);

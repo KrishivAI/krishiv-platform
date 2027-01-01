@@ -3,7 +3,6 @@
 <!-- The size of a compute and when it stops. Two requests: the idle stop first, because it interrupts nothing; a new
      size starts the compute again. -->
 <script lang="ts">
-  import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { frameKeys as keys } from "#lib/frame-query.ts";
@@ -19,7 +18,18 @@
   import SizeRows from "./SizeRows.svelte";
   import { computeSizesQuery } from "./sizes.ts";
 
-  let { ws, compute, onclose }: { ws: string; compute: Compute; onclose: () => void } = $props();
+  let {
+    ws,
+    compute,
+    onclose,
+    onengine,
+  }: {
+    ws: string;
+    compute: Compute;
+    onclose: () => void;
+    /** The person wants the engine and the limits instead: this window goes, unsaved. */
+    onengine: () => void;
+  } = $props();
 
   const client = useQueryClient();
   const sizes = createQuery(() => computeSizesQuery(ws));
@@ -139,5 +149,9 @@
     {#if live && size !== base.size}<p class="muted" role="status">{m.restarts()}</p>{/if}
   {/if}
   <IdleSelect bind:value={idle} other={base.idle_timeout} error={theirs.idle} disabled={save.isPending} />
-  <p><a href={resolve("/(app)/w/[ws]/computes/[compute]/edit", { ws, compute: compute.name })}>{m.more()}</a></p>
+  <p>
+    <button type="button" class="k-btn k-btn--ghost k-btn--sm" disabled={save.isPending} onclick={onengine}>
+      {m.more()}
+    </button>
+  </p>
 </FormDialog>

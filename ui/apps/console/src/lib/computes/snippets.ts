@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The Connect panel's snippets (CO4): PySpark over Spark Connect, JDBC and Python ADBC over Flight SQL (its name
-// carries `-f`), and the platform MCP when the workspace has one. No password is ever in a snippet: the token comes
-// from `krishiv login` or a token of the person's own (/me/tokens), read from the environment. With the router on a
+// carries `-f`), and the platform MCP when the workspace has one. No password is ever in a snippet: the token is one of
+// the person's own (/me/tokens), read from the environment; the page says so below the code. With the router on a
 // name is a host on `port` 443 (TLS); with it off (one machine) it is already the member's `host:port` and `port` is
 // null, and a protocol with no client-reachable address is null (`endpoints_note` says why, shown beside the panel).
 // Ports always serve TLS ("TLS in both forms"): with `tls_root` `platform` the snippets trust the install's roots
@@ -45,7 +45,10 @@ export function snippet(client: Client, endpoints: Endpoints): string {
   const roots = needsRoots(endpoints);
   switch (client) {
     case "pyspark": {
-      const url = `${py(`sc://${at(endpoints.spark_connect, endpoints)}/;use_ssl=true;token=`)} + os.environ["KRISHIV_TOKEN"]`;
+      const url = (indent: string) => [
+        `${indent}${py(`sc://${at(endpoints.spark_connect, endpoints)}/;use_ssl=true;token=`)}`,
+        `${indent}+ os.environ["KRISHIV_TOKEN"]`,
+      ];
       if (roots)
         return [
           "import os",
@@ -53,9 +56,7 @@ export function snippet(client: Client, endpoints: Endpoints): string {
           "from pyspark.sql.connect.client import DefaultChannelBuilder",
           "from pyspark.sql.connect.session import SparkSession",
           "",
-          `# ${ROOTS_FILE}: the install's roots, trusted for this connection only`,
           `ROOTS = open(${py(ROOTS_FILE)}, "rb").read()`,
-          "",
           "",
           "class KrishivChannel(DefaultChannelBuilder):",
           "    def toChannel(self):",
@@ -65,25 +66,23 @@ export function snippet(client: Client, endpoints: Endpoints): string {
           "        )",
           "        return self._secure_channel(self.endpoint, creds)",
           "",
-          "",
-          "# KRISHIV_TOKEN: krishiv login, or Profile, Tokens",
           "spark = SparkSession.builder.channelBuilder(",
-          `    KrishivChannel(${url})`,
+          "    KrishivChannel(",
+          ...url("        "),
+          "    )",
           ").getOrCreate()",
         ].join("\n");
       return [
         "import os",
         "from pyspark.sql import SparkSession",
         "",
-        "# KRISHIV_TOKEN: krishiv login, or Profile, Tokens",
         "spark = SparkSession.builder.remote(",
-        `    ${url}`,
+        ...url("    "),
         ").getOrCreate()",
       ].join("\n");
     }
     case "jdbc":
       return [
-        "# Arrow Flight SQL JDBC driver; the token is a connection property, never in the URL you share",
         `jdbc:arrow-flight-sql://${at(endpoints.flight_sql, endpoints)}/?useEncryption=true${roots ? `&tlsRootCerts=${ROOTS_PATH}` : ""}`,
         "token=<KRISHIV_TOKEN>",
       ].join("\n");
@@ -96,12 +95,7 @@ export function snippet(client: Client, endpoints: Endpoints): string {
         `    ${py(`grpc+tls://${at(endpoints.flight_sql, endpoints)}`)},`,
         "    db_kwargs={",
         '        "adbc.flight.sql.authorization_header": "Bearer " + os.environ["KRISHIV_TOKEN"],',
-        ...(roots
-          ? [
-              `        # ${ROOTS_FILE}: the install's roots (their contents), trusted for this connection only`,
-              `        "adbc.flight.sql.client_option.tls_root_certs": open(${py(ROOTS_FILE)}).read(),`,
-            ]
-          : []),
+        ...(roots ? [`        "adbc.flight.sql.client_option.tls_root_certs": open(${py(ROOTS_FILE)}).read(),`] : []),
         "    },",
         ")",
       ].join("\n");

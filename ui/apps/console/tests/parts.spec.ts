@@ -3,7 +3,7 @@
 // The parts every page is built from (src/lib/ui): the page head with its help, a field's help, and the filters above
 // a list, each on a page that uses it. Dialogs and row menus are in branches.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { NOW, stubApi, type Overrides, VOLUME_PAGE } from "./stubs";
+import { EXTERNAL, NOW, stubApi, type Overrides, VOLUME_PAGE } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const PHONE = { width: 360, height: 780 };
@@ -92,9 +92,9 @@ test("filters stand in the row, and behind one button on a phone that counts tho
 
 test("an error in a form's closed section opens it and takes the focus, clear of the buttons", async ({ page }) => {
   await page.setViewportSize(PHONE);
-  await open(page, "/w/acme/computes/etl-m/edit");
-  const more = page.getByRole("heading", { name: "Engine, limits and where it runs" });
-  const field = page.getByLabel("Queries at once", { exact: true });
+  await open(page, "/w/acme/catalog/__connections/con_crm/edit", EXTERNAL);
+  const more = page.getByRole("heading", { name: "More options" });
+  const field = page.getByLabel("Sessions at once", { exact: true });
   await expect(field).toBeHidden();
   await more.click();
   await field.fill("0");
@@ -110,8 +110,8 @@ test("an error in a form's closed section opens it and takes the focus, clear of
 });
 
 test("a form's buttons stay in the window, and the page fits every screen", async ({ page }) => {
-  await open(page, "/w/acme/computes/etl-m/edit");
-  await page.getByRole("heading", { name: "Engine, limits and where it runs" }).click();
+  await open(page, "/w/acme/catalog/__connections/con_crm/edit", EXTERNAL);
+  await page.getByRole("heading", { name: "More options" }).click();
   await page.setViewportSize(PHONE);
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(page.getByRole("button", { name: "Save" })).toBeInViewport({ ratio: 1 });

@@ -96,9 +96,9 @@
   }
 </script>
 
-<section class="k-panel" aria-labelledby="reports-h">
-  <div class="k-panel-head"><h2 id="reports-h">{rm.reportsTitle()}</h2></div>
-  <div class="k-panel-body stack">
+<section class="k-part" aria-labelledby="reports-h">
+  <h2 id="reports-h">{rm.reportsTitle()}</h2>
+  <div class="stack">
     <p>{rm.reportsBody()}</p>
     {#if reports.isPending}
       <Loading lines={3} />

@@ -737,17 +737,16 @@ export const SESSIONS = {
   next_page_token: null,
 };
 
+/** What the server writes: its own steps in its own words, with no person's name. */
 export const EVENTS = {
   items: [
-    {
-      seq: 2,
-      reason: "Started",
-      message: "Member running on engine 0.4.0.",
-      actor: ASHA,
-      at: "2026-11-28T14:02:00Z",
-    },
-    { seq: 1, reason: "Created", message: "Size M, idle stop 15 min.", actor: ASHA, at: "2026-11-27T09:30:00Z" },
-  ],
+    ["MemberRunning", "member m-3 runs engine 0.4.0", "2026-11-28T14:02:00Z"],
+    ["MemberStarting", "member m-3 starts", "2026-11-28T14:01:10Z"],
+    ["MemberCreated", "member m-3 created", "2026-11-28T14:01:00Z"],
+    ["MemberStopped", "member m-2 stopped", "2026-11-28T06:31:00Z"],
+    ["IdleStop", "stopped after 900 s with no query", "2026-11-28T06:30:00Z"],
+    ["MemberRunning", "member m-2 runs engine 0.4.0", "2026-11-27T09:30:00Z"],
+  ].map(([reason, message, at], i) => ({ seq: 6 - i, reason, message, actor: null, at })),
   next_page_token: null,
 };
 

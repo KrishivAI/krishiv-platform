@@ -80,7 +80,7 @@ export const drop = (): string => msg("lineage", "drop", "Drop");
 export const dropTitle = (values: { name: string | number }): string => msg("lineage", "dropTitle", "Drop {name}?", values);
 export const dropKeptTable = (values: { date: string | number }): string => msg("lineage", "dropKeptTable", "You can bring it back until {date}, with its rows and who can use it.", values);
 export const dropKeptView = (values: { date: string | number }): string => msg("lineage", "dropKeptView", "You can bring it back until {date}, with who can use it.", values);
-export const dropKeptAWhile = (): string => msg("lineage", "dropKeptAWhile", "You can bring it back for a while from Recently deleted.");
+export const dropKeptAWhile = (): string => msg("lineage", "dropKeptAWhile", "You can bring it back from Recently deleted, which says until when.");
 export const dropForGood = (): string => msg("lineage", "dropForGood", "It cannot be brought back.");
 export const dropViews = (): string => msg("lineage", "dropViews", "Without it these views fail, and so do views built on them:");
 export const dropFailed = (): string => msg("lineage", "dropFailed", "The object was not dropped");

@@ -53,7 +53,6 @@
     "/(app)/w/[ws]/computes": "home-or-list",
     "/(app)/w/[ws]/computes/new": "home-or-list",
     "/(app)/w/[ws]/computes/[compute]": "home-or-list",
-    "/(app)/w/[ws]/computes/[compute]/edit": "home-or-list",
     "/(app)/w/[ws]/jobs": "home-or-list",
     "/(app)/w/[ws]/jobs/[job]": "home-or-list",
     "/(app)/w/[ws]/jobs/new": "home-or-list",

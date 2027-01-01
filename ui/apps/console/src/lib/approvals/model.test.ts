@@ -89,13 +89,13 @@ describe("how a proposal ended", () => {
   it("names who answered", () => {
     expect(text("applied", ME)).toEqual(["The change was made", "You approved it."]);
     expect(text("applied", other)).toEqual(["The change was made", "Ravi\\u202e approved it."]);
-    expect(text("applied")).toEqual(["The change was made", "Somebody approved it."]);
+    expect(text("applied")).toEqual(["The change was made", "It was approved."]);
     expect(text("applying", ME)).toEqual(["The change is being made", "You approved it."]);
     expect(text("rejected", ME)).toEqual(["The change will not be made", "You declined it."]);
     expect(text("withdrawn")).toEqual(["The change will not be made", "The agent took it back."]);
   });
   it("without a reader that is known, an answer is nobody's own", () => {
-    expect(endingOf("applied", undefined, undefined)?.body).toBe("Somebody approved it.");
+    expect(endingOf("applied", undefined, undefined)?.body).toBe("It was approved.");
   });
   it("says that the agent has to ask again when the change was not made", () => {
     for (const [state, by] of [

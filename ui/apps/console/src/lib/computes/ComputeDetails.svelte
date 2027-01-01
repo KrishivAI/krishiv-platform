@@ -21,6 +21,7 @@
   import { capabilitiesQuery, meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
   import { usageKeys } from "#lib/usage/keys.ts";
@@ -123,6 +124,8 @@
   // Start acts at once: it costs only while it runs. Stop asks first.
   let asking = $state(false);
   let changing = $state(false);
+  let engine = $state(false);
+  const engineWindow = () => import("./EngineWindow.svelte");
   const act = $derived(c ? rowAction(c) : null);
   const manage = $derived(c !== undefined && rights(c).manage && c.backend !== "registered");
   const lifecycle = createMutation(() => ({
@@ -208,7 +211,7 @@
         {/each}
       </ul>
     {/if}
-    <p><a href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: name })}>{m.allDetails()}</a></p>
+    <p><a href={resolve("/(app)/w/[ws]/computes/[compute]", { ws, compute: name })}>{m.connectProgram()}</a></p>
   {:else}
     <Empty title={m.gone()} body={m.goneBody()} />
   {/if}
@@ -225,5 +228,17 @@
     {#if c.running_queries}<p>{computes.stopRunning({ count: c.running_queries })}</p>{/if}
     <p>{computes.stopBody()}</p>
   </Confirm>
-  {#if changing}<ChangeCompute {ws} compute={c} onclose={() => (changing = false)} />{/if}
+  {#if changing}
+    <ChangeCompute
+      {ws}
+      compute={c}
+      onclose={() => (changing = false)}
+      onengine={() => ((changing = false), (engine = true))}
+    />
+  {/if}
+  {#if engine}
+    <Lazy load={engineWindow}>
+      {#snippet children(EngineWindow)}<EngineWindow {ws} compute={c} onclose={() => (engine = false)} />{/snippet}
+    </Lazy>
+  {/if}
 {/if}

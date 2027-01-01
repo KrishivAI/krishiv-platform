@@ -8,50 +8,7 @@
   margin: var(--space-4) 0 var(--space-2);
   font-size: 16px;
 }
-.qy-new {
-  min-height: 28px;
-  margin: 0 0 8px;
-}
-@media (pointer: coarse), (max-width: 767px) {
-  .qy-new {
-    min-height: var(--ctl-h-touch);
-  }
-}
-.qy-live-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-}
-.qy-live-row {
-  display: flex;
-  gap: 12px;
-  align-items: flex-start;
-  padding: 12px;
-}
-.qy-live-row + .qy-live-row {
-  border-top: 1px solid var(--border);
-}
-.qy-live-main {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  flex: 1 1 auto;
-  min-width: 0;
-}
-.qy-live-main progress {
-  max-width: 320px;
-}
-/* Wraps instead of being cut, so the list fits every width (`listText` keeps it short). */
-.qy-text {
-  font-family: var(--font-mono);
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.qy-meta,
-.qy-quiet,
-.qy-zone {
+.qy-quiet {
   color: var(--muted);
   font-size: 13px;
 }
@@ -213,17 +170,6 @@ td.qy-op.qy-depth-7 {
 td.qy-op.qy-depth-8 {
   padding-inline-start: 140px;
 }
-/* "Run again" is words, not an icon: on a phone it stands under the row's text, not over it. */
-@media (max-width: 767px) {
-  .qy-finished .k-grid--rows tbody tr {
-    padding-right: 14px;
-  }
-  .qy-finished .k-grid--rows tbody td.acts {
-    position: relative;
-    inset: auto;
-  }
-}
-
 /* A tag is up to 128 characters and may have no place to break at. */
 .qy-tag {
   display: block;

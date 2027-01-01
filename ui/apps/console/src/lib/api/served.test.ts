@@ -8,7 +8,6 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { FOREIGN_CATALOGS_SERVED, LINEAGE_SERVED, TABLE_LOADS_SERVED, USED_BY_SERVED } from "#lib/catalog/served.ts";
-import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
@@ -82,18 +81,6 @@ const GIT_ROUTES: readonly string[] = [
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
 const CLOSED_PAGES = ["notebooks"];
 
-/** What each part of a compute's page calls. */
-const COMPUTE_PARTS: Record<ServedPart, readonly string[]> = {
-  sessions: [
-    "GET /w/{}/computes/{}/capabilities",
-    "GET /w/{}/computes/{}/sessions",
-    "POST /w/{}/computes/{}/sessions/{}:close",
-  ],
-  workload: ["GET /w/{}/computes/{}/capabilities", "GET /w/{}/computes/{}/workload"],
-  events: ["GET /w/{}/computes/{}/events"],
-  roots: ["GET /w/{}/trust-roots.pem"],
-};
-
 describe("the routes the console calls", () => {
   const description = JSON.parse(readFileSync(DESCRIPTION, "utf8")) as {
     paths: Record<string, object>;
@@ -107,8 +94,7 @@ describe("the routes the console calls", () => {
   const called = new Map<string, string[]>();
   for (const { file, text } of sources()) for (const c of calls(text)) called.set(c, [...(called.get(c) ?? []), file]);
   const waiting = new Set(Object.values(WAITING).flat());
-  const parts = Object.entries(COMPUTE_PARTS) as [ServedPart, readonly string[]][];
-  const closed = new Set(parts.filter(([part]) => !SERVED[part]).flatMap(([, routes]) => routes));
+  const closed = new Set<string>();
   if (!GIT_SERVED) for (const c of GIT_ROUTES) closed.add(c);
 
   it("are served, or wait for the row that brings them", () => {
@@ -120,16 +106,6 @@ describe("the routes the console calls", () => {
 
   it("leave the waiting list once they are served or nothing calls them", () => {
     expect([...waiting].filter((c) => served.has(c) || !called.has(c))).toEqual([]);
-  });
-
-  it("open a part of the compute page exactly when the server answers all of it", () => {
-    for (const [part, routes] of parts) {
-      expect(
-        routes.filter((c) => !called.has(c)),
-        part,
-      ).toEqual([]);
-      expect(SERVED[part], part).toBe(routes.every((c) => served.has(c)));
-    }
   });
 
   it("open the Git panel only when the server answers all of it", () => {

@@ -3,35 +3,29 @@
 <!-- A form of more than four fields, on a page of its own (up to four go into a FormDialog):
 
        <FormPage check={() => ((tried = true), valid)} {errors} error={general} {busy} onsubmit={save}
-         action={m.create()} moreTitle={m.more()} moreSummary={summary} asideTitle={m.costTitle()}>
+         action={m.create()} moreTitle={m.more()} moreSummary={summary}>
          <section class="k-panel">…fields…</section>
          {#snippet more()}…fields few people change…{/snippet}
-         {#snippet aside()}…what it costs, what it will do…{/snippet}
          {#snippet cancel()}<a class="k-btn" href={…}>{m.cancel()}</a>{/snippet}
        </FormPage>
 
      The buttons stay in reach at the bottom of the window. "More options" is closed, its summary says what is set in
-     it, and it opens by itself when a field in it has an error. The aside stands beside the fields from 1280 px and
-     between them and the buttons below that, so a cost is read before the start. -->
+     it, and it opens by itself when a field in it has an error. -->
 <script lang="ts">
   import { tick, type Snippet } from "svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
-  const id = $props.id();
   let {
     children,
     more,
     moreTitle,
     moreSummary,
-    aside,
-    asideTitle,
     notice,
     check,
     errors,
     error,
     busy,
-    disabled = false,
     action,
     cancel,
     onsubmit,
@@ -42,8 +36,6 @@
     moreTitle?: string;
     /** What is set under More options, in one line. */
     moreSummary?: string;
-    aside?: Snippet;
-    asideTitle?: string;
     /** Something to read before saving again, as a `role="alert"`: it takes the focus after a save. */
     notice?: Snippet;
     /** Shows the fields' errors and says whether the form can be sent. */
@@ -53,8 +45,6 @@
     /** A refusal that belongs to no field. */
     error?: unknown;
     busy: boolean;
-    /** The form cannot be sent at all; the page says why. */
-    disabled?: boolean;
     /** The button's words, those of the work in progress while `busy`. */
     action: string;
     /** The Cancel link, the page's (it resolves its own route). */
@@ -113,12 +103,7 @@
   });
 </script>
 
-<form
-  class="k-formpage {aside ? 'k-formpage--aside k-measure--side' : 'k-measure'}"
-  novalidate
-  onsubmit={submit}
-  bind:this={form}
->
+<form class="k-formpage k-measure" novalidate onsubmit={submit} bind:this={form}>
   {@render notice?.()}
   {#if general}<ErrorState {error} />{/if}
   <div class="k-formpage-cols">
@@ -136,15 +121,9 @@
         </details>
       {/if}
     </fieldset>
-    {#if aside}
-      <aside class="k-panel" aria-labelledby="{id}-aside">
-        <div class="k-panel-head"><h2 id="{id}-aside">{asideTitle}</h2></div>
-        <div class="k-panel-body">{@render aside()}</div>
-      </aside>
-    {/if}
   </div>
   <div class="k-formpage-actions row">
     {@render cancel()}
-    <button class="k-btn k-btn--primary" disabled={busy || disabled}>{action}</button>
+    <button class="k-btn k-btn--primary" disabled={busy}>{action}</button>
   </div>
 </form>

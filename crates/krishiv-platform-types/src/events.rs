@@ -160,7 +160,6 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/w/{ws}/catalog/{...path}",
     "/w/{ws}/computes",
     "/w/{ws}/computes/{compute}",
-    "/w/{ws}/computes/{compute}/edit",
     "/w/{ws}/dashboards",
     "/w/{ws}/dashboards/{dashboard}",
     "/w/{ws}/dashboards/{dashboard}/edit",

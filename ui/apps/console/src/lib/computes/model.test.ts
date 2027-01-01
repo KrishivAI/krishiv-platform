@@ -4,15 +4,12 @@ import { describe, expect, it } from "vitest";
 import {
   badgeClass,
   bytes,
-  detailTabs,
   healthText,
-  idleCell,
   minutesText,
   price,
   refusalText,
   rights,
   rowAction,
-  since,
   sizeLine,
   STATES,
   stateView,
@@ -126,29 +123,13 @@ describe("sizes and prices", () => {
   });
 });
 
-describe("idle stop (null = always on)", () => {
-  const now = Date.parse("2026-11-28T12:00:00Z");
-  it("counts down while running with a deadline", () => {
-    expect(idleCell({ idle_timeout: 1800, idle_stop_at: "2026-11-28T12:21:10Z", state: "running" }, now)).toBe(
-      "in 22 min",
-    );
-    expect(idleCell({ idle_timeout: 1800, idle_stop_at: "2026-11-28T11:59:00Z", state: "running" }, now)).toBe(
-      "in 1 min",
-    );
-  });
-  it("says the setting otherwise, and Never for always on", () => {
-    expect(idleCell({ idle_timeout: 1800, idle_stop_at: null, state: "stopped" }, now)).toBe("after 30 min");
-    expect(idleCell({ idle_timeout: 3600, idle_stop_at: null, state: "stopped" }, now)).toBe("after 1 hour");
-    expect(idleCell({ idle_timeout: null, idle_stop_at: null, state: "running" }, now)).toBe("Never");
-  });
+describe("durations", () => {
   it("writes durations", () => {
     expect(minutesText(15)).toBe("15 min");
     expect(minutesText(15, true)).toBe("15 minutes");
     expect(minutesText(1, true)).toBe("1 minute");
     expect(minutesText(120)).toBe("2 hours");
     expect(minutesText(90)).toBe("90 min");
-    expect(since("2026-11-28T08:21:00Z", now)).toBe("3 h 39 min");
-    expect(since("2026-11-28T11:48:00Z", now)).toBe("12 min");
   });
 });
 
@@ -169,33 +150,4 @@ describe("views are read only while a member takes sessions", () => {
     "%s: not read",
     (s) => expect(takesSessions(s)).toBe(false),
   );
-});
-
-describe("the detail's tabs", () => {
-  const open = { sessions: true, workload: true, events: true, roots: true };
-  const docker = { backend: "docker" } as const;
-  it("are all there once the server answers their routes", () => {
-    expect(detailTabs(docker, open)).toEqual([
-      "overview",
-      "queries",
-      "sessions",
-      "workload",
-      "events",
-      "access",
-      "settings",
-    ]);
-  });
-  it.each(["sessions", "workload", "events"] as const)("leave out %s while its route is not served", (part) => {
-    expect(detailTabs(docker, { ...open, [part]: false })).not.toContain(part);
-  });
-  it("give a registered compute no Workload", () => {
-    expect(detailTabs({ backend: "registered" }, open)).toEqual([
-      "overview",
-      "queries",
-      "sessions",
-      "events",
-      "access",
-      "settings",
-    ]);
-  });
 });

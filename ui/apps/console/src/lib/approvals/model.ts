@@ -98,24 +98,41 @@ export function endingOf(
   me: string | undefined,
 ): Ending | undefined {
   const mine = by != null && by.id === me;
-  const who = by?.name ? plainText(by.name) : m.somebody();
-  const said = (own: () => string, other: (v: { who: string }) => string) => (mine ? own() : other({ who }));
+  const who = by?.name ? plainText(by.name) : "";
+  // The server does not always say who: then only that it was answered.
+  const said = (own: () => string, other: (v: { who: string }) => string, unnamed: () => string) =>
+    mine ? own() : who ? other({ who }) : unnamed();
   switch (state) {
     case "open":
       return undefined;
     case "approved":
     case "applying":
-      return { title: m.making(), body: said(m.youApproved, m.whoApproved), icon: "hist", tone: "plain" };
+      return {
+        title: m.making(),
+        body: said(m.youApproved, m.whoApproved, m.wasApproved),
+        icon: "hist",
+        tone: "plain",
+      };
     case "applied":
-      return { title: m.made(), body: said(m.youApproved, m.whoApproved), icon: "check", tone: "ok" };
+      return { title: m.made(), body: said(m.youApproved, m.whoApproved, m.wasApproved), icon: "check", tone: "ok" };
     case "failed":
-      return { title: m.notMade(), body: said(m.youApprovedRefused, m.whoApprovedRefused), icon: "err", tone: "err" };
+      return {
+        title: m.notMade(),
+        body: said(m.youApprovedRefused, m.whoApprovedRefused, m.wasApprovedRefused),
+        icon: "err",
+        tone: "err",
+      };
     case "expired":
       return by
-        ? { title: m.notMade(), body: said(m.youApprovedLate, m.whoApprovedLate), icon: "err", tone: "err" }
+        ? {
+            title: m.notMade(),
+            body: said(m.youApprovedLate, m.whoApprovedLate, m.wasApprovedLate),
+            icon: "err",
+            tone: "err",
+          }
         : { title: m.notMade(), body: m.nobodyAnswered(), icon: "hist", tone: "plain" };
     case "rejected":
-      return { title: m.notGoing(), body: said(m.youDeclined, m.whoDeclined), icon: "x", tone: "plain" };
+      return { title: m.notGoing(), body: said(m.youDeclined, m.whoDeclined, m.wasDeclined), icon: "x", tone: "plain" };
     case "withdrawn":
       return { title: m.notGoing(), body: m.tookBack(), icon: "x", tone: "plain" };
     default:

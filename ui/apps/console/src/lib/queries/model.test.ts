@@ -17,7 +17,7 @@ import {
   type QueryRecord,
 } from "./model.ts";
 import { startedText } from "./live.ts";
-import { firstLine, zoneText } from "./words.ts";
+import { firstLine } from "./words.ts";
 
 const NOW = Date.parse("2026-12-01T12:00:00Z");
 
@@ -265,11 +265,5 @@ describe("startedText", () => {
     before.setHours(17, 41, 0);
     expect(startedText(before.toISOString(), NOW, "en-GB")).toBe("28 Nov, 17:41");
     expect(startedText("nonsense", NOW)).toBe("");
-  });
-});
-
-describe("zoneText", () => {
-  it("names the offset as UTC±hh:mm", () => {
-    expect(zoneText(NOW)).toMatch(/^UTC[+-]\d\d:\d\d$/);
   });
 });

@@ -44,7 +44,14 @@
     <p>{m.viewsFailed()}</p>
     <div><button class="k-btn k-btn--sm" type="button" onclick={() => void uses.refetch()}>{retry()}</button></div>
   {:else if uses.data}
-    {#if some}<p>{intro}</p>{/if}
+    {#if some}<p class="intro">{intro}</p>{/if}
     <Views {ws} {uses} {of} {table} />
   {/if}
 </div>
+
+<style>
+  /* Room between the sentence and the first line of the list. */
+  .intro {
+    margin: 0 0 12px;
+  }
+</style>

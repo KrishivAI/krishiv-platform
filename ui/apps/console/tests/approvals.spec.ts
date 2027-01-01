@@ -258,7 +258,7 @@ test("an open window closes when the page moves to another proposal, and stays c
 test("a decided and an expired proposal say how they ended, and offer no answer", async ({ page }) => {
   await open(page, `${LIST}/${FAILED}`);
   for (const [id, words] of [
-    [FAILED, "Somebody approved it, but it was refused."],
+    [FAILED, "It was approved, but then refused."],
     [APPLIED, "You approved it."],
     [LATE, "Nobody answered in time."],
   ] as const) {

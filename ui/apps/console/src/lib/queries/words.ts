@@ -29,13 +29,3 @@ export function sourceText(source: QuerySource, name?: string | null): string {
   const word = sourceWord(source);
   return name ? m.sourceNamed({ source: word, name }) : word;
 }
-
-/** `UTC+01:00`: the zone the page's times are in, from the browser. */
-export function zoneText(at: number): string {
-  const minutes = -new Date(at).getTimezoneOffset();
-  const sign = minutes < 0 ? "-" : "+";
-  const abs = Math.abs(minutes);
-  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
-  const mm = String(abs % 60).padStart(2, "0");
-  return `UTC${sign}${hh}:${mm}`;
-}

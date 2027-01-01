@@ -50,6 +50,10 @@ describe("Connect snippets", () => {
       expect(s).toMatch(/KRISHIV_TOKEN/);
     }
   });
+  it("is code only: what a person must know first stands on the page, not in a comment", () => {
+    for (const e of [E, { ...E, tls_root: "platform" as const }, { ...E, tls_root: "admin" as const }])
+      for (const k of ["pyspark", "jdbc", "flight_sql"] as const) expect(snippet(k, e)).not.toMatch(/^\s*(#|\/\/)/m);
+  });
   it("quotes a name for Python", () => {
     expect(snippet("pyspark", { ...E, spark_connect: 'a"b' })).toContain('"sc://a\\"b:443/;use_ssl=true;token="');
   });
@@ -63,7 +67,7 @@ describe("Connect snippets", () => {
     expect(ps).toContain(`ROOTS = open("${ROOTS_FILE}", "rb").read()`);
     expect(ps).toContain("grpc.ssl_channel_credentials(root_certificates=ROOTS)");
     expect(ps).toContain("SparkSession.builder.channelBuilder(");
-    expect(ps).toContain('KrishivChannel("sc://c3x.w7k.local.krishiv.test:443/;use_ssl=true;token="');
+    expect(ps).toMatch(/KrishivChannel\(\s*"sc:\/\/c3x\.w7k\.local\.krishiv\.test:443\/;use_ssl=true;token="/);
     expect(snippet("jdbc", p)).toContain(
       `jdbc:arrow-flight-sql://c3x-f.w7k.local.krishiv.test:443/?useEncryption=true&tlsRootCerts=${ROOTS_PATH}`,
     );
