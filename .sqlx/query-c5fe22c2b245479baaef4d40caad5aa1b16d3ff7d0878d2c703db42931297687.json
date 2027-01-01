@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT org_id, workspace_id, id FROM sandboxes\n         WHERE state IN ('destroyed', 'refused') AND local_uid IS NULL\n             AND state_since < to_timestamp($1::bigint / 1000000.0)\n         ORDER BY state_since LIMIT $2",
+  "query": "SELECT org_id, workspace_id, id FROM sandboxes s\n         WHERE state IN ('destroyed', 'refused') AND local_uid IS NULL\n             AND state_since < to_timestamp($1::bigint / 1000000.0)\n             AND (results_run IS NULL OR NOT EXISTS (\n                 SELECT FROM runs r\n                 WHERE r.org_id = s.org_id AND r.workspace_id = s.workspace_id\n                     AND r.id = s.results_run\n                     AND r.logs_removed_at IS NULL))\n         ORDER BY state_since LIMIT $2",
   "describe": {
     "columns": [
       {
@@ -49,5 +49,5 @@
       false
     ]
   },
-  "hash": "dd3784e9480f74453c71da3e8a328838930014dde5cb33e3c7c53848f2400070"
+  "hash": "c5fe22c2b245479baaef4d40caad5aa1b16d3ff7d0878d2c703db42931297687"
 }

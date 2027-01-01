@@ -114,6 +114,11 @@ pub const LOCAL_ENGINE_FOREIGN_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_F
 /// connects to public addresses only. The engine opens them to all its outbound connections, so name as little as the
 /// databases need. Needs [`LOCAL_ENGINE_FOREIGN_CATALOGS`] `true`.
 pub const LOCAL_ENGINE_FOREIGN_NETWORKS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_FOREIGN_NETWORKS";
+/// `true` when the binary takes a catalog's `option.metricViewsUrl` (0.4.0 or later), so a new member keeps metric
+/// views in the workspace's catalogs. `false` or unset for an older one, which refuses the option at start: a
+/// `CREATE VIEW ... WITH METRICS` in a workspace catalog is then refused. Only read with [`LOCAL_ENGINE_CATALOGS`]
+/// `true`.
+pub const LOCAL_ENGINE_METRIC_VIEWS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_METRIC_VIEWS";
 /// The members' directories (`<data dir>/computes`; required with the engine).
 pub const LOCAL_ROOT: &str = "KRISHIV_COMPUTES_LOCAL_ROOT";
 /// The ports members take, `first-last`, two each (required with the engine).
@@ -211,6 +216,10 @@ impl LocalComputes {
             set(LOCAL_ENGINE_FOREIGN_CATALOGS),
             set(LOCAL_ENGINE_FOREIGN_NETWORKS),
         )?;
+        let metric_views = match set(LOCAL_ENGINE_METRIC_VIEWS) {
+            None => false,
+            Some(text) => boolean(LOCAL_ENGINE_METRIC_VIEWS, &text)?,
+        };
         let ports_text = required(LOCAL_PORTS)?;
         let bad_ports = || {
             ServeError::Config(format!(
@@ -246,6 +255,7 @@ impl LocalComputes {
                 statements,
                 pipelines,
                 foreign,
+                metric_views,
             },
             local: LocalConfig {
                 root: PathBuf::from(required(LOCAL_ROOT)?),
@@ -357,6 +367,7 @@ impl KubernetesComputes {
                 statements: false,
                 pipelines: false,
                 foreign: None,
+                metric_views: false,
             },
             kubernetes: KubernetesConfig {
                 namespace,
@@ -1215,6 +1226,20 @@ mod tests {
         assert!(matches!(
             LocalComputes::from_vars(&vars(&on)),
             Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_PIPELINES)
+        ));
+        on.pop();
+        for (text, takes) in [("true", true), ("false", false), ("", false)] {
+            on.push((LOCAL_ENGINE_METRIC_VIEWS, text));
+            let computes = Computes::from_vars(&vars(&on))
+                .map_err(|e| e.to_string())?
+                .ok_or("no engine was read")?;
+            assert_eq!(computes.engine().metric_views, takes, "{text:?}");
+            on.pop();
+        }
+        on.push((LOCAL_ENGINE_METRIC_VIEWS, "1"));
+        assert!(matches!(
+            LocalComputes::from_vars(&vars(&on)),
+            Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_METRIC_VIEWS)
         ));
         on.pop();
         for (text, asks) in [("true", true), ("false", false), ("", false)] {

@@ -27,7 +27,7 @@ test.describe("Catalog explorer and object pages", () => {
     },
   });
 
-  test("a certified table says so beside its kind, and who certified it and why", async ({ page }) => {
+  test("a certified table says so beside its name, and who certified it and why", async ({ page }) => {
     await open(page, ORDER_PAGE, certified({}));
     const main = page.getByRole("main");
     await expect(main.locator(".k-badge", { hasText: /^Certified$/ })).toBeVisible();

@@ -393,10 +393,14 @@ impl std::fmt::Debug for Listings {
     }
 }
 
-/// What a round of [`Listings::get`] came to.
+/// What a listing is read from: the catalog's generation and its connection's version.
+type Source = (i64, i64);
+
+/// What a round of [`Listings::get`] came to. What is waited for has the source as it is now; the task itself may be
+/// one from before the connection changed.
 enum Asked {
     Here(Arc<Listing>),
-    Wait(Place),
+    Wait(Place, Source),
 }
 
 impl Listings {
@@ -496,13 +500,13 @@ impl Listings {
         by: Uuid,
     ) -> Result<Arc<Listing>, ApiError> {
         let until = Instant::now() + WAITS;
-        let mut why: Option<String> = None;
+        let mut why: Option<(String, Source)> = None;
         // A second round when the catalog or its connection changed while the first one waited. A failure is told
         // only after another look: it may be that of a read from before the change.
         for _ in 0..2 {
             let at = match self.ask(tenant, catalog, by).await? {
                 Asked::Here(listing) => return Ok(listing),
-                Asked::Wait(at) => at,
+                Asked::Wait(at, _) => at,
             };
             why = match timeout_at(until, self.ended(at)).await {
                 Ok(ended) => ended?,
@@ -511,7 +515,8 @@ impl Listings {
         }
         match self.ask(tenant, catalog, by).await? {
             Asked::Here(listing) => Ok(listing),
-            Asked::Wait(_) => Err(why.map_or_else(
+            // The failure of a read from before a change says nothing about what is there now.
+            Asked::Wait(_, now) => Err(why.filter(|(_, of)| *of == now).map_or_else(
                 || {
                     ApiError::new(
                         ErrorCode::Conflict,
@@ -520,7 +525,7 @@ impl Listings {
                     )
                     .with_hint("Try again. Browsing a database needs an install with one `platformd`.")
                 },
-                |why| failed(&why),
+                |(why, _)| failed(&why),
             )),
         }
     }
@@ -617,19 +622,21 @@ impl Listings {
         tasks::commit(tx).await?;
         // Without an open one, the one that was in the way ended just now.
         let id = open.unwrap_or(task.id);
-        Ok(Asked::Wait(Place { tenant, id }))
+        Ok(Asked::Wait(Place { tenant, id }, (generation, row.version)))
     }
 
-    /// Waits until the task has ended, outside any transaction, and answers why it failed, if it did.
-    async fn ended(&self, at: Place) -> Result<Option<String>, ApiError> {
+    /// Waits until the task has ended, outside any transaction, and answers why it failed and what it read
+    /// from, if it did.
+    async fn ended(&self, at: Place) -> Result<Option<(String, Source)>, ApiError> {
         loop {
             let told = self.told.notified();
             tokio::pin!(told);
             told.as_mut().enable();
             let mut tx = tasks::begin(&self.store, at.tenant).await?;
             let row = sqlx::query(
-                "SELECT state IN ('queued', 'claimed') AS open, deadline <= clock_timestamp() AS over, failure \
-                 FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+                "SELECT state IN ('queued', 'claimed') AS open, deadline <= clock_timestamp() AS over, failure, \
+                 generation, connection_version FROM connection_tasks \
+                 WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
             )
             .bind(at.tenant.org_id)
             .bind(at.tenant.workspace_id)
@@ -640,7 +647,12 @@ impl Listings {
             tasks::commit(tx).await?;
             let Some(row) = row else { return Ok(None) };
             if !row.try_get::<bool, _>("open").map_err(db_failed)? {
-                return row.try_get("failure").map_err(db_failed);
+                let Some(failure) = row.try_get("failure").map_err(db_failed)? else {
+                    return Ok(None);
+                };
+                let generation = row.try_get("generation").map_err(db_failed)?;
+                let version = row.try_get("connection_version").map_err(db_failed)?;
+                return Ok(Some((failure, (generation, version))));
             }
             if row.try_get("over").map_err(db_failed)? {
                 tasks::expire(&self.store, at).await?;

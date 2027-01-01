@@ -5,7 +5,8 @@
 //! A run is taken once: `runs.logs_removed_at` says its logs are gone, and a repair clears it. The logs of an
 //! organization with a legal hold stay while the hold does: the hold is read again under its lock, so one that is placed
 //! while the work goes on is kept too. The run's row is locked while its folder is deleted, so a repair waits, and what
-//! it writes is never taken.
+//! it writes is never taken. A run that got a file late (`runs.logs_late_at`) is passed over for an hour: the store may
+//! still be at a write that was given up on.
 //!
 //! A folder that cannot be deleted is logged and tried again an hour later; it holds up no other run. When the failure
 //! took [`SLOW`] or longer, the rest of its workspace waits for the next hour too, so that a store that hangs on one
@@ -110,6 +111,7 @@ impl LogRetention {
         sqlx::query_as(
             "SELECT r.org_id, r.workspace_id, r.id, r.ended_at::text AS ended_at FROM runs r \
              WHERE r.logs_removed_at IS NULL \
+               AND (r.logs_late_at IS NULL OR r.logs_late_at < now() - interval '1 hour') \
                AND r.ended_at < to_timestamp($1::bigint / 1000000.0) - $2 * interval '1 day' \
                AND ($3::text IS NULL OR (r.ended_at, r.id) > ($3::timestamptz, $4::uuid)) \
                AND NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = r.org_id AND h.lifted_at IS NULL) \
@@ -134,6 +136,7 @@ impl LogRetention {
         let still: Option<Uuid> = sqlx::query_scalar(
             "SELECT id FROM runs WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
                AND ended_at = $4::timestamptz AND logs_removed_at IS NULL \
+               AND (logs_late_at IS NULL OR logs_late_at < now() - interval '1 hour') \
                AND NOT EXISTS (SELECT 1 FROM legal_holds h WHERE h.org_id = $1 AND h.lifted_at IS NULL) \
              FOR NO KEY UPDATE SKIP LOCKED",
         )
