@@ -237,10 +237,10 @@ a load that the compute refuses is there as `compute.run`.
 
 ## Connections
 
-> **Draft.** The console and the API list, create, change and drop connections, and the [secrets](#store-a-password)
-> with their passwords. Nothing connects to the database yet. The API takes a [test](#test-one), but the part of the
-> data plane that runs it is not in this release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database cannot
-> be registered in the catalog with a connection yet.
+> **Draft.** The console and the API list, create, change and drop connections, and [store their
+> passwords](#store-a-password). Nothing connects to the database yet. The API takes a [test](#test-one), but the part of
+> the data plane that runs it is not in this release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database
+> cannot be registered in the catalog with a connection yet.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
 database, which user, and which secret holds the password. It belongs to a workspace. A connection is for reading; it
