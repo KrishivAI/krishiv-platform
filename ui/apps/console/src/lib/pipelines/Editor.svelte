@@ -11,6 +11,7 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/pipelines-edit.ts";
   import * as p from "#lib/i18n/gen/pipelines.ts";
+  import { leavesSession } from "#lib/session-over.ts";
   import "#lib/sql/sql.css";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -360,7 +361,7 @@
   let target: URL | null = null;
   let passing = false;
   beforeNavigate(({ willUnload, cancel, to }) => {
-    if (passing || !dirty) return;
+    if (passing || !dirty || leavesSession(to)) return;
     cancel();
     if (willUnload || !to) return;
     target = to.url;

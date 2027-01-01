@@ -73,20 +73,35 @@ function valueOf(p: Fields, d: Dashboard, c: Choices, now: number): Value | null
 
 const isPeriod = (name: string) => name === "time_from" || name === "time_to";
 
-/** What a name can stand in without being read: texts, names in backticks and comments, as the engine's lexer splits
- * them. One that does not end goes to the end of the text. Of a block comment (a hint, `/*+`, is none) only the start. */
+/** The words that a value may follow, as the engine has them (`parameter_markers` of its SQL parser): its reserved words,
+ * those that start a clause and its operators. After any other word, and after `END`, `:name` is a field. */
+const BEFORE_VALUE = new Set(
+  (
+    "all and anti any as authorization between both by call case cast check cluster collate collation collations " +
+    "column constraint create cross current_date current_path current_schema current_time current_timestamp " +
+    "current_user default distinct distribute div else escape except execute false fetch filter for foreign from " +
+    "full grant group having ilike in inner intersect interval into is join lateral leading left like limit minus " +
+    "natural not null offset on only or order outer overlaps pivot primary qualify recursive references regexp " +
+    "right rlike select semi session_user set some sort sql table tablesample then time to trailing union unique " +
+    "unknown unpivot user using values watermark when where window with within"
+  ).split(" "),
+);
+
+/** A text's parts as the engine's lexer splits them. A text, a name in backticks or a comment that does not end goes to
+ * the end. Of a block comment (a hint, `/*+`, is none) only the start. */
 const PARTS = new RegExp(
   [
     // `r'…'` has no escapes.
-    String.raw`(?<!\w)[rR](?:'[^']*'|"[^"]*")`,
-    String.raw`'(?:[^'\\]|\\[^])*(?:'|\\?$)|"(?:[^"\\]|\\[^])*(?:"|\\?$)`,
+    String.raw`(?<text>[rR](?:'[^']*'|"[^"]*")|'(?:[^'\\]|\\[^])*(?:'|\\?$)|"(?:[^"\\]|\\[^])*(?:"|\\?$))`,
     String.raw`\$(?<tag>[A-Za-z]*)\$[^]*?(?:\$\k<tag>\$|$)`,
-    "`[^`]*(?:`|$)",
-    String.raw`--[^\n]*`,
-    String.raw`(?<comment>/\*(?!\+))`,
-    String.raw`(?<![:\w]):(?<name>[A-Za-z_]\w*)`,
+    String.raw`(?<comment>--(?:\\\n|[^\n\r])*|(?<block>/\*(?!\+)))`,
+    // After a colon a name may stand in backticks.
+    String.raw`::|:\s*(?:(?<name>[\p{L}_][\p{L}\p{N}_]*)|` + "`(?<quoted>[^`]+)`)",
+    // What a value ends with: a name in backticks, a number with a point last, a bracket.
+    "(?<end>`[^`]*(?:`|$)|" + String.raw`\d+\.(?![\p{L}\p{N}_])|[)\]])`,
+    String.raw`(?<word>[\p{L}\p{N}_]+)|\S`,
   ].join("|"),
-  "g",
+  "gu",
 );
 
 /** Where the block comment that starts at `from` ends, with those in it, however deep. */
@@ -101,14 +116,26 @@ function commentEnd(sql: string, from: number): number {
   return sql.length;
 }
 
-/** The names a text reads values by (`:region`), those in its texts and comments left out. */
+/**
+ * The names a text reads values by (`:region`), those in its texts and comments left out. After a value `:name` is a
+ * field of it (`v:name`, `v[0] :name`), but a text goes on with the values after it (`'a' :b :c`).
+ */
 export function namesIn(sql: string): Set<string> {
   const names = new Set<string>();
   const parts = new RegExp(PARTS);
+  let before: "value" | "text" | null = null;
   for (let part = parts.exec(sql); part; part = parts.exec(sql)) {
-    const { name, comment } = part.groups ?? {};
-    if (name !== undefined) names.add(name);
-    if (comment !== undefined) parts.lastIndex = commentEnd(sql, part.index);
+    const { text, comment, block, name, quoted, end, word } = part.groups ?? {};
+    if (block !== undefined) parts.lastIndex = commentEnd(sql, part.index);
+    if (comment !== undefined) continue;
+    const read = name ?? quoted;
+    if (read !== undefined && before !== "value") names.add(read);
+    if (text !== undefined) before = "text";
+    else if (read === undefined || before !== "text") {
+      const last = name ?? word;
+      before =
+        end !== undefined || quoted !== undefined || (last && !BEFORE_VALUE.has(last.toLowerCase())) ? "value" : null;
+    }
   }
   return names;
 }

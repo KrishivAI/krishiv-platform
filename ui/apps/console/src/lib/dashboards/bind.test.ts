@@ -97,6 +97,31 @@ describe("namesIn", () => {
     ])
       expect([...namesIn(sql)], sql).toEqual(["a"]);
   });
+  it("knows a field of a value from a value read by name, as the engine does", () => {
+    for (const sql of [
+      "SELECT v:x, t.v:x.y, v :x, v : x FROM t",
+      "SELECT `v`:x, t.`a``b`:x",
+      "SELECT v[0]:x, f(v):x, (v) /* :y */ :x",
+      "SELECT 1:x, 1. :x, v:x:y",
+      "SELECT CASE WHEN a THEN b END:x",
+      "SELECT größe:x",
+      "SELECT 1 -- a \\\n :x",
+    ])
+      expect([...namesIn(sql)], sql).toEqual([]);
+    for (const sql of [
+      "SELECT v:x, :a",
+      "SELECT b FROM t WHERE b > :a LIMIT 1",
+      "SELECT 7 div :a, b RLIKE :a",
+      "SELECT /*+ BROADCAST(t) */ :a",
+      "SELECT 'x' :a, \"v\":a",
+      "SELECT : a, :`a`",
+      "SELECT m[:a], (:a), -:a, b::int + :a",
+      "SELECT :a :x",
+      "SELECT $$x$$ :a",
+    ])
+      expect([...namesIn(sql)], sql).toEqual(["a"]);
+    expect([...namesIn("SELECT '{}' :a :b")]).toEqual(["a", "b"]);
+  });
 });
 
 describe("withValues", () => {
