@@ -157,7 +157,11 @@ impl Notebooks {
         let (presented, caller, facts) = self.presented(&request.file_id, &request.ticket).await?;
         match request.verb {
             NotebookFileVerb::Read => self
-                .authorize_read(caller, presented.workspace, &facts, recorder)
+                .authorize_read(caller, presented.workspace, &facts, Some(recorder))
+                .await
+                .map(NotebookFileAnswer::Read),
+            NotebookFileVerb::Check => self
+                .authorize_read(caller, presented.workspace, &facts, None)
                 .await
                 .map(NotebookFileAnswer::Read),
             NotebookFileVerb::Write => self
@@ -172,15 +176,20 @@ impl Notebooks {
         caller: Caller,
         workspace: Uuid,
         facts: &FileFacts,
-        recorder: Recorder,
+        recorder: Option<Recorder>,
     ) -> Result<NotebookFileRead, ApiError> {
-        let read = self
-            .contents
-            .read_url(&caller, workspace, facts, URL_SECONDS, &recorder.by(caller))
-            .await?;
+        // With no recorder this is `check`: no URL, and no download recorded.
+        let read = match recorder {
+            Some(recorder) => {
+                self.contents
+                    .read_url(&caller, workspace, facts, URL_SECONDS, &recorder.by(caller))
+                    .await?
+            }
+            None => self.contents.current(&caller, workspace, facts).await?,
+        };
         Ok(NotebookFileRead {
             url: read.url,
-            volume: facts.volume_name,
+            volume: facts.volume_name.clone(),
             volume_id: VolumeId::from_uuid(facts.volume).to_string(),
             path: read.path,
             size: read.size,

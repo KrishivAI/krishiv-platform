@@ -24,13 +24,15 @@ use uuid::Uuid;
 
 use super::wire::{
     Compute, ComputeList, Effective, Endpoints, EndpointsNote, LastFailure, LimitEnforcement,
-    Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
+    Privilege, StartWaiting, StatementsCapability, StatementsUnavailable, TlsRoot,
 };
-use super::{ComputeApi, caller, internal, invalid};
+use super::{ComputeApi, ComputeRules, caller, internal, invalid};
 use crate::auto::Auto;
+use crate::claims::START_WAITING;
 use crate::compute_state::{DesiredState, LiveMember, PageState, StopReason};
+use crate::engine::{self, Channel};
 use crate::home::{REGISTERED_FRESH_SECONDS, page_state, page_word, parsed};
-use crate::member::MemberState;
+use crate::member::{MemberState, StateReason};
 use crate::settings::{Limits, Profile};
 use crate::statement_token::capability;
 
@@ -97,6 +99,11 @@ struct Member {
     groups_version: Option<String>,
     ready_us: Option<i64>,
     idle_us: Option<i64>,
+    /// A member that waits for a user of the range, whose word `start_waiting` gives.
+    user_freeing: bool,
+    /// The text and the time of the member's newest event, while that says that its start waits.
+    waits_for: Option<String>,
+    waits_us: Option<i64>,
 }
 
 /// The newest ended member of a compute, when it failed.
@@ -116,16 +123,26 @@ type Members = (Vec<Member>, Vec<Failed>, Vec<Uuid>);
 async fn members(tx: &mut TenantTx, org_id: Uuid, ids: &[Uuid]) -> Result<Members, StoreError> {
     let live = sqlx::query_as!(
         Member,
-        "SELECT compute_id, state, accepts_new, engine_version, client_endpoints::text AS client_endpoints, \
-                groups_version, \
-                (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, \
-                (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us \
-         FROM compute_members \
-         WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
-           AND compute_id = ANY($2::uuid[]) AND state NOT IN ('stopped', 'failed') \
-         ORDER BY compute_id, id",
+        "SELECT m.compute_id, m.state, m.accepts_new, m.engine_version, \
+                m.client_endpoints::text AS client_endpoints, m.groups_version, \
+                (extract(epoch FROM m.ready_at) * 1000000)::bigint AS ready_us, \
+                (extract(epoch FROM m.idle_since) * 1000000)::bigint AS idle_us, \
+                coalesce(m.state_reason = $4 AND m.local_uid IS NULL, false) AS \"user_freeing!\", \
+                CASE WHEN e.reason = $3 THEN e.message END AS waits_for, \
+                CASE WHEN e.reason = $3 THEN (extract(epoch FROM e.at) * 1000000)::bigint END AS waits_us \
+         FROM compute_members m \
+         LEFT JOIN LATERAL ( \
+             SELECT reason, message, at FROM compute_events \
+             WHERE m.state = 'pending' AND org_id = m.org_id AND workspace_id = m.workspace_id \
+               AND compute_id = m.compute_id AND member_id = m.id \
+             ORDER BY seq DESC LIMIT 1) e ON true \
+         WHERE m.org_id = $1 AND m.workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid \
+           AND m.compute_id = ANY($2::uuid[]) AND m.state NOT IN ('stopped', 'failed') \
+         ORDER BY m.compute_id, m.id",
         org_id,
         ids,
+        START_WAITING,
+        StateReason::LocalUserFreeing.as_str(),
     )
     .fetch_all(&mut **tx)
     .await?;
@@ -239,14 +256,27 @@ fn member_endpoints(
 
 /// The wire form of a compute with no member yet (a create's answer).
 pub(super) fn wire_new(
+    rules: &ComputeRules,
     row: Row,
     privileges: Vec<Privilege>,
     owner: super::ComputePrincipal,
 ) -> Result<Compute, HttpError> {
-    wire(row, &[], None, privileges, owner)
+    wire(rules, row, &[], None, privileges, owner)
+}
+
+/// The shipped version a member of `row` runs when it is not one `row`'s setting names.
+fn engine_fallback(rules: &ComputeRules, row: &Row) -> Option<String> {
+    let shipped = rules
+        .engines
+        .as_ref()?
+        .channel(Channel::Stable)?
+        .to_string();
+    (row.backend != "registered" && !engine::meets(&shipped, &row.engine_setting))
+        .then_some(shipped)
 }
 
 fn wire(
+    rules: &ComputeRules,
     row: Row,
     live: &[&Member],
     last_failed: Option<&Failed>,
@@ -274,6 +304,7 @@ fn wire(
                 m.engine_version.as_deref(),
             )
     });
+    let engine_fallback = engine_fallback(rules, &row);
     let mut compute = Compute {
         id: ComputeId::from_uuid(row.id).to_string(),
         name: row.name,
@@ -296,6 +327,7 @@ fn wire(
         health_reason: None,
         records_reason: None,
         last_failure: None,
+        start_waiting: None,
         trusts_install_root: None,
         trust_stale: None,
         start_refusal: row.start_refusal,
@@ -306,6 +338,7 @@ fn wire(
         statements: StatementsCapability::unavailable(StatementsUnavailable::NoMember),
         wake: None,
         engine_setting: row.engine_setting,
+        engine_fallback,
         engine_version: None,
         spark_version: row.spark_version,
         idle_timeout: own_idle,
@@ -375,6 +408,21 @@ fn wire(
                 .unwrap_or_else(|| MemberState::Failed.as_str().to_owned()),
             message: f.message.clone().filter(|m| !m.is_empty()),
             at: time(f.at_us, "last_failure.at")?.to_string(),
+        });
+    }
+    if let Some((m, message, us)) = live
+        .iter()
+        .find_map(|m| Some((m, m.waits_for.as_ref()?, m.waits_us?)))
+    {
+        compute.start_waiting = Some(StartWaiting {
+            reason: if m.user_freeing {
+                StateReason::LocalUserFreeing.as_str()
+            } else {
+                "backend_unavailable"
+            }
+            .to_owned(),
+            message: message.clone(),
+            since: time(us, "start_waiting.since")?.to_string(),
         });
     }
     let serving = live
@@ -466,7 +514,7 @@ async fn answer(
         let own: Vec<&Member> = live.iter().filter(|m| m.compute_id == row.id).collect();
         let last_failed = failed.iter().find(|f| f.compute_id == row.id);
         let records_full = full.contains(&row.id);
-        let mut compute = wire(row, &own, last_failed, rights, owner)?;
+        let mut compute = wire(&api.rules, row, &own, last_failed, rights, owner)?;
         compute.records_reason = records_full.then(|| RECORDS_BUFFER_FULL.to_owned());
         items.push(compute);
     }

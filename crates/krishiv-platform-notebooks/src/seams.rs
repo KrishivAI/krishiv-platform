@@ -65,8 +65,8 @@ pub trait Files: Send + Sync + 'static {
 /// A file's current version and where its bytes are read.
 #[derive(Clone)]
 pub struct ContentsRead {
-    /// Reads the bytes with no credentials.
-    pub url: String,
+    /// Reads the bytes with no credentials; `None` from [`Contents::current`].
+    pub url: Option<String>,
     /// The path in the volume.
     pub path: String,
     /// The bytes of the version.
@@ -150,6 +150,15 @@ pub trait Contents: Send + Sync + 'static {
         recorder: &'a Recorder,
     ) -> SeamFuture<'a, ContentsRead>;
 
+    /// The file's current version and path, as [`Contents::read_url`] gives them but with no URL and nothing
+    /// recorded. The same rights are the caller's to check.
+    fn current<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        file: &'a FileFacts,
+    ) -> SeamFuture<'a, ContentsRead>;
+
     /// Cuts the handle of a save in `tx`: a stale `base` is `409 KRISHIV_NOTEBOOK_CHANGED`. The head is replaced
     /// without keeping it when this person saved a kept version under a minute ago.
     fn cut_save<'a>(
@@ -223,6 +232,15 @@ impl Contents for NoContents {
         _file: &'a FileFacts,
         _seconds: u32,
         _recorder: &'a Recorder,
+    ) -> SeamFuture<'a, ContentsRead> {
+        Box::pin(async { Err(no_storage("opened")) })
+    }
+
+    fn current<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _workspace: Uuid,
+        _file: &'a FileFacts,
     ) -> SeamFuture<'a, ContentsRead> {
         Box::pin(async { Err(no_storage("opened")) })
     }
