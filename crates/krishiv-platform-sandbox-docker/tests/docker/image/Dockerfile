@@ -7,3 +7,5 @@ FROM python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9
 ENV LLVM_PROFILE_FILE=/dev/null
 COPY agent files proxy /opt/krishiv/
 RUN mkdir /srv/real && ln -s /srv/real /srv/link
+# Not root by default; the backend sets the user of each container itself (`container_body`).
+USER 65534:65534
