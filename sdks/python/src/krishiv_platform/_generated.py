@@ -3980,7 +3980,6 @@ class RotationStarted(Operation):
     """A rotation that began."""
 
     shared_with: Required[list[str]]
-    shared_with_others: Required[int]
 
 
 class RuleCoverage(TypedDict):

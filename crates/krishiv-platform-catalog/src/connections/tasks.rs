@@ -716,6 +716,19 @@ impl TaskExpiry {
     async fn expire(&self, at: Place) -> Result<(), ApiError> {
         let Place { tenant, id } = at;
         let mut tx = begin(&self.store, tenant).await?;
+        // The end of a rotation locks the connection. A claim locks it before the task, so this does too: the other way
+        // round, each could wait for the other.
+        sqlx::query(
+            "SELECT 1 FROM connection_tasks t JOIN connections c ON c.org_id = t.org_id \
+             AND c.workspace_id = t.workspace_id AND c.id = t.connection_id \
+             WHERE t.org_id = $1 AND t.workspace_id = $2 AND t.id = $3 AND t.rotates FOR SHARE OF c",
+        )
+        .bind(tenant.org_id)
+        .bind(tenant.workspace_id)
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(db_failed)?;
         let row = sqlx::query(
             "SELECT state FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
              AND state IN ('queued', 'claimed') AND deadline <= clock_timestamp() FOR UPDATE",

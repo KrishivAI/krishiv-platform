@@ -2783,7 +2783,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret, and `USE` on the workspace. Every connection with the same secret gets the new password; the answer names the others, which are not tested. The password for replication is not rotated here. `Idempotency-Key` is ignored, so that nothing of the password is kept: a repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute. */
+        /** Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret, and `USE` on the workspace. Every connection with the same secret gets the new password and is not tested with it; the answer names those that the caller manages. The password for replication is not rotated here. A repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute. */
         post: operations["rotate_connection"];
         delete?: never;
         options?: never;
@@ -12973,12 +12973,11 @@ export interface components {
         /** @description A rotation that began. */
         RotationStarted: components["schemas"]["Operation"] & {
             /**
-             * @description The other connections with the same secret, by name, at most 20 of them. They get the new password too, and
-             *     it is not tested for them.
+             * @description The other connections with the same secret that the caller manages, by name, at most 20 of them. They get the
+             *     new password too, and it is not tested for them. Connections that the caller does not manage may have the secret
+             *     as well; the answer does not say so.
              */
             shared_with: string[];
-            /** @description How many more connections have the same secret and are not named. */
-            shared_with_others: number;
         };
         /** @description How many failures the rules explained, by week. */
         RuleCoverage: {
@@ -15978,8 +15977,6 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -16094,8 +16091,6 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -24646,8 +24641,6 @@ export interface operations {
         parameters: {
             query?: never;
             header: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
                 /** @description The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`). */
                 "If-Match": string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */

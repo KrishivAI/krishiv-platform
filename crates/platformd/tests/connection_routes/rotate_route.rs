@@ -336,6 +336,57 @@ async fn a_change_that_has_not_committed_is_waited_for() -> TestResult {
     Ok(())
 }
 
+/// A claim locks the connection and then the task. The expiry waits for the connection without the task in its hands, or
+/// the two would wait for each other.
+#[tokio::test]
+async fn an_expiry_waits_for_the_connection_before_it_takes_the_task() -> TestResult {
+    let b = bench().await?;
+    let id = b.rotating().await?;
+    b.edit(
+        "UPDATE connection_tasks SET deadline = now() - interval '1 second' WHERE id = $1",
+        id,
+    )
+    .await?;
+    let mut admin = b.w.db.connect_admin().await?;
+    let mut claim = admin.begin().await?;
+    sqlx::query("SELECT 1 FROM connections WHERE id = $1 FOR UPDATE")
+        .bind(uuid_of(&b.path)?)
+        .execute(&mut *claim)
+        .await?;
+    let house = async { b.keep_house().await };
+    let take = async {
+        let mut watch = b.w.db.connect_admin().await?;
+        for _ in 0..500 {
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() \
+                 AND wait_event_type = 'Lock' AND query LIKE '%connections%FOR SHARE%')",
+            )
+            .fetch_one(&mut watch)
+            .await?;
+            if waits {
+                // `NOWAIT`: fails at once when the expiry has the task.
+                let taken =
+                    sqlx::query("SELECT 1 FROM connection_tasks WHERE id = $1 FOR UPDATE NOWAIT")
+                        .bind(id)
+                        .execute(&mut *claim)
+                        .await;
+                claim.rollback().await?;
+                taken?;
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        Err(Box::<dyn Error>::from(
+            "the expiry did not wait for the connection",
+        ))
+    };
+    let (kept_house, taken) = tokio::join!(house, take);
+    taken?;
+    kept_house?;
+    b.assert_failed(id, "KRISHIV_CONNECTION_NO_WORKER").await?;
+    b.assert_old().await
+}
+
 #[tokio::test]
 async fn a_replaced_password_is_a_change_whatever_the_test_said() -> TestResult {
     let b = bench().await?;
@@ -344,7 +395,11 @@ async fn a_replaced_password_is_a_change_whatever_the_test_said() -> TestResult 
     assert_eq!(b.claim(ONE).await?, Some(id));
     assert_eq!(b.resolve(id, ONE).await?.0, StatusCode::OK);
     b.rotate("third").await?;
-    let refused = json!([{"name": "sign_in", "result": "failed", "reason": "credentials_refused"}]);
+    let refused = json!([
+        {"name": "reach", "result": "passed"},
+        {"name": "tls", "result": "passed"},
+        {"name": "login", "result": "failed", "reason": "auth_failed", "sqlstate": "28P01"},
+    ]);
     assert_eq!(
         b.finish(id, ONE, refused.clone()).await?,
         StatusCode::NO_CONTENT

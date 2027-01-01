@@ -17895,21 +17895,15 @@
           {
             "properties": {
               "shared_with": {
-                "description": "The other connections with the same secret, by name, at most 20 of them. They get the new password too, and\nit is not tested for them.",
+                "description": "The other connections with the same secret that the caller manages, by name, at most 20 of them. They get the\nnew password too, and it is not tested for them. Connections that the caller does not manage may have the secret\nas well; the answer does not say so.",
                 "items": {
                   "type": "string"
                 },
                 "type": "array"
-              },
-              "shared_with_others": {
-                "description": "How many more connections have the same secret and are not named.",
-                "minimum": 0,
-                "type": "integer"
               }
             },
             "required": [
-              "shared_with",
-              "shared_with_others"
+              "shared_with"
             ],
             "type": "object"
           }
@@ -24372,18 +24366,6 @@
         "operationId": "change_my_password",
         "parameters": [
           {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
@@ -24593,18 +24575,6 @@
       "post": {
         "operationId": "add_totp_finish",
         "parameters": [
-          {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
           {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
@@ -41421,18 +41391,6 @@
             }
           },
           {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
             "description": "The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`).",
             "in": "header",
             "name": "If-Match",
@@ -41616,7 +41574,7 @@
             }
           }
         },
-        "summary": "Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret, and `USE` on the workspace. Every connection with the same secret gets the new password; the answer names the others, which are not tested. The password for replication is not rotated here. `Idempotency-Key` is ignored, so that nothing of the password is kept: a repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute.",
+        "summary": "Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret, and `USE` on the workspace. Every connection with the same secret gets the new password and is not tested with it; the answer names those that the caller manages. The password for replication is not rotated here. A repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute.",
         "x-krishiv-needs": {
           "resource_kind": "connection",
           "verb": "manage"
