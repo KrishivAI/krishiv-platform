@@ -3,6 +3,7 @@
 <!-- The pipeline editor: the files, the open file, the datasets of the last check and its problems. A save makes a new
      version of all files; a check and a deploy work on the saved version, so both save first. -->
 <script lang="ts">
+  import { leavesSession } from "#lib/session-over.ts";
   import { onDestroy, tick, untrack } from "svelte";
   import { beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -13,7 +14,6 @@
   import * as c from "#lib/i18n/gen/pipelines-change.ts";
   import * as m from "#lib/i18n/gen/pipelines-edit.ts";
   import * as p from "#lib/i18n/gen/pipelines.ts";
-  import { leavesSession } from "#lib/session-over.ts";
   import "#lib/sql/sql.css";
   import SqlEditor from "#lib/sql/SqlEditor.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -394,6 +394,7 @@
   let target: URL | null = null;
   let passing = false;
   beforeNavigate(({ willUnload, cancel, to }) => {
+    // After a sign-out the browser must not ask either: the page would stay for whoever is next.
     if (passing || !dirty || leavesSession(to)) return;
     // Between the files and the change of this pipeline nothing is lost.
     if (!willUnload && to?.url.pathname === page.url.pathname) return;

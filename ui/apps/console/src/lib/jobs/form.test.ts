@@ -996,6 +996,35 @@ describe("rebase: a save after someone else's", () => {
       if (!("statements" in edit)) expect(tasks.find((t) => t.key === "mine")).toMatchObject({ ...guard, ...edit });
     },
   );
+  it.each([
+    [
+      "behind a condition",
+      { after: ["gate", "prep"], when: { gate: true } },
+      { after: ["gate"], when: { gate: true } },
+    ],
+    ["behind a step", { after: ["gate", "prep"] }, { after: ["gate"] }],
+  ])("keeps what was changed here %s when they renamed the step and gave its name here to another", (_, mine, got) => {
+    const before = structuredClone(JOB);
+    const src = { kind: "sql" as const, statements: ["INSERT INTO t SELECT 1"] };
+    const prep = { key: "prep", kind: "sql" as const, statements: ["SELECT 0"] };
+    const gate = {
+      key: "gate",
+      kind: "condition" as const,
+      expression: "tasks.prep.state == 'succeeded'",
+      after: ["prep"],
+    };
+    before.definition.tasks = [prep, gate, { key: "src", ...src, ...mine }];
+    const on = structuredClone(before);
+    on.definition.tasks = [prep, gate, { key: "got", ...src, ...got }, { key: "mine", ...src, retries: 4 }];
+    const v = jobForm(before);
+    Object.assign(v.tasks[2]!, { key: "mine", statements: ["INSERT INTO t SELECT 9"] });
+    settleKeys(v);
+    const { values, said } = rebased(v, before, on);
+    const { tasks } = definitionOf(values);
+    expect(tasks.filter((t) => t.statements?.[0]?.endsWith("9"))).toMatchObject([mine]);
+    expect(tasks.filter((t) => t.statements?.[0]?.endsWith("1"))).toHaveLength(2);
+    expect(said).toContain("no step mine any more");
+  });
   it("has a step once that both added alike, when a name is there twice or the names stand in another order", () => {
     const before = structuredClone(JOB);
     before.definition.tasks = [
