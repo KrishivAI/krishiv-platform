@@ -99,7 +99,7 @@ use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
 use krishiv_platform_jobs::task_log::LogStore;
 use krishiv_platform_mail::Sender;
-use krishiv_platform_outbound::Rules;
+use krishiv_platform_outbound::{Http, Rules};
 use krishiv_platform_records::queries::Queries;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_sandboxes::seams::Results;
@@ -421,7 +421,7 @@ async fn prepare(
     let auth = auth.with_mailer(OrgMailer::new(
         Sender::new(Rules {
             egress: config.egress.clone(),
-            allow_http: false,
+            http: Http::Never,
         }),
         root_keys.as_ref().map(|root_keys| {
             Arc::new(RootMailPasswords(Arc::clone(root_keys))) as Arc<dyn PasswordSealer>
