@@ -60,8 +60,8 @@ pub(super) struct State {
     pub printed: Vec<&'static str>,
     /// What comes only once the agent was told to stop.
     pub printed_last: Vec<&'static str>,
-    /// The agent was told to stop: the output is complete.
-    pub agent_gone: bool,
+    /// The sandboxes whose agent was told to stop: their output is complete.
+    pub gone: BTreeSet<SandboxId>,
     /// The backend does not read the output.
     pub output_fails: bool,
     /// The backend does not answer for the output while this is set.
@@ -129,7 +129,7 @@ impl World {
             lose_first: false,
             printed: Vec::new(),
             printed_last: Vec::new(),
-            agent_gone: false,
+            gone: BTreeSet::new(),
             output_fails: false,
             output_hangs: false,
             log: Vec::new(),
@@ -313,7 +313,8 @@ impl SandboxBackend for FakeBackend {
             return Err(SandboxError::NotFound);
         }
         let from: usize = from.map_or(0, |place| place.0.parse().unwrap_or(0));
-        let last = state.printed_last.iter().filter(|_| state.agent_gone);
+        let complete = state.gone.contains(&id);
+        let last = state.printed_last.iter().filter(|_| complete);
         let all: Vec<&str> = state.printed.iter().chain(last).copied().collect();
         let mut next = from;
         let pieces = all.get(from..).unwrap_or_default().chunks(2).map(|lines| {
@@ -332,7 +333,7 @@ impl SandboxBackend for FakeBackend {
         });
         Ok(Output {
             pieces: pieces.collect(),
-            complete: state.agent_gone,
+            complete,
         })
     }
 }
@@ -345,7 +346,7 @@ impl Agents for FakeAgents {
     fn connect<'a>(
         &'a self,
         channel: &'a Endpoint,
-        _: SandboxId,
+        id: SandboxId,
         credential: Credential,
     ) -> SeamFuture<'a, Box<dyn Agent>, AgentError> {
         Box::pin(async move {
@@ -356,7 +357,7 @@ impl Agents for FakeAgents {
                 return Err(AgentError::Unavailable("not a socket".to_owned()));
             };
             let mut state = self.0.state();
-            if state.agent_down || state.agent_gone {
+            if state.agent_down || state.gone.contains(&id) {
                 return Err(AgentError::Unavailable("no answer".to_owned()));
             }
             match credential {
@@ -383,7 +384,7 @@ impl Agents for FakeAgents {
                     }
                 }
             }
-            Ok(Box::new(FakeAgent(self.0.clone())) as Box<dyn Agent>)
+            Ok(Box::new(FakeAgent(self.0.clone(), id)) as Box<dyn Agent>)
         })
     }
 
@@ -408,14 +409,14 @@ impl Agents for FakeAgents {
     fn get_file<'a>(
         &'a self,
         _: &'a Endpoint,
-        _: SandboxId,
+        id: SandboxId,
         path: &'a HomePath,
         max_size: u64,
     ) -> SeamFuture<'a, Option<Vec<u8>>, AgentError> {
         Box::pin(async move {
             let mut state = self.0.state();
             state.said.push(format!("get {}", path.as_str()));
-            if state.agent_gone {
+            if state.gone.contains(&id) {
                 return Err(AgentError::Unavailable("no answer".to_owned()));
             }
             state.lost(path)?;
@@ -515,7 +516,7 @@ impl Results for FakeResults {
     }
 }
 
-struct FakeAgent(World);
+struct FakeAgent(World, SandboxId);
 
 impl Agent for FakeAgent {
     fn put_identity(&mut self, identity: PutIdentity) -> SeamFuture<'_, (), AgentError> {
@@ -542,7 +543,7 @@ impl Agent for FakeAgent {
         Box::pin(async move {
             let mut state = self.0.state();
             state.said.push("stop".to_owned());
-            state.agent_gone = true;
+            state.gone.insert(self.1);
             Ok(state.status.clone())
         })
     }

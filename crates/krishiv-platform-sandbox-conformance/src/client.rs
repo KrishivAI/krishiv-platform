@@ -227,11 +227,14 @@ impl<'a, H: Harness> Agent<'a, H> {
         request: DataRequest,
     ) -> Result<Connection, ConformanceFailure> {
         let mut connection = Connection::connect(self.h, step, self.channel, self.files).await?;
+        // The manager proves itself on this channel too.
+        let control = matches!(self.files, Caller::Control)
+            .then(|| Sensitive::new(self.control_credential()));
         connection
             .send(&DataRequest::Open(OpenData {
                 version: VERSION,
                 sandbox: self.sandbox.clone(),
-                control: None,
+                control,
             }))
             .await?;
         let reply: DataReply = connection.next().await?;
