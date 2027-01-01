@@ -434,6 +434,42 @@ async fn another_modules_read_gets_the_recorded_etag_and_a_look_gets_the_writer(
 }
 
 #[tokio::test]
+async fn a_read_of_a_staged_object_gets_that_objects_etag() -> TestResult {
+    // The path still holds an older object, with an `ETag` of its own.
+    const OLDER: &str = "UPDATE volume_files SET copied_etag = 'e0' \
+         WHERE volume_id = $1 AND path = 'raw/a.csv'";
+    let v = volume().await?;
+    person(&v).await?;
+    write(&v, "raw/a.csv").await?;
+    soon(&v, OLDER).await?;
+    let files = Files::new(
+        v.db.store.clone(),
+        Arc::new(StaticBackend::new(s3_store()?)),
+        Arc::new(holds::HoldsAll),
+    );
+    let caller = Caller {
+        org_id: v.org,
+        principal_id: v.person,
+    };
+    let (mut parts, ()) = Request::builder().extension(caller).body(())?.into_parts();
+    let recorder = Recorder::from_request_parts(&mut parts, &()).await?;
+    let (read, etag) = files
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, &recorder)
+        .await?;
+    assert!(read.url.contains("/.staging/"), "{}", read.url);
+    assert_eq!(etag.as_deref(), Some("e1"));
+
+    // The handle goes while its copy is still to be made: the older object's `ETag` does not stand in.
+    soon(&v, "DELETE FROM file_write_handles WHERE file_id IN (SELECT id FROM volume_files WHERE volume_id = $1)")
+        .await?;
+    let refused = files
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, &recorder)
+        .await;
+    assert!(refused.is_err(), "a staged object with no ETag was read");
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_read_waits_two_seconds_for_a_copy_then_names_the_staged_object() -> TestResult {
     let v = volume().await?;
     person(&v).await?;

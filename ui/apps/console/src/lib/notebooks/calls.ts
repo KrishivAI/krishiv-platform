@@ -74,6 +74,8 @@ export type RelayNotebook = {
   version_token?: string;
   /** An earlier version, or a notebook of a newer format than the relay writes. */
   read_only?: boolean;
+  /** Read-only because the relay cannot save any notebook yet. */
+  saving_unavailable?: boolean;
   /** The file's size in bytes (the 16 MiB cap is on it). */
   size: number;
   stored_outputs?: boolean;

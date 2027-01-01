@@ -24,7 +24,6 @@ use krishiv_platform_api::{Caller, new_support_id};
 use krishiv_platform_catalog::names::name_key;
 use krishiv_platform_catalog::volumes::api::FileEntry;
 use krishiv_platform_catalog::volumes::commit_read::{CommitError, Target, commit_open};
-use krishiv_platform_catalog::volumes::files::find;
 use krishiv_platform_catalog::volumes::handles::{self, Cut, HandleError, void_older_generations};
 use krishiv_platform_catalog::volumes::path::FilePath;
 use krishiv_platform_catalog::volumes::route::Files as VolumeFiles;
@@ -865,6 +864,7 @@ mod tests {
             id: file,
             volume,
             path: "/Volumes/nb/s/notes/a.ipynb".to_owned(),
+            volume_name: "nb.s.notes".to_owned(),
             may_write: true,
         };
         Ok((caller, ws, facts, base))

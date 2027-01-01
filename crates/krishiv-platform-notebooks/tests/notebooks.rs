@@ -724,10 +724,12 @@ async fn only_who_holds_the_edit_saves() -> TestResult {
     // Bob asks to take over: Ann gets one last save, on a short handle.
     let (status, answer) = world.take_over(bob).await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
-    // A save that got no URL is not that last one.
+    // A save that got no URL is not that last one. A handle just cut is open.
+    world.fakes.with(|around| around.saving = true);
     world.fakes.with(|around| around.unsigned = true);
     let (status, answer) = world.save("anns", base).await?;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{answer}");
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(answer["error"]["code"], "not_ready", "{answer}");
     world.fakes.with(|around| around.unsigned = false);
     let (status, answer) = world.save("anns", base).await?;
     assert_eq!(status, StatusCode::OK, "{answer}");
@@ -736,6 +738,7 @@ async fn only_who_holds_the_edit_saves() -> TestResult {
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
 
     // Once that save has ended the edit is Bob's, and Ann's ticket is of an old generation.
+    world.fakes.with(|around| around.saving = false);
     world.edits("bobs", bob).await?;
     let (status, answer) = world.save("anns", base).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");

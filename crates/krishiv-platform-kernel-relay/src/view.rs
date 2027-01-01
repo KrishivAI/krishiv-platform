@@ -77,6 +77,9 @@ pub struct NotebookView {
     /// The page cannot save this: an earlier version, a file that is too large, or one of a newer format.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// Why it is read-only: the relay cannot save any notebook yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub saving_unavailable: bool,
     /// Who wrote the version.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub written_by: Option<Writer>,
@@ -99,6 +102,12 @@ impl std::fmt::Debug for NotebookView {
 }
 
 impl NotebookView {
+    /// Marks the notebook read-only because no save of it would be kept.
+    pub const fn without_saving(&mut self) {
+        self.read_only = true;
+        self.saving_unavailable = true;
+    }
+
     /// The answer for a file's bytes.
     ///
     /// # Errors
@@ -129,6 +138,7 @@ impl NotebookView {
             path: place.path,
             read_only: version_token.is_none() || document.read_only().is_some(),
             version_token,
+            saving_unavailable: false,
             size: bytes.len(),
             stored_outputs: document.has_stored_outputs(),
             written_by: place.written_by,
