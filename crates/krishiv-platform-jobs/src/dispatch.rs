@@ -70,15 +70,16 @@ const SESSION_OPEN: &str = concat!(
 );
 
 /// Whether an attempt of an earlier run of `a`'s job has ended and its sandbox is not confirmed gone: `a` waits for it,
-/// so two runs of a job do not run side by side after the first one has ended. Backfills neither wait nor are waited
-/// for.
+/// so two runs of a job do not run side by side after the first one has ended. A repair queues its run anew, behind
+/// `a`'s; what the passes before it left open is waited for all the same. Backfills neither wait nor are waited for.
 const SANDBOX_OPEN: &str = "EXISTS (SELECT 1 FROM runs me \
       JOIN task_attempts p ON p.org_id = me.org_id AND p.workspace_id = me.workspace_id \
       JOIN runs o ON o.org_id = p.org_id AND o.workspace_id = p.workspace_id AND o.id = p.run_id \
       WHERE me.org_id = a.org_id AND me.workspace_id = a.workspace_id AND me.id = a.run_id \
         AND p.session_closed_at IS NULL AND p.executor_ref IS NOT NULL AND p.task_kind IN ('python', 'container') \
         AND p.state NOT IN ('pending', 'waiting', 'running') AND p.close_waived_at IS NULL \
-        AND o.job_id = me.job_id AND (o.queued_at, o.id) < (me.queued_at, me.id) \
+        AND o.job_id = me.job_id AND o.id <> me.id \
+        AND ((o.queued_at, o.id) < (me.queued_at, me.id) OR p.repair_pass < o.repair_pass) \
         AND o.trigger_kind <> 'backfill' AND me.trigger_kind <> 'backfill')";
 
 /// The oldest active run of the job before run `r`, when `r` waits behind active runs (the Trigger's mark).

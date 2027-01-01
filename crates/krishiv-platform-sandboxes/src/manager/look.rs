@@ -7,7 +7,7 @@ use std::time::Duration;
 use krishiv_platform_api::sandboxes::{SandboxState, StopReason};
 use krishiv_platform_sandbox_backend::{Observed, ObservedState, SandboxError};
 use krishiv_platform_store::StoreError;
-use krishiv_sandbox_protocol::{Credential, Status, UserState};
+use krishiv_sandbox_protocol::{Credential, End, Status, UserState};
 
 use super::results::has_results;
 use super::start::{LOOK_EVERY, put_identity};
@@ -15,7 +15,7 @@ use super::{Inner, after, agent_time};
 use crate::backend::{AnyBackend, within};
 use crate::cause;
 use crate::due::{due, metered_end};
-use crate::row::{FAILED, RESTORED, Row, TIMEOUT, problem};
+use crate::row::{FAILED, Row, TIMEOUT, problem};
 use crate::seams::{Agent, AgentError, IdentityError};
 use crate::state::Event;
 use crate::store::{self, Claim, Fenced};
@@ -79,8 +79,7 @@ impl Inner {
     /// Whether a restore ended this sandbox and the install is still held: it is open in the database that
     /// `restore --undo` goes back to, so its files stay until the hold ends.
     async fn kept_for_undo(&self, row: &Row) -> Result<bool, StoreError> {
-        let restored = row.problem.as_ref().is_some_and(|p| p.class == RESTORED);
-        Ok(restored && store::held(&self.parts.store).await?)
+        Ok(row.restored() && store::held(&self.parts.store).await?)
     }
 
     /// A requested sandbox is claimed by its start. The loop has it only when that start is gone, and the secrets
@@ -393,33 +392,47 @@ impl Inner {
             fenced.finish(after(now, LOOK_EVERY)).await?;
             return Ok(());
         }
-        if self.ships(&row) {
-            if !stopped {
-                // The output is complete once the agent, which holds it open, is gone. What it still has of the results
-                // is given up by now.
-                let stopping = async {
-                    let mut agent = in_time(AGENT_LIMIT, self.connect(&row)).await?;
-                    in_time(GRACE + AGENT_LIMIT, agent.stop(GRACE)).await
-                };
-                match stopping.await {
-                    Ok(status) => {
-                        closed = true;
-                        over = true;
-                        if row.end.is_none() {
-                            // Its start failed after the code had what it starts with: the code may have run to its end.
-                            let Some(mut fenced) = self.fence(claim).await? else {
-                                return Ok(());
-                            };
-                            let finished_at = agent_time(status.ended_at_ms, self.now());
-                            fenced.ended(status.end, finished_at).await?;
-                            row = fenced.commit().await?;
+        // Its start may have failed after the code had what it starts with: the code may have run to its end.
+        let unread = row.end.is_none() && row.sandbox.is_some() && !row.restored();
+        if !stopped && (unread || self.ships(&row)) {
+            // The output is complete once the agent, which holds it open, is gone. What it still has of the results is
+            // given up by now.
+            let stopping = async {
+                let mut agent = in_time(AGENT_LIMIT, self.connect(&row)).await?;
+                in_time(GRACE + AGENT_LIMIT, agent.stop(GRACE)).await
+            };
+            let (end, finished_at) = match stopping.await {
+                Ok(status) => {
+                    closed = true;
+                    over = true;
+                    (status.end, agent_time(status.ended_at_ms, self.now()))
+                }
+                Err(error) => {
+                    tracing::info!(sandbox_id = %row.key.id, cause = %cause::of_agent(&error), "an ended sandbox's agent does not stop");
+                    let seen = if unread {
+                        self.observe(&row).await
+                    } else {
+                        None
+                    };
+                    over |= seen.is_some_and(|o| o.state == ObservedState::Ended);
+                    // A backend says `Unknown` too when no code ever started, and then the failed start says more.
+                    match seen {
+                        Some(seen) if seen.end.is_some_and(|end| end != End::Unknown) => {
+                            (seen.end, seen.finished_at)
                         }
-                    }
-                    Err(error) => {
-                        tracing::info!(sandbox_id = %row.key.id, cause = %cause::of_agent(&error), "an ended sandbox's agent does not stop");
+                        _ => (None, None),
                     }
                 }
+            };
+            if unread {
+                let Some(mut fenced) = self.fence(claim).await? else {
+                    return Ok(());
+                };
+                fenced.ended(end, finished_at).await?;
+                row = fenced.commit().await?;
             }
+        }
+        if self.ships(&row) {
             if !closed {
                 // What the agent does not end holds the output open, and its last line may still have no end.
                 // Code that may still run gets no second try: it is destroyed.

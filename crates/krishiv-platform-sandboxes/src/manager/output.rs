@@ -20,7 +20,7 @@ use tokio::time::{Instant, sleep, timeout};
 use super::{Inner, moves_files};
 use crate::backend::{AnyBackend, within};
 use crate::cause;
-use crate::row::{RESTORED, Row, parse_requested_by};
+use crate::row::{Row, parse_requested_by};
 use crate::seams::{Results, ResultsUnavailable};
 
 /// How long one look may take over the output of a running task.
@@ -86,7 +86,7 @@ impl Inner {
     }
 
     fn way<'a>(&'a self, row: &'a Row) -> Option<Way<'a>> {
-        if row.problem.as_ref().is_some_and(|p| p.class == RESTORED) {
+        if row.restored() {
             return None;
         }
         let requested_by = parse_requested_by(&row.requested_by)

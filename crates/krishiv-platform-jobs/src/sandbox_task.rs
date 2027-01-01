@@ -382,13 +382,10 @@ impl Attempt<'_> {
         if started.deleted {
             return Err(End::Cancelled.into());
         }
-        let timeout = started.timeout.unwrap_or(DEFAULT_TIMEOUT);
-        let time_left = timeout.saturating_sub(started.running_for);
-        let own = started.asked + time_left;
-        let deadline = started
-            .run_left
-            .map_or(own, |left| own.min(started.asked + left));
-        self.run_first = deadline < own;
+        let own = started.timeout.unwrap_or(DEFAULT_TIMEOUT);
+        let timeout = started.run_limit.map_or(own, |run| own.min(run));
+        self.run_first = timeout < own;
+        let deadline = started.asked + timeout.saturating_sub(started.running_for);
         self.held.deadline = Some(deadline);
         let asked = Asked {
             running_for: started.running_for,
@@ -779,8 +776,8 @@ impl Ran {
     }
 }
 
-/// An attempt's timeout, and how long the attempt runs. The database took its time somewhere between the question and
-/// the answer, so that is known as a least and a most.
+/// An attempt's timeout, its own or the run's, and how long the attempt runs. The database took its time somewhere
+/// between the question and the answer, so that is known as a least and a most.
 #[derive(Debug, Clone, Copy)]
 struct Limit {
     least: Ran,

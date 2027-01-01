@@ -743,6 +743,94 @@ async fn code_that_ended_before_the_run_timeout_keeps_its_end() -> TestResult {
     Ok(())
 }
 
+/// A task that may be tried again, with one after it.
+fn one_with_a_next() -> Value {
+    let mut a = python("a");
+    a["retries"] = json!(1);
+    let mut b = python("b");
+    b["after"] = json!(["a"]);
+    json!([a, b])
+}
+
+/// The code went on after the run's timeout and ended by itself before it was stopped.
+#[tokio::test]
+async fn code_that_ended_after_the_run_timeout_ends_the_run() -> TestResult {
+    let (db, w) = run(one_with_a_next()).await?;
+    one_second(&db, w).await?;
+    let fake = Fake::new(Fate::Unseen(End::Exited(0), Duration::from_millis(1300)));
+    fake.lock().stuck = true;
+    let claim_a = claim_one(&db).await?;
+    let (left, asked) = tokio::join!(drive(&db, &fake, &claim_a), async {
+        created(&fake).await?;
+        tokio::time::sleep(Duration::from_millis(1800)).await;
+        fake.lock().stuck = false;
+        TestResult::Ok(())
+    });
+    asked?;
+    assert_eq!(left, Left::Ended);
+    run_timed_out(&db, w).await
+}
+
+async fn run_timed_out(db: &TestDb, w: Workspace) -> TestResult {
+    let attempts = texts(db, w, ATTEMPTS).await?;
+    let first = attempts.first().map(String::as_str);
+    assert_eq!(first, Some("a 1 timed_out KRISHIV_JOB_RUN_TIMEOUT"));
+    assert!(
+        !attempts.iter().any(|a| a.starts_with("a 2")),
+        "{attempts:?}"
+    );
+    assert_eq!(texts(db, w, RUN).await?, ["timed_out t"]);
+    assert!(claim(db).await?.is_empty(), "nothing of the run goes on");
+    Ok(())
+}
+
+/// The run's timeout passed while nobody held the attempt.
+#[tokio::test]
+async fn a_task_taken_over_after_the_run_timeout_counts_when_it_ended_before_it() -> TestResult {
+    // The run started two minutes ago and its timeout passed a minute ago; the attempt started a minute and a half ago.
+    for (seconds_ago, in_time) in [(75, true), (30, false)] {
+        let (db, w) = run(one_with_a_next()).await?;
+        exec(
+            &db,
+            w,
+            "UPDATE job_versions SET definition = definition || '{\"timeout_seconds\": 60}'",
+        )
+        .await?;
+        let fake = Fake::new(Fate::Ends(End::Exited(0)));
+        let claim_a = claim_one(&db).await?;
+        let id = new_id();
+        exec(
+            &db,
+            w,
+            &format!(
+                "UPDATE task_attempts SET executor_ref = '{id}', started_at = now() - interval '90 seconds'"
+            ),
+        )
+        .await?;
+        exec(
+            &db,
+            w,
+            "UPDATE runs SET started_at = now() - interval '2 minutes'",
+        )
+        .await?;
+        {
+            let mut manager = fake.lock();
+            manager.looks = 0;
+            let mut left = view(id, SandboxState::Running);
+            left.finished_at =
+                Some(Timestamp::now() - jiff::SignedDuration::from_secs(seconds_ago));
+            manager.sandboxes.insert(id, left);
+        }
+        assert_eq!(drive(&db, &fake, &claim_a).await, Left::Ended);
+        if in_time {
+            assert_eq!(first(&db, w).await?, "a 1 succeeded");
+        } else {
+            run_timed_out(&db, w).await?;
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_end_whose_sandbox_is_still_stopping_leaves_the_rest_to_the_sweeper() -> TestResult {
     let (db, w) = run(json!([python("a")])).await?;

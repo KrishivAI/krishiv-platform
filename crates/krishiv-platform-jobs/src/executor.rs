@@ -111,8 +111,9 @@ pub(crate) struct Started {
     /// task's run.
     pub(crate) executor_ref: Option<String>,
     pub(crate) timeout: Option<Duration>,
-    /// What is left of the run's timeout at [`Started::asked`]; `None` when the run has none.
-    pub(crate) run_left: Option<Duration>,
+    /// When the run's timeout passes, counted from the attempt's start: zero when it had passed by then; `None` when
+    /// the run has none.
+    pub(crate) run_limit: Option<Duration>,
     /// How long the attempt runs already.
     pub(crate) running_for: Duration,
     /// [`crate::held::now`] taken just before the read of `running_for` was sent: never later than the database
@@ -300,7 +301,7 @@ impl Executor<'_> {
                     EXISTS (SELECT 1 FROM principals p WHERE p.org_id = r.org_id AND p.id = r.run_as_principal \
                             AND p.kind = 'service') AS service, \
                     greatest(extract(epoch FROM clock_timestamp() - a.started_at), 0)::float8 AS running_for, \
-                    greatest(extract(epoch FROM clock_timestamp() - r.started_at), 0)::float8 AS run_for, \
+                    greatest(extract(epoch FROM a.started_at - r.started_at), 0)::float8 AS run_before, \
                     (SELECT count(*) FROM job_run_events e \
                      WHERE e.org_id = a.org_id AND e.workspace_id = a.workspace_id AND e.run_id = a.run_id \
                        AND e.kind = $5 \
@@ -326,9 +327,10 @@ impl Executor<'_> {
         let answered = crate::held::now();
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
-        let run_for: Option<f64> = row.try_get("run_for")?;
-        let run_left = run_timeout.map(|seconds| {
-            let ran = Duration::try_from_secs_f64(run_for.unwrap_or_default()).unwrap_or_default();
+        let run_before: Option<f64> = row.try_get("run_before")?;
+        let run_limit = run_timeout.map(|seconds| {
+            let ran = run_before.unwrap_or_default();
+            let ran = Duration::try_from_secs_f64(ran).unwrap_or_default();
             Duration::from_secs(seconds.into()).saturating_sub(ran)
         });
         let deleted = task.is_none();
@@ -352,7 +354,7 @@ impl Executor<'_> {
         }
         Ok(Started {
             deleted,
-            run_left,
+            run_limit,
             job_id: row.try_get("job_id")?,
             run_as: row.try_get("run_as_principal")?,
             parameters,

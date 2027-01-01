@@ -12,7 +12,7 @@ use std::sync::{Arc, OnceLock};
 
 use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::{
-    CreateSandbox, SandboxFuture, SandboxKey, SandboxService, SandboxView, StopReason,
+    CreateSandbox, SandboxFuture, SandboxKey, SandboxService, SandboxState, SandboxView, StopReason,
 };
 use krishiv_platform_jobs::sandbox_task::{Launch, LaunchRequest, TaskLaunch, TaskWork};
 use krishiv_platform_sandbox_backend::{Image, SandboxSize};
@@ -100,26 +100,37 @@ impl LeftSandboxes {
         Self { store }
     }
 
-    /// `not_found` for a sandbox that is no more, `unavailable` for one that may still run.
-    async fn look(&self, key: SandboxKey) -> ApiError {
-        let left = match krishiv_platform_sandboxes::store::get(&self.store, &key).await {
-            Ok(row) => {
-                row.is_some_and(|row| !row.state.is_final() && row.hard_limit_at > Timestamp::now())
+    /// The last that is known of a sandbox that is no more; `not_found` when there never was one, `unavailable` for one
+    /// that may still run.
+    async fn last(&self, key: SandboxKey) -> Result<SandboxView, ApiError> {
+        match krishiv_platform_sandboxes::store::get(&self.store, &key).await {
+            Ok(None) => return Err(ApiError::not_found()),
+            Ok(Some(row)) if row.state.is_final() => return Ok(row.view()),
+            // Nobody writes its end any more. What was written of it counts, and without that it is not known.
+            Ok(Some(row)) if row.hard_limit_at <= Timestamp::now() => {
+                return Ok(SandboxView {
+                    state: SandboxState::Destroyed,
+                    endpoint: None,
+                    ..row.view()
+                });
             }
+            Ok(Some(_)) => {}
             Err(error) => {
                 let id = key.id.to_string();
                 log_error("sandbox_not_looked_up", Some(&id), &error);
-                true
             }
-        };
-        if left {
-            ApiError::new(
-                ErrorCode::Unavailable,
-                "This install has no sandboxes now, and one it had may still run.",
-            )
-        } else {
-            ApiError::not_found()
         }
+        Err(ApiError::new(
+            ErrorCode::Unavailable,
+            "This install has no sandboxes now, and one it had may still run.",
+        ))
+    }
+
+    /// `not_found` for a sandbox that is no more, `unavailable` for one that may still run.
+    async fn look(&self, key: SandboxKey) -> ApiError {
+        self.last(key)
+            .await
+            .map_or_else(|error| error, |_| ApiError::not_found())
     }
 }
 
@@ -133,7 +144,7 @@ impl SandboxService for LeftSandboxes {
     }
 
     fn get(&self, key: SandboxKey) -> SandboxFuture<'_, SandboxView> {
-        Box::pin(async move { Err(self.look(key).await) })
+        Box::pin(self.last(key))
     }
 
     fn set_compute(&self, key: SandboxKey, _: ComputeId) -> SandboxFuture<'_, ()> {
@@ -208,6 +219,7 @@ mod tests {
     #![expect(clippy::unwrap_used, reason = "tests")]
 
     use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
+    use krishiv_sandbox_protocol::End;
 
     use super::*;
 
@@ -248,11 +260,12 @@ mod tests {
             id: SandboxId::from_uuid(id),
         };
         let found = async || {
-            let found = sandboxes.get(key).await.map(|_| ()).unwrap_err().code();
+            let found = sandboxes.get(key).await;
+            let found = found.map(|v| (v.state, v.end)).map_err(|e| e.code());
             let stopped = sandboxes.stop(key, StopReason::Owner).await.is_ok();
             (found, stopped)
         };
-        assert_eq!(found().await, (ErrorCode::NotFound, true), "none");
+        assert_eq!(found().await, (Err(ErrorCode::NotFound), true), "none");
 
         let change = async |sql: &'static str| {
             let mut tx = v.db.store.workspace(v.org, v.ws).await.unwrap();
@@ -260,10 +273,20 @@ mod tests {
             tx.commit().await.unwrap();
         };
         change(INSERT).await;
-        assert_eq!(found().await, (ErrorCode::Unavailable, false), "it runs");
+        let runs = (Err(ErrorCode::Unavailable), false);
+        assert_eq!(found().await, runs, "it runs");
         change("UPDATE sandboxes SET hard_limit_at = now() - interval '1 second' WHERE id = $1")
             .await;
-        assert_eq!(found().await, (ErrorCode::NotFound, true), "past its limit");
+        let gone = |end| (Ok((SandboxState::Destroyed, end)), true);
+        assert_eq!(found().await, gone(None), "past its limit");
+        change("UPDATE sandboxes SET end_kind = 'exited', end_value = 0 WHERE id = $1").await;
+        let succeeded = gone(Some(End::Exited(0)));
+        assert_eq!(found().await, succeeded, "its end was written");
+        change(
+            "UPDATE sandboxes SET state = 'destroyed', hard_limit_at = now() + interval '1 hour' WHERE id = $1",
+        )
+        .await;
+        assert_eq!(found().await, succeeded, "it has ended");
     }
 
     #[test]

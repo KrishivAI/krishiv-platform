@@ -738,30 +738,58 @@ async fn a_lost_start_fails_and_its_sandbox_is_destroyed() -> TestResult {
 
 #[tokio::test]
 async fn code_that_ran_although_its_start_failed_keeps_its_end() -> TestResult {
-    let bench = Bench::new().await?;
-    let manager = bench.manager();
-    {
-        // The files arrive and the code runs to its end; only the answer to them is lost.
-        let mut state = bench.world.state();
-        state.identity_answer_lost = true;
-        state.status.state = UserState::Ended;
-        state.status.end = Some(End::Exited(0));
-    }
-    let request = bench.task();
-    let key = request.key();
-    manager.create(request).await?;
-    for _ in 0..200 {
-        if manager.get(key).await?.state == SandboxState::Destroyed {
-            break;
+    let over = Some(End::Exited(0));
+    // Whether the install keeps results, who still knows the end, and the end that is kept.
+    for (results, agent, known, expected) in [
+        (true, true, None, over),
+        (false, true, None, over),
+        (false, false, over, over),
+        // The backend says so of a sandbox whose code never started too.
+        (false, false, Some(End::Unknown), None),
+    ] {
+        let case = format!("{results} {agent} {known:?}");
+        let bench = Bench::new().await?;
+        let mut parts = bench.parts(Vec::new());
+        if !results {
+            parts.results = None;
         }
-        bench.advance(10);
-        pass(&manager).await?;
-        tokio::time::sleep(Duration::from_millis(10)).await;
+        let manager = Manager::new(parts);
+        {
+            // The files arrive and the code runs to its end; only the answer to them is lost.
+            let mut state = bench.world.state();
+            state.identity_answer_lost = true;
+            state.status.state = UserState::Ended;
+            state.status.end = over;
+        }
+        let request = bench.task();
+        let key = request.key();
+        manager.create(request).await?;
+        for _ in 0..1000 {
+            if bench.world.said().iter().any(|s| s == "files token") {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        if !agent {
+            let mut state = bench.world.state();
+            state.agent_down = true;
+            let object = state.objects.get_mut(&key.id).ok_or("not made")?;
+            object.observed.state = ObservedState::Ended;
+            object.observed.end = known;
+        }
+        for _ in 0..200 {
+            if manager.get(key).await?.state == SandboxState::Destroyed {
+                break;
+            }
+            bench.advance(10);
+            pass(&manager).await?;
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let view = manager.get(key).await?;
+        assert_eq!(view.state, SandboxState::Destroyed, "{case}");
+        assert!(class(&view).is_some(), "{case}");
+        assert_eq!(view.end, expected, "{case}");
     }
-    let view = manager.get(key).await?;
-    assert_eq!(view.state, SandboxState::Destroyed);
-    assert!(class(&view).is_some());
-    assert_eq!(view.end, Some(End::Exited(0)));
     Ok(())
 }
 

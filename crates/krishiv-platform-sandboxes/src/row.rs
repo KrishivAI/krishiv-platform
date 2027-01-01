@@ -124,6 +124,12 @@ impl Row {
         self.requested_by.get("kind").and_then(Value::as_str) == Some(INGEST)
     }
 
+    /// Whether a restore ended it: it belongs to the time after the backup.
+    #[must_use]
+    pub fn restored(&self) -> bool {
+        self.problem.as_ref().is_some_and(|p| p.class == RESTORED)
+    }
+
     /// What [`crate::due::due`] decides on.
     #[must_use]
     pub const fn times(&self) -> Times {
