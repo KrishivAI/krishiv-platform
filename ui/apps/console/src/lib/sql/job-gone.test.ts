@@ -63,6 +63,34 @@ describe("a query's job that is gone", () => {
     expect(page.now()).toBeNull();
   });
 
+  it.each([undefined, "acme"])(
+    "hides an open job whose last read was reset and then failed (done: %s)",
+    async (done) => {
+      acmeWas(OURS);
+      const page = opened("acme");
+      page.queryFn.mockRejectedValueOnce(new Error("503"));
+      await page.client.resetQueries();
+      expect(page.now()).toBeUndefined();
+      forgetJobsOf(page.client, OURS, REFUSED, done);
+      expect(page.now()).toBeNull();
+      expect(page.queryFn).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("does not send the refused read again", async () => {
+    acmeWas(OURS);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    clients.push(client);
+    client.mount();
+    const queryKey = [...jobKeys.job("acme", "job_1"), "acme"];
+    const queryFn = vi.fn(() => Promise.reject(new Error("404")));
+    new QueryObserver(client, { queryKey, queryFn }).subscribe(() => undefined);
+    await vi.waitFor(() => expect(client.getQueryState(queryKey)?.status).toBe("error"));
+    forgetJobsOf(client, OURS, queryKey, undefined);
+    await Promise.resolve();
+    expect(queryFn).toHaveBeenCalledTimes(1);
+  });
+
   it("drops what no page shows", () => {
     acmeWas(OURS, THEIRS);
     const page = opened("acme", { shown: false });
