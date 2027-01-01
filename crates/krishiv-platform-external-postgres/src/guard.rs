@@ -24,6 +24,10 @@ const SIGN_IN_LIMIT: usize = 64 * 1024;
 /// raised; this many is well under a second, and the driver's own limit too.
 const MAX_ROUNDS: u64 = 100_000;
 
+/// The fewest rounds a password is hashed for: PostgreSQL's own default and RFC 7677's minimum. With fewer, whoever
+/// answers in the server's place gets a proof that is cheap to guess the password from.
+const MIN_ROUNDS: u64 = 4_096;
+
 /// A message's type byte and its length, which counts itself.
 const HEADER: usize = 5;
 
@@ -137,7 +141,8 @@ impl Step {
     }
 }
 
-/// Checks the server's first SCRAM message, `r=<nonce>,s=<salt>,i=<rounds>`, for a count within [`MAX_ROUNDS`].
+/// Checks the server's first SCRAM message, `r=<nonce>,s=<salt>,i=<rounds>`, for a count from [`MIN_ROUNDS`] to
+/// [`MAX_ROUNDS`].
 fn check_rounds(body: &[u8]) -> Result<(), ConnectError> {
     let mut parts = body.split(|b| *b == b',');
     let (Some(_), Some(_), Some([b'i', b'=', digits @ ..]), None) =
@@ -153,7 +158,11 @@ fn check_rounds(body: &[u8]) -> Result<(), ConnectError> {
     });
     match rounds {
         0 => Err(ConnectError::SignIn),
-        1..=MAX_ROUNDS => Ok(()),
+        1..MIN_ROUNDS => Err(ConnectError::TooFewRounds {
+            rounds,
+            limit: MIN_ROUNDS,
+        }),
+        MIN_ROUNDS..=MAX_ROUNDS => Ok(()),
         _ => Err(ConnectError::TooManyRounds {
             rounds,
             limit: MAX_ROUNDS,
@@ -276,8 +285,16 @@ mod tests {
     /// On the guard itself: the driver refuses most of these too, so a whole sign-in cannot tell who did it.
     #[test]
     fn password_rounds_are_read_from_exactly_one_form() {
-        for body in ["r=x,s=AAAA,i=1", "r=x,s=AAAA,i=4096", "r=x,s=AAAA,i=100000"] {
+        for body in ["r=x,s=AAAA,i=4096", "r=x,s=AAAA,i=100000"] {
             assert_eq!(check_rounds(body.as_bytes()), Ok(()), "{body}");
+        }
+        for (body, rounds) in [("r=x,s=AAAA,i=1", 1), ("r=x,s=AAAA,i=4095", 4_095)] {
+            let limit = MIN_ROUNDS;
+            assert_eq!(
+                check_rounds(body.as_bytes()),
+                Err(ConnectError::TooFewRounds { rounds, limit }),
+                "{body}"
+            );
         }
         for (body, rounds) in [
             ("r=x,s=AAAA,i=100001", 100_001),

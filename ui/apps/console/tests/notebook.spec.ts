@@ -741,6 +741,27 @@ test("closing the tab with unsaved edits asks first; with none it does not", asy
   expect(asked).toHaveLength(1);
 });
 
+test("signing out with unsaved edits asks once, and then nothing holds the page", async ({ page }) => {
+  await open(page);
+  // The save that begins does not end, so the edits are unsaved until the page is left.
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${FILE}`,
+    (route: Route) => (route.request().method() === "PUT" ? undefined : route.fallback()),
+  );
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.type());
+    // The browser's own question is answered with Stay.
+    void (d.type() === "confirm" ? d.accept() : d.dismiss());
+  });
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.insertText("x");
+  await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(asked).toEqual(["confirm"]);
+});
+
 test("a link from one notebook to another opens the other, and saves neither over the other", async ({ page }) => {
   const relay = await open(page);
   const other = "fil_other";
