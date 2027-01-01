@@ -107,6 +107,11 @@
     const away = daysFrom(now, s.at);
     return away >= 0 ? m.todayHead() : away === -1 ? m.yesterdayHead() : dayText(s.at, now, locale(), "long");
   };
+  /** Under "Waits for you" the heading says that a row waits; under its day the row says it. */
+  const line = (s: Section, r: Row): string => {
+    if (!r.waits || s.kind === "waits") return r.line;
+    return r.line ? m.waitsLine({ why: r.line }) : m.waitsHead();
+  };
   const EMPTY = {
     activity: [m.emptyAll, m.emptyAllBody],
     queries: [m.emptyQueries, m.emptyQueriesBody],
@@ -171,7 +176,7 @@
               href={href(r)}
               onselect={to && (() => onopen(to))}
               current={to !== undefined && to.kind === open?.kind && to.id === open.id}
-              line={r.line}
+              line={line(s, r)}
               end={endText(r, now, locale())}
             />
           {/each}
