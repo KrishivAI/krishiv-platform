@@ -99,11 +99,14 @@ test("a query that gives rows fills a table that exists", async ({ page }) => {
 test("the tables offered are those of the workspace the window was opened in, when the name goes to another one", async ({
   page,
 }) => {
-  const { stubs, sql, name, table, create, made } = await open(page);
+  const [acme, beta] = WORKSPACES.items;
+  const { stubs, sql, name, table, create, made } = await open(page, {
+    [`GET /api/v1/w/${beta?.id}/jobs`]: { json: JOBS },
+    [`GET /api/v1/w/${beta?.id}/me/capabilities`]: { json: CAPABILITIES_CREATE_JOB },
+  });
   await sql.fill("SELECT 1 AS n");
   await name.fill("nightly_volume");
-  // Acme is the other one now. The table that is not there makes the page look the names up anew.
-  const [acme, beta] = WORKSPACES.items;
+  // Acme is the other one now. The table that is not there makes the page forget the names it holds.
   const items = [
     { ...acme, name: "acme-old" },
     { ...beta, name: "acme" },
@@ -120,6 +123,7 @@ test("the tables offered are those of the workspace the window was opened in, wh
   await table.fill("main.sales.gone");
   await create.click();
   await expect(table).toHaveAccessibleDescription(/There is no table with this name/);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
   await expect.poll(() => named).toBeGreaterThan(0);
   await table.fill(TABLE);
   const offers = () => stubs.sent.filter((s) => s.path.endsWith("/search") && s.request.url().includes("daily_volume"));
