@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::not_a_copy;
 use crate::api::{ColumnChange, ColumnDiff, DatasetDiff, PipelineDiff, RowCounts};
-use crate::checks::internal;
+use crate::checks::{internal, sql_error};
 use crate::pipelines::{Pipelines, Which};
 use crate::runs::{NOT_DEPLOYED, live_plan};
 use crate::seams::{DatasetClass, DatasetColumn, Member, Tables};
@@ -78,12 +78,17 @@ impl Pipelines {
             }
         })?;
         let (mine, theirs) = (by_name(&mine.run.members), by_name(&theirs.run.members));
+        let tables_of = [
+            bound(&mut tx, row.id).await?,
+            bound(&mut tx, copy.of).await?,
+        ];
         let sampled = copy.sample()?;
         let mut datasets = Vec::new();
         for dataset in &copied.datasets {
             let sides = Sides {
                 copy: dataset.name.as_deref().and_then(|name| mine.get(name)),
                 production: theirs.get(dataset.of.as_str()),
+                bound: &tables_of,
             };
             if let Some(found) = sides
                 .compared(tables, &mut tx, caller, dataset, sampled.is_none())
@@ -111,14 +116,30 @@ fn by_name(members: &[Member]) -> BTreeMap<&str, &Member> {
         .collect()
 }
 
+/// The table of each dataset of a pipeline, as its deploy bound it.
+async fn bound(tx: &mut TenantTx, pipeline: Uuid) -> Result<BTreeMap<String, Uuid>, ApiError> {
+    let rows: Vec<(String, Uuid)> = sqlx::query_as(
+        "SELECT name, table_id FROM pipeline_datasets \
+         WHERE pipeline_id = $1 AND retired_at IS NULL AND table_id IS NOT NULL",
+    )
+    .bind(pipeline)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    Ok(rows.into_iter().collect())
+}
+
 /// One dataset in the copy and in production, `None` where it is not.
 struct Sides<'a> {
     copy: Option<&'a &'a Member>,
     production: Option<&'a &'a Member>,
+    /// The tables of the copy's datasets and of production's.
+    bound: &'a [BTreeMap<String, Uuid>; 2],
 }
 
 impl Sides<'_> {
-    /// The difference, or `None` when there is no such dataset or `caller` may not read each table it has.
+    /// The difference, or `None` when there is no such dataset, when `caller` may not read each table it has, or when
+    /// one of the names is by now another table's: the pipeline did not write that one.
     async fn compared(
         &self,
         tables: &dyn Tables,
@@ -132,14 +153,20 @@ impl Sides<'_> {
         if names == [None, None] {
             return Ok(None);
         }
-        for name in names.into_iter().flatten() {
+        let mut sides = [None, None];
+        for ((side, name), bound) in sides.iter_mut().zip(names).zip(self.bound) {
+            let Some(name) = name else { continue };
+            let Some(table) = bound.get(name).copied() else {
+                return Ok(None);
+            };
             let rights = tables.rights(tx, caller, name).await?;
-            if !rights.is_some_and(|rights| rights.select) {
+            if !rights.is_some_and(|rights| rights.select && rights.table_id == table) {
                 return Ok(None);
             }
+            *side = Some((name, table));
         }
         let rows = if count {
-            counted(tables, tx, caller, names).await?
+            counted(tables, tx, caller, sides).await?
         } else {
             None
         };
@@ -157,18 +184,18 @@ impl Sides<'_> {
     }
 }
 
-/// The rows of each table in `names`, or nothing at all when one of them has no count for `caller`: a single number
+/// The rows of each table in `sides`, or nothing at all when one of them has no count for `caller`: a single number
 /// beside a missing one would tell which table limits them.
 async fn counted(
     tables: &dyn Tables,
     tx: &mut TenantTx,
     caller: &Caller,
-    names: [Option<&str>; 2],
+    sides: [Option<(&str, Uuid)>; 2],
 ) -> Result<Option<RowCounts>, ApiError> {
     let mut counts = [None, None];
-    for (count, name) in counts.iter_mut().zip(names) {
-        if let Some(name) = name {
-            *count = tables.rows(tx, caller, name).await?;
+    for (count, side) in counts.iter_mut().zip(sides) {
+        if let Some((name, table)) = side {
+            *count = tables.rows(tx, caller, name, table).await?;
             if count.is_none() {
                 return Ok(None);
             }

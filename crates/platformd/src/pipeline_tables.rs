@@ -106,6 +106,7 @@ impl CatalogTables {
         tx: &mut TenantTx,
         caller: &Caller,
         full_name: &str,
+        table_id: Uuid,
     ) -> Result<Option<u64>, ApiError> {
         let Some(name) = TableName::parse(full_name) else {
             return Ok(None);
@@ -120,7 +121,10 @@ impl CatalogTables {
         let Some(view) = view else {
             return Ok(None);
         };
-        let Some(table) = found.seen_table(view.as_ref()) else {
+        let Some(table) = found
+            .seen_table(view.as_ref())
+            .filter(|table| table.id == table_id)
+        else {
             return Ok(None);
         };
         let object = Object::Table {
@@ -305,8 +309,9 @@ impl Tables for CatalogTables {
         tx: &'a mut TenantTx,
         caller: &'a Caller,
         full_name: &'a str,
+        table_id: Uuid,
     ) -> SeamFuture<'a, Option<u64>> {
-        Box::pin(self.rows_in(tx, caller, full_name))
+        Box::pin(self.rows_in(tx, caller, full_name, table_id))
     }
 
     fn make<'a>(
@@ -323,17 +328,14 @@ impl CopyTargets for CatalogTables {
     fn make<'a>(
         &'a self,
         tx: &'a mut TenantTx,
-        caller: Option<&'a Caller>,
+        caller: &'a Caller,
         subject: &'a Subject,
         schemas: &'a BTreeSet<(String, String)>,
     ) -> SeamFuture<'a, ()> {
         Box::pin(async move {
-            let view = match caller {
-                Some(caller) => sight(&self.state, caller, subject.workspace_id)
-                    .await
-                    .map_err(refusal)?,
-                None => None,
-            };
+            let view = sight(&self.state, caller, subject.workspace_id)
+                .await
+                .map_err(refusal)?;
             for (catalog, schema) in schemas {
                 let named = CatalogRef::Named(catalog.clone());
                 let found = store::resolve_catalog(&mut *tx, &named)
@@ -363,7 +365,7 @@ impl CopyTargets for CatalogTables {
                 let may = view
                     .as_ref()
                     .is_some_and(|v| v.may(Verb::Create(Kind::Schema), Object::Catalog(&found)));
-                if caller.is_some() && !may {
+                if !may {
                     return Err(ApiError::new(
                         ErrorCode::PermissionDenied,
                         format!(

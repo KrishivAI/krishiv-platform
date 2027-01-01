@@ -187,7 +187,14 @@ impl Pipelines {
         let mut stands: Vec<CopiedDataset> = whole
             .members
             .iter()
-            .filter(|member| member.class == DatasetClass::Removed && member.has_table())
+            // `has_table` says no for every removed dataset.
+            .filter(|member| {
+                member.class == DatasetClass::Removed
+                    && matches!(
+                        member.kind,
+                        DatasetKind::MaterializedView | DatasetKind::StreamingTable
+                    )
+            })
             .map(|member| CopiedDataset {
                 name: None,
                 of: member.name.clone(),

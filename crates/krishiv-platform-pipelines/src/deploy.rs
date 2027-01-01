@@ -630,9 +630,14 @@ impl Pipelines {
             .hold(&mut tx, subject, &planned.sources)
             .await?;
         if origin(&mut tx, subject).await?.is_some() {
+            // The plan asked too, but the right may have gone since, and the schemas are only made here.
+            let owner = Caller {
+                org_id: subject.org_id,
+                principal_id: subject.owner,
+            };
             self.copying()?
                 .targets
-                .make(&mut tx, None, subject, &schemas(&planned.run)?)
+                .make(&mut tx, &owner, subject, &schemas(&planned.run)?)
                 .await?;
         }
         write_datasets(&mut tx, subject, &planned.run.members).await?;

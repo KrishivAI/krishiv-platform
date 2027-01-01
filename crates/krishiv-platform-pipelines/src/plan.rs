@@ -258,7 +258,7 @@ impl Pipelines {
             // Only for the checks below, which look at the schemas: the transaction is rolled back.
             self.copying()?
                 .targets
-                .make(&mut tx, Some(caller), subject, &schemas(&run)?)
+                .make(&mut tx, caller, subject, &schemas(&run)?)
                 .await?;
         }
         let engine_id: Option<Uuid> =

@@ -872,10 +872,14 @@ async fn the_rights_on_a_table_are_the_callers_own() -> TestResult {
 async fn the_rows_of_a_table_are_its_last_commits_for_who_may_read_all_of_it() -> TestResult {
     let world = World::new().await?;
     let id = world.table("main.sales.out", Uuid::new_v4()).await?;
-    let rows = async |caller: &Caller| -> Result<Option<u64>, Box<dyn Error>> {
+    let rows_of = async |caller: &Caller, table: Uuid| -> Result<Option<u64>, Box<dyn Error>> {
         let mut tx = world.tx().await?;
-        Ok(world.tables.rows(&mut tx, caller, "main.sales.out").await?)
+        Ok(world
+            .tables
+            .rows(&mut tx, caller, "main.sales.out", table)
+            .await?)
     };
+    let rows = async |caller: &Caller| rows_of(caller, id).await;
     assert_eq!(rows(&world.caller).await?, None, "no commit yet");
     // Rows, delete files, and whether the summary contradicts itself.
     for (seq, records, deletes, inconsistent, expected) in [
@@ -901,6 +905,8 @@ async fn the_rows_of_a_table_are_its_last_commits_for_who_may_read_all_of_it() -
         tx.commit().await?;
         assert_eq!(rows(&world.caller).await?, expected, "commit {seq}");
     }
+    let other = rows_of(&world.caller, Uuid::new_v4()).await?;
+    assert_eq!(other, None, "the name is another table's");
     let me = world.caller.principal_id;
     world.rules.set(me, Rights { read: false, ..ALL })?;
     assert_eq!(rows(&world.caller).await?, None, "no right to read");
@@ -984,7 +990,7 @@ async fn a_copy_makes_its_schemas_once_and_leaves_those_of_others() -> TestResul
 
     async fn make(
         world: &World,
-        caller: Option<&Caller>,
+        caller: &Caller,
         subject: &Subject,
         catalog: &str,
         schema: &str,
@@ -1001,7 +1007,7 @@ async fn a_copy_makes_its_schemas_once_and_leaves_those_of_others() -> TestResul
     }
 
     let world = World::new().await?;
-    let (subject, caller) = (&world.subject, Some(&world.caller));
+    let (subject, caller) = (&world.subject, &world.caller);
     world.rules.set(
         world.caller.principal_id,
         Rights {
@@ -1023,7 +1029,7 @@ async fn a_copy_makes_its_schemas_once_and_leaves_those_of_others() -> TestResul
     tx.rollback().await?;
     assert_eq!(row, (subject.owner, Some(subject.pipeline_id)));
 
-    // Its own schema needs no right again, and none is asked for without a caller.
+    // Its own schema needs no right again.
     world.rules.set(
         world.caller.principal_id,
         Rights {
@@ -1032,18 +1038,17 @@ async fn a_copy_makes_its_schemas_once_and_leaves_those_of_others() -> TestResul
         },
     )?;
     make(&world, caller, subject, "main", "sales_asha").await??;
-    make(&world, None, subject, "main", "sales_asha").await??;
 
     // Neither production's schema nor another copy's.
-    let error = refusal_of(make(&world, None, subject, "main", "sales").await?)?;
+    let error = refusal_of(make(&world, caller, subject, "main", "sales").await?)?;
     assert_eq!(error.class(), Some(NAME_TAKEN));
     let other = Subject {
         pipeline_id: Uuid::new_v4(),
         ..subject.clone()
     };
-    let error = refusal_of(make(&world, None, &other, "main", "sales_asha").await?)?;
+    let error = refusal_of(make(&world, caller, &other, "main", "sales_asha").await?)?;
     assert_eq!(error.class(), Some(NAME_TAKEN));
-    let error = refusal_of(make(&world, None, subject, "gone", "sales_asha").await?)?;
+    let error = refusal_of(make(&world, caller, subject, "gone", "sales_asha").await?)?;
     assert_eq!(error.code(), ErrorCode::NotFound);
     Ok(())
 }

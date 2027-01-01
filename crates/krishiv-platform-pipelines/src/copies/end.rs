@@ -27,7 +27,8 @@ pub struct Ended {
 
 impl Pipelines {
     /// Puts every copy past its end date in the trash, with its schemas. A copy whose deploy runs
-    /// waits for the next look, and nothing ends while a restore holds the installation.
+    /// waits for the next look, and so does one with an open run: past its end date it starts no
+    /// other. Nothing ends while a restore holds the installation.
     ///
     /// # Errors
     /// When the store cannot be read. A failure of one copy is in the answer instead.
@@ -39,9 +40,12 @@ impl Pipelines {
             return Ok(swept);
         }
         let due: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
-            "SELECT org_id, workspace_id, id FROM pipelines \
-             WHERE copy_of IS NOT NULL AND deleted_at IS NULL AND expires_at <= now() \
-             ORDER BY expires_at, id LIMIT 100",
+            // Those that wait for a run come last, or a hundred of them would keep all others from their turn.
+            "SELECT p.org_id, p.workspace_id, p.id FROM pipelines p \
+             WHERE p.copy_of IS NOT NULL AND p.deleted_at IS NULL AND p.expires_at <= now() \
+             ORDER BY EXISTS (SELECT 1 FROM updates u WHERE u.org_id = p.org_id \
+             AND u.workspace_id = p.workspace_id AND u.pipeline_id = p.id AND u.ended_at IS NULL), \
+             p.expires_at, p.id LIMIT 100",
         )
         .fetch_all(&mut *tx)
         .await
@@ -57,7 +61,7 @@ impl Pipelines {
         Ok(swept)
     }
 
-    /// Ends one copy, unless a deploy of it runs.
+    /// Ends one copy, unless a deploy or a run of it is open.
     async fn end_copy(&self, org: Uuid, ws: Uuid, id: Uuid) -> Result<bool, ApiError> {
         let Some(lock) = self.deploy_lock(id).await? else {
             return Ok(false);
@@ -73,6 +77,17 @@ impl Pipelines {
         let Some(row) = find(&mut tx, &text, Which::LiveLocked).await? else {
             return Ok(false);
         };
+        // A run starts under the pipeline's row, which is held here.
+        let runs: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM updates WHERE pipeline_id = $1 AND ended_at IS NULL)",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        if runs {
+            return Ok(false);
+        }
         // The end date may have moved since the look, and another replica may have been first.
         let due = sqlx::query(
             "UPDATE pipelines SET deleted_at = now(), deleted_by = owner_principal, \

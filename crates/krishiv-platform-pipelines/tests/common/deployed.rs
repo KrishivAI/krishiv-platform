@@ -386,6 +386,7 @@ impl Tables for Fake {
         _tx: &'a mut TenantTx,
         _caller: &'a Caller,
         _full_name: &'a str,
+        _table_id: Uuid,
     ) -> SeamFuture<'a, Option<u64>> {
         Box::pin(async { Ok(None) })
     }

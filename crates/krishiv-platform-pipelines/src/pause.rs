@@ -32,6 +32,16 @@ pub const AWAITING_OWNER: &str = "KRISHIV_PIPELINE_AWAITING_OWNER";
 
 /// Refuses a run of a pipeline that is not to run.
 pub(crate) fn may_start(row: &Row) -> Result<(), ApiError> {
+    if row
+        .copy
+        .as_ref()
+        .is_some_and(|copy| copy.expires_us <= jiff::Timestamp::now().as_microsecond())
+    {
+        return Err(
+            ApiError::new(ErrorCode::Conflict, "This copy is past its end date.")
+                .with_hint("Extend it with `:extend`, then run it."),
+        );
+    }
     match row.engine_state.as_deref() {
         Some("paused") => Err(
             ApiError::new(ErrorCode::Conflict, "This pipeline is paused.")

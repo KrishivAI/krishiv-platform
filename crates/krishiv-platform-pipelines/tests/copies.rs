@@ -117,6 +117,18 @@ impl Orders {
             .await
     }
 
+    async fn sql(&self, statement: &'static str, id: Uuid) -> Fallible {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.place.org, self.place.ws)
+            .await?;
+        let done = sqlx::query(statement).bind(id).execute(&mut *tx).await?;
+        assert_eq!(done.rows_affected(), 1, "{statement}");
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// The records of what happened to copies, oldest first.
     async fn records(&self, about: &'static str) -> Fallible<Vec<String>> {
         self.place.texts(&self.db, about).await
@@ -332,6 +344,59 @@ async fn a_copy_past_its_end_date_goes_once_and_no_other_pipeline_does() -> Fall
     .await?;
     assert_eq!(back.status, StatusCode::OK, "{}", back.body);
     assert_eq!(orders.days_left().await?, ["orders_a 14", "orders_b 1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_copy_past_its_end_date_waits_for_its_open_run() -> Fallible {
+    let orders = Orders::make().await?;
+    let over = orders
+        .copy(orders.place.person(), "orders_a", 20, -1)
+        .await?;
+    orders
+        .sql(
+            "INSERT INTO updates (org_id, workspace_id, id, pipeline_id, job_run_id, trigger_kind, requested_by, \
+             request_id, state, queued_at) SELECT org_id, workspace_id, gen_random_uuid(), id, gen_random_uuid(), \
+             'manual', gen_random_uuid(), gen_random_uuid(), 'running', now() FROM pipelines WHERE id = $1",
+            over.id,
+        )
+        .await?;
+    let server = pipelines(&orders.db, &orders.setup(&[]));
+    let waits = server.sweep_copies().await?;
+    assert!(waits.ended.is_empty(), "{waits:?}");
+    assert!(waits.skipped.is_empty(), "{waits:?}");
+    assert!(orders.schemas.calls().is_empty());
+
+    orders
+        .sql(
+            "UPDATE updates SET state = 'completed', ended_at = now() WHERE pipeline_id = $1",
+            over.id,
+        )
+        .await?;
+    assert_eq!(server.sweep_copies().await?.ended, [over.id]);
+    assert_eq!(orders.schemas.calls(), [("drop", over.id)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_copy_deleted_more_than_seven_days_ago_does_not_come_back() -> Fallible {
+    let orders = Orders::make().await?;
+    let owner = orders.place.person();
+    let app = orders.app(owner, &[])?;
+    let copy = orders.copy(owner, "orders_a", 0, 14).await?;
+    let at = orders.at(&copy.text);
+    let gone = send(&app, "DELETE", &at, None).await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+    orders
+        .sql(
+            "UPDATE pipelines SET deleted_at = now() - interval '8 days' WHERE id = $1",
+            copy.id,
+        )
+        .await?;
+    let late = send(&app, "POST", &format!("{at}:undelete"), None).await?;
+    assert_eq!(late.status, StatusCode::CONFLICT, "{}", late.body);
+    assert!(late.message().contains("7 days"), "{}", late.message());
+    assert_eq!(orders.schemas.calls(), [("drop", copy.id)]);
     Ok(())
 }
 

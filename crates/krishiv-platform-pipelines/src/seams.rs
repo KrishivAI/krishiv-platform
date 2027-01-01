@@ -387,13 +387,15 @@ pub trait Tables: Send + Sync + 'static {
         names: &'a [String],
     ) -> SeamFuture<'a, Vec<String>>;
 
-    /// How many rows the table called `full_name` has. `None` when that is not known without reading it, and when
-    /// `caller` may not read all of it: no right to, or a row filter or a column mask that applies to them.
+    /// How many rows the table called `full_name` has. `None` when that is not known without reading it, when the name
+    /// is by now that of another table than `table_id`, and when `caller` may not read all of it: no right to, or a row
+    /// filter or a column mask that applies to them.
     fn rows<'a>(
         &'a self,
         tx: &'a mut TenantTx,
         caller: &'a Caller,
         full_name: &'a str,
+        table_id: Uuid,
     ) -> SeamFuture<'a, Option<u64>>;
 
     /// Makes the empty table of `member`, owned by the pipeline's owner and tagged with `engine_pipeline_id`, and
@@ -481,12 +483,13 @@ pub trait CopyTargets: Send + Sync + 'static {
     /// with its id in `schemas.copy_of`. One that is there must have that id already.
     ///
     /// # Errors
-    /// `PermissionDenied`, with the catalog, where `caller` is given and may not create a schema there. A `Conflict` of
-    /// the class [`NAME_TAKEN`](crate::pipelines::NAME_TAKEN) when a schema that is not this copy's has the name.
+    /// `PermissionDenied`, with the catalog, where one is missing and `caller` may not create a schema there. A
+    /// `Conflict` of the class [`NAME_TAKEN`](crate::pipelines::NAME_TAKEN) when a schema that is not this copy's has
+    /// the name.
     fn make<'a>(
         &'a self,
         tx: &'a mut TenantTx,
-        caller: Option<&'a Caller>,
+        caller: &'a Caller,
         subject: &'a Subject,
         schemas: &'a BTreeSet<(String, String)>,
     ) -> SeamFuture<'a, ()>;

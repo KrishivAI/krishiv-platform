@@ -80,6 +80,18 @@ impl Pipelines {
             .with_class(COPY_OF_COPY, None)
             .with_hint("Copy the pipeline it was made from."));
         }
+        // Rows come before the workspace's lock, as everywhere: `:undelete` holds the row of a deleted copy and waits for
+        // that lock. The source's row keeps every other `:copy` of it out, so no copy is made in between.
+        let held: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM pipelines \
+             WHERE copy_of = $1 AND owner_principal = $2 AND copy_kind = 'per_user' \
+             AND (deleted_at IS NULL OR deleted_at > now() - interval '7 days') ORDER BY id FOR UPDATE",
+        )
+        .bind(source.id)
+        .bind(caller.principal_id)
+        .fetch_all(&mut **tx)
+        .await
+        .map_err(sql_error)?;
         lock(tx, "pipelines.workspace", ws).await?;
         let found: Option<(Uuid, Option<i64>)> = sqlx::query_as(
             "SELECT id, (extract(epoch FROM deleted_at) * 1000000)::bigint FROM pipelines \
@@ -94,6 +106,14 @@ impl Pipelines {
         .map_err(sql_error)?;
         if let Some((id, None)) = found {
             return Ok((by_id(tx, id).await?, Made::Kept));
+        }
+        // It became the caller's and was deleted since the rows were locked.
+        if found.is_some_and(|(id, _)| !held.contains(&id)) {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "Your copy of this pipeline changes right now.",
+            )
+            .with_retry_after(1));
         }
         let (base, files) = running(tx, source.id).await?;
         room_for_one(tx).await?;
@@ -191,11 +211,20 @@ impl Pipelines {
         let files = Hashed::of(files).await?;
         let version = Uuid::now_v7();
         let number = next_number(tx, id).await?;
+        // What it had deployed is not what it has now: it runs again once the version made here is deployed.
+        sqlx::query(
+            "UPDATE pipeline_versions SET state = 'superseded', deploy_ended_at = coalesce(deploy_ended_at, now()) \
+             WHERE pipeline_id = $1 AND state IN ('pending', 'live', 'diverged')",
+        )
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(sql_error)?;
         self.save(tx, caller, ws, (id, version, number), &files)
             .await?;
         sqlx::query(
             "UPDATE pipelines SET deleted_at = NULL, deleted_by = NULL, version = version + 1, updated_at = now(), \
-             current_version_id = $2, base_version = $3, \
+             engine_state = NULL, current_version_id = $2, base_version = $3, \
              sampled = CASE WHEN $4 = '{}'::jsonb AND $5::jsonb IS NULL THEN sampled ELSE $5 END, \
              selection = CASE WHEN $4 = '{}'::jsonb THEN selection ELSE $4 END WHERE id = $1",
         )
@@ -211,13 +240,28 @@ impl Pipelines {
     }
 
     /// What a copy needs to come back from the trash, under the workspace's lock and before its row
-    /// is live again: room, no other copy of the same person, and its schemas. Its time starts anew.
+    /// is live again: its schemas, which stay there for 7 days, room, and no other copy of the same
+    /// person. Its time starts anew.
     pub(crate) async fn copy_returns(
         &self,
         tx: &mut TenantTx,
         row: &Row,
         deleted_us: i64,
     ) -> Result<(), ApiError> {
+        let kept: bool = sqlx::query_scalar(
+            "SELECT deleted_at > now() - interval '7 days' FROM pipelines WHERE id = $1",
+        )
+        .bind(row.id)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        if !kept {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "This copy was deleted more than 7 days ago, and its schemas are gone.",
+            )
+            .with_hint("Make a new copy of the pipeline."));
+        }
         let other: Option<String> = sqlx::query_scalar(
             "SELECT o.name FROM pipelines c JOIN pipelines o ON o.copy_of = c.copy_of \
              AND o.copy_kind = c.copy_kind AND o.id <> c.id AND o.deleted_at IS NULL \

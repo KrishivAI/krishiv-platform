@@ -24,7 +24,7 @@ use super::record::{Chosen, Made};
 use crate::api::{CopyPipeline, DeployPipeline};
 use crate::checks::{bad_field, internal, sql_error};
 use crate::deploy::kept;
-use crate::pipelines::{Pipelines, Row, Target, Which, stored};
+use crate::pipelines::{Pipelines, Row, Target, Which, denied, stored};
 use crate::record::By;
 use crate::routes::COPY;
 
@@ -59,6 +59,12 @@ impl CopyPipeline {
             return Err(bad_field(
                 "select",
                 "has a name that is empty or longer than 1,024 characters",
+            ));
+        }
+        if self.select.iter().any(|name| name.contains('\0')) {
+            return Err(bad_field(
+                "select",
+                "has a name with a character that no name has",
             ));
         }
         if self
@@ -148,6 +154,14 @@ impl Pipelines {
         let source = self
             .readable(tx, &by.caller, ws, pipeline, Which::LiveLocked)
             .await?;
+        // The copy is the caller's, and an owner reads the files: so only who may read those of the source copies it.
+        if !self.may(&by.caller, "write", ws, source.owner).await?
+            && !self.holds(&by.caller, "manage", ws).await?
+        {
+            return Err(denied(
+                "Copying this pipeline needs the right to change it: the copy shows its files.",
+            ));
+        }
         let chosen = ask.chosen()?;
         self.deploys()?;
         self.copying()?;
@@ -189,17 +203,9 @@ impl Pipelines {
         build: &mut Option<Build>,
     ) -> Result<Option<Operation>, ApiError> {
         let scope = Scope::Workspace(ws);
-        let open: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM operations WHERE kind = $1 AND target_id = $2 \
-             AND state IN ('pending', 'running') ORDER BY created_at DESC LIMIT 1",
-        )
-        .bind(KIND)
-        .bind(row.id)
-        .fetch_optional(&mut **tx)
-        .await
-        .map_err(sql_error)?;
+        // The operation is looked for after the lock: one read before it may have ended since, and would end twice.
         let Some(lock) = self.deploy_lock(row.id).await? else {
-            return match open {
+            return match open_operation(tx, row.id).await? {
                 Some(id) => operation::get(tx, scope, OperationId::from_uuid(id))
                     .await
                     .map(Some),
@@ -212,6 +218,7 @@ impl Pipelines {
             operation: OperationId::from_uuid(Uuid::nil()),
             lock,
         });
+        let open = open_operation(tx, row.id).await?;
         if let Some(id) = open {
             let id = OperationId::from_uuid(id);
             // It may not have started; an operation ends only after it did.
@@ -288,6 +295,19 @@ impl Pipelines {
             lock.release().await;
         }
     }
+}
+
+/// The operation that builds the copy `id` and has not ended.
+async fn open_operation(tx: &mut TenantTx, id: Uuid) -> Result<Option<Uuid>, ApiError> {
+    sqlx::query_scalar(
+        "SELECT id FROM operations WHERE kind = $1 AND target_id = $2 \
+         AND state IN ('pending', 'running') ORDER BY created_at DESC LIMIT 1",
+    )
+    .bind(KIND)
+    .bind(id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)
 }
 
 /// Whether the engine has a version of the pipeline.

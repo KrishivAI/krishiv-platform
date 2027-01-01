@@ -726,6 +726,25 @@ async fn a_run_that_did_not_start_is_cancelled_at_once() -> Fallible {
 }
 
 #[tokio::test]
+async fn a_copy_past_its_end_date_starts_nothing_until_it_is_extended() -> Fallible {
+    let it = Running::new().await?;
+    it.past_its_end().await?;
+    let refused = it.run(&json!({})).await?;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+    assert!(
+        refused.message().contains("past its end date"),
+        "{}",
+        refused.body
+    );
+    assert!(it.work.shop().queued.is_empty());
+
+    let longer = it.call(":extend").await?;
+    assert_eq!(longer.status, StatusCode::OK, "{}", longer.body);
+    it.queued().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_paused_pipeline_starts_nothing_until_it_is_resumed() -> Fallible {
     let it = Running::new().await?;
     let under_way = it.started().await?;
@@ -1408,6 +1427,26 @@ impl Running {
         assert!(done.rows_affected() > 0, "{statement}");
         tx.commit().await?;
         Ok(())
+    }
+
+    /// Makes the pipeline a copy of another one, `other`, whose end date has passed.
+    async fn past_its_end(&self) -> Fallible {
+        let made = send(
+            &self.owner,
+            "POST",
+            &self.case.place.path(""),
+            Some(&json!({ "name": "other" })),
+        )
+        .await?;
+        assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
+        self.sql(
+            "UPDATE pipelines p SET copy_of = o.id, copy_kind = 'per_user', copy_label = 'olga_1a2b3c', \
+             selection = '{}', base_version = (SELECT v.id FROM pipeline_versions v WHERE v.pipeline_id = o.id \
+             ORDER BY v.number DESC LIMIT 1), copied_at = now() - interval '20 days', \
+             last_update_at = now() - interval '20 days', expires_at = now() - interval '1 minute' \
+             FROM pipelines o WHERE o.name = 'other' AND p.id <> o.id",
+        )
+        .await
     }
 
     /// How many runs a pass over the triggers starts, with nothing going wrong.

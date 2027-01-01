@@ -199,7 +199,7 @@ pub(crate) fn pipelines(
         Arc::new(RoleCheck::new(store.clone())),
         Arc::new(ManagedFolders(root.map(|root| root.url().to_owned()))),
     )
-    .with_copies(Arc::new(CatalogCopies(Trash::default())))
+    .with_copies(Arc::new(CatalogCopies(crate::trash::trash())))
     .with_events(
         Arc::new(followed(store)),
         Arc::new(crate::JobVolumes::new(store.clone())),

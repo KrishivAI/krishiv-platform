@@ -27,7 +27,7 @@ use krishiv_platform_pipelines::seams::{
 use krishiv_platform_pipelines::{COPY_OF_COPY, NOT_COPYABLE, NOT_DEPLOYED, NOTHING_TO_BUILD};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ErrorCode, PipelineId, PlatformId as _};
 use serde_json::{Value, json};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
@@ -50,10 +50,12 @@ struct World {
     graphs: BTreeMap<Uuid, BTreeMap<String, BTreeSet<String>>>,
     /// The bytes of that graph's definition.
     sizes: BTreeMap<Uuid, usize>,
-    /// The tables that a deploy made, with their pipeline.
-    tables: BTreeSet<(Uuid, String)>,
-    /// The schemas, with the copy that each is of. They stand outside the store's transactions, so only a bind (which
-    /// has no caller) makes one.
+    /// The datasets that a copy's files leave out.
+    removed: BTreeSet<&'static str>,
+    /// The tables that a deploy made: the pipeline, the name, and the table's id.
+    tables: BTreeMap<(Uuid, String), Uuid>,
+    /// The schemas, with the copy that each is of. They stand outside the store's transactions, so only a bind makes
+    /// one: that comes after the engine has the copy.
     schemas: BTreeMap<String, Option<Uuid>>,
     /// The tables that nobody may read.
     unreadable: BTreeSet<String>,
@@ -62,6 +64,8 @@ struct World {
     /// The catalog that nobody may create a schema in.
     closed: Option<&'static str>,
     refuses: bool,
+    /// A deploy of a copy is at the gate: its plan is made, and nothing of it is bound.
+    at_gate: bool,
     deploys: usize,
 }
 
@@ -132,6 +136,8 @@ impl Engine for Twin {
                     let world = self.world();
                     let class = if !world.live.contains_key(&subject.pipeline_id) {
                         DatasetClass::Added
+                    } else if world.removed.contains(name) {
+                        DatasetClass::Removed
                     } else if world.changed.contains(name) {
                         DatasetClass::DefinitionChanged
                     } else {
@@ -150,9 +156,11 @@ impl Engine for Twin {
         Box::pin(async move {
             if let Some(gate) = &self.gate
                 && self.world().graphs.contains_key(&subject.pipeline_id)
-                && let Ok(permit) = gate.acquire().await
             {
-                permit.forget();
+                self.world().at_gate = true;
+                if let Ok(permit) = gate.acquire().await {
+                    permit.forget();
+                }
             }
             let mut world = self.world();
             world.deploys += 1;
@@ -270,12 +278,13 @@ impl CopyTargets for Twin {
     fn make<'a>(
         &'a self,
         _tx: &'a mut TenantTx,
-        caller: Option<&'a Caller>,
+        _caller: &'a Caller,
         subject: &'a Subject,
         schemas: &'a BTreeSet<(String, String)>,
     ) -> SeamFuture<'a, ()> {
         Box::pin(async move {
             let mut world = self.world();
+            let binds = world.live.contains_key(&subject.pipeline_id);
             for (catalog, schema) in schemas {
                 let name = format!("{catalog}.{schema}");
                 match world.schemas.get(&name) {
@@ -284,14 +293,13 @@ impl CopyTargets for Twin {
                         return Err(ApiError::new(ErrorCode::Conflict, "It is another's.")
                             .with_class(NAME_TAKEN, None));
                     }
-                    None if caller.is_some() => {
-                        if world.closed == Some(catalog.as_str()) {
-                            return Err(ApiError::new(
-                                ErrorCode::PermissionDenied,
-                                format!("You may not create a schema in `{catalog}`."),
-                            ));
-                        }
+                    None if world.closed == Some(catalog.as_str()) => {
+                        return Err(ApiError::new(
+                            ErrorCode::PermissionDenied,
+                            format!("You may not create a schema in `{catalog}`."),
+                        ));
                     }
+                    None if !binds => {}
                     None => {
                         world.schemas.insert(name, Some(subject.pipeline_id));
                     }
@@ -350,9 +358,12 @@ impl Tables for Twin {
     ) -> SeamFuture<'a, Option<TableRights>> {
         Box::pin(async move {
             let world = self.world();
-            let known = world.tables.iter().any(|(_, table)| table == full_name);
-            Ok(known.then(|| TableRights {
-                table_id: Uuid::now_v7(),
+            let known = world
+                .tables
+                .iter()
+                .find(|((_, table), _)| table == full_name);
+            Ok(known.map(|(_, id)| TableRights {
+                table_id: *id,
                 browse: true,
                 select: !world.unreadable.contains(full_name),
                 manage: false,
@@ -373,7 +384,7 @@ impl Tables for Twin {
             others.retain(|name| {
                 world
                     .tables
-                    .iter()
+                    .keys()
                     .any(|(of, table)| *of != subject.pipeline_id && table == name)
             });
             Ok(others)
@@ -395,8 +406,16 @@ impl Tables for Twin {
         _tx: &'a mut TenantTx,
         _caller: &'a Caller,
         full_name: &'a str,
+        table_id: Uuid,
     ) -> SeamFuture<'a, Option<u64>> {
-        Box::pin(async move { Ok(self.world().rows.get(full_name).copied()) })
+        Box::pin(async move {
+            let world = self.world();
+            let is_it = world
+                .tables
+                .iter()
+                .any(|((_, name), id)| name == full_name && *id == table_id);
+            Ok(world.rows.get(full_name).copied().filter(|_| is_it))
+        })
     }
 
     fn make<'a>(
@@ -407,8 +426,8 @@ impl Tables for Twin {
     ) -> SeamFuture<'a, Uuid> {
         Box::pin(async {
             let table = (subject.pipeline_id, member.name.clone());
-            self.world().tables.insert(table);
-            Ok(Uuid::now_v7())
+            let mut world = self.world();
+            Ok(*world.tables.entry(table).or_insert_with(Uuid::now_v7))
         })
     }
 }
@@ -491,6 +510,9 @@ struct Orders {
 
 const READER: &[&str] = &["read"];
 
+/// Who may copy a pipeline of somebody else.
+const EDITOR: &[&str] = &["read", "write"];
+
 impl Orders {
     async fn deployed() -> Fallible<Self> {
         let orders = Self::made(Twin::default()).await?;
@@ -543,12 +565,16 @@ impl Orders {
     }
 
     fn app(&self, caller: Caller) -> Fallible<Router> {
+        self.app_of(caller, EDITOR)
+    }
+
+    fn app_of(&self, caller: Caller, holds: &'static [&'static str]) -> Fallible<Router> {
         let twin = Arc::new(self.twin.clone());
         app(
             &self.db,
             caller,
             Setup {
-                holds: READER,
+                holds,
                 deploys: Some((twin.clone(), twin.clone(), twin.clone())),
                 copies: Some(Arc::<Scratch>::default()),
                 copying: Some((twin.clone(), Arc::new(NoParser), twin)),
@@ -661,7 +687,7 @@ async fn a_copy_builds_the_chosen_datasets_in_its_own_schema() -> Fallible {
     let world = orders.twin.world();
     let own: Vec<&String> = world
         .tables
-        .iter()
+        .keys()
         .filter(|(of, _)| *of == copy)
         .map(|(_, table)| table)
         .collect();
@@ -899,6 +925,107 @@ async fn a_copy_needs_the_right_to_make_its_schema_and_takes_no_others() -> Fall
 }
 
 #[tokio::test]
+async fn who_may_only_read_a_pipeline_makes_no_copy_of_it() -> Fallible {
+    let orders = Orders::deployed().await?;
+    let at = orders.at(&orders.source, ":copy");
+    for (holds, status) in [
+        (READER, StatusCode::FORBIDDEN),
+        (&[], StatusCode::NOT_FOUND),
+    ] {
+        let app = orders.app_of(orders.asha, holds)?;
+        let refused = send(&app, "POST", &at, Some(&mine())).await?;
+        assert_eq!(refused.status, status, "{}", refused.body);
+    }
+    let copies = "SELECT id::text FROM pipelines WHERE copy_of IS NOT NULL";
+    let made = orders.place.texts(&orders.db, copies).await?;
+    assert!(made.is_empty(), "{made:?}");
+
+    // An owner needs no verb, and `manage` does as well as `write`.
+    for (caller, holds) in [
+        (orders.owner, &[] as &[&str]),
+        (orders.asha, &["read", "manage"]),
+    ] {
+        let app = orders.app_of(caller, holds)?;
+        let answer = send(&app, "POST", &at, Some(&mine())).await?;
+        assert_eq!(answer.status, StatusCode::ACCEPTED, "{}", answer.body);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_right_that_goes_while_the_copy_is_deployed_makes_no_schema() -> Fallible {
+    let mut orders = Orders::deployed().await?;
+    let gate = Arc::new(Semaphore::new(0));
+    orders.twin.gate = Some(gate.clone());
+    let deploys = orders.twin.world().deploys;
+    let all = json!({ "isolate": "per-user", "full": true });
+    orders.copy(orders.asha, &all).await?;
+    for _ in 0..600 {
+        if orders.twin.world().at_gate {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(orders.twin.world().at_gate, "the plan was allowed");
+    orders.twin.world().closed = Some("main");
+    gate.add_permits(10);
+    assert_eq!(
+        orders.ended().await?,
+        "failed You may not create a schema in `main`."
+    );
+    let (copy, _) = orders.row().await?;
+    let world = orders.twin.world();
+    assert_eq!(world.deploys, deploys + 1, "the engine had it already");
+    assert!(world.schemas.is_empty(), "{:?}", world.schemas);
+    assert!(world.tables.keys().all(|(of, _)| *of != copy));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deleted_copy_that_is_made_again_has_nothing_deployed() -> Fallible {
+    let orders = Orders::deployed().await?;
+    let (copy, _) = orders.changed(&json!({})).await?;
+    let app = orders.app(orders.asha)?;
+    let gone = send(&app, "DELETE", &orders.at(&copy, ""), None).await?;
+    assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);
+
+    // Its files are production's again, so there is nothing to build.
+    orders.twin.world().changed.clear();
+    let again = orders.copy(orders.asha, &mine()).await?;
+    assert_eq!(again.status, StatusCode::ACCEPTED, "{}", again.body);
+    assert_eq!(orders.ended().await?, "succeeded -");
+    let (id, _) = orders.row().await?;
+    assert_eq!(id, copy.parse::<PipelineId>()?.as_uuid(), "the same one");
+    let left = orders
+        .place
+        .texts(
+            &orders.db,
+            "SELECT coalesce(p.engine_state, '-') || ' ' || count(v.id) FROM pipelines p \
+             LEFT JOIN pipeline_versions v ON v.pipeline_id = p.id AND v.state IN ('pending', 'live', 'diverged') \
+             WHERE p.copy_of IS NOT NULL GROUP BY p.id",
+        )
+        .await?;
+    assert_eq!(left, ["- 0"]);
+    let diff = get(&app, &orders.at(&copy, "/diff")).await?;
+    assert_eq!(diff.class(), NOT_DEPLOYED, "{}", diff.body);
+
+    // A deploy goes on from the version that the engine still has.
+    orders.twin.world().changed.insert("main.sales.daily");
+    let deploy = orders.at(&copy, ":deploy");
+    for _ in 0..100 {
+        let done = send(&app, "POST", &deploy, Some(&json!({}))).await?;
+        if done.status == StatusCode::OK {
+            let diff = orders.diff(&copy).await?;
+            assert!(names(&diff).contains(&"main.sales.daily"), "{diff}");
+            return Ok(());
+        }
+        assert_eq!(done.status, StatusCode::CONFLICT, "{}", done.body);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err("the copy was not deployed again".into())
+}
+
+#[tokio::test]
 async fn a_call_that_asks_wrongly_makes_no_copy() -> Fallible {
     let orders = Orders::made(Twin::default()).await?;
     let early = orders.copy(orders.asha, &mine()).await?;
@@ -912,6 +1039,7 @@ async fn a_call_that_asks_wrongly_makes_no_copy() -> Fallible {
         json!({ "isolate": "per-user", "sample": 0 }),
         json!({ "isolate": "per-user", "sample": 100 }),
         json!({ "isolate": "per-user", "select": ["+"] }),
+        json!({ "isolate": "per-user", "select": ["a\u{0}"] }),
         json!({ "isolate": "per-user", "select": ["daily"], "full": true }),
     ] {
         let answer = orders.copy(orders.asha, &body).await?;
@@ -1062,6 +1190,50 @@ async fn a_diff_lists_a_dataset_only_for_who_may_read_both_its_tables() -> Falli
         assert_eq!(names(&diff), ["main.sales.daily"], "without {hidden}");
         assert!(!diff.to_string().contains("sales.orders"), "{diff}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_diff_leaves_out_a_dataset_whose_name_is_another_table_by_now() -> Fallible {
+    let orders = Orders::deployed().await?;
+    let (copy, schema) = orders.changed(&json!({})).await?;
+    for name in ["main.sales.orders".to_owned(), format!("{schema}.orders")] {
+        let was = {
+            let mut world = orders.twin.world();
+            world.rows.insert(name.clone(), 5);
+            let table = world
+                .tables
+                .iter_mut()
+                .find(|((_, table), _)| *table == name);
+            let (_, id) = table.ok_or("no such table")?;
+            std::mem::replace(id, Uuid::now_v7())
+        };
+        let diff = orders.diff(&copy).await?;
+        assert_eq!(names(&diff), ["main.sales.daily"], "{name} was replaced");
+        let mut world = orders.twin.world();
+        for ((_, table), id) in &mut world.tables {
+            if *table == name {
+                *id = was;
+            }
+        }
+    }
+    assert_eq!(names(&orders.diff(&copy).await?).len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_diff_lists_a_dataset_that_the_copy_leaves_out() -> Fallible {
+    let orders = Orders::deployed().await?;
+    orders.twin.world().removed.insert("main.sales.stock");
+    let (copy, _) = orders.changed(&json!({})).await?;
+    let diff = orders.diff(&copy).await?;
+    assert_eq!(
+        names(&diff),
+        ["main.sales.daily", "main.sales.orders", "main.sales.stock"]
+    );
+    let gone = &diff["datasets"][2];
+    assert_eq!(gone["change"], "removed", "{gone}");
+    assert!(gone.get("copy").is_none(), "{gone}");
     Ok(())
 }
 
