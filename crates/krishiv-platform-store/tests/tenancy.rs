@@ -373,6 +373,8 @@ const IDENTITY_ORG_ROWS: &str = "\
     INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ({org}, {p}, 'org_admin', {p}); \
     INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
     VALUES ({org}, sha256('i'), 'invite', {p}, {p}, now() + interval '7 days'); \
+    INSERT INTO org_mail (org_id, host, port, encryption, from_address, from_name) \
+    VALUES ({org}, 'mail.example', 25, 'none', 'a@example.com', ''); \
     INSERT INTO org_settings (org_id, key, value) VALUES ({org}, 'sign_in.methods', 'password_and_second_step'); \
     WITH c AS (INSERT INTO oauth_clients (org_id, id, name, redirect_uris) \
                VALUES ({org}, gen_random_uuid(), 'c', ARRAY['http://127.0.0.1/cb']) RETURNING id), \
@@ -897,6 +899,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("role_bindings", "org_id", "bound_at = now()"),
     ("org_role_bindings", "org_id", "bound_at = now()"),
     ("invitations", "org_id", "expires_at = now()"),
+    ("org_mail", "org_id", "day_count = 1"),
     ("org_settings", "org_id", "value = 'renamed'"),
     ("workspace_settings", "org_id", "value = 'renamed'"),
     ("tags", "org_id", "version = 2"),
@@ -2367,6 +2370,8 @@ async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
         ("credentials", "parameters", "principal_id"),
         ("oidc_providers", "client_secret_ref", "id"),
         ("oidc_providers", "client_id", "id"),
+        ("org_mail", "password", "org_id"),
+        ("org_mail", "username", "org_id"),
         ("sessions", "hash", "expires_at"),
         ("sign_in_steps", "hash", "expires_at"),
         ("passkey_ceremonies", "state", "expires_at"),
