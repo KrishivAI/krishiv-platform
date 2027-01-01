@@ -15,7 +15,7 @@ new value and save again.
 
 **Needs attention** lists what an admin should act on: a part of the platform that is not healthy, an organization
 with only one admin, people who have no way to sign in, and invitations that have ended or end within two days. Each
-line links to the page where you put it right: **System health** for a part of the platform, **People** for the rest.
+line links to the page where you put it right: **System** for a part of the platform, **People** for the rest.
 The rest of the page counts people, teams, service principals, tokens and workspaces, and shows how people sign in.
 Tokens include command-line sign-ins. Workspaces, admins and identity providers are listed up to 20 each.
 
@@ -108,12 +108,12 @@ For AI agents, use an agent instead, see [Agents](../agents/index.md).
 
 ### Single sign-on
 
-Add your identity provider under **Single sign-on**. You need its issuer address, a client id, and a reference to the
+Connect your identity provider under **Single sign-on**. You need its issuer address, a client id, and a reference to the
 place where the client secret is stored; the console never asks for the secret itself.
 [Single sign-on](../reference/identity/index.md#single-sign-on) has the details.
 
 - The issuer and the client id cannot be changed later. To change them, add a new provider.
-- Turn on "This provider owns its e-mail domains" only for a provider that is your own company's tenant.
+- Turn on "This provider owns its email domains" only for a provider that is your own company's tenant.
 - **Test** checks that the platform can read the provider's configuration and keys. Do this before you rely on it.
 - Turning a provider off stops new sign-ins with it. Sessions that are already open stay open.
 - Deleting a provider does not delete people's accounts.
@@ -131,8 +131,8 @@ The platform refuses a change that would leave no admin able to sign in.
 ### Sessions and tokens
 
 Choose after how long without activity a session ends, 12 hours by default. A session ends after 7 days at the
-latest, even in use, so a longer time than that has no effect. You can also set the longest lifetime a token may have,
-from 1 to 365 days.
+latest, even in use, so a longer time than that has no effect. You can also choose the longest a token may work: 30, 90
+or 365 days. The API takes any number of days from 1 to 365.
 
 ## Workspaces
 

@@ -1,0 +1,22 @@
+{
+  "creating": "Creating…",
+  "newCredential": "New credential",
+  "credentialLifetime": "Expires after",
+  "credentialCreate": "Create credential",
+  "credentialFailed": "The credential was not created. {reason}",
+  "credentialMax": {
+    "one": "Your admin allows credentials of up to {count} day.",
+    "other": "Your admin allows credentials of up to {count} days."
+  },
+  "credentialMade": "The credential is created. Copy the secret now. It is shown only once.",
+  "clientId": "Client ID",
+  "clientSecret": "Client secret",
+  "done": "Done",
+  "credentialDelete": "Delete",
+  "credentialDeleteTitle": "Delete this credential?",
+  "credentialDeleteBody": "{id} gets no new tokens. A token it already issued works until it expires, within minutes. Suspending the agent ends those tokens too, but a compute may still take one it already holds for a few minutes.",
+  "credentialDeleted": "The credential {id} is deleted.",
+  "credentialDeleteFailed": "The credential was not deleted. {reason}",
+  "noCredentials": "Credential",
+  "noCredentialsBody": "Not made yet"
+}

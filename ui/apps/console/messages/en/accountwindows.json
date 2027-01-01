@@ -1,0 +1,37 @@
+{
+  "tokenFor": "Token for {name}",
+  "replaceTitle": "Replace the token {name}",
+  "replaceBody": "You get a new token that can do the same. The old one keeps working until you remove it.",
+  "tokenName": "Name",
+  "tokenNameHelp": "Where you will use it.",
+  "canDo": "What it can do",
+  "canDoRead": "Read only",
+  "canDoRun": "Read and run jobs",
+  "canDoWrite": "Everything its role allows",
+  "worksFor": "Works for",
+  "days": {
+    "one": "{count} day",
+    "other": "{count} days"
+  },
+  "longest": "As long as possible",
+  "longestLine": {
+    "one": "A token works for at most {count} day.",
+    "other": "A token works for at most {count} days."
+  },
+  "worksWhere": "Works in",
+  "everywhere": "Everywhere it has a role",
+  "create": "Create",
+  "tokenFailed": "The token was not created",
+  "copyNow": "Copy it now. It is shown only once.",
+  "keep": "It works until {date}. Keep it where your program keeps its passwords.",
+  "keepAlways": "Keep it where your program keeps its passwords.",
+  "oldWorks": "The old token still works. Remove it once your program uses this one.",
+  "done": "Done",
+  "connectTitle": "Connect {name}",
+  "connectTo": "Connect to",
+  "connectFailed": "It was not connected",
+  "connectedTitle": "{name} is connected",
+  "moreChoices": "More choices",
+  "accepts": "What it accepts",
+  "acceptsFrom": "From {issuer}"
+}

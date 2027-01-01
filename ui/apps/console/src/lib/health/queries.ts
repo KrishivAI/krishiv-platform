@@ -4,8 +4,13 @@
 // (System health, organization administrators only). Neither answer has a person's name in it.
 import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
-import { WEEKS } from "./coverage.ts";
-import { POLL_MS } from "./model.ts";
+
+/** How often the page reads again while it is visible. A stopped compute must show within a minute, and the server's
+ * answer is up to 10 s old. */
+export const POLL_MS = 30_000;
+
+/** How many weeks of failures are read. Here and not in coverage.ts, whose words only the Health page needs. */
+export const WEEKS = 4;
 
 export const healthQuery = (ws: string) => ({
   queryKey: keys.health(ws),
