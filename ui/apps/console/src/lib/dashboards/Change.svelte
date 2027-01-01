@@ -16,6 +16,7 @@
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import * as panelText from "#lib/i18n/gen/dashboards-panel.ts";
+  import { leavesSession } from "#lib/session-over.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -543,7 +544,7 @@
   let target: URL | null = null;
   let passing = false;
   beforeNavigate(({ willUnload, cancel, to }) => {
-    if (passing || (!dirty && !saving)) return;
+    if (passing || (!dirty && !saving) || leavesSession(to)) return;
     cancel();
     if (willUnload || !to) return;
     target = to.url;
