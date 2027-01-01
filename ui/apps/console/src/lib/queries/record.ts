@@ -8,6 +8,7 @@
 import { api, body } from "#lib/api/client.ts";
 import { publicId } from "#lib/api/public-id.ts";
 import type { components } from "#lib/api/schema.gen.ts";
+import type { QueryAt } from "#lib/query.ts";
 import type { QuerySource } from "./model.ts";
 
 export type QueryRecord = components["schemas"]["QueryRecord"];
@@ -118,7 +119,9 @@ export function detailOf(r: QueryRecord, computeName?: string, computePresent = 
   };
 }
 
-/** One query by the engine's id: the running or queued one, else the newest that ended (the server's rule). */
-export async function readRecord(ws: string, id: string): Promise<QueryRecord> {
-  return body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: id } } }));
+/** One query by the engine's id, `at` its compute and session or anywhere: the running or queued one, else the newest
+ * that ended (the server's rule). */
+export async function readRecord(ws: string, id: string, at?: QueryAt): Promise<QueryRecord> {
+  const params = { path: { ws, query_id: id }, ...(at && { query: at }) };
+  return body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params }));
 }

@@ -194,3 +194,32 @@ async fn no_value_is_logged_or_shown_in_an_error() -> TestResult {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_version_reads_back_only_while_it_is_the_newest() -> TestResult {
+    let f = Fixture::new().await?;
+    let at = f.place(None).await?;
+    let secret = f.create(at, G, "one").await?;
+    let read = async |org, ws, version| {
+        let value = f
+            .secrets
+            .resolve_version(org, ws, secret, version, G)
+            .await?;
+        Ok::<_, SecretError>(String::from_utf8_lossy(value.expose()).into_owned())
+    };
+    assert_eq!(read(at.org, at.ws, 1).await?, "one");
+    assert_eq!(f.rotate(at, secret, G, "two").await?, 2);
+    for version in [0, 1, 3] {
+        assert!(
+            matches!(
+                read(at.org, at.ws, version).await,
+                Err(SecretError::NotFound(_))
+            ),
+            "{version}"
+        );
+    }
+    assert_eq!(read(at.org, at.ws, 2).await?, "two");
+    let elsewhere = read(at.org, Uuid::new_v4(), 2).await;
+    assert!(matches!(elsewhere, Err(SecretError::NotFound(_))));
+    Ok(())
+}
