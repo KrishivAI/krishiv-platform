@@ -1036,7 +1036,7 @@ async fn a_full_refresh_that_the_engine_chose_is_one_event() -> Fallible {
     let events = "SELECT concat_ws(' ', dataset_name, detail->>'reason') FROM pipeline_events \
                   WHERE kind = 'full_refresh'";
     let with = |status: &str, reason: &str| DatasetRun {
-        reason: Some(reason.to_owned()),
+        reasons: vec!["source_changed".to_owned(), reason.to_owned()],
         ..dataset(status)
     };
     let it = Running::new().await?;
@@ -1051,6 +1051,46 @@ async fn a_full_refresh_that_the_engine_chose_is_one_event() -> Fallible {
         it.step(job_run).await?;
     }
     assert_eq!(it.texts(events).await?, ["orders missing_operator_state"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_events_and_the_run_tell_how_and_why_a_dataset_is_refreshed() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    let why = |status: &str, reasons: &[&str]| DatasetRun {
+        method: (!reasons.is_empty()).then(|| "full".to_owned()),
+        reasons: reasons.iter().map(|r| (*r).to_owned()).collect(),
+        ..dataset(status)
+    };
+    let both = ["non_incremental_operator(window)", "source_schema_changed"];
+    // The engine says it only after it began, and then again with every answer.
+    for said in [
+        why("RUNNING", &[]),
+        why("RUNNING", &both),
+        why("RUNNING", &both),
+        why("COMPLETED", &both),
+    ] {
+        it.work.says(0, "RUNNING", vec![said])?;
+        it.step(job_run).await?;
+    }
+    let events = "SELECT concat_ws(' ', detail->>'state', detail->>'method', detail->>'reasons') \
+                  FROM pipeline_events WHERE kind = 'dataset_state' ORDER BY seq";
+    let told = r#"full ["non_incremental_operator(window)", "source_schema_changed"]"#;
+    assert_eq!(
+        it.texts(events).await?,
+        [
+            "running".to_owned(),
+            format!("running {told}"),
+            format!("completed {told}"),
+        ]
+    );
+    let stored =
+        "SELECT concat_ws(' ', method, reason, array_to_string(reasons, ',')) FROM table_refreshes";
+    assert_eq!(
+        it.texts(stored).await?,
+        [format!("full {} {}", both[0], both.join(","))]
+    );
     Ok(())
 }
 

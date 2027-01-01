@@ -100,6 +100,12 @@ pub(crate) struct DatasetRefreshEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
     pub reason: Option<String>,
+    /// Every reason for that, as the engine's codes, the main one first. Empty when the engine gave none.
+    pub reasons: Vec<String>,
+    /// Why, in the engine's words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub reason_text: Option<String>,
     /// Why it failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     #[schema(nullable = false)]
@@ -425,7 +431,7 @@ const STATE: &str = "SELECT d.kind, d.last_method, jsonb_array_length(d.policy_b
          AND p.id = d.pipeline_id WHERE d.id = $1";
 
 /// The refreshes of the dataset `$1`.
-const REFRESHES: &str = "SELECT r.update_id, r.state, r.method, r.reason, r.error_class, \
+const REFRESHES: &str = "SELECT r.update_id, r.state, r.method, r.reason, r.reasons, r.reason_text, r.error_class, \
      (extract(epoch FROM u.queued_at) * 1000000)::bigint AS queued_us, \
      (extract(epoch FROM r.started_at) * 1000000)::bigint AS started_us, \
      (extract(epoch FROM r.committed_at) * 1000000)::bigint AS committed_us, \
@@ -464,6 +470,8 @@ fn refresh(row: &PgRow) -> Result<DatasetRefreshEntry, ApiError> {
         ended_at: time(row, "ended_us")?,
         method: row.try_get("method").map_err(sql_error)?,
         reason: row.try_get("reason").map_err(sql_error)?,
+        reasons: row.try_get("reasons").map_err(sql_error)?,
+        reason_text: row.try_get("reason_text").map_err(sql_error)?,
         error_class: row.try_get("error_class").map_err(sql_error)?,
     })
 }

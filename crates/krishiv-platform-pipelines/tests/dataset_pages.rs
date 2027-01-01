@@ -53,8 +53,9 @@ async fn refreshed(case: &Case, hours: i32, state: &str) -> Fallible<PipelineUpd
     .execute(&mut *tx)
     .await?;
     sqlx::query(
-        "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, dataset_id, state, method)
-         SELECT org_id, workspace_id, $1, name, id, $2, 'full' FROM pipeline_datasets WHERE name = 'orders'",
+        "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, dataset_id, state, method,
+                                      reason, reasons)
+         SELECT org_id, workspace_id, $1, name, id, $2, 'full', 'a', '{a,b}' FROM pipeline_datasets WHERE name = 'orders'",
     )
     .bind(update)
     .bind(state)
@@ -260,6 +261,8 @@ async fn the_refreshes_are_listed_newest_first_and_by_page() -> Fallible<()> {
     let one = get(&case, &format!("refreshes/{second}")).await?;
     assert_eq!(one.text("state")?, "failed");
     assert_eq!(one.text("method")?, "full");
+    assert_eq!(one.text("reason")?, "a");
+    assert_eq!(one.body["reasons"], serde_json::json!(["a", "b"]));
     assert_eq!(
         get(&case, &format!("refreshes/{old}")).await?.status,
         StatusCode::OK

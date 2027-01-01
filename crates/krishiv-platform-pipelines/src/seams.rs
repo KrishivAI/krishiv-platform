@@ -436,8 +436,8 @@ pub struct DatasetRun {
     pub refresh_id: Option<String>,
     /// How it was refreshed.
     pub method: Option<String>,
-    /// Why in that way, as a code.
-    pub reason: Option<String>,
+    /// Why in that way, as the engine's codes, the main one first.
+    pub reasons: Vec<String>,
     /// Why, in words.
     pub reason_text: Option<String>,
     /// The class of its error.

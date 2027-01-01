@@ -833,8 +833,8 @@ impl Pipelines {
              FROM unnest($5::text[], $6::text[]) AS d(name, state) \
              ON CONFLICT (org_id, workspace_id, update_id, dataset_name) DO UPDATE SET \
              dataset_id = excluded.dataset_id, state = excluded.state, refresh_id = NULL, method = NULL, \
-             reason = NULL, reason_text = NULL, error_class = NULL, started_at = NULL, committed_at = NULL, \
-             ended_at = NULL",
+             reason = NULL, reasons = '{}', reason_text = NULL, error_class = NULL, started_at = NULL, \
+             committed_at = NULL, ended_at = NULL",
         )
         .bind(run.org)
         .bind(run.ws)
@@ -1483,48 +1483,74 @@ const FOUND: [&str; 6] = [
 
 /// The reason of a full refresh that the engine chose, where `dataset` had one.
 fn chosen_full_refresh(asked: &Asked, dataset: &DatasetRun) -> Option<&'static str> {
-    let reason = dataset.reason.as_deref()?;
     FOUND
         .into_iter()
-        .find(|found| found.eq_ignore_ascii_case(reason))
+        .find(|found| {
+            let mut reasons = dataset.reasons.iter();
+            reasons.any(|reason| found.eq_ignore_ascii_case(reason))
+        })
         .filter(|_| !asked.full_refresh.contains(&dataset.name))
+}
+
+/// What is stored of a dataset in a run.
+struct Stored {
+    state: String,
+    method: Option<String>,
+    reasons: Vec<String>,
+}
+
+/// What an event tells of a dataset: its state, and how and why it is refreshed as far as the engine said so.
+fn told(state: &str, dataset: &DatasetRun) -> serde_json::Value {
+    let mut detail = json!({"state": state, "error_class": dataset.error_class});
+    if let Some(method) = &dataset.method {
+        detail["method"] = json!(method);
+    }
+    if !dataset.reasons.is_empty() {
+        detail["reasons"] = json!(dataset.reasons);
+    }
+    if let Some(text) = &dataset.reason_text {
+        detail["reason_text"] = json!(text);
+    }
+    detail
 }
 
 /// Writes down where the engine says each dataset is.
 async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(), ApiError> {
-    let mut before: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
-    for row in
-        sqlx::query("SELECT dataset_name, state, reason FROM table_refreshes WHERE update_id = $1")
-            .bind(run.id)
-            .fetch_all(&mut **tx)
-            .await
-            .map_err(sql_error)?
+    let mut before: BTreeMap<String, Stored> = BTreeMap::new();
+    for row in sqlx::query(
+        "SELECT dataset_name, state, method, reasons FROM table_refreshes WHERE update_id = $1",
+    )
+    .bind(run.id)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(sql_error)?
     {
         before.insert(
             row.try_get("dataset_name").map_err(sql_error)?,
-            (
-                row.try_get("state").map_err(sql_error)?,
-                row.try_get("reason").map_err(sql_error)?,
-            ),
+            Stored {
+                state: row.try_get("state").map_err(sql_error)?,
+                method: row.try_get("method").map_err(sql_error)?,
+                reasons: row.try_get("reasons").map_err(sql_error)?,
+            },
         );
     }
     for dataset in said {
         let state = dataset_state(&dataset.status);
         let known = before.get(&dataset.name);
-        let old = known.map(|(state, _)| state.as_str());
+        let old = known.map(|k| k.state.as_str());
         if old == Some("not_selected") && state != "running" && dataset.committed_us.is_none() {
             // The engine names every dataset, those that were left out too.
             continue;
         }
         sqlx::query(
             "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state, refresh_id, method, \
-             reason, reason_text, error_class, committed_at, started_at, ended_at) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
+             reason, reasons, reason_text, error_class, committed_at, started_at, ended_at) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $13, $9, $10, \
              timestamptz 'epoch' + $11::bigint * interval '1 microsecond', \
              CASE WHEN $5 <> 'queued' THEN now() END, CASE WHEN $12 THEN now() END) \
              ON CONFLICT (org_id, workspace_id, update_id, dataset_name) DO UPDATE SET state = excluded.state, \
              refresh_id = excluded.refresh_id, method = excluded.method, reason = excluded.reason, \
-             reason_text = excluded.reason_text, error_class = excluded.error_class, \
+             reasons = excluded.reasons, reason_text = excluded.reason_text, error_class = excluded.error_class, \
              committed_at = coalesce(table_refreshes.committed_at, excluded.committed_at), \
              started_at = coalesce(table_refreshes.started_at, excluded.started_at), \
              ended_at = CASE WHEN $12 THEN coalesce(table_refreshes.ended_at, now()) END",
@@ -1536,11 +1562,12 @@ async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(
         .bind(state)
         .bind(&dataset.refresh_id)
         .bind(&dataset.method)
-        .bind(&dataset.reason)
+        .bind(dataset.reasons.first())
         .bind(&dataset.reason_text)
         .bind(&dataset.error_class)
         .bind(dataset.committed_us)
         .bind(dataset_is_over(state))
+        .bind(&dataset.reasons)
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
@@ -1551,12 +1578,16 @@ async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(
             method: dataset.method.as_deref(),
         };
         saw(tx, run.pipeline, &seen).await?;
-        if old != Some(state) {
-            let detail = json!({"state": state, "error_class": dataset.error_class});
+        // The engine can say how and why it refreshes a dataset after it said that it is at work on it.
+        let explained = (dataset.method.is_some()
+            && known.and_then(|k| k.method.as_ref()) != dataset.method.as_ref())
+            || (!dataset.reasons.is_empty() && known.is_none_or(|k| k.reasons != dataset.reasons));
+        if old != Some(state) || explained {
+            let detail = told(state, dataset);
             event(tx, run.key(), "dataset_state", Some(&dataset.name), &detail).await?;
         }
         if let Some(reason) = chosen_full_refresh(&run.asked, dataset)
-            && known.and_then(|(_, reason)| reason.as_ref()) != dataset.reason.as_ref()
+            && known.is_none_or(|k| !k.reasons.iter().any(|r| r.eq_ignore_ascii_case(reason)))
         {
             let detail = json!({ "reason": reason });
             event(tx, run.key(), "full_refresh", Some(&dataset.name), &detail).await?;
