@@ -7,3 +7,5 @@ pub(super) const ROWS: &[(&str, &str)] = &tables![
     "notebook_kernels" whole,
     "notebook_sessions" whole,
 ];
+
+pub(super) const TREE: &[(&str, &str)] = &tables!["notebook_snapshots",];

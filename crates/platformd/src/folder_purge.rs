@@ -8,6 +8,10 @@
 //! the object store and below the storage root's folder (an install that got its object store later has volumes from
 //! before it there). An external table or volume loses its row and none of its files.
 //!
+//! It also empties, for the purge of a deleted workspace, the one folder of a workspace that belongs to no object:
+//! [`pipelines_folder`], where its pipelines keep their state. Never the workspace's folder itself: a file below it that
+//! no row knows is not this purge's to delete.
+//!
 //! **What it refuses.** A stored location is used only when it is the object's own folder: below
 //! `o/<organization>/w/<workspace>/` and ending in the object's id. Below the storage root it deletes nothing, and
 //! takes nothing for deleted, while the root is not the folder `serve` started with: a disk that is not mounted
@@ -38,11 +42,13 @@ use krishiv_platform_ext::storage::folder::FolderBackend;
 use krishiv_platform_ext::storage::{Prefix, StorageBackend, StorageError};
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_store::{CrossOrgTx, StoreError};
+use krishiv_platform_tenancy::purge::{Emptied, WorkspaceFolders};
 use sqlx::PgConnection;
 use tokio::task::{JoinHandle, JoinSet};
 use uuid::Uuid;
 
 use crate::managed::StorageRoot;
+use crate::pipelines_mount::pipelines_folder;
 use crate::system_health::{KeptRoot, StorageFault, check_identity};
 use crate::volume_files::storage_cause;
 
@@ -106,9 +112,11 @@ enum Cause {
 pub struct FolderPurges<B> {
     root: Option<Root>,
     bucket_root: Option<BucketRoot>,
+    /// The install has a storage root, which may be one this purge cannot use.
+    has_root: bool,
     bucket: Option<Arc<B>>,
     log: PurgeLog,
-    /// The cause last logged for each object that is held.
+    /// The cause last logged for each object, or workspace, that is held.
     told: Mutex<HashMap<Uuid, String>>,
     /// Until when a store that did not answer is left alone.
     rest: Mutex<Option<Instant>>,
@@ -135,6 +143,7 @@ impl<B: StorageBackend + 'static> FolderPurges<B> {
         log: PurgeLog,
     ) -> Self {
         Self {
+            has_root: root.is_some(),
             bucket_root: root.as_ref().and_then(|(root, _)| {
                 Some(BucketRoot {
                     url: root.url().to_owned(),
@@ -240,7 +249,8 @@ impl<B: StorageBackend + 'static> FolderPurges<B> {
         })
     }
 
-    fn hold(&self, id: Uuid, cause: &Cause) -> Purged {
+    /// Logs why `what`, the files of `id`, stay, unless that is what was logged last.
+    fn hold(&self, id: Uuid, what: &str, cause: &Cause) -> Purged {
         let cause = match cause {
             Cause::Location(why) => (*why).to_owned(),
             Cause::Store(why) => why.clone(),
@@ -248,7 +258,7 @@ impl<B: StorageBackend + 'static> FolderPurges<B> {
         let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
         if told.get(&id) != Some(&cause) {
             (self.log)(&format!(
-                "the files of dropped object {id} cannot be deleted: {cause}"
+                "the files of {what} {id} cannot be deleted: {cause}"
             ));
             told.insert(id, cause);
         }
@@ -261,6 +271,81 @@ impl<B: StorageBackend + 'static> FolderPurges<B> {
             .unwrap_or_else(PoisonError::into_inner)
             .is_some_and(|until| Instant::now() < until)
     }
+
+    /// Deletes `folder`, the files of `id` (a `what`), for as long as one step has.
+    async fn empty_one(
+        &self,
+        conn: &mut PgConnection,
+        id: Uuid,
+        what: &str,
+        folder: &Folder,
+    ) -> Result<Purged, StoreError> {
+        if self.resting() {
+            return Ok(Purged::Held);
+        }
+        let started = Instant::now();
+        match keep_alive(conn, self.remove(folder)).await? {
+            Ok(Try { left: false, .. }) => {
+                self.told
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .remove(&id);
+                Ok(Purged::Done)
+            }
+            Ok(Try { removed: 0, .. }) => Ok(self.hold(
+                id,
+                what,
+                &Cause::Store("the store still lists files after their deletion".to_owned()),
+            )),
+            Ok(_) => Ok(Purged::More),
+            Err(cause) => {
+                if started.elapsed() >= SLOW {
+                    *self.rest.lock().unwrap_or_else(PoisonError::into_inner) =
+                        Some(Instant::now() + REST);
+                }
+                Ok(self.hold(id, what, &cause))
+            }
+        }
+    }
+
+    /// The folder of a workspace's pipelines, `None` in an install without a storage root, whose pipelines have none.
+    fn pipelines_of(&self, org: Uuid, workspace: Uuid) -> Result<Option<Folder>, Cause> {
+        let below = |prefix: &str| {
+            Prefix::folder(&format!("{}/", pipelines_folder(prefix, org, workspace)))
+                .map_err(|e| Cause::Store(storage_cause(&e)))
+        };
+        match (&self.root, &self.bucket_root, &self.bucket) {
+            (Some(_), _, _) => below("").map(|folder| Some(Folder::Table(folder))),
+            (None, Some(root), Some(_)) => {
+                below(&root.prefix).map(|folder| Some(Folder::BucketTable(folder)))
+            }
+            _ if self.has_root => Err(Cause::Location("the managed storage root cannot be used")),
+            _ => Ok(None),
+        }
+    }
+}
+
+impl<B: StorageBackend + 'static> WorkspaceFolders for FolderPurges<B> {
+    fn empty<'a>(
+        &'a self,
+        conn: &'a mut PgConnection,
+        org_id: Uuid,
+        workspace_id: Uuid,
+    ) -> BoxFuture<'a, Result<Emptied, StoreError>> {
+        const WHAT: &str = "the pipelines of deleted workspace";
+        Box::pin(async move {
+            let purged = match self.pipelines_of(org_id, workspace_id) {
+                Ok(None) => Purged::Done,
+                Ok(Some(folder)) => self.empty_one(conn, workspace_id, WHAT, &folder).await?,
+                Err(cause) => self.hold(workspace_id, WHAT, &cause),
+            };
+            Ok(match purged {
+                Purged::Done => Emptied::Done,
+                Purged::More => Emptied::More,
+                Purged::Held => Emptied::Held,
+            })
+        })
+    }
 }
 
 impl<B: StorageBackend + 'static> FolderPurge for FolderPurges<B> {
@@ -271,45 +356,21 @@ impl<B: StorageBackend + 'static> FolderPurge for FolderPurges<B> {
         workspace_id: Uuid,
         object_id: Uuid,
     ) -> BoxFuture<'a, Result<Purged, StoreError>> {
+        const WHAT: &str = "dropped object";
         Box::pin(async move {
-            let folder = match self
+            match self
                 .folder_of(conn, org_id, workspace_id, object_id)
                 .await?
             {
-                Ok(Some(folder)) => folder,
-                Ok(None) => return Ok(Purged::Done),
-                Err(cause) => return Ok(self.hold(object_id, &cause)),
-            };
-            if self.resting() {
-                return Ok(Purged::Held);
-            }
-            let started = Instant::now();
-            match keep_alive(conn, self.remove(&folder)).await? {
-                Ok(Try { left: false, .. }) => {
-                    self.told
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .remove(&object_id);
-                    Ok(Purged::Done)
-                }
-                Ok(Try { removed: 0, .. }) => Ok(self.hold(
-                    object_id,
-                    &Cause::Store("the store still lists files after their deletion".to_owned()),
-                )),
-                Ok(_) => Ok(Purged::More),
-                Err(cause) => {
-                    if started.elapsed() >= SLOW {
-                        *self.rest.lock().unwrap_or_else(PoisonError::into_inner) =
-                            Some(Instant::now() + REST);
-                    }
-                    Ok(self.hold(object_id, &cause))
-                }
+                Ok(Some(folder)) => self.empty_one(conn, object_id, WHAT, &folder).await,
+                Ok(None) => Ok(Purged::Done),
+                Err(cause) => Ok(self.hold(object_id, WHAT, &cause)),
             }
         })
     }
 }
 
-/// An object's own folder.
+/// An object's own folder, or the folder of a workspace's pipelines, which lies where tables do.
 enum Folder {
     /// Below the storage root's folder.
     Table(Prefix),

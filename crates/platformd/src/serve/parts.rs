@@ -36,6 +36,7 @@ use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::Work;
+use krishiv_platform_tenancy::purge::WorkspaceFolders;
 use krishiv_platform_types::clock::Clock;
 
 use super::features::{access, catalog, computes, health, identity, records, webhooks};
@@ -173,8 +174,15 @@ pub(super) fn records_ingest(
     Ok((records::mount_ingest(router, &ingest)?, ingest))
 }
 
+/// What deletes the files of purged tables and volumes, and the folders a deleted workspace leaves: one
+/// [`FolderPurges`], for the two modules that ask for them.
+pub(super) struct PurgeFiles {
+    pub(super) objects: Arc<dyn FolderPurge>,
+    pub(super) workspaces: Arc<dyn WorkspaceFolders>,
+}
+
 /// What [`folder_purges`] prepares: the removal of purged folders and of the storage root's temporary files.
-type FolderWork = (Option<Arc<dyn FolderPurge>>, Option<Arc<dyn Work>>);
+type FolderWork = (Option<PurgeFiles>, Option<Arc<dyn Work>>);
 
 /// The removal of purged folders, over the storage root and the volumes' object store this start has, and the removal
 /// of the storage root's old temporary files.
@@ -186,11 +194,15 @@ pub(super) fn folder_purges(
     let root = config.storage_root.as_ref();
     let object_store = volumes.and_then(VolumeStore::object_store);
     let purge_files = (root.is_some() || object_store.is_some()).then(|| {
-        Arc::new(FolderPurges::new(
+        let purges = Arc::new(FolderPurges::new(
             root.map(|root| (root, kept_root.cloned())),
             object_store,
             Arc::new(|line: &str| log("trash_purge_files", line)),
-        )) as Arc<dyn FolderPurge>
+        ));
+        PurgeFiles {
+            objects: Arc::clone(&purges) as _,
+            workspaces: purges,
+        }
     });
     let swept = root
         .filter(|_| kept_root.is_some())

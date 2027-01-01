@@ -31,7 +31,12 @@
 //! stop of `storage.md`, over the rows whose period ended; a `:purge` ([`Trash::request_purge`]) ends the period
 //! of a whole tree early and has a stop per workspace ([`held_purges`]). Each purged or hard-deleted object id is given to every [`PurgeHook`] in the same
 //! transaction (`platformd` registers the one that deletes the grants).
+//!
+//! The objects with files of a **deleted workspace** go this way too: the workspace purge (`krishiv_platform_tenancy`)
+//! ends their period when the workspace's own has ended. A legal hold of the organization holds everything of its
+//! deleted workspaces here as it does there.
 
+use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,6 +44,7 @@ use std::time::{Duration, Instant};
 use jiff::{SignedDuration, Timestamp};
 pub use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
+use krishiv_platform_store::records::settings::share_holds;
 use krishiv_platform_store::{CrossOrgTx, StoreError};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -1123,7 +1129,7 @@ impl TrashPurge {
                 .await?;
             for (org, ws, id) in rows {
                 Self::settings(tx, Some((org, ws))).await?;
-                if !Self::take(tx, take_sql, id, due).await? {
+                if Self::on_hold(tx, org, ws).await? || !Self::take(tx, take_sql, id, due).await? {
                     continue;
                 }
                 self.trash.run_hooks(tx, org, ws, level, &[id]).await?;
@@ -1132,6 +1138,21 @@ impl TrashPurge {
             Self::settings(tx, None).await?;
         }
         Ok(())
+    }
+
+    /// Whether the workspace is deleted and its organization has a legal hold, which then holds all of it (the workspace
+    /// purge, which put its objects here, checks the same). The lock that a new hold waits for is kept to the end of
+    /// the step, so no file goes after a hold is in place. Under the workspace's settings.
+    async fn on_hold(tx: &mut CrossOrgTx, org: Uuid, ws: Uuid) -> Result<bool, StoreError> {
+        share_holds(tx, &org.to_string()).await?;
+        Ok(sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM workspaces WHERE org_id = $1 AND id = $2 AND state = 'deleting') \
+                AND EXISTS (SELECT 1 FROM legal_holds WHERE org_id = $1 AND lifted_at IS NULL)",
+        )
+        .bind(org)
+        .bind(ws)
+        .fetch_one(&mut **tx)
+        .await?)
     }
 
     /// Locks the row `id` of [`take_sql!`]'s table under the settings already made, and answers whether the purge has
@@ -1208,6 +1229,7 @@ impl Work for TrashPurge {
             // front never starve the due rows behind them. Without a folder purge only rows-only kinds are due.
             let mut after: Option<(i64, Uuid)> = None;
             let mut deleted: i64 = 0;
+            let mut holds: HashMap<(Uuid, Uuid), bool> = HashMap::new();
             let started = Instant::now();
             loop {
                 let (after_at, after_id) = after.unzip();
@@ -1239,6 +1261,16 @@ impl Work for TrashPurge {
                     let (org, ws, id) = (*org, *ws, *id);
                     after = Some((*at, id));
                     Self::settings(tx, Some((org, ws))).await?;
+                    let on_hold = if let Some(known) = holds.get(&(org, ws)) {
+                        *known
+                    } else {
+                        let on_hold = Self::on_hold(tx, org, ws).await?;
+                        holds.insert((org, ws), on_hold);
+                        on_hold
+                    };
+                    if on_hold {
+                        continue;
+                    }
                     // Take the row and check it is still due under its holder's settings before any file or grant
                     // goes: an `UNDROP` on another node (another clock) may have restored it since the read. The
                     // lock holds to commit, so an undrop waits for this step's outcome.

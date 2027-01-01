@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use axum::Router;
 use krishiv_platform_api::product_events::EventQueue;
-use krishiv_platform_catalog::trash::FolderPurge;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::router_stream::Relay as RouterRelay;
 use krishiv_platform_computes::sizes::SizeList;
@@ -24,6 +23,7 @@ use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_types::clock::Clock;
 use tokio::net::{TcpListener, UnixListener};
 
+use super::parts::PurgeFiles;
 use super::probe::Ready;
 use crate::compute_loop::Computes;
 use crate::install_authority::InstallAuthority;
@@ -67,8 +67,8 @@ pub struct Started {
     pub(super) storage_folder: Option<PathBuf>,
     /// The MCP's spooled tool calls and the router their delivery goes through.
     pub(super) activity: Option<(Arc<Spool>, Router)>,
-    /// Deletes the files of purged tables and volumes; `None` without a store for either.
-    pub(super) purge_files: Option<Arc<dyn FolderPurge>>,
+    /// Deletes the files of purged tables, volumes and workspaces; `None` without a store for any.
+    pub(super) purge_files: Option<PurgeFiles>,
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     pub(super) signer: TokenSignerSlot,

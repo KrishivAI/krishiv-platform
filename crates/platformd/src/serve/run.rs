@@ -127,6 +127,10 @@ impl Started {
             Arc::new(log_diagnoses_failure),
         );
         let alerts = AlertChecks::new(self.store.clone(), Arc::new(log_alert_failure));
+        let (purge_files, purge_folders) = self
+            .purge_files
+            .map(|files| (files.objects, files.workspaces))
+            .unzip();
         // The file events a Trigger loop has still to read stay in the outbox.
         for work in store_work_holding(vec![
             Arc::new(krishiv_platform_jobs::feed::FeedHold),
@@ -166,11 +170,9 @@ impl Started {
         ))))
         // The queries that a used-up budget stops, with the same engine.
         .chain([Arc::new(BudgetStops::new(self.store.clone(), self.engine)) as _])
-        .chain([
-            Arc::new(crate::trash::trash_purge(self.purge_files, |held| {
-                log("trash_purge_held", held)
-            })) as _,
-        ])
+        .chain([Arc::new(crate::trash::trash_purge(purge_files, |held| {
+            log("trash_purge_held", held)
+        })) as _])
         .chain(self.authority.as_ref().map(|a| a.renewal_work()))
         .chain(self.root_keys.as_ref().map(|r| r.rotation_work()))
         .chain(removal_work(
@@ -178,14 +180,17 @@ impl Started {
             &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
         ))
         .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
-        .chain([Arc::new(WorkspacePurge::new(
-            Kinds {
-                rows_only: &ROWS_ONLY_KINDS,
-                hard: &HARD_KINDS,
-            },
-            krishiv_platform_records::hours::KEPT,
-            Arc::new(|held| log("workspace_purge_held", held)),
-        )) as _])
+        .chain([Arc::new(
+            WorkspacePurge::new(
+                Kinds {
+                    rows_only: &ROWS_ONLY_KINDS,
+                    hard: &HARD_KINDS,
+                },
+                krishiv_platform_records::hours::KEPT,
+                Arc::new(|held| log("workspace_purge_held", held)),
+            )
+            .with_folders(purge_folders),
+        ) as _])
         .chain([Arc::new(ChangesRemoval) as _])
         .chain(wake_route::wakes_work())
         .chain(self.extra_work)
