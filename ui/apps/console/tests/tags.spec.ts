@@ -26,11 +26,14 @@ async function choose(page: Page, key: string, item: string) {
   await page.getByRole("menuitem", { name: item }).click();
 }
 
-test("the settings lead to the list, which shows each tag's values, owner and last change", async ({ page }) => {
+test("the settings do not list the page, which shows each tag's values, owner and last change", async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page);
   await page.goto("/w/acme/settings");
-  await page.getByRole("main").getByRole("link", { name: "Tags" }).click();
+  await stubs.settled();
+  await expect(page.getByRole("main").getByRole("link", { name: "General settings" })).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Tags" })).toHaveCount(0);
+  await page.goto("/w/acme/settings/tags");
   await stubs.settled();
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tags");
   const level = row(page, "sensitivity").getByRole("cell");

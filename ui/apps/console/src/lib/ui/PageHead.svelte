@@ -23,6 +23,7 @@
     docs,
     badge,
     actions,
+    bar = false,
     tabs,
     tabsLabel,
   }: {
@@ -39,6 +40,8 @@
     /** Beside the title: a state or a kind. */
     badge?: Snippet;
     actions?: Snippet;
+    /** On a phone the actions stay in reach, in a bar above the menu. For the page's one or two main buttons. */
+    bar?: boolean;
     /** Links with class `k-tab` to the page's views; the open one has `aria-current="page"`. */
     tabs?: Snippet;
     /** What the row of tabs is, for a screen reader. */
@@ -69,6 +72,6 @@
     </div>
     {#if lead}<p class="sub">{lead}</p>{/if}
   </div>
-  {#if actions}<div class="actions">{@render actions()}</div>{/if}
+  {#if actions}<div class={["actions", bar && "actions--bar"]}>{@render actions()}</div>{/if}
 </div>
 {#if tabs}<nav class="k-tabs k-page-tabs" aria-label={tabsLabel} bind:this={row}>{@render tabs()}</nav>{/if}

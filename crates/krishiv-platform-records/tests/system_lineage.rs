@@ -7,6 +7,7 @@ use std::error::Error;
 use std::sync::Arc;
 
 use jiff::Timestamp;
+use jiff::tz::TimeZone;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::{HoldsCheck, HoldsFuture};
 use krishiv_platform_api::lineage::{
@@ -181,7 +182,13 @@ async fn a_row_has_the_columns_and_what_each_kind_of_object_is_called() -> TestR
         vec![volume, outside, path, unnamed],
         vec![table(1, "main.sales.orders")],
     );
-    record.at = "2026-12-23T23:30:00Z".parse()?;
+    // A recent day, half an hour before its end in UTC: an event of a day without a partition is left out, and a new
+    // database has those of the last eight days only.
+    let day = TimeZone::UTC
+        .to_datetime(Timestamp::now())
+        .date()
+        .yesterday()?;
+    record.at = format!("{day}T23:30:00Z").parse()?;
     f.send(&record).await?;
     f.stamp().await?;
 
@@ -216,8 +223,11 @@ async fn a_row_has_the_columns_and_what_each_kind_of_object_is_called() -> TestR
 
     let row = &rows[0].row;
     assert_eq!(row.workspace_id, WorkspaceId::from_uuid(f.ws).to_string());
-    assert!(row.event_time.starts_with("2026-12-23T23:30:00"), "{row:?}");
-    assert_eq!(row.event_date, "2026-12-23");
+    assert!(
+        row.event_time.starts_with(&format!("{day}T23:30:00")),
+        "{row:?}"
+    );
+    assert_eq!(row.event_date, day.to_string());
     assert_eq!(row.target_table_name, "main.sales.orders");
     let target = TableId::from_uuid(Uuid::from_u128(1)).to_string();
     assert_eq!(row.target_table_id, Some(target));

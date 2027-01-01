@@ -8,5 +8,5 @@ register("memberkinds", { "en-XA": () => import("./memberkinds.en-XA.json") });
 
 export const kindPerson = (): string => msg("memberkinds", "kindPerson", "Person");
 export const kindTeam = (): string => msg("memberkinds", "kindTeam", "Team");
-export const kindServicePrincipal = (): string => msg("memberkinds", "kindServicePrincipal", "Service principal");
+export const kindServicePrincipal = (): string => msg("memberkinds", "kindServicePrincipal", "Service account");
 export const kindAgent = (): string => msg("memberkinds", "kindAgent", "Agent");

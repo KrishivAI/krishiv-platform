@@ -14,6 +14,9 @@
 //! - An object with no row is removed [`GRACE`] after this process first saw it.
 //! - A final member whose `compute.local_users` user is held back is taken even when the backend lists nothing for
 //!   it: the user is free again once [`ComputeBackend::delete_member`] says nothing of the member is left.
+//! - So is a final member that the pass gave up on and no sweep has spoken of since. Its object may have gone by itself,
+//!   or, after a restore on a new machine, never have been there; the event that says so is what lets the pipelines of
+//!   the compute run again.
 //!
 //! The held-back users are read by backend kind, not by install or host: a database is one install's, and its `local`
 //! members run on one host. A second host with `local` members would answer "nothing left" for the first one's
@@ -271,8 +274,8 @@ where
         Ok((listed, rows))
     }
 
-    /// The rows of the listed members, and those of this backend's members whose user is held back, across
-    /// organizations. A read only.
+    /// The rows of the listed members, and those of this backend's members whose user is held back or whose object the
+    /// pass gave up on with no word of a sweep since, across organizations. A read only.
     async fn rows(
         &self,
         listed: &HashMap<Uuid, BackendRef>,
@@ -290,9 +293,15 @@ where
              LEFT JOIN computes c \
                ON c.org_id = m.org_id AND c.workspace_id = m.workspace_id AND c.id = m.compute_id \
              WHERE m.id = ANY($1) \
-                OR (m.local_uid_held_back AND m.local_uid_freed_at IS NULL AND c.backend = $2)",
+                OR (m.local_uid_held_back AND m.local_uid_freed_at IS NULL AND c.backend = $2) \
+                OR (m.state IN ('stopped', 'failed') AND m.backend_ref IS NULL AND c.backend = $2 AND m.id IN ( \
+                    SELECT o.member_id FROM compute_events o WHERE o.reason = 'MemberObjectOrphaned' \
+                    AND NOT EXISTS (SELECT 1 FROM compute_events g WHERE g.org_id = o.org_id \
+                        AND g.workspace_id = o.workspace_id AND g.compute_id = o.compute_id \
+                        AND g.member_id = o.member_id AND g.reason = $3 AND g.at >= o.at)))",
             &ids[..],
             self.backend.kind(),
+            REMOVED,
         )
         .fetch_all(&mut *tx)
         .await?;
@@ -318,7 +327,8 @@ where
             .collect())
     }
 
-    /// Removes the member's object and, when its user is held back, whatever else the backend holds for it.
+    /// Removes the member's object and, when its user is held back or no object is listed, whatever else the backend
+    /// holds for it.
     async fn remove(
         &self,
         id: Uuid,
@@ -334,14 +344,14 @@ where
             }
             gone(self.backend.delete(r).await)?;
         }
-        if row.is_some_and(|row| row.held_back) {
+        if object.is_none() || row.is_some_and(|row| row.held_back) {
             // Only this answer says that no process of the member runs as its user.
             gone(self.backend.delete_member(&MemberId(id)).await)?;
         }
         Ok(())
     }
 
-    /// Frees the member's held-back user and writes the compute's event, once per member.
+    /// Frees the member's held-back user and writes the compute's event, once per member and time the pass gave up on it.
     async fn record(&self, id: Uuid, row: &Row) -> Result<(), SweepError> {
         let k = row.key;
         let at = (self.clock)().as_microsecond();
@@ -386,7 +396,9 @@ where
                  SELECT $1, $2, $3, $4, $5, $6, coalesce(max(seq), 0) + 1, $7, $8, 'platform', \
                         to_timestamp($9::bigint / 1000000.0) \
                  FROM compute_events WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $4 \
-                 HAVING NOT coalesce(bool_or(member_id = $6 AND reason = $7), false)",
+                 HAVING coalesce(max(at) FILTER (WHERE member_id = $6 AND reason = $7) \
+                     < max(at) FILTER (WHERE member_id = $6 AND reason = 'MemberObjectOrphaned'), \
+                     NOT coalesce(bool_or(member_id = $6 AND reason = $7), false))",
                 k.org_id,
                 k.workspace_id,
                 Uuid::now_v7(),

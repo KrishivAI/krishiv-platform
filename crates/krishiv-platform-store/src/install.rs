@@ -28,6 +28,27 @@ pub const VOLUME_COPY_KEY: &str = "volumes.copy_key";
 /// one actor keeps one hash across restarts and replicas. Read by [`analytics_actor_key`].
 pub const ANALYTICS_ACTOR_KEY: &str = "analytics.actor_key";
 
+/// The `install_settings` key that tells an install made by 0.2 or later from an older one: the `init` that draws the
+/// organization's id writes `line`, so a new compute that names no engine takes the minor line of the shipped one.
+/// An older install has no such row, and its new computes keep the setting `stable`. Read by [`new_computes_take_line`].
+pub const NEW_COMPUTE_ENGINE: &str = "computes.new_engine";
+
+/// [`NEW_COMPUTE_ENGINE`]'s one value.
+const ENGINE_LINE: &str = "line";
+
+/// Whether a new compute that names no engine takes the shipped engine's minor line ([`NEW_COMPUTE_ENGINE`]).
+///
+/// # Errors
+/// The database.
+pub async fn new_computes_take_line(conn: &mut sqlx::PgConnection) -> Result<bool, StoreError> {
+    let stored: Option<String> =
+        sqlx::query_scalar("SELECT value FROM install_settings WHERE key = $1")
+            .bind(NEW_COMPUTE_ENGINE)
+            .fetch_optional(conn)
+            .await?;
+    Ok(stored.as_deref() == Some(ENGINE_LINE))
+}
+
 /// 32 random bytes in unpadded base64url, the candidate for a key none is stored of.
 fn fresh_key() -> Result<String, StoreError> {
     let mut bytes = [0_u8; 32];
@@ -101,6 +122,10 @@ pub async fn init_identity(
     let region = keep(tx, "region", region, DEFAULT_LABEL).await?;
     let cell = keep(tx, "cell", cell, DEFAULT_LABEL).await?;
     keep(tx, OIDC_STATE_KEY, None, &fresh_key()?).await?;
+    // Only by the run that drew the id: a later `init` of an older install leaves its default as it was.
+    if org_id == new_org_id {
+        keep(tx, NEW_COMPUTE_ENGINE, None, ENGINE_LINE).await?;
+    }
     Ok(InstallIdentity {
         org_id,
         region,

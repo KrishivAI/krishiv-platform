@@ -52,7 +52,10 @@ test("New token sends the name, the workspace and a 90-day end, then shows the s
   expect(stubs.sent.some((s) => s.method === "POST")).toBe(false);
 
   await page.getByLabel("Name").fill("superset-prod");
-  await page.getByLabel("Workspace", { exact: true }).selectOption({ label: "acme" });
+  await page
+    .getByRole("dialog", { name: "New token" })
+    .getByLabel("Workspace", { exact: true })
+    .selectOption({ label: "acme" });
   await page.getByRole("button", { name: "Create token" }).click();
   await expect(page.getByText('Token "superset-prod" created. Copy it now. It is shown only once.')).toBeVisible();
   await expect(page.getByLabel("The token's secret")).toHaveValue("kpat_org_example_example_example");

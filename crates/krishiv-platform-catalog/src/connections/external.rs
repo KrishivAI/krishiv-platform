@@ -332,12 +332,14 @@ impl External {
             };
             let mut failed = None;
             for at in waiting {
+                // Before the claim sets the deadline, so what is left is never told too long.
+                let asked = Instant::now();
                 match tasks::claim(&self.store, at, instance).await {
                     Ok(Some(kind)) => {
                         return Ok(Some(ExternalTask {
                             task: OperationId::from_uuid(at.id),
                             kind,
-                            expires_in_seconds: RUNS.as_secs(),
+                            expires_in_seconds: RUNS.saturating_sub(asked.elapsed()).as_secs(),
                         }));
                     }
                     Ok(None) => {}
@@ -465,11 +467,25 @@ impl External {
         }
     }
 
+    /// Ends a task whose time was up before its answer went out. By the database's clock it may have a moment left, in
+    /// which it must not pass.
+    async fn too_late(&self, at: Place, instance: &str) -> Result<(), ApiError> {
+        let mut tx = tasks::begin(&self.store, at.tenant).await?;
+        let has = tasks::hold(&mut tx, at, instance)
+            .await
+            .map_err(db_failed)?;
+        if has.is_some() {
+            tasks::end(&mut tx, at, End::Lost, None).await?;
+            tasks::commit(tx).await?;
+        }
+        Ok(())
+    }
+
     /// Writes the answer with the open value when the task may have it still. Opening took time: the task may have
     /// ended, its connection or workspace gone, or another organization come, and then the value goes nowhere.
     ///
-    /// The commit decides. Before it, a refusal leaves the task without its `opened_at`, so no test passes without
-    /// its password; after it, the value is answered.
+    /// A refusal before the commit leaves the task without its `opened_at`, so no test passes without its password.
+    /// When the commit took longer than the task had, the value goes nowhere either and the task ends.
     async fn answer(
         &self,
         at: Place,
@@ -478,7 +494,14 @@ impl External {
         mut target: ExternalTarget<'_>,
     ) -> Result<Zeroizing<Vec<u8>>, ApiError> {
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
-        // The row's lock first: a wait for it is over before the clocks are read, so it is not taken off twice.
+        // Every lock first: a wait for them is over before the clocks are read, so it is not taken off twice. The task's
+        // row comes after the connection's, as in a claim.
+        tasks::no_organization_comes(&mut tx)
+            .await
+            .map_err(db_failed)?;
+        let there = tasks::there(&mut tx, at.tenant, connection)
+            .await
+            .map_err(db_failed)?;
         tasks::hold(&mut tx, at, instance)
             .await
             .map_err(db_failed)?
@@ -489,16 +512,12 @@ impl External {
             .await
             .map_err(db_failed)?
             .ok_or_else(ApiError::not_found)?;
-        let there = tasks::there(&mut tx, at.tenant, connection)
-            .await
-            .map_err(db_failed)?;
         if !there {
             tasks::end(&mut tx, at, End::Changed, None).await?;
             tasks::commit(tx).await?;
             return Err(ApiError::not_found());
         }
-        // The last question before the commit. The tenant's transaction cannot ask it, so an organization that is made
-        // between the two is not seen; the next resolve sees it.
+        // The tenant's transaction cannot ask this. Its lock keeps the answer true until it commits.
         if !tasks::one_organization_now(&self.store)
             .await
             .map_err(super::store_failed)?
@@ -510,7 +529,11 @@ impl External {
             return Err(ApiError::not_found());
         }
         tasks::commit(tx).await?;
-        target.expires_in_seconds = left().max(0.0);
+        target.expires_in_seconds = left();
+        if target.expires_in_seconds <= 0.0 {
+            self.too_late(at, instance).await?;
+            return Err(ApiError::not_found());
+        }
         body_of(&target).ok_or_else(|| internal("a task's target cannot be written as JSON".into()))
     }
 

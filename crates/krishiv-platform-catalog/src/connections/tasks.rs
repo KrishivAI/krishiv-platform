@@ -233,6 +233,15 @@ async fn one_organization(tx: &mut CrossOrgTx) -> Result<bool, sqlx::Error> {
         .await
 }
 
+/// Lets no other organization come before the transaction ends (the migration's `organizations_come_alone` waits for
+/// it). It waits for one that is coming, so what [`one_organization_now`] answers next is true until the commit.
+pub(super) async fn no_organization_comes(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('organizations_live', 0))")
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// [`one_organization`], in a transaction of its own.
 pub(super) async fn one_organization_now(store: &Store) -> Result<bool, StoreError> {
     let mut tx = store.cross_organization().await?;
@@ -486,24 +495,26 @@ pub(super) struct Release {
     pub(super) by: Uuid,
 }
 
-/// Whether the connection is there still, in a live workspace of a live organization.
+/// Whether the connection is there still, in a live workspace of a live organization. The three rows are held until the
+/// transaction ends, so none of them goes before its commit.
 pub(super) async fn there(
     conn: &mut PgConnection,
     tenant: Tenant,
     connection: Uuid,
 ) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM connections c \
+        "SELECT true FROM connections c \
          JOIN workspaces w ON w.org_id = c.org_id AND w.id = c.workspace_id \
              AND w.deleted_at IS NULL AND w.state <> 'deleting' \
          JOIN organizations g ON g.id = c.org_id AND g.deleted_at IS NULL AND g.state = 'active' \
-         WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3)",
+         WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3 FOR SHARE OF c, w, g",
     )
     .bind(tenant.org_id)
     .bind(tenant.workspace_id)
     .bind(connection)
-    .fetch_one(&mut *conn)
+    .fetch_optional(&mut *conn)
     .await
+    .map(|there: Option<bool>| there.is_some())
 }
 
 /// Marks the task's secret as given out, before it is opened. `None`: it was already, or `instance` does not have the task (any more).
