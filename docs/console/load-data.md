@@ -470,7 +470,8 @@ load there.
   counts.
 - **Row filters and column masks.** If one in the catalog applies to you, you cannot read the catalog's tables in place.
 - **Audit.** The audit log has an entry `connection.secret_released` each time a compute gets the password for a read.
-  The password itself is never written there.
+  The password itself is never written there. A query on a table that you can see but not read is there as a refused
+  `table.read`.
 
 The platform's administrator allows it: it needs engine 0.4.0 or newer and
 `KRISHIV_COMPUTES_LOCAL_ENGINE_FOREIGN_CATALOGS=true`. For a database at a private address,

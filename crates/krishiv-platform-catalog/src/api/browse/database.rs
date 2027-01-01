@@ -20,7 +20,7 @@ use uuid::Uuid;
 
 use super::super::trash_gate::{Need, Step};
 use super::super::wire::{
-    ForeignColumn, ForeignTable, ForeignTableDetail, ForeignTableList, SchemaItem,
+    ForeignColumn, ForeignTable, ForeignTableDetail, ForeignTableList, SchemaItem, SecurableKind,
 };
 use super::super::{routes, trash_routes::id_of};
 use super::foreign::{NO_USE, Stored};
@@ -31,6 +31,9 @@ use super::{
 use crate::connections::foreign::ForeignOptions;
 use crate::connections::listing::{ListedSchema, ListedTable, Listing};
 use crate::context::store::Tenant;
+
+/// The action of a refused read. A list's refusal is not recorded; that of an engine's read is.
+pub(super) const READ_TABLE: &str = "table.read";
 
 /// One page of a list by name.
 pub(super) struct ByName {
@@ -122,11 +125,17 @@ impl Database {
 }
 
 /// Refuses a caller who sees the catalog through another verb than `USE`.
-fn usable(row: &Row, rights: &Rights) -> Result<(), ApiError> {
+fn usable(row: &Row, rights: &Rights) -> Result<(), Stop> {
     if row.may(rights.as_ref(), Need::Use)? {
         return Ok(());
     }
-    Err(ApiError::new(ErrorCode::PermissionDenied, NO_USE))
+    Err(Stop::denied(
+        rights.as_ref(),
+        SecurableKind::Catalog,
+        READ_TABLE,
+        "USE",
+        NO_USE,
+    ))
 }
 
 impl BrowseRoutes {
