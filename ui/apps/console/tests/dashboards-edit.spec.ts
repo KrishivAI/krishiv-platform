@@ -650,6 +650,28 @@ test("a new dashboard stays in its workspace when another one is opened while it
   expect(posts.map((s) => s.path)).toEqual([`${WS}/dashboards`]);
 });
 
+test("the same name sent again from the window opened anew makes one dashboard", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const free = await holdComputes(page);
+  const dialog = page.getByRole("dialog", { name: "New dashboard" });
+  const send = async () => {
+    await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+    await dialog.getByLabel("Name").fill("Weekly sales");
+    await dialog.getByRole("button", { name: "Create" }).click();
+  };
+  await send();
+  await expect.poll(() => free.length).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await send();
+  // Time for a second creation to read the computes too, which must not come.
+  await page.waitForTimeout(500);
+  for (const go of free) go();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path === `${WS}/dashboards`)).toHaveLength(1);
+});
+
 test("a new dashboard is not made once another person is signed in", async ({ page }) => {
   const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
   const { stubs } = await open(page, overrides, "/w/acme/dashboards");

@@ -32,16 +32,30 @@
   const held = new Map<string, Try>();
   let idIn = savingTo();
   let same = samePerson();
+  // `to` is the workspace of the click: another one may be open once the computes are read.
+  type Order = { to: string; title: string; opened: number; idIn: typeof idIn; same: typeof same };
+  const make = async (o: Order) => {
+    // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
+    const id = await o.idIn(o.to);
+    const only = onlyCompute((await usableComputesNow(client, o.to, id)).filter(runsSql));
+    const made = await createNamed(id, o.title, held, only ? boardCompute(only.name) : null, o.same);
+    return { made, at: await addressOf(o.to, id) };
+  };
+  /** The creations that still run: the same title, sent again from the window opened anew, waits for its first one. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- nothing on the page is drawn from it
+  const running = new Map<string, ReturnType<typeof make>>();
   const create = createMutation(() => ({
-    // `to` is the workspace of the click: another one may be open once the computes are read.
-    mutationFn: async (o: { to: string; title: string; opened: number; idIn: typeof idIn; same: typeof same }) => {
-      // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
-      const id = await o.idIn(o.to);
-      const only = onlyCompute((await usableComputesNow(client, o.to, id)).filter(runsSql));
-      const compute = only ? boardCompute(only.name) : null;
-      await o.same();
-      const made = await createNamed(id, o.title, held, compute);
-      return { made, at: await addressOf(o.to, id) };
+    mutationFn: async (o: Order) => {
+      const of = JSON.stringify([o.to, o.title]);
+      const first = running.get(of);
+      if (first) {
+        const done = await first;
+        await o.same();
+        return done;
+      }
+      const mine = make(o).finally(() => running.delete(of));
+      running.set(of, mine);
+      return mine;
     },
     onSuccess: async ({ made, at }, o) => {
       client.setQueryData(dashboardQuery(at, made.id).queryKey, made);
