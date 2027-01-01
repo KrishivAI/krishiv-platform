@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it } from "vitest";
 import { setTimeZone } from "#lib/i18n/runtime.svelte.ts";
-import { atText, daysFrom, nameText, shortText, dateText, longText } from "./when.ts";
+import { atText, daysFrom, nameText, runNames, shortText, dateText, longText } from "./when.ts";
 
 const now = new Date(2026, 11, 30, 9, 0).getTime(); // a Wednesday, by the reader's clock
 const at = (day: number, hour = 6) => new Date(2026, 11, day, hour, 0).toISOString();
@@ -22,11 +22,24 @@ describe("a day and a clock in words", () => {
     expect(shortText(at(23), now, "en")).toBe("Dec 23 06:00");
     expect(shortText(at(38), now, "en")).toBe("Jan 7, 2027 06:00");
   });
-  it("has the seconds only beside another time in the same minute", () => {
-    const [first, second] = [at(30), new Date(2026, 11, 30, 6, 0, 30).toISOString()];
-    expect(nameText(first, now, "en", [second, first, at(29)])).toBe("Today, 06:00:00");
-    expect(nameText(second, now, "en", [second, first, at(29)])).toBe("Today, 06:00:30");
-    expect(nameText(at(29), now, "en", [second, first, at(29)])).toBe("Yesterday, 06:00");
+  it("names runs side by side apart: by the minute, the second, then the end of the id", () => {
+    const second = (s: number) => new Date(2026, 11, 30, 6, 0, s).toISOString();
+    const run = (id: string, queued_at: string) => ({ id, queued_at });
+    const runs = [
+      run("run_aaa111", second(30)),
+      run("run_bbb222", second(30)),
+      run("run_ccc333", second(0)),
+      run("run_ddd444", at(29)),
+      run("run_ddd444", at(29)),
+      run("run_eee555", "soon"),
+    ];
+    expect([...runNames(runs, now, "en").entries()].sort()).toEqual([
+      ["run_aaa111", "Today, 06:00:30 · aaa111"],
+      ["run_bbb222", "Today, 06:00:30 · bbb222"],
+      ["run_ccc333", "Today, 06:00:00"],
+      ["run_ddd444", "Yesterday, 06:00"],
+      ["run_eee555", "run_eee555"],
+    ]);
   });
   it("writes midnight as 00:00", () => expect(atText(at(30, 0), now, "en")).toBe("today at 00:00"));
   it("counts calendar days, not hours", () => {
@@ -53,6 +66,11 @@ describe("in the profile's zone, whatever the browser's is", () => {
     expect(dateText(Date.parse("2026-12-10T20:00:00Z"), noon, "en-GB")).toBe("11 Dec");
     setTimeZone("America/New_York");
     expect(nameText("2026-12-31T03:00:00Z", noon, "en")).toBe("Yesterday, 22:00");
+  });
+  it("two runs at the same clock time, an hour apart as the clocks go back, have two names", () => {
+    setTimeZone("Europe/Berlin");
+    const runs = [0, 1].map((h) => ({ id: `run_00000${h}`, queued_at: `2026-10-25T0${h}:30:00Z` }));
+    expect(new Set(runNames(runs, noon, "en").values()).size).toBe(2);
   });
   it("a day of 23 hours is one day", () => {
     setTimeZone("Europe/Berlin");

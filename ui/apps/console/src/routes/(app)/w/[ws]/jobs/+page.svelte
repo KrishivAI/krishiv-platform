@@ -52,6 +52,20 @@
   const shown = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
   const fires = createQuery(() => jobFiresQuery(ws));
   const soonest = $derived(firstFires(fires.data?.fires ?? []));
+  const nextOf = (job: Job) => nextRun(job, soonest.get(job.id), fires.data?.complete ?? false);
+  // The list is read again on its own, and the fires read before know nothing of a job that is new or changed in it.
+  const versions: Record<string, number | undefined> = {};
+  $effect(() => {
+    if (!fires.data || fires.isFetching || list.isPlaceholderData) return;
+    const older = fires.dataUpdatedAt < list.dataUpdatedAt;
+    let again = false;
+    for (const job of shown) {
+      const was = versions[job.id];
+      again ||= older && was !== job.version && (was !== undefined || nextOf(job).kind === "far");
+      versions[job.id] = job.version;
+    }
+    if (again) void untrack(() => fires.refetch());
+  });
   // Only with the right, and only in a release whose engine runs a job.
   const caps = createQuery(() => capabilitiesQuery(ws));
   const canCreate = $derived(caps.data?.create.includes("job") ?? false);
@@ -110,11 +124,12 @@
   }
 
   function nextText(job: Job): string {
-    const next = nextRun(job, soonest.get(job.id), fires.data?.complete ?? false);
+    const next = nextOf(job);
     if (next.kind === "at") return m.nextAt({ time: shortText(next.at, now, loc) });
-    if (next.kind === "far") return m.nextFar();
+    // While they are read again the fires may not be this job's yet.
+    if (next.kind === "none" || fires.isFetching) return "";
     // The fires could not be read, or their list stops before this job's first one.
-    return next.kind === "unknown" && !fires.isPending ? ml.nextUnknown() : "";
+    return next.kind === "far" && !fires.isError ? m.nextFar() : ml.nextUnknown();
   }
 </script>
 

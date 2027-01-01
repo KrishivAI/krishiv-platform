@@ -122,9 +122,10 @@ export const FIRES_DAYS = 31;
 /**
  * The coming fires from now to 31 days on (`GET …/jobs/fires`): the first 1,000 of all the jobs' for the list,
  * or one job's first. `complete` says the answer had no next page, so a job with none has no fire in the range.
+ * One job's are those of the `version` read of it: another one may have another schedule.
  */
-export const jobFiresQuery = (ws: string, job?: string) => ({
-  queryKey: jobKeys.jobFires(ws, job),
+export const jobFiresQuery = (ws: string, job?: string, version?: number) => ({
+  queryKey: [...jobKeys.jobFires(ws, job), version],
   queryFn: async (): Promise<{ fires: JobFire[]; complete: boolean }> => {
     const from = new Date();
     const to = new Date(from.getTime() + FIRES_DAYS * 86_400_000);

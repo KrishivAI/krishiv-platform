@@ -52,22 +52,38 @@ export function atText(iso: string | null | undefined, now: number, locale?: str
   return m.atDay({ day: dayText(t, now, locale), time });
 }
 
-/** As a name: "Today, 06:00". `among` are the times named beside it, this one too: when another one is in the same
- *  minute, the name has the seconds. */
-export function nameText(
-  iso: string | null | undefined,
-  now: number,
-  locale?: string,
-  among: readonly (string | null | undefined)[] = [],
-): string {
-  const minute = (at: string | null | undefined) => Math.floor(Date.parse(at ?? "") / 60_000);
+/** As a name: "Today, 06:00". */
+export function nameText(iso: string | null | undefined, now: number, locale?: string, seconds = false): string {
   const t = Date.parse(iso ?? "");
   if (!Number.isFinite(t)) return "";
-  const time = clock(t, locale, among.filter((at) => minute(at) === minute(iso)).length > 1);
+  const time = clock(t, locale, seconds);
   const away = daysFrom(now, t);
   if (away === 0) return m.nameToday({ time });
   if (away === -1) return m.nameYesterday({ time });
   return m.nameDay({ day: dayText(t, now, locale), time });
+}
+
+/** The names of runs that show side by side, by their ids: when each was queued. Those that would have one name have
+ *  the seconds too, and those still alike the end of their id. */
+export function runNames(
+  runs: readonly { id: string; queued_at?: string | null }[],
+  now: number,
+  locale?: string,
+): Map<string, string> {
+  const names = new Map<string, string>();
+  let left = [...new Map(runs.map((r) => [r.id, r])).values()];
+  const name = (r: (typeof left)[number], seconds: boolean) => nameText(r.queued_at, now, locale, seconds) || r.id;
+  for (const seconds of [false, true]) {
+    const said = left.map((r) => name(r, seconds));
+    left = left.filter((r, i) => {
+      const text = said[i] ?? "";
+      const alike = said.indexOf(text) !== said.lastIndexOf(text);
+      if (!alike) names.set(r.id, text);
+      return alike;
+    });
+  }
+  for (const r of left) names.set(r.id, `${name(r, true)} · ${r.id.slice(-6)}`);
+  return names;
 }
 
 /** At the end of a row: "Thu 06:00", and the date from a week on. */

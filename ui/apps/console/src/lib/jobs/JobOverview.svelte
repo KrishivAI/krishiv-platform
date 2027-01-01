@@ -24,7 +24,7 @@
   import { runTasks } from "#lib/jobs/run-tasks.ts";
   import { stateIcon } from "#lib/jobs/state-icon.ts";
   import { attemptTook, runGraph, runViewSearch } from "#lib/jobs/run-view.ts";
-  import { atText, dateText, longText, nameText } from "#lib/jobs/when.ts";
+  import { atText, dateText, longText, runNames } from "#lib/jobs/when.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -111,7 +111,7 @@
 
   let all = $state(false);
   const listed = $derived(all ? runs : runs.slice(0, FIRST));
-  const times = $derived(runs.map((r) => r.queued_at));
+  const names = $derived(runNames(runs, now, loc));
   /** "46 seconds", "Failed after 15 seconds", "Running"; who started it, when it was not the schedule. */
   function runLine(r: Run): string {
     const v = runStateView(r.state);
@@ -168,7 +168,7 @@
             {@const v = runStateView(r.state)}
             <span
               class={["jb-took-bar", v.tone === "err" && "jb-bar--err", v.busy && "jb-bar--busy"]}
-              title={`${nameText(r.queued_at, now, loc, times)}: ${runLine(r)}`}
+              title={`${names.get(r.id)}: ${runLine(r)}`}
               {@attach px("height", high(r))}
             ></span>
           {/each}
@@ -180,7 +180,7 @@
       {#each listed as r (r.id)}
         <ListRow
           {...stateIcon(runStateView(r.state))}
-          name={nameText(r.queued_at, now, loc, times) || r.id}
+          name={names.get(r.id) ?? r.id}
           href={href(r.id)}
           line={runLine(r)}
         />

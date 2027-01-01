@@ -8,7 +8,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { runStateView, type Run } from "#lib/jobs/model.ts";
   import { jobRunsQuery } from "#lib/jobs/queries.ts";
-  import { nameText } from "#lib/jobs/when.ts";
+  import { runNames } from "#lib/jobs/when.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
 
@@ -21,7 +21,7 @@
       q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : false,
   }));
   const runs = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
-  const times = $derived(runs.map((r) => r.queued_at));
+  const names = $derived(runNames(runs, now, locale()));
 </script>
 
 <nav class="k-links jb-side" aria-label={m.runsLabel()}>
@@ -33,7 +33,7 @@
           href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job, run: r.id })}
           aria-current={r.id === current ? "page" : undefined}
         >
-          <span class="jb-side-name">{nameText(r.queued_at, now, locale(), times) || r.id}</span>
+          <span class="jb-side-name">{names.get(r.id)}</span>
           {#if v.tone === "err"}<span class="k-dot k-dot--err"></span>{/if}
           {#if v.tone !== "ok"}<span class="sr-only">, {v.word}</span>{/if}
         </a>

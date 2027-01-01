@@ -105,6 +105,32 @@ test("a schedule with no fire in the 31 days the server lists says so", async ({
   );
 });
 
+test("a job that is new when the list is read again has its next run, not one 31 days away", async ({ page }) => {
+  await page.clock.install({ time: new Date(NOW) });
+  const overrides: Overrides = {
+    [`GET ${WS}/jobs`]: { json: { items: [job("moving", ["running"])] } },
+    [`GET ${WS}/jobs/fires`]: { json: { from_used: NOW, items: [] } },
+  };
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/jobs");
+  const row = (name: string) => page.getByRole("listitem").filter({ hasText: name });
+  await expect(row("moving")).toContainText("Next run more than 31 days away");
+  await stubs.settled();
+  const fire = { job_id: "job_added", job_name: "added", fire_time: "2026-12-14T02:00:00Z" };
+  overrides[`GET ${WS}/jobs`] = { json: { items: [job("moving", ["running"]), job("added", [])] } };
+  overrides[`GET ${WS}/jobs/fires`] = { json: { from_used: NOW, items: [fire] } };
+  await page.clock.runFor(6_000);
+  await expect(row("added")).toContainText("Next");
+  await expect(row("added")).not.toContainText("31 days");
+  // And not again with every further read of the list.
+  await stubs.settled();
+  const reads = () => stubs.sent.filter((s) => s.path === `${WS}/jobs/fires`).length;
+  const before = reads();
+  await page.clock.runFor(12_000);
+  await stubs.settled();
+  expect(reads()).toBe(before);
+});
+
 test("a job whose next run is not among the fires read still says that it has a schedule", async ({ page }) => {
   const jobs = [job("late", ["succeeded"]), job("by_hand", ["succeeded"])];
   jobs[1]!.definition = { ...jobs[1]!.definition, triggers: [] };

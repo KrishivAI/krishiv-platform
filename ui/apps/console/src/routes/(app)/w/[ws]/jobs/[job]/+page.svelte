@@ -47,7 +47,7 @@
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
   const j = $derived(job.data ?? undefined);
   // `job=` takes the job's id, so the fires wait for the job.
-  const fires = createQuery(() => ({ ...jobFiresQuery(ws, j?.id ?? ""), enabled: j !== undefined }));
+  const fires = createQuery(() => ({ ...jobFiresQuery(ws, j?.id ?? "", j?.version), enabled: j !== undefined }));
   const next = $derived(j && fires.data ? nextRun(j, fires.data.fires[0], fires.data.complete) : undefined);
 
   const runs = createInfiniteQuery(() => ({

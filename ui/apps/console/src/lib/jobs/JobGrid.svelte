@@ -10,7 +10,7 @@
   import { attemptStateView, runStateView, type Attempt, type Run } from "#lib/jobs/model.ts";
   import { runTasksQuery } from "#lib/jobs/queries.ts";
   import { gridCells, gridTasks, runViewSearch } from "#lib/jobs/run-view.ts";
-  import { nameText } from "#lib/jobs/when.ts";
+  import { runNames } from "#lib/jobs/when.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -52,7 +52,13 @@
     }),
   );
   const cells = $derived(new Map(read.map((r) => [r.run.id, r.cells])));
-  const times = $derived(read.map((r) => r.run.queued_at));
+  const names = $derived(
+    runNames(
+      read.map((r) => r.run),
+      now,
+      locale(),
+    ),
+  );
   const href = (run: string) => resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job, run });
 </script>
 
@@ -68,7 +74,7 @@
     <RunGrid
       runs={read.map(({ run }) => ({
         id: run.id,
-        title: run.queued_at ? nameText(run.queued_at, now, locale(), times) : run.id,
+        title: names.get(run.id) ?? run.id,
         state: runStateView(run.state),
         href: href(run.id),
       }))}
