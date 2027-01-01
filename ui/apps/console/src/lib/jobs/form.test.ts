@@ -597,6 +597,9 @@ describe("rebase: a save after someone else's", () => {
     { what: "one they put before the other, removed here", theirs: ["7", "11"], mine: [], out: ["7", "11"] },
     { what: "both changed by both alike", theirs: ["5", "6"], mine: ["5", "6"], out: ["5", "6"] },
     { what: "one removed by them, one new here", theirs: ["2"], mine: ["1", "2", "9"], out: ["2", "9"] },
+    { what: "the order is theirs", theirs: ["2", "1"], mine: ["1", "2"], out: ["2", "1"] },
+    { what: "theirs too with one changed here", theirs: ["2", "7", "1"], mine: ["5", "2"], out: ["2", "7", "5"] },
+    { what: "two changed here alike", theirs: ["2", "1"], mine: ["5", "5"], out: ["5", "5"] },
   ])("loses no schedule of theirs: $what", ({ theirs, mine, out }) => {
     const job = (hours: string[]): Job => ({
       ...JOB,
@@ -619,7 +622,107 @@ describe("rebase: a save after someone else's", () => {
     const out = rebase(v, JOB, fresh);
     expect(out.tasks).toEqual(v.tasks);
   });
+  it("keeps a step they made another kind behind its guard when it was changed here", () => {
+    const before = structuredClone(JOB);
+    before.definition.tasks = [
+      { key: "ok", kind: "condition", expression: "1 = 1" },
+      { key: "up", kind: "sql", statements: ["SELECT 1"] },
+      { key: "load", kind: "sql", statements: ["SELECT 2"], after: ["ok", "up"], when: { ok: true } },
+    ] as typeof before.definition.tasks;
+    for (const gone of [false, true]) {
+      const on = structuredClone(before);
+      on.definition.tasks[2] = { key: "load", kind: "python", file: "x.py", run_if: "all_done" };
+      if (gone) on.definition.tasks.shift();
+      const v = jobForm(before);
+      v.tasks[2]!.statements = ["SELECT 3"];
+      const tasks = patchOf(rebase(v, before, on), on).definition?.tasks;
+      expect(tasks?.map((t) => t.key).sort()).toEqual(["load", "ok", "up"]);
+      const load = tasks?.find((t) => t.key === "load");
+      expect(load).toMatchObject({ kind: "sql", statements: ["SELECT 3"], after: ["ok", "up"], when: { ok: true } });
+      expect(load?.run_if).toBeUndefined();
+    }
+  });
 
+  it("gives each of their new steps a name of its own when one here has the name of the first", () => {
+    const fresh = theirs((d) => {
+      d.tasks = [
+        ...d.tasks!,
+        { key: "check", kind: "sql", statements: ["SELECT 5"] },
+        { key: "check_2", kind: "sql", statements: ["SELECT 6"], after: ["check"] },
+        { key: "last", kind: "sql", statements: ["SELECT 7"], after: ["check_2"] },
+      ];
+    });
+    const v = jobForm(JOB);
+    v.tasks.push({ ...emptyTask("check"), statements: ["SELECT 1"] });
+    const added = rebase(v, JOB, fresh).tasks.filter((t) => /^(check|last)/.test(t.key));
+    expect(added.map((t) => [t.key, t.statements[0], t.after]).sort()).toEqual([
+      ["check", "SELECT 1", []],
+      ["check_2", "SELECT 6", ["check_3"]],
+      ["check_3", "SELECT 5", []],
+      ["last", "SELECT 7", ["check_2"]],
+    ]);
+  });
+
+  it("has a step that both added alike once, behind what either put it behind, and names one that differs", () => {
+    const fresh = theirs((d) => {
+      d.tasks = [...d.tasks!, { key: "more", kind: "sql", statements: ["SELECT 5"], after: ["extract"] }];
+      d.tasks.push({ key: "last", kind: "sql", statements: ["SELECT 7"], after: ["more"] });
+    });
+    const v = jobForm(JOB);
+    v.tasks.push({ ...emptyTask("more"), statements: [" SELECT 5 "], after: ["aggregate"] });
+    const out = rebased(v, JOB, fresh);
+    const of = (at: typeof out) => at.values.tasks.slice(2).map((t) => [t.key, t.after]);
+    expect(of(out).sort()).toEqual([
+      ["last", ["more"]],
+      ["more", ["aggregate", "extract"]],
+    ]);
+    expect(out.said).not.toContain("more");
+    v.tasks[2]!.statements = ["SELECT 6"];
+    const two = rebased(v, JOB, fresh);
+    expect(of(two).sort()).toEqual([
+      ["last", ["more_2"]],
+      ["more", ["aggregate"]],
+      ["more_2", ["extract"]],
+    ]);
+    expect(two.said).toContain("You both added a step more. Theirs is more_2 here.");
+  });
+  it("keeps a loop on the step its list comes from, whoever gave that one another name", () => {
+    const before = structuredClone(JOB);
+    const nested = { kind: "sql", statements: ["SELECT :item"] };
+    const loop = (key: string, up: string) =>
+      ({ key, kind: "for_each", after: [up], items: { task: up, value: "days" }, task: nested }) as const;
+    const load = { key: "load", kind: "sql", statements: ["SELECT 1"] } as const;
+    before.definition.tasks = [load, loop("each", "load")] as unknown as typeof before.definition.tasks;
+    const names = (v: JobFormValues, on: Job) =>
+      patchOf(rebase(v, before, on), before).definition?.tasks.map((t) => [
+        t.key,
+        t.after,
+        (t.items as { task?: string } | undefined)?.task,
+      ]);
+    const here = jobForm(before);
+    here.tasks[0]!.key = "fetch";
+    settleKeys(here);
+    expect(definitionOf(here).tasks[1]).toMatchObject({ after: ["fetch"], items: { task: "fetch", value: "days" } });
+    // Theirs is new and was made behind the step by its old name; it also let more of the loop run at once.
+    const on = structuredClone(before);
+    Object.assign(on.definition.tasks[1]!, { concurrency: 4 });
+    on.definition.tasks.push(loop("too", "load") as unknown as (typeof on.definition.tasks)[number]);
+    expect(names(here, on)).toEqual([
+      ["fetch", [], undefined],
+      ["each", ["fetch"], "fetch"],
+      ["too", ["fetch"], "fetch"],
+    ]);
+    expect(rebase(here, before, on).tasks[1]!.saved?.concurrency).toBe(4);
+    // Renamed there.
+    const there = structuredClone(before);
+    there.definition.tasks = [{ ...load, key: "got" }, loop("loop", "got")] as unknown as typeof on.definition.tasks;
+    const v = jobForm(before);
+    v.tasks[0]!.retries = "2";
+    expect(names(v, there)).toEqual([
+      ["got", [], undefined],
+      ["loop", ["got"], "got"],
+    ]);
+  });
   describe("a step they gave another name", () => {
     const before = structuredClone(JOB);
     before.definition.tasks = [
