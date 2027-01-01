@@ -1412,7 +1412,10 @@ async fn a_yes_is_to_a_slot_on_one_server() -> Fallible {
     let late = cdc.it.case.deploy(&yes).await?;
     assert_eq!(late.status, StatusCode::CONFLICT, "{}", late.body);
     assert_eq!(cdc.record.count(), 0, "nothing was recorded");
-    assert_eq!(cdc.it.case.states().await?, ["1 pending"]);
+    assert_eq!(
+        cdc.it.case.states().await?,
+        ["1 needs_decision", "2 pending"]
+    );
 
     // It has changed before the deploy.
     let old = cdc.it.case.deploy(&yes).await?;

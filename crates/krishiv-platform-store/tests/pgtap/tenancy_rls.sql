@@ -415,8 +415,8 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'target_table, mode, state) VALUES ({org}, {ws}, gen_random_uuid(), ''pipeline'', '
          '''00000000-0000-4000-8000-000000001ba1'', gen_random_uuid(), ''public.rq'', ''rq'', ''cdc'', '
          '''streaming'') RETURNING id) '
-         'INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, requested_by, '
-         'expires_at) SELECT {org}, {ws}, gen_random_uuid(), id, ''estimated'', ''r'', ''{}'', gen_random_uuid(), '
+         'INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, slots, '
+         'requested_by, expires_at) SELECT {org}, {ws}, gen_random_uuid(), id, ''estimated'', ''r'', ''{}'', ''[]'', gen_random_uuid(), '
          'now() FROM s',
          'reason = ''renamed''', false, NULL, false, NULL),
         -- The jobs module: a child's own-scope insert makes its parent (job or run) too.
@@ -1295,8 +1295,9 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO ingest_events (org_id, workspace_id, stream_id, seq, kind)
     SELECT org_id, workspace_id, id, 1, 'state' FROM ingest_streams;
-    INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, requested_by, expires_at)
-    SELECT org_id, workspace_id, gen_random_uuid(), id, 'estimated', 'r', '{}', gen_random_uuid(), now()
+    INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, slots,
+                                 requested_by, expires_at)
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'estimated', 'r', '{}', '[]', gen_random_uuid(), now()
     FROM ingest_streams;
     -- The jobs module: per workspace a job with a version and a trigger, and a run with an attempt, a task
     -- value and an event.

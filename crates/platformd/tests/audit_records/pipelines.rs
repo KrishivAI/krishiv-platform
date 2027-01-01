@@ -98,20 +98,42 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
     Ok(())
 }
 
-/// Syncs a table of `pipeline` again and takes it out. No engine deploys here, so its stream is written by hand.
+/// Syncs a table of `pipeline` again and takes it out. No engine deploys here, so its stream is written by hand,
+/// with the slot that it is read through.
 async fn streams(run: &mut Run<'_>, pipeline: &str) -> TestResult {
     let stream = IngestStreamId::from_uuid(Uuid::new_v4());
+    let pipeline = pipeline.parse::<PipelineId>()?.as_uuid();
+    let connection = Uuid::new_v4();
     let mut admin = run.w.db.connect_admin().await?;
+    sqlx::query(
+        "WITH c AS (INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, options, owner_id, \
+                                            database_identity, created_by) \
+                    VALUES ($1, $2, $3, 'crm', 'crm', 'postgres', \
+                            '{\"host\": \"crm.invalid\", \"database\": \"crm\", \"user\": \"reader\"}', $3, \
+                            'address:crm', $3) \
+                    RETURNING org_id, workspace_id, id) \
+         INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, pipeline_id, slot_name, origin, publication, \
+                                publication_mode, database_name, tables, state, created_by) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, $4, 'crm', 'managed', 'crm', 'managed', 'crm', \
+                '[\"public.orders\"]', 'active', id FROM c",
+    )
+    .bind(run.w.org)
+    .bind(run.w.ws)
+    .bind(connection)
+    .bind(pipeline)
+    .execute(&mut admin)
+    .await?;
     sqlx::query(
         "INSERT INTO ingest_streams (org_id, workspace_id, id, owner_kind, owner_id, connection_id, source_object, \
                                      target_table, mode, state) \
-         VALUES ($1, $2, $3, 'pipeline', $4, gen_random_uuid(), 'public.orders', 'main.sales.orders', \
+         VALUES ($1, $2, $3, 'pipeline', $4, $5, 'public.orders', 'main.sales.orders', \
                  'snapshot_then_changes', 'streaming')",
     )
     .bind(run.w.org)
     .bind(run.w.ws)
     .bind(stream.as_uuid())
-    .bind(pipeline.parse::<PipelineId>()?.as_uuid())
+    .bind(pipeline)
+    .bind(connection)
     .execute(&mut admin)
     .await?;
     let stream = stream.to_string();
@@ -138,6 +160,11 @@ async fn streams(run: &mut Run<'_>, pipeline: &str) -> TestResult {
     run.fails("detach_ingest_stream", with(&stream, body("public.other")))
         .await?;
     run.made("detach_ingest_stream", with(&stream, body("public.orders")))
+        .await?;
+    // With its slot, the pipeline is deleted only after a confirmation and a worker's drop.
+    sqlx::query("DELETE FROM cdc_slots WHERE connection_id = $1")
+        .bind(connection)
+        .execute(&mut admin)
         .await?;
     Ok(())
 }
