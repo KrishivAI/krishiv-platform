@@ -87,7 +87,10 @@
       (p) => p.part !== "backup" || !failed || (p.reason !== "failures" && p.reason !== "overdue"),
     ),
   );
-  const running = $derived(computes.data && computesLine(computes.data.items, new Intl.NumberFormat(locale())));
+  // An answer that a later read could not confirm says nothing about now.
+  const running = $derived(
+    computes.isError || !computes.data ? undefined : computesLine(computes.data.items, new Intl.NumberFormat(locale())),
+  );
   // Computes that are not read, or could not be, are not said to work.
   const computesWork = $derived(spaces.isSuccess && (ws === undefined || (computes.isSuccess && !running?.tone)));
   const works = $derived(

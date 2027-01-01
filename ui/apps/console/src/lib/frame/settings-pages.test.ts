@@ -42,6 +42,12 @@ describe("the pages of the settings", () => {
     const has = (several: boolean, ids: readonly string[]) =>
       paths(of(true, several, ids).more).includes("/org/settings");
     expect([has(true, ALL), has(false, ["home"]), has(false, ALL)]).toEqual([true, true, false]);
+    // A server without the report of what the person may open: the general settings show no tabs.
+    const unsaid = settingsPages({ ws: "acme", ids: undefined, org: true, several: false });
+    const all = paths([...unsaid.access, ...unsaid.running, ...unsaid.more]);
+    expect(all).toContain("/w/acme/settings/general");
+    expect(all.filter((p) => p === "/org/settings")).toHaveLength(1);
+    expect(new Set(all).size).toBe(all.length);
     expect(paths(of(false, true).more)).not.toContain("/org/settings");
   });
   it("open the organization's audit log for an administrator who may not see the workspace's", () => {

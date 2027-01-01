@@ -196,6 +196,36 @@ test("Give access offers nobody that was found in another workspace", async ({ p
   await expect(dialog.getByRole("option", { name: /^Asha/ })).toBeVisible();
 });
 
+test("Give access tries a failed search again in the workspace it was for", async ({ page }) => {
+  await open(page, PRIYA?.id, ALL_WORKSPACES);
+  const asked: string[] = [];
+  const first = Promise.withResolvers<void>();
+  await page.route(/\/principals\?q=asha$/, async (route) => {
+    const inAcme = route.request().url().includes(`/w/${ACME}/`);
+    asked.push(inAcme ? "acme" : "another");
+    if (asked.length === 1) {
+      await first.promise;
+      await route.fulfill({ status: 500, json: ERROR("internal") });
+      return;
+    }
+    const found = inAcme ? { id: ASHA?.id, name: ASHA?.name } : { id: LENA?.id, name: "Asha of samples" };
+    await route.fulfill({ json: { items: [{ ...found, kind: "person" }] } });
+  });
+  await press(page, "Give access");
+  const dialog = page.getByRole("dialog", { name: "Give access" });
+  const who = dialog.getByRole("combobox", { name: "Person, team or service account" });
+  const where = dialog.getByRole("combobox", { name: "Workspace" });
+  await who.fill("asha");
+  await expect.poll(() => asked.length).toBe(1);
+  await where.selectOption("samples");
+  first.resolve();
+  await expect.poll(() => asked.length).toBe(2);
+  await where.selectOption("acme");
+  await who.fill("asha");
+  await expect(dialog.getByRole("listbox").getByRole("option")).toHaveText([new RegExp(`^${ASHA?.name}`)]);
+  expect(new Set(asked)).toEqual(new Set(["acme"]));
+});
+
 test("a name in the people list opens the person's page", async ({ page }) => {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page);

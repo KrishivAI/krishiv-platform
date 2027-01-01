@@ -51,10 +51,12 @@
   let sent = $state(false);
 
   async function find(q: string) {
+    // A read that is tried again still asks the workspace it was for, whatever is chosen by then.
+    const ws = where;
     const items = await client.fetchQuery({
-      queryKey: shareKeys.search(where, q),
+      queryKey: shareKeys.search(ws, q),
       queryFn: async () =>
-        body(await api.GET("/api/v1/w/{ws}/principals", { params: { path: { ws: where }, query: { q } } })).items,
+        body(await api.GET("/api/v1/w/{ws}/principals", { params: { path: { ws }, query: { q } } })).items,
     });
     return { items, more: items.length >= PICKER_LIMIT };
   }

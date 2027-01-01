@@ -20,6 +20,8 @@ async function open(page: Page, overrides: Overrides = {}) {
   return { all: overrides, reads: () => stubs.sent.filter((s) => s.path === PATH).length };
 }
 
+/** The word that all is well: "Everything works, checked at …" or "Krishiv and the computes in acme work, checked at …". */
+const WELL = /work.*, checked at/;
 const part = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const row = (page: Page, name: string) => page.getByRole("main").getByRole("listitem").filter({ hasText: name });
 /** The box about what is wrong. */
@@ -47,7 +49,7 @@ const ALL_WELL: Overrides = {
 test("what is wrong comes first with what to do; then each part with one figure", async ({ page }) => {
   await open(page);
   const main = page.getByRole("main");
-  await expect(main.getByText("Everything works")).toHaveCount(0);
+  await expect(main.getByText(WELL)).toHaveCount(0);
   await expect(main.getByRole("heading", { level: 2 })).toHaveText([
     "No backup since November 27",
     "The storage folder cannot be written",
@@ -99,19 +101,32 @@ test("computes that could not be read are not said to work", async ({ page }) =>
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": refused("internal", 500),
   });
   await expect(row(page, "Computes")).toContainText("Could not be read");
-  await expect(page.getByText(/^Everything works/)).toHaveCount(0);
+  await expect(page.getByText(WELL)).toHaveCount(0);
 });
 
 test("a compute that fails while the page is open ends the word that everything works", async ({ page }) => {
   const all: Overrides = { ...ALL_WELL };
   await open(page, all);
-  await expect(page.getByText(/work.*, checked at/)).toBeVisible();
+  await expect(page.getByText(WELL)).toBeVisible();
   all["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes"] = {
     json: { items: COMPUTES.items.map((c) => ({ ...c, state: "failed" })) },
   };
   await page.clock.runFor(31_000);
   await expect(row(page, "Computes")).toContainText("not working");
-  await expect(page.getByText(/work.*, checked at/)).toHaveCount(0);
+  await expect(page.getByText(WELL)).toHaveCount(0);
+});
+
+test("computes whose later read fails are not said to work from the answer before", async ({ page }) => {
+  const all: Overrides = { ...ALL_WELL };
+  await open(page, all);
+  await expect(page.getByText(WELL)).toBeVisible();
+  await expect(row(page, "Computes")).not.toContainText("Could not be read");
+  all["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes"] = refused("internal", 500);
+  // The next read, and the two more tries it gets.
+  await page.clock.runFor(31_000);
+  await page.clock.runFor(10_000);
+  await expect(row(page, "Computes")).toContainText("Could not be read");
+  await expect(page.getByText(WELL)).toHaveCount(0);
 });
 
 test("with several workspaces it says whose computes work", async ({ page }) => {
@@ -170,7 +185,7 @@ test("a later check that fails for another cause keeps the figures and says they
   all[READ] = refused("internal", 500);
   await page.clock.runFor(60_000);
   await expect(page.getByText("these figures may be old")).toBeVisible();
-  await expect(page.getByText("Everything works")).toHaveCount(0);
+  await expect(page.getByText(WELL)).toHaveCount(0);
   await expect(row(page, "Storage")).toContainText("215 GB");
 });
 
