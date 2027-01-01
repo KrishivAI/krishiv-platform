@@ -41,6 +41,9 @@ pub struct RunRequest {
     /// nothing.
     #[serde(default)]
     pub read_only: bool,
+    /// Only while the compute runs: a stopped compute is not started, and the statement is refused with `409`.
+    #[serde(default)]
+    pub only_running: bool,
     /// Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
     #[serde(default)]
     pub wait_timeout: Option<u32>,
@@ -60,6 +63,7 @@ impl std::fmt::Debug for RunRequest {
             )
             .field("query_tag", &self.query_tag)
             .field("read_only", &self.read_only)
+            .field("only_running", &self.only_running)
             .field("wait_timeout", &self.wait_timeout)
             .finish()
     }

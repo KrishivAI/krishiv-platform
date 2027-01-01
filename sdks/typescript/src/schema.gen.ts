@@ -12968,6 +12968,8 @@ export interface components {
             catalog?: string | null;
             /** @description The compute's name. */
             compute: string;
+            /** @description Only while the compute runs: a stopped compute is not started, and the statement is refused with `409`. */
+            only_running?: boolean;
             /**
              * @description The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a
              *     value (never spliced into the text). Not with `positional_parameters`.

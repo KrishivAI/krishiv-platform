@@ -2984,6 +2984,32 @@ async fn a_statement_only_for_a_running_compute_does_not_start_it() -> TestResul
     Ok(())
 }
 
+/// The same at the route: `409`, the compute stays stopped, and the same key without the field is another request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_only_for_a_running_compute_does_not_start_it() -> TestResult {
+    let w = World::new("stmtonlyrun").await?;
+    let request = |only_running: bool| json!({"text": "SELECT 1", "compute": "ETL", "wait_timeout": SETTLE_WAIT, "only_running": only_running});
+    let (status, body) = w.run(request(true), Some("same")).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["error"]["code"], "not_ready", "{body}");
+    assert_eq!(
+        body["error"]["class"], "KRISHIV_STATEMENT_NOT_RUN",
+        "{body}"
+    );
+    assert_eq!(desired(&w).await?, "stopped");
+    let (status, body) = w.run(request(false), Some("same")).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "idempotency_mismatch");
+    assert_eq!(desired(&w).await?, "stopped");
+    assert!(w.engine.script().submitted.is_empty());
+
+    serving(&w).await?;
+    let (status, body) = w.run(request(true), None).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(w.engine.script().submitted.len(), 1);
+    Ok(())
+}
+
 /// Reads `SELECT 1` on `etl` as the world's caller.
 async fn read(w: &World, within: Duration) -> Result<ReadAnswer, ApiError> {
     let api = StatementApi::new(

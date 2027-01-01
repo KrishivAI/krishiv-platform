@@ -33720,6 +33720,10 @@
           "read_only": {
             "description": "The statement may only read, whatever you may do: one that would change anything is refused and changes\nnothing.",
             "type": "boolean"
+          },
+          "only_running": {
+            "description": "Only while the compute runs: a stopped compute is not started, and the statement is refused with `409`.",
+            "type": "boolean"
           }
         }
       },
