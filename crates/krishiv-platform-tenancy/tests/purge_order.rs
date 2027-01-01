@@ -74,7 +74,6 @@ const BEFORE_THE_SPLIT: [&str; 111] = [
     "lineage_view_edges",
     "lineage_views",
     "lineage_events",
-    "lineage_exports",
     "router_changes",
     "router_rows",
     "mcp_token_ids",

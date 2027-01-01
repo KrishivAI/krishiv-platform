@@ -9,6 +9,7 @@ use std::error::Error;
 use std::io;
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use krishiv_platform_outbound::client::{DialFuture, tls_config, webpki_roots};
 use krishiv_platform_outbound::{Client, Dial, Egress, Limits, Resolve, ResolveFuture};
@@ -535,7 +536,7 @@ async fn marquez_says(addr: SocketAddr, path: &str) -> Result<Value, Box<dyn Err
 async fn marquez_keeps_a_run_with_its_tables_and_their_names() -> TestResult {
     let addr: SocketAddr = std::env::var(MARQUEZ_VAR)?.parse()?;
     // A server that was just started makes its tables first.
-    let since = std::time::Instant::now();
+    let since = Instant::now();
     while let Err(error) = marquez_says(addr, "/api/v1/namespaces").await {
         if since.elapsed() > Duration::from_secs(120) {
             return Err(error);
