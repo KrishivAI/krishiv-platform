@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The catalog explorer, its tree, and the pages of a catalog and a schema.
 import { expect, test } from "@playwright/test";
-import { CAPABILITIES, OBJECT_ORDER, searched } from "./stubs";
+import { CAPABILITIES, OBJECT_ORDER, OBJECTS, searched } from "./stubs";
 import { open, refusal, axe, tabs, facts, ORDER_PAGE, LOOKUP, COMMITS, lookupOf } from "./catalog-page";
 
 test.describe("Catalog explorer and object pages", () => {
@@ -280,9 +280,13 @@ test.describe("Catalog explorer and object pages", () => {
         { id: "fn_order", kind: "function", full_name: "main.sales.order" },
       ],
     };
+    const [table] = (OBJECTS.sch_sales as { items: object[] }).items;
     const stubs = await open(page, ORDER_PAGE, {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tables/tbl_order/commits": { json: COMMITS },
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": { json: both },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/schemas/sch_sales/objects": {
+        json: { items: [table, { ...table, id: "fn_order", kind: "function" }] },
+      },
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/fn_order": {
         json: { ...OBJECT_ORDER, id: "fn_order", kind: "function", comment: "Order number of a row." },
       },
@@ -299,6 +303,11 @@ test.describe("Catalog explorer and object pages", () => {
     await other.click();
     await expect(page).toHaveURL(`${ORDER_PAGE}?kind=function`);
     await expect(page.getByText("Order number of a row.")).toBeVisible();
+    // In the tree only the function is the page shown.
+    await expect(page.getByRole("tree").getByRole("link", { name: "order", exact: true })).toHaveCount(2);
+    const shown = page.getByRole("tree").locator("a[aria-current=page]");
+    await expect(shown).toHaveCount(1);
+    await expect(shown).toHaveAttribute("href", `${ORDER_PAGE}?kind=function`);
     await expect(page.getByRole("link", { name: "Function", exact: true })).toHaveCount(0);
     expect(kinds).toEqual(["function"]);
     expect(stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup")).toHaveLength(1);

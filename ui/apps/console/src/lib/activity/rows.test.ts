@@ -13,9 +13,11 @@ import {
   horizon,
   proposalRow,
   queryRow,
+  queuedFrom,
   requestRow,
   rowKey,
   runRow,
+  runsOf,
   sectionsOf,
   type Row,
 } from "./rows.ts";
@@ -125,6 +127,20 @@ describe("runRow", () => {
       job: "job_1",
     });
     expect(runRow(run({ state: "running", ended_at: null }), "en")).toMatchObject({ line: "Running", now: true });
+  });
+
+  it("stands where it was queued once it ended, and says how long it took", () => {
+    const long = run({ queued_at: ago(30), started_at: ago(29), ended_at: ago(1) });
+    expect(runRow(long, "en").at).toBe(NOW - 30 * 3_600_000);
+    expect(runRow({ ...long, state: "timed_out" }, "en").line).toBe("Stopped after 28 hours, it took too long");
+    expect(runRow({ ...long, state: "cancelled" }, "en").line).toBe("Stopped after 28 hours");
+    expect(runRow({ ...long, state: "cancelled", started_at: null }, "en").line).toBe("Stopped");
+    expect(runRow({ ...long, state: "running", ended_at: null }, "en").at).toBe(NOW - 29 * 3_600_000);
+  });
+
+  it("is listed once from two reads, as the newer one has it", () => {
+    const [was, is, other] = [run({ state: "running" }), run({ state: "failed" }), run({ id: "run_2" })];
+    expect(runsOf([was], [is, other])).toEqual([is, other]);
   });
 
   it("shows a state this console does not know without calling it a problem", () => {
@@ -305,6 +321,14 @@ describe("horizon", () => {
     ];
     expect(horizon(sources)).toBe(70);
     expect(horizon(sources.map((s) => ({ ...s, more: false })))).toBe(0);
+  });
+
+  it("goes by when the last run read was queued, not by when one that goes on was started", () => {
+    const paged = [run({ id: "a", queued_at: ago(1) }), run({ id: "b", queued_at: ago(5), started_at: ago(2) })];
+    const going = [{ ...run({ id: "b", state: "running", queued_at: ago(5), started_at: ago(2), ended_at: null }) }];
+    const rows = runsOf(paged, going).map((r) => runRow(r, "en"));
+    expect(horizon([{ rows, more: true, to: queuedFrom(paged) }])).toBe(NOW - 5 * 3_600_000);
+    expect(queuedFrom([])).toBe(0);
   });
 
   it("is the last row of a source that has read only rows that wait, as its next page can hold newer ones", () => {

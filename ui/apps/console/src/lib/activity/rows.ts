@@ -132,9 +132,9 @@ function runLine(r: Run, locale?: string): string {
     case "failed":
       return took ? m.runFailedAfter({ time: took }) : m.runFailed();
     case "timed_out":
-      return m.runTimedOut();
+      return took ? m.runTimedOutAfter({ time: took }) : m.runTimedOut();
     case "cancelled":
-      return m.runStopped();
+      return took ? m.runStoppedAfter({ time: took }) : m.runStopped();
     case "skipped":
       return m.runSkipped();
     default:
@@ -142,6 +142,10 @@ function runLine(r: Run, locale?: string): string {
   }
 }
 
+/**
+ * A run that ended stands where it was queued, as in the server's pages, and its line says how long it took. By its end
+ * it could belong above rows that are already listed while its page is not read yet.
+ */
 export function runRow(r: Run, locale?: string): Row {
   const { state, busy, tone } = runStateView(r.state);
   const bad = tone === "err";
@@ -150,7 +154,7 @@ export function runRow(r: Run, locale?: string): Row {
     id: r.id,
     job: r.job_id,
     now: busy,
-    at: time(busy ? (r.started_at ?? r.queued_at) : (r.ended_at ?? r.started_at ?? r.queued_at)),
+    at: time(busy ? (r.started_at ?? r.queued_at) : r.queued_at),
     icon: bad ? "err" : state === "succeeded" ? "check" : busy ? "jobs" : "minus",
     ...(bad ? { tone: "err" as const } : {}),
     name: r.job_name,
@@ -286,8 +290,20 @@ export function find(rows: readonly Row[], typed: string, onlyProblems: boolean)
   });
 }
 
-/** One read of the page: its rows, newest first, and whether the server has older ones. */
-export type Source = { rows: readonly Row[]; more: boolean };
+/** The runs of two reads, each once: what the newer read says of a run stands. */
+export function runsOf(older: readonly Run[], newer: readonly Run[]): Run[] {
+  return [...new Map([...older, ...newer].map((r) => [r.id, r])).values()];
+}
+
+/**
+ * One read of the page: its rows, newest first, and whether the server has older ones. `to` is how far back it is read
+ * where the rows do not tell: a run that goes on has the time it started, and the pages go by when it was queued.
+ */
+export type Source = { rows: readonly Row[]; more: boolean; to?: number };
+
+/** How far back the pages of runs are read: 0 without one. */
+export const queuedFrom = (paged: readonly Run[]): number =>
+  paged.length > 0 ? Math.min(...paged.map((r) => time(r.queued_at))) : 0;
 
 /**
  * How far back the page can show every source: the newest of the last rows of those that have more. Below it a row of
@@ -301,6 +317,7 @@ export function horizon(sources: readonly Source[]): number {
     ...sources
       .filter((s) => s.more)
       .map((s) => {
+        if (s.to !== undefined) return s.to;
         const past = s.rows.filter(timed);
         const times = (past.length > 0 ? past : s.rows).map((r) => r.at);
         return times.length > 0 ? Math.min(...times) : 0;

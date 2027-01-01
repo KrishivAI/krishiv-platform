@@ -26,8 +26,19 @@ import { finishedQuery, liveQuery } from "#lib/queries/queries.ts";
 import { keys } from "#lib/query.ts";
 import { REQUEST_EVENTS, requestsQuery } from "#lib/requests/queries.ts";
 import { capabilitiesQuery, meQuery } from "#lib/session.ts";
-import { alertRow, horizon, proposalRow, queryRow, requestRow, rowKey, runRow, type Source } from "./rows.ts";
-import { runsQuery } from "./runs-query.ts";
+import {
+  alertRow,
+  horizon,
+  proposalRow,
+  queryRow,
+  queuedFrom,
+  requestRow,
+  rowKey,
+  runRow,
+  runsOf,
+  type Source,
+} from "./rows.ts";
+import { goingRunsQuery, runsQuery } from "./runs-query.ts";
 import type { ActivityTab, Asked } from "./tabs.ts";
 
 /** Pages read without being asked where the ones before hold no row to show, or are in no order of time. */
@@ -75,6 +86,14 @@ export function activityReads(
     refetchInterval: (q: { state: { data?: { pages: { items: Run[] }[] } } }) =>
       q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : false,
   }));
+  // Needed only where the pages above do not hold every run.
+  const aside = $derived(has("runs") && !o.asked.run.state && runs.hasNextPage);
+  const goingRuns = createQuery(() => ({
+    ...goingRunsQuery(o.ws, o.asked.run),
+    enabled: aside,
+    staleTime: 0,
+    refetchInterval: LIVE_POLL_MS,
+  }));
   const alerts = createInfiniteQuery(() => ({ ...alertsQuery(o.ws, o.asked.mine), enabled: has("alerts") }));
   const requests = createInfiniteQuery(() => ({ ...requestsQuery(o.ws), enabled: known && has("requests") }));
   const asksChanges = $derived(has("requests") && (caps.data?.menu.includes("approvals") ?? isNotServed(caps.error)));
@@ -95,13 +114,23 @@ export function activityReads(
 
   const all = <T>(on: boolean, list: { data?: { pages: { items: T[] }[] } | undefined }): T[] =>
     on ? (list.data?.pages ?? []).flatMap((p) => p.items) : [];
+  const pagedRuns = $derived(all(has("runs"), runs));
+  const runsNow = $derived(aside ? (goingRuns.data ?? []) : []);
+  const allRuns = $derived(
+    goingRuns.dataUpdatedAt > runs.dataUpdatedAt ? runsOf(pagedRuns, runsNow) : runsOf(runsNow, pagedRuns),
+  );
+  // A read that failed holds nothing back: what it lacks is said above the list, with a button to read it again.
   const sources = $derived<Record<string, Source>>({
     queries: {
       // A query that ended between the two reads is in both: the newer read, of those that run, still has it.
       rows: [...liveQueries, ...endedQueries.filter((q) => !going.has(q.key))].map((q) => queryRow(q, locale())),
-      more: endedQueries.length > 0 && finished.hasNextPage,
+      more: endedQueries.length > 0 && finished.hasNextPage && !finished.isError,
     },
-    runs: { rows: all(has("runs"), runs).map((r) => runRow(r, locale())), more: has("runs") && runs.hasNextPage },
+    runs: {
+      rows: allRuns.map((r) => runRow(r, locale())),
+      more: has("runs") && runs.hasNextPage && !runs.isError,
+      to: queuedFrom(pagedRuns),
+    },
     // In no order of time: they are read to their end, or as far as the page goes by itself.
     alerts: {
       rows: all(has("alerts"), alerts)
@@ -111,11 +140,11 @@ export function activityReads(
     },
     requests: {
       rows: all(has("requests"), requests).map((r) => requestRow(r, me.data?.id)),
-      more: has("requests") && requests.hasNextPage,
+      more: has("requests") && requests.hasNextPage && !requests.isError,
     },
     proposals: {
       rows: all(asksChanges, proposals).map((p) => proposalRow(p, o.now)),
-      more: asksChanges && proposals.hasNextPage,
+      more: asksChanges && proposals.hasNextPage && !proposals.isError,
     },
   });
   const from = $derived(horizon(Object.values(sources)));
@@ -172,6 +201,9 @@ export function activityReads(
     ...(ready && live.isError && !finished.isError
       ? [{ id: "live", title: m.queriesFailed(), error: live.error, retry: () => live.refetch() }]
       : []),
+    ...(aside && goingRuns.isError && !runs.isError
+      ? [{ id: "going", title: m.runsFailed(), error: goingRuns.error, retry: () => goingRuns.refetch() }]
+      : []),
   ]);
   /** Nothing is read without these two: the whole page fails with them. */
   const blocked = $derived(caps.isError && !isNotServed(caps.error) ? caps : me.isError ? me : undefined);
@@ -213,7 +245,13 @@ export function activityReads(
     older() {
       for (const { id, on, list } of lists) {
         const own = sources[id];
-        if (on && list.hasNextPage && !list.isFetchingNextPage && (!own?.more || horizon([own]) >= from))
+        if (
+          on &&
+          list.hasNextPage &&
+          !list.isError &&
+          !list.isFetchingNextPage &&
+          (!own?.more || horizon([own]) >= from)
+        )
           void list.fetchNextPage();
       }
     },
