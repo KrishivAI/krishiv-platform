@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Which parts of the catalog's pages this release's server answers. A connection itself is served by CR1-6; its test and
-// its sessions have no route yet, and their 404 cannot be told from "not tested yet" or from a failure, so the pages
-// leave those parts out and ask nothing. Registering a database needs a catalog that names a connection, which the
+// Which parts of the catalog's pages this release's server answers. A connection itself is served by CR1-6; what its
+// last test found and its sessions have no route yet, and their 404 cannot be told from "not tested yet" or from a
+// failure, so the pages leave those parts out and ask nothing. A test can be asked for, but no part of the data plane
+// runs one yet, so the pages do not offer it either. Registering a database needs a catalog that names a connection, which the
 // server does not take yet, so no page leads to that step. Set each to `true` in the change that mounts its routes, and
 // take the routes out of `WAITING` in `src/lib/api/served.test.ts`.
 
@@ -22,6 +23,6 @@ export const USED_BY_SERVED: boolean = true;
 
 /**
  * `POST /api/v1/w/{ws}/table-loads` and `GET /api/v1/w/{ws}/table-loads/{operation}/preview`: a file loaded into a
- * table. Were it false, "+ New" and a volume's file rows would not lead to Load data, and its address would not be found.
+ * table. Were it false, "+ New" and a volume's file rows would not lead to Add data, and its address would not be found.
  */
 export const TABLE_LOADS_SERVED: boolean = true;

@@ -4,12 +4,12 @@ import { describe, expect, it } from "vitest";
 import * as fm from "#lib/i18n/gen/computes-form.ts";
 import {
   changedGroups,
-  createBody,
-  emptyForm,
+  checkNew,
   fieldOfError,
   formFrom,
   mergeEdit,
   patchBody,
+  refusedField,
   sameEdit,
   validate,
   type FormValues,
@@ -32,60 +32,47 @@ const COMPUTE: Compute = {
   privileges: ["USE", "RUN", "MANAGE"],
   generation: 3,
 };
-const form = (v: Partial<FormValues>): FormValues => ({ ...emptyForm("XS"), name: "reports-s", ...v });
+const form = (v: Partial<FormValues>): FormValues => ({
+  ...formFrom({ ...COMPUTE, limits: {} }),
+  ...v,
+});
+const asked = (name: string, size = "XS") => checkNew({ name, size, idle_timeout: 1800 });
 
-describe("validate (not default)", () => {
-  it("accepts the defaults with a name: XS, 30 min idle stop, stable", () => {
-    const v = form({});
-    expect(validate(v, false)).toEqual({});
-    expect(v).toMatchObject({ size: "XS", idle: 1800, channel: "stable", backend: "local" });
-  });
+describe("the checks", () => {
   it.each(["", "Reports", "-ab", "a_b", "ab-", "1abc", "7", `a${"b".repeat(63)}`])("refuses the name %j", (name) => {
-    expect(validate(form({ name }), false).name).toBeDefined();
+    expect(asked(name).name).toBeDefined();
   });
   it.each(["a", "ab", "a-1", `a${"b".repeat(62)}`])("takes the name %j", (name) => {
-    expect(validate(form({ name }), false)).toEqual({});
+    expect(asked(name)).toEqual({});
   });
   it("keeps default for the workspace's first compute", () => {
-    expect(validate(form({ name: "default" }), false).name).toMatch(/default/);
+    expect(asked("default").name).toMatch(/default/);
   });
   it("needs a size", () => {
-    expect(validate(form({ size: "" }), false).size).toBeDefined();
+    expect(asked("a", "").size).toBeDefined();
   });
-  it("checks a pin and the limits, and an edit skips name and size", () => {
-    expect(validate(form({ channel: "pin", pin: "0.4" }), false)).toEqual({});
-    expect(validate(form({ channel: "pin", pin: "0.4.0" }), false)).toEqual({});
-    expect(validate(form({ channel: "pin", pin: "latest" }), false).pin).toBeDefined();
-    expect(validate(form({ concurrency: "0" }), false).concurrency).toBeDefined();
-    expect(validate(form({ memoryGib: "1.5", timeLimitMin: "1.5" }), false)).toEqual({});
-    expect(validate(form({ memoryGib: "0.25" }), false)).toEqual({});
-    expect(validate(form({ memoryGib: "1.2345" }), false).memoryGib).toBeDefined();
-    expect(validate(form({ memoryGib: "0" }), false).memoryGib).toBeDefined();
-    expect(validate(form({ concurrency: "1.5" }), false).concurrency).toBeDefined();
+  it("checks a pin and the limits", () => {
+    expect(validate(form({ channel: "pin", pin: "0.4" }))).toEqual({});
+    expect(validate(form({ channel: "pin", pin: "0.4.0" }))).toEqual({});
+    expect(validate(form({ channel: "pin", pin: "latest" })).pin).toBeDefined();
+    for (const pin of ["0.4.0-rc.1", "0.4.0-rc.0", "0.4.0-0a-b"])
+      expect(validate(form({ channel: "pin", pin }))).toEqual({});
+    for (const pin of ["0.4-rc.1", "0.4.0-", "0.4.0-rc..1", "0.4.0-rc.01"])
+      expect(validate(form({ channel: "pin", pin })).pin).toBeDefined();
+    expect(validate(form({ concurrency: "0" })).concurrency).toBeDefined();
+    expect(validate(form({ memoryGib: "1.5", timeLimitMin: "1.5" }))).toEqual({});
+    expect(validate(form({ memoryGib: "0.25" }))).toEqual({});
+    expect(validate(form({ memoryGib: "1.2345" })).memoryGib).toBeDefined();
+    expect(validate(form({ memoryGib: "0" })).memoryGib).toBeDefined();
+    expect(validate(form({ concurrency: "1.5" })).concurrency).toBeDefined();
     // Past a safe integer once scaled (2^20 GiB is the most), and nine digits of concurrency.
-    expect(validate(form({ memoryGib: "1048577" }), false).memoryGib).toBeDefined();
-    expect(validate(form({ concurrency: "999999999" }), false).concurrency).toBeDefined();
-    expect(validate(form({ timeLimitMin: " 30 " }), false)).toEqual({});
-    expect(validate(form({ name: "", size: "" }), true)).toEqual({});
+    expect(validate(form({ memoryGib: "1048577" })).memoryGib).toBeDefined();
+    expect(validate(form({ concurrency: "999999999" })).concurrency).toBeDefined();
+    expect(validate(form({ timeLimitMin: " 30 " }))).toEqual({});
   });
 });
 
 describe("bodies", () => {
-  it("creates with seconds and bytes, null for the engine's default", () => {
-    expect(createBody(form({ idle: 900, concurrency: "4", memoryGib: "8", timeLimitMin: "" }))).toEqual({
-      name: "reports-s",
-      size: "XS",
-      kind: "shared",
-      backend: "local",
-      idle_timeout: 900,
-      engine_setting: "stable",
-      limits: { concurrency: 4, memory_per_query_bytes: 8 * GIB, time_limit_seconds: null },
-    });
-    expect(createBody(form({ idle: null, channel: "pin", pin: " 0.4 " }))).toMatchObject({
-      idle_timeout: null,
-      engine_setting: "0.4",
-    });
-  });
   it("reads a compute back into the form", () => {
     expect(formFrom(COMPUTE)).toMatchObject({
       idle: 900,
@@ -127,8 +114,8 @@ describe("bodies", () => {
   it("does not check a limit the person left as it was", () => {
     const start = formFrom({ ...ODD, limits: { memory_per_query_bytes: 1024, time_limit_seconds: 1 } });
     expect(start.memoryGib).toBe("0");
-    expect(validate(start, true, start)).toEqual({});
-    expect(validate({ ...start, memoryGib: "0" }, true).memoryGib).toBeDefined();
+    expect(validate(start, start)).toEqual({});
+    expect(validate({ ...start, memoryGib: "0" }).memoryGib).toBeDefined();
   });
   it("sameEdit compares only what an edit changes, in the compute's own numbers", () => {
     expect(sameEdit(COMPUTE, { ...COMPUTE, generation: 4, state: "stopped" })).toBe(true);
@@ -142,12 +129,12 @@ describe("bodies", () => {
   });
   it("refuses a limit its unit cannot hold, which would read back as another number", () => {
     // Each is a number with up to 3 decimals, so the message names the seconds, not the decimals.
-    expect(validate(form({ timeLimitMin: "0.01" }), false).timeLimitMin).toBe(fm.limitWholeSeconds()); // 0.6 s
-    expect(validate(form({ timeLimitMin: "1.234" }), false).timeLimitMin).toBe(fm.limitWholeSeconds()); // 74.04 s
-    expect(validate(form({ timeLimitMin: "1.2345" }), false).timeLimitMin).toBe(fm.limitInvalidDecimal());
-    expect(validate(form({ timeLimitMin: "1.5" }), false)).toEqual({});
-    expect(validate(form({ timeLimitMin: "0.1" }), false)).toEqual({});
-    expect(validate(form({ memoryGib: "0.001" }), false)).toEqual({});
+    expect(validate(form({ timeLimitMin: "0.01" })).timeLimitMin).toBe(fm.limitWholeSeconds()); // 0.6 s
+    expect(validate(form({ timeLimitMin: "1.234" })).timeLimitMin).toBe(fm.limitWholeSeconds()); // 74.04 s
+    expect(validate(form({ timeLimitMin: "1.2345" })).timeLimitMin).toBe(fm.limitInvalidDecimal());
+    expect(validate(form({ timeLimitMin: "1.5" }))).toEqual({});
+    expect(validate(form({ timeLimitMin: "0.1" }))).toEqual({});
+    expect(validate(form({ memoryGib: "0.001" }))).toEqual({});
   });
 });
 
@@ -181,7 +168,7 @@ describe("mergeEdit (after a 412 from someone else's change)", () => {
     const before = { ...COMPUTE, limits: { ...COMPUTE.limits, memory_per_query_bytes: 1024 } };
     const fresh = { ...before, limits: { ...before.limits, memory_per_query_bytes: 2048 } };
     const merged = mergeEdit({ ...formFrom(before), idle: null }, before, fresh);
-    expect(validate(merged.values, true, formFrom(fresh))).toEqual({});
+    expect(validate(merged.values, formFrom(fresh))).toEqual({});
     expect(patchBody(merged.values, fresh)).toEqual({ idle_timeout: null });
   });
   it("puts the server's field errors on their field", () => {
@@ -189,5 +176,8 @@ describe("mergeEdit (after a 412 from someone else's change)", () => {
     expect(fieldOfError("KRISHIV_COMPUTE_SIZE_NOT_ALLOWED")).toBe("size");
     expect(fieldOfError("KRISHIV_COMPUTE_ENGINE_VERSION_NOT_ALLOWED")).toBe("pin");
     expect(fieldOfError("KRISHIV_COMPUTE_QUOTA_EXCEEDED")).toBeNull();
+    // The class says it where the code is a general one.
+    expect(refusedField({ code: "conflict", errorClass: "KRISHIV_COMPUTE_NAME_TAKEN" })).toBe("name");
+    expect(refusedField({ code: "conflict", errorClass: "unknown" })).toBeNull();
   });
 });

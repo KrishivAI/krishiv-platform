@@ -7,28 +7,45 @@ import * as m from "#lib/i18n/gen/queries.ts";
 import { sameSession } from "#lib/person.ts";
 import { addToDraft, draftAsked } from "#lib/sql/drafts.ts";
 import type { QuerySummary } from "./model.ts";
+import { readRecord } from "./record.ts";
 
 /**
- * A query's text put into the workspace's new query, never run from here: the record holds the text the system tables
- * keep, with its values masked, so the person reads it (a first line says so) and runs it there. What they typed in
- * the new query before stays above it.
+ * A query's text opened again in the SQL editor, never run from here: the record holds the text the system tables
+ * keep, with its values masked, so the person reads it (a first line says so) and runs it there. It goes into the
+ * workspace's new query; what they typed there before stays above it. `move` goes to the SQL page.
+ * `mine` stops it once the session is another one.
  */
-export async function openAgain(ws: string, q: Pick<QuerySummary, "id">, move: () => Promise<void>): Promise<void> {
-  const mine = sameSession();
-  const record = body(await api.GET("/api/v1/w/{ws}/queries/{query_id}", { params: { path: { ws, query_id: q.id } } }));
-  await mine();
-  await openText(ws, record.statement_text, move);
+export async function openAgain(
+  ws: string,
+  q: Pick<QuerySummary, "id" | "compute_id" | "session">,
+  move: () => Promise<void>,
+  mine = sameSession(),
+): Promise<void> {
+  const record = await readRecord(ws, q.id, { compute: q.compute_id, session: q.session });
+  await openMasked(ws, record.statement_text, move, mine);
 }
 
-/** The same with a record's text that was read already. `move` goes to the SQL page. */
-export async function openText(
+/** The same with a record's text that was read already. */
+export async function openMasked(
   ws: string,
   masked: string | null | undefined,
   move: () => Promise<void>,
+  mine = sameSession(),
 ): Promise<void> {
   if (!masked) throw new Error(m.runAgainNoText());
+  await openText(ws, `-- ${m.againMasked()}\n${masked}\n`, move, mine);
+}
+
+/** Puts a text into the workspace's new query and goes there with `move`. */
+export async function openText(
+  ws: string,
+  text: string,
+  move: () => Promise<void>,
+  mine = sameSession(),
+): Promise<void> {
+  await mine();
   draftAsked.add(ws);
-  addToDraft(ws, `-- ${m.againMasked()}\n${masked}\n`);
+  addToDraft(ws, text);
   try {
     await move();
   } finally {

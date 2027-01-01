@@ -34,10 +34,10 @@ pub const READ_ONLY: &str = "KRISHIV_STATEMENT_READ_ONLY";
 
 /// What a [`READ_ONLY`] refusal says.
 pub const READ_ONLY_MESSAGE: &str = "This statement ran in a session that only reads tables by name. Reading a file \
-     path, writing, creating or dropping objects, SET and temporary views are refused. Writing needs the role operator \
-     or admin in the workspace, the scope write when a token is used, and a compute whose engine takes writes: restart \
-     a compute that was started before the last upgrade. Each statement runs in a session of its own, so a setting or \
-     a temporary view would not last to the next statement.";
+     path, writing, creating or dropping objects, SET and temporary views are refused. Writing needs a request \
+     without `read_only`, the role operator or admin in the workspace, the scope write when a token is used, and a \
+     compute whose engine takes writes: restart a compute that was started before the last upgrade. Each statement \
+     runs in a session of its own, so a setting or a temporary view would not last to the next statement.";
 
 /// The class of a statement refused because its session, which may write, names every table (the engine's
 /// `KRISHIV_SESSION_MODE_NOT_ALLOWED`, whose text names the engine's header).
@@ -53,13 +53,13 @@ pub const NOT_BY_NAME_MESSAGE: &str = "A statement reads and writes tables by na
 pub const NO_PATH_GRANT_MESSAGE: &str = "This statement reads or writes outside the workspace's catalogs, where nobody \
      has a right. Name the table with its catalog and schema: catalog.schema.table.";
 
-/// What the refusal of a request's `catalog` with a `schema` says: the engine sets them with a `USE`, which it does
-/// not support of a namespace in a declared catalog, as every workspace catalog is.
-pub(super) const POSITION_MESSAGE: &str = "In this release a statement cannot start in a schema of a workspace catalog. Leave \
-     out `schema`, and name each table with its schema: schema.table, or catalog.schema.table.";
+/// What the refusal of a request's `catalog` with a `schema` says: an engine before 0.4.0 does not support the `USE`
+/// they need of a namespace in a declared catalog, as every workspace catalog is.
+pub(super) const POSITION_MESSAGE: &str = "The compute's engine version cannot start a statement in a schema of a workspace \
+     catalog. Leave out `schema`, and name each table with its schema: schema.table, or catalog.schema.table.";
 
-/// What a [`READ_ONLY`] refusal of a request's `catalog` or `schema` says: the engine (0.3.2) refuses to set them in a
-/// session that only reads.
+/// What a [`READ_ONLY`] refusal of a request's `catalog` or `schema` says: an engine before 0.4.0 refuses to set them in
+/// a session that only reads.
 pub const READ_ONLY_POSITION_MESSAGE: &str = "The compute's engine version takes no `catalog` or `schema` with a \
      statement. Leave both out, and name each table in full: catalog.schema.table.";
 

@@ -32,6 +32,7 @@
     sizeLine,
     stateView,
     takesSessions,
+    type Compute,
     type ComputeSession,
     type DetailTab,
   } from "#lib/computes/model.ts";
@@ -212,6 +213,11 @@
     onSettled: () => sessions.refetch(),
   }));
   /** What a person looks for first; the price only where the size has one, the running queries in its place elsewhere. */
+  // The version, and why it is not the one the compute is set to.
+  const engineText = (of: Compute) =>
+    of.engine_fallback
+      ? m.engineFallback({ setting: of.engine_setting, version: of.engine_version ?? of.engine_fallback })
+      : (of.engine_version ?? of.engine_setting);
   const facts = $derived.by(() => {
     if (!c) return [];
     const perHour = price(sizes.data?.items.find((s) => s.name === c.size));
@@ -222,7 +228,7 @@
         label: m.queries(),
         value: m.queriesValue({ running: c.running_queries, queued: c.queued_queries ?? 0 }),
       });
-    items.push({ label: m.factEngine(), value: c.engine_version ?? c.engine_setting });
+    items.push({ label: m.factEngine(), value: engineText(c) });
     items.push({
       label: shared.stopsWhenIdle(),
       value:
@@ -566,7 +572,7 @@
                 {c.idle_timeout == null ? shared.idleNever() : minutesText(Math.round(c.idle_timeout / 60), true)}
               </dd>
               <dt>{m.engineChannel()}</dt>
-              <dd>{c.engine_setting}</dd>
+              <dd>{c.engine_fallback ? engineText(c) : c.engine_setting}</dd>
               <dt>{m.kind()}</dt>
               <dd>{c.kind}</dd>
               <dt>{m.backend()}</dt>
@@ -615,7 +621,9 @@
               typedLabel={m.deleteConfirmLabel()}
               onconfirm={() => lifecycle.mutate("delete")}
             >
-              <p>{m.deleteBody()}</p>
+              <p>{registered ? m.deleteBodyRegistered() : m.deleteBody()}</p>
+              <!-- The server keeps `default` for the compute setup makes, also after that one is gone. -->
+              <p>{c.name === "default" ? m.deleteNameDefault() : m.deleteNameFree()}</p>
             </Confirm>
           {/if}
         {/snippet}

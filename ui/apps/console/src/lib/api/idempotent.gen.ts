@@ -23,6 +23,7 @@ org/agents/{agent}:resume
 org/agents/{agent}:suspend
 org/agents/{agent}:transfer
 org/grants
+org/mail:test
 org/oidc-providers
 org/oidc-providers/{provider}:test
 org/operations/{op}:cancel
@@ -72,6 +73,7 @@ w/{ws}/computes/{compute}:stop
 w/{ws}/connections
 w/{ws}/connections/{con}/slots
 w/{ws}/connections/{con}:cdc-script
+w/{ws}/connections/{con}:test
 w/{ws}/context
 w/{ws}/dashboards
 w/{ws}/dashboards/{dashboard}:restore

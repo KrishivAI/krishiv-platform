@@ -117,7 +117,7 @@ test("a long list is read a page at a time; a page that fails keeps what is show
 /** Opens Add people, searches and picks the match whose label starts with `name`. */
 async function find(page: Page, text: string, name: string) {
   await page.getByRole("button", { name: "Add people" }).click();
-  await page.getByRole("searchbox", { name: "Person, team or service principal" }).fill(text);
+  await page.getByRole("searchbox", { name: "Person, team or service account" }).fill(text);
   await page.getByRole("radio", { name }).check();
 }
 const add = (page: Page) => addDialog(page).getByRole("button", { name: "Add", exact: true }).click();
@@ -126,7 +126,7 @@ test("a person is added as viewer: the membership, then the role", async ({ page
   // Any workspace admin searches the organization; the people list, an organization admin's, is not asked for.
   const stubs = await open(page, "", { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } });
   await page.getByRole("button", { name: "Add people" }).click();
-  const who = page.getByRole("searchbox", { name: "Person, team or service principal" });
+  const who = page.getByRole("searchbox", { name: "Person, team or service account" });
   await expect(who).toBeFocused();
   await add(page);
   await expect(page.getByText("Choose who to add.")).toBeVisible();
@@ -164,7 +164,7 @@ test("a service principal is found and added; a member, an invited person and an
 }) => {
   const stubs = await open(page);
   await page.getByRole("button", { name: "Add people" }).click();
-  const who = page.getByRole("searchbox", { name: "Person, team or service principal" });
+  const who = page.getByRole("searchbox", { name: "Person, team or service account" });
   for (const text of ["asha", "meera", "on-call"]) {
     await who.fill(text);
     await expect(page.getByRole("status").getByText("No match that is not already a member here.")).toBeVisible();
@@ -172,7 +172,7 @@ test("a service principal is found and added; a member, an invited person and an
     await expect(page.getByText("No match that is not already a member here.")).toBeHidden();
   }
   await who.fill("night");
-  await page.getByRole("radio", { name: "nightly-load Service principal" }).check();
+  await page.getByRole("radio", { name: "nightly-load Service account" }).check();
   await add(page);
   await expect(page.getByRole("status").getByText("nightly-load is a member now.")).toBeVisible();
   const added = sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members");
@@ -184,7 +184,7 @@ test("a full answer says it is cut off, and a search that fails can be tried aga
   const overrides: Overrides = { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals": { json: { items: many } } };
   await open(page, "", overrides);
   await page.getByRole("button", { name: "Add people" }).click();
-  const who = page.getByRole("searchbox", { name: "Person, team or service principal" });
+  const who = page.getByRole("searchbox", { name: "Person, team or service account" });
   await who.fill("many");
   await expect(page.getByText("20 found among the first 20 matches; type more to narrow them.")).toBeVisible();
   overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals"] = { status: 403, json: ERROR("admin_only") };
@@ -471,6 +471,19 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   await expect(page.getByText(/^The end of write for data-eng was not changed\. /)).toBeVisible();
 });
 
+test("a grant's end is not set once another person is signed in", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`, overrides);
+  await page.getByRole("button", { name: "Change end of write for data-eng" }).click();
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben", name: "Ben Ito" } };
+  const asked = () => stubs.sent.filter((s) => s.path === "/api/v1/me").length;
+  const before = asked();
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect.poll(asked).toBeGreaterThan(before);
+  await page.waitForTimeout(500);
+  expect(sentTo(stubs, "POST", GRANTS_API)).toEqual([]);
+});
+
 test("an end is not set on a grant that was removed, or ended, while the dialog was open", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, `?tab=reach&object=${OBJECT}`, overrides);
@@ -517,6 +530,23 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await giveDialog(page).getByRole("button", { name: "Give access" }).click();
   await expect(page.getByRole("status")).toContainText("Granted read to data-eng");
   await expect(page.getByText("no longer has the grant")).toHaveCount(0);
+});
+
+test("an end is not set on a grant that ends while it is read who is signed in", async ({ page }) => {
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`);
+  await page.getByRole("button", { name: "Change end of write for data-eng" }).click();
+  await page.route(
+    (url) => url.pathname === "/api/v1/me",
+    async (route) => {
+      await page.clock.setFixedTime(new Date("2026-12-31T17:01:00Z"));
+      await route.fallback();
+    },
+  );
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Ends (optional)").fill("");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of write");
+  expect(sentTo(stubs, "POST", GRANTS_API)).toEqual([]);
 });
 
 test("Back to another object shows that object's name and grants", async ({ page }) => {
@@ -626,14 +656,12 @@ test("a tab whose code does not load says so without reloading the page, and off
   });
   await open(page);
   await expect(tab(page, "Who can reach what")).toBeVisible();
-  // The area's menu is a part of its own: it is there before the rest is refused.
-  await expect(page.getByRole("complementary", { name: "Settings" }).getByRole("link").first()).toBeVisible();
   failing = true;
   await tab(page, "Who can reach what").click();
   await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
   // Each file of the tab is asked for once: no retry behind the reader's back.
   expect(refused.length).toBeGreaterThan(0);
-  expect(new Set(refused).size).toBe(refused.length);
+  expect(refused.filter((path, i) => refused.indexOf(path) !== i)).toEqual([]);
   failing = false;
   await page.getByRole("main").getByRole("button", { name: "Reload" }).click();
   await expect(page.getByRole("combobox", { name: "Who" })).toBeVisible();
@@ -685,17 +713,14 @@ test("people added to acme from People show here when the page is next open, wit
   const before = reads();
   await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
-  await expect(page).toHaveURL(/\/org$/);
-  await page.getByRole("navigation", { name: "Settings" }).getByRole("link", { name: "People", exact: true }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/settings$/);
+  await page.getByRole("main").getByRole("link", { name: "People", exact: true }).click();
   await expect(page).toHaveURL(/\/org\/people$/);
   await page.getByRole("button", { name: "Invite", exact: true }).click();
-  await page.getByLabel("People, one per line").fill("ana@example.com");
-  await page.getByText("More options").click();
-  await page
-    .getByRole("dialog", { name: "Invite people" })
-    .getByLabel("Workspace", { exact: true })
-    .selectOption({ label: "acme" });
-  await page.getByRole("button", { name: "Invite 1 person" }).click();
+  const invite = page.getByRole("dialog", { name: "Invite people" });
+  await invite.getByLabel("Email").fill("ana@example.com");
+  await invite.getByLabel("Workspace", { exact: true }).selectOption({ label: "acme" });
+  await invite.getByRole("button", { name: "Make the invitation" }).click();
   await expect(page.getByLabel("Invitation link for ana")).toBeVisible();
   const ana = { id: "usr_anaexamplecom", name: "ana", email: "ana@example.com" };
   const row = { ...ana, principal: { id: ana.id, kind: "person", name: ana.name }, added_at: NOW };
@@ -703,7 +728,7 @@ test("people added to acme from People show here when the page is next open, wit
     json: { ...WS_MEMBERS, items: [...WS_MEMBERS.items, row] },
   };
   await page.goBack();
-  await expect(page).toHaveURL(/\/org$/);
+  await expect(page).toHaveURL(/\/w\/acme\/settings$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/w\/acme\/access$/);
   await expect.poll(reads).toBeGreaterThan(before);

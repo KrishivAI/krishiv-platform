@@ -12,8 +12,10 @@
 //! Then, in one transaction of the caller's organization, the methods are read again and the new hash replaces the
 //! old only where the stored hash is still the one verified and the person still active (else
 //! [`ChangeError::WrongPassword`], nothing changes); every other session of the person, every CLI token and any
-//! sign-in waiting for its second step end, and the request's own session stays. That transaction is answered open:
-//! the handler writes the audit record (`credential.update`) in it and commits; a refusal drops it.
+//! sign-in waiting for its second step end, the person's live one-use link is used up, and the request's own session
+//! stays. That transaction is answered open: the handler writes the audit record (`credential.update`) in it and
+//! commits; a refusal drops it. It locks the person's row first, as an accept of the link does (`crate::accept`),
+//! then reads that the request's own session is still there ([`ChangeError::SessionEnded`], `401`, nothing changes).
 //!
 //! A new password equal to the current one is taken: nothing is gained by refusing it, and the change still ends the
 //! person's other sessions, as the page says.
@@ -48,6 +50,9 @@ pub enum ChangeError {
     /// `current` is not the person's password, or the person has none (`400 wrong_password`).
     #[error("the current password is wrong")]
     WrongPassword,
+    /// The session that asked ended before the change held the person's row (`401`).
+    #[error("the session has ended")]
+    SessionEnded,
     /// The new password is refused (its length) or could not be hashed (`400`, or `500` for a hashing failure).
     #[error(transparent)]
     Credential(#[from] CredentialError),
@@ -107,6 +112,15 @@ pub async fn change(
     if !password_allowed(&mut tx, org_id).await? {
         return Err(ChangeError::PasswordSignInOff);
     }
+    // The person's row before the password's, the order in which an accept of their link locks them.
+    sqlx::query("SELECT 1 FROM principals WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE")
+        .bind(org_id)
+        .bind(principal_id)
+        .execute(&mut *tx)
+        .await?;
+    if !crate::session::held(&mut tx, org_id, principal_id, this_session).await? {
+        return Err(ChangeError::SessionEnded);
+    }
     // `secret = $4` and the person's state: a password changed, or a person deactivated, while argon2 ran is
     // refused as the wrong password, and nothing changes.
     let updated = sqlx::query(
@@ -123,6 +137,7 @@ pub async fn change(
     if updated.rows_affected() != 1 {
         return Err(ChangeError::WrongPassword);
     }
+    crate::invitation::void(&mut tx, org_id, principal_id).await?;
     let sessions =
         sqlx::query("DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2 AND id <> $3")
             .bind(org_id)

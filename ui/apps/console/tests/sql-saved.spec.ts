@@ -6,7 +6,7 @@
 // and a closed one comes back.
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { WS, type Json } from "./sql-page";
-import { followLink, ME, NOW, stubApi } from "./stubs";
+import { followLink, MAY_CREATE_JOB, ME, NOW, stubApi } from "./stubs";
 
 /** Where the browser keeps the open queries: one key for each person and workspace. */
 const TABS_KEY = `krishiv.sqlTabs.${ME.id}.acme`;
@@ -87,7 +87,7 @@ async function savedQueries(page: Page, held: Record<string, Held>) {
 }
 
 async function openEditor(page: Page, path: string, held: Record<string, Held> = {}) {
-  const stubs = await stubApi(page);
+  const stubs = await stubApi(page, MAY_CREATE_JOB);
   const fs = await savedQueries(page, held);
   await page.goto(path);
   await stubs.settled();
@@ -403,6 +403,24 @@ test("leaving the console with typing not yet saved asks first", async ({ page }
   });
   await page.close({ runBeforeUnload: true });
   await expect.poll(() => asked).toBe(true);
+});
+
+test("signing out with typing not yet saved asks once, and then nothing holds the page", async ({ page }) => {
+  const fs = await openEditor(page, "/w/acme/sql/query:late", { late: first("SELECT 1") });
+  await expect(saved(page)).toHaveText("Saved");
+  fs.hold();
+  await fs.editor.click();
+  await page.keyboard.insertText("x");
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.type());
+    // The browser's own question is answered with Stay.
+    void (d.type() === "confirm" ? d.accept() : d.dismiss());
+  });
+  await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(asked).toEqual(["confirm"]);
 });
 
 test("query tabs: each opened query gets a tab, a close goes to the neighbour, and the closed tab comes back", async ({

@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it } from "vitest";
 import { draftAsked, drafts } from "#lib/sql/drafts.ts";
-import { openText } from "./again.ts";
+import { openMasked, openText } from "./again.ts";
 
 describe("a query's text opened in the SQL page", () => {
   afterEach(() => {
@@ -12,7 +12,7 @@ describe("a query's text opened in the SQL page", () => {
 
   it("is the text that page shows next, not the tab that showed last", async () => {
     let asked = false;
-    await openText("acme", "SELECT 1", async () => void (asked = draftAsked.has("acme")));
+    await openMasked("acme", "SELECT 1", async () => void (asked = draftAsked.has("acme")));
     expect(asked).toBe(true);
     expect(drafts["acme"]).toMatch(/^-- .*\nSELECT 1\n$/);
   });
@@ -24,7 +24,7 @@ describe("a query's text opened in the SQL page", () => {
 
   it("without a text goes nowhere", async () => {
     let moved = false;
-    await expect(openText("acme", null, async () => void (moved = true))).rejects.toThrow();
+    await expect(openMasked("acme", null, async () => void (moved = true))).rejects.toThrow();
     expect([moved, draftAsked.has("acme")]).toEqual([false, false]);
   });
 });

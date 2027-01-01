@@ -2,25 +2,23 @@
 description: "Make a table from a file or add its rows to one, connect to PostgreSQL databases outside the platform, and set up access to files in your own S3 buckets: what each needs, and what to do when a load stops."
 ---
 
-# Load data
+# Add data
 
 ## Load a file into a table
 
-> **Draft.** Nothing yet lets you create a volume to hold the file, so a load needs a volume that is already there.
-
-**Load data** takes one CSV, JSON or Parquet file from a volume and makes a table of it. You choose the file, and then
-check its rows and load it on one page. To add the rows to a table that exists, see [Appends](#appends).
+**Add data** takes one CSV, JSON or Parquet file and makes a table of it, or adds its rows to a table you have. You
+choose the file, say where its rows go, check its columns, and load it.
 
 There are two ways to start:
 
-- Choose **+ New**, then **Load data**.
-- In a volume, choose **Load into a table** next to a file. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
+- On **Data**, choose **Add data**. The file can be on your computer or in a volume.
+- In a volume, choose **Load into a table** on a file's row. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
   `.jsonl`, `.ndjson`, `.parquet` or `.pq` have it.
 
 ### What you need
 
 - **`READ`** on the volume. To upload the file from this page, `WRITE` on it too.
-- **`CREATE TABLE`** on the schema the table goes in.
+- **`CREATE TABLE`** on the schema the table goes in, or `WRITE` on the table that gets the rows.
 - **`USE`** on the catalogs and schemas of both.
 - **The workspace role `operator` or `admin`.** Everybody else only reads, whatever their grants are.
 - **A compute that you may use, and that can write.** Its engine is 0.4.0 or later, and it was restarted after the
@@ -32,26 +30,27 @@ The [access model](../reference/identity/access.md#what-a-statement-may-do) expl
 
 ### 1. Choose the file
 
-Type the volume's full name, for example `main.raw.landing`. Then do one of these:
+- **File from this computer**: choose **Choose a file**. It can be up to 5 GB.
+- **File in a volume** opens **Files**. There, choose **Load into a table** on the file's row.
 
-- **Upload a file.** It goes to the volume's root under its own name, and can be up to 5 GB. If the root already has a
-  file of that name, the upload is refused: rename your file, or use the one that is there. The console must be open at
-  its `https` address.
-- Under **Or a file already in the volume**, type the path of a file, for example `incoming/orders.csv`, and choose
-  **Use this file**.
+Files in Amazon S3 cannot be loaded in this release.
 
-The console then reads the file's first 1,000 rows at once, on the compute chosen at the top of the console. So choose
-the compute first. If it is stopped, the read starts it, and it is billed while it runs.
+### 2. Say where it goes
 
-**Load into a table** in a volume opens the page with that file already chosen. Nothing is read until you choose **Read
-the first 1,000 rows**.
+- **Keep the file in** is asked for a file of your computer: a volume holds the file, under its own name. If the volume
+  has a file of that name at its top level already, the upload is refused: rename your file, or load the one that is
+  there. **New volume** makes a volume. The console must be open at its `https` address to upload a file.
+- **Put the rows in** a new table, with its schema and name, or in a table you have, see [Appends](#appends).
+- **Runs on** is asked when you may use more than one compute.
 
-### 2. Check the data
+Then choose **Check the columns**. The console stores the file if it has to, and reads its first 1,000 rows on the
+compute. Stay on the page until the file is stored. If the compute is stopped, the check starts it, and it is billed
+while it runs. No table is written yet.
 
-**Preview** shows up to 50 of the rows, with the type of each column under its name. No table is written yet.
+### 3. Check the columns
 
-The console guesses from the file's name how to read it. If the preview looks wrong, choose **Change columns**, change
-the options, and then choose **Read again with these options**:
+The page shows each column with its type and its first value. The console guesses from the file's name how to read it.
+If the columns look wrong, choose **Change types**, change the options, and then choose **Read the file again**:
 
 | Format | Options |
 |---|---|
@@ -61,7 +60,7 @@ the options, and then choose **Read again with these options**:
 
 If the read fails, the console shows why. Correct the cause and read the file again.
 
-**Change columns** also lets you choose another type for a column. Choose **Done** when the preview is right.
+**Change types** also lets you choose another type for a column. Choose **Done** when the columns are right.
 
 For a column of text, the console proposes another type when at least 95% of the values that are not empty fit it. Some
 columns that look like numbers stay text, because a number would lose part of what is written: codes with leading
@@ -77,25 +76,21 @@ Also check these:
 
 #### Values that do not fit
 
-If some of the rows read do not fit a column's type, the console shows an example and asks what to do:
+If some of the rows read do not fit a column's type, the console shows the first one and asks what to do:
 
 | Choice | What happens |
 |---|---|
-| **Keep the column *type*; those *n* become empty** (for one value: **that one becomes empty**) | Values that do not fit become empty (`NULL`), in the whole file |
+| **Leave them empty** (for one value: **Leave it empty**) | Values that do not fit become empty (`NULL`), in the whole file |
 | **Make the column text** | Every value is kept as it is written |
-| **Stop; I will fix the file** | Nothing is loaded. Upload the corrected file and read it again |
+| **Stop, and load nothing** | Nothing is loaded. Correct the file, then choose it again |
 
 The types are checked against the rows that were read, and the whole file only when it is loaded. If a value further
-down does not fit a column whose type you did not choose to keep, the load stops.
+down does not fit a column for which you did not choose **Leave them empty**, the load stops.
 
-### 3. Load
+### 4. Load
 
-Under **Where it goes**, check the catalog, schema and table, which the console fills in from the volume and the file's
-name. Keep **Create a new table**. **Before you start** sums up the load: the file, the table, how many columns are
-loaded, and the compute it runs on. Then choose **Create the table**.
-
-When the load is done, **After the load** offers what usually comes next: **Query the table**, **Open the table**,
-**Give access** and **Load another file**.
+Choose **Load the file**. You can leave the page while it loads. When the load is done, the page says so and offers what
+usually comes next: **Open the table**, **Query the table**, **Give access** and **Load another file**.
 
 A table that has the name already is not replaced. Choose another name, or [add the rows to it](#appends).
 
@@ -104,17 +99,16 @@ The load takes the file as it was when you read it. If someone changes the file 
 
 ### When a load does not finish
 
-- **The load failed.** The console shows the reason. No new table is left behind. Correct the cause, and load the file
-  again.
+- **File not loaded.** The console shows the reason. No row was loaded, and the file is still in its volume. Correct
+  the cause, and choose the file again, or go **Back to the columns** to change their types.
 - **"It is not known whether the rows reached"** the table. The console lost the answer, and the load may have worked.
   Open the table and look at its [**History**](catalog.md#browse) before you do anything else, because a second load
   could add the rows twice. If the rows are not there, choose **Start over**.
 
 ## Appends
 
-To add a file's rows to a table that exists, go through the same steps. Under **Where it goes**, name the table and
-choose **Add the rows to an existing table**. Then choose **Add the rows**. You need `WRITE` on the table.
-`CREATE TABLE` on its schema is not needed.
+To add a file's rows to a table that exists, choose **A table I have** under **Put the rows in**, and then the table.
+You need `WRITE` on the table. `CREATE TABLE` on its schema is not needed.
 
 - **Columns are matched by name**, not by their order in the file.
 - **Rows are only added.** The rows in the table stay as they are. The page cannot replace a table's rows.
@@ -239,7 +233,9 @@ a load that the compute refuses is there as `compute.run`.
 
 > **Draft.** The console and the API list, create, change and drop connections, but a connection needs a secret with the
 > password, and nothing yet lets you create a secret, in the console or through the API. Nothing connects to the
-> database yet either: a connection cannot be tested, and a database cannot be registered in the catalog with it.
+> database yet either. The API takes a [test](#test-one), but the part of the data plane that runs it is not in this
+> release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database cannot be registered in the catalog with a
+> connection yet.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
 database, which user, and which secret holds the password. It belongs to a workspace. A connection is for reading; it
@@ -263,7 +259,7 @@ who manage it also see the user, the read limits and which secrets it uses.
 | `port` | 5432 | The server's port |
 | `database` | required | One database, as PostgreSQL names it |
 | `user` | required | The database user |
-| `tls` | `verify-full` | How the server's certificate is checked: `verify-full` or `verify-ca`. A connection without TLS is not possible |
+| `tls` | `verify-full` | How the server's certificate is checked: `verify-full`, or `verify-ca`, which does not check the host name. `verify-ca` needs a certificate authority of your own, which a connection cannot have yet. A connection without TLS is not possible |
 | `read.replica_host` | none | A replica to read from in place of `host` |
 | `read.max_sessions` | 4 | The most sessions that the workspace opens at once, 1 to 64 |
 | `read.statement_timeout_seconds` | 300 | After how many seconds the server ends a statement, at most 86,400 |
@@ -316,11 +312,50 @@ grants.
 | To | You need |
 |---|---|
 | See the connection with its host, port and database, and use it | `USE` on the connection |
+| Test it as it is saved | `USE` on the connection, and to be a member of the workspace or hold a role there |
+| Test it with changes that are not saved | The rights that saving these changes needs |
 | See and change every option, rename it, delete it | `MANAGE` on the connection |
 | Change `host`, `port`, `tls` or `read.replica_host` | `MANAGE`, and `READ` on every secret that the request does not replace, because the passwords are then sent to the new place |
 | Name another secret | `MANAGE`, and `READ` on the new secret |
 
 If you do not see a connection that others use, ask its owner for `USE`.
+
+### Test one
+
+`POST /api/v1/w/{ws}/connections/{con}:test` asks the platform's data plane to sign in to the database and look at what
+the user may read. No table is read. A test without a body uses the connection as it is saved. To try changes before you
+save them, send them in the body, as `options` and `secret_refs`; nothing of the body is saved. The result is read in
+the workspace, so an organization admin who is not in the workspace joins it first. The server in
+`read.replica_host` is not tested, so a test that succeeds says nothing about it.
+
+The answer is an operation. Ask for it until it has ended; its `progress` then lists each check with its result and,
+for one that failed, what to do about it:
+
+| Check | It passes when |
+|---|---|
+| `reach` | The server's name is found and the server answers on the port |
+| `tls` | The connection is encrypted and the server's certificate is as `tls` asks |
+| `login` | The server takes the user and the password |
+| `database` | The database is there |
+| `read_tables` | The user may read at least one table |
+| `cdc_setup` | The server is set up for following changes. It only informs: a test succeeds without it |
+
+A test waits about 10 seconds for the data plane, usually less than 15, and then runs for at most 30. One connection
+runs one test at a time, and two more may wait. A workspace may begin 10 tests a minute; past that the API answers
+`429`, and `Retry-After` says when to try again. A test that fails for another reason than a check has one of these
+classes:
+
+| Class | What it means | What to do |
+|---|---|---|
+| `KRISHIV_CONNECTION_NO_WORKER` | No data plane took the test in time | Nothing in this release runs tests yet |
+| `KRISHIV_CONNECTION_BUSY` | Another test of the connection ran while this one waited | Test again when that one has ended |
+| `KRISHIV_CONNECTION_CHANGED` | The connection was deleted, or its secret changed, before the test ran | Test again |
+| `KRISHIV_CONNECTION_SECRET_UNAVAILABLE` | The secret could not be opened | Ask the platform's administrator |
+| `KRISHIV_CONNECTION_TEST_LOST` | The test did not end in time | Test again |
+
+The password goes to the data plane once for each test, and the audit log has a record of it
+(`connection.secret_released`, with the name the asking process gave itself) beside
+the one of the test (`connection.test`).
 
 ### Change or drop one
 
@@ -337,6 +372,36 @@ Dropping a connection is final: it does not go to **Recently deleted**, and its 
 connection that a catalog reads through cannot be dropped; the answer names the catalogs that you may see.
 
 When a person leaves, their connections go to the person named to take over their objects.
+
+### Live changes
+
+> **Draft.** Nothing checks a slot or copies changes yet: a slot that you watch stays at **Not checked yet**.
+
+A PostgreSQL connection has a **Live changes** tab. Copying the changes of a database as they happen needs a
+*replication slot* on its server. PostgreSQL keeps its log until every slot has read it, so a slot that nobody reads can
+fill the server's disk. A server that limits this with `max_slot_wal_keep_size` drops the slot's log instead, and the
+slot is lost.
+
+The tab lists the slots that Krishiv knows on this server and what is wrong with each:
+
+| It says | When | What to do |
+|---|---|---|
+| Log left before the server drops what it needs | Less than half of the limit, or less than two hours at the present pace. Red below a quarter or 30 minutes | Start what reads the slot, or raise `max_slot_wal_keep_size` |
+| No limit, so the disk can fill | More than 10 GiB held back on a server without a limit. Red above 40 GiB | Start what reads the slot, or drop the slot if nothing needs it |
+| Lost | The log is gone | What reads the slot has to start again from a full copy |
+| Last checked at a time | No answer from the server for three and a half minutes | See that Krishiv can reach the server |
+
+**Watch a slot** adds one that another program uses. Krishiv only reads it and never drops it. **Stop watching**, in the
+slot's menu, takes it off the list and leaves it on the server.
+
+**Write the script** gives the SQL that an admin of the database runs once: a role that may read changes, its rights on
+the tables you name, and a publication of them. Use a role of its own and not the connection's user, because a role that
+reads changes may drop any slot of the server. The admin puts the password in where the script says so. Krishiv does not
+run the script or keep it.
+
+Everybody who may use the connection sees the slots. The rest needs `MANAGE` on it. With the API:
+`GET /api/v1/w/{ws}/cdc/slots`, `POST …/connections/{con}/slots`, `DELETE …/connections/{con}/slots/{slot}` and
+`POST …/connections/{con}:cdc-script`.
 
 ## Storage credentials and external locations
 

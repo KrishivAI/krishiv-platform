@@ -11,6 +11,7 @@
   import { nameParts, lookupQuery } from "#lib/catalog/objects.ts";
   import { qualified } from "#lib/catalog/names.ts";
   import { REST_MS, searchQuery } from "#lib/catalog/namesearch.ts";
+  import { NotKnown, pinnedTo } from "#lib/computes/saving.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import ComputeSelect from "#lib/jobs/ComputeSelect.svelte";
   import {
@@ -22,9 +23,11 @@
     type ParameterValues,
     type Problems,
   } from "#lib/jobs/form.ts";
+  import { newJobCompute } from "#lib/computes/only.ts";
+  import { usableComputesNow } from "#lib/computes/at-save.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import ScheduleFields from "#lib/jobs/ScheduleFields.svelte";
-  import { unlessClosed } from "./closed.ts";
+  import { whileOpen } from "./closed.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -47,12 +50,23 @@
     parameters?: ParameterValues[];
     /** `sending`: a request is on its way, so an answer may still come. */
     onclose: (sending: boolean) => void;
-    onscheduled: (job: { id: string; name: string; expression: string }) => void;
+    /** `ws`: the id of the workspace the job was made in. */
+    onscheduled: (job: { id: string; name: string; expression: string; ws: string }) => void;
   } = $props();
 
   const AT = "/definition/triggers/0";
   const id = $props.id();
   const client = useQueryClient();
+  // The workspace the window was opened in: the job goes there, also when another one has the name by the save.
+  let pinned = $state<string>();
+  // svelte-ignore state_referenced_locally
+  const idIn = pinnedTo(ws);
+  // svelte-ignore state_referenced_locally
+  void idIn(ws)
+    .then((id) => (pinned = id))
+    .catch(() => undefined);
+  /** Where the lists are read from: what they offer must be there when the job runs. */
+  const from = $derived(pinned ?? ws);
   const here = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const zones = zoneChoices(Intl.supportedValuesOf("timeZone"), [here]);
 
@@ -91,7 +105,10 @@
     const rest = setTimeout(() => (typed = now), REST_MS);
     return () => clearTimeout(rest);
   });
-  const names = createQuery(() => ({ ...searchQuery(ws, typed), enabled: needsTable && typed !== "" }));
+  const names = createQuery(() => ({
+    ...searchQuery(from, typed),
+    enabled: needsTable && typed !== "" && pinned !== undefined,
+  }));
   const offered = $derived((names.data?.items ?? []).filter((i) => i.kind === "table").map((i) => i.full_name));
 
   /** The form as it was when it was sent: the table is looked up first, and the fields may change meanwhile. */
@@ -102,27 +119,38 @@
     return {
       ws,
       table: needsTable ? name : undefined,
+      compute: now.compute,
       job: { name: now.name.trim(), definition: definitionOf({ ...now, tasks: [task] }) },
       expression: now.triggers[0]?.expression ?? "",
       onscheduled,
     };
   }
   type Sent = ReturnType<typeof sentNow>;
-  const open = unlessClosed();
+  let open = $state(true);
   const create = createMutation(() => ({
     mutationFn: async (sent: Sent) => {
-      const mine = open.check();
+      const mine = whileOpen(() => open);
+      const id = await idIn(sent.ws);
       if (sent.table !== undefined) {
-        await client.fetchQuery({ ...lookupQuery(sent.ws, sent.table, "table"), retry: false }).catch((e: unknown) => {
+        await client.fetchQuery({ ...lookupQuery(id, sent.table, "table"), retry: false }).catch((e: unknown) => {
           throw e instanceof ApiError && e.status === 404 ? new NoSuchTable() : e;
         });
       }
+      const { definition } = sent.job;
+      // Nobody chose: the only compute there is now, as the window shows it.
+      const compute = sent.compute || newJobCompute(await usableComputesNow(client, sent.ws, id));
       await mine();
-      return body(await api.POST("/api/v1/w/{ws}/jobs", { params: { path: { ws: sent.ws } }, body: sent.job }));
+      const job = body(
+        await api.POST("/api/v1/w/{ws}/jobs", {
+          params: { path: { ws: id } },
+          body: { ...sent.job, definition: { ...definition, compute } },
+        }),
+      );
+      return { id: job.id, name: job.name, ws: id };
     },
-    onSuccess: (job: { id: string; name: string }, sent: Sent) => {
+    onSuccess: (job: { id: string; name: string; ws: string }, sent: Sent) => {
       void client.invalidateQueries({ queryKey: jobKeys.jobs(sent.ws) });
-      sent.onscheduled({ id: job.id, name: job.name, expression: sent.expression });
+      sent.onscheduled({ ...job, expression: sent.expression });
     },
   }));
 
@@ -151,6 +179,7 @@
     const other = Object.entries(problems).find(([at]) => !SHOWN.has(at));
     if (other) return other[1];
     if (!create.isError || create.error instanceof NoSuchTable || Object.keys(server).length > 0) return "";
+    if (create.error instanceof NotKnown) return m.scheduleWhere();
     return error?.status === 403 ? m.scheduleRefused() : (error?.body?.message ?? m.scheduleFailed());
   });
 
@@ -161,13 +190,13 @@
 </script>
 
 <FormDialog
-  open
+  bind:open
   wide
   title={m.scheduleTitle()}
   action={create.isPending ? m.scheduling() : m.schedule()}
   busy={create.isPending}
   onsubmit={submit}
-  onclose={() => open.close(() => onclose(create.isPending))}
+  onclose={() => onclose(create.isPending)}
   notice={refused ? notice : undefined}
 >
   <Field label={m.name()} error={problems["/name"]}>
@@ -178,7 +207,7 @@
   {#if values.triggers[0]}
     <div class="sch-when">
       <ScheduleFields
-        {ws}
+        ws={from}
         id="{id}-when"
         trigger={values.triggers[0]}
         {zones}
@@ -228,6 +257,7 @@
   {/if}
   <ComputeSelect
     {ws}
+    {idIn}
     id="{id}-compute"
     value={values.compute}
     problem={problems["/definition/compute"]}

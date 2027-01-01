@@ -5,6 +5,7 @@
 import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import type { Compute } from "#lib/computes/model.ts";
+import { waitText } from "#lib/computes/wait.ts";
 import { stateView, type StateView } from "#lib/computes/state.ts";
 import * as m from "#lib/i18n/gen/sql.ts";
 
@@ -60,11 +61,18 @@ export function elapsedMs(s: Pick<Statement, "elapsed_ms" | "submitted_at" | "fi
   return Number.isFinite(start) && Number.isFinite(end) ? Math.max(0, end - start) : 0;
 }
 
-/** The progress line while a statement is not finished. */
-export function progressText(s: Statement | undefined, computeState: string | undefined): string {
+/** The progress line while a statement is not finished, with what its own compute waits for before it can start. The
+ * picker may show another compute by now, so it is looked up by name. */
+export function progressText(
+  s: Statement | undefined,
+  computes: readonly Pick<Compute, "name" | "state" | "start_waiting">[],
+): string {
   if (!s) return m.submitting();
   if (s.state === "pending") {
-    if (computeState === "starting" || s.compute_start_seconds != null)
+    const c = computes.find((x) => x.name === s.compute);
+    if (c?.state === "starting" && c.start_waiting)
+      return m.startingComputeWaits({ compute: s.compute, reason: waitText(c.start_waiting) });
+    if (c?.state === "starting" || s.compute_start_seconds != null)
       return s.compute_start_seconds != null
         ? m.startingCompute({ compute: s.compute, seconds: s.compute_start_seconds })
         : m.startingComputeNoTime({ compute: s.compute });

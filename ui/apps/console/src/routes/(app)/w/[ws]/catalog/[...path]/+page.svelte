@@ -20,7 +20,6 @@
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
-  import * as l from "#lib/i18n/gen/lineage.ts";
   import * as b from "#lib/i18n/gen/share-button.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -32,7 +31,7 @@
   const segments = $derived(addressParts(page.url.pathname));
   const name = $derived(addressName(segments));
   // No catalog's name starts with "__", so these addresses are the workspace's branches, Recently deleted and
-  // the Load data page.
+  // the Add data page.
   const branches = $derived(page.params.path === "__branches");
   const deleted = $derived(page.params.path === "__deleted");
   const newTable = $derived(page.params.path === "__new-table");
@@ -146,7 +145,7 @@
   // Loaded when first shown.
   const branchesPage = () => import("#lib/catalog/BranchesPage.svelte");
   const deletedPage = () => import("#lib/catalog/DeletedPage.svelte");
-  const newTablePage = () => import("#lib/catalog/NewTablePage.svelte");
+  const addData = () => import("#lib/data/AddData.svelte");
   const folderView = () => import("#lib/catalog/FolderView.svelte");
   const objectView = () => import("#lib/catalog/ObjectView.svelte");
   const certifyForm = () => import("#lib/catalog/CertifyForm.svelte");
@@ -175,9 +174,9 @@
     {/snippet}
   </Lazy>
 {:else if newTable}
-  <Lazy load={newTablePage} loading={Loading}>
-    {#snippet children(NewTablePage)}
-      {#key ws}<NewTablePage {ws} />{/key}
+  <Lazy load={addData} loading={Loading}>
+    {#snippet children(AddData)}
+      {#key ws}<AddData {ws} />{/key}
     {/snippet}
   </Lazy>
 {:else}
@@ -248,9 +247,9 @@
                 <a role="menuitem" href={view.href} onclick={close}>{view.label}</a>
               {/each}
               {#if plain && LINEAGE_SERVED && HAS_LINEAGE.includes(found.kind)}
-                <button role="menuitem" onclick={() => (close(), (ask = { what: "rename" }))}>{l.rename()}</button>
+                <button role="menuitem" onclick={() => (close(), (ask = { what: "rename" }))}>{m.rename()}</button>
                 <button role="menuitem" class="danger" onclick={() => (close(), (ask = { what: "drop" }))}>
-                  {l.drop()}
+                  {m.drop()}
                 </button>
               {/if}
               {#if isFolder}

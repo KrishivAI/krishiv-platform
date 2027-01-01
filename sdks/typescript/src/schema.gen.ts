@@ -1023,6 +1023,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's mail server, without its password; `404` when none is set. */
+        get: operations["get_org_mail"];
+        /** Sets the organization's mail server, which sends invitation and reset emails; a console session only. */
+        put: operations["set_org_mail"];
+        post?: never;
+        /** Removes the organization's mail server and its password; invitations are links again. A console session only. */
+        delete: operations["delete_org_mail"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/mail:test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends a test email to the caller's own address; a console session only. A retry with the same `Idempotency-Key` sends no second one: while the first is under way, or when its end was lost, it is answered `failed` with `timeout`. */
+        post: operations["test_org_mail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/oidc-providers": {
         parameters: {
             query?: never;
@@ -1241,7 +1277,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. A console session only: a token is `403 session_required`. */
+        /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. The link is emailed as an add's is, except to a person who was deactivated before: `email` is then `not_requested`, and the admin gives them the link. A retry with the same `Idempotency-Key` makes no second one: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`. */
         post: operations["reinvite_person"];
         delete?: never;
         options?: never;
@@ -1258,7 +1294,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`. */
+        /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. The body is optional: with `email_to` the link is emailed too. A retry with the same `Idempotency-Key` resets nothing again: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`. */
         post: operations["reset_person_credentials"];
         delete?: never;
         options?: never;
@@ -1275,7 +1311,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`. */
+        /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. The body is optional: with `email_to` the link is emailed too. A retry with the same `Idempotency-Key` resets nothing again: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`. */
         post: operations["reset_person_second_step"];
         delete?: never;
         options?: never;
@@ -2732,6 +2768,23 @@ export interface paths {
         put?: never;
         /** Writes the SQL that the source's admin runs before a change stream: the role, its grants and the publication. The platform never runs it. Needs MANAGE on the connection. */
         post: operations["cdc_setup_script"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/connections/{con}:test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tests whether the connection reaches its database, signs in and may read, from the platform's data plane. It needs `USE` on the connection, and the caller must be in the workspace. A body tests changes that are not saved, which needs `MANAGE`, and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 tests a minute. */
+        post: operations["test_connection"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7554,6 +7607,11 @@ export interface components {
             endpoints_note?: components["schemas"]["EndpointsNote"] | null;
             /** @description How each limit in effect is enforced. */
             enforcement: components["schemas"]["LimitEnforcement"];
+            /**
+             * @description The version a start runs because this release has none that `engine_setting` names; null when it has one, for
+             *     a registered compute and on an install without an engine of its own.
+             */
+            engine_fallback?: string | null;
             /** @description `stable`, `lts`, `preview`, a minor line or an exact version. */
             engine_setting: string;
             /** @description The exact version of the member that takes new sessions; null with none. */
@@ -7615,6 +7673,7 @@ export interface components {
             spark_version: string;
             /** @description The start refusal, or null. */
             start_refusal?: string | null;
+            start_waiting?: components["schemas"]["StartWaiting"] | null;
             /** @description The page state as a word; a `registered` compute is `running` or `unreachable` only. */
             state: string;
             /**
@@ -7654,7 +7713,10 @@ export interface components {
             auto?: components["schemas"]["AutoBounds"] | null;
             /** @description A backend the install offers; by default the install's first. */
             backend?: string | null;
-            /** @description `stable` (the default), `lts`, `preview`, a minor line or an exact version. */
+            /**
+             * @description `stable`, `lts`, `preview`, a minor line or an exact version. Absent: the minor line of the engine this release
+             *     ships (its exact version when that is a pre-release); `stable` on an install made before 0.2.
+             */
             engine_setting?: string | null;
             /** @description `registered` only: `grpc+tls://host:port`. */
             flight_sql_url?: string | null;
@@ -9074,6 +9136,24 @@ export interface components {
              */
             idle_timeout?: number | null;
         };
+        /** @description What happened to an email. */
+        EmailOutcome: ("sent" | "failed" | "not_configured" | "not_requested") | string;
+        /** @description Why an email was not sent. */
+        EmailReason: ("unresolved" | "address_refused" | "connect" | "tls" | "sign_in" | "sender_refused" | "recipient_refused" | "message_refused" | "timeout" | "daily_limit" | "settings_refused" | "settings_unreadable" | "protocol") | string;
+        /** @description The result of an email; it holds nothing the mail server said but its number. */
+        EmailResult: {
+            /** @description What happened. */
+            outcome: components["schemas"]["EmailOutcome"];
+            /** @description Why it was not sent; only with `failed`. */
+            reason?: components["schemas"]["EmailReason"];
+            /**
+             * Format: int32
+             * @description The number of the mail server's reply, when it refused.
+             */
+            smtp_code?: number;
+        };
+        /** @description How the connection is protected. */
+        Encryption: ("tls" | "starttls" | "none") | string;
         /** @description `endpoints`: where a client connects. */
         Endpoints: {
             /** @description Flight SQL's `host:port` (or the router's `-f` host name), or null. */
@@ -9833,6 +9913,7 @@ export interface components {
             definition: Record<string, never>;
             /** @description `job_…`. */
             id: string;
+            last_ended_run?: components["schemas"]["RunBrief"] | null;
             /** @description `console`, or the project that manages it. */
             managed_by: string;
             /** @description The name. */
@@ -10273,6 +10354,33 @@ export interface components {
             /** @description Its kind. */
             kind: components["schemas"]["SecurableKind"];
         };
+        /** @description The organization's mail server; the password is never shown. */
+        MailServer: {
+            /** @description How the connection is protected. */
+            encryption: components["schemas"]["Encryption"];
+            /** @description The address the emails come from. */
+            from_address: string;
+            /** @description The name shown with it. */
+            from_name: string;
+            /** @description Whether a password is stored. */
+            has_password: boolean;
+            /** @description The host name or IP address. */
+            host: string;
+            /** @description The port. */
+            port: (25 | 465 | 587 | 2525) | number;
+            /**
+             * Format: date-time
+             * @description When it was set (RFC 3339).
+             */
+            set_at: string;
+            /** @description The user name to sign in with. */
+            username?: string;
+            /**
+             * Format: int64
+             * @description The version, for `If-Match`.
+             */
+            version: number;
+        };
         /** @description `GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply. */
         Maintenance: {
             /**
@@ -10615,6 +10723,29 @@ export interface components {
             expires_at?: string | null;
             /** @description The value. */
             value: components["schemas"]["FlagValue"];
+        };
+        /** @description `PUT /api/v1/org/mail`. */
+        NewMailServer: {
+            /**
+             * @description How the connection is protected.
+             * @enum {string}
+             */
+            encryption: "tls" | "starttls" | "none";
+            /** @description The address the emails come from. */
+            from_address: string;
+            /** @description The name shown with it. */
+            from_name?: string;
+            /** @description The host name or IP address, an IPv6 one in brackets. */
+            host: string;
+            /** @description The password. Absent with a user name: the stored one is kept, while host, port and user name stay the same. */
+            password?: components["schemas"]["Secret"];
+            /**
+             * @description The port.
+             * @enum {integer}
+             */
+            port: 25 | 465 | 587 | 2525;
+            /** @description The user name to sign in with; absent for a server that asks for none. */
+            username?: string;
         };
         /** @description The body that adds a member. */
         NewMember: {
@@ -11140,6 +11271,8 @@ export interface components {
         OneUseCode: {
             /** @description The code, shown once. */
             code: components["schemas"]["Secret"];
+            /** @description What happened to the email with the link. */
+            email: components["schemas"]["EmailResult"];
             /**
              * Format: date-time
              * @description When it ends (RFC 3339), 7 days on.
@@ -12560,6 +12693,15 @@ export interface components {
              */
             taken_today: number;
         };
+        /** @description `POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional. */
+        ResetSignIn: {
+            /**
+             * @description Emails the link to this address, which must be the person's own. Whoever reads that mailbox can take over the
+             *     account, and the platform does not check whose it is: give it only when you know it is theirs. Absent: no
+             *     email, only the link of the answer.
+             */
+            email_to?: string;
+        };
         /** @description The settling of one conflict. */
         ResolveGitConflict: {
             /** @description The file, exactly as the conflict lists it. */
@@ -12880,8 +13022,10 @@ export interface components {
             /** @description Why it waits, when it does ([`crate::model::WaitReason`]). */
             wait_reason?: string | null;
         };
-        /** @description A run in [`Job::recent_runs`]. */
+        /** @description A run in [`Job::recent_runs`] and [`Job::last_ended_run`]. */
         RunBrief: {
+            /** @description When it ended. */
+            ended_at?: string | null;
             /** @description `run_…`. */
             id: string;
             /** @description When it was queued. */
@@ -12891,6 +13035,8 @@ export interface components {
         };
         /** @description `POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller. */
         RunDashboard: {
+            /** @description Only while the compute runs: a stopped compute is not started, and each panel says that it did not run. */
+            only_running?: boolean;
             /** @description Only these panels, by `id`; every panel when absent. */
             panels?: string[] | null;
             /**
@@ -12908,6 +13054,12 @@ export interface components {
             variables?: {
                 [key: string]: string;
             };
+            /**
+             * Format: int64
+             * @description Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one,
+             *     whichever it is, when absent.
+             */
+            version?: number | null;
         };
         /** @description One move in `GET /runs/{run}/events`, the run's timeline. */
         RunEvent: {
@@ -12951,8 +13103,8 @@ export interface components {
         /** @description `POST /statements`'s body. Its `Debug` leaves the text out. */
         RunRequest: {
             /**
-             * @description The session's current catalog. Engine 0.3.2 refuses a statement with it: name tables in full
-             *     (`catalog.schema.table`).
+             * @description The session's current catalog, where `schema.table` is looked up. A compute on an engine before 0.4.0 refuses a
+             *     statement with it.
              */
             catalog?: string | null;
             /** @description The compute's name. */
@@ -12974,7 +13126,15 @@ export interface components {
              *     control characters.
              */
             query_tag?: string | null;
-            /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
+            /**
+             * @description The statement may only read, whatever you may do: one that would change anything is refused and changes
+             *     nothing.
+             */
+            read_only?: boolean;
+            /**
+             * @description The session's current schema, where a table's name alone is looked up: a schema of `catalog`. A compute on an
+             *     engine before 0.4.0 refuses a statement with it.
+             */
             schema?: string | null;
             /** @description The statement. */
             text: string;
@@ -13481,6 +13641,18 @@ export interface components {
             start: string | null;
             /** @description How long one step is: `<n>d`, `<n>h` or `<n>m`, at least a minute. `1d` when absent. */
             step?: string;
+        };
+        /** @description `start_waiting`: why a member's start has not been accepted yet, as the compute's event says it. */
+        StartWaiting: {
+            /** @description What the backend answered. */
+            message: string;
+            /**
+             * @description A stable word: `local_user_freeing` (a member that ended still holds the user the new one needs) or
+             *     `backend_unavailable` (an open list).
+             */
+            reason: string;
+            /** @description Since when it waits for this (RFC 3339). */
+            since: string;
         };
         /** @description A new copy and the clone that fills it. */
         StartedGitCopy: {
@@ -14005,6 +14177,17 @@ export interface components {
             id: components["schemas"]["TeamId"];
             /** @description Its name. */
             name: string;
+        };
+        /** @description What to test in place of what is saved. Nothing of it is saved. */
+        TestConnection: {
+            options?: components["schemas"]["ConnectionOptions"] | null;
+            /**
+             * @description The secrets to test with in place of the saved ones: the full name of a secret, on which the caller needs
+             *     `READ`. This needs `MANAGE` on the connection.
+             */
+            secret_refs?: {
+                [key: string]: string | null;
+            } | null;
         };
         /** @description The console's theme (`principals.theme`). */
         Theme: ("system" | "light" | "dark") | string;
@@ -17649,6 +17832,159 @@ export interface operations {
             };
         };
     };
+    get_org_mail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mail server. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailServer"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_org_mail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMailServer"];
+            };
+        };
+        responses: {
+            /** @description The mail server. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailServer"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_org_mail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    test_org_mail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What happened to the email. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailResult"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_oidc_providers: {
         parameters: {
             query?: {
@@ -18409,7 +18745,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetSignIn"];
+            };
+        };
         responses: {
             /** @description The reset code. */
             200: {
@@ -18450,7 +18790,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetSignIn"];
+            };
+        };
         responses: {
             /** @description The reset code. */
             200: {
@@ -24267,6 +24611,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CdcScript"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    test_connection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                con: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TestConnection"];
+            };
+        };
+        responses: {
+            /** @description The test's operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            /** @description This kind of connection has no test yet, or a change cannot be used. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The connection has no secret to sign in with, or its secret is gone. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many tests; `Retry-After` says when the next one may begin. */
+            429: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

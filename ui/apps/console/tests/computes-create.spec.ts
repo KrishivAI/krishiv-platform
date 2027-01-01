@@ -1,122 +1,101 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The form that creates a compute.
-import { expect, test } from "@playwright/test";
-import { CAPABILITIES_CREATE_COMPUTE, COMPUTES, SIZES } from "./stubs";
+// The window for a new compute.
+import { expect, test, type Page } from "@playwright/test";
+import { CAPABILITIES_CREATE_COMPUTE, COMPUTES, SIZES, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
 import { open } from "./computes-page";
 
-test("create XS with an idle stop: POST with an Idempotency-Key, then its page", async ({ page }) => {
+const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
+const MAKER: Overrides = { [`GET ${WS}/me/capabilities`]: { json: CAPABILITIES_CREATE_COMPUTE } };
+const TAKEN: Overrides = {
+  [`POST ${WS}/computes`]: {
+    status: 409,
+    json: { error: { code: "KRISHIV_COMPUTE_NAME_TAKEN", message: "taken", support_id: "req_2" } },
+  },
+};
+const form = (page: Page) => page.getByRole("dialog", { name: "New compute" });
+const name = (page: Page) => form(page).getByLabel("Name", { exact: true });
+const create = (page: Page) => form(page).getByRole("button", { name: "Create" });
+
+test("create one with an idle stop: POST with an Idempotency-Key, then its details", async ({ page }) => {
   const created = { ...COMPUTES.items[2], id: "cmp-9", name: "reports-s", size: "XS", idle_timeout: 900 };
   const stubs = await open(page, "/w/acme/computes", {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { status: 201, json: created },
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/reports-s": { json: created },
+    ...MAKER,
+    [`POST ${WS}/computes`]: { status: 201, json: created },
   });
-  await page.getByRole("link", { name: "New compute" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("New compute");
-  // The safe defaults: the first size, 30 minutes, stable, a local process.
-  await expect(page.getByLabel("Size", { exact: true })).toHaveValue("XS");
-  await expect(page.getByRole("radio", { name: "30 minutes" })).toBeChecked();
-  await page.getByRole("button", { name: "Create compute" }).click();
-  await expect(page.getByText("Enter a name.")).toBeVisible();
-  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
-  await page.getByLabel("Name", { exact: true }).fill("reports-s");
-  await page.getByRole("radio", { name: "15 minutes" }).check();
-  await page.getByRole("button", { name: "Create compute" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/computes\/reports-s$/);
-  const post = stubs.sent.find(
-    (s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes",
-  );
-  expect(post).toBeDefined();
+  await page.getByRole("button", { name: "New compute" }).click();
+  await expect(page).toHaveURL(/\/computes\?new=1$/);
+  await fitsEverywhere(page, form(page), { modal: true });
+  // The safe defaults: the first size, 30 minutes.
+  await expect(form(page).getByRole("radio", { name: /^XS\b/ })).toBeChecked();
+  await expect(form(page).getByLabel("Stops when idle for")).toHaveValue("1800");
+  await create(page).click();
+  await expect(form(page).getByText("Enter a name.")).toBeVisible();
+  await expect(name(page)).toBeFocused();
+  await name(page).fill("reports-s");
+  await form(page).getByLabel("Stops when idle for").selectOption({ label: "15 minutes" });
+  await create(page).click();
+  await expect(form(page)).toBeHidden();
+  await expect(page).toHaveURL(/\/w\/acme\/computes\?open=reports-s$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path === `${WS}/computes`);
   expect(post?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
-  expect(post?.request.postDataJSON()).toEqual({
-    name: "reports-s",
-    size: "XS",
-    kind: "shared",
-    backend: "local",
-    idle_timeout: 900,
-    engine_setting: "stable",
-    limits: { concurrency: null, memory_per_query_bytes: null, time_limit_seconds: null },
-  });
+  expect(post?.request.postDataJSON()).toEqual({ name: "reports-s", size: "XS", kind: "shared", idle_timeout: 900 });
 });
 
-test("a taken name is shown on the name field", async ({ page }) => {
-  await open(page, "/w/acme/computes/new", {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
+test("a taken name is said at the name until it changes, also when Enter sent the form from another field", async ({
+  page,
+}) => {
+  await open(page, "/w/acme/computes?new=1", { ...MAKER, ...TAKEN });
+  await name(page).fill("etl-m");
+  await form(page).getByRole("radio", { name: /^S\b/ }).check();
+  await page.keyboard.press("Enter");
+  await expect(form(page).getByText("A compute with this name exists in this workspace.")).toBeVisible();
+  await expect(name(page)).toHaveAttribute("aria-invalid", "true");
+  await expect(name(page)).toBeFocused();
+  await name(page).fill("etl-m2");
+  await expect(form(page).getByText("A compute with this name exists in this workspace.")).toHaveCount(0);
+});
+
+test("any other refusal stands in the window, and what was typed stays", async ({ page }) => {
+  await open(page, "/w/acme/computes?new=1", {
+    ...MAKER,
+    [`POST ${WS}/computes`]: {
       status: 409,
-      json: { error: { code: "KRISHIV_COMPUTE_NAME_TAKEN", message: "taken", support_id: "req_2" } },
+      json: { error: { code: "KRISHIV_QUOTA", message: "Ten computes are the most here.", support_id: "req_5" } },
     },
   });
-  await page.getByLabel("Name", { exact: true }).fill("etl-m");
-  await page.getByRole("button", { name: "Create compute" }).click();
-  await expect(page.getByText("A compute with this name exists in this workspace.")).toBeVisible();
-  await expect(page.getByLabel("Name", { exact: true })).toHaveAttribute("aria-invalid", "true");
-  await expect(page.getByLabel("Name", { exact: true })).toBeFocused(); // the save's answer takes focus, not the body
+  await name(page).fill("reports-s");
+  await create(page).click();
+  await expect(form(page).getByRole("alert")).toContainText("The compute was not created");
+  await expect(name(page)).toHaveValue("reports-s");
 });
 
-test("a refusal of a field in the closed section opens it and takes the focus", async ({ page }) => {
-  await open(page, "/w/acme/computes/new", {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
-      status: 422,
-      json: {
-        error: {
-          code: "KRISHIV_COMPUTE_ENGINE_VERSION_UNAVAILABLE",
-          message: "Version 0.3.9 is not available.",
-          support_id: "req_3",
-        },
-      },
-    },
+test("Cancel and Escape close it, and its address opens it again", async ({ page }) => {
+  await open(page, "/w/acme/computes", MAKER);
+  for (const close of [
+    () => form(page).getByRole("button", { name: "Cancel" }).click(),
+    () => page.keyboard.press("Escape"),
+  ]) {
+    await page.getByRole("button", { name: "New compute" }).click();
+    await expect(name(page)).toBeFocused();
+    await close();
+    await expect(form(page)).toHaveCount(0);
+    await expect(page).toHaveURL(/\/computes$/);
+  }
+});
+
+test("without CREATE COMPUTE the address opens no window", async ({ page }) => {
+  await open(page, "/w/acme/computes?new=1");
+  await expect(page.getByRole("main").getByRole("listitem")).toHaveCount(3);
+  await expect(form(page)).toHaveCount(0);
+});
+
+test("the sizes are the admin's (sizes not available are absent)", async ({ page }) => {
+  await open(page, "/w/acme/computes?new=1", {
+    ...MAKER,
+    [`GET ${WS}/compute-sizes`]: { json: { items: SIZES.items.map((s) => ({ ...s, available: s.name !== "M" })) } },
   });
-  await page.getByLabel("Name", { exact: true }).fill("reports-s");
-  const section = page.getByRole("heading", { name: "Engine, limits and where it runs" });
-  await section.click();
-  await page.getByRole("radio", { name: "Pin a version" }).check();
-  const version = page.getByLabel("Version", { exact: true });
-  await version.fill("0.3.9");
-  await section.click();
-  await expect(version).toBeHidden();
-  await page.getByRole("button", { name: "Create compute" }).click();
-  await expect(page.getByText("Version 0.3.9 is not available.")).toBeVisible();
-  await expect(version).toBeFocused();
-});
-
-test("a save sent with Enter in another field still moves focus to the field in error", async ({ page }) => {
-  await open(page, "/w/acme/computes/new", {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
-      status: 409,
-      json: { error: { code: "KRISHIV_COMPUTE_NAME_TAKEN", message: "taken", support_id: "req_2" } },
-    },
-  });
-  await page.getByLabel("Name", { exact: true }).fill("etl-m");
-  // "Queries at once" is in the closed "Engine, limits and where it runs" panel: open it, so Enter is sent from
-  // that field and not from Name, which the fill above focused.
-  await page.getByRole("heading", { name: "Engine, limits and where it runs" }).click();
-  const other = page.getByLabel("Queries at once", { exact: true });
-  await other.focus();
-  await expect(other).toBeFocused();
-  await other.press("Enter");
-  await expect(page.getByText("A compute with this name exists in this workspace.")).toBeVisible();
-  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
-});
-
-test("without CREATE COMPUTE the form says so", async ({ page }) => {
-  await open(page, "/w/acme/computes/new");
-  await expect(page.getByText("You cannot create computes in this workspace.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Create compute" })).toHaveCount(0);
-});
-
-test("the size list is the admin's (sizes not available are absent)", async ({ page }) => {
-  await open(page, "/w/acme/computes/new", {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes": {
-      json: { items: SIZES.items.map((s) => ({ ...s, available: s.name !== "M" })) },
-    },
-  });
-  await expect(page.getByLabel("Size", { exact: true }).getByRole("option")).toHaveText([
-    "XS, 4 vCPU, 16 GiB",
-    "S, 8 vCPU, 32 GiB",
-  ]);
+  await expect(form(page).getByRole("radio")).toHaveCount(2);
+  await expect(form(page).getByRole("radiogroup", { name: "Size" })).toContainText("4 cores, 16 GB");
 });

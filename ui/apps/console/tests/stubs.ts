@@ -104,6 +104,26 @@ export const WORKSPACES = {
   ],
 };
 
+/** Every workspace of the organization, the one Asha is only a member of too. */
+export const ALL_WORKSPACES: Overrides = {
+  "GET /api/v1/org/workspaces": {
+    json: {
+      items: [...WORKSPACES.items, { ...WORKSPACE, id: "ws_01jde6x3rgf8xsrbaebxn7q37b", name: "samples" }],
+    },
+  },
+};
+
+/** The settings for agents and MCP of the workspace acme. */
+export const AGENT_SETTINGS = {
+  mcp_enabled: true,
+  mcp_data_tools: "metadata_only",
+  approval_expiry_seconds: 86_400,
+  default_mcp_compute: null as string | null,
+  defaults: { max_result_rows: 500 },
+  person_tool_calls_per_minute: 30,
+  version: 2,
+};
+
 /** Each workspace setting the settings page edits: the defaults of tenancy section 5, two of them set. */
 export const SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
@@ -397,6 +417,13 @@ export const FORECAST = {
   pace_days: 7 as number | null,
   reason: null as string | null,
   cost_missing_sizes: [] as string[],
+};
+
+/** `GET …/usage/size-advice`: no compute's size looks wrong. */
+export const SIZE_ADVICE = {
+  from: "2026-11-14",
+  to: "2026-11-27",
+  items: [] as Record<string, unknown>[],
 };
 
 /** `GET …/usage` by person, as an admin reads it. */
@@ -1046,7 +1073,7 @@ export const BUDGETS = {
   items: [
     budget(
       "bud_etl",
-      "etl-m in money",
+      "etl-m cost",
       { kind: "compute", id: "cmp-1" },
       { scope_name: "etl-m", unit: "cost", amount: 500_000 },
     ),
@@ -1062,7 +1089,7 @@ export const BUDGETS = {
       { kind: "team", id: "team_01jde6x3rgf8xsrbaebxn7q36b" },
       { scope_name: "data-eng", amount: 2000, version: 3 },
     ),
-    budget("bud_all", "Whole workspace", { kind: "workspace" }, { amount: 12_000 }),
+    budget("bud_all", "Everything", { kind: "workspace" }, { amount: 12_000 }),
   ],
 };
 const budgetStatus = (budget_id: string, more: object) => ({
@@ -1845,6 +1872,61 @@ export const EXTERNAL: Overrides = {
   },
 };
 
+/** The slots of con_crm's server: one that runs out of log, one nobody reads, one that was never checked. */
+export const SLOTS: Overrides = {
+  ...EXTERNAL,
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/cdc/slots": {
+    json: {
+      items: [
+        {
+          id: "slt_billing",
+          connection_id: "con_crm",
+          slot_name: "billing_export",
+          origin: "watched",
+          state: "active",
+          active: true,
+          checked_at: NOW,
+          created_at: NOW,
+          wal_status: "extended",
+          wal_bound: 100 * 2 ** 30,
+          safe_wal_size: 12 * 2 ** 30,
+          retained_wal_bytes: 88 * 2 ** 30,
+          wal_rate: 8 * 2 ** 20,
+        },
+        {
+          id: "slt_old",
+          connection_id: "con_crm",
+          slot_name: "old_reports",
+          origin: "watched",
+          state: "idle",
+          active: false,
+          checked_at: NOW,
+          created_at: NOW,
+          wal_status: "reserved",
+          wal_bound: null,
+          retained_wal_bytes: 3 * 2 ** 30,
+        },
+        {
+          id: "slt_new",
+          connection_id: "con_crm",
+          slot_name: "search_index",
+          origin: "watched",
+          state: "created",
+          created_at: NOW,
+        },
+        {
+          id: "slt_other",
+          connection_id: "con_other",
+          slot_name: "elsewhere",
+          origin: "watched",
+          state: "created",
+          created_at: NOW,
+        },
+      ],
+    },
+  },
+};
+
 // The Queries pages against the served `GET …/queries` (`QueryRecord`): two live and five ended, Asha's own
 // and Priya's on etl-m (seen with Monitor there). `GET …/queries` filters them by the call's parameters as the
 // server does: `person` and `compute` are ids, `status` one state or none (live first).
@@ -1898,8 +1980,6 @@ export const QUERIES = [
     query_id: "q_wait1",
     state: "queued",
     compute_id: "cmp-1",
-    // The API tags a live row only as job run, agent or other (no tags yet): what a person sees while a statement runs.
-    source: "other",
     statement_text: "SELECT region, percentile(temp_c, 0.95) FROM samples.fleet.readings GROUP BY region",
     submitted_at: "2026-11-28T17:40:40Z",
     // Asha's console statement runs it: its `:cancel` stops the query.
@@ -2048,10 +2128,16 @@ export const CAPABILITIES_CREATE_JOB = {
   verbs: { ...CAPABILITIES.verbs, job: ["CREATE"] },
 };
 
+/** For `stubApi`: the caller may create a job, so the SQL page offers "Schedule". */
+export const MAY_CREATE_JOB = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
+};
+
 /** An admin of the workspace: the right to create a budget is the one to change and to delete it. */
 export const CAPABILITIES_BUDGETS = {
   ...CAPABILITIES,
   verbs: { ...CAPABILITIES.verbs, budget: ["CREATE"] },
+  pages: [...CAPABILITIES.pages, "usage"],
 };
 
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
@@ -2162,6 +2248,23 @@ export type Answer = { status?: number; json?: unknown };
  */
 export type Overrides = Record<string, Answer | Answer[]>;
 
+/** Nobody has a role anywhere but in acme, the only workspace there is. */
+export const ONE_WORKSPACE: Overrides = (() => {
+  const only = <T extends { workspaces: { id: string }[] }>(x: T): T => ({
+    ...x,
+    workspaces: x.workspaces.filter((w) => w.id === WORKSPACE.id),
+  });
+  const people = PEOPLE.items.map(only);
+  const teams = TEAMS.items.map(only);
+  return {
+    "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } },
+    "GET /api/v1/org/people": { json: { items: people } },
+    "GET /api/v1/org/teams": { json: { items: teams } },
+    ...Object.fromEntries(people.map((p) => [`GET /api/v1/org/people/${p.id}`, { json: p }])),
+    ...Object.fromEntries(teams.map((t) => [`GET /api/v1/org/teams/${t.id}`, { json: t }])),
+  };
+})();
+
 /** The page's clock at NOW, its timers still running; call it before the page loads, then `nextPoll` to let the
  * console read again what it watches. */
 export const runningClock = (page: Page) => page.clock.install({ time: new Date(NOW) });
@@ -2169,18 +2272,24 @@ export const runningClock = (page: Page) => page.clock.install({ time: new Date(
 /** Passes the half minute after which an open page reads what it watches again (`WATCH_POLL_MS`). */
 export const nextPoll = (page: Page) => page.clock.fastForward(31_000);
 
-/** A job's run as a job's list holds it (`recent_runs`), `i` days before NOW. */
+/** A job's run as a job's list holds it (`recent_runs`), at 02:00 `i + 1` days before NOW. */
 const recentRun = (job: string, i: number, state: string) => ({
   id: `run_${job}_${i}`,
   state,
-  queued_at: new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString(),
+  queued_at: `${new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString().slice(0, 10)}T02:00:00Z`,
 });
+
+/** The newest of them that ended and was not skipped, as a job's `last_ended_run` has it. */
+const lastEnded = (runs: ReturnType<typeof recentRun>[]) => {
+  const run = runs.find((r) => ["succeeded", "failed", "timed_out", "cancelled"].includes(r.state));
+  return run ? { ...run, ended_at: run.queued_at } : null;
+};
 
 /** A principal as the server sends it; `name` is the console's proposal, not served yet. */
 const ASHA_P = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 const PRIYA_P = { kind: "person", id: "usr_priya", name: "Priya Shah" };
 
-/** A job as the server's `GET …/jobs` and `GET …/jobs/{job}` answer it, with `recent_runs` the console proposes. */
+/** A job as the server's `GET …/jobs` and `GET …/jobs/{job}` answer it; its runs ended in the order they were queued. */
 export const job = (name: string, states: string[], extra: Record<string, unknown> = {}) => ({
   id: `job_${name}`,
   name,
@@ -2197,6 +2306,7 @@ export const job = (name: string, states: string[], extra: Record<string, unknow
   updated_at: "2026-11-27T10:00:00Z",
   version: 7,
   recent_runs: states.map((s, i) => recentRun(name, i, s)),
+  last_ended_run: lastEnded(states.map((s, i) => recentRun(name, i, s))),
   ...extra,
 });
 
@@ -2211,12 +2321,15 @@ export const JOBS = {
 /** The compute a definition names; without one it runs on automatic compute. */
 const computeOf = (definition: object) => ("compute" in definition ? definition.compute : "auto");
 
-/** `GET …/jobs?q=&failing=true&compute=` as the server answers it: the names that start so in any case, the jobs whose
- * last run failed or timed out, and the jobs whose definition names exactly this compute. */
+/** `GET …/jobs?q=&owner=&failing=true&compute=` as the server answers it: the names that start so in any case, one
+ * owner's jobs (`me`: Asha's), the jobs whose last run failed or timed out, and the jobs whose definition names exactly this compute. */
 export const jobsFor = (params: URLSearchParams) => ({
   items: JOBS.items
     .filter((j) => j.name.toLowerCase().startsWith((params.get("q") ?? "").toLowerCase()))
-    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.recent_runs[0]?.state ?? ""))
+    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.last_ended_run?.state ?? ""))
+    .filter(
+      (j) => !params.get("owner") || j.owner.id === (params.get("owner") === "me" ? ASHA_P.id : params.get("owner")),
+    )
     .filter((j) => !params.get("compute") || computeOf(j.definition) === params.get("compute")),
 });
 
@@ -2358,13 +2471,16 @@ export const logFor = (params: URLSearchParams) => {
   const last =
     attempt === 1
       ? { message: "The table main.ops.readings does not exist.", error_class: "TABLE_OR_VIEW_NOT_FOUND" }
-      : { message: "Division by zero in amount / units.", error_class: "DIVIDE_BY_ZERO", query_id: "q_8a02" };
+      : { message: "Division by zero in amount / units.", error_class: "DIVIDE_BY_ZERO" };
+  const [first, second] = attempt === 1 ? ["q_7f3a90", "q_7f3a91"] : ["q_8a01", "q_8a02"];
   const items = [
-    line(1, { message: "Statement 1 started", statement: 1, sql: "SELECT 1" }),
-    line(2, { message: "Statement 1 finished: 1 row", statement: 1 }),
-    line(3, { ...last, level: "error", statement: 2, sql: "SELECT 2" }),
+    line(1, { message: "the statement starts", statement: 1, sql: "SELECT 1", query_id: first }),
+    line(2, { message: "the statement finished", statement: 1, query_id: first }),
+    line(3, { message: "the statement starts", statement: 2, sql: "SELECT 2", query_id: second }),
+    // As the server closes a log: the error names no statement.
+    line(4, { ...last, level: "error" }),
   ].filter((l) => l.offset > after);
-  return { items, next_after: 300, repair_pass: 0, attempt, ended: true };
+  return { items, next_after: 400, repair_pass: 0, attempt, ended: true };
 };
 
 export const JOB_RUNS = {
@@ -2747,6 +2863,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return HOME;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_wait1":
+        return QUERIES.find((r) => r.query_id === "q_wait1");
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91":
         return QUERY_RECORD;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs":
@@ -2825,7 +2943,9 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   }
   if (
     method === "POST" &&
-    /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/computes\/[^/]+(:start|:stop|\/sessions\/[^/]+:close)$/.test(path)
+    /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/computes\/[^/]+(:start|:stop|:resize|\/sessions\/[^/]+:close)$/.test(
+      path,
+    )
   )
     return { id: "op-1", kind: "compute.start", state: "pending", created_at: NOW, finished_at: null };
   if (method === "POST" && path === "/api/v1/me/tokens")
@@ -2899,7 +3019,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     return { ...sp, ...request.postDataJSON(), version: sp.version + 1 };
   if (sp && spPath[2] === "/tokens" && method === "GET")
     return sp.name === "ci-deploy" ? SERVICE_TOKENS : { items: [] };
-  if (sp && spPath[2] === "/tokens" && method === "POST")
+  // Also for an account that was just made, which is not in the list.
+  if (spPath?.[2] === "/tokens" && method === "POST")
     return {
       token: {
         ...SERVICE_TOKENS.items[1],
@@ -2957,17 +3078,29 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     const t = TEAMS.items.find((x) => x.id === sent);
     if (p) return teamMember(p, NOW);
     if (sent === NIGHTLY.id) return { id: sent, principal: { ...NIGHTLY }, name: NIGHTLY.name, added_at: NOW };
+    if (sent === "sp_01jde6x3rgf8xsrbaebxn7q3az")
+      return {
+        id: sent,
+        principal: { id: sent, kind: "service_principal", name: "finance" },
+        name: "finance",
+        added_at: NOW,
+      };
     return t && { id: t.id, principal: { id: t.id, kind: "team", name: t.name }, name: t.name, added_at: NOW };
   }
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals") return found(url.searchParams);
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings") return WS_ROLES;
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/role-bindings") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/members") return { items: [] };
   const binding = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/role-bindings\/([^/]+)$/.exec(path);
   if (method === "PUT" && binding) {
     const { roles } = request.postDataJSON() as { roles: string[] };
     return { id: binding[1], principal: { id: binding[1], kind: "person" }, name: "", roles };
   }
   if (method === "GET" && path === WORKSPACE_MAINTENANCE_PATH) return WORKSPACE_MAINTENANCE;
+  if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/agents") {
+    if (method === "GET") return AGENT_SETTINGS;
+    if (method === "PUT") return { ...(request.postDataJSON() as object), version: AGENT_SETTINGS.version + 1 };
+  }
   const setting = SETTINGS[/^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
   if (setting && method === "GET") return setting;
   if (setting && method === "PUT")
@@ -3004,11 +3137,12 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/result-shares")
     return { items: [], sharing_enabled: true };
-  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
+  // The page "People" asks every workspace the person is in.
+  if (method === "GET" && /^\/api\/v1\/w\/ws_\w+\/access-requests$/.test(path)) return { items: [] };
   // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
-      /^(table\/main\.ops\.readings|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
+      /^(table\/main\.ops\.readings|compute\/cmp-\d|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
         url.searchParams.get("object") ?? "",
       )
       ? GRANTS
@@ -3020,6 +3154,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         ? USAGE_DAYS
         : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage/forecast") return FORECAST;
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage/size-advice") return SIZE_ADVICE;
   if (method === "GET" && path === "/api/v1/org/cost-tags") return COST_TAGS;
   const budgetPath = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/budgets(?:\/([^/]+)(\/status)?)?$/.exec(path);
   if (budgetPath) {

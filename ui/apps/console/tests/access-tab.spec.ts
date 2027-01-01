@@ -7,7 +7,7 @@ import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { alertPages, LATE_PAGE } from "./alerts-stubs";
 import { LOOKUP, ORDER_PAGE } from "./catalog-page";
 import { SALES_PAGE, salesPage } from "./dashboards-stubs";
-import { CRM, EXTERNAL, FILES_PAGE, FOREIGN, GRANTS, NOW, SECRETS, stubApi, type Overrides } from "./stubs";
+import { CRM, EXTERNAL, FOREIGN, GRANTS, NOW, SECRETS, stubApi, type Overrides, VOLUME_PAGE } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -22,11 +22,12 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
   await stubs.settled();
   return stubs;
 }
-/** The tab: a link on most pages, a tab in the row of a compute's page. */
+/** The tab: a link on most pages, a tab in the row of a compute's page, a link in the settings beside a job. */
 const accessTab = (page: Page) => {
   const main = page.getByRole("main");
   const name = { name: "Access", exact: true };
-  return main.getByRole("link", name).or(main.getByRole("tab", name));
+  const beside = page.getByRole("complementary", { name: "Settings" }).getByRole("link", { name: "See who" });
+  return main.getByRole("link", name).or(main.getByRole("tab", name)).or(beside);
 };
 const people = (page: Page) => page.getByRole("list", { name: "People with access" });
 const elsewhere = (page: Page) => page.getByRole("list", { name: "Access from elsewhere" });
@@ -45,7 +46,7 @@ const PAGES: { what: string; path: string; object: string | RegExp; overrides?: 
   { what: "a table", path: ORDER_PAGE, object: "table/tbl_order", overrides: LOOKUP },
   { what: "a compute", path: "/w/acme/computes/etl-m", object: "compute/cmp-1" },
   { what: "a job", path: "/w/acme/jobs/daily_device_stats", object: /^job\// },
-  { what: "a volume", path: "/w/acme/files/main/raw/landing", object: /^volume\//, overrides: FILES_PAGE },
+  { what: "a volume", path: "/w/acme/catalog/main/raw/landing", object: /^volume\//, overrides: VOLUME_PAGE },
   {
     what: "a connection",
     path: "/w/acme/catalog/__connections/con_crm",
@@ -120,11 +121,13 @@ test("a secret: its access is a dialog from the list", async ({ page }) => {
 
 for (const [what, path, overrides] of [
   ["an alert", LATE_PAGE, alertPages()],
+  // A dashboard has it in its "More" menu.
   ["a dashboard", SALES_PAGE, salesPage()],
 ] as const) {
   test(`${what} takes no grants: its link can be copied, and nothing offers to share it`, async ({ page }) => {
     const stubs = await open(page, path, { ...overrides, ...MANAGER });
-    await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
+    if (path === SALES_PAGE) await page.getByRole("button", { name: "More actions: Sales" }).click();
+    await expect(page.getByRole(path === SALES_PAGE ? "menuitem" : "button", { name: "Copy link" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
     await expect(accessTab(page)).toHaveCount(0);
     const asked = stubs.sent.filter((s) => `${s.method} ${s.path}` === EXPLAIN).map((s) => s.request.postData() ?? "");

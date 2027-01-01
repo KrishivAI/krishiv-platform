@@ -159,7 +159,6 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/w/{ws}/catalog/__database/{...path}",
     "/w/{ws}/catalog/{...path}",
     "/w/{ws}/computes",
-    "/w/{ws}/computes/new",
     "/w/{ws}/computes/{compute}",
     "/w/{ws}/computes/{compute}/edit",
     "/w/{ws}/dashboards",
@@ -193,6 +192,7 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/w/{ws}/runs",
     "/w/{ws}/settings",
     "/w/{ws}/settings/compute-policies",
+    "/w/{ws}/settings/general",
     "/w/{ws}/settings/secrets",
     "/w/{ws}/settings/tags",
     "/w/{ws}/settings/tags/{tag}",
@@ -200,6 +200,7 @@ const CONSOLE_ROUTES: &[&str] = &[
     "/w/{ws}/sql/{...file}",
     "/w/{ws}/usage",
     "/w/{ws}/usage/budgets",
+    "/w/{ws}/usage/budgets/{budget}",
 ];
 
 /// Whether `route` is the template of a console page. A form check is not enough: a catalog path or a file name can

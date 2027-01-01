@@ -1,17 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
 /* The computes pages' layout (wireframes computes.html, compute.html, compute-edit.html; their pages.css names). */
-.q-filters {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-bottom: var(--space-4);
-}
-.q-filters .k-input-icon {
-  flex: 1 1 280px;
-  max-width: 420px;
-}
 .c-filter {
   display: inline-flex;
   align-items: center;
@@ -21,20 +10,8 @@
 .c-filter .k-select {
   width: auto;
 }
-.c-refusal {
-  display: block;
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 13px;
-}
 @media (min-width: 768px) and (max-width: 1279px) {
   .k-grid .c-opt {
-    display: none;
-  }
-}
-/* The price and the month's cost: left out on a phone only, where the row is no table. */
-@media (max-width: 767px) {
-  .k-grid--rows tbody td.c-room {
     display: none;
   }
 }
@@ -110,13 +87,6 @@ dialog.k-confirm::backdrop {
     min-height: 44px;
   }
 }
-/* Four tabs fit a phone in English; longer words wrap to a second row instead of scrolling out of sight. */
-@media (max-width: 767px) {
-  .c-tabs {
-    flex-wrap: wrap;
-  }
-}
-
 /* Workload: a group sits under its parent, 20 px a level (at most 6 levels drawn); a count at its limit is bold. */
 .c-depth {
   display: inline-block;

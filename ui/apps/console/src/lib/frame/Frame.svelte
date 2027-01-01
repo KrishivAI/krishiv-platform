@@ -5,13 +5,13 @@
      "More" for the entries it has no room for); and the sections a page puts beside itself (`sections.svelte.ts`).
      The menu comes from the workspace's capability report (an entry is absent without the right). Under `/org` and `/me`
      it is that of the workspace used last. Where there are several workspaces the top bar has the choice of one
-     (`several.svelte.ts`): one alone is named nowhere. The pages of the settings have their own menu in the left
-     section (`AreaMenu.svelte`). The search goes to pages and runs commands; an organization's area that is apart from its
+     (`several.svelte.ts`): one alone is named nowhere. The person's own pages have their menu in the left section
+     (`AreaMenu.svelte`); those of the settings are listed on their overview. The search goes to pages and runs commands; an organization's area that is apart from its
      workspaces has none.
      The trial line comes with the cloud edition. -->
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- the menu's paths are built at run time through consolePath (nav.ts), which applies the base as resolve() does */
-  import { afterNavigate, goto } from "$app/navigation";
+  import { afterNavigate, beforeNavigate, goto } from "$app/navigation";
   import { page } from "$app/state";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { Component, Snippet } from "svelte";
@@ -27,6 +27,7 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import SupportId from "#lib/states/SupportId.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import { initialsOf } from "#lib/ui/initials.ts";
   import { backTo } from "./back-to.ts";
   import Dropdown from "./Dropdown.svelte";
   import { consolePath, loadPart, openPath } from "#lib/nav.ts";
@@ -70,6 +71,8 @@
   $effect(() => {
     if (paletteOpen) paletteSeen = !(more = false);
   });
+  // A page that stops the move, to ask about what is not saved, asks in itself: it comes back into sight.
+  beforeNavigate(({ complete }) => void complete.catch(() => (more = false)));
   afterNavigate(() => {
     more = false;
     // Its message is about the page it was asked for on; the next page is whole.
@@ -78,8 +81,7 @@
 
   const organizationAdmin = $derived(me.data?.organization_admin ?? false);
   const ids = $derived(capsUnknown ? undefined : (caps.data?.menu ?? []));
-  // With one workspace, its Settings also hold the pages of the installation.
-  const pages = $derived(shownMenu(ids, undefined, organizationAdmin && several === false));
+  const pages = $derived(shownMenu(ids, undefined, organizationAdmin));
   const base = $derived(consolePath(workspaceBase(menuWs ?? "")));
   const current = $derived(
     area.kind === "org" ? "admin" : ws && currentEntry(page.url.pathname, base, pages, page.url.search),
@@ -87,17 +89,12 @@
   const hasPalette = $derived(area.kind !== "org" || paletteWs !== undefined);
   const kinds = $derived(ws === undefined ? [] : newKinds(caps.data?.create));
 
-  const settings = $derived({
-    ws: area.kind === "org" && several !== false ? undefined : menuWs,
-    ids,
-    org: organizationAdmin,
-    several,
-  });
-  const areaName = $derived(area.kind === "me" ? m.areaMe() : current === "admin" ? m.menuSettings() : undefined);
-  showSection("left", () => (areaName === undefined ? undefined : { label: areaName, body: areaMenu }));
+  showSection("left", () => (area.kind === "me" ? { label: m.areaMe(), body: areaMenu } : undefined));
   const loadSections = () => import("./section-parts.ts");
-  /** Read once for both sections and their buttons, and only for a page that has one. */
-  const sectionParts = $derived(sections.left || sections.right ? loadPart(loadSections) : undefined);
+  const hasSection = $derived(!!(sections.left || sections.right));
+  /** Read once for both sections and their buttons, and only for a page that has one. It hangs on the yes or no alone: a
+   *  new promise builds the sections again, and a field in one loses the focus when its page changes the heading. */
+  const sectionParts = $derived(hasSection ? loadPart(loadSections) : undefined);
   const sayFailure = () => loadSections().then((all) => ({ default: all }));
 
   /**
@@ -132,8 +129,11 @@
   const others = $derived((workspaces.data?.items ?? []).some((w) => w.name !== menuWs));
 
   const has = (id: string) => pages.some((e) => e.pages?.some((p) => p.id === id));
-  // How many requests wait for an answer, on the entry whose page lists them.
-  const asksWait = $derived(ws !== undefined && has("approvals") && !capsUnknown);
+  // How many requests wait for an answer, on the entry whose page lists them. The changes that agents ask for are among
+  // them for whoever may answer those.
+  const asksWait = $derived(
+    ws !== undefined && has("requests") && !capsUnknown && (caps.data?.menu.includes("approvals") ?? false),
+  );
   const waiting = createQuery(() => ({ ...waitingQuery(ws ?? ""), enabled: asksWait }));
   const live = getLive();
   $effect(() => (asksWait ? live?.watch([...PROPOSAL_EVENTS]) : undefined));
@@ -153,14 +153,7 @@
   /** The workspace that the top bar names: only where there are several, and not in the organization's own area. */
   const named = $derived(several && area.kind !== "org" ? menuWs : undefined);
   const theme = $derived(asTheme(me.data?.theme));
-  const initials = $derived(
-    (me.data?.name ?? "")
-      .split(/\s+/)
-      .filter(Boolean)
-      .slice(0, 2)
-      .map((w) => w[0]?.toUpperCase())
-      .join(""),
-  );
+  const initials = $derived(initialsOf(me.data?.name ?? ""));
 
   $effect(() => applyTheme(theme));
   $effect(() => setTimeZone(me.data?.time_zone));
@@ -201,9 +194,7 @@
 
 {#snippet areaMenu()}
   <Lazy load={() => import("./AreaMenu.svelte")}>
-    {#snippet children(AreaMenu)}
-      <AreaMenu settings={area.kind === "me" ? undefined : settings} />
-    {/snippet}
+    {#snippet children(AreaMenu)}<AreaMenu />{/snippet}
   </Lazy>
 {/snippet}
 
@@ -273,7 +264,7 @@
       >
         {#snippet button()}<span class="k-avatar" aria-hidden="true" data-initials={initials}></span>{/snippet}
         {#snippet items(close)}
-          {@render entries(user, { ws, base, close, signOutFailed })}
+          {@render entries(user, { ws: menuWs, base, close, signOutFailed })}
         {/snippet}
       </Dropdown>
     </div>
@@ -284,7 +275,7 @@
         {@const said = e.id === "activity" ? waitsText : ""}
         <li class={["k-nav-i", !ON_PHONE.has(e.id) && "k-nav-i--more"]}>
           <a
-            href={(e.root === undefined ? base : consolePath(e.root)) + e.path}
+            href={base + e.path}
             aria-current={current === e.id ? "page" : undefined}
             aria-label={said ? `${menuLabel(e.id)}, ${said}` : undefined}
           >
@@ -310,7 +301,12 @@
     <div class="k-more">
       <Lazy load={() => import("./More.svelte")}>
         {#snippet children(More)}
-          <More entries={pages.filter((e) => !ON_PHONE.has(e.id))} {base} {settings} waits={waitsText} />
+          <More
+            entries={pages.filter((e) => !ON_PHONE.has(e.id))}
+            {base}
+            settings={{ ws: menuWs, ids, org: organizationAdmin, several }}
+            waits={waitsText}
+          />
         {/snippet}
       </Lazy>
     </div>

@@ -37,6 +37,7 @@ export const lastTextFailed = (): string => msg("sql", "lastTextFailed", "The te
 export const submitting = (): string => msg("sql", "submitting", "Sending the statement");
 export const startingCompute = (values: { compute: string | number; seconds: string | number }): string => msg("sql", "startingCompute", "Starting {compute}, about {seconds} s", values);
 export const startingComputeNoTime = (values: { compute: string | number }): string => msg("sql", "startingComputeNoTime", "Starting {compute}", values);
+export const startingComputeWaits = (values: { compute: string | number; reason: string | number }): string => msg("sql", "startingComputeWaits", "Starting {compute}. {reason}", values);
 export const queued = (values: { compute: string | number }): string => msg("sql", "queued", "Waiting for {compute}", values);
 export const computeFailed = (values: { compute: string | number }): string => msg("sql", "computeFailed", "The compute {compute} failed. The statement still waits for it.", values);
 export const computeFailedReason = (values: { reason: string | number }): string => msg("sql", "computeFailedReason", "Reason: {reason}", values);
@@ -79,6 +80,7 @@ export const planLoading = (): string => msg("sql", "planLoading", "Reading the 
 export const planPending = (): string => msg("sql", "planPending", "The plan is not stored yet. It shows here once the query record is written.");
 export const planNone = (): string => msg("sql", "planNone", "Query plans are not shown here yet.");
 export const planNoQuery = (): string => msg("sql", "planNoQuery", "This statement has no query record, so it has no plan.");
+export const planFailed = (): string => msg("sql", "planFailed", "The plan could not be read");
 export const planLabel = (): string => msg("sql", "planLabel", "Physical plan, the root first");
 export const planRepeat = (): string => msg("sql", "planRepeat", "(shared, shown above)");
 export const msgSubmitted = (values: { compute: string | number }): string => msg("sql", "msgSubmitted", "Sent to {compute}.", values);

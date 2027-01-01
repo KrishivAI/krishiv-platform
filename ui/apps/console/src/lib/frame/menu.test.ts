@@ -18,7 +18,6 @@ import {
   workspaceBase,
 } from "./menu";
 import { NEW_MENU, newEntries, newPath, originOf, takenBy } from "./new";
-import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
   it("shows only what the capability report names, in menu order (X8)", () => {
@@ -31,17 +30,17 @@ describe("the workspace menu", () => {
   });
   it("opens an entry of several pages on the first one the person may see, and leaves it out without any", () => {
     const activity = (ids: string[]) => shownMenu(ids, false).find((e) => e.id === "activity");
-    expect(activity(["queries", "alerts"])?.path).toBe("/queries");
+    expect(activity(["queries", "alerts"])?.path).toBe("/activity");
+    expect(activity(["queries"])?.path).toBe("/queries");
     expect(activity(["monitoring", "alerts"])?.path).toBe("/alerts");
     expect(activity(["monitoring", "alerts"])?.pages?.map((p) => p.id)).toEqual(["alerts", "monitoring"]);
     expect(activity(["home"])).toBeUndefined();
-    expect(shownMenu(["approvals"], false).map((e) => [e.id, e.path])).toEqual([["activity", "/approvals"]]);
   });
   it("gives everybody the requests under Activity, once they are served", () => {
     const find = (ids: string[], id: string, served = true) => shownMenu(ids, served).find((e) => e.id === id);
     expect(find(["home"], "activity")?.path).toBe("/access?tab=requests");
-    expect(find(["home", "queries"], "activity")?.path).toBe("/queries");
-    expect(find(["home", "approvals"], "activity")?.pages?.map((p) => p.id)).toEqual(["requests", "approvals"]);
+    expect(find(["home", "queries"], "activity")?.path).toBe("/activity");
+    expect(find(["home", "approvals"], "activity")?.pages?.map((p) => p.id)).toEqual(["requests"]);
     expect(find(["home", "access"], "admin")?.pages?.map((p) => p.id)).toEqual(["access"]);
     expect(find(["home"], "activity", false)).toBeUndefined();
     expect(find([], "activity")).toBeUndefined();
@@ -50,9 +49,9 @@ describe("the workspace menu", () => {
   it("shows Settings to the people who have one of its pages, and to nobody else", () => {
     const admin = (ids: string[], org = false) => shownMenu(ids, false, org).find((e) => e.id === "admin");
     for (const id of ["access", "usage", "audit", "settings", "computes"])
-      expect(admin(["home", id])?.path, id).toBe(`/${id}`);
+      expect(admin(["home", id])?.path, id).toBe("/settings");
     expect(admin(["home", "sql", "approvals"])).toBeUndefined();
-    expect(admin(["home"], true)?.root).toBe("/org");
+    expect(admin(["home"], true)?.path).toBe("/settings");
   });
   it("has the entries of a phone's bar in the menu", () => {
     for (const id of ON_PHONE)
@@ -69,7 +68,7 @@ describe("the workspace menu", () => {
     for (const page of ["queries/q1", "alerts/new", "monitoring"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("activity");
     expect(currentEntry("/w/acme/approvals/p1", base, WORKSPACE_MENU)).toBe("activity");
-    for (const page of ["access", "usage/budgets", "audit", "settings/tags", "computes/new"])
+    for (const page of ["access", "usage/budgets/b1", "audit", "settings/tags", "computes/etl-m"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("admin");
     const at = (search: string, entries = WORKSPACE_MENU) => currentEntry("/w/acme/access", base, entries, search);
     expect(at("?tab=requests")).toBe("activity");
@@ -97,31 +96,32 @@ describe("entries without a page in this build", () => {
 
   it("are hidden even when the capability report names them", () => {
     const all = flatPages(WORKSPACE_MENU).map((e) => e.id);
-    expect(shownMenu(all).map((e) => e.id)).toEqual(["home", "data", "sql", "dashboards", "activity", "admin"]);
+    expect(shownMenu(all).map((e) => e.id)).toEqual(["home", "data", "sql", "jobs", "dashboards", "activity", "admin"]);
     const created = newEntries(newKinds([...NEW_MENU.map((e) => e.create), "unknown"])).map((e) => e.path);
     expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
       "/sql",
       "/dashboards?new=dashboard",
       "/catalog?new=catalog",
       "/catalog/__connect",
+      "/jobs?new=job",
       "/alerts/new",
     ]);
     // Its page exists; the entry waits until the server loads a file into a table.
     expect(created.includes("/catalog/__new-table")).toBe(TABLE_LOADS_SERVED);
   });
 
-  // The entries that stay hidden although their pages are here. Jobs: the pinned engine cannot run a job's SQL task;
-  // row CN-E1, which moves the pin, removes it. Pipelines: the same engine cannot check or deploy one.
-  const HIDDEN_UNTIL_SERVED = ["jobs", "pipelines"];
+  // The entries that stay hidden although their pages are here. Pipelines: the server cannot deploy one yet.
+  const HIDDEN_UNTIL_SERVED = ["pipelines"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
-    // Requests are a tab of the Access page, not a page of their own.
-    for (const e of flatPages(WORKSPACE_MENU).filter((e) => e.id !== "requests")) {
-      const page = e.path === "" || pages.has(e.path.slice(1));
+    // Requests are a tab of the Access page; everything together, the runs and the settings' overview follow other pages.
+    const derived = ["requests", "activity", "runs", "admin"];
+    for (const e of flatPages(WORKSPACE_MENU).filter((e) => !derived.includes(e.id))) {
+      const page = e.path === "" || pages.has(e.path.split("/")[1] ?? "");
       expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
     }
     expect(HIDDEN_UNTIL_SERVED.filter((p) => !pages.has(p))).toEqual([]);
-    expect(NEW_PAGES.has("job")).toBe(false);
+    expect(NEW_PAGES.has("job")).toBe(true);
   });
 });
 
@@ -158,21 +158,6 @@ describe("+ New from an open object", () => {
     expect(newPath(entry("table"), {})).toBe("/catalog/__new-table");
     expect(newPath(entry("catalog"), { into: "main.sales" })).toBe("/catalog?new=catalog");
     expect(takenBy(entry("catalog"), { into: "main.sales" })).toBeUndefined();
-  });
-});
-
-describe("the organization menu", () => {
-  it("every entry of the Admin menu has a text of its own", () => {
-    for (const { id } of ORG_MENU) expect(orgLabel(id)).not.toBe(id);
-  });
-
-  it("marks the entry a path is under, and Overview at the organization root", () => {
-    expect(currentEntry("/org/people", "/org", ORG_MENU)).toBe("people");
-    expect(currentEntry("/org/people/p1", "/org", ORG_MENU)).toBe("people");
-    expect(currentEntry("/org/service-principals/sp1/tokens", "/org", ORG_MENU)).toBe("service-principals");
-    expect(currentEntry("/org", "/org", ORG_MENU)).toBe("overview");
-    expect(currentEntry("/organization/people", "/org", ORG_MENU)).toBeUndefined();
-    expect(currentEntry("/me", "/org", ORG_MENU)).toBeUndefined();
   });
 });
 

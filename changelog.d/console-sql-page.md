@@ -53,3 +53,13 @@
   (`LIMIT :amount`) and not for the field of a variant written with a space (`v :amount`). After a sign-out the console
   really asks who is signed in, and the sessions and tokens of the person before are not shown to the next one. In a
   table's Data, Cancel no longer reaches for the run before.
+- Fixed: signing out asks about unsaved work first, while you are still signed in. After that nothing holds the page, so
+  nothing of it, a new token's secret for example, stays for the next person. Cancel and Escape in the windows of Save
+  and Schedule hold from the moment they are pressed.
+- Fixed: Schedule makes its job in the workspace its window was opened in, also when another workspace has the name by
+  then, and it shows only to a person who may create jobs.
+- Fixed: signing out from a dashboard or pipeline with unsaved changes asks once, before the session ends, and nothing on
+  the page can be changed while the server answers. The link to a scheduled query's job opens it in its own workspace,
+  also when another one has the name by then.
+- Fixed: a query is saved in the workspace its Save window was opened in, also when another one has the name by then. A
+  session that ends while a change to a saved query waits to be saved says so once, and sign-in can be reached.

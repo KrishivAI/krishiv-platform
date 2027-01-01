@@ -9,6 +9,9 @@ export type Named = { readonly id: string; readonly name: string };
 /** A workspace's id: `ws_` and a TypeID's 26 characters. A name of another form is looked up. */
 const ID = /^ws_[0-7][0-9a-hjkmnp-tv-z]{25}$/;
 
+/** Whether this is an id, and not a name still to be looked up. */
+export const isWorkspaceId = (ws: string): boolean => ID.test(ws);
+
 /** The workspace's segment of an API path, up to the next `/` or the `:` of a verb (`{ws}:restore`). */
 const SEGMENT = /^(\/api\/v1\/(?:w|org\/workspaces)\/)([^/:?#]+)/;
 
@@ -21,6 +24,8 @@ export class WorkspaceIds {
   #now: () => number;
   #names: Promise<ReadonlyMap<string, string>> | undefined;
   #readAt = 0;
+  /** Each name's ids by all the lists that were read: a name can become another workspace's. */
+  #all = new Map<string, Set<string>>();
 
   constructor(read: () => Promise<readonly Named[]>, now: () => number = Date.now) {
     this.#read = read;
@@ -32,7 +37,7 @@ export class WorkspaceIds {
    * with its 404; a list that cannot be read throws its own error.
    */
   async idOf(ws: string): Promise<string> {
-    if (ID.test(ws)) return ws;
+    if (isWorkspaceId(ws)) return ws;
     const held = this.#names;
     const id = (await this.#list()).get(ws);
     if (id !== undefined || held === undefined) return id ?? ws;
@@ -49,6 +54,12 @@ export class WorkspaceIds {
     return before + encodeURIComponent(await this.idOf(decodeURIComponent(segment))) + path.slice(found.length);
   }
 
+  /** Whether a request by `ws`, a name or an id, can have gone to workspace `id`: by one of the lists read so far, as
+   *  each request went by one of them. Asks nothing. */
+  stoodFor(ws: string, id: string): boolean {
+    return ws === id || !!this.#all.get(ws)?.has(id);
+  }
+
   /** The next name is looked up anew: the session ended, or a workspace was made, renamed or deleted. */
   forget(): void {
     this.#names = undefined;
@@ -62,7 +73,10 @@ export class WorkspaceIds {
   #list(): Promise<ReadonlyMap<string, string>> {
     if (this.#names) return this.#names;
     this.#readAt = this.#now();
-    const names = this.#read().then((items) => new Map(items.map((w) => [w.name, w.id])));
+    const names = this.#read().then((items) => {
+      for (const w of items) this.#all.set(w.name, (this.#all.get(w.name) ?? new Set()).add(w.id));
+      return new Map(items.map((w) => [w.name, w.id]));
+    });
     this.#names = names;
     // A failed read is not kept; its callers get the error.
     names.catch(() => {

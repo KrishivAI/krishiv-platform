@@ -20,10 +20,13 @@
   import { backTo } from "#lib/frame/back-to.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as user from "#lib/i18n/gen/usermenu.ts";
   import * as m from "#lib/i18n/gen/profile.ts";
   import { locale, setTimeZone, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { resolve } from "$app/paths";
-  import { consolePath, loadPart } from "#lib/nav.ts";
+  import { loadPart } from "#lib/nav.ts";
+  import { leaveSession } from "#lib/session-over.ts";
+  import { maySignOut, whileStill } from "#lib/unsaved.ts";
   import {
     type Credential,
     credentialsQuery,
@@ -239,9 +242,9 @@
     if (me.data && next !== theme) saveTheme.mutate(next);
   }
   function themeLabel(t: Theme): string {
-    if (t === "light") return frame.themeLight();
-    if (t === "dark") return frame.themeDark();
-    return frame.themeSystem();
+    if (t === "light") return user.themeLight();
+    if (t === "dark") return user.themeDark();
+    return user.themeSystem();
   }
 
   // Name and time zone: a merge patch of one field on the version read (`If-Match`); the frame reads `me` too.
@@ -327,18 +330,19 @@
   }));
   let everywhereOpen = $state(false);
   const everywhere = createMutation(() => ({
-    mutationFn: async () => {
-      try {
-        await api.POST("/api/v1/me/sessions:revoke-all");
-      } catch (e) {
-        // A `401`: this session had already ended, so there is nothing left to sign out.
-        if (!(e instanceof ApiError && e.status === 401)) throw e;
-      }
-    },
+    mutationFn: () =>
+      whileStill(async () => {
+        try {
+          await api.POST("/api/v1/me/sessions:revoke-all");
+        } catch (e) {
+          // A `401`: this session had already ended, so there is nothing left to sign out.
+          if (!(e instanceof ApiError && e.status === 401)) throw e;
+        }
+      }),
     onMutate: () => report(""),
     onSuccess: () => {
       client.clear();
-      location.assign(consolePath("/login"));
+      leaveSession();
     },
     onError: (error: unknown) => {
       everywhereOpen = false;
@@ -641,7 +645,7 @@
   action={m.signOutEverywhere()}
   danger
   busy={everywhere.isPending}
-  onconfirm={() => everywhere.mutate()}
+  onconfirm={() => maySignOut() && everywhere.mutate()}
 >
   <p>{m.everywhereBody()}</p>
 </Confirm>

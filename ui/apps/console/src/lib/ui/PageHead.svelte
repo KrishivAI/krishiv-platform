@@ -12,6 +12,7 @@
   import type { Snippet } from "svelte";
   import Crumbs from "./Crumbs.svelte";
   import HelpTip from "./HelpTip.svelte";
+  import Icon from "./Icon.svelte";
   import { followCurrent } from "./tabs.ts";
 
   let {
@@ -29,11 +30,11 @@
   }: {
     title: string;
     /** The list this page belongs to. */
-    back?: { href: string; label: string };
+    back?: { href: string; label: string; onclick?: (e: MouseEvent) => void };
     /** The steps above this page, the outermost first; the title is the last one. */
     crumbs?: readonly { href: string; label: string }[];
-    /** One line of at most 90 characters that says what is here, never a rule. */
-    lead?: string;
+    /** One line of at most 90 characters that says what is here, never a rule; a snippet where it holds a control. */
+    lead?: string | Snippet;
     help?: string | Snippet;
     /** The documentation page "Learn more" opens, in the help. */
     docs?: string;
@@ -58,8 +59,8 @@
   <Crumbs steps={crumbs} current={title} />
 {:else if back}
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the caller resolves it -->
-  <a class="k-up" href={back.href}>
-    <svg class="i sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
+  <a class="k-up" href={back.href} onclick={back.onclick}>
+    <Icon name="back" small />
     {back.label}
   </a>
 {/if}
@@ -70,7 +71,7 @@
       {#if help}<HelpTip topic={title} {help} {docs} />{/if}
       {@render badge?.()}
     </div>
-    {#if lead}<p class="sub">{lead}</p>{/if}
+    {#if typeof lead === "function"}<div class="sub">{@render lead()}</div>{:else if lead}<p class="sub">{lead}</p>{/if}
   </div>
   {#if actions}<div class={["actions", bar && "actions--bar"]}>{@render actions()}</div>{/if}
 </div>

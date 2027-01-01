@@ -15,15 +15,19 @@
     error,
     onRetry,
     title,
+    body,
     retryLabel,
     read = false,
     detail,
+    details,
     heading = 3,
     hint,
   }: {
     error: unknown;
     onRetry?: (() => void) | undefined;
     title?: string;
+    /** The text below `title` in place of the server's message, when the title already holds a part of it. */
+    body?: string | undefined;
     /** What the button does, when it is not a retry. */
     retryLabel?: string;
     /** A page's or panel's own read (inside a workspace, or a list or settings read of /org and /me): a 404 there is
@@ -31,6 +35,8 @@
     read?: boolean;
     /** One more line about the error, above its support id. */
     detail?: string | undefined;
+    /** The name of a section, closed at first, that holds `detail` and the support id. */
+    details?: string | undefined;
     /** 2 straight under the page's title. */
     heading?: 2 | 3;
     /** What to do, when the server's answer has no hint of its own. */
@@ -60,6 +66,7 @@
   }
 
   function text(): string | undefined {
+    if (body !== undefined) return body;
     if (later) return m.laterBody();
     if (changed) return m.changedBody();
     if (api?.code === "rate_limited" && retryAfter !== undefined) {
@@ -73,12 +80,15 @@
   }
 </script>
 
+{#snippet line()}{#if detail}<p class="cls">{detail}</p>{/if}{/snippet}
+{#snippet id()}{#if api?.supportId}<SupportId id={api.supportId} />{/if}{/snippet}
+
 <div class="k-error" role="alert">
   <Icon name="err" />
   <svelte:element this={`h${heading}`}>{words()}</svelte:element>
   {#if text()}<p>{text()}</p>{/if}
   {#if api?.body?.hint || hint}<p class="muted">{api?.body?.hint || hint}</p>{/if}
-  {#if detail}<p class="cls">{detail}</p>{/if}
+  {#if !details}{@render line()}{/if}
   {#if later}
     <div class="acts"><a class="k-btn" href={resolve("/")}>{home()}</a></div>
   {:else if onRetry}
@@ -88,5 +98,13 @@
   {:else if read}
     <div class="acts"><button class="k-btn" type="button" onclick={() => location.reload()}>{m.reload()}</button></div>
   {/if}
-  {#if api?.supportId}<SupportId id={api.supportId} />{/if}
+  {#if !details}
+    {@render id()}
+  {:else if detail || api?.supportId}
+    <details>
+      <summary>{details}</summary>
+      {@render line()}
+      {@render id()}
+    </details>
+  {/if}
 </div>

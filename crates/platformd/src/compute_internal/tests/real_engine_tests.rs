@@ -7,7 +7,7 @@
 //! the member's token file holds a compute-internal token minted by the platform's `Signer`, and the listener
 //! checks it with the production verifier (`PlatformKeys` holding that signer's key), so the whole J6-E4 chain
 //! runs. Ignored by default; nightly's `real-engine` job runs it. By hand, run it with the engine `engine-version.toml`
-//! pins (0.3.2, the released binary, or a build with `--features server,catalog-iceberg-rest`), a database as the other
+//! pins (0.4.0, the released binary, or a build with `--features server,catalog-iceberg-rest`), a database as the other
 //! `platformd` tests take one, and `tpchgen-cli` on the path:
 //!
 //! ```text
@@ -39,8 +39,8 @@ use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::install;
 use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::statement_api::{
-    ConnectEngine, EngineFailure, NOT_BY_NAME, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE,
-    StatementEngine, Submission, Submitted, Target,
+    ConnectEngine, EngineFailure, NOT_BY_NAME, Progress, READ_ONLY, StatementEngine, Submission,
+    Submitted, Target,
 };
 use krishiv_platform_engine_client::client::{ACT_AS_GROUPS, ACT_AS_USER};
 use krishiv_platform_engine_client::codec::ProstCodec;
@@ -66,7 +66,7 @@ use krishiv_platform_records::serve::{InProcess, IngestService};
 use krishiv_platform_records::write::Member;
 
 use crate::access_check::SessionAccess;
-use crate::compute_internal::{ICEBERG_ROOT, router_over};
+use crate::compute_internal::{ICEBERG_ROOT, METRIC_VIEWS_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
@@ -74,6 +74,7 @@ mod history;
 mod job_loops;
 mod load_route;
 mod loads;
+mod metric_views;
 mod pipeline_checks;
 mod task_sessions;
 mod writes;
@@ -488,6 +489,16 @@ struct Lab {
 impl Lab {
     /// With the managed catalogs `catalogs`, and the sample installed as asha when `samples`.
     async fn new(catalogs: &[&str], samples: bool) -> Result<Self, Box<dyn Error>> {
+        Self::started(catalogs, samples, false).await
+    }
+
+    /// [`Self::new`], its member told where metric views are when `metric_views`: an engine before 0.4.0 does not
+    /// start with that setting.
+    async fn started(
+        catalogs: &[&str],
+        samples: bool,
+        metric_views: bool,
+    ) -> Result<Self, Box<dyn Error>> {
         let db = krishiv_platform_testkit::TestDb::new().await?;
         let (org, ws, asha, member) = (
             Uuid::new_v4(),
@@ -578,12 +589,15 @@ impl Lab {
         std::fs::create_dir_all(&folder)?;
         folder.push("");
         let names: Vec<String> = catalogs.iter().map(|&c| c.to_owned()).collect();
+        let metric_views_url =
+            metric_views.then(|| format!("http://{address}{METRIC_VIEWS_ROOT}/{ws}"));
         let made = catalog_settings(&CatalogInputs {
             iceberg_root: &format!("http://{address}{ICEBERG_ROOT}/"),
             workspace_name: "w",
             catalogs: &names,
             managed_folder: &folder,
             auth: CatalogAuth::MemberToken,
+            metric_views_url: metric_views_url.as_deref(),
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
         // The compute's name in the engine's events, which records ingest compares. A backend sets it as
@@ -758,15 +772,19 @@ impl Lab {
         Ok(id)
     }
 
-    /// Grants `verb` on the `kind` named `name`, the only one of its name here, to `grantee`, as asha.
+    /// Grants `verb` on the `kind` named `name`, the only one of its name here, to `grantee`, as asha. A verb for one
+    /// kind of object names it after a space (`CREATE view`).
     async fn grant(&self, grantee: Uuid, verb: &str, kind: &str, name: &str) -> TestResult {
         let find = match kind {
             "catalog" => "SELECT id FROM catalogs WHERE workspace_id = $1 AND name = $2",
             "schema" => "SELECT id FROM schemas WHERE workspace_id = $1 AND name = $2",
-            "table" => "SELECT id FROM objects WHERE workspace_id = $1 AND name = $2",
+            "table" | "metric_view" => {
+                "SELECT id FROM objects WHERE workspace_id = $1 AND name = $2"
+            }
             "compute" => "SELECT id FROM computes WHERE workspace_id = $1 AND name = $2",
             other => return Err(format!("no kind {other}").into()),
         };
+        let (verb, of) = verb.split_once(' ').unwrap_or((verb, ""));
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         let object: Uuid = sqlx::query_scalar(find)
             .bind(self.ws)
@@ -775,13 +793,14 @@ impl Lab {
             .await?;
         sqlx::query(
             "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
-             granted_by) VALUES ($1, $2, gen_random_uuid(), $3, $4::text, $5, '', $6, $7)",
+             granted_by) VALUES ($1, $2, gen_random_uuid(), $3, $4::text, $5, $6, $7, $8)",
         )
         .bind(self.org)
         .bind(self.ws)
         .bind(kind)
         .bind(object)
         .bind(verb)
+        .bind(of)
         .bind(grantee)
         .bind(self.asha)
         .execute(&mut *tx)
@@ -916,29 +935,47 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
             log()
         );
     }
-    // The request's `catalog` and `schema`: engine 0.3.2 refuses the `USE` they need in a session that only reads
-    // (krishiv-engine #1281 allows it, after 0.3.2). When the pin moves to an engine with it, `catalog` alone
-    // succeeds and `catalog` with `schema` is KRISHIV_UNSUPPORTED_FEATURE ("Leave out `schema`").
+    // The request's `catalog` and `schema` are where a statement's short names are looked up, also in a session that
+    // only reads. Engine 0.3 refuses both.
     for (catalog, schema, text) in [
-        (Some("samples"), None, "SELECT count(*) FROM tpch.nation"),
+        (
+            Some("samples"),
+            None,
+            "SELECT assert_true(count(*) = 25) FROM tpch.nation",
+        ),
         (
             Some("samples"),
             None,
             "SELECT count(*) FROM samples.tpch.nation",
         ),
-        (Some("samples"), Some("tpch"), "SELECT count(*) FROM nation"),
+        (
+            Some("samples"),
+            Some("tpch"),
+            "SELECT assert_true(count(*) = 25) FROM nation",
+        ),
         (None, Some("default"), "SELECT 1"),
     ] {
         let end = run_at(authority, server, member, asha, text, catalog, schema).await?;
-        let Outcome::Refused(failure) = &end else {
-            return Err(format!("{catalog:?} {schema:?} {text}: {end:?}").into());
-        };
-        assert_eq!(
-            (failure.class.as_str(), failure.message.as_str()),
-            (READ_ONLY, READ_ONLY_POSITION_MESSAGE),
-            "{catalog:?} {schema:?} {text}: {end:?}"
+        assert!(
+            matches!(end, Outcome::Ended(Progress::Succeeded { .. })),
+            "{catalog:?} {schema:?} {text}: {end:?}\n{}",
+            log()
         );
     }
+    let end = run_at(
+        authority,
+        server,
+        member,
+        asha,
+        "SELECT 1",
+        Some("samples"),
+        Some("absent"),
+    )
+    .await?;
+    let Outcome::Refused(failure) = &end else {
+        return Err(format!("a schema that is not there: {end:?}").into());
+    };
+    assert_eq!(failure.class, "SCHEMA_NOT_FOUND", "{end:?}");
     // The same table's files by their path, which the member itself may read, are not the person's to read.
     let file = parquet_under(&lab.lake)?;
     for path in [file.as_path(), file.parent().unwrap_or(&file)] {
@@ -979,7 +1016,7 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
 /// What a statement that may write needs from a member, on an engine as `platformd` configures it: the engine role of
 /// [`WRITES_GROUP`] and `option.write`. The group of every statement today cannot write, also in a session that is
 /// not read-only. The plain sessions here are this test's own: no production call opens one. `INSERT` into a declared
-/// catalog needs engine PR #1267 (0.4.0): the pinned 0.3.2 answers `KRISHIV_UNSUPPORTED_FEATURE`.
+/// catalog needs engine 0.4.0: 0.3 answers `KRISHIV_UNSUPPORTED_FEATURE`.
 #[tokio::test]
 #[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn only_the_writes_group_writes_and_only_through_the_workspace_s_catalog() -> TestResult {

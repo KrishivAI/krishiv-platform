@@ -158,11 +158,12 @@ export async function sha256Base64(bytes: ArrayBuffer): Promise<string> {
 
 /**
  * Why an upload stopped: the API's error, a part's PUT status, a part answered without a readable `ETag` (the
- * store's CORS rules do not expose it), a file over the limit, or a page without the browser's SHA-256 (plain http).
+ * store's CORS rules do not expose it), a file over the limit, a page without the browser's SHA-256 (plain http), or
+ * the person's own "Stop".
  */
 export class UploadFailed extends Error {
   constructor(
-    readonly step: "too_large" | "insecure" | "start" | "part" | "no_etag" | "complete",
+    readonly step: "too_large" | "insecure" | "start" | "part" | "no_etag" | "complete" | "stopped",
     readonly error?: unknown,
     readonly status?: number,
   ) {
@@ -175,8 +176,12 @@ export interface UploadOptions {
   onCheck?: (checked: number) => void;
   /** Called after each part is stored, with the bytes sent so far. */
   onProgress?: (sent: number) => void;
+  /** Called when every byte is there and the file is being made: from now on it cannot be stopped. */
+  onComplete?: () => void;
   /** Replace the file at path only if it is still this version (absent: a new file). */
   ifVersion?: string;
+  /** Stops the upload while its bytes are checked and sent. Once they are all there, the file is made and it is too late. */
+  signal?: AbortSignal;
   /** The `fetch` for the part `PUT`s (tests). */
   fetchPart?: typeof globalThis.fetch;
 }
@@ -198,13 +203,16 @@ export async function uploadFile(
   if (sizes === undefined) throw new UploadFailed("too_large");
   // Only a secure context (https or localhost) has it.
   if (globalThis.crypto?.subtle === undefined) throw new UploadFailed("insecure");
+  const stopped = () => options.signal?.aborted ?? false;
   const parts: UploadPart[] = [];
   let at = 0;
   for (const [i, size] of sizes.entries()) {
+    if (stopped()) throw new UploadFailed("stopped");
     parts.push({ number: i + 1, size, sha256: await sha256Base64(await file.slice(at, at + size).arrayBuffer()) });
     at += size;
     options.onCheck?.(at);
   }
+  if (stopped()) throw new UploadFailed("stopped");
   let started: UploadAnswer;
   try {
     started = body(
@@ -230,10 +238,14 @@ export async function uploadFile(
   const put = async (number: number, bytes: Blob) => {
     const url = urls.find((p) => p.number === number);
     if (url === undefined) throw new Error(`no URL for part ${number}`);
-    return putPart(url.url, bytes, url.headers, { fetch: options.fetchPart });
+    return putPart(url.url, bytes, url.headers, { fetch: options.fetchPart, signal: options.signal });
   };
   let from = 0;
   for (const part of parts) {
+    if (stopped()) {
+      await abort();
+      throw new UploadFailed("stopped");
+    }
     const bytes = file.slice(from, from + part.size);
     let res: Response | undefined;
     let held: CompletedPart | undefined;
@@ -256,7 +268,7 @@ export async function uploadFile(
       }
     } catch (e) {
       await abort();
-      throw new UploadFailed("part", e);
+      throw stopped() ? new UploadFailed("stopped") : new UploadFailed("part", e);
     }
     if (held === undefined) {
       if (!res?.ok) {
@@ -274,6 +286,12 @@ export async function uploadFile(
     from += part.size;
     options.onProgress?.(from);
   }
+  // Stopped while the last part's answer was read or looked for: from `:complete` on the file is there.
+  if (stopped()) {
+    await abort();
+    throw new UploadFailed("stopped");
+  }
+  options.onComplete?.();
   try {
     return body(
       await api.POST("/api/v1/w/{ws}/volumes/{vol}/files:complete", {

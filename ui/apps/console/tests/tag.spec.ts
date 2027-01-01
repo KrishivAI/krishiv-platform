@@ -4,7 +4,7 @@
 // it off with what each sends; a name that means nothing, or several things; refusals; and every width.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { nextPoll, NOW, runningClock, stubApi, TAGGED, TAGS, type Overrides } from "./stubs";
+import { ME, nextPoll, NOW, runningClock, stubApi, TAGGED, TAGS, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -62,6 +62,31 @@ test("a tag's key leads to its page, which shows its values, owner and the data 
   await expect(order.nth(3)).toHaveText("Asha Rao");
   await expect(order.nth(4)).toHaveText("Nov 20, 2026");
   await expect(row(page, "people").getByRole("cell").nth(1)).toHaveText("email");
+});
+
+test("the tag is not put on data once another person is signed in", async ({ page }) => {
+  const overrides = lookup("table");
+  const stubs = await open(page, overrides);
+  const held: (() => void)[] = [];
+  await page.route(
+    (url) => url.pathname === `${W}/lookup`,
+    async (route) => {
+      await new Promise<void>((done) => held.push(done));
+      await route.fallback();
+    },
+  );
+  const { form, submit } = await assigning(page);
+  await form.getByRole("textbox", { name: "Name" }).fill("main.sales.order");
+  await form.getByRole("combobox", { name: "Value" }).selectOption("internal");
+  await submit();
+  await expect.poll(() => held.length).toBeGreaterThan(0);
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben", name: "Ben Ito" } };
+  const asked = () => stubs.sent.filter((s) => s.path === "/api/v1/me").length;
+  const before = asked();
+  for (const answer of held) answer();
+  await expect.poll(asked).toBeGreaterThan(before);
+  await page.waitForTimeout(500);
+  expect(stubs.sent.filter((s) => s.method === "PUT")).toEqual([]);
 });
 
 test("putting the tag on a column looks the name up and sends the column and value", async ({ page }) => {

@@ -128,7 +128,7 @@ async function open(page: Page, copy = copyOf(), path = `git/shop/${NB}`): Promi
 
 const panel = (page: Page) => page.getByRole("region", { name: "Git", exact: true });
 async function showPanel(page: Page): Promise<void> {
-  await page.getByRole("button", { name: "More notebook actions" }).click();
+  await page.getByRole("button", { name: "More actions: late devices" }).click();
   await page.getByRole("menuitem", { name: "Git" }).click();
   await expect(panel(page).getByText("Branch main")).toBeVisible();
 }
@@ -152,7 +152,7 @@ async function axeProblems(page: Page) {
 
 test("only a notebook in a working copy offers Git", async ({ page }) => {
   await open(page, copyOf(), NB);
-  await page.getByRole("button", { name: "More notebook actions" }).click();
+  await page.getByRole("button", { name: "More actions: late devices" }).click();
   await expect(page.getByRole("menuitem", { name: "Versions" })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Git" })).toHaveCount(0);
 });
@@ -299,7 +299,7 @@ test("a merge is aborted after a confirmation", async ({ page }) => {
 test("edits are written before a pull, and the notebook it rewrote is read again", async ({ page }) => {
   const git = await open(page);
   await openPanel(page, git);
-  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.locator(".nb-t").dblclick();
   await page.keyboard.press("End");
   await page.keyboard.insertText(" this week");
   git.hold = true;
@@ -310,7 +310,7 @@ test("edits are written before a pull, and the notebook it rewrote is read again
   git.hold = false;
   await expect(panel(page).getByRole("status")).toHaveText("Pulled.");
   // The remote's text, and the panel still open beside it.
-  await expect(page.getByRole("textbox", { name: "Cell 1 text" })).toHaveText("# Late devices");
+  await expect(page.locator(".nb-t")).toHaveText("Late devices");
 });
 
 test("a branch without the notebook is said, and its cells stay", async ({ page }) => {

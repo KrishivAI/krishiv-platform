@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pictures of the catalog pages: see `page-pictures.ts`.
-import {
-  CONNECTION_SESSIONS_SERVED,
-  FOREIGN_CATALOGS_SERVED,
-  LINEAGE_SERVED,
-  TABLE_LOADS_SERVED,
-} from "../src/lib/catalog/served";
+import { CONNECTION_SESSIONS_SERVED, FOREIGN_CATALOGS_SERVED, LINEAGE_SERVED } from "../src/lib/catalog/served";
 import {
   CAPABILITIES,
   DROPPED_PAGE,
@@ -14,9 +9,11 @@ import {
   GRANTS,
   lookedUp,
   SCHEMA_PAGE,
+  NO_VOLUMES,
   NOW,
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
+  SLOTS,
 } from "./stubs";
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
@@ -37,7 +34,23 @@ const MANAGED = {
 };
 
 pagePictures([
-  { name: "catalog", path: "/w/acme/catalog", ready: "Data", at: NOW },
+  {
+    name: "catalog",
+    path: "/w/acme/catalog",
+    ready: "Data",
+    at: NOW,
+    part: ".dt-schema .k-list",
+    overrides: TABLE_HISTORY,
+  },
+  { name: "catalog-empty", path: "/w/acme/catalog", ready: "Data", at: NOW, part: ".k-empty", overrides: NO_VOLUMES },
+  {
+    name: "catalog-open",
+    path: "/w/acme/catalog?open=tbl_order",
+    ready: /^(Data|order)$/,
+    at: NOW,
+    part: ".rd-set",
+    overrides: TABLE_HISTORY,
+  },
   {
     name: "catalog-schema",
     path: "/w/acme/catalog/main/sales",
@@ -109,9 +122,6 @@ pagePictures([
     at: NOW,
     overrides: DROPPED_PAGE,
   },
-  ...(TABLE_LOADS_SERVED
-    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Load data", at: NOW }]
-    : []),
   {
     name: "catalog-connect-kinds",
     path: "/w/acme/catalog/__connect",
@@ -143,6 +153,14 @@ pagePictures([
     at: NOW,
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
+  },
+  {
+    name: "catalog-connection-changes",
+    path: "/w/acme/catalog/__connections/con_crm?tab=changes",
+    ready: "crm_pg",
+    at: NOW,
+    part: ".k-list",
+    overrides: SLOTS,
   },
   ...(LINEAGE_SERVED
     ? [{ name: "catalog-lineage", path: LINEAGE_PATH, ready: "order", at: NOW, overrides: lineagePage() }]

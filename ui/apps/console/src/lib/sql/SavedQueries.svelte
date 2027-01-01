@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- "Queries and notebooks", under the tables: the saved queries by title, then the notebooks at the top of My files.
-     Each is a link to its page; the open one is marked. Loaded after the editor. -->
+<!-- "Queries and notebooks", under the tables: the saved queries by title, then the notebooks at the top of My files;
+     an open notebook that lies elsewhere comes first. Each is a link to its page; the open one is marked. Loaded after
+     the editor. -->
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { resolve } from "$app/paths";
@@ -18,11 +19,20 @@
   let {
     ws,
     active,
+    openFile,
+    openName,
+    bare = false,
     onleave,
   }: {
     ws: string;
     /** The open query: `query:<name>`, or "" for a new one. */
     active: string;
+    /** The open notebook's file id. */
+    openFile?: string;
+    /** Its name, for a notebook that is not at the top of My files. */
+    openName?: string | undefined;
+    /** Without its own heading, where the section around it has one. */
+    bare?: boolean;
     /** A row was followed (the drawer closes). */
     onleave?: () => void;
   } = $props();
@@ -39,8 +49,18 @@
   }));
 
   const notebooks = $derived(levelOf(files.data?.pages ?? [], "").files.filter((f) => /\.ipynb$/i.test(f.path)));
+  const elsewhere = $derived(
+    openFile !== undefined && openName !== undefined && !notebooks.some((f) => f.file_id === openFile)
+      ? { id: openFile, name: openName }
+      : undefined,
+  );
   const none = $derived(
-    queries.isSuccess && queries.data.length === 0 && notebooks.length === 0 && !files.isLoading && !files.hasNextPage,
+    !elsewhere &&
+      queries.isSuccess &&
+      queries.data.length === 0 &&
+      notebooks.length === 0 &&
+      !files.isLoading &&
+      !files.hasNextPage,
   );
 
   const sql = (path: string) => resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) });
@@ -56,19 +76,23 @@
   </li>
 {/snippet}
 
-<section class="sqlx-qs" aria-labelledby="{id}-t">
-  <div class="sqlx-side-h">
-    <h2 id="{id}-t">{m.queries()}</h2>
-    <a
-      class="k-btn k-btn--sm k-btn--icon k-btn--ghost"
-      href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}
-      aria-label={m.newQuery()}
-      title={m.newQuery()}
-      onclick={() => onleave?.()}
-    >
-      <Icon name="plus" small />
-    </a>
-  </div>
+<section
+  class={["sqlx-qs", bare && "sqlx-qs--bare"]}
+  aria-label={bare ? m.queries() : undefined}
+  aria-labelledby={bare ? undefined : `${id}-t`}
+>
+  {#if !bare}<div class="sqlx-side-h">
+      <h2 id="{id}-t">{m.queries()}</h2>
+      <a
+        class="k-btn k-btn--sm k-btn--icon k-btn--ghost"
+        href={resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}
+        aria-label={m.newQuery()}
+        title={m.newQuery()}
+        onclick={() => onleave?.()}
+      >
+        <Icon name="plus" small />
+      </a>
+    </div>{/if}
   {#if queries.isError}
     <p class="sqlx-qs-n">
       <span role="alert">{m.queriesFailed()}</span>
@@ -82,8 +106,9 @@
       {@const path = savedQueryPath(q.name)}
       {@render row(sql(path), "code", q.title || q.name, path === active)}
     {/each}
+    {#if elsewhere}{@render row(notebook(elsewhere.id), "file", elsewhere.name, true)}{/if}
     {#each notebooks as f (f.path)}
-      {@render row(notebook(f.file_id), "file", f.path.replace(/\.ipynb$/i, ""), false)}
+      {@render row(notebook(f.file_id), "file", f.path.replace(/\.ipynb$/i, ""), f.file_id === openFile)}
     {/each}
   </ul>
   {#if files.hasNextPage}

@@ -38,6 +38,7 @@ use krishiv_platform_types::{
     WorkspaceId,
 };
 use serde::{Deserialize, Serialize, Serializer};
+use uuid::Uuid;
 
 use crate::access::HoldsCheck;
 use crate::caller::Caller;
@@ -257,7 +258,7 @@ pub struct Group {
     pub agent_name: Option<String>,
     /// The job's id.
     pub job: Option<String>,
-    /// The compute's id.
+    /// The compute (`cmp_...`).
     pub compute: Option<String>,
     /// The compute's name.
     pub compute_name: Option<String>,
@@ -285,7 +286,7 @@ impl Group {
             agent: g.agent,
             agent_name: g.agent_name,
             job: g.job,
-            compute: g.compute,
+            compute: g.compute.map(public_compute),
             compute_name: g.compute_name,
             day: g.day,
             team: g.team.map(|id| TeamId::from_uuid(id).to_string()),
@@ -293,6 +294,11 @@ impl Group {
             tag: g.tag,
         }
     }
+}
+
+/// The history stores a compute's id as its UUID, every other answer writes `cmp_...`. Other text stays as it is.
+fn public_compute(id: String) -> String {
+    Uuid::try_parse(&id).map_or(id, |id| ComputeId::from_uuid(id).to_string())
 }
 
 /// The kinds of task whose queries carry their job: the platform writes the job on an SQL task's statements.
@@ -739,6 +745,17 @@ mod tests {
             .unwrap_or_default();
         assert!(group_by["schema"].get("enum").is_none(), "{group_by}");
         Ok(())
+    }
+
+    #[test]
+    fn a_compute_of_the_history_has_the_id_of_the_computes_list() {
+        let id = Uuid::from_u128(7);
+        let public = ComputeId::from_uuid(id).to_string();
+        assert!(public.starts_with("cmp_"));
+        assert_eq!(public_compute(id.to_string()), public);
+        for kept in [public.as_str(), "c1", ""] {
+            assert_eq!(public_compute(kept.to_owned()), kept);
+        }
     }
 
     fn at(text: &str) -> Timestamp {

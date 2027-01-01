@@ -48,6 +48,7 @@
   });
   // A new query's text is kept in this window only, also while another page shows. Text of the console's own is no loss.
   globalThis.addEventListener?.("beforeunload", (e) => {
+    if (leavesSession(null)) return;
     if (Object.keys(drafts).some((w) => drafts[w]?.trim() && drafts[w] !== starterOf(w, ""))) e.preventDefault();
   });
 </script>
@@ -79,6 +80,7 @@
   import type { Snippet } from "svelte";
   import { loadPart } from "#lib/nav.ts";
   import { keys } from "#lib/query.ts";
+  import { leavesSession } from "#lib/session-over.ts";
   import {
     canRun,
     costText,
@@ -105,6 +107,8 @@
     draftAsked,
     draftTurn,
     changeJobsMade,
+    forgetJob,
+    jobOfQuery,
     draftValues,
     endDraft,
     givenValues,
@@ -147,9 +151,9 @@
 
   const workspaceId = createQuery(() => workspaceIdQuery(ws));
   const usable = createQuery(() => usableComputesQuery(ws));
-  // A schedule is a job: it is offered once the server names Jobs, as Home reads it.
+  // A schedule is a job: it is offered where the server has Jobs and the person may make one.
   const caps = createQuery(() => capabilitiesQuery(ws));
-  const canSchedule = $derived(caps.data?.menu.includes("jobs") ?? false);
+  const canSchedule = $derived((caps.data?.menu.includes("jobs") && caps.data.create.includes("job")) ?? false);
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
   const noCompute = $derived(usable.isSuccess && !wsDefault.isPending && compute === null);
@@ -284,21 +288,37 @@
   // The jobs made here, by the path of the query they were made from.
   let jobs = $derived(jobsMade(person, ws));
   $effect(() => onJobsMade(() => (jobs = jobsMade(person, ws))));
-  const made = $derived(jobs[file]);
-  const changeJobs = (w: string, change: (held: Jobs) => Jobs): void => changeJobsMade(person, w, change);
-
   const idOf = (w: string, path: string): string | undefined => ids[`${w}\n${path}`];
+  // A saved query has its job also where its workspace got another name since.
+  const made = $derived(jobs[file] ?? jobOfQuery(person, idOf(ws, file)));
+  const changeJobs = (w: string, change: (held: Jobs) => Jobs): void => changeJobsMade(person, w, change);
 
   // The new query is the saved query from now on.
   // Once the window was cancelled, or another query shows, or the text is another one, the query stays as it is: the
   // saved one is only in the list.
-  async function savedAs(asked: Asked, query: { id: string; name: string }, title: string): Promise<void> {
+  async function savedAs(asked: Asked, query: { id: string; name: string }, title: string, at: string): Promise<void> {
     const { ws: w, from } = asked;
     const path = savedQueryPath(query.name);
     void client.invalidateQueries({ queryKey: ["w", w, "saved-query"] });
     const shows = !gone && asking === asked && w === ws && file === from;
     answered(asked);
     if (!shows || editor?.read().doc !== asked.sql) return;
+    // Another workspace has the name of this page by now: the query opens where it was saved.
+    if (at !== w) {
+      ids[`${at}\n${path}`] = query.id;
+      if (values) givenValues[query.id] = values;
+      // Its job goes with it, also one that is still being made.
+      const job = jobs[from];
+      if (job) {
+        changeJobs(w, (held) => withoutJob(held, from));
+        changeJobs(at, (held) => withJob(held, path, { ...job, query: query.id }));
+      }
+      for (const other of asks)
+        if (other.ws === w && other.from === from && (from !== DRAFT || other.turn === asked.turn))
+          Object.assign(other, { ws: at, from: path, query: query.id });
+      if (from === DRAFT) endDraft(w);
+      return go(at, path);
+    }
     titles[path] = title;
     ids[`${w}\n${path}`] = query.id;
     if (ranFile === from && !reopened) ranFile = path;
@@ -317,7 +337,7 @@
     await go(w, path);
     editor?.focus();
   }
-  function scheduled(asked: Asked, job: { id: string; expression: string }): void {
+  function scheduled(asked: Asked, job: { id: string; expression: string; ws: string }): void {
     answered(asked);
     // Another query took the place of the new one meanwhile: the job does not run that.
     if (asked.from === DRAFT && asked.turn !== draftTurn(asked.ws)) return;
@@ -325,7 +345,7 @@
     const { query } = asked;
     if (idOf(asked.ws, asked.from) !== query) return;
     changeJobs(asked.ws, (held) =>
-      withJob(held, asked.from, { job: job.id, expression: job.expression, ...(query && { query }) }),
+      withJob(held, asked.from, { job: job.id, expression: job.expression, ws: job.ws, ...(query && { query }) }),
     );
   }
 
@@ -489,7 +509,7 @@
   /** Reads a saved query afresh: the text shown is the one its next save goes over. */
   async function readQuery(w: string, path: string, name: string, target: Target) {
     const [{ savedQueryQuery, sqlOf }, { readQuery: readText }] = await Promise.all([
-      loadPart(() => import("#lib/dashboards/edit-queries.ts")),
+      loadPart(() => import("#lib/dashboards/saved.ts")),
       loadPart(() => import("#lib/alerts/query.ts")),
     ]);
     const found = await client.fetchQuery({ ...savedQueryQuery(w, name), staleTime: 0 });
@@ -510,6 +530,8 @@
     ids[`${w}\n${path}`] = found.id;
     // The job of a query that had this name before runs that one's text.
     if ((jobsMade(person, w)[path]?.query ?? found.id) !== found.id) changeJobs(w, (held) => withoutJob(held, path));
+    // By its id the query has one from before its workspace got this name.
+    else if (w === ws) jobs = jobsMade(person, w);
     const { parameters } = readText(found.document);
     let values: QueryValues | undefined;
     if (parameters.length > 0) {
@@ -648,7 +670,7 @@
     const { willUnload, cancel, to } = nav;
     if (willUnload) {
       // The new queries are asked for above, whatever page shows.
-      if (save?.unsaved) cancel();
+      if (save?.unsaved && !leavesSession(null)) cancel();
       return;
     }
     const a = save;
@@ -657,12 +679,19 @@
     // The replayed move passes once; any other move overtook it, so the next move to that address is held again.
     const replay = passTo !== undefined && to?.url.href === passTo;
     passTo = undefined;
+    // To the sign-in page, as the session ended: a write would be refused, and send the page there once more.
+    const ended = leavesSession(to);
     if (passing || replay || !holds(a) || here || !to) {
-      void a?.flush();
+      if (!ended) void a?.flush();
       return;
     }
     cancel();
     const url = to.url;
+    if (ended) {
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- the move that was held: Kit resolved its URL already
+      stuck = { move: () => goto(url, { replaceState: true }), saving: false };
+      return;
+    }
     // Back or Forward goes the same steps through history once written, so the stack stays as it was.
     const step = nav.type === "popstate" ? nav.delta : undefined;
     whenWritten(a, () => {
@@ -745,6 +774,14 @@
   const stmt = createQuery(() => statementQuery(ws, runId));
   const s = $derived(runId !== undefined ? stmt.data : undefined);
   const busy = $derived(submitting || (runId !== undefined && !isTerminal(s?.state)));
+  // While a query waits, its compute is read again: it may fail, or wait for something before it can start.
+  const waiting = $derived(s?.state === "pending");
+  $effect(() => {
+    if (!waiting) return;
+    const queryKey = keys.usableComputes(ws);
+    const timer = setInterval(() => void client.invalidateQueries({ queryKey }), 3000);
+    return () => clearInterval(timer);
+  });
   // The history knows the end of a query too: the server sends no event for it.
   let told: string | undefined;
   $effect(() => {
@@ -936,11 +973,11 @@
   async function openText(record: QueryRecord) {
     const w = ws;
     const mine = sameSession();
-    const { openText } = await loadPart(() => import("#lib/queries/again.ts"));
-    await mine();
-    await openText(w, record.statement_text, async () => {
+    const { openMasked } = await loadPart(() => import("#lib/queries/again.ts"));
+    const move = async () => {
       if (!gone && w === ws) await go(w, DRAFT);
-    });
+    };
+    await openMasked(w, record.statement_text, move, mine);
   }
 
   async function openReopened(record: QueryRecord) {
@@ -978,7 +1015,7 @@
         cancelling = false;
         return;
       }
-      const st = await runStatement(ws, p.text, p.compute, undefined, p.tag, p.parameters);
+      const st = await runStatement(ws, p.text, p.compute, { tag: p.tag, parameters: p.parameters });
       if (token !== runToken) return;
       client.setQueryData(keys.statement(ws, st.id), st);
       runId = st.id;
@@ -1086,7 +1123,8 @@
 {#snippet job(made: Made)}
   <Lazy load={() => import("#lib/sql/ScheduledJob.svelte")}>
     {#snippet children(ScheduledJob)}
-      <ScheduledJob {ws} {made} ongone={() => changeJobs(ws, (held) => withoutJob(held, file))} />
+      <!-- Each job has its own line: what one says when it is gone is not said of the next. -->
+      {#key made.job}<ScheduledJob {ws} {made} ongone={() => forgetJob(person, ws, file, made)} />{/key}
     {/snippet}
   </Lazy>
 {/snippet}
@@ -1304,7 +1342,10 @@
             <p class="sqlx-ok" role="status" aria-live="polite">{m.opening({ name: nameOf(file) })}</p>
           {:else if noCompute && !reopened}
             {#snippet add()}
-              <a class="k-btn k-btn--primary" href={resolve("/(app)/w/[ws]/computes/new", { ws })}>{m.newCompute()}</a>
+              <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, with a search part -->
+              <a class="k-btn k-btn--primary" href={`${resolve("/(app)/w/[ws]/computes", { ws })}?new=1`}>
+                {m.newCompute()}
+              </a>
             {/snippet}
             {@const mayAdd = caps.data?.create.includes("compute") ?? false}
             <Empty
@@ -1510,14 +1551,14 @@
         <span>{waitsOn.text}</span>
       {:else}
         <span class="k-badge k-badge--info">{m.running()}</span>
-        <span>{progressText(s, compute?.state)}</span>
+        <span>{progressText(s, usable.data?.items ?? [])}</span>
       {/if}
       {#if s}<span class="muted">{m.elapsed({ time })}</span>{/if}
     </p>
     <!-- Outside the status line: the engine's last log lines can be long, and are not read out on every change. -->
     {#if waitsOn?.reason}<p class="sqlx-why">{waitsOn.reason}</p>{/if}
     {#if !waitsOn || waitsOn.view.busy}
-      <progress aria-label={waitsOn?.text ?? progressText(s, compute?.state)}></progress>
+      <progress aria-label={waitsOn?.text ?? progressText(s, usable.data?.items ?? [])}></progress>
     {/if}
   </div>
 {/snippet}

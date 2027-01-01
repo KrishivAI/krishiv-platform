@@ -1,0 +1,15 @@
+{
+  "nextAt": "Next backup: {time}.",
+  "nextLate": "A backup was due at {time}. It is made when the backup worker runs again.",
+  "off": "No backup is made on a schedule. “Back up now” still works.",
+  "cronMissing": "Write when backups are made, for example “0 2 * * *”.",
+  "zone": "Time zone",
+  "keepHelp": "From 1 to 90. Older backups are deleted, but none that is younger than seven days, and a lower number takes effect after seven days. Backups made before an upgrade are not counted.",
+  "keepInvalid": "Write a whole number from 1 to 90.",
+  "targetGone": "{name} (no longer in the host's settings)",
+  "targetHelp": "This install's object store protects against a mistake or a bad upgrade, not against losing the machine. More places are added on the host, in “platformd.toml”.",
+  "sameMachine": "Lost if this machine is lost.",
+  "save": "Save",
+  "scheduleTitle": "Change the schedule",
+  "repeat": "How often"
+}

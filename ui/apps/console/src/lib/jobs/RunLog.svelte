@@ -4,7 +4,7 @@
 <script lang="ts">
   import { untrack } from "svelte";
   import * as m from "#lib/i18n/gen/jobs-run.ts";
-  import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -66,7 +66,13 @@
   });
 
   const clock = $derived(
-    new Intl.DateTimeFormat(locale(), { hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" }),
+    new Intl.DateTimeFormat(locale(), {
+      timeZone: timeZone(),
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+    }),
   );
   function at(iso: string | undefined): string {
     const ms = Date.parse(iso ?? "");

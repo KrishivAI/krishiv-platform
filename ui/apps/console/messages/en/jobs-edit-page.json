@@ -2,6 +2,5 @@
   "editRunAs": "Runs execute as {who}.",
   "editTitle": "Edit {name}",
   "editSub": "Saving makes version {next}.",
-  "editConflict": "Someone saved this job while you were editing. Your changes are still here: check them against version {current} on the job's page, then save again.",
   "managedLink": "See the projects"
 }

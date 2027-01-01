@@ -29,10 +29,10 @@ test("the button opens the panel, the address keeps it, and closing gives the bu
   page,
 }) => {
   const { stubs } = await open(page, SALES_PAGE);
-  const button = page.getByRole("button", { name: "History", exact: true });
-  await expect(button).toHaveAttribute("aria-expanded", "false");
+  const button = page.getByRole("button", { name: "More actions: Sales" });
   expect(stubs.sent.some((s) => s.path === `${BASE}/versions`)).toBe(false);
   await button.click();
+  await page.getByRole("menuitem", { name: "History" }).click();
   await expect(panel(page)).toBeVisible();
   await expect(page).toHaveURL(HISTORY_PAGE);
   await expect(versions(page)).toHaveCount(5);
@@ -51,7 +51,8 @@ test("the panel's code does not load: the dashboard stays, and a reload opens th
   // The panels' own code has come before anything is refused.
   await expect(page.locator("[aria-busy=true]")).toHaveCount(0);
   chunks.failing = true;
-  await page.getByRole("button", { name: "History", exact: true }).click();
+  await page.getByRole("button", { name: "More actions: Sales" }).click();
+  await page.getByRole("menuitem", { name: "History" }).click();
   await expect(page.getByRole("heading", NOT_LOADED)).toBeInViewport();
   expect(chunks.refused).toBeGreaterThan(0);
   await expect(tile).toBeVisible();
@@ -74,12 +75,12 @@ test("the newest version shows what the last save changed, in the dashboard's wo
   await expect(versions(page).nth(2)).toContainText("Before the new regions");
   await expect(panel(page).getByRole("heading", { level: 3 })).toHaveText([
     /^time_range\s*Changed$/,
-    /^Panel “Orders by day”: source\.sql\s*Changed$/,
-    /^Panel “Margin”\s*Added$/,
+    /^Chart “Orders by day”: source\.sql\s*Changed$/,
+    /^Chart “Margin”\s*Added$/,
     /^Filter “country”\s*Removed$/,
-    /^Panels\s*New order$/,
+    /^Charts\s*New order$/,
   ]);
-  const sql = panel(page).getByRole("region", { name: "Change of Panel “Orders by day”: source.sql" });
+  const sql = panel(page).getByRole("region", { name: "Change of Chart “Orders by day”: source.sql" });
   await expect(sql.locator(".gap")).toHaveCount(1);
   await expect(sql.locator(".del")).toHaveText("WHERE placed_at > current_date - 1");
   await expect(sql.locator(".add")).toHaveCount(2);
@@ -109,7 +110,7 @@ test("the address opens a version, and another filter keeps it open", async ({ p
   const { diffs } = await open(page, `${HISTORY_PAGE}&version=3`);
   await expect(versions(page).nth(2)).toHaveAttribute("aria-expanded", "true");
   await expect.poll(diffs).toEqual(["2-3"]);
-  await page.getByRole("button", { name: "Last 24 h" }).click();
+  await page.getByRole("combobox", { name: "Period" }).selectOption({ label: "Last 24 h" });
   await expect(page).toHaveURL(`${SALES_PAGE}?range=last_24h&history=1&version=3`);
   await expect(versions(page).nth(2)).toHaveAttribute("aria-expanded", "true");
 });
@@ -129,7 +130,7 @@ test("a reader compares versions, each with the name of who saved it, and is off
 test("another filter keeps the panel open", async ({ page }) => {
   await open(page, HISTORY_PAGE);
   await expect(versions(page)).toHaveCount(5);
-  await page.getByRole("button", { name: "Last 24 h" }).click();
+  await page.getByRole("combobox", { name: "Period" }).selectOption({ label: "Last 24 h" });
   await expect(page).toHaveURL(`${SALES_PAGE}?range=last_24h&history=1`);
   await expect(versions(page)).toHaveCount(5);
 });
@@ -173,7 +174,8 @@ test("a save by somebody else stops the restore and is said", async ({ page }) =
   const before = reads();
   await panel(page).getByRole("button", { name: "Restore this version" }).click();
   await expect(panel(page).getByRole("alert")).toContainText("Somebody saved in the meantime");
-  expect(reads()).toBeGreaterThan(before);
+  // The page says it first and then reads the dashboard again.
+  await expect.poll(reads).toBeGreaterThan(before);
   await expect(panel(page).getByRole("button", { name: "Restore this version" })).toBeEnabled();
 });
 

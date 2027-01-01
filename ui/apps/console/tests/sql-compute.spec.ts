@@ -38,6 +38,29 @@ test("a statement that waits for a failed compute says so, with the reason, on e
   await expect.poll(() => why.evaluate((el) => el.getBoundingClientRect().bottom <= window.innerHeight + 1)).toBe(true);
 });
 
+test("a statement whose compute cannot start yet says what it waits for, on every screen", async ({ page }) => {
+  const message = "the backend is unavailable: port_range_exhausted";
+  // The list as read before the run: the compute is stopped, and only a later read knows why it waits.
+  const answers = computesWith({ state: "stopped" });
+  await open(
+    page,
+    { run: () => statement("pending"), state: () => statement("pending", { compute_start_seconds: 20 }) },
+    answers,
+  );
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  const part = page.locator(".sqlx-res");
+  await expect(part.getByRole("status")).toContainText("Starting default, about 20 s");
+  Object.assign(
+    answers,
+    computesWith({ state: "starting", start_waiting: { reason: "backend_unavailable", message, since: NOW } }),
+  );
+  await expect(part.getByRole("status")).toContainText(
+    "Starting default. This server already runs as many computes as it can. Stop another one.",
+  );
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeVisible();
+  await fitsEverywhere(page, part);
+});
+
 test("a statement whose compute restarts after a failure says so and keeps its progress bar", async ({ page }) => {
   await open(
     page,

@@ -4,8 +4,8 @@ description: "Write and run SQL in the Krishiv console: the editor and its saved
 
 # SQL editor and queries
 
-The **SQL editor** runs statements on a compute of the workspace and shows their rows. **Queries** lists the
-statements that ran, from the editor and from everywhere else.
+The **SQL editor** runs statements on a compute of the workspace and shows their rows. **Activity** lists
+the statements that ran, from the editor and from everywhere else.
 
 The SQL itself is the engine's, which follows Spark SQL: see the
 [Spark SQL reference](https://spark.apache.org/docs/latest/sql-ref.html).
@@ -45,7 +45,7 @@ default. A run uses the values in the fields. A schedule keeps the values it was
 
 ### Schedule a query
 
-A schedule is a job, so **Schedule** shows only when the server has Jobs open.
+A schedule is a job, so **Schedule** shows only when the server has Jobs open and you may create a job in the workspace.
 
 **Schedule** makes a job that runs the text you see. Give it a name, choose when it runs, and the window shows the next
 times before you confirm. Later changes to the text do not change the job.
@@ -75,7 +75,7 @@ A statement sent to a stopped compute starts it and waits. While it waits, the r
 
 | What you see                         | What it means                                                                                                                                         |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starting                             | The compute is starting. The usual time shows when it is known                                                                                        |
+| Starting                             | The compute is starting. The usual time shows when it is known; when it cannot start yet, the line says what it waits for                             |
 | Waiting for the compute              | The statement is queued                                                                                                                               |
 | The compute failed and is restarting | The platform is starting it again. The statement waits                                                                                                |
 | The compute failed                   | It could not start or it stopped. The reason is shown below, and the statement still waits. **Cancel** ends it, and you can run it on another compute |
@@ -127,10 +127,11 @@ audit log.
 **Chart** draws the rows, **Plan** shows the physical plan once the query's record is written, and **Messages** the
 statement's steps with their times and figures. **Rows** leads back to the result.
 
-A failed statement says what went wrong. When the engine names the place, the line is marked in the editor and a button
+A failed statement has the engine's reason as its title, and below it the line, the rest of the message and the names it
+may have meant. When the engine names the place, the line is marked in the editor and a button
 goes to it. For a division by zero the button is **Use try_divide**: it rewrites that division as `try_divide(a, b)`,
 which gives an empty value where the divisor is zero. Run the statement again to use it; `Ctrl Z` takes the change
-back. **Details for support** holds the error class and the support id.
+back. A plan that cannot be read says so in its title, with the reason below. **Details for support** holds the error class and the support id, here and where a plan cannot be read.
 
 On a phone the same menu has **Choose the compute**, which shows the choice again after a run.
 
@@ -184,10 +185,10 @@ switching it on again brings none back.
 
 ## Queries
 
-**Queries** lists what is running or queued, then the finished queries, from the SQL editor, notebooks, job runs, BI
-tools and agents. You see your own. With **Monitor** on a compute you also see everyone's queries there.
+**Activity**, on its tab **Queries**, lists what is running or queued, then the finished queries, from the SQL editor,
+notebooks, job runs, BI tools and agents. You see your own. With **Monitor** on a compute you also see everyone's queries there.
 
-- Filter by person, status, compute, source and time: the last hour, 24 hours, 7 days or 30 days.
+- In a wide window, search for a person, table or job, or choose **Only problems**.
 - **Cancel** ends a running or queued query.
 - The text of a query is kept with its values masked: `WHERE region = 'EMEA'` shows as `WHERE region = ?`. This holds
   for your own queries too. Comments are left out.

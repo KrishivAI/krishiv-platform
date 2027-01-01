@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The create and edit form (wireframe compute-edit.html): name, size (the admin's list),
+<!-- The edit form (wireframe compute-edit.html): name, size (the admin's list),
      idle stop (30 min by default; Never says it runs until stopped), then a closed section with the engine channel
      or pin, limits and the backend (local process or Docker in phase 1), and the cost panel (cloud: credits an hour
      and the most a day). An edit keeps name, size and backend. "Who may use
@@ -8,7 +8,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
-  import { CHANNELS, fieldOfError, validate, type FieldErrors, type FormValues } from "#lib/computes/form.ts";
+  import { CHANNELS, refusedField, validate, type FieldErrors, type FormValues } from "#lib/computes/form.ts";
   import { IDLE_CHOICES, minutesText, price, sizeLine, type ComputeSize } from "#lib/computes/model.ts";
   import * as shared from "#lib/i18n/gen/compute-state.ts";
   import * as m from "#lib/i18n/gen/computes.ts";
@@ -22,7 +22,6 @@
   let {
     values = $bindable(),
     sizes,
-    editing,
     initial,
     busy,
     error,
@@ -32,7 +31,6 @@
   }: {
     values: FormValues;
     sizes: readonly ComputeSize[];
-    editing: boolean;
     /** An edit's values as it opened: a limit left as it was is not checked again (`validate`). */
     initial?: FormValues;
     busy: boolean;
@@ -47,13 +45,11 @@
 
   const id = $props.id();
   let tried = $state(false);
-  const checked = $derived(validate(values, editing, initial));
+  const checked = $derived(validate(values, initial));
   const server = $derived.by((): FieldErrors => {
     if (!(error instanceof ApiError)) return {};
-    const field = fieldOfError(error.code);
+    const field = refusedField(error);
     if (!field) return {};
-    if (error.code === "KRISHIV_COMPUTE_NAME_TAKEN") return { name: fm.nameTaken() };
-    if (error.code === "KRISHIV_COMPUTE_NAME_RESERVED") return { name: fm.nameReserved() };
     return { [field]: error.message };
   });
   const errors = $derived<FieldErrors>({ ...(tried ? checked : {}), ...server });
@@ -92,7 +88,7 @@
   {notice}
   {busy}
   disabled={usable.length === 0}
-  action={busy ? (editing ? fm.saving() : fm.creating()) : editing ? fm.save() : fm.create()}
+  action={busy ? fm.saving() : fm.save()}
   moreTitle={fm.more()}
   moreSummary={summary}
   asideTitle={fm.costTitle()}
@@ -102,28 +98,10 @@
   <section class="k-panel" aria-labelledby="{id}-basics">
     <div class="k-panel-head"><h2 id="{id}-basics">{fm.basics()}</h2></div>
     <div class="k-panel-body stack">
-      {#if !editing}
-        <Field label={fm.name()} help={fm.nameHelp()} error={errors.name}>
-          {#snippet control(at)}
-            <input
-              class="k-input mono"
-              {...at}
-              bind:value={values.name}
-              autocomplete="off"
-              spellcheck="false"
-              maxlength="63"
-            />
-          {/snippet}
-        </Field>
-      {/if}
-      <Field
-        label={m.size()}
-        help={editing ? fm.sizeHelpEdit() : fm.sizeHelp()}
-        error={usable.length === 0 ? fm.noSizes() : errors.size}
-      >
+      <Field label={m.size()} help={fm.sizeHelpEdit()} error={usable.length === 0 ? fm.noSizes() : errors.size}>
         {#snippet control(at)}
           <span class="k-select-wrap">
-            <select class="k-select" {...at} bind:value={values.size} disabled={editing || usable.length === 0}>
+            <select class="k-select" {...at} bind:value={values.size} disabled>
               {#each usable as s (s.name)}
                 {@const line = sizeLine(s.name, sizes, locale())}
                 {@const p = price(s)}
@@ -145,7 +123,10 @@
     <Radios
       label={m.engineChannel()}
       help={fm.engineHelp()}
-      options={[...CHANNELS, "pin" as const].map((c) => ({ value: c, label: channelLabel(c) }))}
+      options={[...CHANNELS, "pin" as const].map((c) => ({
+        value: c,
+        label: channelLabel(c),
+      }))}
       bind:value={values.channel}
     />
     {#if values.channel === "pin"}
@@ -174,7 +155,7 @@
         { value: "docker", label: m.backendDocker() },
       ]}
       bind:value={values.backend}
-      disabled={editing}
+      disabled
     />
   {/snippet}
 

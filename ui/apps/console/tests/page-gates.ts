@@ -10,7 +10,7 @@
 // once); a new area gets a file of its own. This file holds no pages, so two features never edit the same list.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { NOW, stubApi, WORKSPACE, type Overrides } from "./stubs";
+import { NOW, ONE_WORKSPACE, stubApi, WORKSPACE, type Overrides } from "./stubs";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading: its chunk is no stubbed call, so
@@ -41,7 +41,6 @@ const MIN_TARGET = 40; // U6: a control under 40 px fails (44 px goal)
 const PSEUDO = /^\[.*\]$/;
 // The name of the only workspace, as a word of its own.
 const NAME = new RegExp(`(?<![\\w/.@-])${WORKSPACE.name}(?![\\w/.@-])`);
-const ONE_WORKSPACE = { "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } } };
 
 async function open(
   page: Page,
@@ -216,6 +215,18 @@ async function violations(page: Page, found: Violation[]): Promise<string[]> {
   return out;
 }
 
+/** Resizes the window and waits until the page was told: `innerWidth` is new a frame or two before the `resize` event,
+ *  and until then no listener or observer of the page has seen the new size. */
+async function resize(page: Page, width: number, height: number): Promise<void> {
+  const now = page.viewportSize();
+  if (now?.width === width && now.height === height) return;
+  const told = await page.evaluateHandle(() => ({
+    resize: new Promise<void>((done) => addEventListener("resize", () => done(), { once: true })),
+  }));
+  await page.setViewportSize({ width, height });
+  await told.evaluate((t) => t.resize);
+}
+
 export function pageGates(pages: GatedPage[]): void {
   for (const { path, ready, longReady, controls, part, overrides } of pages) {
     for (const theme of THEMES) {
@@ -227,7 +238,7 @@ export function pageGates(pages: GatedPage[]): void {
           test("nothing off-screen, clipped or overlapping; the page fills its area", async ({ page }) => {
             const problems = await open(page, path, ready, overrides, part);
             for (const [width, height] of sizes) {
-              await page.setViewportSize({ width, height });
+              await resize(page, width, height);
               // Two frames: the resize's own layout, then what a resize listener changed.
               await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
               expect([...(await layoutProblems(page)), ...(await screenProblems(page))], `${width}x${height}`).toEqual(
@@ -306,36 +317,42 @@ export function pageGates(pages: GatedPage[]): void {
 
     test(`${path} keyboard: every control in order, visibly, then out of the page`, async ({ page }) => {
       await open(page, path, ready, overrides, part);
-      const focusable = await page.evaluate(() => {
-        const CONTROL = "a[href], button, input, select, textarea, summary, [tabindex]";
-        // A shadow host whose content takes the focus (the SQL editor's CodeMirror, UI16) is one stop of its own.
-        const els = [...document.querySelectorAll<HTMLElement>("*")].filter(
-          (e) => e.matches(CONTROL) || !!e.shadowRoot?.querySelector('[contenteditable="true"], [tabindex]'),
-        );
-        return (
-          els
-            .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
-            // A radio group is one stop: its checked radio (arrow keys move inside it).
-            .filter(
-              (e) =>
-                !(e instanceof HTMLInputElement && e.type === "radio" && e.name && !e.checked) ||
-                !document.querySelector(`input[type=radio][name="${e.name}"]:checked`),
-            )
-            .map((e, i) => {
-              e.dataset.kbIndex = String(i);
-              return `${e.tagName.toLowerCase()} ${e.ariaLabel ?? e.textContent.trim().slice(0, 40)}`;
-            })
-        );
-      });
-      expect(focusable, focusable.join("\n")).toHaveLength(controls);
+      let focusable: string[] = [];
+      // What a list loads late (the settings a person may open) is there before the count is right.
+      await expect(async () => {
+        focusable = await page.evaluate(() => {
+          const CONTROL = "a[href], button, input, select, textarea, summary, [tabindex]";
+          // A shadow host whose content takes the focus (the SQL editor's CodeMirror, UI16) is one stop of its own.
+          const els = [...document.querySelectorAll<HTMLElement>("*")].filter(
+            (e) => e.matches(CONTROL) || !!e.shadowRoot?.querySelector('[contenteditable="true"], [tabindex]'),
+          );
+          return (
+            els
+              .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
+              // What is inert is shown and takes no focus: a chart while its dashboard is changed.
+              .filter((e) => !e.closest("[inert]"))
+              // A radio group is one stop: its checked radio (arrow keys move inside it).
+              .filter(
+                (e) =>
+                  !(e instanceof HTMLInputElement && e.type === "radio" && e.name && !e.checked) ||
+                  !document.querySelector(`input[type=radio][name="${e.name}"]:checked`),
+              )
+              .map((e, i) => {
+                e.dataset.kbIndex = String(i);
+                return `${e.tagName.toLowerCase()} ${e.ariaLabel ?? e.textContent.trim().slice(0, 40)}`;
+              })
+          );
+        });
+        expect(focusable, focusable.join("\n")).toHaveLength(controls);
+      }).toPass({ timeout: 10_000 });
       const seen: string[] = [];
       // The ring is what focus changes: each stop's outline and shadow (and those of the frames around a shadow host's
       // editable content, up to the host) are read before the Tab and after it. A shadow that is always there is no ring.
       type Ring = { on: boolean; key: string };
       type RingWindow = { __ring: (e: Element) => Ring[] };
       await page.evaluate(() => {
-        const sig = (e: Element): Ring => {
-          const s = getComputedStyle(e);
+        const sig = (e: Element, part?: string): Ring => {
+          const s = getComputedStyle(e, part);
           return {
             on: (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== "none",
             key: [s.outlineStyle, s.outlineWidth, s.outlineColor, s.boxShadow].join("|"),
@@ -348,7 +365,8 @@ export function pageGates(pages: GatedPage[]): void {
             chain.push(inner);
             inner = inner.parentElement;
           }
-          return chain.map(sig);
+          // A link or button that covers its row has the ring on what covers it.
+          return [...chain.map((e) => sig(e)), sig(el, "::after")];
         };
       });
       for (let i = 0; i < focusable.length; i++) {

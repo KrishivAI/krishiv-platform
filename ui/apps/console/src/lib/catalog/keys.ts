@@ -35,6 +35,8 @@ export const catalogKeys = {
   connectorManifest: (ws: string, kind: string) => ["w", ws, "connector", "one", kind] as const,
   connectionCapabilities: (ws: string, con: string) => ["w", ws, "connection", "one", con, "capabilities"] as const,
   connectionSessions: (ws: string, con: string) => ["w", ws, "connection", "one", con, "sessions"] as const,
+  /** The replication slots of every connection: the route lists the workspace's. */
+  slots: (ws: string) => ["w", ws, "connection", "slots"] as const,
   foreign: (ws: string, cat: string, ...parts: string[]) => ["w", ws, "catalog", "foreign", cat, ...parts] as const,
   // `branch` is the subject type of `branch.created` and `branch.discarded`. A table's list is under the same root.
   branchAll: (ws: string) => ["w", ws, "branch"] as const,
@@ -48,6 +50,10 @@ export const catalogKeys = {
    * The volumes the Files page found. Not under `object`: every change of any object would walk all schemas again.
    */
   places: (ws: string) => ["w", ws, "volume", "places"] as const,
+  /** The tables a file's rows can go into, found as the places are. */
+  tables: (ws: string) => ["w", ws, "volume", "tables"] as const,
+  /** The schemas a new volume can go in. */
+  rooms: (ws: string) => ["w", ws, "volume", "rooms"] as const,
   /** Every folder of a volume, for an upload that ends while another folder is open. */
   filesAll: (ws: string, vol: string) => ["w", ws, "volume", "files", vol] as const,
   files: (ws: string, vol: string, prefix: string) => ["w", ws, "volume", "files", vol, prefix] as const,

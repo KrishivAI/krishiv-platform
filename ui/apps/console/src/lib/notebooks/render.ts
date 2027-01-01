@@ -11,7 +11,13 @@ import { type Block, markdown } from "./markdown.ts";
 export const TABLE_ROWS = 1000;
 
 export type Rendering =
-  | { kind: "table"; columns: string[]; rows: (string | null)[][]; total: number }
+  | {
+      kind: "table";
+      columns: string[];
+      /** Each column's type, "" where the output does not say. */ types: string[];
+      rows: (string | null)[][];
+      total: number;
+    }
   | { kind: "image"; src: string; width?: number; height?: number; alt: string }
   | { kind: "markdown"; blocks: Block[] }
   | { kind: "text"; text: string }
@@ -51,7 +57,8 @@ export function tableOf(v: unknown, meta: unknown): Extract<Rendering, { kind: "
     );
   const k = isRecord(meta) && isRecord(meta.krishiv) ? meta.krishiv : undefined;
   const total = Math.max(positive(k?.total_rows) ?? 0, v.data.length);
-  return { kind: "table", columns, rows, total };
+  const types = v.schema.fields.map((f) => (isRecord(f) && typeof f.type === "string" ? f.type : ""));
+  return { kind: "table", columns, types, rows, total };
 }
 
 const BASE64 = /^[A-Za-z0-9+/\s]*={0,2}\s*$/;

@@ -43,11 +43,11 @@
   const labelled = new Compartment();
 
   const theme = EditorView.theme({
-    "&": { color: "var(--syn-base)", backgroundColor: "var(--bg-subtle)", fontSize: "var(--editor-size)" },
+    "&": { color: "var(--syn-base)", backgroundColor: "transparent", fontSize: "var(--editor-size)" },
     ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "22px" },
-    ".cm-content": { caretColor: "var(--text)", padding: "8px 0", minHeight: "22px" },
-    ".cm-line": { padding: "0 12px" },
-    "&:focus-within, &.cm-focused": { outline: "2px solid var(--focus)", outlineOffset: "-2px" },
+    ".cm-content": { caretColor: "var(--text)", padding: "0", minHeight: "22px" },
+    ".cm-line": { padding: "0" },
+    "&:focus-within, &.cm-focused": { outline: "none" },
     ".cm-cursor": { borderLeftColor: "var(--text)" },
     ".cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection": {
       backgroundColor: "color-mix(in srgb, var(--accent) 28%, transparent)",

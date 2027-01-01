@@ -17,11 +17,12 @@ pub struct RunRequest {
     pub text: String,
     /// The compute's name.
     pub compute: String,
-    /// The session's current catalog. Engine 0.3.2 refuses a statement with it: name tables in full
-    /// (`catalog.schema.table`).
+    /// The session's current catalog, where `schema.table` is looked up. A compute on an engine before 0.4.0 refuses a
+    /// statement with it.
     #[serde(default)]
     pub catalog: Option<String>,
-    /// The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.
+    /// The session's current schema, where a table's name alone is looked up: a schema of `catalog`. A compute on an
+    /// engine before 0.4.0 refuses a statement with it.
     #[serde(default)]
     pub schema: Option<String>,
     /// The statement's parameters by name: each `:name` marker's value under its name, bound by the engine as a
@@ -37,6 +38,10 @@ pub struct RunRequest {
     #[serde(default)]
     #[schema(min_length = 1, max_length = 128)]
     pub query_tag: Option<String>,
+    /// The statement may only read, whatever you may do: one that would change anything is refused and changes
+    /// nothing.
+    #[serde(default)]
+    pub read_only: bool,
     /// Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
     #[serde(default)]
     pub wait_timeout: Option<u32>,
@@ -55,6 +60,7 @@ impl std::fmt::Debug for RunRequest {
                 &self.positional_parameters.as_ref().map(Vec::len),
             )
             .field("query_tag", &self.query_tag)
+            .field("read_only", &self.read_only)
             .field("wait_timeout", &self.wait_timeout)
             .finish()
     }

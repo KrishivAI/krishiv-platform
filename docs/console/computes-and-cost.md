@@ -9,8 +9,11 @@ A compute is an engine server that runs your statements. **Computes** in the con
 
 ## The list of computes
 
-Each row shows the compute's state, its size, how many queries run and wait, when it stops by itself, its engine
-version and this month's use. You can filter by name, state and kind. A compute you may not use is not in the list.
+Each row shows a compute's name, what it does now, such as "Running, 2 queries now", and the letter of its size. Choose
+a row for its details: the size, when it stops by itself, this month's use, who can use it and the queries that run on
+it now. They open beside the list, or as a page of their own on a phone. **Start**, **Stop** and **Change** are there,
+for those who may do that, and **All details** opens the compute's page with its events, sessions and settings. A
+compute you may not use is not in the list.
 
 | State | What it means |
 |---|---|
@@ -28,44 +31,48 @@ version and this month's use. You can filter by name, state and kind. A compute 
 Creating one needs `CREATE COMPUTE` on the workspace, which the roles operator and admin have. You own what you create.
 A new compute is stopped until you start it.
 
-Choose **New compute** on the list. The name, the size and the idle stop come first. The other settings are in the
-section **Engine, limits and where it runs**, which is closed at first and says in its title line what is set in it. It
-opens by itself when a setting in it needs correcting. Some settings have a help button next to them. **What it costs**
-shows the price of the size, if the install has one.
+One compute is enough to start with. While there is only one that you may use, the console uses it without asking: the
+job form and a dashboard's settings name it and show no list to choose from. Use a second compute to keep jobs away
+from people's queries. You create it here, on **Computes**, and nowhere else in the console. As soon as there are two,
+the pages let you choose.
+
+Choose **New compute** on the list. The window asks for three things, and the compute is made with the engine's defaults
+for the rest.
 
 | Setting | Values |
 |---|---|
 | Name | 1 to 63 lower-case letters, digits and dashes, starting with a letter and not ending with a dash. `default` is taken by the compute that setup made |
-| Size | XS (4 CPU cores, 16 GiB of memory), S (8, 32), M (16, 64), L (32, 128) or XL (64, 256) |
-| Stop when idle for | 15 minutes, 30 minutes (the default) or 1 hour, or never |
-| Engine | A channel (stable, long-term support or preview), or a version you pin, such as `0.4` or `0.4.0` |
-| Queries at once | A whole number. Empty means the engine's default |
-| Memory per query, GiB | A number with up to 3 decimals. Empty means the engine's default |
-| Time limit per query, minutes | A number with up to 3 decimals that comes to whole seconds: 1.5 is 90 seconds. Empty means the engine's default |
-| Runs as | A local process or a Docker container, as far as the install offers them |
+| Size | XS (4 CPU cores, 16 GiB of memory), S (8, 32), M (16, 64), L (32, 128) or XL (64, 256), as far as the install offers them, with the price of an hour if the install has one |
+| Stops when idle for | 15 minutes, 30 minutes (the default) or 1 hour, or never |
 
 On an install on one machine a size is a plan and not a limit: the engine keeps its queries within 80% of the size's
 memory, but nothing stops its process from using more. See [What an install starts](../reference/install.md).
 
-You can edit these later, except the name, the size and **Runs as**. A new engine version or new limits are used from
-the next restart.
+**Change** in the details sets another size or idle stop. A running compute starts again with the new size, and queries
+that run at that moment may be lost. **Engine and limits** in the same window opens a page for the other settings:
+
+| Setting | Values |
+|---|---|
+| Engine | A channel (stable, long-term support or preview), or a version you pin, such as `0.4` or `0.4.0` |
+| Queries at once | A whole number. Empty means the engine's default |
+| Memory per query, GiB | A number with up to 3 decimals. Empty means the engine's default |
+| Time limit per query, minutes | A number with up to 3 decimals that comes to whole seconds: 1.5 is 90 seconds. Empty means the engine's default |
+
+A new engine version or new limits are used from the next restart. The name cannot be changed. Whether a compute is a
+local process or a Docker container is set through the API when it is made (`backend`); the console leaves it to the
+install.
 
 If someone else changed the compute while you were typing, **Save** tells you so. A setting that only they changed now
 shows their value. For a setting you both changed, the form keeps yours and names theirs: check it, then save again.
-
-To change the size, the console names the command `krishiv compute resize`. The command line tool does not have this
-command yet. The API does: `POST /api/v1/w/{ws}/computes/{compute}:resize`.
 
 ## Start, stop and delete
 
 | Action | Needs | What happens |
 |---|---|---|
 | Start | `RUN` | The compute starts |
-| Stop | `MANAGE` | Running queries get up to 5 minutes to finish. It then stays stopped until someone chooses **Start** |
-| Edit | `MANAGE` | The new settings are saved. A new engine version or new limits wait for the next restart |
-| Delete | `MANAGE` | You type the name to confirm. Running queries get up to 5 minutes to finish, and the name is free at once |
-
-A query still running after those 5 minutes is ended.
+| Stop | `MANAGE` | Running queries get a short time to finish and are then ended. Open results are lost. It stays stopped until someone chooses **Start** |
+| Change | `MANAGE` | The new settings are saved. A new engine version or new limits wait for the next restart |
+| Delete | `MANAGE` | You type the name to confirm. Running queries get a short time to finish and are then ended. Open results are lost. A registered server itself goes on with its queries: only its entry in Krishiv goes away. The name is free at once, except `default`, which cannot be used again |
 
 > **Draft.** A running compute does not see a catalog that was made after it started. Choose **Stop**, then **Start**, to
 > use the new catalog in SQL.
@@ -75,6 +82,14 @@ not.
 
 A start can be refused, for example because the install has no room for one more compute, or because the engine failed
 several times in a row. The console gives the reason.
+
+A start that waits, for example because the backend cannot be reached, is tried again until its time is up. The
+compute's line in the list says what it waits for. "This server already runs as many computes as it can" means that
+every port for computes is taken: stop another compute. The server's own words are in the details, under **Details for
+support**, in the compute's events and in the field `start_waiting` of the API.
+
+After an upgrade a compute can be set to an engine version that the new release does not have. It starts on the release's
+engine, and its page says so: "Set to 0.4, runs 0.5.1: this release has no 0.4".
 
 The **Connect** panel on a compute's page has the settings for PySpark, JDBC, Flight SQL and MCP. On an install on one
 machine, drivers cannot reach a compute yet; see [What an install starts](../reference/install.md).
@@ -145,8 +160,9 @@ show hours only, and a budget can only be in core hours.
 
 ### Advice on compute sizes
 
-`GET /api/v1/w/{ws}/usage/size-advice` names the computes that look too small or too large for the queries of the last
-14 full days, in UTC. Only workspace admins can ask. It changes nothing: you decide, and you change the size yourself.
+**Advice on sizes**, on the Usage page, names the computes that look too small or too large for the queries of the last
+14 full days, in UTC. Only workspace admins see it, and only while there is advice. It changes nothing: you decide, and
+you change the size yourself on the compute's page. The API gives the same with `GET /api/v1/w/{ws}/usage/size-advice`.
 
 | Advice | When |
 |---|---|
@@ -155,7 +171,7 @@ show hours only, and a budget can only be in core hours.
 
 - Each advice has the figures behind it. With a [cost rate](../reference/settings.md#cost-rates) for both sizes it also
   says what the change saves at most, or costs, in 30 days. A smaller compute can take longer for the same work.
-- A compute that is not in the answer has no advice. That does not mean that its size is right.
+- A compute that is not listed has no advice. That does not mean that its size is right.
 - There is no advice for a compute with fewer than 100 queries or queries on fewer than 5 days, with figures missing
   for more than 5% of its queries, that had another size in those days, or that ran a pipeline. The same goes for
   registered and serverless computes, the computes of job runs, and a workspace that keeps its query history for less

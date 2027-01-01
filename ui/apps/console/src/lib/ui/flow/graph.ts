@@ -2,9 +2,20 @@
 // Copyright 2026 Krishiv AI
 // Where the cards and lines of a graph go: a column per step, each card one column after the last card that leads to
 // it. A line over several columns has a place in each, so that it goes between the cards and not behind them.
+import type { IconName } from "../icons.ts";
 import type { State } from "./state.ts";
 
-export type GraphNode = { id: string; title: string; under?: string; state?: State; href?: string };
+export type GraphNode = {
+  id: string;
+  title: string;
+  under?: string;
+  state?: State;
+  href?: string;
+  /** What it is, for a node without a state. */
+  icon?: IconName;
+  /** Something in it is wrong; `under` says so in words. */
+  tone?: "err";
+};
 /** `to` comes after `from`; `label` says when, if it is not the usual rule. */
 export type GraphEdge = { from: string; to: string; label?: string };
 

@@ -228,7 +228,7 @@ test.describe("rows of a statement that still runs", () => {
       },
     });
     await start(page);
-    await expect(page.getByText("Division by zero.")).toBeVisible();
+    await expect(page.getByRole("alert").getByRole("heading", { name: "Division by zero", exact: true })).toBeVisible();
     await expect(page.getByText("The next rows could not be read.")).toHaveCount(0);
     await expect(gridOf(page)).toHaveCount(0);
   });
@@ -282,7 +282,9 @@ test.describe("rows of a statement that still runs", () => {
       result: () => pageError(422, "KRISHIV_STATEMENT_TYPE_NOT_SHOWN", "Cast column v to string.", "invalid"),
     });
     await start(page);
-    await expect(page.getByText("Cast column v to string.")).toBeVisible();
+    await expect(
+      page.getByRole("alert").getByRole("heading", { name: "Cast column v to string", exact: true }),
+    ).toBeVisible();
     await expect(page.getByRole("button", { name: "Try again" })).toHaveCount(0);
     await page.waitForTimeout(1500);
     expect(reads(calls)).toHaveLength(1);

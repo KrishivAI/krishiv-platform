@@ -6,5 +6,6 @@ pub(super) const ROWS: &[(&str, &str)] = &tables![
     "external_locations",
     "storage_credentials",
     "cdc_slots",
+    "connection_tasks",
     "connections",
 ];

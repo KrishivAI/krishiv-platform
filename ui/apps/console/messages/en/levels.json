@@ -1,0 +1,7 @@
+{
+  "levelUse": "Can use",
+  "levelView": "Can view",
+  "levelRun": "Can run",
+  "levelEdit": "Can edit",
+  "levelManage": "Can manage"
+}
