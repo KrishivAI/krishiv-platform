@@ -2411,6 +2411,7 @@ async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() 
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
