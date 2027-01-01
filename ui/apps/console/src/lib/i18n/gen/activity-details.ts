@@ -58,4 +58,3 @@ export const gone = (): string => msg("activity-details", "gone", "It is not her
 export const goneBody = (): string => msg("activity-details", "goneBody", "It was removed, or you may not see it now.");
 export const reported = (): string => msg("activity-details", "reported", "Reported by the compute");
 export const gotTo = (): string => msg("activity-details", "gotTo", "Was given");
-export const answeredBefore = (): string => msg("activity-details", "answeredBefore", "Somebody else has answered it.");
