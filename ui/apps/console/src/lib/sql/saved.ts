@@ -5,7 +5,7 @@
 // KRISHIV_FILE_CHANGED`: the tab stops saving and says "Changed since you opened it"; nothing is written over
 // another's change without the person's word. No browser framework here, so the controller is tested with plain
 // timers.
-import { sameSession } from "#lib/person.ts";
+import { samePerson, sameSession } from "#lib/person.ts";
 
 /** The volume of My files. */
 export const MY_FILES = "me.files";
@@ -79,6 +79,11 @@ export function isChanged(e: unknown): boolean {
   return o.errorClass === "KRISHIV_FILE_CHANGED" || o.code === "KRISHIV_FILE_CHANGED" || o.status === 412;
 }
 
+/** The answer that a project manages the object: only its deploy changes it, so every later write is refused too. */
+export function isManaged(e: unknown): boolean {
+  return (e as { errorClass?: string } | null | undefined)?.errorClass === "KRISHIV_OBJECT_MANAGED_BY_PROJECT";
+}
+
 /** The server's answer that nothing was written. Without one (no connection, a 5xx) the write may have happened. */
 function refused(e: unknown): boolean {
   const status = (e as { status?: number } | null)?.status;
@@ -104,9 +109,14 @@ const realTimers: Timers = {
  * Creates `text` at the first free `name(n)`, n from 1 to `UNTITLED_TRIES` ("Untitled.sql", "Untitled 2.sql", …): a
  * name already taken answers "changed" and the next is tried.
  */
-export async function createFree(io: SaveIo, name: (n: number) => string, text: string): Promise<Written> {
-  const mine = sameSession();
+export async function createFree(
+  io: SaveIo,
+  name: (n: number) => string,
+  text: string,
+  mine = sameSession(),
+): Promise<Written> {
   let last: unknown;
+  await mine();
   for (let n = 1; n <= UNTITLED_TRIES; n++) {
     try {
       return await io.write(name(n), text, undefined);
@@ -139,7 +149,10 @@ export class Autosave {
   /** The last write got no clear answer: the server may hold its text, not `#saved`. */
   #unsure = false;
   #epoch = 0;
+  /** Whose text this is: it is not written in the name of the next one. */
+  #same = samePerson();
   #disposed = false;
+  #dropped = false;
 
   constructor(options: {
     io: SaveIo;
@@ -270,12 +283,34 @@ export class Autosave {
     this.#cancelTimer();
   }
 
+  /** The person let the typing go: a write that was not sent yet is not sent either. */
+  drop(): void {
+    this.#dropped = true;
+    this.dispose();
+  }
+
+  #kept(): void {
+    if (this.#dropped) throw new Error("The text was dropped.");
+  }
+
   async #write(text: string, epoch: number): Promise<void> {
     this.#set("saving");
+    const [path, token] = [this.#path, this.#token];
+    let sent = false;
     try {
-      const w = this.#path
-        ? await this.#io.write(this.#path, text, this.#token)
-        : await createFree(this.#io, untitledName, text);
+      let w: Written;
+      if (path) {
+        await this.#same();
+        this.#kept();
+        sent = true;
+        w = await this.#io.write(path, text, token);
+      } else {
+        const mine = sameSession();
+        w = await createFree(this.#io, untitledName, text, async (because) => {
+          await mine(because);
+          this.#kept();
+        });
+      }
       if (epoch !== this.#epoch) return;
       this.#done(w, text);
     } catch (e) {
@@ -284,12 +319,12 @@ export class Autosave {
         this.#set("unserved");
         return;
       }
-      if (this.#path && isChanged(e)) {
+      if (this.#path && (isChanged(e) || isManaged(e))) {
         this.#set("conflict", e);
         return;
       }
-      if (this.#path && !refused(e)) this.#unsure = true;
-      // Refused, and undone since: what is stored is what shows.
+      if (this.#path && sent && !refused(e)) this.#unsure = true;
+      // Refused or not sent, and undone since: what is stored is what shows.
       if (this.#path && !this.#unsure && this.#text === this.#saved) this.#set("saved");
       else this.#set("failed", e);
     }

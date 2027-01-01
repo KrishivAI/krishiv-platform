@@ -384,6 +384,11 @@ for (const width of [390, 1440])
     await expect(values.getByRole("textbox", { name: "region" })).toHaveValue("EU");
     if (width === 390) expect((await least.boundingBox())?.height).toBeGreaterThanOrEqual(44);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    // A name stays beside its field.
+    const top = async (l: typeof least) => (await l.boundingBox())!;
+    const [name, field] = [await top(values.getByText("least", { exact: true })), await top(least)];
+    expect(name.y).toBeGreaterThanOrEqual(field.y);
+    expect(name.y + name.height).toBeLessThanOrEqual(field.y + field.height);
 
     // One has no value: the run waits for it.
     const run = actions(page).getByRole("button", { name: "Run", exact: true });
@@ -1209,6 +1214,61 @@ test("a save does not try another name for the person who signed in in another t
   expect(writes).toHaveLength(1);
 });
 
+test("an edit that waits to be saved is not written for the person who signed in in another tab", async ({ page }) => {
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {};
+  await stubApi(page, answers);
+  await statements(page, {});
+  const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  const editor = page.getByRole("textbox", { name: "SQL statement" });
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  await typeSql(page, "SELECT 'private'");
+  await expect(editor).toContainText("private");
+  await expect(editor).not.toContainText("private");
+  await settle(page);
+  expect(writes).toEqual([]);
+});
+
+test("a late answer of a write does not take the place of a later query with that name", async ({ page }) => {
+  await stubApi(page, editPage());
+  await statements(page, {});
+  const queries: Record<string, Json> = { [NAME]: saved(NAME, TITLE, SQL) };
+  await savedQueries(page, queries);
+  const { held, open: answer } = gate();
+  let asked = false;
+  await page.route(
+    (url) => url.pathname.startsWith(`${WS}/saved-queries/`),
+    async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      asked = true;
+      await held;
+      return route.fulfill({ json: saved(NAME, TITLE, "SELECT 'gone'", 9) });
+    },
+  );
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  await typeSql(page, "SELECT 'gone'");
+  await expect.poll(() => asked).toBe(true);
+  queries[NAME] = { ...saved(NAME, "The later one", "SELECT 'later'"), id: "sqry_later" };
+  void followLink(page, "/w/acme/alerts").catch(() => {});
+  await page.getByRole("button", { name: "Leave without saving" }).click();
+  await expect(page).toHaveURL(/\/alerts/);
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText("The later one");
+  const answered = page.waitForResponse((r) => r.request().method() === "PATCH");
+  answer();
+  await answered;
+  await settle(page);
+
+  await followLink(page, `${SALES_PAGE}/edit`);
+  await page.getByRole("button", { name: "Add a panel" }).first().click();
+  const panel = page.getByRole("complementary", { name: "Panel settings" });
+  await panel.getByRole("combobox", { name: "Saved query" }).selectOption(NAME);
+  await panel.getByRole("button", { name: "SQL", exact: true }).click();
+  await expect(panel.getByRole("textbox", { name: "SQL" })).toHaveValue("SELECT 'later'");
+});
+
 test("no job is made for the person who signed in in another tab during the look-up of its table", async ({ page }) => {
   const answers = { ...SCHEDULING };
   const stubs = await stubApi(page, answers);
@@ -1297,3 +1357,69 @@ test("a schedule answered after the new query was left and opened again is shown
   await expect(state(page).getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
   await expect(schedule).toHaveCount(0);
 });
+
+test("a schedule answered after its new query was left, opened again and saved belongs to the saved one", async ({
+  page,
+}) => {
+  await stubApi(page, { ...SCHEDULING });
+  await statements(page, {});
+  const writes = await savedQueries(page, {});
+  const { count, answer } = await hold(page, "POST", `${WS}/jobs`);
+  await page.goto("/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await typeSql(page, SQL);
+  await askSchedule(page, count);
+  await followLink(page, "/w/acme/alerts");
+  await followLink(page, "/w/acme/sql");
+  await expect(heading(page)).toHaveText("New query");
+  await sendSave(page, writes);
+  await expect(heading(page)).toHaveText(TITLE);
+  answer();
+  await expect(state(page).getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+  await expect(actions(page).getByRole("button", { name: "Schedule" })).toHaveCount(0);
+});
+
+test("a query does not run for the person who signed in in another tab", async ({ page }) => {
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {};
+  const stubs = await stubApi(page, answers);
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: withValues() });
+  const { count, answer } = await hold(page, "POST", `${WS}/statements`);
+  answer();
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await page.getByRole("textbox", { name: "least" }).fill("5");
+  await stubs.settled();
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  await page.getByRole("button", { name: /^Run/ }).click();
+  await expect(page.getByRole("textbox", { name: "least" })).not.toHaveValue("5");
+  await settle(page);
+  expect(count.asked).toBe(0);
+});
+
+for (const width of [390, 1440])
+  test(`changes to a query that a project manages can be kept as a copy, at ${width} px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await stubApi(page);
+    await statements(page, {});
+    const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+    await page.route(
+      (url) => url.pathname.startsWith(`${WS}/saved-queries/`),
+      (route) =>
+        route.request().method() === "PATCH"
+          ? route.fulfill({
+              status: 409,
+              json: { error: { code: "conflict", class: "KRISHIV_OBJECT_MANAGED_BY_PROJECT", message: "managed" } },
+            })
+          : route.fallback(),
+    );
+    await page.goto(`/w/acme/sql/query:${NAME}`);
+    await expect(heading(page)).toHaveText(TITLE);
+    await typeSql(page, "SELECT 9");
+    const problem = page.getByRole("alert", { name: "A project manages this query" });
+    await expect(problem).toBeVisible();
+    await expect(page.getByRole("button", { name: "Save again" })).toHaveCount(0);
+    await problem.getByRole("button", { name: "Save mine as a copy" }).click();
+    await expect(heading(page)).toHaveText(`${TITLE} (copy)`);
+    await expect(problem).toHaveCount(0);
+    expect(writes.map((w) => [w.method, (w.body.document as { sql: string }).sql])).toEqual([["POST", "SELECT 9"]]);
+  });

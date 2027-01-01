@@ -40,3 +40,11 @@
   tab. A schedule answered late stays with the query it was asked for, also when another query has its name by then or
   the page was left and opened again, and a browser that stores nothing no longer forgets the schedule before. A text of
   History opens alone in a new query that nobody typed in, and History stays when a later check of who is signed in fails.
+- Fixed: a waiting edit, and a text opened from Queries or History, no longer reach the person who signed in in another
+  tab. A late answer of a save does not take the place of a later query with the same name. The field of a variant
+  (`` `v`:amount ``) is not asked for as a value, "Now" in a table's History stands at the version the table really has
+  now, and a value's name stays beside its field.
+- Fixed: a query no longer runs for the person who signed in in another tab. "Leave without saving" also drops an edit
+  that was about to be sent. Changes to a query that a project manages can be saved as a copy. "Run again" shows the
+  text it opened, not the query that was open last. A value after a hint (`/*+ … */ :amount`) is bound, and a schedule
+  answered late stays with a query that was opened again and saved meanwhile.

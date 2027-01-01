@@ -70,6 +70,7 @@ export async function createSavedQuery(
     const write = { name: nameOfTitle(title, n), document };
     return { write, of: JSON.stringify([ws, write]) };
   };
+  await mine();
   let first = 1;
   for (let n = 1; n <= NAME_TRIES; n++) if (keys.has(numbered(n).of)) first = n;
   for (let n = first; n <= NAME_TRIES; n++) {
