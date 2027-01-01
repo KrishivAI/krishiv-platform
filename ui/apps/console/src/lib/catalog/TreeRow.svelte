@@ -23,7 +23,6 @@
     noteTitle,
     path,
     href,
-    callable = false,
     children,
     onInsert,
   }: {
@@ -43,8 +42,6 @@
     path?: readonly string[];
     /** The row's page; the row is a link when given. */
     href?: string;
-    /** The row is a function, which may share its name with a table. */
-    callable?: boolean;
     children?: Snippet;
     onInsert?: (text: string) => void;
   } = $props();
@@ -62,9 +59,7 @@
   const onPath = $derived(
     href !== undefined && path !== undefined && tree.at !== undefined && path.every((p, i) => tree.at?.[i] === p),
   );
-  const here = $derived(
-    onPath && tree.at?.length === path?.length && (tree.kind === undefined || (tree.kind === "function") === callable),
-  );
+  const here = $derived(onPath && tree.at?.length === path?.length);
   // Opened once, when the page moves to or below this row: a node the reader closes afterwards stays closed.
   $effect(() => {
     if (onPath && children !== undefined) untrack(() => tree.expanded.add(key));
@@ -78,7 +73,7 @@
   role="treeitem"
   aria-level={level}
   aria-expanded={children === undefined ? undefined : open}
-  aria-selected={href === undefined ? tree.active === key : here}
+  aria-selected={href === undefined ? tree.chosen === key : here}
   tabindex={tree.active === key ? 0 : -1}
   data-key={key}
   data-insert={insert}
@@ -89,7 +84,7 @@
   <div
     class="k-tree-item"
     onclick={(e) => {
-      tree.active = key;
+      tree.active = tree.chosen = key;
       if (children !== undefined && !(e.target as Element).closest("a")) tree.toggle(key);
     }}
     ondblclick={href === undefined ? () => onInsert?.(insert) : undefined}
@@ -107,7 +102,7 @@
     {#if note}<span class="note" title={noteTitle}>{note}</span>{/if}
     {#if type}<span class="ty">{type}</span>{/if}
     {#if kind}<span class="ty ty--word">{kind}</span>{/if}
-    {#if href === undefined && tree.active === key}
+    {#if href === undefined && tree.chosen === key}
       <!-- For a pointer: the keyboard inserts with Enter on the row, so Tab does not stop here. -->
       <button
         type="button"

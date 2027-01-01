@@ -1,0 +1,10 @@
+{
+  "lineNoEmail": "no email address",
+  "lineManyEmails": "more than one email address",
+  "lineBadEmail": "\"{email}\" is not an email address",
+  "joinTeam": "team {team}",
+  "joinWorkspace": "workspace {workspace}",
+  "joinOnlyWorkspace": "the workspace",
+  "joinOnlyRole": "role {role}",
+  "joinRole": "role {role} in {workspace}"
+}

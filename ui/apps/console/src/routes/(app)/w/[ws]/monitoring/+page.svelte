@@ -11,7 +11,10 @@
   import { badgeClass } from "#lib/computes/model.ts";
   import Coverage from "#lib/health/Coverage.svelte";
   import PartPanel from "#lib/health/Part.svelte";
-  import { clock, overallText, stateView } from "#lib/health/model.ts";
+  import { clock } from "#lib/health/model.ts";
+  import { stateView } from "#lib/health/state.ts";
+  import { stale } from "#lib/i18n/gen/health-states.ts";
+  import { overallText } from "#lib/health/overall.ts";
   import { healthQuery } from "#lib/health/queries.ts";
   import { menuLabel } from "#lib/frame/labels.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
@@ -52,7 +55,7 @@
   {#if data}
     {#if health.error}
       <div class="hl-stale">
-        <ErrorState read title={m.stale()} error={health.error} onRetry={() => void health.refetch()} />
+        <ErrorState read title={stale()} error={health.error} onRetry={() => void health.refetch()} />
       </div>
     {/if}
     {#if data.parts.length === 0}

@@ -18,7 +18,6 @@ import {
   workspaceBase,
 } from "./menu";
 import { NEW_MENU, newEntries, newPath, originOf, takenBy } from "./new";
-import { ORG_MENU, orgLabel } from "./admin";
 
 describe("the workspace menu", () => {
   it("shows only what the capability report names, in menu order (X8)", () => {
@@ -50,9 +49,9 @@ describe("the workspace menu", () => {
   it("shows Settings to the people who have one of its pages, and to nobody else", () => {
     const admin = (ids: string[], org = false) => shownMenu(ids, false, org).find((e) => e.id === "admin");
     for (const id of ["access", "usage", "audit", "settings", "computes"])
-      expect(admin(["home", id])?.path, id).toBe(`/${id}`);
+      expect(admin(["home", id])?.path, id).toBe("/settings");
     expect(admin(["home", "sql", "approvals"])).toBeUndefined();
-    expect(admin(["home"], true)?.root).toBe("/org");
+    expect(admin(["home"], true)?.path).toBe("/settings");
   });
   it("has the entries of a phone's bar in the menu", () => {
     for (const id of ON_PHONE)
@@ -69,7 +68,7 @@ describe("the workspace menu", () => {
     for (const page of ["queries/q1", "alerts/new", "monitoring"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("activity");
     expect(currentEntry("/w/acme/approvals/p1", base, WORKSPACE_MENU)).toBe("activity");
-    for (const page of ["access", "usage/budgets", "audit", "settings/tags", "computes/new"])
+    for (const page of ["access", "usage/budgets/b1", "audit", "settings/tags", "computes/new"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("admin");
     const at = (search: string, entries = WORKSPACE_MENU) => currentEntry("/w/acme/access", base, entries, search);
     expect(at("?tab=requests")).toBe("activity");
@@ -115,10 +114,10 @@ describe("entries without a page in this build", () => {
   const HIDDEN_UNTIL_SERVED = ["jobs", "pipelines"];
 
   it("are exactly the ones whose route is missing, and those the server cannot fill yet", () => {
-    // Requests are a tab of the Access page; everything together, and the runs, follow the other pages.
-    const derived = ["requests", "activity", "runs"];
+    // Requests are a tab of the Access page; everything together, the runs and the settings' overview follow other pages.
+    const derived = ["requests", "activity", "runs", "admin"];
     for (const e of flatPages(WORKSPACE_MENU).filter((e) => !derived.includes(e.id))) {
-      const page = e.path === "" || pages.has(e.path.slice(1));
+      const page = e.path === "" || pages.has(e.path.split("/")[1] ?? "");
       expect(WORKSPACE_PAGES.has(e.id), e.id).toBe(page && !HIDDEN_UNTIL_SERVED.includes(e.id));
     }
     expect(HIDDEN_UNTIL_SERVED.filter((p) => !pages.has(p))).toEqual([]);
@@ -159,21 +158,6 @@ describe("+ New from an open object", () => {
     expect(newPath(entry("table"), {})).toBe("/catalog/__new-table");
     expect(newPath(entry("catalog"), { into: "main.sales" })).toBe("/catalog?new=catalog");
     expect(takenBy(entry("catalog"), { into: "main.sales" })).toBeUndefined();
-  });
-});
-
-describe("the organization menu", () => {
-  it("every entry of the Admin menu has a text of its own", () => {
-    for (const { id } of ORG_MENU) expect(orgLabel(id)).not.toBe(id);
-  });
-
-  it("marks the entry a path is under, and Overview at the organization root", () => {
-    expect(currentEntry("/org/people", "/org", ORG_MENU)).toBe("people");
-    expect(currentEntry("/org/people/p1", "/org", ORG_MENU)).toBe("people");
-    expect(currentEntry("/org/service-principals/sp1/tokens", "/org", ORG_MENU)).toBe("service-principals");
-    expect(currentEntry("/org", "/org", ORG_MENU)).toBe("overview");
-    expect(currentEntry("/organization/people", "/org", ORG_MENU)).toBeUndefined();
-    expect(currentEntry("/me", "/org", ORG_MENU)).toBeUndefined();
   });
 });
 

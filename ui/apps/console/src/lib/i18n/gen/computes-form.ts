@@ -31,6 +31,7 @@ export const more = (): string => msg("computes-form", "more", "Engine, limits a
 export const moreSummary = (values: { engine: string | number; concurrency: string | number; backend: string | number }): string => msg("computes-form", "moreSummary", "{engine}, {concurrency}, {backend}", values);
 export const concurrencyDefault = (): string => msg("computes-form", "concurrencyDefault", "engine's queries at once");
 export const concurrencySummary = (values: { count: number }): string => plural("computes-form", "concurrencySummary", {"one":"{count} query at once","other":"{count} queries at once"} as { other: string }, values);
+export const channelDefault = (): string => msg("computes-form", "channelDefault", "This release's version");
 export const channelStable = (): string => msg("computes-form", "channelStable", "Stable channel");
 export const channelLts = (): string => msg("computes-form", "channelLts", "Long-term support channel");
 export const channelPreview = (): string => msg("computes-form", "channelPreview", "Preview channel");

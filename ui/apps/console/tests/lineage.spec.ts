@@ -5,6 +5,7 @@
 import { expect, type Page, test } from "@playwright/test";
 import { LINEAGE_SERVED } from "../src/lib/catalog/served";
 import { NOW, OBJECT_ORDER, type Overrides, stubApi } from "./stubs";
+import { fromMenu } from "./catalog-page";
 import {
   API,
   BRANCHED,
@@ -30,11 +31,20 @@ async function open(page: Page, overrides: Overrides = {}) {
   await stubs.settled();
   return stubs;
 }
+/** Opens one of the two parts that are closed at first. */
+const openPart = (page: Page, name: "Whole picture" | "Check a change") =>
+  page.locator("summary", { hasText: name }).click();
+async function openWhole(page: Page, overrides: Overrides = {}) {
+  const stubs = await open(page, overrides);
+  await openPart(page, "Whole picture");
+  return stubs;
+}
+const connections = (page: Page) => page.locator(".l-rows").getByRole("row");
 const graph = (page: Page) => page.getByRole("group", { name: "Lineage of main.sales.order" });
 const refusal = (status: number, title: string) => ({ status, json: { type: "about:blank", title, status } });
 
 test("the graph shows what the table reads and feeds, and the table under it says the same", async ({ page }) => {
-  const stubs = await open(page);
+  const stubs = await openWhole(page);
   await expect(graph(page).getByRole("link", { name: "raw_orders" })).toHaveAttribute(
     "href",
     "/w/acme/catalog/main/raw/raw_orders",
@@ -46,14 +56,14 @@ test("the graph shows what the table reads and feeds, and the table under it say
   await expect(page.getByText(/Recorded: notebooks and SQL since .*2026/)).toContainText("Not recorded: pipelines");
 
   const through = "Through objects you cannot see";
-  await expect(page.getByRole("row").filter({ hasText: "raw_orders" })).not.toContainText(through);
-  await expect(page.getByRole("row").filter({ hasText: "main.landing.files" })).toContainText(through);
+  await expect(connections(page).filter({ hasText: "raw_orders" })).not.toContainText(through);
+  await expect(connections(page).filter({ hasText: "main.landing.files" })).toContainText(through);
   const asked = stubs.sent.filter((s) => s.path === `${API}/lineage/graph`).map((s) => new URL(s.request.url()));
   expect(asked.map((u) => u.search)).toEqual(["?node=table%3Atbl_order&direction=both&depth=3&copies=false"]);
 });
 
 test("self edges and copies are hidden until they are asked for", async ({ page }) => {
-  const stubs = await open(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: WITH_COPIES }] });
+  const stubs = await openWhole(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: WITH_COPIES }] });
   await expect(graph(page).getByText("order_backup")).toHaveCount(0);
   const copies = page.getByRole("checkbox", { name: "Show copies" });
   await copies.focus();
@@ -68,7 +78,7 @@ test("self edges and copies are hidden until they are asked for", async ({ page 
 });
 
 test("copies that cannot be read leave a way back", async ({ page }) => {
-  await open(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, refusal(503, "Unavailable")] });
+  await openWhole(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, refusal(503, "Unavailable")] });
   await page.getByRole("checkbox", { name: "Show copies" }).check();
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await page.getByRole("checkbox", { name: "Show copies" }).uncheck();
@@ -76,7 +86,7 @@ test("copies that cannot be read leave a way back", async ({ page }) => {
 });
 
 test("one step more is read from the object at the edge", async ({ page }) => {
-  const stubs = await open(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: STEP }] });
+  const stubs = await openWhole(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: STEP }] });
   await expect(graph(page).getByText("board_report")).toHaveCount(0);
   await page.getByRole("button", { name: "Show more connected to main.sales.top_customers" }).click();
   await expect(graph(page).getByRole("link", { name: "board_report" })).toBeVisible();
@@ -87,7 +97,7 @@ test("one step more is read from the object at the edge", async ({ page }) => {
 });
 
 test("a step that cannot be read is said, and can be tried again", async ({ page }) => {
-  await open(page, {
+  await openWhole(page, {
     [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, refusal(503, "Unavailable"), { json: STEP }],
   });
   await page.getByRole("button", { name: "Show more connected to main.sales.top_customers" }).click();
@@ -96,7 +106,7 @@ test("a step that cannot be read is said, and can be tried again", async ({ page
 });
 
 test("a step belongs to the answer it was opened on", async ({ page }) => {
-  await open(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: STEP }, { json: GRAPH }] });
+  await openWhole(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: STEP }, { json: GRAPH }] });
   await page.getByRole("button", { name: "Show more connected to main.sales.top_customers" }).click();
   await expect(graph(page).getByRole("link", { name: "board_report" })).toBeVisible();
   // Leaving the tab for longer than an answer is kept fresh reads the graph again on the way back.
@@ -108,23 +118,23 @@ test("a step belongs to the answer it was opened on", async ({ page }) => {
 
 test("a phone has the table, with the steps on from it", async ({ page }) => {
   await page.setViewportSize({ width: 360, height: 740 });
-  await open(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: STEP }] });
+  await openWhole(page, { [`GET ${API}/lineage/graph`]: [{ json: GRAPH }, { json: STEP }] });
   await expect(graph(page)).toBeHidden();
   await page.getByRole("button", { name: "Show more connected to main.sales.top_customers" }).click();
-  await expect(page.getByRole("row").filter({ hasText: "board_report" })).toBeVisible();
+  await expect(connections(page).filter({ hasText: "board_report" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Connections" })).toBeFocused();
 });
 
 test("a reader who may not see every object learns that a path is hidden, and not how much", async ({ page }) => {
-  await open(page, lineagePage(NARROW));
-  const hidden = page.getByRole("row").filter({ hasText: "daily_returns" });
+  await openWhole(page, lineagePage(NARROW));
+  const hidden = connections(page).filter({ hasText: "daily_returns" });
   await expect(hidden).toContainText("Through objects you cannot see");
   await expect(page.locator(".l-view")).not.toContainText(/\d+ (hidden|objects you cannot see)/);
   await expect(graph(page).getByText("raw_orders")).toHaveCount(0);
 });
 
 test("a branch is told apart from its main line, and does not lead to the main line's page", async ({ page }) => {
-  await open(page, lineagePage(BRANCHED));
+  await openWhole(page, lineagePage(BRANCHED));
   await expect(graph(page).getByText("daily_revenue", { exact: true })).toHaveCount(2);
   await expect(graph(page).getByRole("link", { name: "daily_revenue" })).toHaveCount(1);
   const main = graph(page).getByRole("button", { name: "Connections of main.sales.daily_revenue", exact: true });
@@ -135,23 +145,24 @@ test("a branch is told apart from its main line, and does not lead to the main l
 });
 
 test("the connections of one object can be shown alone", async ({ page }) => {
-  await open(page);
+  await openWhole(page);
   const pick = graph(page).getByRole("button", { name: "Connections of main.sales.daily_revenue" });
   await pick.click();
   await expect(pick).toHaveAttribute("aria-pressed", "true");
   await expect(page.locator(".l-rows tbody tr")).toHaveCount(2);
   await page.getByRole("button", { name: "Show all connections" }).click();
-  await expect(page.getByRole("row").filter({ hasText: "raw_orders" })).toBeVisible();
+  await expect(connections(page).filter({ hasText: "raw_orders" })).toBeVisible();
 });
 
 test("an object without recorded lineage does not claim that nothing depends on it", async ({ page }) => {
-  await open(page, lineagePage(NOTHING));
+  await openWhole(page, lineagePage(NOTHING));
   await expect(page.getByText("That does not mean nothing depends on it.")).toBeVisible();
   await expect(graph(page)).toHaveCount(0);
 });
 
 test("a change is checked before it is made, and hidden effects are always named", async ({ page }) => {
   const stubs = await open(page);
+  await openPart(page, "Check a change");
   await page.getByLabel("Change", { exact: true }).selectOption({ label: "Drop a column" });
   await page.getByLabel("Column", { exact: true }).selectOption("amount");
   await expect(page.getByText("Lineage is recorded for whole objects, not for columns.")).toBeVisible();
@@ -167,6 +178,7 @@ test("a change is checked before it is made, and hidden effects are always named
 
 test("a list that is cut says there are more, and counts what it shows", async ({ page }) => {
   await open(page, lineagePage(GRAPH, { ...IMPACT, truncated: true }));
+  await openPart(page, "Check a change");
   await page.getByLabel("Change", { exact: true }).selectOption({ label: "Drop it" });
   const answer = page.getByRole("status").filter({ hasText: "This affects 3 objects:" });
   await expect(answer.locator("dd li")).toHaveCount(3);
@@ -175,6 +187,7 @@ test("a list that is cut says there are more, and counts what it shows", async (
 
 test("a cut answer without a visible object does not say that nothing depends on it", async ({ page }) => {
   await open(page, lineagePage(GRAPH, { ...IMPACT, groups: [], truncated: true }));
+  await openPart(page, "Check a change");
   await page.getByLabel("Change", { exact: true }).selectOption("rename");
   await expect(page.getByText("There is more lineage than could be read")).toBeVisible();
   await expect(page.getByText("No dependent object is recorded.")).toHaveCount(0);
@@ -183,6 +196,7 @@ test("a cut answer without a visible object does not say that nothing depends on
 
 test("effects the reader may not ask for are said to be unread, not absent", async ({ page }) => {
   await open(page, { [`GET ${API}/lineage/impact`]: refusal(403, "Forbidden") });
+  await openPart(page, "Check a change");
   await page.getByLabel("Change", { exact: true }).selectOption({ label: "Drop it" });
   await expect(page.getByText("What this affects could not be read. You can go on without it.")).toBeVisible();
   await expect(page.getByText("No dependent object is recorded.")).toHaveCount(0);
@@ -195,7 +209,7 @@ test("a table is dropped with the version that was shown", async ({ page }) => {
       json: { id: "tbl_order", kind: "table", full_name: "main.sales.order", in_trash: true },
     },
   });
-  await page.getByRole("button", { name: "Drop", exact: true }).click();
+  await fromMenu(page, "Drop");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("No dependent object is recorded.");
   await expect(dialog).toContainText("There may be effects on objects you cannot see.");
@@ -216,7 +230,7 @@ test("a drop still goes ahead when its effects cannot be read, and a changed obj
     [`GET ${API}/lineage/impact`]: refusal(400, "Bad request"),
     [`DELETE ${API}/objects/tbl_order`]: refusal(412, "The object changed"),
   });
-  await page.getByRole("button", { name: "Drop", exact: true }).click();
+  await fromMenu(page, "Drop");
   const dialog = page.getByRole("dialog");
   await expect(dialog).toContainText("What this affects could not be read. You can go on without it.");
   await dialog.getByRole("button", { name: "Drop", exact: true }).click();
@@ -228,7 +242,7 @@ test("a table is renamed, and its page moves to the new name", async ({ page }) 
   const stubs = await open(page, {
     [`POST ${API}/objects/tbl_order:rename`]: [refusal(409, "Name taken"), { json: renamed }],
   });
-  await page.getByRole("button", { name: "Rename", exact: true }).click();
+  await fromMenu(page, "Rename");
   const dialog = page.getByRole("dialog");
   const go = dialog.getByRole("button", { name: "Rename", exact: true });
   await expect(go).toBeDisabled();
@@ -247,11 +261,13 @@ const uses = (page: Page) => page.getByRole("region", { name: "Used by" });
 
 test("what uses the table is listed from the definitions, with a link to each", async ({ page }) => {
   const stubs = await open(page);
-  await expect(uses(page).getByRole("link", { name: "main.finance.v_board" })).toHaveAttribute(
+  await expect(uses(page).getByRole("link", { name: "finance.v_board" })).toHaveAttribute(
     "href",
     "/w/acme/catalog/main/finance/v_board",
   );
-  await expect(uses(page).getByRole("row").filter({ hasText: "weekly_orders" })).toContainText("Materialized view");
+  await expect(uses(page).getByRole("listitem").filter({ hasText: "weekly_orders" })).toContainText(
+    "Materialized view",
+  );
   await expect(uses(page)).toContainText(/From the definitions, not from what has run\. The oldest .*3.*2026/);
   await expect(uses(page)).toContainText("Not looked at: saved queries, dashboards, jobs");
   await expect(uses(page)).toContainText("There may be uses you cannot see.");
@@ -259,8 +275,28 @@ test("what uses the table is listed from the definitions, with a link to each", 
   expect(asked.map((u) => u.searchParams.get("node"))).toEqual(["table:tbl_order"]);
 });
 
+test("the tab opens on two lists: what the table comes from and what is made from it, one step each way", async ({
+  page,
+}) => {
+  await open(page);
+  await expect(graph(page)).toBeHidden();
+  const from = page.getByRole("region", { name: "Comes from" }).getByRole("listitem");
+  await expect(from).toHaveCount(2);
+  await expect(from.first().getByRole("link", { name: "raw.raw_orders" })).toHaveAttribute(
+    "href",
+    "/w/acme/catalog/main/raw/raw_orders",
+  );
+  await expect(from.nth(1)).toContainText("landing.files");
+  await expect(from.nth(1)).toContainText("Volume, ");
+  // The definitions first, then what was seen to be made from it; nothing further away.
+  await expect(uses(page).getByRole("listitem")).toHaveCount(5);
+  await expect(uses(page).getByRole("listitem").nth(2)).toContainText("sales.daily_revenue");
+  await expect(uses(page).getByRole("link", { name: "sales.v_old" })).toHaveCount(0);
+  await expect(uses(page).getByText("top_customers")).toHaveCount(0);
+});
+
 test("no use found says what was not looked at", async ({ page }) => {
-  await open(page, { [`GET ${API}/lineage/used-by`]: { json: NO_USE } });
+  await open(page, lineagePage(NOTHING, IMPACT, NO_USE));
   await expect(uses(page)).toContainText("No use found in the definitions that were analysed");
   await expect(uses(page)).toContainText("Not fully analysed, so a use may be missing: main.finance.v_broken.");
   await expect(uses(page)).toContainText("And 2 more.");
@@ -278,18 +314,18 @@ test("a second page of uses is read on request, and the first stays when it fail
     ],
   });
   await uses(page).getByRole("button", { name: "Show more" }).click();
-  await expect(uses(page).getByRole("link", { name: "main.finance.v_board" })).toBeVisible();
+  await expect(uses(page).getByRole("link", { name: "finance.v_board" })).toBeVisible();
   await uses(page).getByRole("button", { name: "Try again" }).click();
-  await expect(uses(page).getByRole("link", { name: "main.finance.weekly_orders" })).toBeVisible();
-  await expect(uses(page).getByRole("link", { name: "main.finance.v_board" })).toBeVisible();
+  await expect(uses(page).getByRole("link", { name: "finance.weekly_orders" })).toBeVisible();
+  await expect(uses(page).getByRole("link", { name: "finance.v_board" })).toBeVisible();
   await expect(uses(page).getByRole("button", { name: "Show more" })).toHaveCount(0);
   const last = stubs.sent.filter((s) => s.path === `${API}/lineage/used-by`).at(-1);
   expect(new URL(last?.request.url() ?? "").searchParams.get("page_token")).toBe("page2");
 });
 
 test("uses that cannot be read are said, and the graph stays", async ({ page }) => {
-  await open(page, { [`GET ${API}/lineage/used-by`]: [refusal(503, "Unavailable"), { json: USED_BY }] });
+  await openWhole(page, { [`GET ${API}/lineage/used-by`]: [refusal(503, "Unavailable"), { json: USED_BY }] });
   await expect(graph(page).getByRole("link", { name: "raw_orders" })).toBeVisible();
   await uses(page).getByRole("button", { name: "Try again" }).click();
-  await expect(uses(page).getByRole("link", { name: "main.finance.v_board" })).toBeVisible();
+  await expect(uses(page).getByRole("link", { name: "finance.v_board" })).toBeVisible();
 });

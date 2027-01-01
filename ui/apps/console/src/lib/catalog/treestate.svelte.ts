@@ -10,6 +10,8 @@ export class TreeState {
   readonly expanded = new SvelteSet<string>();
   /** Key of the row that takes Tab focus; the first row when unset. */
   active = $state<string | undefined>(undefined);
+  /** Key of the row a person went to, by a click or the arrows; none until then, so that no row stands out. */
+  chosen = $state<string | undefined>(undefined);
   /** Rows on the page; a row counts itself while mounted, so the tree checks `active` again as levels load or close. */
   rows = $state(0);
   /** Lines with a button on the page (TreeNote): they take the tabindex too, so they are watched like rows. */

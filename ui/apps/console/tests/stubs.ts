@@ -104,6 +104,26 @@ export const WORKSPACES = {
   ],
 };
 
+/** Every workspace of the organization, the one Asha is only a member of too. */
+export const ALL_WORKSPACES: Overrides = {
+  "GET /api/v1/org/workspaces": {
+    json: {
+      items: [...WORKSPACES.items, { ...WORKSPACE, id: "ws_01jde6x3rgf8xsrbaebxn7q37b", name: "samples" }],
+    },
+  },
+};
+
+/** The settings for agents and MCP of the workspace acme. */
+export const AGENT_SETTINGS = {
+  mcp_enabled: true,
+  mcp_data_tools: "metadata_only",
+  approval_expiry_seconds: 86_400,
+  default_mcp_compute: null as string | null,
+  defaults: { max_result_rows: 500 },
+  person_tool_calls_per_minute: 30,
+  version: 2,
+};
+
 /** Each workspace setting the settings page edits: the defaults of tenancy section 5, two of them set. */
 export const SETTINGS: Record<string, { key: string; value: unknown; version: number; set_at: string }> =
   Object.fromEntries(
@@ -1046,7 +1066,7 @@ export const BUDGETS = {
   items: [
     budget(
       "bud_etl",
-      "etl-m in money",
+      "etl-m cost",
       { kind: "compute", id: "cmp-1" },
       { scope_name: "etl-m", unit: "cost", amount: 500_000 },
     ),
@@ -1062,7 +1082,7 @@ export const BUDGETS = {
       { kind: "team", id: "team_01jde6x3rgf8xsrbaebxn7q36b" },
       { scope_name: "data-eng", amount: 2000, version: 3 },
     ),
-    budget("bud_all", "Whole workspace", { kind: "workspace" }, { amount: 12_000 }),
+    budget("bud_all", "Everything", { kind: "workspace" }, { amount: 12_000 }),
   ],
 };
 const budgetStatus = (budget_id: string, more: object) => ({
@@ -2046,10 +2066,16 @@ export const CAPABILITIES_CREATE_JOB = {
   verbs: { ...CAPABILITIES.verbs, job: ["CREATE"] },
 };
 
+/** For `stubApi`: the caller may create a job, so the SQL page offers "Schedule". */
+export const MAY_CREATE_JOB = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
+};
+
 /** An admin of the workspace: the right to create a budget is the one to change and to delete it. */
 export const CAPABILITIES_BUDGETS = {
   ...CAPABILITIES,
   verbs: { ...CAPABILITIES.verbs, budget: ["CREATE"] },
+  pages: [...CAPABILITIES.pages, "usage"],
 };
 
 const STEPS = ["installed", "organization", "mcp_connected", "data_connected", "first_query"] as const;
@@ -2159,6 +2185,23 @@ export type Answer = { status?: number; json?: unknown };
  * A list answers one call each, in order; its last goes on answering. A `json` function answers for the call's parameters.
  */
 export type Overrides = Record<string, Answer | Answer[]>;
+
+/** Nobody has a role anywhere but in acme, the only workspace there is. */
+export const ONE_WORKSPACE: Overrides = (() => {
+  const only = <T extends { workspaces: { id: string }[] }>(x: T): T => ({
+    ...x,
+    workspaces: x.workspaces.filter((w) => w.id === WORKSPACE.id),
+  });
+  const people = PEOPLE.items.map(only);
+  const teams = TEAMS.items.map(only);
+  return {
+    "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } },
+    "GET /api/v1/org/people": { json: { items: people } },
+    "GET /api/v1/org/teams": { json: { items: teams } },
+    ...Object.fromEntries(people.map((p) => [`GET /api/v1/org/people/${p.id}`, { json: p }])),
+    ...Object.fromEntries(teams.map((t) => [`GET /api/v1/org/teams/${t.id}`, { json: t }])),
+  };
+})();
 
 /** The page's clock at NOW, its timers still running; call it before the page loads, then `nextPoll` to let the
  * console read again what it watches. */
@@ -2691,6 +2734,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/onboarding":
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/onboarding":
         return onboarding();
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/saved-queries":
+        return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes":
         return COMPUTES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/compute-sizes":
@@ -2897,7 +2942,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     return { ...sp, ...request.postDataJSON(), version: sp.version + 1 };
   if (sp && spPath[2] === "/tokens" && method === "GET")
     return sp.name === "ci-deploy" ? SERVICE_TOKENS : { items: [] };
-  if (sp && spPath[2] === "/tokens" && method === "POST")
+  // Also for an account that was just made, which is not in the list.
+  if (spPath?.[2] === "/tokens" && method === "POST")
     return {
       token: {
         ...SERVICE_TOKENS.items[1],
@@ -2955,17 +3001,29 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
     const t = TEAMS.items.find((x) => x.id === sent);
     if (p) return teamMember(p, NOW);
     if (sent === NIGHTLY.id) return { id: sent, principal: { ...NIGHTLY }, name: NIGHTLY.name, added_at: NOW };
+    if (sent === "sp_01jde6x3rgf8xsrbaebxn7q3az")
+      return {
+        id: sent,
+        principal: { id: sent, kind: "service_principal", name: "finance" },
+        name: "finance",
+        added_at: NOW,
+      };
     return t && { id: t.id, principal: { id: t.id, kind: "team", name: t.name }, name: t.name, added_at: NOW };
   }
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals") return found(url.searchParams);
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings") return WS_ROLES;
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/role-bindings") return { items: [] };
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/members") return { items: [] };
   const binding = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/role-bindings\/([^/]+)$/.exec(path);
   if (method === "PUT" && binding) {
     const { roles } = request.postDataJSON() as { roles: string[] };
     return { id: binding[1], principal: { id: binding[1], kind: "person" }, name: "", roles };
   }
   if (method === "GET" && path === WORKSPACE_MAINTENANCE_PATH) return WORKSPACE_MAINTENANCE;
+  if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/agents") {
+    if (method === "GET") return AGENT_SETTINGS;
+    if (method === "PUT") return { ...(request.postDataJSON() as object), version: AGENT_SETTINGS.version + 1 };
+  }
   const setting = SETTINGS[/^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/settings\/([^/]+)$/.exec(path)?.[1] ?? ""];
   if (setting && method === "GET") return setting;
   if (setting && method === "PUT")
@@ -3002,7 +3060,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/shared") return { items: [] };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/result-shares")
     return { items: [], sharing_enabled: true };
-  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access-requests") return { items: [] };
+  // The page "People" asks every workspace the person is in.
+  if (method === "GET" && /^\/api\/v1\/w\/ws_\w+\/access-requests$/.test(path)) return { items: [] };
   // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||

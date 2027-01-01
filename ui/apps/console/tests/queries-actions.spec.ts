@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // What a person does with a query of the list: stop it, open its text in SQL.
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES, NOW, QUERIES, stubApi } from "./stubs";
+import { CAPABILITIES, followLink, ME, NOW, QUERIES, stubApi } from "./stubs";
 import { open, listCalls } from "./queries-page";
 import { fitsEverywhere } from "./widths";
 
@@ -197,6 +197,57 @@ test("Open in SQL on a server without files opens the text in a new tab of the e
   await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/statements"))).toEqual([]);
+});
+
+test("Open in SQL on a server without files shows the text, not the saved query that was open last", async ({
+  page,
+}) => {
+  const text = "DELETE FROM main.ops.readings WHERE day < ?";
+  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
+  });
+  await page.goto("/w/acme/sql/query:volume");
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("volume");
+  await followLink(page, "/w/acme/queries");
+  await stubs.settled();
+  await (await openRow(page, CX)).getByRole("button", { name: "Open in SQL" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
+  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
+  // Asked for once: the next visit opens the tab that showed last.
+  await page.goBack();
+  await followLink(page, "/w/acme/sql");
+  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
+});
+
+test("a text asked for by one person is not put in the editor of the next one", async ({ page }) => {
+  const text = "DELETE FROM main.ops.readings WHERE day < ?";
+  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
+  await page.clock.setFixedTime(new Date(NOW));
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
+  };
+  const stubs = await stubApi(page, answers);
+  await page.route(
+    (url) => url.pathname.endsWith("/tickets"),
+    (route) => {
+      // Somebody else signs in in another tab while the first request is on its way.
+      answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+      return route.fulfill({ status: 404, json: { error: { code: "not_found", message: "not found" } } });
+    },
+  );
+  await page.goto("/w/acme/queries");
+  await stubs.settled();
+  const me = page.waitForResponse(
+    async (r) => new URL(r.url()).pathname === "/api/v1/me" && (await r.text()).includes("usr_ben"),
+  );
+  await (await openRow(page, CX)).getByRole("button", { name: "Open in SQL" }).click();
+  await me;
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+  await followLink(page, "/w/acme/sql");
+  await expect(page.getByRole("textbox", { name: /SQL/ })).toBeVisible();
+  await expect(page.getByRole("textbox", { name: /SQL/ })).not.toContainText("DELETE");
 });
 
 test("a query whose text was not kept says so, and has no way to open it", async ({ page }) => {

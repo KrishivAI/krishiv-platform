@@ -142,7 +142,8 @@ test("a query list that cannot be read says so and leaves the recent work withou
   await stubApi(page, { [at("queries")]: FAILS });
   await page.goto("/w/acme");
   const main = page.getByRole("main");
-  await expect(main.getByRole("alert")).toHaveCount(1);
+  // The console reads twice more, 1 s and 2 s later, before it says so.
+  await expect(main.getByRole("alert")).toHaveCount(1, { timeout: 10_000 });
   const recent = main.getByRole("region", { name: "Continue" }).getByRole("row");
   await expect(recent).toHaveCount(5);
   await expect(recent.nth(1)).toContainText("Query");
@@ -158,7 +159,7 @@ test("a person who cannot be read is an error, not an empty Home", async ({ page
     [at("lookup")]: { json: {} },
   });
   await page.goto("/w/acme");
-  // A read is tried again twice before it counts as failed.
+  // The console reads twice more, 1 s and 2 s later, before it says so.
   await expect(page.getByRole("main").getByRole("alert")).toBeVisible({ timeout: 10_000 });
   await expect(page.getByText("Nothing needs you, and nothing is running.")).toHaveCount(0);
 });
@@ -167,7 +168,7 @@ test("Home that cannot be read says so and still offers the start", async ({ pag
   await stubApi(page, { [at("home")]: FAILS });
   await page.goto("/w/acme");
   const main = page.getByRole("main");
-  // A read is tried again twice before it counts as failed.
+  // The console reads twice more, 1 s and 2 s later, before it says so.
   await expect(main.getByRole("alert")).toBeVisible({ timeout: 10_000 });
   await expect(main.getByRole("button", { name: "Load sample data" })).toBeVisible();
 });

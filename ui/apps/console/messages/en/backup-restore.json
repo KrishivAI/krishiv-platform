@@ -1,0 +1,23 @@
+{
+  "restore": "Restore a backup",
+  "restoreLoses": "Everything written since the backup is lost.",
+  "restoreHelp": "Run the commands in the install folder on the host. KIT_FILE is the path of the recovery kit. A lost kit cannot be replaced for backups already made.",
+  "restoreTry": "Try it first. This changes nothing:",
+  "restoreRun": "Then restore it:",
+  "restoreHeld": "The restored install is held: people can sign in, read and query, but no schedule fires and no file is deleted. Look around, then keep it:",
+  "restoreUndo": "Or go back to the install from before, while it is still held:",
+  "restoreNone": "There is no complete backup yet: BACKUP_ID stands for its id.",
+  "restoreKit": "Without the kit nobody can open a backup.",
+  "copy": "Copy",
+  "copyTry": "Copy the command that tries a restore",
+  "copyRun": "Copy the command that restores",
+  "copyRelease": "Copy the command that keeps the restored install",
+  "copyUndo": "Copy the command that goes back",
+  "copySetUp": "Copy the command that sets backups up",
+  "copied": "Copied",
+  "copyFailed": "The browser did not allow copying. Select the command and copy it.",
+  "restoreWhich": "Backup",
+  "restoreWhichHelp": "Older ones are here once the list shows them.",
+  "empty": "No backup has been made yet.",
+  "setUp": "If backups were never set up on this install, make its recovery kit first: run this in the install folder on the host. The file must not exist yet; keep it somewhere other than this machine."
+}

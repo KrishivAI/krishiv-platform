@@ -16,7 +16,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Request, State};
+use axum::extract::{FromRequestParts, Request, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -38,6 +39,34 @@ pub const CSRF_HEADER: HeaderName = HeaderName::from_static("x-krishiv-csrf");
 
 /// No request is open longer than this, except an event stream.
 pub const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
+
+/// When the request must be answered: [`frame`] ends it then, whatever its handler still does. A handler that does slow
+/// work after its change is committed takes this and stops that work in time ([`AnswerBy::left`]), so an answer that
+/// is given only once is not lost. A request without the frame has [`REQUEST_DEADLINE`] from now.
+#[derive(Debug, Clone, Copy)]
+pub struct AnswerBy(Instant);
+
+impl AnswerBy {
+    /// The time that is left when `room` is kept for the answer itself; zero when there is none.
+    #[must_use]
+    pub fn left(self, room: Duration) -> Duration {
+        self.0
+            .saturating_duration_since(Instant::now())
+            .saturating_sub(room)
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for AnswerBy {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(parts
+            .extensions
+            .get::<Self>()
+            .copied()
+            .unwrap_or_else(|| Self(Instant::now() + REQUEST_DEADLINE)))
+    }
+}
 
 /// A body is at most this many bytes unless the route says otherwise.
 pub const BODY_LIMIT: usize = 1 << 20;
@@ -507,6 +536,9 @@ async fn framed(
     let path = Some(request.uri().clone());
     let method = request.method().clone();
     let request_id = client.client_request_id.clone();
+    request
+        .extensions_mut()
+        .insert(AnswerBy(arrived + deadline));
     request.extensions_mut().insert(support_id);
     request.extensions_mut().insert(context);
     request.extensions_mut().insert(client);

@@ -6,6 +6,7 @@
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/external.ts";
+  import * as check from "#lib/i18n/gen/connectioncheck.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { catalogKeys as keys } from "./keys.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -29,10 +30,10 @@
   const answers = $derived(
     found.data
       ? [
-          { label: m.canQuery(), is: found.data.can_query },
-          { label: m.canReplicate(), is: found.data.can_replicate },
-          { label: m.canFreshRead(), is: found.data.can_fresh_read },
-          { label: m.canSync(), is: found.data.can_sync },
+          { label: check.canQuery(), is: found.data.can_query },
+          { label: check.canReplicate(), is: found.data.can_replicate },
+          { label: check.canFreshRead(), is: found.data.can_fresh_read },
+          { label: check.canSync(), is: found.data.can_sync },
         ]
       : [],
   );
@@ -43,22 +44,22 @@
 
 <section class="k-panel" aria-labelledby="{uid}-t">
   <div class="k-panel-head">
-    <h2 id="{uid}-t">{m.checkTitle()}</h2>
+    <h2 id="{uid}-t">{check.checkTitle()}</h2>
     <span class="spacer"></span>
     <button class="k-btn k-btn--sm" type="button" disabled={test.isPending} onclick={() => test.mutate()}>
-      {m.checkRun()}
+      {check.checkRun()}
     </button>
   </div>
   <div class="k-panel-body stack">
-    <p role="status" class="muted" class:sr-only={!test.isPending}>{test.isPending ? m.checkRunning() : ""}</p>
+    <p role="status" class="muted" class:sr-only={!test.isPending}>{test.isPending ? check.checkRunning() : ""}</p>
     {#if test.isError}
-      <ErrorState error={test.error} title={m.checkFailed()} />
+      <ErrorState error={test.error} title={check.checkFailed()} />
     {:else if unfinished}
       <div class="k-callout k-callout--warn" role="alert">
         <Icon name="warn" />
         <div>
-          <p>{m.checkFailed()}</p>
-          <p>{test.data?.error?.message ?? m.checkFailedBody()}</p>
+          <p>{check.checkFailed()}</p>
+          <p>{test.data?.error?.message ?? check.checkFailedBody()}</p>
         </div>
       </div>
     {/if}
@@ -67,13 +68,13 @@
     {:else if found.isError}
       <ErrorState error={found.error} onRetry={() => found.refetch()} />
     {:else if !found.data}
-      <p>{m.checkNever()}</p>
+      <p>{check.checkNever()}</p>
     {:else}
       <p class="muted">
-        {m.checkWhen({ when: when.format(Date.parse(found.data.checked_at)) })}
-        {#if found.data.server_version}· {m.checkVersion({ version: found.data.server_version })}{/if}
+        {check.checkWhen({ when: when.format(Date.parse(found.data.checked_at)) })}
+        {#if found.data.server_version}· {check.checkVersion({ version: found.data.server_version })}{/if}
       </p>
-      <ul class="cc-list" aria-label={m.checkTitle()}>
+      <ul class="cc-list" aria-label={check.checkTitle()}>
         {#each answers as a (a.label)}
           <li>
             <span class="k-badge" class:k-badge--ok={a.is.ok}>{a.is.ok ? m.checkYes() : m.checkNo()}</span>
@@ -88,7 +89,7 @@
       {#each found.data.warnings as w, i (i)}
         <div class="k-callout k-callout--warn"><Icon name="warn" />{w}</div>
       {/each}
-      {#if found.data.identity_by_address}<p class="muted">{m.checkByAddress()}</p>{/if}
+      {#if found.data.identity_by_address}<p class="muted">{check.checkByAddress()}</p>{/if}
     {/if}
   </div>
 </section>

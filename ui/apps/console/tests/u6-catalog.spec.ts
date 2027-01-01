@@ -40,16 +40,15 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order",
     ready: "order",
     longReady: "order",
-    controls: 36,
-    // The last change is a read of its own, answered after the page.
-    part: '[aria-labelledby="o-connected"] li:nth-child(3)',
+    controls: 22,
+    part: ".cols li:nth-child(2)",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY },
   },
   {
     path: "/w/acme/catalog/main/sales/sales_metrics?tab=definition",
     ready: "sales_metrics",
     longReady: "sales_metrics",
-    controls: 31,
+    controls: 29,
     part: "table[aria-labelledby=mv-measures]",
     overrides: METRIC_VIEW_PAGE,
   },
@@ -57,7 +56,7 @@ pageGates([
     path: "/w/acme/catalog/main/raw/landing",
     ready: "landing",
     longReady: "landing",
-    controls: 30,
+    controls: 28,
     part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
@@ -155,7 +154,7 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order?tab=grants",
     ready: "order",
     longReady: "order",
-    controls: 39,
+    controls: 29,
     part: ".sh-people select",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -171,7 +170,7 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order?tab=history",
     ready: "order",
     longReady: "order",
-    controls: 37,
+    controls: 27,
     part: ".db-plot svg",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
@@ -185,7 +184,7 @@ pageGates([
     path: "/w/acme/catalog/main/sales/order?tab=health",
     ready: "order",
     longReady: "order",
-    controls: 36,
+    controls: 28,
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
@@ -196,7 +195,7 @@ pageGates([
           path: LINEAGE_PATH,
           ready: "order",
           longReady: "order",
-          controls: 46,
+          controls: 28,
           overrides: lineagePage(NARROW),
         },
       ]

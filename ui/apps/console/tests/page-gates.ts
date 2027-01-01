@@ -10,7 +10,7 @@
 // once); a new area gets a file of its own. This file holds no pages, so two features never edit the same list.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { NOW, stubApi, WORKSPACE, type Overrides } from "./stubs";
+import { NOW, ONE_WORKSPACE, stubApi, WORKSPACE, type Overrides } from "./stubs";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading: its chunk is no stubbed call, so
@@ -41,7 +41,6 @@ const MIN_TARGET = 40; // U6: a control under 40 px fails (44 px goal)
 const PSEUDO = /^\[.*\]$/;
 // The name of the only workspace, as a word of its own.
 const NAME = new RegExp(`(?<![\\w/.@-])${WORKSPACE.name}(?![\\w/.@-])`);
-const ONE_WORKSPACE = { "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } } };
 
 async function open(
   page: Page,
@@ -52,7 +51,7 @@ async function open(
 ): Promise<string[]> {
   const problems: string[] = [];
   page.on("console", (m) => {
-    if (m.type() === "error") problems.push(`console: ${m.text()}`);
+    if (m.type() === "error") problems.push(`console: ${m.text()} ${m.location().url}`);
   });
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
   await page.addInitScript(() => {
