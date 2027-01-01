@@ -21,6 +21,7 @@ use krishiv_platform_api::new_support_id;
 use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::outbox::{self, NewEvent};
+use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, CdcSlotId, ConnectionId, ErrorCode, OperationId, PlatformId,
 };
@@ -147,11 +148,16 @@ fn orphaned(row: &LifeRow) -> ApiError {
     )
 }
 
-fn gone(what: &str) -> ApiError {
-    internal(format!("{what}: the slot has no record").into())
+fn gone(what: &'static str) -> ApiError {
+    internal(Cause::new(what).words(": the slot has no record"))
 }
 
-async fn locked(tx: &mut TenantTx, at: Tenant, id: Uuid, what: &str) -> Result<LifeRow, ApiError> {
+async fn locked(
+    tx: &mut TenantTx,
+    at: Tenant,
+    id: Uuid,
+    what: &'static str,
+) -> Result<LifeRow, ApiError> {
     store::lock(tx, at, id)
         .await
         .map_err(db_failed)?

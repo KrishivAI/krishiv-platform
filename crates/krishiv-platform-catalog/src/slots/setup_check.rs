@@ -16,13 +16,13 @@ use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation::{self, Operation, Outcome, ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
 use krishiv_platform_api::{
-    ApiJson, ApiRouter, Audit, Caller, ErrorEnvelope, HttpError, Method, MountError, RouteEntry,
+    ApiJson, ApiRouter, Audit, Caller, HttpError, Method, MountError, RouteEntry,
 };
 use krishiv_platform_cdc_setup::{Report, Setup, UnboundedWal};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::Object;
 use krishiv_platform_types::{
-    ApiError, ConnectionId, ErrorCode, OperationId, PlatformId, WorkspaceId,
+    ApiError, ConnectionId, ErrorCode, ErrorEnvelope, OperationId, PlatformId, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -34,7 +34,7 @@ use super::tasks::{NO_WORKER, SetupTask};
 use crate::connections::check::REPLICATION_USER;
 use crate::connections::routes::{Asked, MANAGER, changed, connection_of};
 use crate::connections::store::ConnectionRow;
-use crate::connections::{Connections, db_failed, field, internal, store_failed};
+use crate::connections::{Connections, field, internal, store_failed};
 use crate::context::store::Tenant;
 
 /// The kind of the operation, and the action of its audit record.

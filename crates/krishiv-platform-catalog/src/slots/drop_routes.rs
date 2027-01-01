@@ -15,10 +15,12 @@ use krishiv_platform_api::openapi::{Answer, Doc, schema};
 use krishiv_platform_api::operation::Operation;
 use krishiv_platform_api::operation_routes::{signed_in, workspace_of};
 use krishiv_platform_api::{
-    ApiJson, ApiRouter, Audit, Caller, ErrorEnvelope, HttpError, Method, MountError, RouteEntry,
+    ApiJson, ApiRouter, Audit, Caller, HttpError, Method, MountError, RouteEntry,
 };
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::{ApiError, CdcSlotId, ConnectionId, ErrorCode, PlatformId};
+use krishiv_platform_types::{
+    ApiError, CdcSlotId, ConnectionId, ErrorCode, ErrorEnvelope, PlatformId,
+};
 use serde::Deserialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
