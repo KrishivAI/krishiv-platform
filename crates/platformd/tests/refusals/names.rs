@@ -3,6 +3,7 @@
 //! Grants and Explain on an object given by its name, for each kind of object that takes grants: the name does what the
 //! id does, and who may not see an object cannot tell its name from one that names nothing.
 
+use std::error::Error;
 use std::fmt::Write as _;
 
 use krishiv_platform_types::{PlatformId as _, WorkspaceId};
@@ -379,11 +380,10 @@ async fn a_name_of_another_workspace_names_nothing_here() -> TestResult {
         .await?;
     let here = format!("/api/v1/w/{}", WorkspaceId::from_uuid(w.ws));
     let person = w.named["person"].clone();
-    let id = krishiv_platform_types::CatalogId::from_uuid(catalog);
     let mut answers = Vec::new();
     for object in [
         "catalog/theirs".to_owned(),
-        format!("catalog/{id}"),
+        format!("catalog/{catalog}"),
         "catalog/absent".to_owned(),
     ] {
         let grant = json!({"object": object, "grantee": person, "verbs": ["USE"]});
@@ -472,73 +472,269 @@ async fn a_grant_of_create_admits_nobody_from_outside() -> TestResult {
     w.stop().await
 }
 
-/// The record of a refusal names the object by its id, never by the text of the call; a name that names nothing leaves
-/// no record.
+/// What the newest `count` records of the caller `who` say, without what is new in every record.
+async fn newest(w: &World, who: &str, count: usize) -> Result<Vec<Value>, Box<dyn Error>> {
+    let path = format!(
+        "/api/v1/w/{}/audit?outcome=denied&page_size=200",
+        WorkspaceId::from_uuid(w.ws)
+    );
+    let (status, mut page) = w.send("GET", &path, who, "", &Value::Null).await?;
+    let items = page["items"]
+        .as_array_mut()
+        .ok_or_else(|| format!("{status}: no records"))?;
+    items.truncate(count);
+    for item in items.iter_mut().filter_map(Value::as_object_mut) {
+        for new in ["id", "at", "support_id"] {
+            item.remove(new);
+        }
+    }
+    Ok(std::mem::take(items))
+}
+
+/// How many records of refusals `who` has.
+async fn denials(w: &World, who: &str) -> Result<usize, Box<dyn Error>> {
+    Ok(newest(w, who, usize::MAX).await?.len())
+}
+
+/// A caller reads the records of their own calls, and a refusal by name leaves the same ones for an object they may not
+/// see as for a name that names nothing.
 #[tokio::test]
-async fn a_refusal_by_name_is_recorded_under_the_objects_id() -> TestResult {
+async fn a_refusal_by_name_leaves_one_record_whatever_the_name_names() -> TestResult {
     let mut w = World::new().await?;
     let boss = w.session(w.admin).await?;
     let token = w.token(w.admin).await?;
     w.fill(&boss, token).await?;
-    let member = w.member("member", None).await?;
-    let person = krishiv_platform_types::PersonId::from_uuid(member).to_string();
-    let member = w.session(member).await?;
-    let home = format!("/api/v1/w/{}", WorkspaceId::from_uuid(w.ws));
+    fill(&w).await?;
+    let person = w.named["person"].clone();
     let tag = w.named["tag"].clone();
-    // The member sees the tag, so a refused assignment is about the table.
-    let sees = json!({"object": format!("tag/{tag}"), "grantee": person, "verbs": ["READ"]});
-    let (status, answer) = w
-        .send("POST", &format!("{home}/grants"), &boss, "", &sees)
-        .await?;
-    assert_eq!(status, 200, "{answer}");
+    let home = format!("/api/v1/w/{}", WorkspaceId::from_uuid(w.ws));
+    let mut wrong = Vec::new();
+    for (at, (kind, name, absent, verb)) in NAMED.iter().enumerate() {
+        // Each kind has a caller of its own, so no count of refusals is full.
+        let member = w.member(&format!("member{at}"), None).await?;
+        let own_id = krishiv_platform_types::PersonId::from_uuid(member).to_string();
+        let member = w.session(member).await?;
+        if *kind != "tag" {
+            // The caller sees the tag, so a refused assignment is about the object.
+            let sees =
+                json!({"object": format!("tag/{tag}"), "grantee": own_id, "verbs": ["READ"]});
+            let (status, answer) = w
+                .send("POST", &format!("{home}/grants"), &boss, "", &sees)
+                .await?;
+            assert_eq!(status, 200, "{answer}");
+        }
+        for call in 0..6 {
+            let mut left = Vec::new();
+            for name in [name, absent] {
+                let object = format!("{kind}/{name}");
+                let marked = format!("{home}/objects/{kind}/{}", encoded(name));
+                let grant = json!({"object": object, "grantee": person, "verbs": [verb]});
+                let (method, path, body) = match call {
+                    0 => ("POST", format!("{home}/grants"), grant),
+                    1 => ("DELETE", format!("{home}/grants"), grant),
+                    2 => (
+                        "POST",
+                        format!("{home}/access:explain"),
+                        json!({"principal": person, "verb": verb, "object": object}),
+                    ),
+                    3 => (
+                        "POST",
+                        format!("{home}/access-requests"),
+                        json!({"object": object, "verbs": [verb]}),
+                    ),
+                    4 => (
+                        "PUT",
+                        format!("{marked}/certification"),
+                        json!({"status": "certified", "note": "checked"}),
+                    ),
+                    _ => ("PUT", format!("{marked}/tags/{tag}"), json!({})),
+                };
+                let before = denials(&w, &member).await?;
+                let answer = said(w.send(method, &path, &member, "", &body).await?);
+                let made = denials(&w, &member).await? - before;
+                left.push((answer, newest(&w, &member, made).await?));
+            }
+            let (answer, records) = &left[0];
+            // A kind that takes no such call is refused before anything is looked up, without a record.
+            let want = usize::from(call < 3 || answer.0 == 404);
+            if left[0] != left[1]
+                || records.len() != want
+                || records.iter().any(|r| !r["object"]["id"].is_null())
+            {
+                wrong.push(format!("{kind}/{name}, call {call}: {left:?}"));
+            }
+        }
+    }
+    w.stop().await?;
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// A refusal by id holds the id, as the admins need it: only a name is left out.
+#[tokio::test]
+async fn a_refusal_by_id_is_recorded_under_the_id() -> TestResult {
+    let mut w = World::new().await?;
+    let boss = w.session(w.admin).await?;
+    let token = w.token(w.admin).await?;
+    w.fill(&boss, token).await?;
+    fill(&w).await?;
+    let person = w.named["person"].clone();
+    let home = format!("/api/v1/w/{}", WorkspaceId::from_uuid(w.ws));
+    let grants = format!("{home}/grants");
+    // The person holds every object, so the last link of their chain is the object itself, by its id.
+    for parent in ["catalog/main", "schema/main.sales"] {
+        let ask = json!({"object": parent, "grantee": person, "verbs": ["USE"]});
+        let (status, answer) = w.send("POST", &grants, &boss, "", &ask).await?;
+        assert_eq!(status, 200, "{parent}: {answer}");
+    }
+    let mut wrong = Vec::new();
+    for (at, (kind, name, _, verb)) in NAMED.iter().enumerate() {
+        let member = w.member(&format!("member{at}"), None).await?;
+        let member = w.session(member).await?;
+        let held = json!({"object": format!("{kind}/{name}"), "grantee": person, "verbs": [verb]});
+        let (status, answer) = w.send("POST", &grants, &boss, "", &held).await?;
+        assert_eq!(status, 200, "{kind}/{name}: {answer}");
+        let ask = json!({"principal": person, "verb": verb, "object": format!("{kind}/{name}")});
+        let explain = format!("{home}/access:explain");
+        let (_, chain) = w.send("POST", &explain, &boss, "", &ask).await?;
+        let object = chain["chain"]
+            .as_array()
+            .and_then(|links| links.last())
+            .and_then(|link| link["object"].as_str())
+            .ok_or_else(|| format!("{kind}/{name}: {chain}"))?;
+        let (found, id) = object.split_once('/').ok_or("an object is <kind>/<id>")?;
+        assert_eq!(found, *kind, "{kind}/{name}: {chain}");
+        let grant = json!({"object": object, "grantee": person, "verbs": [verb]});
+        let ask = json!({"principal": person, "verb": verb, "object": object});
+        for (path, body) in [(grants.clone(), grant), (explain, ask)] {
+            let before = denials(&w, &member).await?;
+            let (status, answer) = w.send("POST", &path, &member, "", &body).await?;
+            let made = denials(&w, &member).await? - before;
+            let records = newest(&w, &member, made).await?;
+            if status != 404 || records.len() != 1 || records[0]["object"]["id"] != id {
+                wrong.push(format!("{object}, {path}: {status} {answer}, {records:?}"));
+            }
+        }
+    }
+    w.stop().await?;
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// The same for the routes whose path names a job. (Every member sees the computes of the workspace, so the name of one
+/// is no secret there.)
+#[tokio::test]
+async fn a_path_by_name_leaves_one_record_whatever_the_name_names() -> TestResult {
+    let mut w = World::new().await?;
+    let boss = w.session(w.admin).await?;
+    let token = w.token(w.admin).await?;
+    w.fill(&boss, token).await?;
+    let operations = crate::operations()?;
+    let mut wrong = Vec::new();
+    let member = w.member("by_job", None).await?;
+    let member = w.session(member).await?;
+    let there = w.named["job"].clone();
+    let mut walked = 0;
+    for (id, entry) in &operations {
+        if !entry.path.contains("{job}") {
+            continue;
+        }
+        let mut left = Vec::new();
+        for name in [there.as_str(), "absent"] {
+            w.name("job", name);
+            let before = denials(&w, &member).await?;
+            let mut answers = w.walk(&member, &[(*id, *entry)]).await?;
+            let answer = said(answers.pop().ok_or("one call, one answer")?);
+            let made = denials(&w, &member).await? - before;
+            left.push((answer, newest(&w, &member, made).await?));
+        }
+        w.name("job", &there);
+        walked += 1;
+        if left[0] != left[1] || left[0].0.0 != 404 {
+            wrong.push(format!("{id}: {left:?}"));
+        }
+    }
+    assert!(walked > 3, "{walked} operations");
+    w.stop().await?;
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// What is Krishiv's own in a workspace (the names that start with `__`) takes no grant and has no chain, by name and by
+/// id, also for an admin.
+#[tokio::test]
+async fn nobody_grants_what_is_krishivs_own() -> TestResult {
+    let mut w = World::new().await?;
+    let boss = w.session(w.admin).await?;
+    let token = w.token(w.admin).await?;
+    w.fill(&boss, token).await?;
+    let person = w.named["person"].clone();
+    let home = format!("/api/v1/w/{}", WorkspaceId::from_uuid(w.ws));
     let mut admin = w.db.connect_admin().await?;
-    let id: String = sqlx::query_scalar(
-        "SELECT o.id::text FROM objects o JOIN schemas s ON s.id = o.schema_id JOIN catalogs c ON c.id = s.catalog_id \
-         WHERE o.org_id = $1 AND o.workspace_id = $2 AND o.name_key = 'orders' AND s.name_key = 'sales' \
-           AND c.name_key = 'main'",
+    let (schema, volume): (Uuid, Uuid) = sqlx::query_as(
+        "SELECT s.id, o.id FROM schemas s JOIN objects o ON o.schema_id = s.id \
+         WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.name = '__workspace' AND o.name = '__shared_results'",
     )
     .bind(w.org)
     .bind(w.ws)
     .fetch_one(&mut admin)
     .await?;
-
-    for (action, method, path, body) in [
-        (
-            "access_request.create",
-            "POST",
-            "/access-requests",
-            json!({"object": "table/NAME", "verbs": ["READ"]}),
-        ),
-        (
-            "certification.set",
-            "PUT",
-            "/objects/table/NAME/certification",
-            json!({"status": "certified", "note": "checked"}),
-        ),
-        (
-            "tag.assign",
-            "PUT",
-            &format!("/objects/table/NAME/tags/{tag}"),
-            json!({}),
-        ),
+    let named = "system.__workspace.__shared_results";
+    let mut wrong = Vec::new();
+    for (object, verb) in [
+        ("schema/system.__workspace".to_owned(), "USE"),
+        (format!("schema/{schema}"), "USE"),
+        (format!("volume/{named}"), "READ"),
+        (format!("volume/{volume}"), "READ"),
+        (format!("volume_path/{named}/a/"), "READ"),
+        (format!("volume_path/{volume}/a/"), "READ"),
     ] {
-        for (name, recorded) in [("main.sales.absent", 0), ("main.sales.orders", 1)] {
-            let before: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM audit_records")
-                .fetch_all(&mut admin)
-                .await?;
-            let path = format!("{home}{}", path.replace("NAME", name));
-            let body: Value = serde_json::from_str(&body.to_string().replace("NAME", name))?;
-            let (status, answer) = w.send(method, &path, &member, "", &body).await?;
-            assert_eq!(status, 404, "{action} on {name}: {answer}");
-            let left: Vec<(String, String, Option<String>)> = sqlx::query_as(
-                "SELECT action, outcome, object_id FROM audit_records WHERE id <> ALL ($1) AND outcome = 'denied'",
-            )
-            .bind(&before)
-            .fetch_all(&mut admin)
-            .await?;
-            let want = vec![(action.to_owned(), "denied".to_owned(), Some(id.clone())); recorded];
-            assert_eq!(left, want, "{action} on {name}");
+        let grant = json!({"object": object, "grantee": person, "verbs": [verb]});
+        let ask = json!({"principal": person, "verb": verb, "object": object});
+        let list = format!("{home}/grants?object={}", encoded(&object));
+        for (method, path, body) in [
+            ("POST", format!("{home}/grants"), &grant),
+            ("DELETE", format!("{home}/grants"), &grant),
+            ("GET", list, &Value::Null),
+            ("POST", format!("{home}/access:explain"), &ask),
+        ] {
+            let (status, answer) = w.send(method, &path, &boss, "", body).await?;
+            if status != 404 {
+                wrong.push(format!("{method} on {object}: {status} {answer}"));
+            }
         }
+    }
+    w.stop().await?;
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
+/// Only an admin makes an alert: a stored grant of it gives nothing, and the capabilities say the same.
+#[tokio::test]
+async fn a_grant_to_make_an_alert_gives_nothing() -> TestResult {
+    let mut w = World::new().await?;
+    let boss = w.session(w.admin).await?;
+    let token = w.token(w.admin).await?;
+    w.fill(&boss, token).await?;
+    let operations = crate::operations()?;
+    let only = [("create_alert", operations["create_alert"])];
+    let path = format!("/api/v1/w/{}/me/capabilities", WorkspaceId::from_uuid(w.ws));
+    for role in [None, Some("operator")] {
+        let member = w.member(role.unwrap_or("member"), role).await?;
+        w.plant(&format!(
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+             VALUES ($1, $2, gen_random_uuid(), 'workspace', $2::text, 'CREATE', 'alert', '{member}', $3) RETURNING id"
+        ))
+        .await?;
+        let member = w.session(member).await?;
+        let (status, report) = w.send("GET", &path, &member, "", &Value::Null).await?;
+        assert_eq!(
+            (status, &report["verbs"]["alert"]),
+            (200, &json!([])),
+            "{role:?}"
+        );
+        let answers = w.walk(&member, &only).await?;
+        assert_eq!(answers[0].0, 403, "{role:?}: {}", answers[0].1);
     }
     w.stop().await
 }

@@ -53,6 +53,10 @@ async fn computes_by_id(
 }
 
 impl ObjectPath for ComputeObject {
+    fn is_id(&self, id: &str) -> bool {
+        id.parse::<ComputeId>().is_ok()
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,

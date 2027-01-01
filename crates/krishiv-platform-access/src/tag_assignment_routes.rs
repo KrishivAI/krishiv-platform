@@ -62,7 +62,7 @@ use crate::certifications;
 use crate::decide::failure;
 use crate::decision::{Kind, Node, Outcome, Verb};
 use crate::grant_read::{Named, principal_refs};
-use crate::grant_routes::{GrantRoutes, hidden, problem, signed_in, workspace_of};
+use crate::grant_routes::{GrantRoutes, problem, signed_in, workspace_of};
 use crate::policy::dependents::Watch;
 use crate::read::{decide_many_in, lock_permissions, lock_principal};
 use crate::shared::{ROUND, ROUNDS};
@@ -238,7 +238,7 @@ fn value_of(tag: &TagRow, value: Option<String>) -> Result<String, ApiError> {
 fn hidden_tag(wire: &str) -> ApiError {
     ApiError::hidden_object(HiddenObject {
         kind: Kind::Tag.word(),
-        id: wire.to_owned(),
+        id: Some(wire.to_owned()),
         privilege: "WRITE",
     })
 }
@@ -290,12 +290,13 @@ impl TagAssignmentRoutes {
             return Err(hidden_tag(&tag_wire));
         }
         let Some(path) = found else {
-            return Err(ApiError::not_found());
+            return Err(self.objects.unseen(&target.object, None, "MANAGE"));
         };
-        // The record names the object by its id, also when the call named it by its name.
         let object_wire = path.last().map_or(target.id, |n| n.wire.as_str());
         if on_object == Outcome::Hidden {
-            return Err(hidden(target.kind, object_wire));
+            return Err(self
+                .objects
+                .unseen(&target.object, Some(object_wire), "MANAGE"));
         }
         let refused = if on_tag != Outcome::Allowed {
             Some((("tag", tag_wire.as_str()), "WRITE"))

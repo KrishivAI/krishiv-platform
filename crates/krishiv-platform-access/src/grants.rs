@@ -26,6 +26,18 @@ const GRANTS_QUERY: &[QueryParam] = &[
     ),
 ];
 
+/// `?object=&grantee=` of `GET /org/grants`.
+const ORG_GRANTS_QUERY: &[QueryParam] = &[
+    QueryParam::required(
+        "object",
+        "The object, `<kind>/<id>`: a team or a service principal, by its id only.",
+    ),
+    QueryParam::optional(
+        "grantee",
+        "Only the rows of this principal's id (and of the teams it is in).",
+    ),
+];
+
 /// Any member of the workspace.
 const WS_USE: Credential = Credential::Needs {
     verb: "use",
@@ -159,6 +171,31 @@ pub struct GrantChange {
     /// `POST` on an object of a workspace only: when the grants end (RFC 3339 with an offset, in the future).
     /// Absent, a grant that exists keeps its end and a new one has none; `null` removes the end. `MANAGE` takes no
     /// end.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, format = DateTime)]
+    pub expires_at: Option<Option<String>>,
+}
+
+/// The body of `POST` (adds) and `DELETE` (removes) of `/org/grants`. An add that exists and a remove that does not
+/// are no change and write nothing.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct OrgGrantChange {
+    /// The object, `<kind>/<id>`: a team or a service principal, by its id only.
+    pub object: String,
+    /// The grantee's id.
+    pub grantee: String,
+    /// The verbs to add or remove.
+    pub verbs: Vec<String>,
+    /// Not taken here: it goes with `CREATE`, which no object of the organization has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub kind: Option<String>,
+    /// Not taken here: a grant on the organization has no end.
     #[serde(
         default,
         deserialize_with = "present",
@@ -380,7 +417,7 @@ pub static ORG_GRANTS: RouteEntry = RouteEntry::new(
     Audit::ReadNotRecorded,
 )
 .phase(1)
-.query(GRANTS_QUERY)
+.query(ORG_GRANTS_QUERY)
 .doc(Doc {
     operation_id: "list_org_grants",
     summary: "The grants on an organization object (a team, a service principal).",
@@ -402,7 +439,7 @@ pub static ORG_GRANT_ADD: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "add_org_grants",
     summary: "Adds verbs on an organization object to a grantee.",
-    request: Some(schema::<GrantChange>),
+    request: Some(schema::<OrgGrantChange>),
     answers: &[Answer::json(
         200,
         "The object's grants.",
@@ -421,7 +458,7 @@ pub static ORG_GRANT_REMOVE: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "remove_org_grants",
     summary: "Removes verbs on an organization object from a grantee.",
-    request: Some(schema::<GrantChange>),
+    request: Some(schema::<OrgGrantChange>),
     answers: &[Answer::empty(204, "Removed.")],
 });
 

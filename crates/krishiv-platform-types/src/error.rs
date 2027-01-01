@@ -154,8 +154,8 @@ pub struct Hidden {
 pub struct HiddenObject {
     /// Its kind, as an audit record names it.
     pub kind: &'static str,
-    /// Its id, as the API writes it.
-    pub id: String,
+    /// Its id, as the API writes it; `None` for one the call gave a name of ([`ApiError::unseen_name`]).
+    pub id: Option<String>,
     /// The privilege the caller lacks on it.
     pub privilege: &'static str,
 }
@@ -218,6 +218,18 @@ impl ApiError {
             object: Some(object),
         }));
         error
+    }
+
+    /// [`ApiError::not_found`] for a name that names nothing the caller may see: one answer and one record of the
+    /// refusal, whether an object has the name or none has. A handler that looks an object up by its name gives this
+    /// in both cases. The record holds the kind and the `privilege` the call needed, and no id.
+    #[must_use]
+    pub fn unseen_name(kind: &'static str, privilege: &'static str) -> Self {
+        Self::hidden_object(HiddenObject {
+            kind,
+            id: None,
+            privilege,
+        })
     }
 
     /// `412 conflict`: the `If-Match` version is not the object's current one.
@@ -502,11 +514,20 @@ mod tests {
     fn a_hidden_object_answers_as_one_that_is_not_there() {
         let named = ApiError::hidden_object(HiddenObject {
             kind: "compute",
-            id: "cmp_x".to_owned(),
+            id: Some("cmp_x".to_owned()),
             privilege: "RUN",
         });
+        let unseen = ApiError::unseen_name("compute", "RUN");
+        assert_eq!(
+            unseen.hides().and_then(|h| h.object.as_ref()),
+            Some(&HiddenObject {
+                kind: "compute",
+                id: None,
+                privilege: "RUN",
+            })
+        );
         assert!(ApiError::not_found().hides().is_none());
-        for error in [ApiError::hidden(), named] {
+        for error in [ApiError::hidden(), named, unseen] {
             assert!(error.hides().is_some());
             assert_eq!(error.status(), ApiError::not_found().status());
             assert_eq!(error, ApiError::not_found());

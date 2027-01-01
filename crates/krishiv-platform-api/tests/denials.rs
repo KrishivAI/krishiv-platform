@@ -249,6 +249,11 @@ async fn send(
 async fn a_refusal_of_the_check_and_one_of_the_handler_each_leave_one_record() -> TestResult {
     for (decision, handler) in [(Some(denied()), None), (None, Some(denied()))] {
         let f = fixture().await?;
+        // Only the handler knows that the caller may see the compute of the name.
+        let object = match handler {
+            Some(_) => format!("compute {}", f.etl),
+            None => format!("workspace {}", WorkspaceId::from_uuid(f.workspace)),
+        };
         let app = f.built(decision, handler)?;
         let (status, body) = send(&app, "DELETE", &f.compute("etl")).await?;
         assert_eq!(status, StatusCode::FORBIDDEN);
@@ -261,7 +266,7 @@ async fn a_refusal_of_the_check_and_one_of_the_handler_each_leave_one_record() -
                 "outcome": "denied",
                 "reason": "permission_denied",
                 "by": PersonId::from_uuid(f.caller.principal_id).to_string(),
-                "object": format!("compute {}", f.etl),
+                "object": object,
                 "privilege": "MANAGE",
                 "chain": [{ "verb": "MANAGE" }],
                 "support": body["error"]["support_id"],
@@ -405,7 +410,10 @@ async fn a_session_without_its_second_step_is_recorded() -> TestResult {
         records[0]["reason"],
         krishiv_platform_api::SECOND_FACTOR_REQUIRED
     );
-    assert_eq!(records[0]["object"], format!("compute {}", f.etl));
+    assert_eq!(
+        records[0]["object"],
+        format!("workspace {}", WorkspaceId::from_uuid(f.workspace))
+    );
     Ok(())
 }
 
@@ -460,7 +468,10 @@ async fn a_hidden_object_is_recorded_and_answers_as_a_missing_one() -> TestResul
     for r in &records {
         assert_eq!(r["outcome"], "denied");
         assert_eq!(r["reason"], "permission_denied");
-        assert_eq!(r["object"], format!("compute {}", f.etl));
+        assert_eq!(
+            r["object"],
+            format!("workspace {}", WorkspaceId::from_uuid(f.workspace))
+        );
     }
     Ok(())
 }
@@ -472,7 +483,7 @@ async fn a_hidden_object_of_the_body_is_recorded_for_an_entry_with_its_own_recor
     let hidden = |id: String| {
         ApiError::hidden_object(HiddenObject {
             kind: "compute",
-            id,
+            id: Some(id),
             privilege: "RUN",
         })
     };
@@ -489,10 +500,57 @@ async fn a_hidden_object_of_the_body_is_recorded_for_an_entry_with_its_own_recor
     Ok(())
 }
 
+/// The gate looks up no name, and a `404` for a name is the same refusal whether an object has it: the records and the
+/// counts of a name that is taken and of one that is not are equal.
+#[tokio::test]
+async fn a_name_that_is_taken_leaves_the_record_of_one_that_is_not() -> TestResult {
+    let unseen = || ApiError::unseen_name("compute", "RUN");
+    let cap = || TokenCap {
+        scope: CapScope::Read,
+        workspaces: Arc::from([]),
+    };
+    let calls: [(Option<ApiError>, Option<ApiError>, bool, Value); 3] = [
+        (Some(denied()), None, false, json!("workspace")),
+        (None, None, true, json!("workspace")),
+        (None, Some(unseen()), false, json!("compute")),
+    ];
+    for (decision, handler, capped, kind) in calls {
+        let f = fixture().await?;
+        let mut app = f.built(decision, handler)?;
+        if capped {
+            app = app.layer(Extension(cap()));
+        }
+        let mut answers = Vec::new();
+        for name in ["etl", "absent"] {
+            answers.push(unsigned(send(&app, "DELETE", &f.compute(name)).await?));
+        }
+        assert_eq!(answers[0], answers[1]);
+        let mut admin = f.db.connect_admin().await?;
+        let records: Vec<String> = sqlx::query_scalar(
+            "SELECT (to_jsonb(r) - 'id' - 'at' - 'support_id' - 'insert_order')::text FROM audit_records r ORDER BY at, id",
+        )
+        .fetch_all(&mut admin)
+        .await?;
+        assert_eq!(records.len(), 2, "{records:?}");
+        assert_eq!(records[0], records[1]);
+        let record: Value = serde_json::from_str(&records[0])?;
+        assert_eq!(record["object_kind"], kind);
+        assert_eq!(record["object_id"].is_null(), kind == "compute", "{record}");
+        assert_eq!(record["compute_id"], Value::Null);
+        let counts: Vec<i64> = sqlx::query_scalar(
+            "SELECT count FROM audit_denial_counts WHERE key_level = 'identical'",
+        )
+        .fetch_all(&mut admin)
+        .await?;
+        assert_eq!(counts, [2]);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn every_spelling_of_a_computes_name_is_one_object() -> TestResult {
     let f = fixture().await?;
-    let app = f.built(Some(denied()), None)?;
+    let app = f.built(None, Some(denied()))?;
     for name in ["etl", "ETL", "Etl"] {
         let (status, _) = send(&app, "DELETE", &f.compute(name)).await?;
         assert_eq!(status, StatusCode::FORBIDDEN);

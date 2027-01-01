@@ -859,18 +859,19 @@ async fn a_hidden_object_is_recorded_and_answers_as_one_that_is_not_there() -> T
             .await?;
         text(&listed["items"][0], "id")?
     };
+    // Who is in no workspace is refused before a name of the path is looked up: the record names the workspace.
     let cases = [
         (
             "DELETE",
             format!("/api/v1/w/{here}/computes/etl"),
             format!("/api/v1/w/{nowhere}/computes/etl"),
-            ("compute.delete", text(&etl, "id")?),
+            ("compute.delete", here.clone()),
         ),
         (
             "POST",
             format!("/api/v1/w/{here}/computes/ETL:stop"),
             format!("/api/v1/w/{nowhere}/computes/ETL:stop"),
-            ("compute.stop", text(&etl, "id")?),
+            ("compute.stop", here.clone()),
         ),
         (
             "DELETE",

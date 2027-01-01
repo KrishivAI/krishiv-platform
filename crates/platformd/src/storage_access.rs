@@ -311,6 +311,10 @@ impl StorageObject {
 }
 
 impl ObjectPath for StorageObject {
+    fn is_id(&self, id: &str) -> bool {
+        parsed(self.0, id).is_some()
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,

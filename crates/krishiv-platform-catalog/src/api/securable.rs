@@ -13,6 +13,7 @@ use super::browse::parts;
 use super::trash_gate::Step;
 use super::wire::SecurableKind;
 use crate::Name;
+use crate::names::RESERVED_PREFIX;
 
 /// A securable and where it lies.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +123,8 @@ pub async fn securables(
 
 /// The id of the live securable of kind `kind` that `name` names as SQL writes it: `main`, `main.ops` or
 /// `main.ops.readings`, a part with a `.` in backquotes. `None` for no such securable, and for a name with more or
-/// fewer parts than the kind has. One in the trash has no name: a new one may have taken it.
+/// fewer parts than the kind has. One in the trash has no name: a new one may have taken it. A name with a part under
+/// [`RESERVED_PREFIX`] names nothing here: those are Krishiv's own.
 ///
 /// # Errors
 /// The database refused the read.
@@ -140,6 +142,9 @@ pub async fn securable_named(
     let Some(keys) = keys else {
         return Ok(None);
     };
+    if keys.iter().any(|key| key.starts_with(RESERVED_PREFIX)) {
+        return Ok(None);
+    }
     let (sql, depth) = match kind {
         SecurableKind::Catalog => (
             "SELECT c.id FROM catalogs c WHERE c.name_key = $1[1] AND c.deleted_at IS NULL \

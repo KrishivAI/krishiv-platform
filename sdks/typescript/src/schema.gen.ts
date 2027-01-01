@@ -11197,6 +11197,25 @@ export interface components {
          */
         Operator: "gt" | "gte" | "lt" | "lte" | "eq" | "ne";
         /**
+         * @description The body of `POST` (adds) and `DELETE` (removes) of `/org/grants`. An add that exists and a remove that does not
+         *     are no change and write nothing.
+         */
+        OrgGrantChange: {
+            /**
+             * Format: date-time
+             * @description Not taken here: a grant on the organization has no end.
+             */
+            expires_at?: string | null;
+            /** @description The grantee's id. */
+            grantee: string;
+            /** @description Not taken here: it goes with `CREATE`, which no object of the organization has. */
+            kind?: string;
+            /** @description The object, `<kind>/<id>`: a team or a service principal, by its id only. */
+            object: string;
+            /** @description The verbs to add or remove. */
+            verbs: string[];
+        };
+        /**
          * @description A organization id.
          * @example org_01jde6x3rgf8xsrbaebxn7q34x
          */
@@ -17555,9 +17574,9 @@ export interface operations {
     list_org_grants: {
         parameters: {
             query: {
-                /** @description The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`). */
+                /** @description The object, `<kind>/<id>`: a team or a service principal, by its id only. */
                 object: string;
-                /** @description Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise. */
+                /** @description Only the rows of this principal's id (and of the teams it is in). */
                 grantee?: string;
             };
             header?: never;
@@ -17604,7 +17623,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GrantChange"];
+                "application/json": components["schemas"]["OrgGrantChange"];
             };
         };
         responses: {
@@ -17644,7 +17663,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["GrantChange"];
+                "application/json": components["schemas"]["OrgGrantChange"];
             };
         };
         responses: {

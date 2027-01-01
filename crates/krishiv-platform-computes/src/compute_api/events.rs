@@ -12,13 +12,13 @@ use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
 use krishiv_platform_api::page;
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, HttpError};
-use krishiv_platform_types::{ApiError, PageSize, PageToken};
+use krishiv_platform_types::{PageSize, PageToken};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
-use super::act::find;
+use super::act::{find, unseen};
 use super::read::workspace;
 use super::wire::{ComputePrincipal, Privilege};
 use super::{ComputeApi, caller, internal, invalid};
@@ -85,7 +85,7 @@ pub(super) async fn list(
         .await
         .map_err(HttpError)?;
     if !rights.contains(&Privilege::Use) {
-        return Err(HttpError(ApiError::not_found()));
+        return Err(HttpError(unseen()));
     }
     let mut tx = api
         .store

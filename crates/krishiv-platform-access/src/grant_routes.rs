@@ -91,6 +91,13 @@ pub trait ObjectPath: Send + Sync + 'static {
         Ok(())
     }
 
+    /// Whether `id` is a wire id of this kind; any other text is a name. A call that gives a name is answered and
+    /// recorded the same whether the name is taken by an object hidden from the caller or by none. The default is for
+    /// a kind without names.
+    fn is_id(&self, _id: &str) -> bool {
+        true
+    }
+
     /// The path of the object `id` (its wire id or its name, the part after `<kind>/`) in `workspace` of `org`, owners
     /// included; `path[0]` is the workspace. `None` when there is no such object.
     ///
@@ -332,6 +339,29 @@ impl GrantRoutes {
             }))
     }
 
+    /// The `404` of `object` (`<kind>/<id or name>`) for a call that needs `privilege` on it: it is hidden from the
+    /// caller and has the wire id `hidden`, or (`None`) there is no such object. By a name the two are one refusal
+    /// ([`ApiError::unseen_name`]); by an id only the hidden one is a refusal, and its record names it.
+    pub(crate) fn unseen(
+        &self,
+        object: &str,
+        hidden: Option<&str>,
+        privilege: &'static str,
+    ) -> ApiError {
+        let Ok((kind, id)) = parse_object(object) else {
+            return ApiError::not_found();
+        };
+        let by_name = self
+            .objects
+            .get(&kind)
+            .is_some_and(|resolver| !resolver.is_id(id));
+        match hidden {
+            _ if by_name => ApiError::unseen_name(kind.word(), privilege),
+            Some(wire_id) => hidden_from(kind, wire_id, privilege),
+            None => ApiError::not_found(),
+        }
+    }
+
     /// The nodes a decision on `object` takes: its path's, or for an absent one ([`Self::resolve`]'s `None`)
     /// [`stand_in`]'s, so an absent object costs a decision of its own as a hidden one does (section 8, "response
     /// time does not tell the two apart").
@@ -538,7 +568,7 @@ impl GrantRoutes {
             decided = Self::manage_dropped_in(&mut tx, caller, workspace, &nodes, dropped).await?;
         }
         let Some(object) = found.as_deref().and_then(<[Named]>::last) else {
-            return Err(ApiError::not_found());
+            return Err(self.unseen(&body.object, None, "MANAGE"));
         };
         // The object's own id, not the body's spelling of it.
         let wire_id = object.wire.as_str();
@@ -552,7 +582,9 @@ impl GrantRoutes {
         };
         match decided {
             Outcome::Allowed => {}
-            Outcome::Hidden => return Err(hidden(kind, wire_id)),
+            Outcome::Hidden => {
+                return Err(self.unseen(&body.object, Some(wire_id), "MANAGE"));
+            }
             Outcome::Denied | Outcome::Inactive(_) => {
                 drop(tx);
                 self.refused(&refusal, None).await?;
@@ -809,16 +841,12 @@ pub(crate) async fn write_denied(
     Ok(())
 }
 
-/// The `404` of the object `wire_id` that its caller may not see; the access check records it.
-pub(crate) fn hidden(kind: Kind, wire_id: &str) -> ApiError {
-    hidden_from(kind, wire_id, "MANAGE")
-}
-
-/// As [`hidden`], for a call that needed `privilege`.
+/// The `404` of the object `wire_id` that its caller may not see, for a call that needed `privilege`; the access check
+/// records it.
 pub(crate) fn hidden_from(kind: Kind, wire_id: &str, privilege: &'static str) -> ApiError {
     ApiError::hidden_object(HiddenObject {
         kind: kind.word(),
-        id: wire_id.to_owned(),
+        id: Some(wire_id.to_owned()),
         privilege,
     })
 }

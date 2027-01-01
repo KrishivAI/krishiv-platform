@@ -38,6 +38,10 @@ fn named(workspace: Uuid, id: Uuid, job: &GrantedJob) -> Vec<Named> {
 }
 
 impl ObjectPath for JobObject {
+    fn is_id(&self, id: &str) -> bool {
+        id.parse::<JobId>().is_ok()
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,

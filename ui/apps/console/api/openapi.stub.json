@@ -3679,7 +3679,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GrantChange"
+                "$ref": "#/components/schemas/OrgGrantChange"
               }
             }
           },
@@ -3773,7 +3773,7 @@
         },
         "parameters": [
           {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>`: a team or a service principal, by its id only.",
             "in": "query",
             "name": "object",
             "required": true,
@@ -3782,7 +3782,7 @@
             }
           },
           {
-            "description": "Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise.",
+            "description": "Only the rows of this principal's id (and of the teams it is in).",
             "in": "query",
             "name": "grantee",
             "required": false,
@@ -3820,7 +3820,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GrantChange"
+                "$ref": "#/components/schemas/OrgGrantChange"
               }
             }
           },
@@ -32059,6 +32059,38 @@
         "examples": ["org_01jde6x3rgf8xsrbaebxn7q34x"],
         "pattern": "^org_[0-9a-hjkmnp-tv-z]{26}$",
         "type": "string"
+      },
+      "OrgGrantChange": {
+        "type": "object",
+        "description": "The body of `POST` (adds) and `DELETE` (removes) of `/org/grants`. An add that exists and a remove that does not\nare no change and write nothing.",
+        "required": ["object", "grantee", "verbs"],
+        "properties": {
+          "expires_at": {
+            "type": ["string", "null"],
+            "format": "date-time",
+            "description": "Not taken here: a grant on the organization has no end."
+          },
+          "grantee": {
+            "type": "string",
+            "description": "The grantee's id."
+          },
+          "kind": {
+            "type": "string",
+            "description": "Not taken here: it goes with `CREATE`, which no object of the organization has."
+          },
+          "object": {
+            "type": "string",
+            "description": "The object, `<kind>/<id>`: a team or a service principal, by its id only."
+          },
+          "verbs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "The verbs to add or remove."
+          }
+        },
+        "additionalProperties": false
       },
       "OrgQuotaValues": {
         "additionalProperties": false,

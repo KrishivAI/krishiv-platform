@@ -50,8 +50,8 @@ use crate::decide::failure;
 use crate::decision::{Kind, Node, Outcome, State, Verb};
 use crate::grant_read::{Named, principal_refs};
 use crate::grant_routes::{
-    GrantRoutes, Listed, Refusal, action, hidden, hidden_from, parse_object, principal_party,
-    problem, signed_in, unkeyed, workspace_of,
+    GrantRoutes, Listed, Refusal, action, hidden_from, parse_object, principal_party, problem,
+    signed_in, unkeyed, workspace_of,
 };
 use crate::read::{decide_many, lock_permissions, lock_principal, read_in};
 use crate::shared::{After, ROUND, ROUNDS, after_of};
@@ -425,16 +425,13 @@ impl GrantRoutes {
             .iter()
             .map(|&verb| read.decide(workspace, &nodes, verb).outcome)
             .collect();
+        // The record names the first verb asked for, whichever one hides the object.
+        let asked = verbs.first().map_or("USE", |verb| verb.columns().0);
         let Some(object) = object else {
-            return Err(ApiError::not_found());
+            return Err(self.unseen(&body.object, None, asked));
         };
-        if let Some((verb, _)) = verbs
-            .iter()
-            .zip(&outcomes)
-            .find(|(_, o)| **o == Outcome::Hidden)
-        {
-            // The record names the object by its id, also when the call named it by its name.
-            return Err(hidden_from(kind, &object.wire, verb.columns().0));
+        if outcomes.contains(&Outcome::Hidden) {
+            return Err(self.unseen(&body.object, Some(&object.wire), asked));
         }
         let live = matches!(
             write::lock_securable(&mut tx, (caller.org_id, workspace), kind, &object.node.id)
@@ -539,7 +536,7 @@ impl GrantRoutes {
         }
         // Takes the permission lock and locks the caller's own rows.
         let refusal = match Self::manage_in(&mut tx, caller, workspace, &nodes).await? {
-            Outcome::Hidden => return Err(hidden(kind, &object.wire)),
+            Outcome::Hidden => return Err(hidden_from(kind, &object.wire, "MANAGE")),
             Outcome::Allowed if row.requester_id == caller.principal_id => Some(
                 ApiError::new(
                     ErrorCode::PermissionDenied,

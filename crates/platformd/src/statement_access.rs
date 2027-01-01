@@ -686,6 +686,11 @@ impl StatementAccess for DecisionStatements {
     }
 }
 
+/// The `404` of a compute the path names: no live one has the name, or the caller may not see it.
+fn unseen() -> ApiError {
+    ApiError::unseen_name(ComputeId::KIND.name, "RUN")
+}
+
 /// The compute token route's `RUN` (identity section 3a rule 4): the same decision and the same record of a refusal
 /// as a statement's, on the compute the path names.
 impl ComputeRun for DecisionStatements {
@@ -701,9 +706,13 @@ impl ComputeRun for DecisionStatements {
             let (id, _) = compute_named(&self.store, caller.org_id, workspace_id, &key)
                 .await
                 .map_err(|e| failure(&e))?
-                .ok_or_else(ApiError::not_found)?;
-            self.require_run(caller, recorder, workspace_id, id).await?;
-            Ok(id)
+                .ok_or_else(unseen)?;
+            match self.require_run(caller, recorder, workspace_id, id).await {
+                Ok(()) => Ok(id),
+                // The path gave a name, so the refusal does not say that a compute has it.
+                Err(refused) if refused.hides().is_some() => Err(unseen()),
+                Err(refused) => Err(refused),
+            }
         })
     }
 }
@@ -750,7 +759,7 @@ impl DecisionStatements {
             RunDecision::Allowed { .. } => Ok(()),
             RunDecision::Hidden => Err(ApiError::hidden_object(HiddenObject {
                 kind: ComputeId::KIND.name,
-                id: ComputeId::from_uuid(id).to_string(),
+                id: Some(ComputeId::from_uuid(id).to_string()),
                 privilege: "RUN",
             })),
             RunDecision::Denied { chain } => Err(ApiError::permission_denied(

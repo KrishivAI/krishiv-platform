@@ -19,7 +19,7 @@ use krishiv_platform_api::{
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::{
-    ApiError, ErrorCode, HiddenObject, PageSize, PageToken, PlatformId, TagId, names::name_key,
+    ApiError, ErrorCode, PageSize, PageToken, PlatformId, TagId, names::name_key,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -140,15 +140,6 @@ fn target_of<'a>(kind: &str, id: &'a str) -> Result<Target<'a>, ApiError> {
 
 fn certifiable(word: &str) -> Option<Kind> {
     Kind::from_word(word).filter(|k| CERTIFIABLE.contains(k))
-}
-
-/// The `404` of the object `wire_id` that the caller does not see.
-fn hidden_target(kind: Kind, wire_id: &str) -> ApiError {
-    ApiError::hidden_object(HiddenObject {
-        kind: kind.word(),
-        id: wire_id.to_owned(),
-        privilege: "SELECT",
-    })
 }
 
 fn person_required() -> ApiError {
@@ -381,12 +372,13 @@ impl CertificationRoutes {
         let object_path = GrantRoutes::nodes(workspace, &target.object, found.as_deref());
         let on_object = decide_one(&mut tx, caller, workspace, Verb::Read, &object_path).await?;
         let Some(path) = found else {
-            return Err(ApiError::not_found());
+            return Err(self.objects.unseen(&target.object, None, "SELECT"));
         };
-        // The record names the object by its id, also when the call named it by its name.
         let object_wire = path.last().map_or(target.id, |n| n.wire.as_str());
         if on_object == Outcome::Hidden {
-            return Err(hidden_target(target.kind, object_wire));
+            return Err(self
+                .objects
+                .unseen(&target.object, Some(object_wire), "SELECT"));
         }
         let tag_path = tag_nodes(workspace, tag, tag_owner);
         let on_tag = decide_one(&mut tx, caller, workspace, Verb::Write, &tag_path).await?;

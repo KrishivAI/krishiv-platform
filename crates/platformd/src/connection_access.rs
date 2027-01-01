@@ -242,6 +242,10 @@ fn named(workspace: Uuid, row: &ConnectionRow) -> Vec<Named> {
 }
 
 impl ObjectPath for ConnectionObject {
+    fn is_id(&self, id: &str) -> bool {
+        id.parse::<ConnectionId>().is_ok()
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,

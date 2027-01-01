@@ -659,8 +659,12 @@ async fn statement(
         return Err(secret_in_argument("sql", kind, None));
     }
     let compute = backends.computes.resolve(request).await?;
-    pending.compute(&compute);
-    backends.computes.may_run(request, &compute).await?;
+    let allowed = backends.computes.may_run(request, &compute).await;
+    // The record names the compute once the caller may see it: a hidden one leaves the record of an absent one.
+    if !matches!(&allowed, Err(e) if e.code() == ErrorCode::NotFound) {
+        pending.compute(&compute);
+    }
+    allowed?;
     let started = Instant::now();
     let rows = backends.computes.run(request, &compute, caps).await?;
     let (text, result) = match request.form {

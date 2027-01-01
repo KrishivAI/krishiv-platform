@@ -67,7 +67,7 @@ use crate::decision::{Kind, Node, Outcome, Verb};
 use crate::grant_read::{Named, principal_refs};
 use crate::grant_routes::{
     GrantRoutes, ListedFuture, ObjectPath, PathFuture, Removable, RemovableFuture, action,
-    denial_minute, hidden, principal_party, problem, signed_in, workspace_named, workspace_of,
+    denial_minute, hidden_from, principal_party, problem, signed_in, workspace_named, workspace_of,
     write_denied,
 };
 use crate::purge::purge_grants;
@@ -558,7 +558,7 @@ impl TagRoutes {
         let nodes = tag_nodes(workspace, tag, owner);
         match GrantRoutes::manage_in(&mut tx, caller, workspace, &nodes).await? {
             Outcome::Allowed => {}
-            Outcome::Hidden => return Err(hidden(Kind::Tag, wire)),
+            Outcome::Hidden => return Err(hidden_from(Kind::Tag, wire, "MANAGE")),
             Outcome::Denied | Outcome::Inactive(_) => {
                 drop(tx);
                 let wire = TagId::from_uuid(tag).to_string();
@@ -1048,6 +1048,11 @@ async fn resolve(
 }
 
 impl ObjectPath for TagObject {
+    fn is_id(&self, id: &str) -> bool {
+        // With a value it counts as a name: an answer never tells which values a hidden tag takes.
+        tag_of(id).is_some()
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,

@@ -15,7 +15,7 @@ use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
 use krishiv_platform_api::{ApiJson, Caller, CapScope, HttpError, TokenCap, TraceContext, trace};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
 use krishiv_platform_store::{cost_tags, rights_session};
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -119,6 +119,12 @@ impl Allowed {
     }
 }
 
+/// The `404` of a compute a statement names: no live one has the name, or the caller may not see it. The answer and
+/// the record of the refusal are the same.
+fn unseen() -> ApiError {
+    ApiError::unseen_name(ComputeId::KIND.name, "RUN")
+}
+
 /// The compute `name` of the workspace, once the caller's `RUN` on it is decided.
 pub(super) async fn allowed(
     api: &StatementApi,
@@ -133,7 +139,7 @@ pub(super) async fn allowed(
             .await
             .map_err(store_internal)?
     else {
-        return Err(HttpError(ApiError::not_found()));
+        return Err(HttpError(unseen()));
     };
     let may_write = match api
         .access
@@ -143,11 +149,7 @@ pub(super) async fn allowed(
     {
         RunDecision::Allowed { may_write } => may_write,
         RunDecision::Hidden => {
-            return Err(HttpError(ApiError::hidden_object(HiddenObject {
-                kind: ComputeId::KIND.name,
-                id: ComputeId::from_uuid(id).to_string(),
-                privilege: "RUN",
-            })));
+            return Err(HttpError(unseen()));
         }
         RunDecision::Denied { chain } => {
             return Err(HttpError(ApiError::permission_denied(

@@ -18,6 +18,7 @@ use krishiv_platform_access::grant_routes::{
 };
 use krishiv_platform_catalog::api::securable::{Securable, securable_named, securables};
 use krishiv_platform_catalog::api::wire::SecurableKind;
+use krishiv_platform_catalog::names::RESERVED_PREFIX;
 use krishiv_platform_catalog::volumes::path::{FilePath, VolumePathError};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::clock::{Clock, SystemClock};
@@ -87,7 +88,8 @@ impl CatalogObject {
         Ok(id.unwrap_or_default())
     }
 
-    /// The securables among `ids`, live and in the trash.
+    /// The securables among `ids`, live and in the trash. Krishiv's own ones (the names under [`RESERVED_PREFIX`])
+    /// are left out, by id as by name: each belongs to one service, and no grant or answer is about them.
     async fn read(
         &self,
         store: &Store,
@@ -100,6 +102,7 @@ impl CatalogObject {
         tx.commit().await?;
         Ok(found
             .into_iter()
+            .filter(|(_, one)| !one.name.starts_with(RESERVED_PREFIX))
             .filter_map(|(id, one)| Some((id, (named(workspace, &one)?, one))))
             .filter(|(_, (path, _))| path.last().is_some_and(|n| n.node.kind == self.kind))
             .collect())
@@ -127,6 +130,10 @@ pub(crate) fn named(workspace: Uuid, one: &Securable) -> Option<Vec<Named>> {
 }
 
 impl ObjectPath for CatalogObject {
+    fn is_id(&self, id: &str) -> bool {
+        Uuid::parse_str(id).is_ok()
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,
@@ -235,6 +242,10 @@ fn prefix_refusal(error: &VolumePathError) -> ApiError {
 impl ObjectPath for VolumePathObject {
     fn check_id(&self, id: &str) -> Result<(), ApiError> {
         folder_of(id).map(|_| ())
+    }
+
+    fn is_id(&self, id: &str) -> bool {
+        self.volumes.is_id(split_folder(id).0)
     }
 
     fn path<'a>(

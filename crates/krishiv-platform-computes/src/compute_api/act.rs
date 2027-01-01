@@ -161,7 +161,7 @@ async fn act(
         .await
         .map_err(HttpError)?;
     if !rights.contains(&Privilege::Use) {
-        return Err(HttpError(ApiError::hidden()));
+        return Err(HttpError(unseen()));
     }
     if !rights.contains(&act.needs()) {
         let word = match act.needs() {
@@ -200,6 +200,12 @@ async fn act(
     .await
     .map_err(|e| internal(during("the action's handler: ", &e)))?
     .map_err(HttpError)
+}
+
+/// The `404` of a compute the path names: no live one has the name, or the caller may not see it. The answer and the
+/// record of the refusal are the same.
+pub(super) fn unseen() -> ApiError {
+    ApiError::unseen_name(ComputeId::KIND.name, "USE")
 }
 
 /// The compute's id by its name's key; `404` when there is none (or it is deleted).
@@ -241,7 +247,7 @@ async fn find_backend(
     .map_err(internal)?;
     tx.rollback().await.map_err(internal)?;
     row.map(|r| (r.id, r.backend))
-        .ok_or_else(|| HttpError(ApiError::not_found()))
+        .ok_or_else(|| HttpError(unseen()))
 }
 
 /// `409` `KRISHIV_COMPUTE_NOT_SUPPORTED_BY_BACKEND`: a `registered` compute is somebody else's server, so none of

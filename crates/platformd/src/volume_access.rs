@@ -100,9 +100,10 @@ pub fn volume_check(store: &Store) -> DecisionCheck {
     DecisionCheck::new(store.clone(), cache).with(VOLUME, Arc::new(VolumeResolver))
 }
 
-/// Whether `verb` on `resource_kind` makes an object directly in the workspace, which `CREATE <kind>` there gives.
+/// Whether `verb` on `resource_kind` makes an object directly in the workspace, which `CREATE <kind>` there gives. An
+/// alert is not one of them: only an admin makes one, whatever the grants say.
 fn makes(verb: &str, resource_kind: &str) -> bool {
-    verb == "create" && created_in_workspace(resource_kind).is_some()
+    verb == "create" && created_in_workspace(resource_kind).is_some_and(|kind| kind != Kind::Alert)
 }
 
 impl AccessCheck for PublicCheck {
