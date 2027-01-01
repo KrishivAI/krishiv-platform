@@ -7,8 +7,9 @@ import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
 import * as m from "#lib/i18n/gen/frame.ts";
-import { consolePath } from "#lib/nav.ts";
+import { leaveSession } from "#lib/session-over.ts";
 import { applyTheme, asTheme, type Theme } from "#lib/theme.ts";
+import { maySignOut } from "#lib/unsaved.ts";
 
 export function themeLabel(t: Theme): string {
   switch (t) {
@@ -40,9 +41,9 @@ export async function setTheme(client: QueryClient, next: Theme): Promise<void> 
 }
 
 /**
- * Signs out, then loads the sign-in page from the server, so nothing of the session stays in this tab's memory. It
- * leaves only once the server ended the session (or answers `401`: there was none); a failed call keeps the page and
- * tells `failed` the error, for the frame to say the session is still open.
+ * Asks about unsaved work, signs out, then loads the sign-in page from the server, so nothing of the session stays in
+ * this tab's memory. It leaves only once the server ended the session (or answers `401`: there was none); a failed call
+ * keeps the page and tells `failed` the error, for the frame to say the session is still open.
  */
 export async function signOut(
   client: QueryClient,
@@ -50,6 +51,7 @@ export async function signOut(
   failed: (error: Error | undefined) => void,
 ): Promise<void> {
   failed(undefined);
+  if (!maySignOut()) return;
   try {
     if (everywhere) await api.POST("/api/v1/me/sessions:revoke-all");
     else await api.POST("/api/v1/auth/sign-out");
@@ -60,5 +62,5 @@ export async function signOut(
     }
   }
   client.clear();
-  location.assign(consolePath("/login"));
+  leaveSession();
 }
