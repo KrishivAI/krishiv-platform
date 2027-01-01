@@ -67,8 +67,15 @@ command yet. The API does: `POST /api/v1/w/{ws}/computes/{compute}:resize`.
 
 A query still running after those 5 minutes is ended.
 
-> **Draft.** A running compute does not see a catalog that was made after it started. Choose **Stop**, then **Start**, to
-> use the new catalog in SQL.
+> **Draft.** A compute knows the catalogs that existed when it started. When one was made since, the platform replaces
+> the compute by itself as soon as nothing runs on it and no other compute waits to start; on an install where some
+> compute always waits to start, that can take long. Statements sent meanwhile wait for it; one sent at the very moment
+> it stops can fail, as at a restart. Its idle time starts again. Someone who connected with a driver and ran a query in
+> the last ten minutes counts as running, and so does an open driver session for as long as its program keeps it alive.
+> Pages of a result that nobody has read for five minutes are lost when the compute is replaced; run the statement
+> again. To have the new catalog at once on a busy compute, choose **Stop**, then **Start**. Do the same for a compute
+> that was started before the platform was upgraded to this version: it does not take up new catalogs by itself. Like
+> any restart, the replacement also applies saved changes that wait for one, such as a new engine version or new limits.
 
 A compute that stopped by itself because it was idle starts again on the next query. One that a person stopped does
 not.

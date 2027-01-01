@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_claims SET start_cause = $4 WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND (start_cause IS NULL OR start_cause NOT IN ('resize', 'restart', 'platform_replace') OR ($4 = 'restart' AND start_cause IN ('resize', 'platform_replace')))",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "bc3d365ac92a82377bc3737d563c621fd5076e72458b5c64783e67c5cd6f8169"
+}

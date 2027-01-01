@@ -43,9 +43,14 @@ A statement sent to a stopped compute starts it and waits. While it waits, the r
 | The compute failed and is restarting | The platform is starting it again. The statement waits |
 | The compute failed | It could not start or it stopped. The reason is shown below, and the statement still waits. **Cancel** ends it, and you can run it on another compute |
 
-> **Draft.** If a statement fails with `REQUIRES_SINGLE_PART_NAMESPACE` for a catalog that you can see, the catalog was
-> probably made after the compute started. [Stop and start the compute](computes-and-cost.md#start-stop-and-delete), or
-> ask someone with `MANAGE` on the compute.
+> **Draft.** If a statement fails with `REQUIRES_SINGLE_PART_NAMESPACE` for a catalog that you can see, there are two
+> usual reasons:
+>
+> - The catalog was made a moment ago. The compute
+>   [takes it up by itself](computes-and-cost.md#start-stop-and-delete) as soon as nothing runs on it. Run the statement
+>   again after a minute. If it still fails, someone with `MANAGE` on the compute can stop and start it.
+> - SQL cannot reach a catalog whose name has other characters than letters, digits and `_`, or starts with a digit. A
+>   catalog keeps its name, so make one that SQL can reach: `sales_eu`, not `sales-eu`.
 
 ## Read the result
 

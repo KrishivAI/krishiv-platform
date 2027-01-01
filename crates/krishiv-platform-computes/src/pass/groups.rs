@@ -19,7 +19,9 @@ use crate::claims::{ComputeClaim, MemberRow, Snapshot};
 use crate::resource_groups::MemberGroups;
 
 /// What a bounded call answered, or the word its failure is counted under.
-fn answer<T>(called: Result<Result<T, BackendError>, Elapsed>) -> Result<T, &'static str> {
+pub(super) fn answer<T>(
+    called: Result<Result<T, BackendError>, Elapsed>,
+) -> Result<T, &'static str> {
     match called {
         Ok(Ok(value)) => Ok(value),
         Ok(Err(e)) => Err(e.class()),
