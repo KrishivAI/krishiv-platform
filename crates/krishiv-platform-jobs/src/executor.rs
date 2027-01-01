@@ -12,7 +12,6 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use jiff::Timestamp;
 use krishiv_platform_api::task_session::EngineSession;
 use krishiv_platform_store::records::job_query::{self, QueryKey, Work};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
@@ -133,34 +132,6 @@ pub(crate) struct Asked {
     pub(crate) running_for: Duration,
     pub(crate) sent: Duration,
     pub(crate) answered: Duration,
-    pub(crate) start: Start,
-}
-
-/// When an attempt started, as a time that one of this copy's host can be compared with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Start {
-    /// The answer did not say it.
-    NotAsked,
-    /// At this time of the database's wall clock, which agrees with this copy's as far as the answer shows.
-    At(Timestamp),
-    /// The database's wall clock is not this copy's, so its time says nothing here.
-    ClocksDiffer,
-}
-
-impl Start {
-    /// From a database whose clock said `looked` when this copy's stood somewhere between `sent` and `answered`.
-    pub(crate) fn of(
-        started_at: Timestamp,
-        looked: Timestamp,
-        sent: Timestamp,
-        answered: Timestamp,
-    ) -> Self {
-        if (sent..=answered).contains(&looked) {
-            Self::At(started_at)
-        } else {
-            Self::ClocksDiffer
-        }
-    }
 }
 
 impl Executor<'_> {
@@ -384,12 +355,8 @@ impl Executor<'_> {
         let key = &claim.attempt;
         let mut tx = self.begin(claim).await?;
         let sent = crate::held::now();
-        let wall_sent = Timestamp::now();
-        let (running_for, started_at, looked): (Option<f64>, Option<i64>, i64) = sqlx::query_as(
-            "SELECT greatest(extract(epoch FROM t.looked - a.started_at), 0)::float8, \
-                    (extract(epoch FROM a.started_at) * 1000000)::bigint, \
-                    (extract(epoch FROM t.looked) * 1000000)::bigint \
-             FROM task_attempts a CROSS JOIN (SELECT clock_timestamp() AS looked) t \
+        let running_for: Option<f64> = sqlx::query_scalar(
+            "SELECT greatest(extract(epoch FROM clock_timestamp() - started_at), 0)::float8 FROM task_attempts \
              WHERE org_id = $1 AND workspace_id = $2 AND run_id = $3 AND task_key = $4 AND repair_pass = $5 \
                AND attempt = $6",
         )
@@ -401,18 +368,12 @@ impl Executor<'_> {
         .bind(stored(key.attempt))
         .fetch_one(&mut *tx)
         .await?;
-        let (answered, wall_answered) = (crate::held::now(), Timestamp::now());
+        let answered = crate::held::now();
         tx.rollback().await?;
-        let time = |micros| Timestamp::from_microsecond(micros).map_err(decode);
-        let start = match started_at {
-            Some(at) => Start::of(time(at)?, time(looked)?, wall_sent, wall_answered),
-            None => Start::NotAsked,
-        };
         Ok(Asked {
             running_for: Duration::try_from_secs_f64(running_for.unwrap_or(0.0)).map_err(decode)?,
             sent,
             answered,
-            start,
         })
     }
 
