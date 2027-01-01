@@ -12,7 +12,7 @@ const LIST = "/api/v1/org/agents";
 export const SALES = "sp_01jde6x3rgf8xsrbaebxn7q5aa";
 export const TRIAGE = "sp_01jde6x3rgf8xsrbaebxn7q5ab";
 export const LOADER = "sp_01jde6x3rgf8xsrbaebxn7q5ac";
-const MADE = "sp_01jde6x3rgf8xsrbaebxn7q5az";
+export const MADE = "sp_01jde6x3rgf8xsrbaebxn7q5az";
 const NOW = "2026-11-28T17:41:00Z";
 
 export const AGENTS: Agent[] = [
@@ -79,6 +79,8 @@ export function agentAnswer(method: string, path: string, request: Request): unk
     const sent = request.postDataJSON() as { name: string; purpose: string; software?: string; owner: Agent["owner"] };
     return { ...sent, id: MADE, state: "active", created_at: NOW, version: 1 };
   }
+  // A new agent becomes a member of a workspace: it can only be a Viewer.
+  if (method === "POST" && /^\/api\/v1\/w\/[^/]+\/agents$/.test(path)) return { roles: ["viewer"] };
   const match = /^\/api\/v1\/org\/agents\/([^/:]+)(\/credentials|:transfer|:suspend|:resume)?$/.exec(path);
   const agent = match && AGENTS.find((a) => a.id === match[1]);
   if (!agent) return undefined;

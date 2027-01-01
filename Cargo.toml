@@ -58,6 +58,17 @@ http-body-util = { version = "0.1.5", default-features = false }
 # webpki roots; all were in the lock through axum, sqlx and tonic.
 hyper = { version = "1.13", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
+# The mail sender (krishiv-platform-mail): the SMTP exchange over a connection the outbound check opened; the crate writes
+# the message itself, so the `builder` feature and its four dependencies stay out.
+# rustls over aws-lc-rs: never `ring`, `rustls-tls` or `tokio1-rustls-tls` (ring), and never `tracing`, which logs every
+# line written, the AUTH line and the message with its sign-in link among them.
+lettre = { version = "0.11.27", default-features = false, features = [
+  "aws-lc-rs",
+  "smtp-transport",
+  "tokio1",
+  "tokio1-rustls",
+  "webpki-roots",
+] }
 log = { version = "0.4", default-features = false }
 tokio-rustls = { version = "0.26.6", default-features = false }
 webpki-roots = { version = "1.0.12", default-features = false }
@@ -93,6 +104,7 @@ krishiv-platform-agent = { path = "crates/krishiv-platform-agent" }
 krishiv-platform-access = { path = "crates/krishiv-platform-access" }
 krishiv-platform-api = { path = "crates/krishiv-platform-api" }
 krishiv-platform-http = { path = "crates/krishiv-platform-http" }
+krishiv-platform-mail = { path = "crates/krishiv-platform-mail" }
 krishiv-platform-outbound = { path = "crates/krishiv-platform-outbound" }
 krishiv-platform-ext = { path = "crates/krishiv-platform-ext" }
 krishiv-platform-ext-tests = { path = "crates/krishiv-platform-ext-tests" }

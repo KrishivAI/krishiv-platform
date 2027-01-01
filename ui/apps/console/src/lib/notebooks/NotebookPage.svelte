@@ -92,6 +92,7 @@
   } from "#lib/notebooks/sqlstore.ts";
   import Empty from "#lib/states/Empty.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
+  import { leavesSession } from "#lib/session-over.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -758,7 +759,7 @@
 
   /** Closing the tab with edits not written yet: the browser asks first, and the save starts meanwhile. */
   function beforeUnload(e: BeforeUnloadEvent): void {
-    if (!saver || saver.stopped || saver.state.kind === "saved") return;
+    if (!saver || saver.stopped || saver.state.kind === "saved" || leavesSession(null)) return;
     e.preventDefault();
     void saver.flush();
   }

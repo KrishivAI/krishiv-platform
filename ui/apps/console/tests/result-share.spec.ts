@@ -37,7 +37,8 @@ async function openDialog(page: Page, overrides: Overrides = {}) {
   await page.keyboard.press("Control+a");
   await page.keyboard.insertText("SELECT device_id, region, late_readings FROM main.sales.late");
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await page.getByRole("button", { name: "Share results" }).click();
+  await page.getByRole("button", { name: "More actions: Result" }).click();
+  await page.getByRole("menuitem", { name: "Share results" }).click();
   const dialog = page.getByRole("dialog", { name: "Share results" });
   await expect(dialog).toBeVisible();
   return { stubs, dialog };
@@ -71,7 +72,7 @@ test("the form says what is missing and puts the cursor there", async ({ page })
   expect(calls(stubs, "POST", SHARES)).toHaveLength(0);
   await dialog.getByRole("button", { name: "Cancel" }).click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByRole("button", { name: "Share results" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "More actions: Result" })).toBeFocused();
 });
 
 test("only other people can be chosen", async ({ page }) => {
@@ -294,7 +295,7 @@ const at = (value: boolean, version: number) => ({
 async function openSettings(page: Page, overrides: Overrides = {}) {
   await runningClock(page);
   const stubs = await stubApi(page, overrides);
-  await page.goto("/w/acme/settings");
+  await page.goto("/w/acme/settings/general");
   await stubs.settled();
   return { stubs, panel: page.getByRole("region", { name: "Result sharing" }) };
 }

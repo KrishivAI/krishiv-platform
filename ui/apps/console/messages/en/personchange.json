@@ -1,0 +1,16 @@
+{
+  "roleTitle": "Role of {name}",
+  "roleTitleIn": "Role of {name} in {workspace}",
+  "role": "Role",
+  "save": "Save",
+  "viewerLine": "Reads data and dashboards shared with them",
+  "operatorLine": "Also adds data and runs jobs",
+  "adminLine": "Also manages people and settings",
+  "alsoThrough": "Through {teams} they stay at least {role}. That is changed on the team.",
+  "teamsTitle": "Teams of {name}",
+  "teams": "Teams",
+  "teamsNone": "There are no teams yet. Make one on the Teams page first.",
+  "teamsLine": "A team gives its people the role and the access it has.",
+  "notAdded": "{team} was not added: {reason}",
+  "notRemoved": "{team} was not removed: {reason}"
+}

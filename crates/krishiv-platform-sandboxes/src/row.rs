@@ -9,13 +9,13 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
-    ComputeRoute, RequestedBy, SandboxKey, SandboxOwner, SandboxProblem, SandboxState, SandboxView,
-    SourceHost, StopReason, TaskAttempt,
+    ComputeRoute, HomePath, RequestedBy, ResultFile, SandboxKey, SandboxOwner, SandboxProblem,
+    SandboxState, SandboxView, SourceHost, StopReason, TaskAttempt,
 };
 use krishiv_platform_sandbox_backend::{Endpoint, Profile, SandboxRef, SandboxSize};
 use krishiv_platform_store::StoreError;
 use krishiv_platform_types::{ComputeId, JobId, OperationId, PlatformId, RunId};
-use krishiv_sandbox_protocol::End;
+use krishiv_sandbox_protocol::{End, FileName};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
@@ -111,6 +111,10 @@ pub struct Row {
     pub created_at: Timestamp,
     /// The operation of the person who asked it to stop.
     pub operation: Option<OperationId>,
+    /// The files of its task to keep when its code has ended.
+    pub results: Vec<ResultFile>,
+    /// The names of those that are kept.
+    pub results_kept: Vec<FileName>,
 }
 
 impl Row {
@@ -148,6 +152,7 @@ impl Row {
             stop: self.stop,
             problem: self.problem.clone(),
             finished_at: self.finished_at,
+            results: self.results_kept.clone(),
         }
     }
 }
@@ -167,7 +172,8 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
                (extract(epoch FROM last_keep_at) * 1000000)::bigint AS last_keep_at,
                (extract(epoch FROM last_activity_at) * 1000000)::bigint AS "last_activity_at!", idle_limit_s,
                (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS "hard_limit_at!", hard_limit_is_deadline,
-               (extract(epoch FROM created_at) * 1000000)::bigint AS "created_at!", operation_id
+               (extract(epoch FROM created_at) * 1000000)::bigint AS "created_at!", operation_id,
+               results::text AS "results!", results_kept
            FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3"#,
         key.org.as_uuid(),
         key.workspace.as_uuid(),
@@ -226,6 +232,15 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
         deadline: r.hard_limit_is_deadline,
         created_at: time(r.created_at)?,
         operation: r.operation_id.map(OperationId::from_uuid),
+        results: parse_results(&r.results)?,
+        results_kept: r
+            .results_kept
+            .iter()
+            .map(|name| {
+                name.parse()
+                    .map_err(|_| unreadable("results_kept", "a name"))
+            })
+            .collect::<Result<_, _>>()?,
     }))
 }
 
@@ -516,6 +531,44 @@ fn parse_endpoint(text: &str) -> Result<Endpoint, StoreError> {
     .ok_or_else(|| unreadable("channel_endpoint", text))
 }
 
+/// The results of a request, as `sandboxes.results` holds them.
+#[must_use]
+pub fn results(results: &[ResultFile]) -> Value {
+    results
+        .iter()
+        .map(|result| {
+            json!({
+                "path": result.path.as_str(),
+                "name": result.name.as_str(),
+                "max_size": result.max_size,
+            })
+        })
+        .collect()
+}
+
+/// Reads back what [`results`] wrote.
+fn parse_results(text: &str) -> Result<Vec<ResultFile>, StoreError> {
+    #[derive(Deserialize)]
+    struct Stored {
+        path: String,
+        name: FileName,
+        max_size: u64,
+    }
+    let stored: Vec<Stored> =
+        serde_json::from_str(text).map_err(|_| unreadable("results", "a value"))?;
+    stored
+        .into_iter()
+        .map(|result| {
+            Ok(ResultFile {
+                path: HomePath::try_from(result.path)
+                    .map_err(|_| unreadable("results", "a path"))?,
+                name: result.name,
+                max_size: result.max_size,
+            })
+        })
+        .collect()
+}
+
 fn object(text: &str, what: &str) -> Result<Map<String, Value>, StoreError> {
     serde_json::from_str(text).map_err(|e| StoreError::Refused(format!("{what} of a sandbox: {e}")))
 }
@@ -553,6 +606,21 @@ mod tests {
             repair_pass: 1,
             attempt: 2,
         }
+    }
+
+    #[test]
+    fn the_results_read_back() -> Result<(), Box<dyn std::error::Error>> {
+        let given = vec![ResultFile {
+            path: "target/run_results.json".parse()?,
+            name: "run_results.json".parse()?,
+            max_size: 5,
+        }];
+        assert_eq!(parse_results(&results(&given).to_string())?, given);
+        assert_eq!(parse_results("[]")?, []);
+        for bad in ["{}", r#"[{"path":"../a","name":"a","max_size":1}]"#] {
+            assert!(parse_results(bad).is_err(), "{bad}");
+        }
+        Ok(())
     }
 
     #[test]

@@ -38,6 +38,8 @@ pub mod oidc_provider_routes;
 pub mod oidc_sign_in;
 pub mod opaque;
 pub mod org;
+pub mod org_mail;
+pub mod org_mail_routes;
 pub mod org_setting_routes;
 pub mod overview;
 pub mod own;

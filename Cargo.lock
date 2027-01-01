@@ -1328,6 +1328,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "email_address"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5ac312ad587ffc81c0295a636520aff8b16a5f925c2a9f6a6b2f40453c25b1bc"
+
+[[package]]
 name = "encoding_rs"
 version = "0.8.44"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3010,6 +3016,7 @@ dependencies = [
  "krishiv-platform-agent",
  "krishiv-platform-api",
  "krishiv-platform-http",
+ "krishiv-platform-mail",
  "krishiv-platform-outbound",
  "krishiv-platform-store",
  "krishiv-platform-testkit",
@@ -3025,6 +3032,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tower",
+ "tracing",
  "url",
  "utoipa",
  "uuid",
@@ -3098,6 +3106,24 @@ version = "0.1.0"
 dependencies = [
  "rustix",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "krishiv-platform-mail"
+version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "jiff 0.2.46",
+ "krishiv-platform-outbound",
+ "krishiv-platform-types",
+ "lettre",
+ "rustls",
+ "serde",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "utoipa",
+ "uuid",
 ]
 
 [[package]]
@@ -3602,6 +3628,28 @@ name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
+
+[[package]]
+name = "lettre"
+version = "0.11.27"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e02758b223b0a40f9f399e745bd9c63a2b93efd7900bf2724e5d004ed67d1fd7"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "email_address",
+ "futures-io",
+ "futures-util",
+ "idna",
+ "nom 8.0.0",
+ "percent-encoding",
+ "rustls",
+ "socket2",
+ "tokio",
+ "tokio-rustls",
+ "url",
+ "webpki-roots",
+]
 
 [[package]]
 name = "libc"
@@ -4240,6 +4288,7 @@ dependencies = [
  "krishiv-platform-identity",
  "krishiv-platform-jobs",
  "krishiv-platform-kernel-relay",
+ "krishiv-platform-mail",
  "krishiv-platform-mcp",
  "krishiv-platform-notebooks",
  "krishiv-platform-outbound",

@@ -1,0 +1,24 @@
+{
+  "sampleNoCompute": "No compute to read the rows with",
+  "sampleNoComputeBody": "The rows are read by a compute you may use. Ask an admin for one.",
+  "sampleStopped": "{compute} is stopped. Showing the rows starts it, and it is billed while it runs.",
+  "sampleAgain": "Read again",
+  "sampleStartRun": "Start {compute} and show the rows",
+  "sampleRunning": "Reading the rows…",
+  "sampleStarting": "Starting {compute}, then reading the rows…",
+  "sampleCancel": "Cancel",
+  "sampleCancelled": "Stopped before the rows were read.",
+  "sampleFailed": "The rows could not be read.",
+  "sampleRows": {
+    "one": "{count} row",
+    "other": "{count} rows"
+  },
+  "sampleCost": {
+    "one": "{count} credit",
+    "other": "{count} credits"
+  },
+  "sampleEmpty": "No rows",
+  "sampleFirst": "First {count} rows",
+  "sampleHidden": "You can see this table, but not its rows",
+  "sampleHiddenBody": "Ask its owner for access to the data."
+}
