@@ -1,8 +1,10 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A PostgreSQL connection's "Live changes" tab: the replication slots of its server with what is wrong with them, and,
-     for people who manage it, the SQL that prepares the server. A slot made elsewhere is only watched, never dropped. -->
+     for people who manage it, what prepares the server. A slot made elsewhere is only watched, never dropped; one that
+     Krishiv made and lost control of is dropped or marked as handled here. -->
 <script lang="ts">
+  import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
@@ -18,8 +20,10 @@
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import type { Connection } from "./external.ts";
   import { catalogKeys as keys } from "./keys.ts";
-  import SetupScript from "./SetupScript.svelte";
-  import { CHECK_EVERY_MS, slotNameOk, slotRow, slotsQuery, type Slot } from "./slots.ts";
+  import OrphanedSlot from "./OrphanedSlot.svelte";
+  import { LIVE_CHANGES_SERVED } from "./served.ts";
+  import { CHECK_EVERY_MS, orphaned, slotNameOk, slotRow, slotsQuery, type Slot } from "./slots.ts";
+  import SourceSetup from "./SourceSetup.svelte";
 
   let { ws, connection, manages }: { ws: string; connection: Connection; manages: boolean } = $props();
 
@@ -75,6 +79,16 @@
       return again();
     },
   }));
+
+  let ending = $state(false);
+  let orphan = $state.raw<{ slot: Slot; how: "drop" | "handled" }>();
+  const endIt = (slot: Slot, how: "drop" | "handled") => {
+    orphan = { slot, how };
+    ending = true;
+  };
+  /** A watched slot can be let go; the other rows lead somewhere only with the routes for live changes. */
+  const acts = (slot: Slot) =>
+    slot.origin === "watched" || (LIVE_CHANGES_SERVED && (orphaned(slot) || Boolean(slot.pipeline_id)));
 </script>
 
 <section aria-labelledby="{id}-slots">
@@ -113,17 +127,51 @@
           {#snippet menu()}
             <MoreMenu name={slot.slot_name}>
               {#snippet items(close)}
-                <button
-                  role="menuitem"
-                  onclick={() => {
-                    close();
-                    which = slot;
-                    stop.reset();
-                    stopping = true;
-                  }}
-                >
-                  {m.stop()}
-                </button>
+                {#if slot.origin === "watched"}
+                  <button
+                    role="menuitem"
+                    onclick={() => {
+                      close();
+                      which = slot;
+                      stop.reset();
+                      stopping = true;
+                    }}
+                  >
+                    {m.stop()}
+                  </button>
+                {:else}
+                  {#if slot.pipeline_id}
+                    <a
+                      role="menuitem"
+                      href={resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: slot.pipeline_id })}
+                    >
+                      {m.openPipeline()}
+                    </a>
+                  {/if}
+                  {#if orphaned(slot)}
+                    <button
+                      role="menuitem"
+                      onclick={() => {
+                        close();
+                        endIt(slot, "handled");
+                      }}
+                    >
+                      {m.handled()}
+                    </button>
+                    {#if slot.orphan_cause !== "not_ours"}
+                      <button
+                        role="menuitem"
+                        class="danger"
+                        onclick={() => {
+                          close();
+                          endIt(slot, "drop");
+                        }}
+                      >
+                        {m.drop()}
+                      </button>
+                    {/if}
+                  {/if}
+                {/if}
               {/snippet}
             </MoreMenu>
           {/snippet}
@@ -132,7 +180,7 @@
             tone={row.tone}
             name={slot.slot_name}
             line={joined(row.says)}
-            end={manages && slot.origin === "watched" ? menu : undefined}
+            end={manages && acts(slot) ? menu : undefined}
           />
         {/each}
       </ul>
@@ -141,7 +189,7 @@
     {/if}
   {/if}
 </section>
-{#if manages}<SetupScript {ws} {connection} />{/if}
+{#if manages}<SourceSetup {ws} {connection} />{/if}
 
 <FormDialog
   bind:open={watching}
@@ -179,6 +227,9 @@
     <p>{m.stopBody()}</p>
     {#if stop.isError}<ErrorState error={stop.error} title={m.stopFailed()} />{/if}
   </Confirm>
+{/if}
+{#if orphan}
+  {#key orphan}<OrphanedSlot {ws} {...orphan} bind:open={ending} onchanged={again} />{/key}
 {/if}
 
 <style>

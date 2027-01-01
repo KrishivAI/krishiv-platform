@@ -95,6 +95,32 @@ describe("a slot's row", () => {
   it("shows the state of a slot that Krishiv made, also one this console does not know", () => {
     expect(row({ origin: "managed", state: "moving" }).says).toContain("moving");
   });
+  it("says why Krishiv could not drop a slot, before anything else but its log", () => {
+    const lost = (cause: string | null) =>
+      row({ origin: "managed", state: "orphaned", orphan_cause: cause, active: null, retained_wal_bytes: null });
+    expect(lost("in_use")).toEqual({
+      tone: "warn",
+      says: ["Krishiv could not drop it: something still reads it. Krishiv tries again"],
+    });
+    expect(lost("unreachable").says[0]).toContain("the database did not answer");
+    expect(lost("check_refused").says[0]).toContain("is not the one it was made in");
+    expect(lost("not_ours").says[0]).toContain("was there before");
+    expect(lost("moved").says[0]).toBe("Krishiv lost control of it (moved)");
+    expect(row({ origin: "managed", state: "orphaned", orphan_cause: "in_use", checked_at: null }).tone).toBe("warn");
+  });
+  it("adds only the alerts of the server that the figures do not say", () => {
+    const alerts = ["room_left", "unseen", "inactive", "not_created", "on_fire"].map((kind) => ({
+      kind,
+      severity: "warning",
+      since: kind === "inactive" ? "2026-12-30" : null,
+    }));
+    expect(row({ alerts, active: false }).says).toEqual([
+      "Nothing has read it since 2026-12-30",
+      "No run has made it for a day",
+      "The server reports: on_fire",
+      "0 bytes of log held back",
+    ]);
+  });
 });
 
 describe("the tables of a script", () => {

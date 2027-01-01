@@ -7,7 +7,13 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { FOREIGN_CATALOGS_SERVED, LINEAGE_SERVED, TABLE_LOADS_SERVED, USED_BY_SERVED } from "#lib/catalog/served.ts";
+import {
+  FOREIGN_CATALOGS_SERVED,
+  LINEAGE_SERVED,
+  LIVE_CHANGES_SERVED,
+  TABLE_LOADS_SERVED,
+  USED_BY_SERVED,
+} from "#lib/catalog/served.ts";
 import { SERVED, type ServedPart } from "#lib/computes/served.ts";
 import { WORKSPACE_PAGES } from "#lib/frame/menu.ts";
 import { GIT_SERVED } from "#lib/notebooks/served.ts";
@@ -81,6 +87,13 @@ const GIT_ROUTES: readonly string[] = [
   "POST /w/{}/git-copies/{}:status",
 ];
 
+/** What a PostgreSQL source's live changes call; `LIVE_CHANGES_SERVED` keeps them off the pages (CDC-1c). */
+const LIVE_ROUTES: readonly string[] = [
+  "POST /w/{}/connections/{}:cdc-check",
+  "POST /w/{}/cdc/slots/{}:drop",
+  "POST /w/{}/cdc/slots/{}:mark-handled",
+];
+
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */
 const CLOSED_PAGES = ["jobs", "notebooks"];
 
@@ -111,6 +124,7 @@ describe("the routes the console calls", () => {
   const waiting = new Set(Object.values(WAITING).flat());
   const parts = Object.entries(COMPUTE_PARTS) as [ServedPart, readonly string[]][];
   const closed = new Set(parts.filter(([part]) => !SERVED[part]).flatMap(([, routes]) => routes));
+  if (!LIVE_CHANGES_SERVED) for (const c of LIVE_ROUTES) closed.add(c);
   if (!GIT_SERVED) for (const c of GIT_ROUTES) closed.add(c);
 
   it("are served, or wait for the row that brings them", () => {
@@ -188,6 +202,11 @@ describe("the routes the console calls", () => {
     const fields = description.components.schemas["CatalogCreate"]?.properties ?? {};
     expect(fields).toHaveProperty("name");
     expect(FOREIGN_CATALOGS_SERVED).toBe("connection" in fields);
+  });
+
+  it("open live changes exactly when the server answers all of it", () => {
+    expect(LIVE_ROUTES.filter((c) => !called.has(c))).toEqual([]);
+    expect(LIVE_CHANGES_SERVED).toBe(LIVE_ROUTES.every((c) => served.has(c)));
   });
 
   it("lead to Load data exactly when the server loads one", () => {
