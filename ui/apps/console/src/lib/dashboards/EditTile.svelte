@@ -4,7 +4,7 @@
      moves it (a drag, the arrow keys) and resizes it (its corner, Shift and the arrow keys). -->
 <script lang="ts">
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
-  import * as m from "#lib/i18n/gen/dashboards.ts";
+  import * as m from "#lib/i18n/gen/dashboards-panel.ts";
   import Icon from "#lib/ui/Icon.svelte";
   import type { Grid, Panel, PanelRun } from "./document.ts";
   import Tile from "./Tile.svelte";

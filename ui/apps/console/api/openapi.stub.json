@@ -12480,6 +12480,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The compute's id (the record's `compute_id`, or the `cmp_` id of the computes list): only a query on that compute.",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The session's id (the record's `session_id`): only a query of that session. With `compute`, the query key names exactly one query.",
+            "in": "query",
+            "name": "session",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -30325,6 +30343,574 @@
           "verb": "manage"
         }
       }
+    },
+    "/api/v1/w/{ws}/alert-events": {
+      "get": {
+        "operationId": "list_alert_events",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order fired_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the events of this rule id; for a table's freshness and volume rules, the table's id.",
+            "in": "query",
+            "name": "rule",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only events that are still open, or only resolved ones.",
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "enum": ["open", "resolved"],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/AlertEventItem"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of events.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/cdc/slots": {
+      "get": {
+        "operationId": "list_cdc_slots",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order slot_name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/CdcSlot"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The slots.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Lists the replication slots of the connections that the caller sees, by name.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}/slots": {
+      "post": {
+        "operationId": "watch_cdc_slot",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchCdcSlot"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CdcSlot"
+                }
+              }
+            },
+            "description": "It is watched.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Watches a replication slot that someone else made on the connection's source. The platform reads it and never drops it. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}/slots/{slot}": {
+      "delete": {
+        "operationId": "unwatch_cdc_slot",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "slot",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "It is no longer watched.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Stops watching a slot. The slot stays in the source. Refused for a slot that the platform made. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}:cdc-script": {
+      "post": {
+        "operationId": "cdc_setup_script",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CdcScriptRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CdcScript"
+                }
+              }
+            },
+            "description": "The script.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Writes the SQL that the source's admin runs before a change stream: the role, its grants and the publication. The platform never runs it. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/usage/size-advice": {
+      "get": {
+        "operationId": "get_size_advice",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SizeAdvice"
+                }
+              }
+            },
+            "description": "The advice.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Which computes of a workspace look too small or too large for their queries.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
     }
   },
   "components": {
@@ -31970,6 +32556,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "currency": {
+            "description": "What the amounts are in, as three capital letters; null when the operator set no currency.",
+            "type": ["string", "null"]
           },
           "expected": {
             "description": "The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.",
@@ -35401,6 +35991,10 @@
             "maxLength": 128,
             "minLength": 1,
             "type": ["string", "null"]
+          },
+          "read_only": {
+            "description": "The statement may only read, whatever you may do: one that would change anything is refused and changes\nnothing.",
+            "type": "boolean"
           }
         }
       },
@@ -36390,7 +36984,7 @@
       },
       "RunBrief": {
         "type": "object",
-        "description": "A run in a job's strip of recent runs. Not yet in the jobs routes: the console's proposal.",
+        "description": "A run in a job's strip of recent runs.",
         "properties": {
           "id": {
             "type": "string"
@@ -36401,6 +36995,10 @@
           },
           "queued_at": {
             "type": "string",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": ["string", "null"],
             "format": "date-time"
           }
         },
@@ -36455,6 +37053,17 @@
             "description": "The row's version (TA4.5), also the `ETag`; `PATCH` and `DELETE` take it in `If-Match`.",
             "format": "int64",
             "type": "integer"
+          },
+          "last_ended_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief",
+                "description": "Its run that ended last, a skipped one apart: the one the filters `failing` and `last_result` judge it by. It may\nbe older than `recent_runs`; null before a run ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "recent_runs": {
             "type": "array",
@@ -38551,6 +39160,10 @@
         "additionalProperties": false,
         "description": "`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.",
         "properties": {
+          "only_running": {
+            "description": "Only while the compute runs: a stopped compute is not started, and each panel says that it did not run.",
+            "type": "boolean"
+          },
           "panels": {
             "description": "Only these panels, by `id`; every panel when absent.",
             "items": {
@@ -38571,6 +39184,12 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "version": {
+            "description": "Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one, whichever\nit is, when absent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
           }
         },
         "type": "object"
@@ -44719,6 +45338,374 @@
           }
         },
         "required": ["mcp_enabled", "mcp_data_tools", "approval_expiry_seconds", "defaults"],
+        "type": "object"
+      },
+      "SizeAdvice": {
+        "description": "The computes of a workspace that have advice.",
+        "properties": {
+          "currency": {
+            "description": "What the amounts are in, as three capital letters; null when the operator set no currency.",
+            "type": ["string", "null"]
+          },
+          "from": {
+            "description": "The first day looked at, in UTC.",
+            "type": "string"
+          },
+          "items": {
+            "description": "One item for each compute with advice, by name. A compute that is not here has no advice, which does not say\nthat its size is right.",
+            "items": {
+              "$ref": "#/components/schemas/ComputeSizeAdvice"
+            },
+            "type": "array"
+          },
+          "to": {
+            "description": "The last day looked at, in UTC.",
+            "type": "string"
+          }
+        },
+        "required": ["from", "to", "items"],
+        "type": "object"
+      },
+      "ComputeSizeAdvice": {
+        "description": "The advice on one compute.",
+        "properties": {
+          "advised_size": {
+            "description": "The size to change to.",
+            "type": "string"
+          },
+          "compute_id": {
+            "description": "The compute.",
+            "type": "string"
+          },
+          "compute_name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "concurrency_lowered_to": {
+            "description": "The number of queries at a time that Auto last lowered the compute to in the window, for want of memory; null\nwhen it did not. A larger size can run more at a time again.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "direction": {
+            "$ref": "#/components/schemas/SizeDirection",
+            "description": "Whether that is larger or smaller."
+          },
+          "extra_cost": {
+            "description": "What the larger size costs more in 30 days with the same running time, in the smallest unit of the currency.\nNull without a rate for both sizes, and for a smaller size.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "figures": {
+            "$ref": "#/components/schemas/SizeFigures",
+            "description": "The figures behind it."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/SizeReason",
+            "description": "Why."
+          },
+          "running_seconds": {
+            "description": "How long the compute ran in the window, in seconds.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "saving": {
+            "description": "The most that the smaller size saves in 30 days like the window, in the smallest unit of the currency. A smaller\ncompute can run longer for the same work. Null without a rate for both sizes, and for a larger size.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "size": {
+            "description": "Its size.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compute_id",
+          "compute_name",
+          "size",
+          "advised_size",
+          "direction",
+          "reason",
+          "figures",
+          "running_seconds"
+        ],
+        "type": "object"
+      },
+      "SizeReason": {
+        "anyOf": [
+          {
+            "enum": ["out_of_memory", "spill", "low_use"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why a size is advised.",
+        "x-krishiv-open": true
+      },
+      "SizeFigures": {
+        "description": "The figures behind an advice.",
+        "properties": {
+          "busiest_minute_cpu_ms": {
+            "description": "The CPU time of a member's busiest minute, in milliseconds of 60,000 for each core. Only with the advice to go\nsmaller.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "days_short_of_memory": {
+            "description": "The days on which a query spilled or was aborted out of memory.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "days_with_queries": {
+            "description": "The days of the window with queries.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "out_of_memory_aborts": {
+            "description": "The queries that were aborted out of memory.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "peak_memory_bytes": {
+            "description": "The most memory that queries running together on a member could have used: the sum of their peaks. Only with\nthe advice to go smaller.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
+          },
+          "queries": {
+            "description": "The queries with figures that ended in the window.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "spilled_queries": {
+            "description": "The queries that spilled.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["queries", "days_with_queries", "days_short_of_memory", "spilled_queries", "out_of_memory_aborts"],
+        "type": "object"
+      },
+      "SizeDirection": {
+        "anyOf": [
+          {
+            "enum": ["larger", "smaller"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Which way the advised size is.",
+        "x-krishiv-open": true
+      },
+      "CdcScript": {
+        "description": "The script.",
+        "properties": {
+          "script": {
+            "description": "One transaction. The admin puts a password in it where it says so.",
+            "type": "string"
+          }
+        },
+        "required": ["script"],
+        "type": "object"
+      },
+      "CdcScriptRequest": {
+        "additionalProperties": false,
+        "description": "What the script sets up.",
+        "properties": {
+          "new_role": {
+            "description": "Whether the script makes the role. `true` unless given; `false` when an earlier stream's script made it.",
+            "type": ["boolean", "null"]
+          },
+          "publication": {
+            "$ref": "#/components/schemas/PublicationOwner",
+            "description": "Who makes the publication. `provided` unless given."
+          },
+          "publication_name": {
+            "description": "The publication's name.",
+            "type": "string"
+          },
+          "role": {
+            "description": "The role that follows changes. It is never the role that the connection queries with.",
+            "type": "string"
+          },
+          "service": {
+            "$ref": "#/components/schemas/SourceService",
+            "description": "Where the source runs. `self_managed` unless given."
+          },
+          "tables": {
+            "description": "The tables to follow: 1 to 1000.",
+            "items": {
+              "$ref": "#/components/schemas/CdcTable"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["role", "publication_name", "tables"],
+        "type": "object"
+      },
+      "CdcTable": {
+        "additionalProperties": false,
+        "description": "A table of the source, with each name exactly as the source stores it.",
+        "properties": {
+          "schema": {
+            "description": "Its schema.",
+            "type": "string"
+          },
+          "table": {
+            "description": "Its name.",
+            "type": "string"
+          }
+        },
+        "required": ["schema", "table"],
+        "type": "object"
+      },
+      "SourceService": {
+        "description": "Where the source runs.",
+        "enum": ["self_managed", "amazon_rds", "other"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "PublicationOwner": {
+        "description": "Who makes the publication.",
+        "enum": ["provided", "managed"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "CdcSlot": {
+        "description": "A replication slot of a source that the platform keeps an eye on.",
+        "properties": {
+          "active": {
+            "description": "Whether a reader was connected at the last check.",
+            "type": ["boolean", "null"]
+          },
+          "checked_at": {
+            "description": "When the slot was last checked.",
+            "type": ["string", "null"]
+          },
+          "connection_id": {
+            "description": "The connection of its source.",
+            "type": "string"
+          },
+          "created_at": {
+            "description": "When it was recorded.",
+            "type": "string"
+          },
+          "id": {
+            "description": "Its id.",
+            "type": "string"
+          },
+          "last_check_error": {
+            "description": "Why the last check failed, if it did.",
+            "type": ["string", "null"]
+          },
+          "origin": {
+            "description": "`managed` for a slot that the platform made, `watched` for one that someone else made.",
+            "type": "string"
+          },
+          "publication": {
+            "description": "The publication it is read with, when the platform knows it.",
+            "type": ["string", "null"]
+          },
+          "retained_wal_bytes": {
+            "description": "The bytes of write-ahead log that the source keeps for it.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "safe_wal_size": {
+            "description": "The bytes that can still be written before the source drops the log that the slot needs.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "slot_name": {
+            "description": "Its name in the source.",
+            "type": "string"
+          },
+          "state": {
+            "description": "Where it is in its life.",
+            "type": "string"
+          },
+          "wal_bound": {
+            "description": "The source's limit on the log kept for a slot, in bytes.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "wal_rate": {
+            "description": "The bytes of log written per second, from the last checks.",
+            "format": "int64",
+            "type": ["integer", "null"]
+          },
+          "wal_status": {
+            "description": "What Postgres says of the slot's log: `reserved`, `extended`, `unreserved` or `lost`.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["id", "connection_id", "slot_name", "origin", "state", "created_at"],
+        "type": "object"
+      },
+      "WatchCdcSlot": {
+        "additionalProperties": false,
+        "description": "A slot to watch.",
+        "properties": {
+          "slot_name": {
+            "description": "The slot's name in the source: 1 to 63 lower-case letters, digits and underscores.",
+            "type": "string"
+          }
+        },
+        "required": ["slot_name"],
+        "type": "object"
+      },
+      "AlertEventItem": {
+        "description": "`GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules.",
+        "properties": {
+          "figures": {
+            "description": "The numbers the rule compared, by kind, none for an alert; `null` when the caller may not read them (a table's need `READ`,\nand no row filter or column mask that applies to the caller).",
+            "type": ["object", "null"]
+          },
+          "fired_at": {
+            "description": "When (RFC 3339).",
+            "type": "string"
+          },
+          "id": {
+            "description": "The event's id.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "kind": {
+            "description": "What was found, such as `table_late`, `table_volume_drop`, `table_small_load`, or `chart` for an alert.",
+            "type": "string"
+          },
+          "resolved_at": {
+            "description": "When it ended, `null` while it is open.",
+            "type": ["string", "null"]
+          },
+          "rule_id": {
+            "description": "The rule that fired; the table's own id for a table rule, the alert's for an alert. `null` when it is a subject the caller may not see.",
+            "type": ["string", "null"]
+          },
+          "rule_name": {
+            "description": "The rule's name (`Late`, `Volume drop` or `Small load` for a table rule, the alert's name for an alert), `null` as `rule_id` is.",
+            "type": ["string", "null"]
+          },
+          "subject_hidden": {
+            "description": "`true` when the caller may not see the subject: the event is listed without what would name it.",
+            "type": "boolean"
+          },
+          "subject_id": {
+            "description": "What the event is about, `null` when the caller may not see it.",
+            "type": ["string", "null"]
+          },
+          "subject_kind": {
+            "description": "What `subject_id` names: `table`, or for an alert `alert` (its condition triggered) or `alert_run_as` (who it\nruns as may not run it).",
+            "type": "string"
+          }
+        },
+        "required": ["id", "kind", "fired_at", "subject_kind", "subject_hidden"],
         "type": "object"
       }
     }
