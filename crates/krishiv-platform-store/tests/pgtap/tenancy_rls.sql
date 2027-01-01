@@ -390,6 +390,30 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-000000001ba1'', ''cron'', ''{}'', '
          'gen_random_uuid())',
          'last_error = ''renamed''', false, NULL, false, NULL),
+        -- A stream of `pl_wa`; its event and its request are made with a stream of their own.
+        ('ingest_streams', 'org_id', 'workspace',
+         'INSERT INTO ingest_streams (org_id, workspace_id, id, owner_kind, owner_id, connection_id, source_object, '
+         'target_table, mode, state) VALUES ({org}, {ws}, gen_random_uuid(), ''pipeline'', '
+         '''00000000-0000-4000-8000-000000001ba1'', gen_random_uuid(), ''public.own'', ''own'', ''cdc'', '
+         '''streaming'')',
+         'last_error_class = ''renamed''', false, NULL, false, NULL),
+        ('ingest_events', 'org_id', 'workspace',
+         'WITH s AS (INSERT INTO ingest_streams (org_id, workspace_id, id, owner_kind, owner_id, connection_id, source_object, '
+         'target_table, mode, state) VALUES ({org}, {ws}, gen_random_uuid(), ''pipeline'', '
+         '''00000000-0000-4000-8000-000000001ba1'', gen_random_uuid(), ''public.ev'', ''ev'', ''cdc'', '
+         '''streaming'') RETURNING id) '
+         'INSERT INTO ingest_events (org_id, workspace_id, stream_id, seq, kind) SELECT {org}, {ws}, id, 1, '
+         '''state'' FROM s',
+         'kind = ''renamed''', false, NULL, false, NULL),
+        ('resync_requests', 'org_id', 'workspace',
+         'WITH s AS (INSERT INTO ingest_streams (org_id, workspace_id, id, owner_kind, owner_id, connection_id, source_object, '
+         'target_table, mode, state) VALUES ({org}, {ws}, gen_random_uuid(), ''pipeline'', '
+         '''00000000-0000-4000-8000-000000001ba1'', gen_random_uuid(), ''public.rq'', ''rq'', ''cdc'', '
+         '''streaming'') RETURNING id) '
+         'INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, requested_by, '
+         'expires_at) SELECT {org}, {ws}, gen_random_uuid(), id, ''estimated'', ''r'', ''{}'', gen_random_uuid(), '
+         'now() FROM s',
+         'reason = ''renamed''', false, NULL, false, NULL),
         -- The jobs module: a child's own-scope insert makes its parent (job or run) too.
         ('jobs', 'org_id', 'workspace',
          'INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, creat'
@@ -1258,6 +1282,17 @@ BEGIN
     SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), tap_tests.id('pl_' || w), 'cron', '{}',
            gen_random_uuid()
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    -- Per pipeline a stream of changes with an event and a request to sync it again.
+    INSERT INTO ingest_streams (org_id, workspace_id, id, owner_kind, owner_id, connection_id, source_object,
+                                target_table, mode, state)
+    SELECT tap_tests.id(o), tap_tests.id(w), gen_random_uuid(), 'pipeline', tap_tests.id('pl_' || w),
+           gen_random_uuid(), 'public.t', 't', 'cdc', 'streaming'
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO ingest_events (org_id, workspace_id, stream_id, seq, kind)
+    SELECT org_id, workspace_id, id, 1, 'state' FROM ingest_streams;
+    INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, requested_by, expires_at)
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'estimated', 'r', '{}', gen_random_uuid(), now()
+    FROM ingest_streams;
     -- The jobs module: per workspace a job with a version and a trigger, and a run with an attempt, a task
     -- value and an event.
     INSERT INTO jobs (org_id, workspace_id, id, name, name_key, owner_principal, run_as_principal, created_by)

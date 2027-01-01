@@ -2,15 +2,15 @@
 // Copyright 2026 Krishiv AI
 //! The routes of the replication slots: list them, watch one that someone else made, stop watching it.
 //!
-//! Watching records the slot for the monitor to read. Neither route opens a session to the source, and nothing here
-//! makes or drops a slot.
+//! Watching records the slot for the monitor to read. No route here opens a session to the source, and nothing here makes
+//! or drops a slot: [`super::life`] does.
 
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, RawQuery};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use krishiv_platform_api::audited::{Attempt, Recorder};
+use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, Reservation, StoredAnswer};
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::operation_routes::{no_fields, signed_in, workspace_of};
@@ -19,11 +19,14 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::Object;
-use krishiv_platform_types::{ApiError, CdcSlotId, ConnectionId, ErrorCode, Page, PlatformId};
+use krishiv_platform_types::{
+    ApiError, CdcSlotId, ConnectionId, ErrorCode, Page, PipelineId, PlatformId,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+use super::monitor::{self, CdcSlotAlert};
 use super::store::{self, SlotRow};
 use crate::connections::routes::{
     Asked, ListQuery, MANAGER, WS_USER, allowed, changed, connection_of,
@@ -55,10 +58,28 @@ pub struct CdcSlot {
     pub slot_name: String,
     /// `managed` for a slot that the platform made, `watched` for one that someone else made.
     pub origin: String,
-    /// Where it is in its life.
+    /// Where it is in its life: `creating`, `created`, `active`, `idle`, `lost`, `dropping` or `orphaned`. A slot that
+    /// was dropped is not listed.
     pub state: String,
+    /// The pipeline that it was made for.
+    #[schema(value_type = Option<String>)]
+    pub pipeline_id: Option<PipelineId>,
     /// The publication it is read with, when the platform knows it.
     pub publication: Option<String>,
+    /// `managed` when the platform made the publication, and drops it with the slot; else `provided`.
+    pub publication_mode: Option<String>,
+    /// The database of the source that it is in.
+    pub database: Option<String>,
+    /// The position up to which the source may forget its log, as far as this slot is concerned.
+    pub confirmed_lsn: Option<String>,
+    /// When the platform lost control of it.
+    pub orphaned_at: Option<String>,
+    /// Why it is orphaned: `unreachable`, `in_use`, `check_refused` or `not_ours`.
+    pub orphan_cause: Option<String>,
+    /// For `check_refused`, what differs from the record: `system_identifier`, `database`, `plugin` or `owner`.
+    pub orphan_field: Option<String>,
+    /// What is wrong with it now.
+    pub alerts: Vec<CdcSlotAlert>,
     /// Whether a reader was connected at the last check.
     pub active: Option<bool>,
     /// The bytes of write-ahead log that the source keeps for it.
@@ -81,13 +102,22 @@ pub struct CdcSlot {
 
 impl From<SlotRow> for CdcSlot {
     fn from(row: SlotRow) -> Self {
+        let alerts = monitor::alerts(&row, jiff::Timestamp::now());
         Self {
             id: CdcSlotId::from_uuid(row.id),
             connection_id: ConnectionId::from_uuid(row.connection_id),
             slot_name: row.slot_name,
             origin: row.origin,
             state: row.state,
+            pipeline_id: row.pipeline_id.map(PipelineId::from_uuid),
             publication: row.publication,
+            publication_mode: row.publication_mode,
+            database: row.database_name,
+            confirmed_lsn: row.confirmed_lsn,
+            orphaned_at: row.orphaned_at,
+            orphan_cause: row.orphan_cause,
+            orphan_field: row.orphan_field,
+            alerts,
             active: row.active,
             retained_wal_bytes: row.retained_wal_bytes,
             safe_wal_size: row.safe_wal_size,
@@ -171,6 +201,18 @@ fn object<'a>(id: Option<&'a str>, name: Option<&'a str>) -> Object<'a> {
     }
 }
 
+/// What an audit record says of a change of the slot `id`.
+pub(super) const fn slot_changed<'a>(id: &'a str, name: &'a str) -> Changed<'a> {
+    changed(
+        Object {
+            kind: OBJECT,
+            id: Some(id),
+            name: Some(name),
+        },
+        &[],
+    )
+}
+
 fn checked_name(name: &str) -> Result<(), ApiError> {
     let fits = (1..=MAX_SLOT_NAME).contains(&name.len())
         && name
@@ -234,7 +276,7 @@ impl Connections {
 
     /// Locks the connection for a caller who manages it: the rights first and the row second, as for a change of the
     /// connection, so that it is not deleted under this request.
-    async fn lock_managed(
+    pub(crate) async fn lock_managed(
         &self,
         tx: &mut TenantTx,
         asked: &Asked<'_>,

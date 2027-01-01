@@ -13,10 +13,13 @@ macro_rules! select_slots {
     ($rest:literal) => {
         concat!(
             "SELECT s.id, s.connection_id, c.owner_id AS connection_owner_id, s.slot_name, s.origin, s.state, \
-             s.publication, s.active, s.retained_wal_bytes, s.safe_wal_size, s.wal_bound, s.wal_rate, \
+             s.publication, s.publication_mode, s.pipeline_id, s.database_name, s.confirmed_lsn, s.orphan_cause, \
+             s.orphan_field, s.samples::text AS samples, s.active, s.retained_wal_bytes, s.safe_wal_size, s.wal_bound, s.wal_rate, \
              s.wal_status, \
              to_char(s.checked_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS checked_at, \
              s.last_check_error, \
+             to_char(s.orphaned_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS orphaned_at, \
+             to_char(s.state_since AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS state_since, \
              to_char(s.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS created_at \
              FROM cdc_slots s JOIN connections c \
              ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.connection_id ",
@@ -35,6 +38,17 @@ pub(crate) struct SlotRow {
     pub(crate) origin: String,
     pub(crate) state: String,
     pub(crate) publication: Option<String>,
+    pub(crate) publication_mode: Option<String>,
+    pub(crate) pipeline_id: Option<Uuid>,
+    pub(crate) database_name: Option<String>,
+    pub(crate) confirmed_lsn: Option<String>,
+    pub(crate) orphan_cause: Option<String>,
+    pub(crate) orphan_field: Option<String>,
+    pub(crate) orphaned_at: Option<String>,
+    /// Since when it is in its state, for the states `active` and `idle`.
+    pub(crate) state_since: Option<String>,
+    /// The checks that the monitor keeps, as JSON.
+    pub(crate) samples: String,
     pub(crate) active: Option<bool>,
     pub(crate) retained_wal_bytes: Option<i64>,
     pub(crate) safe_wal_size: Option<i64>,
@@ -130,4 +144,61 @@ pub(crate) async fn delete_watched(
     .execute(&mut *conn)
     .await?;
     Ok(done.rows_affected() == 1)
+}
+
+/// What a check of the monitor changes.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Checked<'a> {
+    /// The checks to keep, as JSON.
+    pub(crate) samples: &'a str,
+    /// Whether the source answered. When not, the last sizes stay.
+    pub(crate) answered: bool,
+    pub(crate) active: Option<bool>,
+    pub(crate) retained: Option<i64>,
+    pub(crate) safe_wal_size: Option<i64>,
+    pub(crate) bound: Option<i64>,
+    pub(crate) wal_rate: Option<i64>,
+    pub(crate) wal_status: Option<&'a str>,
+    /// Kept when the source does not say one: it is the last that was seen.
+    pub(crate) confirmed_lsn: Option<&'a str>,
+    pub(crate) error: Option<&'a str>,
+    pub(crate) state: &'a str,
+}
+
+/// Keeps a check. Answers the row's version after it.
+pub(crate) async fn record_check(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    id: Uuid,
+    checked: &Checked<'_>,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "UPDATE cdc_slots SET samples = $4::text::jsonb, \
+         active = CASE WHEN $5 THEN $6 ELSE active END, \
+         retained_wal_bytes = CASE WHEN $5 THEN $7 ELSE retained_wal_bytes END, \
+         safe_wal_size = CASE WHEN $5 THEN $8 ELSE safe_wal_size END, \
+         wal_bound = CASE WHEN $5 THEN $9 ELSE wal_bound END, \
+         wal_rate = CASE WHEN $5 THEN $10 ELSE wal_rate END, \
+         wal_status = CASE WHEN $5 THEN $11 ELSE wal_status END, \
+         confirmed_lsn = COALESCE($12, confirmed_lsn), last_check_error = $13, \
+         state_since = CASE WHEN state = $14 THEN state_since ELSE now() END, state = $14, \
+         checked_at = now(), updated_at = now(), version = version + 1 \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 RETURNING version",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .bind(id)
+    .bind(checked.samples)
+    .bind(checked.answered)
+    .bind(checked.active)
+    .bind(checked.retained)
+    .bind(checked.safe_wal_size)
+    .bind(checked.bound)
+    .bind(checked.wal_rate)
+    .bind(checked.wal_status)
+    .bind(checked.confirmed_lsn)
+    .bind(checked.error)
+    .bind(checked.state)
+    .fetch_one(&mut *conn)
+    .await
 }

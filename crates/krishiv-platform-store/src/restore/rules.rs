@@ -405,7 +405,13 @@ pub const RULES: &[TableRule] = &[
     table("audit_records", Rule::Keep),
     table("branch_tables", Rule::Keep),
     table("budgets", Rule::Keep),
-    table("cdc_slots", Rule::Keep),
+    // A drop that was open in the backup may have ended since, and its name may be in use by a newer slot. Nothing
+    // drops it by itself: a person looks and asks again.
+    table("cdc_slots", Rule::Keep).restore(&[
+        "UPDATE cdc_slots SET state = 'orphaned', orphan_cause = 'check_refused', orphaned_at = now(), \
+         drop_task_id = NULL, drop_started_at = NULL, next_drop_at = NULL, version = version + 1 \
+         WHERE state IN ('dropping', 'orphaned')",
+    ]),
     table("certifications", Rule::Keep),
     table("compute_admission", Rule::Keep),
     table("compute_auto_decisions", Rule::Keep),
@@ -434,9 +440,11 @@ pub const RULES: &[TableRule] = &[
     table("git_operation_paths", Rule::Keep),
     table("grant_versions", Rule::Keep),
     table("grants", Rule::Keep),
+    table("ingest_events", Rule::Keep),
     table("ingest_gaps", Rule::Keep),
     table("ingest_loads", Rule::Keep),
     table("ingest_positions", Rule::Keep),
+    table("ingest_streams", Rule::Keep),
     table("install_audit_records", Rule::Keep),
     table("install_denial_counts", Rule::Keep),
     table("install_settings", Rule::Keep),
@@ -501,6 +509,7 @@ pub const RULES: &[TableRule] = &[
     table("refused_commits", Rule::Keep),
     table("request_budgets", Rule::Keep),
     table("restore_epoch", Rule::Keep),
+    table("resync_requests", Rule::Keep),
     table("retention_settings", Rule::Keep),
     table("role_bindings", Rule::Keep),
     table("root_key_checks", Rule::Keep),

@@ -336,6 +336,21 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
     .bind(f.person)
     .execute(&mut *tx)
     .await?;
+    sqlx::query(
+        "WITH s AS (INSERT INTO ingest_streams (org_id, workspace_id, id, owner_kind, owner_id, connection_id, \
+         source_object, target_table, mode, state) VALUES ($1, $2, $3, 'pipeline', $3, gen_random_uuid(), 'public.t', \
+         't', 'cdc', 'streaming')), \
+         e AS (INSERT INTO ingest_events (org_id, workspace_id, stream_id, seq, kind) \
+         VALUES ($1, $2, $3, 1, 'state')) \
+         INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, requested_by, \
+         expires_at) VALUES ($1, $2, gen_random_uuid(), $3, 'estimated', 'r', '{}', $4, now())",
+    )
+    .bind(f.org)
+    .bind(ws)
+    .bind(pipeline)
+    .bind(f.person)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     let mut tx = f.db.store.organization(f.org).await?;
     sqlx::query(
@@ -423,6 +438,9 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
         "pipeline_datasets",
         "dataset_holds",
         "dataset_usage_daily",
+        "ingest_streams",
+        "ingest_events",
+        "resync_requests",
     ] {
         assert_eq!(f.count(due, table).await?, 0, "{table}");
         assert!(f.count(young, table).await? > 0, "{table}");

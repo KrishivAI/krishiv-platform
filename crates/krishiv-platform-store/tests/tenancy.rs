@@ -673,6 +673,15 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'target_lag', '{}', {p} FROM n), \
          e AS (INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
                SELECT {org}, {ws}, pipeline, 1, 'update.state', 'platform' FROM n), \
+         ist AS (INSERT INTO ingest_streams (org_id, workspace_id, id, owner_kind, owner_id, connection_id, \
+                                             source_object, target_table, mode, state) \
+               SELECT {org}, {ws}, pipeline, 'pipeline', pipeline, gen_random_uuid(), 'public.t', 't', 'cdc', \
+                      'streaming' FROM n), \
+         ie AS (INSERT INTO ingest_events (org_id, workspace_id, stream_id, seq, kind) \
+               SELECT {org}, {ws}, pipeline, 1, 'state' FROM n), \
+         rsr AS (INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, \
+                                              requested_by, expires_at) \
+               SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'estimated', 'r', '{}', {p}, now() FROM n), \
          c AS (INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at) \
                SELECT {org}, {ws}, pipeline, gen_random_uuid(), {p}, now() FROM n) \
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
@@ -839,6 +848,9 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("check_results", "org_id", "reason = 'renamed'"),
     ("pipeline_triggers", "org_id", "last_error = 'renamed'"),
     ("pipeline_storage_claims", "org_id", "claimed_at = now()"),
+    ("resync_requests", "org_id", "reason = 'renamed'"),
+    ("ingest_events", "org_id", "kind = 'renamed'"),
+    ("ingest_streams", "org_id", "version = 2"),
     ("backfills", "org_id", "max_concurrency = 1"),
     ("network_allowlists", "org_id", "updated_at = now()"),
     ("network_allowlist_entries", "org_id", "label = 'renamed'"),

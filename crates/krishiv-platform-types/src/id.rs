@@ -297,6 +297,10 @@ ids! {
     ConnectionId => "con", "connection";
     /// A replication slot of a connection, recorded so that it can be watched.
     CdcSlotId => "slot", "replication slot";
+    /// A stream of changes: one table of a source, as a pipeline reads it.
+    IngestStreamId => "ist", "ingest stream";
+    /// A request to copy a stream's table again from the start.
+    ResyncRequestId => "rsr", "resync request";
     /// A storage credential: the cloud identity that reaches a customer's storage.
     StorageCredentialId => "scr", "storage credential";
     /// An external location: a folder of a customer's storage.

@@ -24,7 +24,7 @@ use crate::connections::{Connections, Need, db_failed, field, store_failed};
 use crate::context::store::Tenant;
 
 /// Who makes the publication.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum PublicationOwner {
     /// The source's admin, from the script. The stream's role owns nothing on the source.
@@ -35,7 +35,7 @@ pub enum PublicationOwner {
 }
 
 /// Where the source runs.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceService {
     /// PostgreSQL that the customer runs.
@@ -48,7 +48,7 @@ pub enum SourceService {
 }
 
 /// A table of the source, with each name exactly as the source stores it.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ToSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CdcTable {
     /// Its schema.
@@ -104,12 +104,12 @@ fn name(field_name: &str, value: &str) -> Result<Identifier, ApiError> {
     Identifier::new(value).map_err(|e| field(field_name, &e.to_string()))
 }
 
-/// The script for `request` on a source with the database `database`, queried as `query_role`.
-fn written(
+/// What `request` sets up on a source with the database `database`, queried as `query_role`.
+pub(super) fn setup_of(
     request: &CdcScriptRequest,
     database: &str,
     query_role: &str,
-) -> Result<CdcScript, ApiError> {
+) -> Result<Setup, ApiError> {
     let role =
         Identifier::role(request.role.as_str()).map_err(|e| field("role", &e.to_string()))?;
     if role.as_str() == query_role {
@@ -139,6 +139,16 @@ fn written(
         SourceService::AmazonRds => Service::AmazonRds,
         SourceService::Other => Service::Other,
     };
+    Ok(setup)
+}
+
+/// The script for `request`.
+fn written(
+    request: &CdcScriptRequest,
+    database: &str,
+    query_role: &str,
+) -> Result<CdcScript, ApiError> {
+    let setup = setup_of(request, database, query_role)?;
     Ok(CdcScript {
         script: script::setup(&setup, request.new_role.unwrap_or(true)),
     })

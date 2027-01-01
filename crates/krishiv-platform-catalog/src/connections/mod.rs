@@ -26,6 +26,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::api::trash_gate::Step;
+use crate::slots::tasks::{NoWorker, SourceTasks};
 
 /// The rows that one round of a list reads.
 pub(crate) const ROUND: i64 = 500;
@@ -104,6 +105,7 @@ pub trait ConnectionRights: Send + Sync {
 pub struct Connections {
     store: Store,
     rights: Arc<dyn ConnectionRights>,
+    tasks: Arc<dyn SourceTasks>,
 }
 
 impl std::fmt::Debug for Connections {
@@ -116,7 +118,26 @@ impl Connections {
     /// The connections in `store`; `rights` says who may do what with them.
     #[must_use]
     pub fn new(store: Store, rights: Arc<dyn ConnectionRights>) -> Self {
-        Self { store, rights }
+        Self {
+            store,
+            rights,
+            tasks: Arc::new(NoWorker),
+        }
+    }
+
+    /// The same, with `tasks` to reach the customers' servers. Without it nothing does, and what needs it says so.
+    #[must_use]
+    pub fn with_source_tasks(mut self, tasks: Arc<dyn SourceTasks>) -> Self {
+        self.tasks = tasks;
+        self
+    }
+
+    pub(crate) fn store(&self) -> &Store {
+        &self.store
+    }
+
+    pub(crate) fn tasks(&self) -> &dyn SourceTasks {
+        &*self.tasks
     }
 
     /// A transaction in the workspace, as the caller's organization.

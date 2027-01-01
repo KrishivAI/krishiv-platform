@@ -65,6 +65,9 @@ pub struct ConnectionOptions {
     /// The user to sign in as. Required for a new connection. An answer shows it to a caller with `MANAGE` only, as
     /// it does with every option below.
     pub user: Option<String>,
+    /// The role that follows changes, for a change stream. It is never the `user` above, as it may drop any replication
+    /// slot of the server. None unless it is given.
+    pub replication_user: Option<String>,
     /// How the server's certificate is checked: `verify-full` (the default) or `verify-ca`.
     pub tls: Option<String>,
     /// The sessions that the workspace opens at once at most: 1 to 64, and 4 unless it is given.
@@ -261,7 +264,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     ];
     // The slots of a connection are served with the connections.
     entries.extend(crate::slots::routes::entries());
+    entries.extend(crate::slots::drop_routes::entries());
     entries.push(&crate::slots::script::CDC_SCRIPT);
+    entries.push(&crate::slots::setup_check::CDC_CHECK);
     entries
 }
 
@@ -897,7 +902,9 @@ where
     let [list, create, get, update, delete, kinds, manifest] =
         std::array::from_fn(|_| connections.clone());
     let router = crate::slots::routes::mount(router, connections)?;
+    let router = crate::slots::drop_routes::mount(router, connections)?;
     let router = crate::slots::script::mount(router, connections)?;
+    let router = crate::slots::setup_check::mount(router, connections)?;
     router
         .mount(
             &LIST_CONNECTIONS,

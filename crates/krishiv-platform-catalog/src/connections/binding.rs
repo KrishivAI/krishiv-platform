@@ -24,6 +24,10 @@ pub enum BindingKind {
     },
     /// One round of the monitor of replication slots.
     SlotCheck,
+    /// The drop of a replication slot that a pipeline made.
+    SlotDrop,
+    /// The check of a source before a change stream: it asks what the role that follows changes may do, as that role.
+    SetupCheck,
 }
 
 impl BindingKind {
@@ -35,7 +39,8 @@ impl BindingKind {
                 self,
                 Self::PipelineUpdate {
                     follows_changes: true
-                }
+                } | Self::SlotDrop
+                    | Self::SetupCheck
             )
     }
 }
@@ -55,7 +60,7 @@ mod tests {
     }
 
     #[test]
-    fn only_an_update_that_follows_changes_receives_the_replication_password() {
+    fn only_work_that_follows_changes_receives_the_replication_password() {
         for kind in [
             BindingKind::Statement,
             BindingKind::Test,
@@ -68,11 +73,18 @@ mod tests {
         ] {
             assert_eq!(released(kind), ["password"], "{kind:?}");
         }
-        assert_eq!(
-            released(BindingKind::PipelineUpdate {
-                follows_changes: true
-            }),
-            ["password", "replication_password"]
-        );
+        for kind in [
+            BindingKind::PipelineUpdate {
+                follows_changes: true,
+            },
+            BindingKind::SlotDrop,
+            BindingKind::SetupCheck,
+        ] {
+            assert_eq!(
+                released(kind),
+                ["password", "replication_password"],
+                "{kind:?}"
+            );
+        }
     }
 }

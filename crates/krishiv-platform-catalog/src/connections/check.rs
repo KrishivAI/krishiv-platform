@@ -117,6 +117,9 @@ const fn moving(name: &'static str, kind: OptionKind, unset: Unset) -> OptionFie
     }
 }
 
+/// The option that names the role which follows changes.
+pub(crate) const REPLICATION_USER: &str = "replication_user";
+
 /// PostgreSQL limits a name to 63 bytes in its usual build; other builds allow more.
 const MAX_PG_NAME: usize = 255;
 pub(super) const MAX_HOST: usize = 253;
@@ -158,6 +161,12 @@ pub static POSTGRES: Manifest = Manifest {
         moving("port", OptionKind::Number(1, 65_535), Unset::Number(5432)),
         option("database", OptionKind::Text(MAX_PG_NAME), Unset::Required),
         option("user", OptionKind::Text(MAX_PG_NAME), Unset::Required),
+        // The role that `replication_password` belongs to.
+        option(
+            REPLICATION_USER,
+            OptionKind::Text(MAX_PG_NAME),
+            Unset::Absent,
+        ),
         moving(
             "tls",
             OptionKind::Choice(&["verify-full", "verify-ca"]),
@@ -285,6 +294,15 @@ impl Manifest {
             {
                 problems.push(problem(&named, "It is required."));
             }
+        }
+        if let Some(role) = options.get(REPLICATION_USER)
+            && options.get("user") == Some(role)
+        {
+            problems.push(problem(
+                &format!("options.{REPLICATION_USER}"),
+                "It is not the role that the connection queries with: a role that follows changes may drop any \
+                 replication slot of the server.",
+            ));
         }
         options
     }
@@ -678,7 +696,7 @@ mod tests {
             Value::Object(shown),
             json!({
                 "host": "db.example.com", "port": 5432, "database": "orders", "user": "reader",
-                "tls": "verify-full", "read.max_sessions": 4, "read.statement_timeout_seconds": 300,
+                "replication_user": null, "tls": "verify-full", "read.max_sessions": 4, "read.statement_timeout_seconds": 300,
                 "read.read_only": true, "read.replica_host": null, "read.max_estimated_rows": 10_000_000,
                 "read.parallel_min_rows": 1_000_000, "read.parallel_on_primary": false,
                 "read.large_scan_hint": "managers",
@@ -833,6 +851,21 @@ mod tests {
                 assert!(!format!("{found:?}").contains("hunter2"), "{found:?}");
             }
         }
+        Ok(())
+    }
+
+    #[test]
+    fn the_role_that_follows_changes_is_not_the_one_that_queries() -> Result<(), ApiError> {
+        let mut given = orders();
+        given.insert("replication_user".into(), json!("reader"));
+        let found = problems(new("Orders", "postgres", given.clone()));
+        let fields: Vec<&str> = found.iter().map(|p| p.field.as_str()).collect();
+        assert_eq!(fields, ["options.replication_user"]);
+
+        given.insert("replication_user".into(), json!("krishiv_cdc"));
+        let made = new("Orders", "postgres", given)?;
+        let next = changed(made, None, Some(options(json!({"user": "krishiv_cdc"}))));
+        assert_eq!(problems(next).len(), 1);
         Ok(())
     }
 

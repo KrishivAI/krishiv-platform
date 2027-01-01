@@ -54,6 +54,16 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-store/src/outbox/relay.rs",
         ".cross_organization()",
     ),
+    // The replication slots whose drop is due, and those whose reading is: three ids a row, no name and no position;
+    // each is then locked and worked on in its own workspace's transaction.
+    (
+        "crates/krishiv-platform-catalog/src/slots/life.rs",
+        ".cross_organization()",
+    ),
+    (
+        "crates/krishiv-platform-catalog/src/slots/monitor.rs",
+        ".cross_organization()",
+    ),
     // At the start, the table loads a stopped process left open are found in every organization; each is then ended in
     // its own workspace.
     (

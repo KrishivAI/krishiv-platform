@@ -178,7 +178,8 @@ pub async fn drop_objects(
     statement_timeout: Duration,
 ) -> Result<Dropped, Reason> {
     let begin = begin(statement_timeout);
-    let (slot, confirmed_lsn) = in_transaction(client, &begin, drop_the_slot(client, doomed)).await?;
+    let (slot, confirmed_lsn) =
+        in_transaction(client, &begin, drop_the_slot(client, doomed)).await?;
     let finished = matches!(slot, Fate::Absent | Fate::Dropped);
     let publication = if finished && doomed.publication {
         in_transaction(client, &begin, drop_the_publication(client, doomed)).await?
@@ -271,7 +272,11 @@ async fn drop_the_publication(client: &Client, doomed: &Doomed) -> Result<Fate, 
         return Ok(Fate::Differs(Field::Owner));
     }
     // Postgres itself lets only the owner drop it, so a change of owner since the look is refused there.
-    run(client, &format!("DROP PUBLICATION IF EXISTS \"{}\"", doomed.name)).await?;
+    run(
+        client,
+        &format!("DROP PUBLICATION IF EXISTS \"{}\"", doomed.name),
+    )
+    .await?;
     Ok(Fate::Dropped)
 }
 

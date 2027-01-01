@@ -36,11 +36,11 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{
     AccessRequestId, AlertId, ApiError, AuditRecordId, CdcSlotId, ComputeId, ConnectionId,
-    CredentialId, DashboardId, ErrorCode, ExternalLocationId, GitCopyId, HiddenObject, JobId,
-    KernelId, NotebookSessionId, NoticeId, OidcProviderId, OperationId, OrgId, PersonId,
-    PipelineId, PipelineUpdateId, PlatformId, ProjectDeploymentId, ProposalId, ResultShareId,
-    RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId, StatementId,
-    StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
+    CredentialId, DashboardId, ErrorCode, ExternalLocationId, GitCopyId, HiddenObject,
+    IngestStreamId, JobId, KernelId, NotebookSessionId, NoticeId, OidcProviderId, OperationId,
+    OrgId, PersonId, PipelineId, PipelineUpdateId, PlatformId, ProjectDeploymentId, ProposalId,
+    ResultShareId, ResyncRequestId, RunId, SandboxId, SavedQueryId, ServicePrincipalId, SessionId,
+    StatementId, StorageCredentialId, TagId, TeamId, TokenId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
@@ -117,7 +117,12 @@ pub const OBJECT_PARAMS: &[&[(&str, &str)]] = &[
         ("ws", "workspace"),
     ],
     // Pipelines.
-    &[("pipeline", "pipeline"), ("update", "pipeline_run")],
+    &[
+        ("pipeline", "pipeline"),
+        ("resync", "resync_request"),
+        ("stream", "ingest_stream"),
+        ("update", "pipeline_run"),
+    ],
     // Platform.
     &[
         ("flag", "flag"),
@@ -435,6 +440,8 @@ fn canonical(param: &str, text: &str) -> Option<String> {
         "person" => id::<PersonId>(text),
         "pipeline" => id::<PipelineId>(text),
         "update" => id::<PipelineUpdateId>(text),
+        "stream" => id::<IngestStreamId>(text),
+        "resync" => id::<ResyncRequestId>(text),
         "principal" => id::<PersonId>(text)
             .or_else(|| id::<ServicePrincipalId>(text))
             .or_else(|| id::<TeamId>(text)),
