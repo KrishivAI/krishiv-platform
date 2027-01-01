@@ -1052,21 +1052,34 @@ for (const [what, path, type] of [
     (page: Page) => page.getByRole("dialog", { name: "New job" }).getByLabel("Query").fill("SELECT 1"),
   ],
 ] as const) {
-  test(`signing out leads out of the ${what} without the browser's question`, async ({ page }) => {
-    let asked = false;
+  test(`signing out of the ${what} asks once, before the session ends`, async ({ page }) => {
+    const asked: string[] = [];
+    let stay = true;
     page.on("dialog", (dialog) => {
-      asked = true;
-      void dialog.dismiss();
+      asked.push(`${dialog.type()}: ${dialog.message()}`);
+      void (stay ? dialog.dismiss() : dialog.accept());
     });
+    const ended: string[] = [];
+    page.on("request", (r) => void (r.url().endsWith("/auth/sign-out") && ended.push(r.method())));
     await open(page, path);
     await type(page);
     // The window covers the menu: the palette's command, opened by its keys, works in both.
-    await page.keyboard.press("Control+k");
-    const palette = page.getByRole("dialog", { name: "Search and commands" });
-    await palette.getByRole("combobox").fill("sign out");
-    await palette.getByRole("option", { name: "Sign out", exact: true }).click();
+    const signOut = async () => {
+      await page.keyboard.press("Control+k");
+      const palette = page.getByRole("dialog", { name: "Search and commands" });
+      await palette.getByRole("combobox").fill("sign out");
+      await palette.getByRole("option", { name: "Sign out", exact: true }).click();
+    };
+    const question = "confirm: Some of your work here is not saved, and signing out loses it. Sign out?";
+    await signOut();
+    await expect.poll(() => asked).toEqual([question]);
+    expect(ended).toEqual([]);
+    await expect(page).not.toHaveURL(/\/login$/);
+    stay = false;
+    await signOut();
     await expect(page).toHaveURL(/\/login$/);
-    expect(asked).toBe(false);
+    expect(asked).toEqual([question, question]);
+    expect(ended).toEqual(["POST"]);
   });
 }
 

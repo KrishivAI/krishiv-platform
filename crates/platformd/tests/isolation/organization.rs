@@ -56,6 +56,12 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
     ("/api/v1/org/oidc-providers", Class::Org),
     ("/api/v1/org/oidc-providers/{provider}", Class::Provider),
     (
+        "/api/v1/org/mail",
+        // One row per organization: the path cannot name the other one. Identity `tests/org_mail.rs` checks that one
+        // organization's server is absent to the other.
+        Class::NotInSuite("the organization's mail server: no object id, and none is set here"),
+    ),
+    (
         "/api/v1/org/settings/{key}",
         // A key of a closed list, no object id: the path cannot name the other organization. Identity
         // `tests/org_settings.rs` checks that one organization's write leaves the other's value at its default.

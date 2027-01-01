@@ -43,11 +43,11 @@ test("without a catalog the tree says who to ask", async ({ page }) => {
   await fitsEverywhere(page, note, { from: 1024 });
 });
 
-test("under 1024 px the catalog is a drawer: it opens from its button, and Insert closes it", async ({ page }) => {
-  await page.setViewportSize({ width: 768, height: 1024 });
+test("on a phone the tables are a drawer: it opens from its button, and Insert closes it", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await open(page);
-  const button = page.getByRole("button", { name: "Catalog", exact: true });
-  const drawer = page.getByRole("dialog", { name: "Catalog" });
+  const button = page.getByRole("button", { name: "Tables", exact: true });
+  const drawer = page.getByRole("dialog", { name: "Tables" });
   // It never opens by itself.
   await expect(button).toBeVisible();
   await expect(drawer).toHaveCount(0);
@@ -69,12 +69,12 @@ test("under 1024 px the catalog is a drawer: it opens from its button, and Inser
   await expect(editor).toContainText("SELECT * FROM main");
   await expect(editor).toBeFocused();
 
-  // A window made wide again shows the side in its place.
+  // A window made wide again shows the tables in their place at the side.
   await button.click();
   await expect(drawer).toBeVisible();
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(drawer).toHaveCount(0);
-  await expect(page.getByRole("complementary", { name: "Catalog" })).toBeVisible();
+  await expect(page.getByRole("complementary", { name: "Tables" })).toBeVisible();
 });
 
 test("Share the query says what the other person gets, then copies the text", async ({ page }) => {
@@ -134,7 +134,9 @@ test("the tree names kinds in words, explains a masked column, and Insert puts a
   );
   const tree = page.getByRole("tree");
   const row = (name: string) => tree.locator(".k-tree-item").filter({ has: page.getByText(name, { exact: true }) });
-  await row("main").click();
+  // The first catalog is open; which of its schemas to open is the person's choice.
+  await expect(row("ops")).toBeVisible();
+  await expect(row("order")).toHaveCount(0);
   await row("ops").click();
   await expect(tree.getByText("Empty, or nothing you can see.")).toBeVisible();
   await row("ops").click();
@@ -176,12 +178,12 @@ test("Show more is a row of the catalog tree: the arrow keys reach it and Enter 
           : { items: [schema("east")], next_page_token: "p2" },
       }),
   );
+  await page.reload();
   const tree = page.getByRole("tree");
   const main = tree.getByRole("treeitem", { name: /^main/ }).first();
-  await main.focus();
-  await page.keyboard.press("ArrowRight");
   const more = tree.getByRole("treeitem", { name: "Show more" });
   await expect(more).toHaveAttribute("aria-level", "2");
+  await main.focus();
   await page.keyboard.press("ArrowDown");
   await page.keyboard.press("ArrowDown");
   await expect(more).toBeFocused();
@@ -206,9 +208,8 @@ test("the focus stays in the catalog tree when Try again reads the page that fai
       return route.fulfill({ json: { items: [schema("west")] } });
     },
   );
+  await page.reload();
   const tree = page.getByRole("tree");
-  await tree.getByRole("treeitem", { name: /^main/ }).first().focus();
-  await page.keyboard.press("ArrowRight");
   await tree.getByRole("button", { name: "Show more" }).click();
   const retry = tree.getByRole("treeitem", { name: /Try again/ });
   await expect(retry).toBeFocused();
@@ -216,4 +217,22 @@ test("the focus stays in the catalog tree when Try again reads the page that fai
   await page.keyboard.press("Enter");
   await expect(tree.getByRole("treeitem", { name: /^west/ })).toBeVisible();
   await expect(tree.getByRole("treeitem", { name: /^east/ })).toBeFocused();
+});
+
+test("the tree opens the way to the tables where there is one way, and what is closed stays closed", async ({
+  page,
+}) => {
+  const [sales] = (SCHEMAS.cat_main as { items: Json[] }).items;
+  await open(page, {}, { [`GET ${WS}/catalogs/cat_main/schemas`]: { json: { items: [sales] } } });
+  const tree = page.getByRole("tree");
+  const item = (name: RegExp) => tree.getByRole("treeitem", { name }).first();
+  await expect(item(/^order/)).toBeVisible();
+  await expect(item(/^samples/)).toHaveAttribute("aria-expanded", "false");
+  await item(/^sales/).focus();
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await page.keyboard.press("ArrowLeft");
+  await expect(item(/^main/)).toHaveAttribute("aria-expanded", "false");
+  await page.keyboard.press("ArrowRight");
+  await expect(item(/^sales/)).toHaveAttribute("aria-expanded", "false");
 });

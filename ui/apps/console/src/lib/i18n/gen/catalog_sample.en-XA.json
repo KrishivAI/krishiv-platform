@@ -1,0 +1,24 @@
+{
+  "sampleNoCompute": "[Ñö çömpüté tö réád thé röwš wîth ···········]",
+  "sampleNoComputeBody": "[Thé röwš áré réád bý á çömpüté ýöü máý üšé. Åšk áñ ádmîñ för öñé. ························]",
+  "sampleStopped": "[{compute} îš štöppéd. Šhöwîñg thé röwš štártš ît, áñd ît îš bîlléd whîlé ît rüñš. ·······························]",
+  "sampleAgain": "[Réád ágáîñ ··]",
+  "sampleStartRun": "[Štárt {compute} áñd šhöw thé röwš ············]",
+  "sampleRunning": "[Réádîñg thé röwš… ·····]",
+  "sampleStarting": "[Štártîñg {compute}, théñ réádîñg thé röwš… ···············]",
+  "sampleCancel": "[Çáñçél ·]",
+  "sampleCancelled": "[Štöppéd béföré thé röwš wéré réád. ············]",
+  "sampleFailed": "[Thé röwš çöüld ñöt bé réád. ·········]",
+  "sampleRows": {
+    "one": "[{count} röw ···]",
+    "other": "[{count} röwš ···]"
+  },
+  "sampleCost": {
+    "one": "[{count} çrédît ····]",
+    "other": "[{count} çrédîtš ····]"
+  },
+  "sampleEmpty": "[Ñö röwš ·]",
+  "sampleFirst": "[Fîršt {count} röwš ······]",
+  "sampleHidden": "[Yöü çáñ šéé thîš táblé, büt ñöt îtš röwš ··············]",
+  "sampleHiddenBody": "[Åšk îtš öwñér för áççéšš tö thé dátá. ·············]"
+}

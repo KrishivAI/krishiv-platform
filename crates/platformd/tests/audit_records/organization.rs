@@ -27,7 +27,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 37] = [
+const OPERATIONS: [&str; 40] = [
     "add_person",
     "add_team_member",
     "cancel_org_operation",
@@ -40,6 +40,7 @@ const OPERATIONS: [&str; 37] = [
     "deactivate_person",
     "deactivate_service_principal",
     "delete_oidc_provider",
+    "delete_org_mail",
     "delete_service_principal",
     "delete_service_token",
     "delete_team",
@@ -54,11 +55,13 @@ const OPERATIONS: [&str; 37] = [
     "restore_workspace",
     "retry_workspace",
     "revoke_person_sessions",
+    "set_org_mail",
     "set_org_setting",
     "set_organization_quotas",
     "set_workspace_quota",
     "set_workspace_setting",
     "test_oidc_provider",
+    "test_org_mail",
     "update_oidc_provider",
     "update_organization",
     "update_person",
@@ -72,7 +75,7 @@ const OPERATIONS: [&str; 37] = [
 const WITHOUT_ALLOWED: [&str; 2] = ["cancel_org_operation", "retry_workspace"];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 7] = [
+const WITHOUT_FAILED: [&str; 8] = [
     // `404` for a service principal that is not there; else only an error of ours.
     "deactivate_service_principal",
     // `404` for a token that is not the service principal's; else only an error of ours.
@@ -87,6 +90,8 @@ const WITHOUT_FAILED: [&str; 7] = [
     "revoke_person_sessions",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
+    // As `test_oidc_provider`: an email that is not sent is its answer.
+    "test_org_mail",
 ];
 
 /// The organization, its identity providers and its workspaces.
@@ -105,6 +110,16 @@ async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
         stale("session.idle_minutes", json!({"value": 30})),
     )
     .await?;
+    // No request may reach this address, so the test email is not sent, and no name is looked up.
+    let mail = || {
+        json!({"host": "127.0.0.1", "port": 587, "encryption": "starttls",
+               "from_address": "krishiv@example.com"})
+    };
+    run.made("set_org_mail", with("", mail())).await?;
+    run.fails("set_org_mail", stale("", mail())).await?;
+    run.made("test_org_mail", to("")).await?;
+    run.fails("delete_org_mail", stale("", Value::Null)).await?;
+    run.made("delete_org_mail", to("")).await?;
     run.made(
         "set_organization_quotas",
         with("", json!({"compute_vcpus": 64})),
