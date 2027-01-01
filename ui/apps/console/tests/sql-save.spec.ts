@@ -839,12 +839,15 @@ for (const what of ["Save", "Schedule"] as const) {
   });
 }
 
-for (const [at, moved] of [
-  ["acme", false],
-  ["acme", true],
-  [WS.slice("/api/v1/w/".length), false],
+const ID = WS.slice("/api/v1/w/".length);
+// `jobs`: the address the jobs' pages were read under, the workspace's name or its id.
+for (const [at, jobs, moved, how] of [
+  ["acme", "acme", false, ""],
+  ["acme", "acme", true, ", also once the workspace is not found by its name"],
+  [ID, ID, false, ", also by its id"],
+  [ID, "acme", false, ", also where the jobs were read by the workspace's name"],
+  ["acme", ID, false, ", also where the jobs were read by the workspace's id"],
 ] as const) {
-  const how = moved ? ", also once the workspace is not found by its name" : at === "acme" ? "" : ", also by its id";
   test(`no job read before stays listed once the query's own job is gone${how}`, async ({ page }) => {
     const JOBS = `GET ${WS}/jobs`;
     const one = (SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: { definition: object } }).json;
@@ -873,7 +876,7 @@ for (const [at, moved] of [
     await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
     await dialog.getByRole("button", { name: "Schedule" }).click();
     await expect(page.getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
-    await followLink(page, `/w/${at}/jobs`);
+    await followLink(page, `/w/${jobs}/jobs`);
     const listed = page.locator("main").getByText(NAME).first();
     const beside = page.locator("main").getByText("another-job").first();
     await expect(listed).toBeVisible();
@@ -895,7 +898,7 @@ for (const [at, moved] of [
     await expect(actions(page).getByRole("button", { name: "Schedule" })).toBeVisible();
     // The list cannot be read again: what was read before is all there is.
     const list = await hold(page, "GET", `${moved ? "/api/v1/w/acme" : WS}/jobs`);
-    await followLink(page, `/w/${at}/jobs`);
+    await followLink(page, `/w/${jobs}/jobs`);
     await settle(page);
     await expect(listed).toHaveCount(0);
     await expect(beside).toHaveCount(0);

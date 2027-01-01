@@ -28,14 +28,21 @@
         const read = await jobQuery(at, id)
           .queryFn(of)
           .catch(async (e: unknown) => {
-            // What may no longer be read was read by that name too, on the jobs' pages: all of it, as a person who was
-            // taken out of the workspace gets this same 404 for each of its jobs. What is still theirs is read anew.
-            // A 403 under the page's own name has done so already (`orGone`).
-            if (e instanceof ApiError && (e.status === 404 || (e.status === 403 && at !== name))) {
+            // What may no longer be read was read on the jobs' pages too: all of it, as a person who was taken out of the
+            // workspace gets this same 404 for each of its jobs. What is still theirs is read anew. The pages keep it
+            // under the address they had, the workspace's name or its id, so it goes from under each. A 403 has done so
+            // already for the address that was read (`orGone`).
+            if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
               const { client, queryKey } = of;
               const { forgetAll } = await import("#lib/jobs/unlist.ts");
+              const all = client
+                .getQueryCache()
+                .findAll({ predicate: (q) => q.queryKey[0] === "w" && q.queryKey[2] === "run" });
+              const from = all
+                .map((q) => q.queryKey[1] as string)
+                .filter((address, i, each) => each.indexOf(address) === i && (e.status === 404 || address !== at));
               // Once this read has ended, as `orGone` does.
-              setTimeout(() => forgetAll(client, name, true, queryKey));
+              setTimeout(() => from.forEach((address) => forgetAll(client, address, true, queryKey)));
             }
             throw e;
           });
