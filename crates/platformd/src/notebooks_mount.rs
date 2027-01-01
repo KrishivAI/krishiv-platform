@@ -254,7 +254,15 @@ impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
             let path = self.path_in_volume(caller, workspace, file).await?;
             let (read, etag) = self
                 .files
-                .download(*caller, workspace, file.volume, &path, seconds, recorder)
+                .download(
+                    *caller,
+                    workspace,
+                    file.volume,
+                    &path,
+                    seconds,
+                    Some(file.id),
+                    recorder,
+                )
                 .await?;
             contents(file, read.file, Some(read.url), etag)
         })

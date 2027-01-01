@@ -94,6 +94,7 @@ struct Refused {
 
 #[derive(Deserialize)]
 struct RefusedError {
+    code: Option<String>,
     class: Option<String>,
 }
 
@@ -140,6 +141,7 @@ impl PlatformdFiles {
         match status {
             StatusCode::OK => serde_json::from_slice(&answer)
                 .map_err(|_| unavailable(&Cause::new("not an answer of platformd's route"))),
+            StatusCode::FORBIDDEN if over_quota(&answer) => Err(FilesError::OverQuota),
             // A right lost since the ticket was cut answers the same as a file that is gone.
             StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => Err(FilesError::NotFound),
             other => Err(conflict(other, &answer).unwrap_or_else(|| {
@@ -314,6 +316,12 @@ impl PlatformdFiles {
         }
         Ok(())
     }
+}
+
+/// Whether a `403` of `platformd` is for the schema's storage quota and not for a right.
+fn over_quota(answer: &[u8]) -> bool {
+    serde_json::from_slice::<Refused>(answer)
+        .is_ok_and(|refused| refused.error.code.as_deref() == Some("quota_exceeded"))
 }
 
 /// The refusal of a save that another save or another editor caused.

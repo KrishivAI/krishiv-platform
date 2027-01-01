@@ -3184,6 +3184,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   }
   if (method === "POST" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/notebook-sessions")
     return NOTEBOOK_SESSION;
+  // Nobody edits the notebook before the page asks to.
+  if (method === "GET" && /^\/api\/v1\/w\/[^/]+\/notebook-presence\/[^/]+$/.test(path)) return { file_id: NB_FILE };
   if (method === "GET" && path === NB_VERSIONS_PATH) return NB_VERSIONS;
   if (method === "POST" && (path === "/api/v1/auth/sign-out" || path === "/api/v1/me/sessions:revoke-all")) return {};
   return undefined;

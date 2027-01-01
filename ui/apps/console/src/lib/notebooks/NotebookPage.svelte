@@ -33,6 +33,7 @@
     openSession,
     readRelayNotebook,
     readSession,
+    nobodyEdits,
     releasePresence,
     requestTicket,
     saveRelayNotebook,
@@ -420,6 +421,7 @@
     holder = undefined;
     try {
       let r: TicketRight = "edit";
+      const free = await nobodyEdits(ws, file);
       try {
         ticket = await ticketOf("edit");
       } catch (e) {
@@ -430,8 +432,9 @@
         ticket = await ticketOf("read");
       }
       const doc = await readRelayNotebook(file, ticket).catch((e: unknown) => {
-        // A notebook that did not open is not held against other people.
-        if (r === "edit") void releasePresence(ws, file);
+        // A notebook that did not open is not held against other people. A row the person had before this open
+        // (another tab) stays theirs.
+        if (r === "edit" && free) void releasePresence(ws, file);
         throw e;
       });
       // Nothing can be saved, so the page does not hold editing against other people.
@@ -833,7 +836,9 @@
           {:else if saveState.kind === "dirty"}
             {m.notSavedYet()}
           {:else if saveState.kind === "retrying"}
-            {m.retrying()}
+            {saveState.error instanceof ApiError && saveState.error.code === "quota_exceeded"
+              ? saveState.error.message
+              : m.retrying()}
           {/if}
         </span>
       {/if}

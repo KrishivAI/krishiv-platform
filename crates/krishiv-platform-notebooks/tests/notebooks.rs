@@ -717,20 +717,34 @@ async fn only_who_holds_the_edit_saves() -> TestResult {
         "size": 17,
         "checksum_sha256": "sum",
     });
-    let (status, answer) = world.relay("notebook-files:authorize", body).await?;
+    let (status, answer) = world
+        .relay("notebook-files:authorize", body.clone())
+        .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     assert_eq!(world.fakes.with(|a| a.cut.len()), 1);
+
+    // A version token that is none of ours names no version: the notebook was changed, which is not a retry.
+    let mut foreign = body;
+    foreign["base_version"] = json!("v7");
+    foreign["checksum_sha256"] = json!(SHA256);
+    let (status, answer) = world.relay("notebook-files:authorize", foreign).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{answer}");
+    assert_eq!(
+        answer["error"]["class"], "KRISHIV_NOTEBOOK_CHANGED",
+        "{answer}"
+    );
 
     // Bob asks to take over: Ann gets one last save, on a short handle.
     let (status, answer) = world.take_over(bob).await?;
     assert_eq!(status, StatusCode::ACCEPTED, "{answer}");
-    // A save that got no URL is not that last one. A handle just cut is open.
-    world.fakes.with(|around| around.saving = true);
+    // A save that got no URL is not that last one, also where signing took so long that its handle ended.
     world.fakes.with(|around| around.unsigned = true);
     let (status, answer) = world.save("anns", base).await?;
     assert_eq!(status, StatusCode::CONFLICT, "{answer}");
     assert_eq!(answer["error"]["code"], "not_ready", "{answer}");
     world.fakes.with(|around| around.unsigned = false);
+    // A handle just cut is open.
+    world.fakes.with(|around| around.saving = true);
     let (status, answer) = world.save("anns", base).await?;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(world.fakes.with(|a| a.cut.last().map(|c| c.2)), Some(5));

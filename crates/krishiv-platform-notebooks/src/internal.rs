@@ -210,11 +210,13 @@ impl Notebooks {
         facts: &FileFacts,
     ) -> Result<NotebookFileWrite, ApiError> {
         let generation = may_save(&presented, facts)?;
+        // A token that is not one of ours names no version of this file: the notebook is not at it.
         let base = request
             .base_version
             .as_deref()
-            .and_then(|v| v.parse::<Uuid>().ok())
-            .ok_or_else(|| missing("base_version"))?;
+            .ok_or_else(|| missing("base_version"))?
+            .parse::<Uuid>()
+            .map_err(|_| changed())?;
         let size = request
             .size
             .filter(|size| (1..=MAX_SAVE_BYTES).contains(size))
@@ -350,14 +352,9 @@ impl Notebooks {
     ) -> Result<(), ApiError> {
         let now = self.clock.now();
         let mut tx = self.tx(caller, workspace).await?;
-        let mut held = self
-            .hold_presence(&mut tx, caller, workspace, file, now)
+        let held = self
+            .hold_presence_without(&mut tx, caller, workspace, file, Some(handle), now)
             .await?;
-        if let Some(over) = &mut held.now.over
-            && over.save == Some(handle)
-        {
-            over.save = None;
-        }
         self.keep_presence(&mut tx, &held).await?;
         tx.commit().await.map_err(store_error)
     }
@@ -385,6 +382,14 @@ fn missing(field: &str) -> ApiError {
         ErrorCode::InvalidRequest,
         format!("`{field}` is missing or not valid."),
     )
+}
+
+fn changed() -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        "The notebook was changed by another save.",
+    )
+    .with_class("KRISHIV_NOTEBOOK_CHANGED", None)
 }
 
 fn not_editing() -> ApiError {

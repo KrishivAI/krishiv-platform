@@ -124,6 +124,9 @@ pub enum FilesError {
     /// Somebody else, or the same person in another window, holds the notebook now.
     #[error("the notebook is being edited elsewhere")]
     BeingEdited,
+    /// The save would take the schema past its storage quota.
+    #[error("the storage quota is full")]
+    OverQuota,
     /// Larger than the limit of the read.
     #[error("the notebook has {bytes} bytes")]
     TooLarge {

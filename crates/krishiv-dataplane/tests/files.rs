@@ -383,6 +383,12 @@ async fn a_refused_save_uploads_nothing() {
             FilesError::Unavailable,
         ),
         ("readonly", "403 Forbidden", json!({}), FilesError::NotFound),
+        (
+            "quota",
+            "403 Forbidden",
+            json!({ "error": { "code": "quota_exceeded" } }),
+            FilesError::OverQuota,
+        ),
     ] {
         let world = world(name, status, body, "").await;
         let (_, ticket) = editing();

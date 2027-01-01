@@ -132,6 +132,8 @@ impl Presence {
                 self.give(over.taker, now);
             }
         } else if self.holder.is_some_and(|h| h.id == me) {
+            // A new generation, so that a save handle still out saves nothing.
+            self.generation += 1;
             self.holder = None;
         }
     }
@@ -202,6 +204,21 @@ impl Notebooks {
         file: Uuid,
         now: Timestamp,
     ) -> Result<Held, ApiError> {
+        self.hold_presence_without(tx, caller, workspace, file, None, now)
+            .await
+    }
+
+    /// [`Notebooks::hold_presence`], where `unsent` is a take over's save handle that got no URL: it is taken off
+    /// the row before the row is settled, since its end would otherwise count as a save that is done.
+    pub(crate) async fn hold_presence_without(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        workspace: Uuid,
+        file: Uuid,
+        unsent: Option<Uuid>,
+        now: Timestamp,
+    ) -> Result<Held, ApiError> {
         sqlx::query(
             "INSERT INTO notebook_presence (org_id, workspace_id, file_id) VALUES ($1, $2, $3) \
              ON CONFLICT DO NOTHING",
@@ -218,10 +235,17 @@ impl Notebooks {
             .await
             .map_err(sql)?;
         let stored = row.presence();
+        let mut row = stored;
+        if let Some(over) = &mut row.over
+            && over.save.is_some()
+            && over.save == unsent
+        {
+            over.save = None;
+        }
         Ok(Held {
             file,
             stored,
-            now: self.settled(tx, stored, now).await?,
+            now: self.settled(tx, row, now).await?,
         })
     }
 
@@ -418,7 +442,7 @@ mod tests {
         row.release(BOB, S);
         assert_eq!(row, ann());
         row.release(ANN, S);
-        assert_eq!((row.holder, row.generation), (None, 1));
+        assert_eq!((row.holder, row.generation), (None, 2));
 
         let mut given = ann();
         given.ask(BOB, 0, true);
