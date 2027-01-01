@@ -254,7 +254,7 @@ enum Told {
     No,
 }
 
-const fn told(status: Option<StatusCode>) -> Told {
+fn told(status: Option<StatusCode>) -> Told {
     match status {
         Some(s) if s.is_success() => Told::Taken,
         Some(
