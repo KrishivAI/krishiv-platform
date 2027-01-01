@@ -782,10 +782,7 @@ async fn a_delivery_to_the_address_before_a_change_does_not_stand_for_the_new_on
     let mut w = World::new("admin", "active").await?;
     w.receiver.answer(&[200, 500, 200]);
     w.publish(1).await?;
-    w.during_the_next_request(
-        "UPDATE webhook_endpoints SET url = url || '/new', version = version + 1",
-    )
-    .await?;
+    w.during_the_next_request(NEW_ADDRESS).await?;
     w.pass(true).await?;
     // The new receiver fails: the event waits for its next attempt.
     w.age(60 * 60).await?;
@@ -799,6 +796,63 @@ async fn a_delivery_to_the_address_before_a_change_does_not_stand_for_the_new_on
     let new: Vec<_> = requests.iter().map(|r| r.contains("/new ")).collect();
     assert_eq!(new, [false, true, true]);
     assert_eq!(w.failing().await?, 0);
+    Ok(())
+}
+
+const NEW_ADDRESS: &str = "UPDATE webhook_endpoints SET url = url || '/new', version = version + 1";
+
+/// A world whose endpoint is changed by `change` during its last retry, which the receiver answers with `status`.
+async fn changed_during_the_last_retry(
+    change: &'static str,
+    status: u16,
+    then: u16,
+) -> Result<World, Box<dyn Error>> {
+    let mut w = World::new("admin", "active").await?;
+    w.receiver.answer(&[500, status, then]);
+    w.publish(1).await?;
+    assert_eq!(w.pass(true).await?.failed, 1);
+    w.age(24 * 60 * 60).await?;
+    w.during_the_next_request(change).await?;
+    assert_eq!(w.pass(true).await?.halted, []);
+    assert_eq!(w.state().await?.0, "active");
+    Ok(w)
+}
+
+#[tokio::test]
+async fn an_endpoint_changed_during_its_last_retry_is_sent_to_before_it_is_stopped() -> TestResult {
+    let renamed = "UPDATE webhook_endpoints SET name = 'n', name_key = 'n', version = version + 1";
+    for (change, status) in [
+        (NEW_ADDRESS, 200),
+        (renamed, 200),
+        (NEW_ADDRESS, 500),
+        (renamed, 500),
+    ] {
+        let w = changed_during_the_last_retry(change, status, 200).await?;
+        let report = w.pass(true).await?;
+        assert_eq!((report.delivered, report.halted), (1, vec![]), "{status}");
+        let requests = w.receiver.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[2].contains("/new "), change == NEW_ADDRESS);
+        assert!(w.state().await?.2, "the event was delivered");
+        assert_eq!(w.failing().await?, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_success_during_a_change_starts_a_new_window_and_a_failure_does_not() -> TestResult {
+    let w = changed_during_the_last_retry(NEW_ADDRESS, 200, 500).await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.failed, report.halted), (1, vec![]));
+    assert_eq!(w.state().await?.0, "active");
+
+    let w = changed_during_the_last_retry(NEW_ADDRESS, 500, 500).await?;
+    let report = w.pass(true).await?;
+    assert_eq!(
+        (report.failed, report.halted),
+        (1, vec![(w.endpoint, Halt::Failing)])
+    );
+    assert_eq!(w.state().await?.0, "failing");
     Ok(())
 }
 

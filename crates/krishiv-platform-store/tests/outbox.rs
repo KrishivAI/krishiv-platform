@@ -1223,7 +1223,7 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
     let progress = webhooks::progress(&mut tx, endpoint, mine.id)
         .await?
         .ok_or("attempts were recorded")?;
-    assert_eq!(progress.attempts, 2);
+    assert_eq!(progress.failures, 2);
     let current = webhooks::current(&mut tx, endpoint)
         .await?
         .ok_or("active")?;
@@ -1247,14 +1247,29 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
     };
     let recorded = webhooks::record(&mut tx, &changed, &attempt(Some(200))).await?;
     assert_eq!((recorded.number, recorded.outcome), (3, Outcome::Unchanged));
+    // It ends the retry window all the same, and the event is due at once.
+    let now = webhooks::current(&mut tx, endpoint)
+        .await?
+        .ok_or("active")?;
+    assert_eq!(
+        (now.endpoint.position, now.failing_for),
+        (endpoint.position, None)
+    );
+    assert_eq!(webhooks::progress(&mut tx, endpoint, mine.id).await?, None);
+    let recorded = webhooks::record(&mut tx, &changed, &attempt(Some(500))).await?;
+    assert_eq!((recorded.number, recorded.outcome), (4, Outcome::Unchanged));
+    let now = webhooks::current(&mut tx, endpoint)
+        .await?
+        .ok_or("active")?;
+    assert_eq!(now.failing_for, None);
     let recorded = webhooks::record(&mut tx, endpoint, &attempt(Some(500))).await?;
-    assert_eq!((recorded.number, recorded.outcome), (4, Outcome::Waiting));
+    assert_eq!((recorded.number, recorded.outcome), (5, Outcome::Waiting));
     // One sender fails, another delivers, and then the first wants to stop the endpoint.
     let recorded = webhooks::record(&mut tx, endpoint, &attempt(Some(200))).await?;
-    assert_eq!((recorded.number, recorded.outcome), (5, Outcome::Moved));
+    assert_eq!((recorded.number, recorded.outcome), (6, Outcome::Moved));
     assert!(!webhooks::halt(&mut tx, endpoint, Halt::Failing).await?);
     let recorded = webhooks::record(&mut tx, endpoint, &attempt(None)).await?;
-    assert_eq!((recorded.number, recorded.outcome), (6, Outcome::Unchanged));
+    assert_eq!((recorded.number, recorded.outcome), (7, Outcome::Unchanged));
     let now = webhooks::current(&mut tx, endpoint)
         .await?
         .ok_or("active")?;

@@ -85,11 +85,11 @@ pub struct Pending {
     pub skipped: bool,
 }
 
-/// The attempts so far to send one event to one endpoint.
+/// The failed attempts to send one event to one endpoint since its last `2xx`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
-    /// The number of the last attempt.
-    pub attempts: u32,
+    /// How many there are.
+    pub failures: u32,
     /// How long ago the last was recorded, by the database's clock.
     pub since_last: Duration,
 }
@@ -133,8 +133,8 @@ pub enum Outcome {
     Moved,
     /// The attempt failed, and the event is to be tried again within the retry window.
     Waiting,
-    /// Nothing: the endpoint is no longer `active`, was changed since the sender read it, or is past the event
-    /// already, because another sender delivered it.
+    /// The position stays and no retry begins: the endpoint is no longer `active`, was changed since the sender read
+    /// it, or is past the event already, because another sender delivered it.
     Unchanged,
 }
 
@@ -276,7 +276,8 @@ pub async fn pending(
     })
 }
 
-/// The attempts recorded for `event_id` to `endpoint`; `None` before the first.
+/// The failed attempts recorded for `event_id` to `endpoint` since its last `2xx`; `None` when there are none. An
+/// event that was delivered is still due when the endpoint was changed during the delivery.
 ///
 /// # Errors
 /// The database; [`StoreError::Refused`] for a stored number or time that does not fit.
@@ -285,24 +286,27 @@ pub async fn progress(
     endpoint: &Endpoint,
     event_id: Uuid,
 ) -> Result<Option<Progress>, StoreError> {
-    let row = sqlx::query!(
-        "SELECT max(attempt) AS attempts, \
-                (extract(epoch FROM statement_timestamp() - max(at)) * 1000000)::bigint AS since_last_us \
+    let (failures, last): (i64, Option<i64>) = sqlx::query_as(
+        "SELECT count(*), \
+                (extract(epoch FROM statement_timestamp() - max(at)) * 1000000)::bigint \
          FROM webhook_deliveries \
-         WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4",
-        endpoint.org_id,
-        endpoint.workspace_id,
-        endpoint.id,
-        event_id,
+         WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4 \
+           AND attempt > (SELECT coalesce(max(attempt), 0) FROM webhook_deliveries \
+                          WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4 \
+                            AND status BETWEEN 200 AND 299)",
     )
+    .bind(endpoint.org_id)
+    .bind(endpoint.workspace_id)
+    .bind(endpoint.id)
+    .bind(event_id)
     .fetch_one(&mut **tx)
     .await?;
-    let (Some(attempts), Some(last)) = (row.attempts, row.since_last_us) else {
+    let Some(last) = last else {
         return Ok(None);
     };
     Ok(Some(Progress {
-        attempts: u32::try_from(attempts)
-            .map_err(|_| StoreError::Refused("webhooks: a negative attempt number".into()))?,
+        failures: u32::try_from(failures)
+            .map_err(|_| StoreError::Refused("webhooks: too many attempts".into()))?,
         since_last: age(last),
     }))
 }
@@ -326,7 +330,8 @@ async fn hold(tx: &mut CrossOrgTx, org: &str, workspace: &str) -> Result<(), Sto
 /// The number is given here, with the endpoint's row locked, and not by the sender: a sender that lost its lock can
 /// end a delivery that another sender makes too. Both are recorded then. The position moves in the same transaction,
 /// so it alone tells whether the event was delivered to the endpoint as it is now: a `2xx` of an endpoint that was
-/// changed meanwhile, which can have another address, moves nothing.
+/// changed meanwhile, which can have another address, does not move it, and only ends the retry window. A failure of
+/// such an endpoint leaves the window as it is.
 ///
 /// # Errors
 /// The database; [`StoreError::Refused`] for a stored number that does not fit.
@@ -363,19 +368,23 @@ pub async fn record(
     .fetch_one(&mut **tx)
     .await?;
     let accepted = attempt.status.is_some_and(|s| (200..300).contains(&s));
-    let changed = sqlx::query(
+    // Whether the endpoint is the one that was sent to; no row when it is stopped or past the event.
+    let same: Option<bool> = sqlx::query_scalar(
         "UPDATE webhook_endpoints SET \
-             position = CASE WHEN $4 THEN $2 ELSE position END, \
-             failing_since = CASE WHEN $4 THEN NULL ELSE coalesce(failing_since, statement_timestamp()) END \
-         WHERE id = $1 AND state = 'active' AND position < $2 AND version = $3",
+             position = CASE WHEN $4 AND version = $3 THEN $2 ELSE position END, \
+             failing_since = CASE WHEN $4 THEN NULL \
+                                  WHEN version = $3 THEN coalesce(failing_since, statement_timestamp()) \
+                                  ELSE failing_since END \
+         WHERE id = $1 AND state = 'active' AND position < $2 \
+         RETURNING version = $3",
     )
     .bind(endpoint.id)
     .bind(attempt.position)
     .bind(endpoint.version)
     .bind(accepted)
-    .execute(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await?;
-    let outcome = match (changed.rows_affected() == 1, accepted) {
+    let outcome = match (same == Some(true), accepted) {
         (false, _) => Outcome::Unchanged,
         (true, true) => Outcome::Moved,
         (true, false) => Outcome::Waiting,

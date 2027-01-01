@@ -341,13 +341,10 @@ impl Sender {
         if let Some(p) = progress {
             // The wait was decided when the last attempt failed.
             let at_last = failing_for.saturating_sub(p.since_last);
-            match webhook::retry_after(p.attempts, at_last) {
-                None => {
-                    self.halt(endpoint, Halt::Failing, report).await?;
-                    return Ok(false);
-                }
-                Some(wait) if p.since_last < wait => return Ok(false),
-                Some(_) => {}
+            // Once the window is over there is no wait: an endpoint that is still active then was changed during its
+            // last attempt or right after it, or the sender ended there. It gets one more, and a failure stops it.
+            if webhook::retry_after(p.failures, at_last).is_some_and(|wait| p.since_last < wait) {
+                return Ok(false);
             }
         }
         let started = Instant::now();
