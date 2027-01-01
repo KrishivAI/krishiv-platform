@@ -37,13 +37,20 @@
   const requests = createInfiniteQuery(() => requestsQuery(ws));
   const listed = $derived(requests.data?.pages.flatMap((p) => p.items).find((x) => x.id === id));
   /** The request this person answered, as it was then: their list does not have it any more. `late`: somebody else gave
-   *  the answer first. `unsure`: it was refused, and the list could not say whether the request is still open. Any other
-   *  request that left the list, and this one for another person, is not shown. */
-  let answered = $state.raw<{ request: AccessRequest; by: string; late: boolean; unsure?: boolean }>();
+   *  the answer first. `unsure`: it was refused, and the list could not say whether the request is still open. `read`: when the list had
+   *  been read last as the refusal came. Any other request that left the list, and this one for another person, is not
+   *  shown. */
+  let answered = $state.raw<{ request: AccessRequest; by: string; late: boolean; unsure?: boolean; read?: number }>();
   const own = $derived(answered && answered.by === me.data?.id ? answered : undefined);
   // A read that is older than the answer must not open the request again. A later version may: the person who asked can
-  // change an open request, and then only what it asks for now may be given.
-  const older = $derived(own && listed?.state === "open" && listed.version <= own.request.version);
+  // change an open request, and then only what it asks for now may be given. After a
+  // refusal nothing was answered here: what is read from then on counts, also at the same version.
+  const older = $derived(
+    own &&
+      listed?.state === "open" &&
+      listed.version <= own.request.version &&
+      !(own.read !== undefined && requests.dataUpdatedAt > own.read),
+  );
   const r = $derived(listed && !older ? listed : own?.request);
   const whole = $derived(
     requests.isSuccess && !requests.isFetching && !requests.hasNextPage && !requests.data.pages.at(-1)?.truncated,
@@ -129,11 +136,13 @@
       if (yes) void client.invalidateQueries({ queryKey: ["w", ws, "grant"] });
     },
     onError: async (error: unknown, { request: q, by }: Answer, mine) => {
+      const before = requests.dataUpdatedAt;
       // Somebody else has answered it, or the person who asked cannot be given anything now: the list knows which.
       const open = error instanceof ApiError && error.status === 409 ? await openNow(q.id) : true;
       if (answered !== mine) return;
       // Still open, as far as anyone knows: the list alone says whether it is there.
-      answered = open === true ? undefined : { request: q, by, late: open === false, unsure: open === undefined };
+      answered =
+        open === true ? undefined : { request: q, by, late: open === false, unsure: open === undefined, read: before };
     },
     onSettled: () => {
       busy = false;

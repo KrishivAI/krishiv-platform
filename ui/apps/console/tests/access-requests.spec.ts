@@ -367,6 +367,27 @@ servedTest("a refused answer is no longer offered once the whole list does not h
   await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
 });
 
+servedTest("a request that was refused, left the list and is there again can be answered", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: { status: 409, json: ERROR("KRISHIV_CONFLICT") },
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  pages[`GET ${REQUESTS}`] = { json: { items: [], truncated: true } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(side.getByRole("alert")).toContainText("The answer was not sent");
+  // The right to answer it is taken away, and given back: the request is the same as before.
+  pages[`GET ${REQUESTS}`] = { json: { items: [] } };
+  await back();
+  await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
+  pages[`GET ${REQUESTS}`] = ACCESS_REQUESTS_PAGE[`GET ${REQUESTS}`];
+  await back();
+  await expect(side.getByRole("button", { name: "Give access" })).toBeEnabled();
+  await expect(side.getByRole("button", { name: "Decline" })).toBeEnabled();
+  await expect(side).not.toContainText("Somebody else has answered it.");
+});
+
 servedTest("a request changed after an answer that was refused gives only what it asks for now", async ({ page }) => {
   const pages: Overrides = {
     ...ACCESS_REQUESTS_PAGE,
