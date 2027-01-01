@@ -319,6 +319,12 @@ fn failed(failure: &str) -> ApiError {
             "The connection's secret could not be opened.",
             "Ask the platform's administrator to look at the secret store.",
         ),
+        "cap_busy" => (
+            ErrorCode::NotReady,
+            tasks::BUSY,
+            "The connection's sessions are all in use.",
+            "Try again, or raise `read.max_sessions`.",
+        ),
         "worker_lost" => (
             ErrorCode::Unavailable,
             FAILED,

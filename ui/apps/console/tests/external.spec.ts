@@ -556,8 +556,7 @@ test.describe("register an external Postgres and browse it", () => {
       .filter({ has: page.getByRole("link", { name: "sales", exact: true }) });
     await expect(steps.getByRole("link")).toHaveText(["Catalog", "crm", "sales"]);
     await expect(page.locator(".k-facts")).toContainText("About 120,000");
-    // No compute reads such a table yet (`FOREIGN_QUERY_SERVED`).
-    await expect(page.getByRole("link", { name: "Query", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Query", exact: true })).toHaveAttribute("href", /\/sql\/?\?from=/);
     await expect(page.getByRole("cell", { name: "BIGINT" })).toBeVisible();
     await expect(page.getByText("Primary key", { exact: true })).toBeVisible();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);

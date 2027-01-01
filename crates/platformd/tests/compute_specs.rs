@@ -31,8 +31,8 @@ use krishiv_platform_identity::authority::{Authority, ISSUER_LIFE, LOCK_WAIT, Li
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{AdminTrust, ComputeId, PlatformId as _, WorkspaceId};
 use platformd::compute_specs::{
-    ADMIN_TRUST, COMPUTE_ID_KEY, CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine,
-    PlatformSpecs, RESULT_CACHE_KEY, admin_tls,
+    ADMIN_TRUST, COMPUTE_ID_KEY, CatalogWiring, ForeignNetworks, MEMBER_ID_KEY, MemberCredentials,
+    MemberEngine, PlatformSpecs, RESULT_CACHE_KEY, admin_tls,
 };
 use platformd::install_authority::ProgramCertificates;
 use serde_json::{Map, Value};
@@ -85,6 +85,7 @@ fn specs(certificates: &ProgramCertificates, member_id: bool) -> PlatformSpecs {
             access_check: false,
             statements: false,
             pipelines: false,
+            foreign: None,
         },
         SizeList::open_default(),
         certificates.clone(),
@@ -173,6 +174,7 @@ async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestRes
                     access_check,
                     statements: false,
                     pipelines: false,
+                    foreign: None,
                 },
                 SizeList::open_default(),
                 certificates.clone(),
@@ -237,6 +239,7 @@ async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
             access_check: false,
             statements: false,
             pipelines: false,
+            foreign: None,
         },
         SizeList::open_default(),
         certificates()?,
@@ -270,6 +273,7 @@ async fn a_member_named_like_the_program_listener_gets_no_certificate() -> TestR
             access_check: false,
             statements: false,
             pipelines: false,
+            foreign: None,
         },
         SizeList::open_default(),
         certificates()?,
@@ -769,6 +773,7 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
         access_check: false,
         statements,
         pipelines: statements,
+        foreign: None,
     };
     let made = |statements| -> Result<PlatformSpecs, Box<dyn Error>> {
         Ok(PlatformSpecs::new(
@@ -846,6 +851,96 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
         spec.engine_config
     );
     std::fs::remove_dir_all(&storage)?;
+    Ok(())
+}
+
+/// Only an engine that is said to read foreign catalogs is told of one: an older engine refuses the setting at start.
+#[tokio::test]
+async fn a_foreign_catalog_is_declared_to_an_engine_that_reads_them() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, ws, _other) = catalog_world(&db).await?;
+    let (owner, connection) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'a', 'a', 'a@x', 'a@x')",
+    )
+    .bind(org)
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    for sql in [
+        "INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, \
+                                  created_by) VALUES ($1, $2, $4, 'shop', 'shop', 'postgres', $3, 'db:5432/shop', $3)",
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, connection_id, owner_id, created_by, \
+                               options) \
+         VALUES ($1, $2, gen_random_uuid(), 'crm', 'crm', 'foreign', $4, $3, $3, '{\"database\": \"shop\"}')",
+    ] {
+        run(&db, org, ws, sql, &[org, ws, owner, connection]).await?;
+    }
+    let storage = tempfile::tempdir()?;
+    let allowed = ForeignNetworks {
+        allowed: vec!["10.20.0.0/16".to_owned(), "fd12::/48".to_owned()],
+    };
+    for foreign in [None, Some(ForeignNetworks::default()), Some(allowed)] {
+        let engine = MemberEngine {
+            artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
+            version: "0.4.0".into(),
+            member_id: true,
+            catalogs: true,
+            access_check: false,
+            statements: false,
+            pipelines: false,
+            foreign: foreign.clone(),
+        };
+        let specs = PlatformSpecs::new(
+            engine,
+            SizeList::open_default(),
+            certificates()?,
+            Arc::new(Fixed),
+            ListenerNames::default(),
+        )
+        .with_catalogs(
+            db.store.clone(),
+            CatalogWiring {
+                iceberg_root: "http://127.0.0.1:7443/internal/compute/v1/iceberg/".to_owned(),
+                storage_folder: storage.path().to_owned(),
+                listener_root: "http://127.0.0.1:7443".to_owned(),
+            },
+        );
+        let key = ComputeKey {
+            org_id: org,
+            workspace_id: ws,
+            compute_id: Uuid::new_v4(),
+        };
+        let member = member(Uuid::new_v4(), None, None);
+        let spec = specs
+            .member_spec(&key, &compute(local::KIND), &member)
+            .await?;
+        let get = |k: &str| {
+            let mut config = spec.engine_config.iter();
+            config.find(|(key, _)| key == k).map(|(_, v)| v.as_str())
+        };
+        let on = foreign.is_some();
+        for (field, value) in [
+            ("type", "postgres"),
+            ("uri", "http://127.0.0.1:7443/internal/compute/v1/foreign/"),
+            ("warehouse", "Analytics/crm"),
+        ] {
+            let field = format!("krishiv.catalog.crm.{field}");
+            assert_eq!(get(&field), on.then_some(value), "{field}");
+        }
+        assert_eq!(get("krishiv.catalog.main.type"), Some("iceberg-rest"));
+        let networks = foreign.is_some_and(|f| !f.allowed.is_empty());
+        assert_eq!(
+            get("krishiv.io.egress.allowedCidrs"),
+            networks.then_some("10.20.0.0/16,fd12::/48")
+        );
+        // The database's own address and user are in no setting: an engine asks for them for each session.
+        let told = format!("{:?}", spec.engine_config);
+        assert!(!told.contains("shop"), "{told}");
+    }
     Ok(())
 }
 

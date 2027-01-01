@@ -29,6 +29,9 @@ use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 #[path = "test_route/listing.rs"]
 mod listing;
 
+#[path = "test_route/reads.rs"]
+mod reads;
+
 /// The password. No other secret of these tests has these letters.
 const MARK: &str = "hunter2-do-not-print";
 

@@ -10,7 +10,7 @@ use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, HttpError, Method, MountError, RouteEntry, page,
     time_text,
 };
-use krishiv_platform_types::{ApiError, Page};
+use krishiv_platform_types::{ApiError, ComputeId, Page, PlatformId};
 use serde::Serialize;
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -28,7 +28,8 @@ pub(crate) struct ConnectionSession {
     pub id: String,
     /// The compute that has them; `null` for the platform's own.
     pub compute: Option<String>,
-    /// What they are for: `check` (a test of the connection) or `listing` (the schemas and tables of a catalog).
+    /// What they are for: `check` (a test of the connection), `listing` (the schemas and tables of a catalog) or `read`
+    /// (a query that reads a table in place).
     pub kind: String,
     /// How many of the connection's sessions they count for.
     pub slots: u32,
@@ -99,7 +100,9 @@ impl Connections {
         for (at, task) in rest.by_ref().take(paging.size) {
             items.push(ConnectionSession {
                 id: task.id.to_string(),
-                compute: None,
+                compute: task
+                    .compute
+                    .map(|compute| ComputeId::from_uuid(compute).to_string()),
                 kind: if task.kind == Kind::TEST {
                     "check".to_owned()
                 } else {

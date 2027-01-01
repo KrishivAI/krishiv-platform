@@ -242,6 +242,7 @@ a load that the compute refuses is there as `compute.run`.
 > database yet either. The API takes a [test](#test-one), but the part of the data plane that runs it is not in this
 > release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database can be [registered](#register-a-database) in the
 > catalog, but its schemas and tables are read by the same part, so opening it answers `KRISHIV_FOREIGN_NO_WORKER`.
+> [Queries](#query-it-in-place) look a table up in the same lists, so they wait for that part too.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
 database, which user, and which secret holds the password. It belongs to a workspace. A connection is for reading; it
@@ -384,8 +385,8 @@ When a person leaves, their connections go to the person named to take over thei
 ## Register a database
 
 A registered database is a catalog of kind `foreign`. The catalog then shows the database's schemas, tables and
-columns. Nothing is copied: the lists come from the database, with the connection's user. Queries cannot read these
-tables yet.
+columns. Nothing is copied: the lists come from the database, with the connection's user, and
+[a query](#query-it-in-place) reads the rows from the database when it runs.
 
 1. Open the connection and choose **Register a database with it**.
 2. Enter the name that the database gets in the catalog. To show only some schemas, enter their names with commas
@@ -444,6 +445,37 @@ the table is dropped in the database and another one gets its name, the grant ho
 schemas are never shown.
 
 What you may not see is answered as if it were not there, with `404`.
+
+### Query it in place
+
+Name a table with its catalog and schema, and join it with any other table:
+
+```sql
+SELECT o.id, c.region
+FROM crm.public.orders AS o
+JOIN main.sales.customers AS c ON c.id = o.customer_id
+```
+
+You need `USE` on the catalog and `READ` on the table. Queries only read: nothing is written to the database. Every
+query reads the database again, with the connection's user, so it shows what the database has at that moment and adds
+load there.
+
+- **Names.** A name that differs from the database's only in upper and lower case is found too, if just one table or
+  schema matches. If several do, the query fails and lists them.
+- **Sessions.** A query takes a session of the database for each table that it reads at the same time. They count for
+  the connection's `read.max_sessions`, together with its lists and tests. When all are in use, the query waits. Allow
+  at least 2, or a join of two tables of the database may not finish.
+- **Limits.** `read.statement_timeout_seconds` ends a read that takes too long, and `read.max_estimated_rows` refuses a
+  table with more rows than that, by the database's estimate. The stricter value of the connection and the catalog
+  counts.
+- **Row filters and column masks.** If one in the catalog applies to you, you cannot read the catalog's tables in place.
+- **Audit.** The audit log has an entry `connection.secret_released` each time a compute gets the password for a read.
+  The password itself is never written there.
+
+The platform's administrator allows it: it needs engine 0.4.0 or newer and
+`KRISHIV_COMPUTES_LOCAL_ENGINE_FOREIGN_CATALOGS=true`. For a database at a private address,
+`KRISHIV_COMPUTES_LOCAL_ENGINE_FOREIGN_NETWORKS` must name its network. See the
+[settings](../reference/settings.md).
 
 ### When the lists cannot be read
 

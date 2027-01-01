@@ -29425,7 +29425,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "check or listing; open value."
+            "description": "check, listing or read; open value."
           },
           "slots": {
             "type": "integer"

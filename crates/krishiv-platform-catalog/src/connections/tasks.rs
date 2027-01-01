@@ -4,6 +4,9 @@
 //! [`QUEUED`], one instance of the data plane claims it, and from then on it has [`RUNS`]. Every time is the
 //! database's. A test has an operation; a listing has none, and its row says how it failed.
 //!
+//! A read is a task too, but no instance of the data plane takes it: an engine has it from the start
+//! ([`reads`](super::reads)). It counts and expires as the others do.
+//!
 //! One connection has at most [`TESTS`] claimed tests and [`LISTINGS`] claimed listings, and together no more than its
 //! `read.max_sessions`: the claim locks the connection's row first. A place is free again when the instance reported
 //! the end, or [`KEPT`] after the deadline, by when the instance has dropped its session.
@@ -68,7 +71,7 @@ const LOOKED_AT: i64 = 16;
 /// The rows that one step of the housekeeping reads.
 const BATCH: i64 = 100;
 
-fn seconds(time: Duration) -> f64 {
+pub(super) fn seconds(time: Duration) -> f64 {
     time.as_secs_f64()
 }
 
@@ -86,10 +89,12 @@ impl Kind {
     pub(super) const TEST: &'static str = "test";
     /// The column's word for a listing.
     pub(super) const LISTING: &'static str = "listing";
+    /// The column's word for a read.
+    pub(super) const READ: &'static str = "read";
 }
 
 /// The sessions that a connection with these options may have.
-fn sessions(options: &Options) -> i64 {
+pub(super) fn sessions(options: &Options) -> i64 {
     options
         .get("read.max_sessions")
         .and_then(Value::as_i64)
@@ -290,8 +295,8 @@ pub(super) async fn waiting(store: &Store) -> Result<Option<Vec<Place>>, StoreEr
 }
 
 /// Whether the connection has no place for another task of the kind: `most` sessions in all, those counted too that a
-/// task past its deadline may still have.
-async fn busy(
+/// task past its deadline may still have. Only tests and listings have a limit of their kind as well.
+pub(super) async fn busy(
     conn: &mut PgConnection,
     tenant: Tenant,
     connection: Uuid,
@@ -309,7 +314,11 @@ async fn busy(
     .bind(seconds(KEPT))
     .bind(most)
     .bind(kind)
-    .bind(if kind == Kind::TEST { TESTS } else { LISTINGS })
+    .bind(match kind {
+        Kind::TEST => TESTS,
+        Kind::LISTING => LISTINGS,
+        _ => i64::MAX,
+    })
     .fetch_one(&mut *conn)
     .await
 }
@@ -321,6 +330,8 @@ pub(super) struct Holding {
     pub(super) kind: String,
     /// In microseconds since the epoch.
     pub(super) claimed_at: i64,
+    /// The compute that reads.
+    pub(super) compute: Option<Uuid>,
 }
 
 /// The tasks that count against the connection's cap now, the oldest claim first.
@@ -330,10 +341,13 @@ pub(super) async fn held(
     connection: Uuid,
 ) -> Result<Vec<Holding>, sqlx::Error> {
     sqlx::query_as(
-        "SELECT id, kind, (extract(epoch FROM claimed_at) * 1000000)::bigint AS claimed_at \
-         FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 \
-         AND connection_id = $3 AND claimed_at IS NOT NULL AND state IN ('claimed', 'expired') \
-         AND deadline + make_interval(secs => $4) > clock_timestamp() ORDER BY claimed_at, id",
+        "SELECT t.id, t.kind, (extract(epoch FROM t.claimed_at) * 1000000)::bigint AS claimed_at, \
+                m.compute_id AS compute \
+         FROM connection_tasks t LEFT JOIN compute_members m \
+             ON m.org_id = t.org_id AND m.workspace_id = t.workspace_id AND m.id = t.member_id \
+         WHERE t.org_id = $1 AND t.workspace_id = $2 \
+         AND t.connection_id = $3 AND t.claimed_at IS NOT NULL AND t.state IN ('claimed', 'expired') \
+         AND t.deadline + make_interval(secs => $4) > clock_timestamp() ORDER BY t.claimed_at, t.id",
     )
     .bind(tenant.org_id)
     .bind(tenant.workspace_id)
@@ -662,7 +676,7 @@ impl End {
 }
 
 /// Ends an open task in the caller's transaction and answers its kind; `None` when it had ended. `failure` is kept for
-/// a listing only: a test's failure is its operation's.
+/// a listing and a read only: a test's failure is its operation's.
 pub(super) async fn close(
     conn: &mut PgConnection,
     at: Place,
@@ -671,7 +685,7 @@ pub(super) async fn close(
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
         "UPDATE connection_tasks SET state = $4, ended_at = clock_timestamp(), \
-         failure = CASE WHEN kind = 'listing' THEN $5 END \
+         failure = CASE WHEN kind IN ('listing', 'read') THEN $5 END \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('queued', 'claimed') RETURNING kind",
     )
     .bind(at.tenant.org_id)

@@ -57,6 +57,7 @@ use serde_json::Value;
 use sqlx::Row as _;
 
 use crate::access_check::{ACCESS_CHECK, confirmed_program};
+use crate::compute_internal::FOREIGN_ROOT;
 use crate::install_authority::ProgramCertificates;
 use crate::log_text::error_text;
 
@@ -102,6 +103,16 @@ pub struct MemberEngine {
     pub statements: bool,
     /// Whether it takes [`MANAGED_PIPELINES_KEY`] (0.4.0 or later); an older engine refuses it at start.
     pub pipelines: bool,
+    /// Whether it reads catalogs of type `postgres` (0.4.0 or later, built with `catalog-postgres`); `None` for an
+    /// engine that refuses them at start: its members do not see the workspace's foreign catalogs.
+    pub foreign: Option<ForeignNetworks>,
+}
+
+/// What an engine that reads foreign catalogs may reach.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ForeignNetworks {
+    /// The networks of databases on private addresses, `10.20.0.0/16`; empty: only public addresses.
+    pub allowed: Vec<String>,
 }
 
 impl MemberEngine {
@@ -237,14 +248,26 @@ impl PlatformSpecs {
             return Ok(Vec::new());
         };
         // The text reaches the log (`compute_member_failed`): without the database's own words.
-        let (workspace, catalogs) = workspace_catalogs(store, key)
+        let Declared {
+            workspace,
+            catalogs,
+            mut foreign,
+        } = workspace_catalogs(store, key)
             .await
             .map_err(|e| unavailable(error_text(&e)))?;
+        let networks = self.engine.foreign.clone().unwrap_or_default().allowed;
+        if self.engine.foreign.is_none() {
+            foreign.clear();
+        }
+        let foreign_root = format!("{}{FOREIGN_ROOT}/", wiring.listener_root);
         let folder = managed_folder(&wiring.storage_folder, key);
         let made = catalog_settings(&CatalogInputs {
             iceberg_root: &wiring.iceberg_root,
             workspace_name: &workspace,
             catalogs: &catalogs,
+            foreign_root: &foreign_root,
+            foreign: &foreign,
+            networks: &networks,
             managed_folder: &folder,
             auth: match member.act_as_path {
                 ActAsPath::Statement => CatalogAuth::Statement {
@@ -424,24 +447,36 @@ fn managed_folder(storage_folder: &Path, key: &ComputeKey) -> PathBuf {
     folder
 }
 
+/// What a member of a workspace declares.
+struct Declared {
+    workspace: String,
+    catalogs: Vec<String>,
+    /// The catalogs of a database that stays where it is, which the engine reads by another protocol.
+    foreign: Vec<String>,
+}
+
 /// The workspace's name and its live catalogs' names, read in the workspace's own transaction.
-async fn workspace_catalogs(
-    store: &Store,
-    key: &ComputeKey,
-) -> Result<(String, Vec<String>), StoreError> {
+async fn workspace_catalogs(store: &Store, key: &ComputeKey) -> Result<Declared, StoreError> {
     let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    let name: String = sqlx::query_scalar("SELECT name FROM workspaces WHERE id = $1")
+    let workspace: String = sqlx::query_scalar("SELECT name FROM workspaces WHERE id = $1")
         .bind(key.workspace_id)
         .fetch_one(&mut *tx)
         .await?;
-    let catalogs: Vec<String> = sqlx::query_scalar(
-        "SELECT name FROM catalogs WHERE workspace_id = $1 AND deleted_at IS NULL ORDER BY name",
+    let named: Vec<(String, bool)> = sqlx::query_as(
+        "SELECT name, kind = 'foreign' FROM catalogs WHERE workspace_id = $1 AND deleted_at IS NULL ORDER BY name",
     )
     .bind(key.workspace_id)
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    Ok((name, catalogs))
+    let (foreign, catalogs): (Vec<_>, Vec<_>) =
+        named.into_iter().partition(|(_, foreign)| *foreign);
+    let names = |of: Vec<(String, bool)>| of.into_iter().map(|(name, _)| name).collect();
+    Ok(Declared {
+        workspace,
+        catalogs: names(catalogs),
+        foreign: names(foreign),
+    })
 }
 
 /// The columns of one set of agent limits, in [`AgentLimits`]'s order, under the table alias `t`.

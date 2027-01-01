@@ -54,6 +54,7 @@ use krishiv_platform_identity::authority::ListenerNames;
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_outbound::Cidr;
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -61,7 +62,9 @@ use uuid::Uuid;
 
 use crate::admin_trust::{RecordedTrust, warn_old_members};
 use crate::compute_internal::ICEBERG_ROOT;
-use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
+use crate::compute_specs::{
+    CatalogWiring, ForeignNetworks, MemberCredentials, MemberEngine, PlatformSpecs,
+};
 use crate::event_collectors::EventCollectors;
 use crate::install_authority::{InstallAuthority, ProgramCertificates};
 use crate::log_text::{error_text, log_error};
@@ -102,6 +105,15 @@ pub const LOCAL_ENGINE_STATEMENTS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_STATEME
 /// setting at start: a check then answers that the caller may not use the folder. Only read with
 /// [`LOCAL_ENGINE_CATALOGS`] `true`.
 pub const LOCAL_ENGINE_PIPELINES: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_PIPELINES";
+/// `true` when the binary reads catalogs of type `postgres` (0.4.0 or later, built with `catalog-postgres`), so a new
+/// member declares the workspace's foreign catalogs and its queries read their databases in place. `false` or unset
+/// for one that refuses them at start: a query then does not find those catalogs. Only read with
+/// [`LOCAL_ENGINE_CATALOGS`] `true`.
+pub const LOCAL_ENGINE_FOREIGN_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_FOREIGN_CATALOGS";
+/// The networks of databases on private addresses, separated by commas (`10.20.0.0/16,fd12::/48`). Without it a member
+/// connects to public addresses only. The engine opens them to all its outbound connections, so name as little as the
+/// databases need. Needs [`LOCAL_ENGINE_FOREIGN_CATALOGS`] `true`.
+pub const LOCAL_ENGINE_FOREIGN_NETWORKS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_FOREIGN_NETWORKS";
 /// The members' directories (`<data dir>/computes`; required with the engine).
 pub const LOCAL_ROOT: &str = "KRISHIV_COMPUTES_LOCAL_ROOT";
 /// The ports members take, `first-last`, two each (required with the engine).
@@ -195,6 +207,10 @@ impl LocalComputes {
             None => false,
             Some(text) => boolean(LOCAL_ENGINE_PIPELINES, &text)?,
         };
+        let foreign = foreign_networks(
+            set(LOCAL_ENGINE_FOREIGN_CATALOGS),
+            set(LOCAL_ENGINE_FOREIGN_NETWORKS),
+        )?;
         let ports_text = required(LOCAL_PORTS)?;
         let bad_ports = || {
             ServeError::Config(format!(
@@ -229,6 +245,7 @@ impl LocalComputes {
                 access_check,
                 statements,
                 pipelines,
+                foreign,
             },
             local: LocalConfig {
                 root: PathBuf::from(required(LOCAL_ROOT)?),
@@ -244,6 +261,35 @@ impl LocalComputes {
             },
         }))
     }
+}
+
+/// Whether the local engine reads foreign catalogs, and the networks it may reach for them.
+fn foreign_networks(
+    takes: Option<String>,
+    networks: Option<String>,
+) -> Result<Option<ForeignNetworks>, ServeError> {
+    let takes = match takes {
+        None => false,
+        Some(text) => boolean(LOCAL_ENGINE_FOREIGN_CATALOGS, &text)?,
+    };
+    let Some(networks) = networks else {
+        return Ok(takes.then(ForeignNetworks::default));
+    };
+    if !takes {
+        return Err(ServeError::Config(format!(
+            "{LOCAL_ENGINE_FOREIGN_NETWORKS} needs {LOCAL_ENGINE_FOREIGN_CATALOGS}=true"
+        )));
+    }
+    let allowed = networks
+        .split(',')
+        .map(|text| {
+            let text = text.trim();
+            text.parse::<Cidr>()
+                .map(|_| text.to_owned())
+                .map_err(|e| ServeError::Config(format!("{LOCAL_ENGINE_FOREIGN_NETWORKS}: {e}")))
+        })
+        .collect::<Result<_, _>>()?;
+    Ok(Some(ForeignNetworks { allowed }))
 }
 
 /// `true` or `false`, the text of the variable `name`.
@@ -310,6 +356,7 @@ impl KubernetesComputes {
                 access_check: false,
                 statements: false,
                 pipelines: false,
+                foreign: None,
             },
             kubernetes: KubernetesConfig {
                 namespace,
@@ -1122,6 +1169,47 @@ mod tests {
                 .ok_or("no engine was read")?;
             assert_eq!(computes.engine().pipelines, takes, "{text:?}");
             on.pop();
+        }
+        for (texts, foreign) in [
+            (vec![], Ok(None)),
+            (vec![(LOCAL_ENGINE_FOREIGN_CATALOGS, "false")], Ok(None)),
+            (
+                vec![(LOCAL_ENGINE_FOREIGN_CATALOGS, "true")],
+                Ok(Some(vec![])),
+            ),
+            (
+                vec![
+                    (LOCAL_ENGINE_FOREIGN_CATALOGS, "true"),
+                    (LOCAL_ENGINE_FOREIGN_NETWORKS, "10.20.0.0/16, fd12::/48"),
+                ],
+                Ok(Some(vec!["10.20.0.0/16", "fd12::/48"])),
+            ),
+            (
+                vec![(LOCAL_ENGINE_FOREIGN_CATALOGS, "1")],
+                Err(LOCAL_ENGINE_FOREIGN_CATALOGS),
+            ),
+            (
+                vec![
+                    (LOCAL_ENGINE_FOREIGN_CATALOGS, "true"),
+                    (LOCAL_ENGINE_FOREIGN_NETWORKS, "10.20.0.1"),
+                ],
+                Err(LOCAL_ENGINE_FOREIGN_NETWORKS),
+            ),
+            (
+                vec![(LOCAL_ENGINE_FOREIGN_NETWORKS, "10.20.0.0/16")],
+                Err(LOCAL_ENGINE_FOREIGN_NETWORKS),
+            ),
+        ] {
+            let mut with = on.clone();
+            with.extend(texts);
+            match (LocalComputes::from_vars(&vars(&with)), foreign) {
+                (Ok(Some(computes)), Ok(foreign)) => assert_eq!(
+                    computes.engine.foreign.map(|networks| networks.allowed),
+                    foreign.map(|all| all.into_iter().map(str::to_owned).collect::<Vec<_>>())
+                ),
+                (Err(ServeError::Config(e)), Err(name)) => assert!(e.contains(name), "{e}"),
+                (_, foreign) => return Err(format!("another outcome than {foreign:?}").into()),
+            }
         }
         on.push((LOCAL_ENGINE_PIPELINES, "1"));
         assert!(matches!(

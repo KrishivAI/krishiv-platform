@@ -564,7 +564,15 @@ impl Lab {
             Arc::default(),
         );
         let ingest = IngestService::new(db.store.clone(), Arc::default());
-        let router = router_over(state, access, &ingest, keys, FrameConfig::default(), None)?;
+        let router = router_over(
+            state,
+            access,
+            &ingest,
+            keys,
+            FrameConfig::default(),
+            None,
+            None,
+        )?;
         let address = listen(router.clone(), &refusals, &knobs).await?;
 
         // The member's settings, as the spec resolver makes them (its managed folder made first).
@@ -579,6 +587,9 @@ impl Lab {
         folder.push("");
         let names: Vec<String> = catalogs.iter().map(|&c| c.to_owned()).collect();
         let made = catalog_settings(&CatalogInputs {
+            foreign_root: "http://127.0.0.1:1/internal/compute/v1/foreign/",
+            foreign: &[],
+            networks: &[],
             iceberg_root: &format!("http://{address}{ICEBERG_ROOT}/"),
             workspace_name: "w",
             catalogs: &names,

@@ -8284,7 +8284,10 @@ export interface components {
             granted_at: string;
             /** @description Tells it from the others. */
             id: string;
-            /** @description What they are for: `check` (a test of the connection) or `listing` (the schemas and tables of a catalog). */
+            /**
+             * @description What they are for: `check` (a test of the connection), `listing` (the schemas and tables of a catalog) or `read`
+             *     (a query that reads a table in place).
+             */
             kind: string;
             /**
              * Format: int32

@@ -11,10 +11,18 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request as HttpRequest, StatusCode, header};
 use krishiv_platform_api::internal::{COMPUTE_INTERNAL_AUDIENCE, VerifyToken};
 use krishiv_platform_api::{ErrorLine, ErrorLog, FrameConfig};
+use krishiv_platform_catalog::api::browse::compute::ForeignReads;
+use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
+use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
+use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_store::TenantTx;
 use platformd::compute_internal::{
-    ICEBERG_ROOT, METRIC_VIEWS_ROOT, NoVerifier, router, router_committing,
+    FOREIGN_ROOT, ICEBERG_ROOT, METRIC_VIEWS_ROOT, NoVerifier, router, router_committing,
+    router_with_foreign,
 };
+use platformd::connection_secrets::RootConnectionSecrets;
 use platformd::managed::StorageRoot;
+use platformd::trash::browse_routes;
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -23,6 +31,29 @@ use uuid::Uuid;
 const ACT_AS_USER: &str = "x-krishiv-act-as-user";
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
+
+/// No test here reads a table's files through the browse routes.
+struct NoFiles;
+
+impl Commits for NoFiles {
+    fn recheck(&self, _: Uuid, _: &Committer) -> Arc<dyn Recheck> {
+        unreachable!("nothing is committed")
+    }
+    fn facts<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        _: &'a Committer,
+        _: &'a TableRow,
+    ) -> TxFuture<'a, CommitFacts> {
+        unreachable!("nothing is committed")
+    }
+    fn files(&self, _: Uuid, _: &Committer, _: &TableRow) -> Arc<dyn TableFiles> {
+        unreachable!("no table has a file")
+    }
+    fn managed_root(&self, _: Uuid, _: Uuid) -> String {
+        unreachable!("no table is made")
+    }
+}
 
 /// One organization, workspace `w`, person `asha`, compute `c1`, and asha's statements on members in the given
 /// states (as `act_as`'s unit tests make it).
@@ -283,6 +314,65 @@ async fn records_ingest_takes_a_collectors_batch_and_no_compute_token() -> TestR
             "{kind}: {}",
             String::from_utf8_lossy(&body)
         );
+    }
+    Ok(())
+}
+
+/// Posts `body` to `path` below the foreign catalogs' root.
+async fn foreign_call(
+    app: &Router,
+    token: &str,
+    principal: Uuid,
+    path: &str,
+    body: &Value,
+) -> Result<(StatusCode, Value), Box<dyn std::error::Error>> {
+    let request = HttpRequest::builder()
+        .method("POST")
+        .uri(format!("{FOREIGN_ROOT}/{path}"))
+        .header(header::AUTHORIZATION, format!("Bearer {token}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .header(ACT_AS_USER, principal.to_string())
+        .body(Body::from(body.to_string()))?;
+    let response = app.clone().oneshot(request).await?;
+    let status = response.status();
+    let body = to_bytes(response.into_body(), 1 << 16).await?;
+    Ok((status, serde_json::from_slice(&body)?))
+}
+
+/// An engine gets a session for a principal with an open statement on it only, and tells a session's end after the
+/// statement ended too. Every refusal is in the routes' flat body.
+#[tokio::test]
+async fn a_foreign_read_needs_an_open_statement_and_its_end_does_not() -> TestResult {
+    for state in ["running", "succeeded"] {
+        let w = world(&[(state, Uuid::new_v4())]).await?;
+        let browse = browse_routes(w.db.store.clone(), Arc::new(NoFiles));
+        let foreign = ForeignReads::new(browse, Arc::new(RootConnectionSecrets::new(None)));
+        let app = router_with_foreign(
+            &w.db.store,
+            fixed(&w, "compute"),
+            FrameConfig::default(),
+            foreign,
+        )?;
+        let (reads, read) = ("w/crm/reads", Uuid::new_v4());
+        let wants = json!({"read_id": read, "schema": "public", "table": "orders"});
+        let (status, body) = foreign_call(&app, "good", w.asha, reads, &wants).await?;
+        // With an open statement the catalog is asked for, which is not there.
+        let (expected, code) = if state == "running" {
+            (StatusCode::NOT_FOUND, "not_found")
+        } else {
+            (StatusCode::FORBIDDEN, "permission_denied")
+        };
+        assert_eq!(status, expected, "{state}: {body}");
+        assert_eq!(body["code"], code, "{state}: {body}");
+
+        let finish = format!("{reads}/{read}:finish");
+        let done = json!({"outcome": "done"});
+        let (status, body) = foreign_call(&app, "good", w.asha, &finish, &done).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{state}: {body}");
+
+        let (status, body) = foreign_call(&app, "bad", w.asha, reads, &wants).await?;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{state}: {body}");
+        assert_eq!(body["code"], "unauthenticated", "{state}: {body}");
     }
     Ok(())
 }

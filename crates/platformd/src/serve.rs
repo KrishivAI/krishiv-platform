@@ -84,6 +84,7 @@ use axum::http::HeaderValue;
 use krishiv_platform_api::operation::CancelRule;
 use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::{FrameConfig, Metrics, RouteTable};
+use krishiv_platform_catalog::api::browse::compute::ForeignReads;
 use krishiv_platform_catalog::connections::external::External;
 use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
@@ -661,6 +662,10 @@ async fn finish(
         Arc::new(RootConnectionSecrets::new(root_keys.clone())),
     )
     .with_listings(browse.listings());
+    let foreign = ForeignReads::new(
+        browse.clone(),
+        Arc::new(RootConnectionSecrets::new(root_keys.clone())),
+    );
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
     // A plain function: the routers it assembles stay off this future's stack frame.
@@ -714,6 +719,7 @@ async fn finish(
             signer: signer.clone(),
             assertions: &assertions,
             metrics,
+            foreign,
         },
     ))
     .await?;

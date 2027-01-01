@@ -96,6 +96,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
                 catalogs: false,
                 statements: false,
                 pipelines: false,
+                foreign: None,
                 access_check: false,
             },
             local: LocalConfig {

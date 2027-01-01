@@ -41,6 +41,10 @@
 //!
 //! The header is read **only** here: the public listener's authenticator never looks at it.
 //!
+//! **The foreign catalogs' routes** ([`foreign_internal`]) take the same callers by the same rules, and get a [`Reader`]
+//! in place of the cap. Only the end of a read needs no open work: a query that was cancelled still tells how its
+//! sessions ended. It changes nothing but the row of a grant that the same principal got on the same member.
+//!
 //! **Mounted** by [`crate::compute_internal`] under its Iceberg root (J6-E4), behind the listener's token check,
 //! which puts the [`InternalCaller`] this layer reads.
 
@@ -50,14 +54,18 @@ use axum::Router;
 use axum::extract::{Request, State};
 use axum::http::HeaderMap;
 use axum::middleware::{self, Next};
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::internal::{InternalCaller, TokenKind};
-use krishiv_platform_api::{Caller, CapScope, TokenCap};
+use krishiv_platform_api::{Caller, CapScope, HttpError, TokenCap};
+use krishiv_platform_catalog::api::browse::compute::{self, ForeignReads};
+use krishiv_platform_catalog::connections::reads::Reader;
 use krishiv_platform_catalog::iceberg::error::IcebergError;
 use krishiv_platform_catalog::iceberg::metric_views;
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, routes};
 use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_store::Store;
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
 use crate::pipeline_runs::made_us;
@@ -65,6 +73,9 @@ use crate::statement_exchange::open_statement;
 
 /// The header that names the acting principal (the engine client's `ACT_AS_USER`).
 pub(crate) const ACT_AS_USER: &str = "x-krishiv-act-as-user";
+
+/// The refusal of a principal without open work.
+const NO_OPEN_WORK: &str = "the principal runs no open statement on this member";
 
 /// The refusal of any caller but a member's token.
 const MEMBER_TOKEN_ONLY: &str = "the catalog takes a member's compute or statement token here";
@@ -78,6 +89,47 @@ pub(crate) fn iceberg_internal(state: IcebergState) -> Router {
 /// The metric view routes for the compute-internal listener, behind [`act_as`] as the Iceberg routes are.
 pub(crate) fn metric_views_internal(state: IcebergState) -> Router {
     metric_views::routes(state.clone()).layer(middleware::from_fn_with_state(state, act_as))
+}
+
+/// The routes of the foreign catalogs for the compute-internal listener, behind [`act_as_reader`].
+pub(crate) fn foreign_internal(state: ForeignReads) -> Router {
+    compute::routes(state.clone()).layer(middleware::from_fn_with_state(state, act_as_reader))
+}
+
+/// The layer of the foreign catalogs: puts the acting principal and the reader in the request.
+async fn act_as_reader(
+    State(state): State<ForeignReads>,
+    mut request: Request,
+    next: Next,
+) -> Response {
+    let internal = request.extensions().get::<InternalCaller>();
+    let held = holder(state.store(), internal, request.headers()).await;
+    let ends = request.uri().path().ends_with(compute::FINISH);
+    let held = held.and_then(|held| match held.writes {
+        None if !ends => Err(IcebergError::PrincipalRequired(NO_OPEN_WORK)),
+        _ => Ok(held),
+    });
+    match held {
+        Ok(held) => {
+            let extensions = request.extensions_mut();
+            extensions.insert(held.caller);
+            extensions.insert(held.reader);
+            next.run(request).await
+        }
+        Err(error) => HttpError(refusal(&error)).into_response(),
+    }
+}
+
+/// The refusal in the API's own form: the foreign catalogs' routes do not speak the Iceberg specification.
+fn refusal(error: &IcebergError) -> ApiError {
+    if let IcebergError::PrincipalRequired(why) = error {
+        return ApiError::new(ErrorCode::PermissionDenied, *why);
+    }
+    ApiError::new(
+        ErrorCode::Unavailable,
+        "The server cannot check who this is for now.",
+    )
+    .with_cause(Cause::new("").words(error.kind()))
 }
 
 /// The layer: refuses (through the routes' own answer, so a `5xx` writes its cause under the support id and the
@@ -106,6 +158,35 @@ async fn acting(
     internal: Option<&InternalCaller>,
     headers: &HeaderMap,
 ) -> Result<(Caller, TokenCap), IcebergError> {
+    let held = holder(store, internal, headers).await?;
+    let writes = held
+        .writes
+        .ok_or(IcebergError::PrincipalRequired(NO_OPEN_WORK))?;
+    let cap = TokenCap {
+        scope: if writes {
+            CapScope::Write
+        } else {
+            CapScope::Read
+        },
+        workspaces: Arc::from([held.reader.workspace]),
+    };
+    Ok((held.caller, cap))
+}
+
+/// Whom a member's token acts for.
+struct Holder {
+    caller: Caller,
+    reader: Reader,
+    /// Whether the principal's open work on the member may write; `None` when it has none open.
+    writes: Option<bool>,
+}
+
+/// Whom a compute-internal request acts for, whether or not the work is open still.
+async fn holder(
+    store: &Store,
+    internal: Option<&InternalCaller>,
+    headers: &HeaderMap,
+) -> Result<Holder, IcebergError> {
     let Some(InternalCaller::Token(token)) = internal else {
         return Err(IcebergError::PrincipalRequired(MEMBER_TOKEN_ONLY));
     };
@@ -196,25 +277,18 @@ async fn acting(
         }
     };
     tx.commit().await?;
-    let Some(writes) = writes else {
-        return Err(IcebergError::PrincipalRequired(
-            "the principal runs no open statement on this member",
-        ));
-    };
-    Ok((
-        Caller {
+    Ok(Holder {
+        caller: Caller {
             org_id: token.org_id,
             principal_id: principal,
         },
-        TokenCap {
-            scope: if writes {
-                CapScope::Write
-            } else {
-                CapScope::Read
-            },
-            workspaces: Arc::from([token.workspace_id]),
+        reader: Reader {
+            member: token.holder_id,
+            statement: token.statement.as_ref().map(|claim| claim.statement_id),
+            workspace: token.workspace_id,
         },
-    ))
+        writes,
+    })
 }
 
 /// The principal `x-krishiv-act-as-user` names: exactly one value, percent-decoded (a bad escape refused), a

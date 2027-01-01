@@ -6,7 +6,7 @@
 use super::*;
 
 /// The report of a database with a few schemas, one of which holds more tables than were listed.
-fn database() -> Value {
+pub(super) fn database() -> Value {
     let table = |name: &str| {
         json!({
             "name": name, "kind": "table", "comment": "of the shop", "estimated_rows": 12,
@@ -34,7 +34,7 @@ fn names(answer: &Answer) -> Vec<&str> {
 
 impl Bench {
     /// The catalog `crm` of `maker` over the connection.
-    async fn foreign(&self, more: Value) -> Result<String, Box<dyn Error>> {
+    pub(super) async fn foreign(&self, more: Value) -> Result<String, Box<dyn Error>> {
         self.w.let_register().await?;
         let made = self.w.register(self.w.maker, &self.path, "crm", more);
         let made = made.await?;
@@ -63,7 +63,7 @@ impl Bench {
     }
 
     /// Reads the database as the data plane does and tells `schemas`.
-    async fn serve(&self, schemas: Value) -> TestResult {
+    pub(super) async fn serve(&self, schemas: Value) -> TestResult {
         let task = self.listing(ONE).await?;
         let (status, target) = self.resolve(task, ONE).await?;
         assert_eq!(status, StatusCode::OK);

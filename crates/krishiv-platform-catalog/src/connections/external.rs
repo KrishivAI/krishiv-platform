@@ -60,7 +60,7 @@ pub const CLAIM_WAIT: Duration = Duration::from_secs(25);
 const LOOK_EVERY: Duration = Duration::from_millis(500);
 
 /// The audit action of a secret that is given to a task.
-const RELEASED: &str = "connection.secret_released";
+pub(super) const RELEASED: &str = "connection.secret_released";
 
 /// The audit action of a secret that a task may not have.
 const REFUSED: &str = "connection.release_refused";

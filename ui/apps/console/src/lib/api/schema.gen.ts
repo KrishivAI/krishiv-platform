@@ -5177,7 +5177,7 @@ export interface components {
       id: string;
       /** @description The compute's name; null for a session of Krishiv itself. */
       compute?: string | null;
-      /** @description check or listing; open value. */
+      /** @description check, listing or read; open value. */
       kind: string;
       slots: number;
       granted_at: string;

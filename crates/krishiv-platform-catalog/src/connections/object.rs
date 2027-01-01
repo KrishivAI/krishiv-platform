@@ -45,7 +45,7 @@ where
 }
 
 /// The object in a body.
-pub(super) fn object_in<T: DeserializeOwned>(body: &[u8]) -> Result<T, serde_json::Error> {
+pub(crate) fn object_in<T: DeserializeOwned>(body: &[u8]) -> Result<T, serde_json::Error> {
     serde_json::from_slice::<FromObject<T>>(body).map(|item| item.0)
 }
 

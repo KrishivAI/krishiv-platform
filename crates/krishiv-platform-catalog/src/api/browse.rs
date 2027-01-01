@@ -69,6 +69,7 @@ use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
 use crate::trash::Trash;
 
+pub mod compute;
 mod database;
 mod events;
 mod foreign;

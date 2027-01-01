@@ -7,7 +7,8 @@
 //! [`ACCESS_CHECK`], which says whether a session may open on the member, the renewal and the close of a session's
 //! grant (`crate::session_grants`), its exchange for a token of the AI gateway (`crate::gateway_token`), and records
 //! ingest (`records:ingest`, a member's collector posting its query events:
-//! `krishiv_platform_records::serve`).
+//! `krishiv_platform_records::serve`). Under [`FOREIGN_ROOT`] are the routes from which an engine reads the tables of
+//! a foreign catalog in place ([`compute`]), with their errors in a flat body.
 //!
 //! **The caller:** every request under the root carries `Authorization: Bearer <token>`, checked by the listener's
 //! [`InternalAuth`] ([`BearerTokens`] over a [`VerifyToken`]); a missing or refused token is `401`
@@ -31,6 +32,7 @@
 
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use axum::Router;
 use axum::extract::{Request, State};
@@ -38,6 +40,7 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse as _, Response};
 use krishiv_platform_api::internal::{BearerTokens, InternalAuth, InternalCaller, VerifyToken};
 use krishiv_platform_api::{ApiRouter, FrameConfig, HttpError, Listener, Protocol, RouteTable};
+use krishiv_platform_catalog::api::browse::compute::{self, ForeignReads};
 use krishiv_platform_catalog::iceberg::routes::{
     BODY_LIMIT as ICEBERG_BODY_LIMIT, DEADLINE as ICEBERG_DEADLINE, IcebergState, frame_error,
 };
@@ -52,7 +55,7 @@ use krishiv_platform_types::clock::SystemClock;
 use serde_json::Value;
 
 use crate::access_check::{ACCESS_CHECK, SessionAccess, check_access};
-use crate::act_as::{iceberg_internal, metric_views_internal};
+use crate::act_as::{foreign_internal, iceberg_internal, metric_views_internal};
 use crate::gateway_token::{GATEWAY_TOKEN, create_gateway_token};
 use crate::install_authority::InstallAuthority;
 use crate::managed::{ManagedCommits, StorageRoot};
@@ -71,6 +74,13 @@ const METRIC_VIEWS_BODY_LIMIT: usize = 2 * 1024 * 1024;
 /// The Iceberg REST catalog's root on this listener: a member's `krishiv.catalog.<name>.uri` is the listener's
 /// address with this path.
 pub const ICEBERG_ROOT: &str = "/internal/compute/v1/iceberg";
+
+/// The root of the foreign catalogs' routes (`{ws}/{catalog}/schemas`, `.../reads`), with the callers of
+/// [`ICEBERG_ROOT`]. An engine reads it from the `uri` of a catalog of type `postgres`.
+pub const FOREIGN_ROOT: &str = "/internal/compute/v1/foreign";
+
+/// The deadline of a foreign catalog's request: above the 40 seconds it waits for a listing at the longest.
+const FOREIGN_DEADLINE: Duration = Duration::from_secs(50);
 
 /// A verifier that refuses every token, so no request reaches the catalog (tests; `serve` uses the key set).
 #[derive(Debug, Clone, Copy, Default)]
@@ -105,6 +115,7 @@ pub fn router(
         verifier,
         frame,
         None,
+        None,
     )
 }
 
@@ -126,6 +137,7 @@ pub fn router_committing(
         &IngestService::new(store.clone(), Arc::default()),
         verifier,
         frame,
+        None,
         None,
     )
 }
@@ -154,12 +166,34 @@ pub fn router_with_exchange(
         verifier,
         frame,
         Some(exchange),
+        None,
+    )
+}
+
+/// [`router`] with the routes of the foreign catalogs, as `serve` builds the listener.
+///
+/// # Errors
+/// As [`router`].
+pub fn router_with_foreign(
+    store: &Store,
+    verifier: impl VerifyToken,
+    frame: FrameConfig,
+    foreign: ForeignReads,
+) -> Result<Router, ServeError> {
+    router_over(
+        iceberg_state(store.clone(), Arc::new(NoCommits)),
+        SessionAccess::new(store.clone(), Arc::new(SystemClock), None, Arc::default()),
+        &IngestService::new(store.clone(), Arc::default()),
+        verifier,
+        frame,
+        None,
+        Some(foreign),
     )
 }
 
 /// [`router`] over `state` (the Iceberg side, gate and commits, the public listener serves), `access` and `ingest`;
 /// with `exchange`, the statement token exchange under [`crate::statement_exchange::STATEMENT_ROOT`] too, outside
-/// the bearer check.
+/// the bearer check; with `foreign`, the routes of the foreign catalogs under [`FOREIGN_ROOT`].
 pub(crate) fn router_over(
     state: IcebergState,
     access: SessionAccess,
@@ -167,6 +201,7 @@ pub(crate) fn router_over(
     verifier: impl VerifyToken,
     frame: FrameConfig,
     exchange: Option<Exchange>,
+    foreign: Option<ForeignReads>,
 ) -> Result<Router, ServeError> {
     let auth: Arc<dyn InternalAuth> = Arc::new(BearerTokens::new(verifier));
     let catalog = iceberg_internal(state.clone())
@@ -193,6 +228,14 @@ pub(crate) fn router_over(
     if let Some(exchange) = exchange {
         router = router.protocol(statement_exchange::protocol(exchange))?;
     }
+    if let Some(foreign) = foreign {
+        let routes =
+            foreign_internal(foreign).layer(middleware::from_fn_with_state(auth, authenticate));
+        let foreign = Protocol::new(FOREIGN_ROOT, routes, compute::frame_error)
+            .deadline(FOREIGN_DEADLINE)
+            .body_limit(compute::BODY_LIMIT);
+        router = router.protocol(foreign)?;
+    }
     Ok(router.finish(access, frame)?)
 }
 
@@ -206,6 +249,7 @@ pub(crate) struct Parts<'a> {
     pub(crate) signer: SignerSlot,
     pub(crate) assertions: &'a Assertions,
     pub(crate) metrics: Arc<Metrics>,
+    pub(crate) foreign: ForeignReads,
 }
 
 /// [`router_over`] for the listener bound at `bound`, with the statement token exchange: the exchange's issuer is
@@ -230,6 +274,7 @@ pub(crate) fn router_at(bound: SocketAddr, parts: Parts<'_>) -> Result<Router, S
         parts.keys,
         config,
         Some(exchange),
+        Some(parts.foreign),
     )
 }
 

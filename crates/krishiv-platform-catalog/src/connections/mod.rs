@@ -8,7 +8,7 @@
 //! [`connectors`] shows that to clients, and [`store`] has the rows. [`test_route`] starts a test of a connection,
 //! which the data plane runs: [`tasks`] has the rows of its tasks, [`external`] the routes it takes them from, and
 //! [`verdict`] the words for what it found. [`listing`] has what a foreign catalog's database holds, which is such a
-//! task too. Who may do what is not decided here:
+//! task too, and [`reads`] gives an engine what it reads such a database with. Who may do what is not decided here:
 //! [`ConnectionRights`] answers it, read in the same transaction as the rows, so a grant that is taken away meanwhile
 //! does not count.
 
@@ -18,7 +18,8 @@ pub mod connectors;
 pub mod external;
 pub mod foreign;
 pub mod listing;
-mod object;
+pub(crate) mod object;
+pub mod reads;
 pub mod routes;
 mod sessions;
 pub mod store;

@@ -21,6 +21,19 @@
 //! spark.sql.variable.substitute        = false
 //! ```
 //!
+//! A **foreign catalog** (a database that stays where it is; [`CatalogInputs::foreign`]) becomes instead:
+//!
+//! ```text
+//! krishiv.catalog.<c>.type             = postgres
+//! krishiv.catalog.<c>.uri              = <listener>/internal/compute/v1/foreign/
+//! krishiv.catalog.<c>.warehouse        = <ws>/<C>
+//! krishiv.catalog.<c>.allowInsecure    = true          (as above)
+//! krishiv.io.egress.allowedCidrs       = <the networks of private databases>   (only when an administrator names some)
+//! ```
+//!
+//! with the same `auth` keys, and no `storage` or `option.write`: the engine only reads it. The database's host, user
+//! and password are in no setting. The engine asks for them per query, as the person who runs it.
+//!
 //! - **Who the catalog sees**: the member presents its own compute-internal token, which the engine reads from the
 //!   member's token file for every request (`token = file:`), and names the statement's principal in
 //!   `x-krishiv-act-as-user` (`option.actAsUser`): the act-as user `platformd` bound to the engine session.
@@ -92,6 +105,9 @@ pub const SAMPLES_CATALOG: &str = "samples";
 /// Catalog names the engine reserves.
 const RESERVED: &[&str] = &["spark_catalog", "system", "delegation", "vended"];
 
+/// The engine setting that names the networks it may reach besides public addresses, for every outbound client.
+const ALLOWED_NETWORKS_KEY: &str = "krishiv.io.egress.allowedCidrs";
+
 /// The audience of every compute-internal token (`krishiv-platform-http`'s `COMPUTE_INTERNAL_AUDIENCE`; platformd's
 /// tests hold the two equal).
 pub const COMPUTE_INTERNAL_AUDIENCE: &str = "krishiv:internal:compute";
@@ -135,6 +151,13 @@ pub struct CatalogInputs<'a> {
     pub workspace_name: &'a str,
     /// The workspace's catalogs by name, when the member starts.
     pub catalogs: &'a [String],
+    /// The foreign catalogs' root on the same listener (`.../internal/compute/v1/foreign/`), under the same rules.
+    pub foreign_root: &'a str,
+    /// The workspace's foreign catalogs by name, when the member starts; empty for an engine that cannot read them.
+    pub foreign: &'a [String],
+    /// Networks (`10.20.0.0/16`) the engine may reach besides public addresses: where the foreign databases are.
+    /// The engine opens them to every outbound client it has, so an administrator names them.
+    pub networks: &'a [String],
     /// The workspace's managed folder, `<root>o/<org>/w/<ws>/`, an absolute local path.
     pub managed_folder: &'a Path,
     /// The member's act-as path.
@@ -175,6 +198,7 @@ pub fn catalog_settings(
     inputs: &CatalogInputs<'_>,
 ) -> Result<CatalogSettings, CatalogSettingsError> {
     let insecure = check_root(inputs.iceberg_root)?;
+    let foreign_insecure = check_root(inputs.foreign_root)?;
     let folder = check_folder(inputs.managed_folder)?;
     let ws = inputs.workspace_name;
     if ws.is_empty()
@@ -187,13 +211,15 @@ pub fn catalog_settings(
         return Err(CatalogSettingsError::Workspace);
     }
     // By engine name (the fold); a workspace's live catalogs have distinct folds (their `name_key`s are unique).
-    let mut names: BTreeMap<String, &str> = BTreeMap::new();
-    for name in inputs.catalogs.iter().map(String::as_str) {
-        names.entry(fold(name)).or_insert(name);
+    let mut names: BTreeMap<String, (&str, bool)> = BTreeMap::new();
+    for (catalogs, foreign) in [(inputs.catalogs, false), (inputs.foreign, true)] {
+        for name in catalogs.iter().map(String::as_str) {
+            names.entry(fold(name)).or_insert((name, foreign));
+        }
     }
     names
         .entry(SAMPLES_CATALOG.to_owned())
-        .or_insert(SAMPLES_CATALOG);
+        .or_insert((SAMPLES_CATALOG, false));
     let mut settings = vec![
         ("krishiv.io.local.allowedRoots".to_owned(), folder),
         (
@@ -201,6 +227,9 @@ pub fn catalog_settings(
             "false".to_owned(),
         ),
     ];
+    if !inputs.foreign.is_empty() && !inputs.networks.is_empty() {
+        settings.push((ALLOWED_NETWORKS_KEY.to_owned(), inputs.networks.join(",")));
+    }
     let statement = match inputs.auth {
         CatalogAuth::MemberToken => None,
         CatalogAuth::Statement {
@@ -240,19 +269,28 @@ pub fn catalog_settings(
         }
     };
     let mut skipped = Vec::new();
-    for (engine_name, name) in names {
+    for (engine_name, (name, foreign)) in names {
         if !declarable(&engine_name) {
             skipped.push(name.to_owned());
             continue;
         }
         let key = |field: &str| format!("krishiv.catalog.{engine_name}.{field}");
+        let (kind, root, insecure) = if foreign {
+            ("postgres", inputs.foreign_root, foreign_insecure)
+        } else {
+            ("iceberg-rest", inputs.iceberg_root, insecure)
+        };
         settings.extend([
-            (key("type"), "iceberg-rest".to_owned()),
-            (key("uri"), inputs.iceberg_root.to_owned()),
+            (key("type"), kind.to_owned()),
+            (key("uri"), root.to_owned()),
             (key("warehouse"), format!("{ws}/{name}")),
-            (key("option.write"), "true".to_owned()),
-            (key("storage"), "allowed-prefixes".to_owned()),
         ]);
+        if !foreign {
+            settings.extend([
+                (key("option.write"), "true".to_owned()),
+                (key("storage"), "allowed-prefixes".to_owned()),
+            ]);
+        }
         match &statement {
             None => settings.extend([
                 (key("auth"), "token".to_owned()),
@@ -267,7 +305,7 @@ pub fn catalog_settings(
                 (key("actorToken"), "none".to_owned()),
             ]),
         }
-        // One flag for the catalog's URLs: the Iceberg root and, on the statement path, the token endpoint.
+        // One flag for the catalog's URLs: its root and, on the statement path, the token endpoint.
         if insecure || statement.as_ref().is_some_and(|(_, insecure)| *insecure) {
             settings.push((key("allowInsecure"), "true".to_owned()));
         }
@@ -363,6 +401,9 @@ mod tests {
             iceberg_root: root,
             workspace_name: "acme",
             catalogs,
+            foreign_root: "http://127.0.0.1:7001/internal/compute/v1/foreign/",
+            foreign: &[],
+            networks: &[],
             managed_folder: folder,
             auth: CatalogAuth::MemberToken,
         }
@@ -526,6 +567,73 @@ mod tests {
                 "{ws:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_foreign_catalog_is_read_only_and_names_no_database() -> Result<(), CatalogSettingsError> {
+        let folder = PathBuf::from("/lake/o/a/w/b");
+        let (foreign, networks) = (
+            vec!["Shop".to_owned(), "sales-eu".to_owned()],
+            vec!["10.20.0.0/16".to_owned(), "fd12::/48".to_owned()],
+        );
+        let member = inputs(
+            "https://p.example/internal/compute/v1/iceberg/",
+            &[],
+            &folder,
+        );
+        for auth in [
+            CatalogAuth::MemberToken,
+            CatalogAuth::Statement {
+                listener_root: "http://127.0.0.1:7001",
+                member: MEMBER,
+            },
+        ] {
+            let s = catalog_settings(&CatalogInputs {
+                foreign: &foreign,
+                networks: &networks,
+                auth,
+                ..member.clone()
+            })?;
+            let of = |f: &str| get(&s, &format!("krishiv.catalog.shop.{f}"));
+            assert_eq!(of("type"), Some("postgres"));
+            assert_eq!(
+                of("uri"),
+                Some("http://127.0.0.1:7001/internal/compute/v1/foreign/")
+            );
+            assert_eq!(of("warehouse"), Some("acme/Shop"));
+            assert_eq!(of("allowInsecure"), Some("true"), "by its own root");
+            assert_eq!(of("option.write"), None, "the engine only reads it");
+            assert_eq!(of("storage"), None, "it has no files");
+            match auth {
+                CatalogAuth::MemberToken => {
+                    assert_eq!(of("auth"), Some("token"));
+                    assert_eq!(of("option.actAsUser"), Some("true"));
+                }
+                CatalogAuth::Statement { .. } => {
+                    assert_eq!(of("auth"), Some("delegated"));
+                    assert_eq!(of("token"), None);
+                }
+            }
+            assert_eq!(
+                get(&s, ALLOWED_NETWORKS_KEY),
+                Some("10.20.0.0/16,fd12::/48")
+            );
+            assert_eq!(
+                get(&s, "krishiv.catalog.samples.type"),
+                Some("iceberg-rest")
+            );
+            assert_eq!(s.skipped, vec!["sales-eu".to_owned()]);
+        }
+        let none = catalog_settings(&CatalogInputs {
+            networks: &networks,
+            ..member
+        })?;
+        assert_eq!(
+            get(&none, ALLOWED_NETWORKS_KEY),
+            None,
+            "no foreign catalog: no network is opened"
+        );
+        Ok(())
     }
 
     const MEMBER: Uuid = Uuid::from_u128(0x0190_0000_0000_7000_8000_0000_0000_0001);

@@ -33,14 +33,18 @@ use crate::connections::listing::{ListedSchema, ListedTable, Listing};
 use crate::context::store::Tenant;
 
 /// One page of a list by name.
-struct ByName {
+pub(super) struct ByName {
     size: usize,
     after: Option<String>,
     filters: String,
 }
 
 impl ByName {
-    fn new(browse: &BrowseRoutes, raw: Option<&str>, q: &PageQuery) -> Result<Self, ApiError> {
+    pub(super) fn new(
+        browse: &BrowseRoutes,
+        raw: Option<&str>,
+        q: &PageQuery,
+    ) -> Result<Self, ApiError> {
         let filters = page::filters_of(raw);
         let after = match &q.page_token {
             None => None,
@@ -60,7 +64,7 @@ impl ByName {
 
     /// The next of `all`, which is sorted by name, that `shown` lets through, and the last one's name when more of
     /// them follow. A name that the page does not show is in no token.
-    fn cut<'a, T>(
+    pub(super) fn cut<'a, T>(
         &self,
         all: &'a [T],
         name: impl Fn(&T) -> &str,
@@ -79,7 +83,7 @@ impl ByName {
         (items, next)
     }
 
-    fn token(&self, browse: &BrowseRoutes, next: Option<String>) -> Option<PageToken> {
+    pub(super) fn token(&self, browse: &BrowseRoutes, next: Option<String>) -> Option<PageToken> {
         next.map(|name| {
             let key = vec![BYTE_ORDER.into(), name.into()];
             page::encode(key, &self.filters, browse.clock.now())
@@ -88,28 +92,28 @@ impl ByName {
 }
 
 /// A foreign catalog's database, and what the caller may see of it.
-struct Database {
-    row: Row,
-    catalog: Step,
-    options: ForeignOptions,
-    rights: Rights,
-    listing: Arc<Listing>,
+pub(super) struct Database {
+    pub(super) row: Row,
+    pub(super) catalog: Step,
+    pub(super) options: ForeignOptions,
+    pub(super) rights: Rights,
+    pub(super) listing: Arc<Listing>,
 }
 
 impl Database {
-    fn shows(&self, schema: &str) -> bool {
+    pub(super) fn shows(&self, schema: &str) -> bool {
         self.options.shows(schema)
             && self
                 .rights
                 .may_foreign(Need::See, &self.catalog, schema, None)
     }
 
-    fn may(&self, need: Need, schema: &ListedSchema, table: &ListedTable) -> bool {
+    pub(super) fn may(&self, need: Need, schema: &ListedSchema, table: &ListedTable) -> bool {
         self.rights
             .may_foreign(need, &self.catalog, &schema.name, Some(&table.name))
     }
 
-    fn schema(&self, name: &str) -> Result<&ListedSchema, ApiError> {
+    pub(super) fn schema(&self, name: &str) -> Result<&ListedSchema, ApiError> {
         self.listing
             .schema(name)
             .filter(|s| self.shows(&s.name))
@@ -119,7 +123,12 @@ impl Database {
 
 impl BrowseRoutes {
     /// The database of the foreign catalog `id`, which the caller has to see before and after the wait for it.
-    async fn database(&self, caller: &Caller, workspace: Uuid, id: Uuid) -> Result<Database, Stop> {
+    pub(super) async fn database(
+        &self,
+        caller: &Caller,
+        workspace: Uuid,
+        id: Uuid,
+    ) -> Result<Database, Stop> {
         let row = self.one(caller, workspace, Level::Catalog, id).await?;
         if row.c_kind != "foreign" {
             return Err(ApiError::new(
