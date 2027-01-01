@@ -43,13 +43,16 @@ macro_rules! starts_by_itself {
 pub(crate) use starts_by_itself;
 
 /// The owner for whom the row `$u` of `updates` was asked for. A server that does not write it leaves it to the job run,
-/// which has the owner it was queued for; a continuous run is asked for by the owner. None when nothing says it.
+/// which has the owner it was queued for; a continuous run is asked for by the owner. What such a row says counts only
+/// when the engine ran it as the same one, or was not asked yet: that server may have started it for a later owner.
+/// None when nothing says it.
 macro_rules! run_owner {
     ($u:literal) => {
         concat!(
             "coalesce(",
             $u,
-            ".owner_principal, (SELECT coalesce(jr.first_run_as, jr.run_as_principal) FROM runs jr \
+            ".owner_principal, (SELECT o.id FROM (SELECT coalesce((SELECT coalesce(jr.first_run_as, \
+             jr.run_as_principal) FROM runs jr \
              WHERE jr.org_id = ",
             $u,
             ".org_id AND jr.workspace_id = ",
@@ -60,7 +63,13 @@ macro_rules! run_owner {
             $u,
             ".job_run_id IS NULL THEN ",
             $u,
-            ".requested_by END)"
+            ".requested_by END) AS id) o WHERE o.id::text = ",
+            $u,
+            ".run_as OR (",
+            $u,
+            ".run_as IS NULL AND ",
+            $u,
+            ".asked_at IS NULL)))"
         )
     };
 }

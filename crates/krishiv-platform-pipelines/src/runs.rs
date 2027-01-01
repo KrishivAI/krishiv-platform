@@ -727,11 +727,29 @@ pub(crate) async fn live_plan(
             .with_class(NOT_DEPLOYED, None)
             .with_hint("Deploy it, then run it.")
     })?;
-    let version = Version::of(&row)?;
+    planned(&row)
+}
+
+/// The plan of the version that the run `update` runs, which need not be the live one.
+pub(crate) async fn plan_of_run(tx: &mut TenantTx, update: Uuid) -> Result<Planned, ApiError> {
+    let row = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT {STANDING_COLUMNS} FROM pipeline_versions \
+         WHERE id = (SELECT pipeline_version_id FROM updates WHERE id = $1)"
+    )))
+    .bind(update)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)?
+    .ok_or_else(|| internal("a run that starts has no version"))?;
+    Ok(planned(&row)?.1)
+}
+
+fn planned(row: &PgRow) -> Result<(Version, Planned), ApiError> {
+    let version = Version::of(row)?;
     let plan = version
         .plan
         .clone()
-        .ok_or_else(|| internal("a live pipeline version has no plan"))?;
+        .ok_or_else(|| internal("a pipeline version has no plan"))?;
     Ok((version, Planned::of(plan)?))
 }
 

@@ -169,14 +169,14 @@ impl Pipelines {
         }
     }
 
-    /// Refuses the start of an event trigger whose pipeline's owner has lost the right to read what it watches. Its
-    /// runs run as the owner. Returns the owner it asked for, or none when nothing was to be asked.
-    pub(crate) async fn owner_still_reads(
+    /// The owner of the pipeline of an event trigger, and whether they may still read what it watches: its runs run as
+    /// the owner. None when nothing was to be asked. Whom it asked about stands beside a refusal, which is theirs only.
+    pub(crate) async fn reader(
         &self,
         org: Uuid,
         ws: Uuid,
         id: Uuid,
-    ) -> Result<Option<Uuid>, ApiError> {
+    ) -> Result<(Option<Uuid>, Result<(), ApiError>), ApiError> {
         let mut tx = self
             .store
             .workspace(org, ws)
@@ -198,35 +198,47 @@ impl Pipelines {
             .await
             .map_err(|_| internal("a read did not end"))?;
         let Some(found) = found else {
-            return Ok(None);
+            return Ok((None, Ok(())));
         };
         let owner: Uuid = found.try_get("owner").map_err(sql_error)?;
-        let Some(events) = &self.events else {
-            return Ok(Some(owner));
-        };
+        let job: Option<Uuid> = found.try_get("upstream_job_id").map_err(sql_error)?;
+        let tables: Option<Vec<Uuid>> = found.try_get("watched_tables").map_err(sql_error)?;
+        let volume: Option<String> = found.try_get("volume_ref").map_err(sql_error)?;
         let caller = Caller {
             org_id: org,
             principal_id: owner,
         };
-        let job: Option<Uuid> = found.try_get("upstream_job_id").map_err(sql_error)?;
-        let tables: Option<Vec<Uuid>> = found.try_get("watched_tables").map_err(sql_error)?;
-        let volume: Option<String> = found.try_get("volume_ref").map_err(sql_error)?;
+        let reads = self.still_reads(&caller, ws, job, tables, volume).await;
+        Ok((Some(owner), reads))
+    }
+
+    async fn still_reads(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        job: Option<Uuid>,
+        tables: Option<Vec<Uuid>>,
+        volume: Option<String>,
+    ) -> Result<(), ApiError> {
+        let Some(events) = &self.events else {
+            return Ok(());
+        };
         let mut reads = true;
         let sources = job
             .map(EventSource::Job)
             .into_iter()
             .chain(tables.into_iter().flatten().map(EventSource::Table));
         for source in sources {
-            reads = reads && events.watch.may_read(&caller, ws, source).await?;
+            reads = reads && events.watch.may_read(caller, ws, source).await?;
         }
         if let Some(volume) = volume {
             let volume = VolumeId::from_str(&volume)
                 .map_err(|_| internal("a volume id does not parse"))?
                 .as_uuid();
-            reads = reads && events.volumes.may_read(&caller, ws, volume).await?;
+            reads = reads && events.volumes.may_read(caller, ws, volume).await?;
         }
         if reads {
-            Ok(Some(owner))
+            Ok(())
         } else {
             Err(ApiError::new(
                 ErrorCode::Conflict,

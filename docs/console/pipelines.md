@@ -129,7 +129,8 @@ Nothing changes until you select **Save**. The schedule of a pipeline that a pro
 
 **Pause** in the menu of a pipeline's page keeps anything from starting a run, until you select **Resume**. A pipeline
 that got a new owner is **Waiting for its owner**: only that owner can resume it. After an upgrade from a version
-before 0.2 this is also the state of a pipeline that somebody got earlier, when the owner before was deactivated.
+before 0.2 this is also the state of a pipeline that somebody got earlier, when the owner before was deactivated. A
+pipeline that is its creator's can be in this state too, if it may have had another owner in between.
 
 ## Read the versions
 

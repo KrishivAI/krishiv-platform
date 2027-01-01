@@ -10,6 +10,7 @@
   stopped half-way is not finished by itself while the pipeline waits for its new owner, and a deploy that is under way
   while the owner changes stops with `KRISHIV_PLAN_STALE`. Pipelines that a deactivation gave away before this
   upgrade wait for their owner once more, whether they were deployed or not: the owner resumes or deploys them.
+  So do pipelines that may have come back to their creator after such a deactivation.
 - Changed: a run starts only while the owner of the pipeline may run statements on the compute it is for. Otherwise it
   fails with `KRISHIV_PIPELINE_OWNER_MAY_NOT_USE_COMPUTE`. Give the owner `RUN` on the compute, or choose another one.
 - Changed: a pipeline with a dataset that runs Python or other user code is refused at the check and at the deploy, with

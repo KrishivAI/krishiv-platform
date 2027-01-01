@@ -80,13 +80,6 @@ struct Lag {
     left_at: Option<i64>,
 }
 
-/// Why a trigger could not start its run.
-struct Failed<'a> {
-    why: &'a str,
-    /// The pipeline's owner when the pass found the trigger.
-    owner: Uuid,
-}
-
 /// What one trigger came to.
 enum Done {
     Nothing,
@@ -376,8 +369,8 @@ impl Pipelines {
         }
         let events = due_condition();
         let active = starts_by_itself!("p");
-        let found: Vec<(Uuid, Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-            "SELECT t.org_id, t.workspace_id, t.pipeline_id, t.id, p.owner_principal FROM pipeline_triggers t \
+        let found: Vec<(Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT t.org_id, t.workspace_id, t.pipeline_id, t.id FROM pipeline_triggers t \
              JOIN pipelines p ON p.org_id = t.org_id AND p.workspace_id = t.workspace_id AND p.id = t.pipeline_id \
              WHERE p.deleted_at IS NULL AND (t.next_fire_at <= now() \
              OR (t.kind = 'target_lag' AND {active}) OR ({events})) \
@@ -387,13 +380,25 @@ impl Pipelines {
         .await
         .map_err(sql_error)?;
         tx.commit().await.map_err(store_error)?;
-        for (org, ws, pipeline, id, owner) in found {
-            let done = match self.fire(org, ws, pipeline, id, None).await {
+        for (org, ws, pipeline, id) in found {
+            let (reader, reads) = match self.reader(org, ws, id).await {
+                Ok(asked) => asked,
+                Err(e) => {
+                    // Nobody was asked about, so nothing is noted and it stays due.
+                    fired.skipped.push((pipeline, e.message().to_owned()));
+                    continue;
+                }
+            };
+            let of = (org, ws, pipeline, id);
+            let tried = match reads {
+                Ok(()) => self.fire(of, reader, None).await,
+                Err(e) => Err(e),
+            };
+            let done = match tried {
                 Err(e) => {
                     let why = e.message().to_owned();
                     // Its transaction is gone, and with it the move to the next time.
-                    let failed = Failed { why: &why, owner };
-                    self.fire(org, ws, pipeline, id, Some(failed))
+                    self.fire(of, reader, Some(&why))
                         .await
                         .map_err(|e| format!("{why} (which could not be noted: {})", e.message()))
                 }
@@ -410,20 +415,13 @@ impl Pipelines {
     }
 
     /// Starts the run of one trigger if it is still due. With `failed`, why that could not be done, it starts nothing
-    /// and notes it.
+    /// and notes it. `reader` is the owner whose right to read was asked about, whatever the answer was.
     async fn fire(
         &self,
-        org: Uuid,
-        ws: Uuid,
-        pipeline: Uuid,
-        id: Uuid,
-        failed: Option<Failed<'_>>,
+        (org, ws, pipeline, id): (Uuid, Uuid, Uuid, Uuid),
+        reader: Option<Uuid>,
+        failed: Option<&str>,
     ) -> Result<Done, ApiError> {
-        let reader = match failed {
-            None => self.owner_still_reads(org, ws, id).await?,
-            Some(ref failed) => Some(failed.owner),
-        };
-        let failed = failed.map(|failed| failed.why);
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
         // The pipeline first, as every request does.
         let text = PipelineId::from_uuid(pipeline).to_string();

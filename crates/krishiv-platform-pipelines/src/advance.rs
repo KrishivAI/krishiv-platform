@@ -35,7 +35,7 @@ use crate::{
         Asked, RunEnd, asked_whole, dataset_at_end, dataset_is_over, dataset_state, every, runs,
         select,
     },
-    runs::{event, live_plan},
+    runs::{event, live_plan, plan_of_run},
     seams::{
         Answer, DatasetRun, EngineRun, Found, Generation, Guard, JobEnd, PipelineLease, RunAsk,
         Source, Subject,
@@ -907,6 +907,12 @@ impl Pipelines {
         }
         if is_to_end(&now, &pipeline, subject) {
             return over(tx, &now, &now.stopped()).await;
+        }
+        // Another server may have chosen its version, before or without the check in `resolve`.
+        let plan = plan_of_run(&mut tx, now.id).await?;
+        if let Err(e) = self.deploys()?.engine.may_run(&plan.run) {
+            let class = e.class().unwrap_or(RUN_FAILED);
+            return over(tx, &now, &Ending::failed(class, e.message(), true)).await;
         }
         if asks::unproven(&mut tx, now.pipeline).await? {
             return waits(tx, &now, WRITER_UNPROVEN).await;

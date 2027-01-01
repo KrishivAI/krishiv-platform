@@ -20,6 +20,10 @@ const UNASKED: &str = "UPDATE pipelines SET owner_unasked = true";
 /// As a server of the version before leaves a run.
 const NO_OWNER: &str = "UPDATE updates SET owner_principal = NULL";
 
+/// The engine says that it runs what it has as the owner of now, which is how it names them.
+const AS_OWNER: &str = "UPDATE updates u SET run_as = p.owner_principal::text \
+                        FROM pipelines p WHERE p.id = u.pipeline_id AND u.run_as IS NOT NULL";
+
 /// Writes the row of a job run that was queued for `by` and repaired by `repaired`.
 async fn job_run_of(it: &Running, job_run: Uuid, by: Uuid, repaired: Uuid) -> Fallible {
     let place = it.case.place;
@@ -47,6 +51,7 @@ async fn a_run_of_an_older_server_belongs_to_the_owner_its_job_run_was_queued_fo
     let job_run = it.started().await?;
     let token = it.token().await?;
     it.sql(NO_OWNER).await?;
+    it.sql(AS_OWNER).await?;
     assert_eq!(
         it.may_commit(token).await?,
         Err(RUN_STALE.to_owned()),
@@ -74,6 +79,7 @@ async fn a_continuous_run_of_an_older_server_belongs_to_the_owner_who_asked_for_
     at_work(&it, &lease).await?;
     let token = it.token().await?;
     it.sql(NO_OWNER).await?;
+    it.sql(AS_OWNER).await?;
     assert_eq!(it.may_commit(token).await?, Ok(()));
     step(&it, &lease).await?;
     assert!(it.work.shop().stops.is_empty());
@@ -83,6 +89,34 @@ async fn a_continuous_run_of_an_older_server_belongs_to_the_owner_who_asked_for_
     assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
     step(&it, &lease).await?;
     assert_eq!(it.work.shop().stops, ["run-1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_an_older_server_started_as_another_owner_is_nobodys() -> Fallible {
+    // The engine runs it as somebody else than it was queued for, or has not said as whom.
+    for ran_as in [
+        "UPDATE updates SET run_as = gen_random_uuid()::text",
+        "UPDATE updates SET run_as = NULL",
+    ] {
+        let it = Running::new().await?;
+        it.owned().await?;
+        let job_run = it.started().await?;
+        let token = it.token().await?;
+        let maker = it.case.maker.principal_id;
+        job_run_of(&it, job_run, maker, maker).await?;
+        it.sql(NO_OWNER).await?;
+        it.sql(AS_OWNER).await?;
+        assert_eq!(it.may_commit(token).await?, Ok(()));
+        it.sql(ran_as).await?;
+        assert_eq!(
+            it.may_commit(token).await?,
+            Err(RUN_STALE.to_owned()),
+            "{ran_as}"
+        );
+        it.step(job_run).await?;
+        assert_eq!(it.work.shop().stops, ["run-1"], "{ran_as}");
+    }
     Ok(())
 }
 
@@ -332,6 +366,17 @@ async fn a_run_that_read_a_changed_view_does_not_begin_again_for_another_owner()
 async fn a_live_version_with_what_does_not_run_any_more_is_not_run() -> Fallible {
     let it = Running::new().await?;
     let job_run = it.queued().await?;
+    it.case.fake.world().not_run = Some(USER_CODE_UNSUPPORTED);
+    assert_eq!(it.step(job_run).await?, failed(USER_CODE_UNSUPPORTED));
+    assert!(it.work.shop().asks.is_empty(), "the engine was asked");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_whose_version_another_server_chose_is_checked_before_it_starts() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
     it.case.fake.world().not_run = Some(USER_CODE_UNSUPPORTED);
     assert_eq!(it.step(job_run).await?, failed(USER_CODE_UNSUPPORTED));
     assert!(it.work.shop().asks.is_empty(), "the engine was asked");

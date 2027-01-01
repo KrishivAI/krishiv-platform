@@ -18,7 +18,7 @@ use krishiv_platform_types::{PlatformId as _, VolumeId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::transfer::{as_owner, moved, resumed_by, someone};
+use super::transfer::{as_owner, moved, reassigned, resumed_by, someone};
 use super::{Held, Running, committed, setup};
 use crate::common::{Fallible, app, pipelines, send};
 
@@ -412,6 +412,55 @@ async fn what_the_owner_before_was_refused_takes_no_event_from_the_new_one() -> 
         }
         assert_eq!(it.fire().await?, 1, "{resumes_at_once}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refusal_of_an_owner_in_between_takes_no_event_from_the_one_who_has_it_again() -> Fallible
+{
+    let trigger = |seconds: i64| {
+        json!({ "kind": "file_arrived", "path": "/Volumes/main/raw/landing/in",
+                "min_interval_seconds": seconds })
+    };
+    let (it, world) = heard(json!([trigger(60), trigger(120)])).await?;
+    it.owned().await?;
+    let maker = it.case.maker.principal_id;
+    let ana = someone(&it, "person", "active", true).await?;
+    it.file("in/a.csv").await?;
+    let hold = || {
+        let held = Arc::new(Held::default());
+        *world.held.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&held));
+        held
+    };
+    let first = hold();
+    let (told, given) = tokio::join!(it.refused(), async {
+        // The pass found both triggers while the pipeline was the maker's. Ana has it when the second is asked about,
+        // and may not read it; before that is noted, the maker has it again.
+        first.asked.notified().await;
+        let second = hold();
+        let done = async {
+            moved(&it, ana).await?;
+            resumed_by(&it, ana).await?;
+            world.hidden.store(true, Ordering::SeqCst);
+            first.let_go.notify_one();
+            second.asked.notified().await;
+            world.hidden.store(false, Ordering::SeqCst);
+            reassigned(&it, ana, maker).await?;
+            resumed_by(&it, maker).await
+        }
+        .await;
+        first.let_go.notify_one();
+        second.let_go.notify_one();
+        done
+    });
+    given?;
+    assert_eq!(told?, Vec::<String>::new());
+    assert_eq!(
+        it.texts("SELECT coalesce(last_error, '-') FROM pipeline_triggers")
+            .await?,
+        ["-", "-"]
+    );
+    assert_eq!(it.fire().await?, 1);
     Ok(())
 }
 
