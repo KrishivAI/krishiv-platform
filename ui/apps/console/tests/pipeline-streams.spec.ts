@@ -253,6 +253,35 @@ test.describe("live changes", () => {
     expect(sent).toEqual([{ reason: "The key changed." }, { table_name: "main.sales.orders" }]);
   });
 
+  test("copying again names the slot it drops, also when the server warns of nothing", async ({ page }) => {
+    const slot: components["schemas"]["PlannedSlot"] = {
+      action: "drop",
+      connection_id: "con_shop",
+      database: "shop",
+      publication: "krishiv",
+      publication_mode: "provided",
+      server: "db.shop:5432",
+      slot_name: "krishiv_orders",
+      tables: [],
+    };
+    const json = { ...REQUEST, warnings: [], slots: [slot] };
+    await open(
+      page,
+      `${PAGE}?tab=streams&stream=${STUCK.id}`,
+      served([STUCK], { [`POST ${STREAMS}/${STUCK.id}:resync`]: { status: 201, json } }),
+    );
+    await page.getByRole("button", { name: "Copy again…" }).click();
+    const why = page.getByRole("dialog", { name: "Copy public.orders again" });
+    await why.getByLabel("Reason", { exact: true }).fill("The key changed.");
+    await why.getByRole("button", { name: "Continue" }).click();
+    const sure = page.getByRole("dialog", { name: "Empty main.sales.orders and copy it again?" });
+    await expect(sure.getByText("Drops the replication slot krishiv_orders")).toBeVisible();
+    await expect(sure.getByText("In the database shop on db.shop:5432.")).toBeVisible();
+    await expect(sure.getByRole("checkbox")).toHaveCount(0);
+    await fitsEverywhere(page, sure);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  });
+
   test("a refused copy says why and leaves the table alone", async ({ page }) => {
     const message = "This table is being synced again already.";
     await open(
