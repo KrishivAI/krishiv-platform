@@ -53,7 +53,7 @@ server, and a server upgraded while it runs no longer loads its libraries.
 ```text
 printf 'FROM postgres:16\nRUN apt-get update && apt-get install -y --no-install-recommends postgresql-16-pgtap\n' |
   docker build -t krishiv-platform-postgres -
-docker run --rm -d --name krishiv-platform-pg -e POSTGRES_PASSWORD=dev -p 127.0.0.1:5432:5432 krishiv-platform-postgres -c fsync=off
+docker run --rm -d --name krishiv-platform-pg -e POSTGRES_PASSWORD=dev -p 127.0.0.1:5432:5432 krishiv-platform-postgres -c fsync=off -c max_connections=400
 until docker exec krishiv-platform-pg pg_isready -U postgres -h 127.0.0.1; do sleep 1; done
 export KRISHIV_PLATFORM_TEST_DATABASE_URL=postgres://postgres:dev@127.0.0.1:5432/postgres
 cargo nextest run --workspace --all-features --locked --profile ci

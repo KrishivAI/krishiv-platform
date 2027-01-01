@@ -173,7 +173,7 @@ pub fn tls_config(roots: RootCertStore) -> Result<ClientConfig, OutboundError> {
 /// has it.
 ///
 /// Only for endpoints a customer runs and may not be able to upgrade: OIDC identity providers (sign-in and token
-/// exchange) and S3-compatible object stores. Add a new use to this list.
+/// exchange), S3-compatible object stores and mail servers. Add a new use to this list.
 ///
 /// # Errors
 /// As [`tls_config`].

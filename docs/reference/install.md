@@ -97,6 +97,15 @@ organization_per_minute = 3000  # the points of a whole organization each minute
 A read costs 1 point and most changes cost 5. What a client sees is under
 [Request limits](api/index.md#request-limits).
 
+And it limits the emails an organization sends through the mail server its admin set:
+
+```toml
+[mail]
+daily_limit = 50                # the emails of one organization a day, in UTC; 0 sends none (at most 100000)
+```
+
+Past the limit nothing is lost: an invitation still gives the admin its link to copy.
+
 Every key is optional. `platformd` does not start with a file it cannot read, a key it does not know or a value out of
 range, and its log says which.
 
@@ -378,7 +387,8 @@ is only in `platformd`'s log.
 
 - **Computes are not separated from the platform.** They run as the same operating system user as `platformd`, in the
   same container. A process of that user can read `platformd`'s keys and the files of every other compute. Run only
-  the engine's own SQL on this form, as 0.1 does: it has no Python functions from users.
+  the engine's own SQL on this form. Its image has no Python, so a compute runs no Python functions from users, and
+  the computes' Spark Connect ports are not published.
 - **Drivers cannot reach a compute in 0.1.** The computes' ports are not published, so Spark Connect clients such as
   PySpark cannot connect from outside the container, and the console shows no address. Run SQL through the platform.
 - **A compute's size is not enforced.** CPU and memory limits of a size need a form with control groups. Here each
