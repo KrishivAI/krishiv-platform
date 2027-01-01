@@ -107,7 +107,15 @@
   let idIn = $state.raw(savingTo());
   // The draft is this person's: another tab of the browser may sign somebody else in.
   let same = samePerson();
-  $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
+  let pinned = $state<string>();
+  // The save asks again when this fails.
+  $effect(() => {
+    const of = idIn;
+    pinned = undefined;
+    void of(ws)
+      .then((id) => of === idIn && (pinned = id))
+      .catch(() => undefined);
+  });
   onDestroy(() => (left = true));
   let looked = $state<string>();
   const create = createMutation(() => ({
@@ -245,7 +253,7 @@
         </div>
         <div class="jb-when">
           <ScheduleFields
-            {ws}
+            ws={pinned ?? ws}
             id="{id}-g"
             {trigger}
             {zones}
@@ -255,7 +263,7 @@
             onchange={(change) => Object.assign(trigger, change)}
           />
         </div>
-        <RowsTo {ws} {to} {tried} {missing} />
+        <RowsTo ws={pinned} {to} {tried} {missing} />
         <div class="jb-grid">
           <ComputeSelect
             {ws}

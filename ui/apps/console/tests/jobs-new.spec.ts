@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // "New job", a query: what happens with its rows, and a saved query in place of a typed one.
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES_CREATE_JOB, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
+import { CAPABILITIES_CREATE_JOB, job, JOBS, NOW, stubApi, WORKSPACES, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const WS = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -50,6 +50,7 @@ async function open(page: Page, overrides: Overrides = {}) {
   await stubs.settled();
   const dialog = page.getByRole("dialog", { name: "New job" });
   return {
+    stubs,
     dialog,
     sql: dialog.getByRole("textbox", { name: "Query" }),
     name: dialog.getByRole("textbox", { name: "Name", exact: true }),
@@ -93,6 +94,39 @@ test("a query that gives rows fills a table that exists", async ({ page }) => {
   await create.click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_nightly_volume$/);
   expect(made()).toEqual([[[`INSERT INTO ${TABLE} BY NAME\nSELECT 1 AS n`]]]);
+});
+
+test("the tables offered are those of the workspace the window was opened in, when the name goes to another one", async ({
+  page,
+}) => {
+  const { stubs, sql, name, table, create, made } = await open(page);
+  await sql.fill("SELECT 1 AS n");
+  await name.fill("nightly_volume");
+  // Acme is the other one now. The table that is not there makes the page look the names up anew.
+  const [acme, beta] = WORKSPACES.items;
+  const items = [
+    { ...acme, name: "acme-old" },
+    { ...beta, name: "acme" },
+  ];
+  let named = 0;
+  await page.route(
+    (url) => url.pathname === "/api/v1/org/workspaces",
+    (route) => {
+      named++;
+      return route.fulfill({ json: { items } });
+    },
+  );
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await table.fill("main.sales.gone");
+  await create.click();
+  await expect(table).toHaveAccessibleDescription(/There is no table with this name/);
+  await expect.poll(() => named).toBeGreaterThan(0);
+  await table.fill(TABLE);
+  const offers = () => stubs.sent.filter((s) => s.path.endsWith("/search") && s.request.url().includes("daily_volume"));
+  await expect.poll(() => offers().length).toBeGreaterThan(0);
+  expect(new Set(offers().map((s) => s.path))).toEqual(new Set([`${WS}/search`]));
+  await create.click();
+  await expect.poll(() => made().length).toBe(1);
 });
 
 test("a query that only checks needs no table", async ({ page }) => {
