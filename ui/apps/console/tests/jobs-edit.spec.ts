@@ -1194,6 +1194,31 @@ test("the window for a query asks before what is typed is lost; Stay keeps it", 
   await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
 });
 
+test("a form left for another job's form asks there again", async ({ page }) => {
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${JOB_PATH}/other_stats`]: { json: { ...DAILY, id: "job_other", name: "other_stats" } },
+  });
+  const ask = page.getByRole("dialog", { name: "Leave without saving?" });
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await name.fill("typed_first");
+  // No link leads from one form to the other, but the browser's history can.
+  await page.getByRole("main").evaluate((main) => {
+    const link = document.createElement("a");
+    link.href = "/w/acme/jobs/other_stats/edit";
+    link.textContent = "The other form";
+    main.append(link);
+  });
+  await page.getByRole("link", { name: "The other form" }).click();
+  await ask.getByRole("button", { name: "Leave" }).click();
+  await expect(name).toHaveValue("other_stats");
+  await name.fill("typed_second");
+  await page.getByRole("link", { name: "Cancel", exact: true }).click();
+  await expect(ask).toBeVisible();
+  await ask.getByRole("button", { name: "Stay" }).click();
+  await expect(name).toHaveValue("typed_second");
+});
+
 test("the browser's Back, asked and confirmed, leaves the form behind in the history", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats");
   await page.getByRole("navigation").getByRole("link", { name: "Jobs", exact: true }).first().click();

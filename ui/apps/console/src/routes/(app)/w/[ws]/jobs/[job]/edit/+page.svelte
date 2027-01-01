@@ -82,33 +82,30 @@
   const save = createMutation(() => ({
     mutationFn: async ({ v, before, asMe }: Save): Promise<Job> => {
       conflict = undefined;
-      const patch = patchOf(v, before);
+      const patch: ReturnType<typeof patchOf> & { run_as?: string } = patchOf(v, before);
       if (Object.keys(patch).length === 0) return before;
-      const sent = asMe ? { ...patch, run_as: await asMe() } : patch;
+      if (asMe) patch.run_as = await asMe();
       try {
         return body(
           await api.PATCH("/api/v1/w/{ws}/jobs/{job}", {
             params: { path: { ws, job: before.id }, header: ifMatch(before.version) },
-            body: sent,
+            body: patch,
           }),
         );
       } catch (error) {
-        if (base?.id !== before.id) throw error;
-        if (
-          !asMe &&
-          error instanceof ApiError &&
-          error.status === 403 &&
-          error.code === "KRISHIV_JOB_RUN_AS_NOT_ALLOWED"
-        ) {
+        if (base?.id !== before.id || !(error instanceof ApiError)) throw error;
+        if (!asMe && error.code === "KRISHIV_JOB_RUN_AS_NOT_ALLOWED") {
           asking = { v, before };
           askOpen = true;
         }
-        if (error instanceof ApiError && error.status === 412) {
-          const { rebase } = await import("#lib/jobs/rebase.ts");
+        if (error.status === 412) {
+          const merge = await import("#lib/jobs/rebase.ts");
           const fresh = await client.fetchQuery({ ...jobQuery(ws, before.id), staleTime: 0 });
           if (!fresh || !values || base?.id !== fresh.id) throw error;
           // The next Save sends what this person changed against the version now current.
-          ({ values, said: conflict } = rebase($state.snapshot(values), before, fresh));
+          const on = merge.rebase($state.snapshot(values), before, fresh);
+          values = on.values;
+          conflict = on.said;
           base = fresh;
         }
         throw error;
@@ -135,9 +132,7 @@
   // The address holds the id: the name shows once the job is read.
   const shown = $derived(held?.name ?? name);
   // The form itself and not the patch, which has no place for what is half typed, such as a parameter without a name.
-  const changed = $derived(
-    values !== undefined && base !== undefined && JSON.stringify(values) !== JSON.stringify(jobForm(base)),
-  );
+  const changed = $derived(!!base && JSON.stringify(values) !== JSON.stringify(jobForm(base)));
 
   const runAsMe = () => import("#lib/jobs/RunAsMe.svelte");
   const empty = () => import("#lib/states/Empty.svelte");
@@ -167,6 +162,7 @@
   {/if}
 {/snippet}
 
+<LeaveGuard {changed} {saved} />
 <!-- A refresh that failed keeps the form and what is typed in it. -->
 {#if values && held}
   {@const before = held}
@@ -183,9 +179,7 @@
       // Counted in the version that ran: in another one it may be other SQL.
       statement: Number(asked("version")) === before.current_version ? Number(asked("statement")) : 0,
     }}
-    {changed}
     busy={save.isPending}
-    {saved}
     readonly={isManaged(before)}
     error={conflict !== undefined || askOpen ? null : save.error}
     {notes}
@@ -193,7 +187,6 @@
   />
 {:else}
   <!-- What is typed waits for the job to be read again. -->
-  <LeaveGuard {changed} {saved} />
   <div class="k-page">
     <PageHead
       title={missing ? em.notFoundTitle() : shown}

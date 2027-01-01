@@ -18,7 +18,7 @@
   import { meQuery } from "#lib/session.ts";
 
   // The two trails hold different records, so a tab opens without the other's search.
-  const trail = $derived(page.url.searchParams.get("trail") === "installation" ? "installation" : "organization");
+  const installation = $derived(page.url.searchParams.get("trail") === "installation");
 
   const me = createQuery(() => meQuery());
   // Only for the names the find box offers: the search works without them.
@@ -37,18 +37,18 @@
 {#snippet head(actions: Snippet | undefined)}
   <PairHead
     page="audit"
-    side={trail === "installation" ? "installation" : "org"}
+    side={installation ? "installation" : "org"}
     title={m.title()}
-    help={trail === "installation" ? trails.installationIntro() : m.orgHelp()}
+    help={installation ? trails.installationIntro() : m.orgHelp()}
     unpairedLabel={trails.trailsLabel()}
     {...actions && { actions }}
   >
     {#snippet unpaired()}
       {@const here = resolve("/(app)/org/audit")}
-      <a class="k-tab" href={here} aria-current={trail === "organization" ? "page" : undefined}>
+      <a class="k-tab" href={here} aria-current={!installation ? "page" : undefined}>
         {trails.trailOrganization()}
       </a>
-      <a class="k-tab" href="{here}?trail=installation" aria-current={trail === "installation" ? "page" : undefined}>
+      <a class="k-tab" href="{here}?trail=installation" aria-current={installation ? "page" : undefined}>
         {trails.trailInstallation()}
       </a>
     {/snippet}
@@ -58,14 +58,14 @@
 <svelte:head><title>{m.title()} · {frame.areaOrganization()} · {frame.productName()}</title></svelte:head>
 
 <div class="k-page">
-  {#key trail}
+  {#key installation}
     <Trail
-      scope={trail === "installation" ? "/install" : "/org"}
-      read={trail === "installation" ? installationPage : orgPage}
-      readOne={trail === "installation" ? installationRecord : orgRecord}
+      scope={installation ? "/install" : "/org"}
+      read={installation ? installationPage : orgPage}
+      readOne={installation ? installationRecord : orgRecord}
       path={resolve("/(app)/org/audit")}
-      keep={trail === "installation" ? { trail: "installation" } : {}}
-      people={trail === "installation" ? undefined : people}
+      keep={installation ? { trail: "installation" } : {}}
+      people={installation ? undefined : people}
       me={self}
       {head}
     />
