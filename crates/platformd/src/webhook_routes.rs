@@ -497,7 +497,7 @@ impl Webhooks {
 
     /// The address to store, in the parser's one spelling; refuses one the sender's client would not request.
     /// It looks the host up, so it is called outside a transaction. The sender checks again at each send.
-    async fn check_url(&self, url: &str) -> Result<String, ApiError> {
+    pub(crate) async fn check_url(&self, url: &str) -> Result<String, ApiError> {
         let not_an_address = || {
             bad_field(
                 "url",
@@ -531,7 +531,7 @@ impl Webhooks {
                     bad_field("url", "has a host name that does not resolve")
                 }
                 OutboundError::Refused { .. } => {
-                    bad_field("url", "names an address that webhooks may not reach")
+                    bad_field("url", "names an address that this server may not reach")
                 }
                 _ => not_an_address(),
             })?;

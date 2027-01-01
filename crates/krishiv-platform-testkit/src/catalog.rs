@@ -838,6 +838,18 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "lineage_views",
         &["org_id", "workspace_id", "view_id", "next_attempt_at"],
     ),
+    // The lineage sender's search for workspaces whose export is due: never the address or the header.
+    (
+        "lineage_exports",
+        &[
+            "org_id",
+            "workspace_id",
+            "enabled",
+            "next_try_at",
+            "claimed_until",
+            "position",
+        ],
+    ),
     // The diagnosis task's search for workspaces with due rows; `tries` puts a workspace whose rows keep failing
     // behind the others.
     (

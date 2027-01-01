@@ -929,6 +929,12 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind) '
          'VALUES ({org}, {ws}, ''00000000-0000-4000-8000-0000000005a1'', 1, ''path:'' || gen_random_uuid(), ''path'')',
          'incomplete = true', false, NULL, false, NULL),
+        -- A workspace has one lineage export (LI-3a), so the insert meets the fixture's row.
+        ('lineage_exports', 'org_id', 'workspace',
+         'INSERT INTO lineage_exports (org_id, workspace_id, namespace, set_by) '
+         'VALUES ({org}, {ws}, ''n'', ''00000000-0000-4000-8000-0000000000c1'') '
+         'ON CONFLICT (org_id, workspace_id) DO UPDATE SET version = lineage_exports.version + 1',
+         'version = 2', false, NULL, false, NULL),
         -- An alert rule, its state and an event (OP-1 piece 5): not positioned.
         ('alert_rules', 'org_id', 'workspace',
          'INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by) VALUES ({org}, {ws}, '
@@ -1672,6 +1678,9 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO lineage_view_edges (org_id, workspace_id, view_id, view_version, source_node, source_kind)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('vw_' || w), 1, 'path:a', 'path'
+    FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO lineage_exports (org_id, workspace_id, namespace, set_by)
+    SELECT tap_tests.id(o), tap_tests.id(w), 'n', tap_tests.id('p' || o)
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
     INSERT INTO alert_rules (org_id, workspace_id, id, name, kind, params, created_by)
     SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long',

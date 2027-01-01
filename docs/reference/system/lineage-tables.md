@@ -38,3 +38,5 @@ Only a writer that reports its lineage has rows. A missing row does not show tha
 writer may not report yet, or may have started to report later than the run.
 
 What a view reads is not a run, so it has no rows here.
+
+An admin can also [send the lineage to another tool](../../developers/openlineage.md) as OpenLineage events.

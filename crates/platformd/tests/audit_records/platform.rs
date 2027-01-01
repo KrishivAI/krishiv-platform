@@ -23,21 +23,24 @@ fn each_operation_leaves_its_records() -> TestResult {
     leaves_its_records(&AREA, async |run| {
         let (ravi, _) = run.w.ravi().await?;
         webhook(run, ravi).await?;
+        lineage_export(run).await?;
         flag(run, ravi).await?;
         backups(run).await
     })
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 9] = [
+const OPERATIONS: [&str; 11] = [
     "create_backup",
     "create_webhook",
     "delete_flag",
     "delete_flag_rule",
     "delete_webhook",
     "set_flag_rule",
+    "test_lineage_export",
     "update_backup_schedule",
     "update_flag",
+    "update_lineage_export",
     "update_webhook",
 ];
 
@@ -95,6 +98,23 @@ async fn webhook(run: &mut Run<'_>, ravi: Uuid) -> TestResult {
     run.fails("delete_webhook", stale(&webhook, Value::Null))
         .await?;
     run.made("delete_webhook", to(&webhook)).await?;
+    Ok(())
+}
+
+/// The lineage export: its setting, and a test of an address that no request may reach.
+async fn lineage_export(run: &mut Run<'_>) -> TestResult {
+    let setting = |namespace: &str| json!({"enabled": false, "namespace": namespace, "include_sql": false, "include_personal": false});
+    run.fails("test_lineage_export", Call::default()).await?;
+    run.made("update_lineage_export", with("", setting("krishiv://one")))
+        .await?;
+    run.fails("update_lineage_export", stale("", setting("krishiv://two")))
+        .await?;
+    let mut admin = run.w.db.connect_admin().await?;
+    sqlx::query("UPDATE lineage_exports SET url = 'https://127.0.0.1:1/'")
+        .execute(&mut admin)
+        .await?;
+    // Recorded before it is sent, whatever the receiver does.
+    run.made("test_lineage_export", Call::default()).await?;
     Ok(())
 }
 

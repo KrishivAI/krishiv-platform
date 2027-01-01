@@ -173,6 +173,10 @@ const OPENERS: &[(&str, To)] = &[
     ),
     ("crates/platformd/src/compute_loop.rs", To::Row("Computes")),
     (
+        "crates/platformd/src/lineage_export/sender.rs",
+        To::Row("Lineage receiver"),
+    ),
+    (
         "crates/platformd/src/probe.rs",
         To::Local("its own health listener"),
     ),

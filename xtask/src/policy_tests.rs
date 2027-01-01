@@ -1203,7 +1203,7 @@ fn a_failed_run_on_main_is_reported() {
         assert!(report.contains("run: '.github/scripts/report-failure.sh \""));
     }
     assert!(job_of(nightly, "report").contains(
-        "    needs: [ci, sandbox-docker, real-engine, catalog-conformance, mcp-clients]\n"
+        "    needs: [ci, sandbox-docker, real-engine, catalog-conformance, mcp-clients, marquez]\n"
     ));
     assert!(job_of(codspeed, "benchmarks").contains("    if: needs.scope.outputs.run == 'true'\n"));
 }

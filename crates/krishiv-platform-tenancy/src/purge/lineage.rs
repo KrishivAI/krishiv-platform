@@ -7,4 +7,5 @@ pub(super) const ROWS: &[(&str, &str)] = &tables![
     "lineage_view_edges" whole,
     "lineage_views" whole,
     "lineage_events" whole,
+    "lineage_exports" whole,
 ];

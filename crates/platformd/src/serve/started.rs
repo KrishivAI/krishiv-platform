@@ -28,6 +28,7 @@ use crate::compute_loop::Computes;
 use crate::install_authority::InstallAuthority;
 use crate::job_container::SandboxSlot;
 use crate::job_loops::JobLoops;
+use crate::lineage_export::sender::LineageSender;
 use crate::programs_tls::ProgramsTls;
 use crate::root_key::RootKeys;
 use crate::sandbox_loop::Setup;
@@ -83,6 +84,8 @@ pub struct Started {
     pub(super) job_loops: Option<JobLoops>,
     /// The loop that finds out what the views read.
     pub(super) view_lineage: ViewLineage,
+    /// The loop that sends finished runs to the workspaces' OpenLineage receivers.
+    pub(super) lineage_sender: LineageSender,
     /// The pipelines whose deploys the sweep finishes.
     pub(super) pipelines: krishiv_platform_pipelines::Pipelines,
     /// The task logs' route, whose open streams end when the copy stops.

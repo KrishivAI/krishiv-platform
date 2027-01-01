@@ -7,7 +7,8 @@
 # workflows give a scheduled or dispatched run its own: a nightly run is never cancelled.
 # Beside it, what no pull request runs: the tests that start the released engine (`real-engine`), the catalog's
 # conformance suite (`catalog-conformance`), the MCP client libraries' tests (`mcp-clients`, which download them),
-# and the `docker` sandbox tests (`sandbox-docker`), which need a rootful Docker engine.
+# the lineage export against a real Marquez (`marquez`) and the `docker` sandbox tests (`sandbox-docker`), which need
+# a rootful Docker engine.
 # `report` opens an issue when a scheduled run fails, or comments on the open one.
 name: nightly
 
@@ -198,10 +199,66 @@ jobs:
           cargo nextest run -p platformd --all-features --locked --no-tests=fail
           --run-ignored only -E 'test(mcp_client_libraries)'
 
+  marquez:
+    # The lineage export against a real Marquez, which reads OpenLineage: it takes the events and lists the run with its
+    # tables. No pull request runs it: the image is downloaded.
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 45
+    services:
+      postgres:
+        image: postgres:16@sha256:dd87c419ad69e8562b03fd781b009f1c3c8bc23e01aa3b95621b7397385691f8
+        env:
+          POSTGRES_PASSWORD: ci
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -h 127.0.0.1" --health-interval 2s --health-timeout 5s
+          --health-retries 30
+      marquez-db:
+        image: postgres:16@sha256:dd87c419ad69e8562b03fd781b009f1c3c8bc23e01aa3b95621b7397385691f8
+        env:
+          POSTGRES_USER: marquez
+          POSTGRES_PASSWORD: marquez
+        options: >-
+          --health-cmd "pg_isready -U marquez -h 127.0.0.1" --health-interval 2s --health-timeout 5s
+          --health-retries 30
+    env:
+      RUSTFLAGS: -D warnings
+      SQLX_OFFLINE: "true"
+      KRISHIV_PLATFORM_TEST_MARQUEZ: 127.0.0.1:5000
+      KRISHIV_PLATFORM_TEST_DATABASE_URL: postgres://postgres:ci@127.0.0.1:5432/postgres
+    steps:
+      - name: Harden the runner (audit egress)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: audit
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+        with:
+          tools: nextest
+      - name: start Marquez 0.50.0
+        env:
+          NETWORK: ${{ job.services.marquez-db.network }}
+        run: >-
+          docker run -d --name marquez --network "$NETWORK" -p 127.0.0.1:5000:5000
+          -e POSTGRES_HOST=marquez-db -e SEARCH_ENABLED=false
+          marquezproject/marquez@sha256:6d8a2c2cdb28a4f6d13f9ca6f8cc055d8312c4dee204ebeb848efdd76e6ab30e
+      - name: the lineage export (the test waits until Marquez answers)
+        run: >-
+          cargo nextest run -p platformd --all-features --locked --no-tests=fail
+          --run-ignored only -E 'test(marquez_keeps_a_run)'
+      - name: Marquez's log
+        if: failure()
+        run: docker logs --tail 200 marquez
+
   report:
     # The jobs a pull request leaves to the queue and to this run (rust-docs, the ui e2e, kubernetes, the integration
     # tests) fail here with no pull request to show it: one open issue says so.
-    needs: [ci, sandbox-docker, real-engine, catalog-conformance, mcp-clients]
+    needs: [ci, sandbox-docker, real-engine, catalog-conformance, mcp-clients, marquez]
     if: failure() && github.event_name == 'schedule'
     runs-on: ubuntu-latest
     permissions:

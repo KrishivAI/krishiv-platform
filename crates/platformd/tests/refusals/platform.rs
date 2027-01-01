@@ -29,6 +29,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_flag", [403, 403, 403, 404]),
     ("get_home", [200, 200, 404, 200]),
     ("get_onboarding", [200, 200, 404, 200]),
+    ("get_lineage_export", [403, 403, 404, 200]),
     ("get_operation", [200, 200, 404, 200]),
     ("get_org_operation", [403, 403, 403, 200]),
     ("get_system_health", [403, 403, 403, 200]),
@@ -43,8 +44,10 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("restore_onboarding", [204, 204, 404, 204]),
     ("send_product_events", [202, 202, 202, 202]),
     ("set_flag_rule", [403, 403, 403, 404]),
+    ("test_lineage_export", [403, 403, 404, 409]),
     ("update_backup_schedule", [403, 403, 403, 412]),
     ("update_flag", [403, 403, 403, 404]),
+    ("update_lineage_export", [403, 403, 404, 412]),
     ("update_webhook", [403, 403, 404, 404]),
 ];
 
@@ -83,6 +86,9 @@ fn body(_: &World, operation: &str) -> Option<Value> {
         "update_webhook" => json!({"name": "renamed"}),
         "update_backup_schedule" => json!({
             "enabled": false, "cron": "0 2 * * *", "timezone": "UTC", "keep": 7, "target": "nas",
+        }),
+        "update_lineage_export" => json!({
+            "enabled": false, "include_sql": false, "include_personal": false,
         }),
         "update_flag" => json!({"description": "changed"}),
         "set_flag_rule" => json!({"value": true}),

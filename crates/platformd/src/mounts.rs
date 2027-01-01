@@ -57,6 +57,7 @@ use uuid::Uuid;
 
 use crate::flag_routes::Flags;
 use crate::grant_gate::GrantGate;
+use crate::lineage_export::routes::LineageExports;
 use crate::statement_access::DecisionStatements;
 use crate::webhook_routes::Webhooks;
 
@@ -70,6 +71,7 @@ pub struct PublicState {
     sandboxes: SandboxApi,
     auth: AuthApi,
     webhooks: Webhooks,
+    lineage_exports: LineageExports,
     flags: Flags,
 }
 
@@ -82,6 +84,7 @@ impl PublicState {
         sandboxes: SandboxApi,
         engine: Arc<dyn StatementEngine>,
         webhooks: Webhooks,
+        lineage_exports: LineageExports,
     ) -> Self {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let mut statements = StatementApi::new(
@@ -101,6 +104,7 @@ impl PublicState {
             sandboxes,
             auth,
             webhooks,
+            lineage_exports,
         }
     }
 }
@@ -133,6 +137,12 @@ impl FromRef<PublicState> for StatementApi {
 impl FromRef<PublicState> for Webhooks {
     fn from_ref(state: &PublicState) -> Self {
         state.webhooks.clone()
+    }
+}
+
+impl FromRef<PublicState> for LineageExports {
+    fn from_ref(state: &PublicState) -> Self {
+        state.lineage_exports.clone()
     }
 }
 

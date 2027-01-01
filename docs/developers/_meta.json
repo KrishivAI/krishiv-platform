@@ -6,6 +6,7 @@
   "dbt": "dbt",
   "projects": "Projects as code",
   "webhooks": "Webhooks",
+  "openlineage": "Lineage export",
   "terraform": "OpenTofu and Terraform",
   "extensions": "Extending the platformd binary"
 }

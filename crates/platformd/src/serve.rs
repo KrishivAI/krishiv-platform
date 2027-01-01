@@ -119,6 +119,7 @@ use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
 use crate::job_container::SandboxSlot;
 use crate::job_loops::JobLoops;
+use crate::lineage_export::sender::LineageSender;
 use crate::mail_sealer::RootMailPasswords;
 use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
@@ -278,6 +279,7 @@ struct Routed {
     public_state: PublicState,
     queries: Queries,
     view_lineage: ViewLineage,
+    lineage_sender: LineageSender,
     log_retention: Option<LogRetention>,
     job_loops: Option<JobLoops>,
     run_logs: RunLogs,
@@ -483,6 +485,7 @@ fn routes(
         events,
         records,
         sizes,
+        root_keys,
         ..
     } = prepared;
     let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
@@ -502,6 +505,8 @@ fn routes(
         Arc::new(mounts::AdminManaged::new(store.clone())),
     );
     let webhooks = features::webhooks::state(config, store);
+    let (lineage_exports, lineage_sender) =
+        features::webhooks::lineage(config, store, &webhooks, root_keys.as_ref())?;
     let public_state = PublicState::new(
         store.clone(),
         auth,
@@ -509,6 +514,7 @@ fn routes(
         sandboxes,
         Arc::clone(engine),
         webhooks,
+        lineage_exports,
     );
     // A dashboard's run and an alert's evaluation start their statements as the statement routes do.
     let statements = Arc::new(public_state.statements());
@@ -566,6 +572,7 @@ fn routes(
         public_state,
         queries,
         view_lineage,
+        lineage_sender,
         log_retention,
         job_loops,
         run_logs,
@@ -619,6 +626,7 @@ async fn finish(
         public_state,
         queries,
         view_lineage,
+        lineage_sender,
         log_retention,
         job_loops,
         run_logs,
@@ -772,6 +780,7 @@ async fn finish(
         sizes,
         job_loops,
         view_lineage,
+        lineage_sender,
         pipelines,
         run_logs,
         router_relay: router_routes.map(|r| r.relay),

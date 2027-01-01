@@ -37,6 +37,10 @@ pub(crate) const CLASSES: &[(&str, Class)] = &[
         Class::NotInSuite("webhooks, `api.md` 8a: this suite does not mount them yet"),
     ),
     (
+        "/api/v1/w/{ws}/settings/lineage-export",
+        Class::NotInSuite("the lineage export: this suite does not mount it"),
+    ),
+    (
         "/api/v1/w/{ws}/flags",
         Class::NotInSuite("feature flags: `flag_routes.rs` has its own two-organization test"),
     ),

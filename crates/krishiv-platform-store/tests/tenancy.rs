@@ -330,6 +330,7 @@ async fn fixture() -> Result<Fixture, Box<dyn Error>> {
         (&mut *tx).execute(ids(PROJECT_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(NOTEBOOK_WORKSPACE_ROWS)).await?;
         (&mut *tx).execute(ids(WEBHOOK_WORKSPACE_ROWS)).await?;
+        (&mut *tx).execute(ids(LINEAGE_EXPORT_ROWS)).await?;
         (&mut *tx).execute(ids(GIT_WORKSPACE_ROWS)).await?;
         tx.commit().await?;
     }
@@ -467,6 +468,10 @@ const WEBHOOK_WORKSPACE_ROWS: &str = "\
     VALUES ({org}, {ws}, {ws}, 'w', 'w', 'https://w', '{run.finished}', 'env:W', 0, {p}); \
     INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, duration_ms) \
     VALUES ({org}, {ws}, {ws}, gen_random_uuid(), 1, 1)";
+
+/// A workspace's lineage export (LI-3a), set by the principal `{p}`.
+const LINEAGE_EXPORT_ROWS: &str = "\
+    INSERT INTO lineage_exports (org_id, workspace_id, namespace, set_by) VALUES ({org}, {ws}, 'n', {p})";
 
 /// The catalog's organization table (CT-T1): an old name of the workspace `{ws}`, held 90 days.
 const CATALOG_ORG_ROWS: &str = "\
@@ -959,6 +964,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("lineage_edges", "org_id", "source_name = 'renamed'"),
     ("lineage_views", "org_id", "attempts = 1"),
     ("lineage_view_edges", "org_id", "incomplete = true"),
+    ("lineage_exports", "org_id", "version = 2"),
     ("alert_rules", "org_id", "version = 2"),
     ("alert_rule_state", "org_id", "last_evaluated_at = now()"),
     ("alert_events", "org_id", "notified_at = now()"),
@@ -2365,6 +2371,8 @@ async fn the_cross_organization_role_reads_no_secret_column() -> TestResult {
         ("credentials", "parameters", "principal_id"),
         ("oidc_providers", "client_secret_ref", "id"),
         ("oidc_providers", "client_id", "id"),
+        ("lineage_exports", "header_value", "org_id"),
+        ("lineage_exports", "url", "org_id"),
         ("org_mail", "password", "org_id"),
         ("org_mail", "username", "org_id"),
         ("sessions", "hash", "expires_at"),

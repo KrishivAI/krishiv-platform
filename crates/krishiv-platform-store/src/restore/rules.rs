@@ -309,6 +309,12 @@ pub const RULES: &[TableRule] = &[
     table("webhook_endpoints", Rule::Drop).restore(&[
         "UPDATE webhook_endpoints SET position = f.removed_through FROM outbox_floor f",
     ]),
+    // The receiver may have had the runs that waited at the backup; only what ends after the restore is sent.
+    table("lineage_exports", Rule::Drop).restore(&[
+        "UPDATE lineage_exports e SET position = coalesce((SELECT max(l.position) FROM lineage_events l WHERE \
+         l.org_id = e.org_id AND l.workspace_id = e.workspace_id AND l.position IS NOT NULL), e.position), \
+         attempts = 0, failing_since = NULL, next_try_at = NULL, claim = NULL, claimed_until = NULL",
+    ]),
     // Marked as told: the state is old, and the next evaluation opens what is still true.
     table("alert_events", Rule::Drop).restore(&[
         "UPDATE alert_events SET notified_at = e.restored_at FROM restore_epoch e WHERE e.released_at \

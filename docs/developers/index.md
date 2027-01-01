@@ -21,6 +21,7 @@ what you are building.
 | Keep queries, dashboards and alerts in git | [Projects as code](projects.md) |
 | Manage workspaces, teams and computes as code | [OpenTofu and Terraform](terraform.md) |
 | Receive a workspace's events in your own service | [Webhooks](webhooks.md) |
+| Send a workspace's lineage to a data catalog | [Lineage export](openlineage.md) |
 | Build a `platformd` binary with extensions of your own | [Extending the platformd binary](extensions.md) |
 | Let an assistant or an agent work with Krishiv | The [platform MCP](../agents/connect-an-agent.md) |
 | Connect a dbt project to a compute | [dbt](dbt.md) |

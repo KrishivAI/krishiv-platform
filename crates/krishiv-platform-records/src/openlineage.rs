@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! OpenLineage export (LI-3a): one finished run as OpenLineage `RunEvent`s.
 //!
-//! This is the mapping only. The caller reads the run's edges, resolves each node to a [`Dataset`] (from the
+//! This is the mapping only. The caller (`platformd`'s `lineage_export`) reads the run's edges, resolves each node to a [`Dataset`] (from the
 //! catalog) and gives the job's name; [`run_events`] makes the JSON to send. Nothing here reads or sends.
 //!
 //! A run is only known at its end, so a `START` and one terminal event are made together, each with its own time.

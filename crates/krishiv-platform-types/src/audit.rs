@@ -208,6 +208,23 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
+/// What may change of a workspace's lineage export. The address and the header's value are `<changed>` only.
+const LINEAGE_EXPORT: &[AuditField] = &[
+    plain("enabled"),
+    AuditField {
+        name: "url",
+        secret: true,
+    },
+    plain("header_name"),
+    AuditField {
+        name: "header_value",
+        secret: true,
+    },
+    plain("namespace"),
+    plain("include_sql"),
+    plain("include_personal"),
+];
+
 /// What may change of a connection: its name, its options as JSON text, and the ids of its secrets by slot. The
 /// values of the secrets are nowhere in a connection.
 const CONNECTION: &[AuditField] = &[plain("name"), plain("options"), plain("secret_refs")];
@@ -585,6 +602,12 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("kernel.stop", &["stop_kernel"]),
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),
+    action("lineage_export.test", &["test_lineage_export"]),
+    changing(
+        "lineage_export.update",
+        &["update_lineage_export"],
+        LINEAGE_EXPORT,
+    ),
     action("mcp_proposal.file", &["mcp_propose_change"]),
     action("mcp_statement.run", &["mcp_run_statement"]),
     action("mcp_token.issue", &["issue_mcp_token"]),

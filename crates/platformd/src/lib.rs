@@ -34,6 +34,7 @@ mod job_grants;
 mod job_loops;
 mod job_placement;
 mod job_volumes;
+mod lineage_export;
 pub mod lineage_sight;
 mod log_text;
 pub mod managed;

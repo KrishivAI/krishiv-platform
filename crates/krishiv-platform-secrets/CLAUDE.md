@@ -21,7 +21,7 @@ the start and runs the rotations every hour. No route creates or reads a secret 
 - `src/lib.rs`: the crate doc and re-exports.
 - `src/value.rs`: `SecretValue`, `MAX_VALUE_LEN` (64 KiB).
 - `src/seal.rs`: `Sealed` (the on-disk layout, checked before any key is loaded), `Purpose` (`identity.totp`,
-  `webhook.signing`), the nonce, tag and wrapped-key lengths.
+  `lineage.export`, `mail.password`, `webhook.signing`), the nonce, tag and wrapped-key lengths.
 - `src/envelope.rs`: AES-256-GCM encrypt and decrypt, data keys and their wrapping, the NIST known answers.
 - `src/aad.rs`: what each ciphertext is bound to (one fixed encoding).
 - `src/keys.rs`: `Secrets`, `ActiveKey`: an organization's keys, their cache, the wrap count, rotation, retirement.

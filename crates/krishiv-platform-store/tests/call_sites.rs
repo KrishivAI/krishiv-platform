@@ -287,6 +287,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-records/src/view_lineage.rs",
         ".cross_organization()",
     ),
+    // The lineage sender's list of the workspaces whose export is due: ids only, limited. The claim, the runs and the
+    // cursor are read and written in the export's own workspace.
+    (
+        "crates/platformd/src/lineage_export/store.rs",
+        ".cross_organization()",
+    ),
     // The webhook sender reads every `active` endpoint and its workspace's events; each of its writes sets that
     // endpoint's workspace as the holder first (`webhooks.rs`, `api.md` section 8a).
     (
