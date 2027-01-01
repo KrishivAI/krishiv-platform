@@ -1322,6 +1322,83 @@ async fn the_record_of_a_failed_deploy_is_not_the_slot_of_the_live_version() -> 
 }
 
 #[tokio::test]
+async fn a_slot_that_a_run_makes_while_a_deploy_leaves_it_goes_with_the_deploy() -> Fallible {
+    let cdc = Cdc::deployed().await?;
+    cdc.files(Vec::new());
+    let plan = cdc.plan().await?;
+    assert_eq!(actions(&plan.body["slots"]), ["drop"], "{}", plan.body);
+    let without = cdc.it.case.deploy(&json!({})).await?;
+    assert_eq!(without.class(), CONFIRMATION_REQUIRED, "{}", without.body);
+
+    let yes = cdc.yes().await?;
+    cdc.it.case.fake.world().reply = Reply::Lost;
+    let answer = cdc.it.case.deploy(&yes).await?;
+    assert!(answer.status.is_server_error(), "{}", answer.body);
+    // A run of the version before made it, after the plan of this deploy.
+    cdc.record.begun();
+    assert_eq!(cdc.it.case.fake.sweep(&cdc.it.case.db).await?.finished, 1);
+    let book = cdc.record.book();
+    assert_eq!(book.drops, [cdc.it.case.maker.principal_id]);
+    assert_eq!(book.kept[0].slot.standing, SlotStanding::Dropping);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_waits_for_a_deploy_and_is_then_of_the_new_version() -> Fallible {
+    let cdc = Cdc::deployed().await?;
+    let job_run = cdc.it.queued().await?;
+    assert_eq!(cdc.it.step(job_run).await?, Progress::Running);
+    assert_eq!(cdc.it.last("state").await?, "resolving");
+
+    cdc.files(vec![ChangeRead {
+        publication: Some("theirs".to_owned()),
+        ..read("crm", ORDERS)
+    }]);
+    let yes = cdc.yes().await?;
+    cdc.it.case.fake.world().reply = Reply::Lost;
+    let answer = cdc.it.case.deploy(&yes).await?;
+    assert!(answer.status.is_server_error(), "{}", answer.body);
+    assert_eq!(
+        cdc.it.step(job_run).await?,
+        Progress::Waiting("deploying"),
+        "its slot is not that of the version before any more"
+    );
+    assert!(cdc.record.book().kept.iter().all(|kept| !kept.slot.begun));
+    assert_eq!(
+        cdc.states().await?,
+        ["public.items pending", "public.orders pending"]
+    );
+
+    assert_eq!(cdc.it.case.fake.sweep(&cdc.it.case.db).await?.finished, 1);
+    assert_eq!(cdc.it.step(job_run).await?, Progress::Running);
+    assert_eq!(cdc.it.last("state").await?, "initializing");
+    assert!(cdc.it.work.shop().asks.is_empty());
+    assert_eq!(cdc.it.step(job_run).await?, Progress::Running);
+    assert_eq!(cdc.it.step(job_run).await?, Progress::Running);
+    assert_eq!(cdc.it.last("state").await?, "running");
+    let start = cdc.told_one(0)?;
+    assert_eq!(start.publication, "theirs");
+    assert_eq!(start.permission, SlotPermission::CreateConfirmed);
+    let live = cdc
+        .it
+        .texts("SELECT engine_version::text FROM pipeline_versions WHERE state = 'live'")
+        .await?;
+    assert_eq!(live, [cdc.it.work.shop().asks[0].version.to_string()]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sync_says_that_the_next_run_makes_the_slot() -> Fallible {
+    let cdc = Cdc::deployed().await?;
+    let request = cdc.confirmed_resync(ORDERS).await?;
+    let shown = cdc.request(&request).await?;
+    assert_eq!(actions(&shown["slots"]), ["create"], "{shown}");
+    cdc.it.started().await?;
+    assert_eq!(cdc.told_one(0)?.permission, SlotPermission::CreateConfirmed);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_yes_is_to_a_slot_on_one_server() -> Fallible {
     let cdc = Cdc::planned(vec![read("crm", ORDERS)]).await?;
     let yes = cdc.yes().await?;

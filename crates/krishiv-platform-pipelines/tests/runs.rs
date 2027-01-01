@@ -25,7 +25,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use axum::Router;
 use axum::http::StatusCode;
 use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send, send_with};
-use deployed::{Case, FILTERED, member};
+use deployed::{Case, FILTERED, Reply, member};
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::{
     LineageObject, LineageRecord, LineageRecorded, LineageRun, LineageSink, RecordedFuture,

@@ -47,6 +47,8 @@ use crate::{
 const START_UNCONFIRMED: &str = "start_unconfirmed";
 /// What a run waits for that is to stop on a compute that does not answer.
 const COMPUTE_UNREACHABLE: &str = "compute_unreachable";
+/// What a run waits for while a deploy of its pipeline is under way.
+const DEPLOYING: &str = "deploying";
 /// What a run waits for whose compute is starting, or is not ready for another reason.
 const ENGINE_NOT_READY: &str = "engine_not_ready";
 /// What a run waits for whose start was refused too often: a person has to look.
@@ -606,7 +608,7 @@ impl Pipelines {
             if !run.unstarted() {
                 return Ok(run.progress());
             }
-            return waits(tx, &run, "deploying").await;
+            return waits(tx, &run, DEPLOYING).await;
         };
         let resolved = self.resolve(&run, subject).await;
         lock.release().await;
@@ -753,15 +755,8 @@ impl Pipelines {
         if run.cancel || pipeline.deleted_us.is_some() {
             return over(tx, &run, &run.stopped()).await;
         }
-        let deploying: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM pipeline_versions WHERE pipeline_id = $1 AND state = 'pending')",
-        )
-        .bind(run.pipeline)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(sql_error)?;
-        if deploying {
-            return waits(tx, &run, "deploying").await;
+        if deploying(&mut tx, run.pipeline).await? {
+            return waits(tx, &run, DEPLOYING).await;
         }
         let (version, plan) = live_plan(&mut tx, run.pipeline).await?;
         if version.engine_version.is_none() {
@@ -930,6 +925,14 @@ impl Pipelines {
             || asks::blocked(&mut tx, now.pipeline, now.id).await?
         {
             return Ok(now.progress());
+        }
+        // A deploy opens under the same lock of the pipeline, so none has planned with a slot that this start makes. And
+        // the slots are those of the live version, so the run must be of it too.
+        if deploying(&mut tx, now.pipeline).await? {
+            return waits(tx, &now, DEPLOYING).await;
+        }
+        if !of_live_version(&mut tx, now.id).await? {
+            return again(tx, &now, "version_changed").await;
         }
         let place = match place {
             Ok(place) => place,
@@ -1194,7 +1197,7 @@ impl Pipelines {
         asks::close_run(&mut tx, now.id, id, Closed::Ended).await?;
         self.reads_no_more(&mut tx, subject).await?;
         if end == RunEnd::Failed && now.stale && !stop && !now.cancel {
-            return again(tx, &now).await;
+            return again(tx, &now, "view_changed").await;
         }
         let ending = if stop || now.cancel || now.job_run.is_some() || end == RunEnd::Failed {
             None
@@ -1488,8 +1491,32 @@ async fn close(tx: &mut TenantTx, run: &Run, ending: &Ending<'_>) -> Result<bool
     measure::at_end(tx, run.key(), ending.end, ending.class, &ended).await
 }
 
-/// Has `run`, whose engine run is over, begin again from what is deployed and defined now. It stays the run under way.
-async fn again(mut tx: TenantTx, run: &Run) -> Result<Progress, ApiError> {
+/// Whether a deploy of `pipeline` is under way.
+async fn deploying(tx: &mut TenantTx, pipeline: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pipeline_versions WHERE pipeline_id = $1 AND state = 'pending')",
+    )
+    .bind(pipeline)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)
+}
+
+/// Whether the version that the run `id` was resolved to is still the live one.
+async fn of_live_version(tx: &mut TenantTx, id: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM updates u JOIN pipeline_versions v ON v.org_id = u.org_id \
+         AND v.workspace_id = u.workspace_id AND v.id = u.pipeline_version_id WHERE u.id = $1 AND v.state = 'live')",
+    )
+    .bind(id)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)
+}
+
+/// Has `run`, which the engine does not carry out (any more), begin again from what is deployed and defined now, for
+/// `reason`. It stays the run under way.
+async fn again(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Progress, ApiError> {
     sqlx::query(
         "UPDATE updates SET state = 'initializing', request_id = $2, engine_run_id = NULL, compute_id = NULL, \
          compute_generation = NULL, stale_since = NULL, started_at = NULL, asked_last_at = NULL, \
@@ -1505,7 +1532,7 @@ async fn again(mut tx: TenantTx, run: &Run) -> Result<Progress, ApiError> {
         run.key(),
         "restarted",
         None,
-        &json!({"reason": "view_changed"}),
+        &json!({"reason": reason}),
     )
     .await?;
     tx.commit().await.map_err(store_error)?;

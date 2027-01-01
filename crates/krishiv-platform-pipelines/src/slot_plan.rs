@@ -16,7 +16,7 @@ use uuid::Uuid;
 use crate::checks::{bad_field, internal};
 use crate::pipelines::Pipelines;
 use crate::plan::{FLOW_UNSUPPORTED, Planned};
-use crate::runs::live_plan;
+use crate::runs::{NOT_DEPLOYED, live_plan};
 use crate::seams::{DatasetClass, DryRun, Source, Subject};
 use crate::slot_seams::{HeldSlot, SlotStanding, Slots, WantedSlot};
 
@@ -315,26 +315,40 @@ pub(crate) async fn changes(
             ))
         };
     };
-    let mut held = slots.of_pipeline(tx, subject).await?;
-    // Nothing of these is on the source. A deploy that came to nothing may have left the record, so it is nobody's yes to
-    // the slot that the next run makes.
-    held.retain(|slot| !only_recorded(slot));
+    let held = slots.of_pipeline(tx, subject).await?;
     let mut planned = Vec::new();
     for (connection, reads) in &reads {
         let wanted = wanted(slots.as_ref(), tx, subject, *connection, reads).await?;
-        let Some(slot) = held.iter().find(|slot| slot.connection_id == *connection) else {
+        // Nothing of one that is only recorded is on the source. A deploy that came to nothing may have left the record,
+        // so it is nobody's yes to the slot that the next run makes.
+        let there = held
+            .iter()
+            .find(|slot| slot.connection_id == *connection && !only_recorded(slot));
+        let Some(slot) = there else {
             planned.push(PlannedSlot::create(&wanted));
             continue;
         };
         in_the_way(slot)?;
         same_publication(slot, reads)?;
     }
+    // A run of the live version can make a slot that is only recorded, before this deploy is live.
+    let by_live = read_by_live(tx, subject.pipeline_id).await?;
     let unused = held.iter().filter(|slot| {
         !reads.contains_key(&slot.connection_id)
+            && (!only_recorded(slot) || by_live.contains(&slot.connection_id))
             && matches!(slot.standing, SlotStanding::Usable | SlotStanding::Lost)
     });
     planned.extend(unused.map(PlannedSlot::drop_of));
     Ok(planned)
+}
+
+/// The connections that the live version of `pipeline` reads changes through: none without one.
+async fn read_by_live(tx: &mut TenantTx, pipeline: Uuid) -> Result<BTreeSet<Uuid>, ApiError> {
+    match live_plan(tx, pipeline).await {
+        Ok((_, live)) => Ok(reads_of(&live.run, &live.sources)?.into_keys().collect()),
+        Err(e) if e.class() == Some(NOT_DEPLOYED) => Ok(BTreeSet::new()),
+        Err(e) => Err(e),
+    }
 }
 
 /// Refuses to read through `slot` what the files read through another publication.
@@ -376,7 +390,7 @@ pub(crate) async fn resync_changes(
     if let Some(slot) = slot {
         match slot.standing {
             SlotStanding::Usable if !only_recorded(slot) => return Ok(changes),
-            // The next run makes it, if it is the one that the live version reads.
+            // Nothing of it is on the source: the next run makes it.
             SlotStanding::Usable => {}
             SlotStanding::Lost => changes.push(PlannedSlot::drop_of(slot)),
             SlotStanding::Dropping => {}
@@ -391,9 +405,6 @@ pub(crate) async fn resync_changes(
             "The deployed version does not read this source any more.",
         )
     })?;
-    if slot.is_some_and(|slot| only_recorded(slot) && reads.fit(slot)) {
-        return Ok(changes);
-    }
     let wanted = wanted(slots, tx, subject, connection, reads).await?;
     changes.push(PlannedSlot::create(&wanted));
     Ok(changes)
