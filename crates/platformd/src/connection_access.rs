@@ -101,9 +101,12 @@ impl Readers {
         let full = read_workspace_in(tx, workspace_id, caller.principal_id).await?;
         let mut data = full.clone();
         data.subject.org_admin = false;
+        let mut roles = data.clone();
+        roles.rows.clear();
         Ok(Self(View {
             full,
             data,
+            roles,
             workspace_id,
         }))
     }
@@ -119,6 +122,8 @@ struct View {
     full: Read,
     /// The same without the organization admin role.
     data: Read,
+    /// The same without the grants either: what the public access check decides the operations route on.
+    roles: Read,
     workspace_id: Uuid,
 }
 
@@ -138,6 +143,10 @@ impl View {
 impl RightsView for View {
     fn may_create(&self) -> bool {
         self.right(&self.full, [], Verb::Create(Kind::Connection)) == Right::Allowed
+    }
+
+    fn uses_workspace(&self) -> bool {
+        self.right(&self.roles, [], Verb::Use) == Right::Allowed
     }
 
     fn connection(&self, id: Uuid, owner: Uuid, need: Need) -> Right {

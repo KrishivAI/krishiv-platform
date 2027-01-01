@@ -513,6 +513,16 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("connection.cdc_check", &["check_cdc_setup"]),
     action("connection.create", &["create_connection"]),
     action("connection.delete", &["delete_connection"]),
+    action("connection.release_refused", &[]),
+    AuditAction {
+        audited_read: true,
+        ..action("connection.secret_released", &["resolve_external_task"])
+    },
+    starting(
+        "connection.test",
+        &["finish_external_task", "test_connection"],
+        "connection.test",
+    ),
     changing("connection.update", &["update_connection"], CONNECTION),
     action("context_item.create", &["create_context_item"]),
     action("context_item.delete", &["delete_context_item"]),
@@ -949,7 +959,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 9);
+        assert_eq!(starts, 10);
     }
 
     #[test]

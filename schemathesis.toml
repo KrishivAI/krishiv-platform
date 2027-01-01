@@ -332,6 +332,7 @@ include-name = [
   "POST /api/v1/w/{ws}/connections",
   "POST /api/v1/w/{ws}/connections/{con}:cdc-check",
   "POST /api/v1/w/{ws}/connections/{con}:cdc-script",
+  "POST /api/v1/w/{ws}/connections/{con}:test",
   "POST /api/v1/w/{ws}/connections/{con}/slots",
   "POST /api/v1/w/{ws}/context",
   "POST /api/v1/w/{ws}/dashboards",

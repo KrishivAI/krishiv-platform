@@ -163,6 +163,11 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'VALUES ({org}, {ws}, gen_random_uuid(), ''00000000-0000-4000-8000-0000000000a1'', ''x'', ''watched'', '
          '''active'', gen_random_uuid())',
          'updated_at = now()', false, NULL, false, NULL),
+        ('connection_tasks', 'org_id', 'workspace',
+         'INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id, '
+         'secret_version, connection_version, deadline, created_by) VALUES ({org}, {ws}, gen_random_uuid(), '
+         'gen_random_uuid(), ''test'', ''{}'', ''password'', gen_random_uuid(), 1, 1, now(), gen_random_uuid())',
+         'deadline = now()', false, NULL, false, NULL),
         ('storage_credentials', 'org_id', 'workspace',
          'INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, '
          'created_by) VALUES ({org}, {ws}, gen_random_uuid(), ''x'', ''x'', ''aws'', ''{}'', '
@@ -1378,6 +1383,10 @@ BEGIN
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by)
     SELECT org_id, workspace_id, gen_random_uuid(), id, 'shop', 'watched', 'active', created_by FROM connections;
+    INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id,
+                                  secret_version, connection_version, deadline, created_by)
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'test', '{}', 'password', gen_random_uuid(), 1, 1, now(),
+           created_by FROM connections;
     INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, created_by)
     SELECT org_id, workspace_id, gen_random_uuid(), 'spare', 'spare', kind, owner_id, 'db:5432/spare', created_by
     FROM connections;

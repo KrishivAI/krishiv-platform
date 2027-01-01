@@ -31,6 +31,8 @@ use uuid::Uuid;
 
 #[path = "connection_routes/cdc.rs"]
 mod cdc;
+#[path = "connection_routes/test_route.rs"]
+mod test_route;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
