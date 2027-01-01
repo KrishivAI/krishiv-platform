@@ -47,6 +47,11 @@ async function fillNew(page: Page) {
   return form;
 }
 
+/** The form has left the page. A closed dialog stays in it for a moment, hidden, and a role finds only what is shown. */
+async function closed(page: Page) {
+  await expect(page.locator("dialog textarea")).toHaveCount(0);
+}
+
 /** The value is nowhere a person, another page or a later visit could read it. */
 async function nowhere(page: Page) {
   const found = await page.evaluate((value) => {
@@ -101,6 +106,7 @@ test("New secret sends the value once, without a key, and keeps it nowhere", asy
   });
   expect(sent[0]?.request.headers()["idempotency-key"]).toBeUndefined();
   expect(stubs.sent.filter((s) => `${s.request.url()}${s.request.postData() ?? ""}`.includes(VALUE))).toHaveLength(1);
+  await closed(page);
   await nowhere(page);
 });
 
@@ -143,9 +149,9 @@ test("a refused value stays to be sent again, and is gone when the form closes",
   await form.getByRole("button", { name: "Create secret" }).click();
   await expect(form.getByRole("alert")).toContainText("You may not create secrets in this schema.");
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue(VALUE);
+  await expect(page.locator("dialog textarea")).toHaveCount(1);
   await form.getByRole("button", { name: "Cancel" }).click();
-  // The closing dialog is in the page for a moment more.
-  await expect(form).toHaveCount(0);
+  await closed(page);
   await nowhere(page);
   await page.getByRole("button", { name: "New secret" }).click();
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue("");
@@ -181,6 +187,7 @@ test("Replace value sends the new value with the secret's kind and host", async 
   expect(sent).toHaveLength(1);
   expect(sent[0]?.request.postDataJSON()).toEqual({ value: VALUE, kind: "git_credential", host: "github.com" });
   expect(sent[0]?.request.headers()["idempotency-key"]).toBeUndefined();
+  await closed(page);
   await nowhere(page);
 });
 
