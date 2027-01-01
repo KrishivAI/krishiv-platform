@@ -917,7 +917,7 @@ test("New asks what to run; a query is saved as a job of one step", async ({ pag
   await dialog.getByRole("button", { name: "A query" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\?new=query$/);
-  await expect(dialog.getByLabel("Query")).toBeFocused();
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
   await dialog.getByRole("button", { name: "Back" }).click();
   await expect(page).toHaveURL(/\?new=job$/);
   await dialog.getByRole("button", { name: "A query" }).click();
@@ -966,11 +966,11 @@ test("a refused query job keeps what was typed and says why; closing leaves the 
     },
   });
   const dialog = page.getByRole("dialog", { name: "New job" });
-  await dialog.getByLabel("Query").fill("SELECT 1");
+  await dialog.getByLabel("Query").fill("INSERT INTO stats SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("daily_device_stats");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog.getByRole("alert")).toContainText("A job named daily_device_stats exists.");
-  await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
+  await expect(dialog.getByLabel("Query")).toHaveValue("INSERT INTO stats SELECT 1");
   await page.keyboard.press("Escape");
   await page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave" }).click();
   await expect(dialog).toHaveCount(0);
@@ -1095,7 +1095,7 @@ for (const [what, status, error, to] of [
   test(`a session that is ${what} leads out of the New job window without a question`, async ({ page }) => {
     await open(page, "/w/acme/jobs?new=query", refused);
     const dialog = page.getByRole("dialog", { name: "New job" });
-    await dialog.getByLabel("Query").fill("SELECT 1");
+    await dialog.getByLabel("Query").fill("INSERT INTO stats SELECT 1");
     await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
     await dialog.getByRole("button", { name: "Create" }).click();
     await expect(page).toHaveURL(to);
@@ -1201,7 +1201,7 @@ for (const [how, at] of [
       await route.fulfill({ status: 201, json: CREATED });
     });
     const dialog = page.getByRole("dialog", { name: "New job" });
-    await dialog.getByLabel("Query").fill("SELECT 1");
+    await dialog.getByLabel("Query").fill("INSERT INTO stats SELECT 1");
     await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
     await dialog.getByRole("button", { name: "Create" }).click();
     if (how === "Escape") {
@@ -1230,7 +1230,7 @@ test("the window for a query asks before what is typed is lost; Stay keeps it", 
   const ask = page.getByRole("dialog", { name: "Leave without saving?" });
   // Nothing typed: it closes at once.
   await dialog.getByRole("button", { name: "A query" }).click();
-  await expect(dialog.getByLabel("Query")).toBeFocused();
+  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
   await expect(dialog).toHaveCount(0);
@@ -1346,7 +1346,7 @@ test("with one compute a new job runs on it, and nothing asks which", async ({ p
   await expect(runsOn.getByRole("combobox")).toHaveCount(0);
   await expect(runsOn.getByRole("button")).toHaveCount(0);
   await fitsEverywhere(page, dialog, { modal: true });
-  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Query", { exact: true }).fill("INSERT INTO stats SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
@@ -1400,7 +1400,7 @@ test("a new job follows the computes there are until the person chooses", async 
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
   await expect(runsOn).toHaveText("Runs on bi");
-  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Query", { exact: true }).fill("INSERT INTO stats SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
@@ -1447,7 +1447,7 @@ test("a new job is not sent when the computes cannot be read at the save", async
   const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
   const dialog = page.getByRole("dialog", { name: "New job" });
   await expect(dialog.getByRole("group", { name: "Runs on" })).toHaveText("Runs on etl-m");
-  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Query", { exact: true }).fill("INSERT INTO stats SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
   Object.assign(list, { status: 404, json: ERROR("KRISHIV_NOT_FOUND") });
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
@@ -1550,7 +1550,7 @@ test("a save does not take the answer of a read of the computes that was already
   const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
   const dialog = page.getByRole("dialog", { name: "New job" });
   await expect(dialog.getByRole("group", { name: "Runs on" })).toHaveText("Runs on etl-m");
-  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Query", { exact: true }).fill("INSERT INTO stats SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
   const free = await holdComputes(page, list);
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
@@ -1573,7 +1573,7 @@ async function fill(page: Page, from: string) {
     await page.getByLabel("Statement 1").fill("SELECT 1");
   } else {
     const dialog = page.getByRole("dialog", { name: "New job" });
-    await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+    await dialog.getByLabel("Query", { exact: true }).fill("INSERT INTO stats SELECT 1");
     await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
   }
 }

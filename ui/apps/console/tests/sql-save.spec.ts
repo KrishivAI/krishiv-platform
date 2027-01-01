@@ -10,6 +10,7 @@ import {
   CAPABILITIES_CREATE_JOB,
   COMPUTES,
   followLink,
+  job,
   MAY_CREATE_JOB,
   ME,
   NOW,
@@ -569,10 +570,14 @@ for (const width of [390, 1440])
   });
 
 test("what the job's page changed is said at the query, also when the job cannot be read again", async ({ page }) => {
-  const job = SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: Json };
+  // As the server answers it: its page shows all of it.
+  const triggers = [{ kind: "cron", expression: "30 6 * * 1-5", time_zone: "UTC" }];
+  const tasks = [{ key: "load", kind: "sql", statements: [SQL] }];
+  const whole = { ...job(NAME, []), id: "job_1", definition: { tasks, triggers } };
   const answers: Overrides = {
     ...SCHEDULING,
-    [`POST ${WS}/jobs/job_1:pause`]: { json: { ...job.json, paused: true } },
+    [`GET ${WS}/jobs/job_1`]: { json: whole },
+    [`POST ${WS}/jobs/job_1:pause`]: { json: { ...whole, paused: true } },
   };
   await stubApi(page, answers);
   await statements(page, {});

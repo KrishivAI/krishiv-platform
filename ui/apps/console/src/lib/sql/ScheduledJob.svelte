@@ -3,21 +3,25 @@
 <!-- When the query's job runs, as a link to that job. The job is read, so a schedule changed there is said as it is
      now; a job that is gone leaves the query free to be scheduled again. -->
 <script lang="ts">
-  import { createQuery, type Query } from "@tanstack/svelte-query";
+  import { untrack } from "svelte";
+  import { createQuery, useQueryClient, type Query } from "@tanstack/svelte-query";
   import { resolve } from "$app/paths";
   import { ApiError, workspaceIds } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { jobQuery } from "#lib/jobs/one.ts";
+  import type { Job } from "#lib/jobs/model.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
   import type { Made } from "./scheduled.ts";
 
   let { ws, made, ongone }: { ws: string; made: Made; ongone: () => void } = $props();
 
+  // Taken once: the page shows each job with its own part. When the query is left or its job is gone, `made` is nothing
+  // before this part is off the page, and a read that is told of something just then asks for these again.
+  const { job: id, ws: own } = untrack(() => made);
   const job = createQuery(() => {
-    // Taken now: a job found gone takes this link away, and its props with it, before the read has ended.
-    const [name, id, own] = [ws, made.job, made.ws];
+    const name = ws;
     const at = own ?? name;
     return {
       // Under the page's own name for the workspace, so what the job's pages change is read again here.
@@ -60,10 +64,13 @@
   $effect(() => {
     if (job.error instanceof ApiError && job.error.status === 404) ongone();
   });
+  const client = useQueryClient();
   const text = $derived.by(() => {
-    if (!job.data) return repeatText(made.expression, locale());
-    if (job.data.paused) return m.jobPaused();
-    const expression = job.data.definition.triggers?.[0]?.expression;
+    // Until it is read, and when it cannot be: what the job's page read last.
+    const now = job.data === undefined ? client.getQueryData<Job | null>(jobKeys.job(ws, id)) : job.data;
+    if (!now) return repeatText(made.expression, locale());
+    if (now.paused) return m.jobPaused();
+    const expression = now.definition.triggers?.[0]?.expression;
     return expression ? repeatText(expression, locale()) : m.jobByHand();
   });
 </script>
