@@ -30,6 +30,7 @@ use krishiv_platform_pipelines::seams::{
 use krishiv_platform_pipelines::{
     NOT_DEPLOYED, OWNER_DIFFERS, Pipelines, Progress, RUN_FAILED, RUN_UNAVAILABLE,
 };
+use krishiv_platform_store::restore::pipelines::MEMBER_MAY_RUN;
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -603,12 +604,7 @@ impl Runs for EngineRuns {
             sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT NOT EXISTS (SELECT 1 FROM compute_members m \
                  WHERE m.org_id = $1 AND m.workspace_id = $2 AND m.compute_id = $3 AND {MADE_US} <= $4 \
-                   AND (m.state NOT IN ('stopped', 'failed') OR m.backend_ref IS NOT NULL OR EXISTS ( \
-                     SELECT 1 FROM compute_events o WHERE o.org_id = m.org_id AND o.workspace_id = m.workspace_id \
-                       AND o.member_id = m.id AND o.reason = 'MemberObjectOrphaned' AND NOT EXISTS ( \
-                         SELECT 1 FROM compute_events g WHERE g.org_id = o.org_id \
-                           AND g.workspace_id = o.workspace_id AND g.member_id = o.member_id \
-                           AND g.reason = 'MemberOrphanRemoved' AND g.at >= o.at))))"
+                   AND {MEMBER_MAY_RUN})"
             )))
             .bind(subject.org_id)
             .bind(subject.workspace_id)

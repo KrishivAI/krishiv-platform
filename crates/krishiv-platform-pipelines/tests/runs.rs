@@ -45,6 +45,8 @@ use krishiv_platform_pipelines::{
     RUN_FAILED, RUN_LOST, RUN_STALE,
 };
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::restore::pipelines::{marked, start};
+use krishiv_platform_store::roles::Role;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
@@ -1408,6 +1410,15 @@ impl Running {
             .map_err(|e| e.message().to_owned())?;
         assert_eq!(fired.started, 0);
         Ok(fired.skipped.into_iter().map(|(_, why)| why).collect())
+    }
+
+    /// The administrator's word after a restore, as `platformd restore start-pipelines` gives it.
+    async fn confirm_stopped(&self) -> Fallible {
+        let mut owner = self.case.db.connect(Role::Owner).await?;
+        for pipeline in marked(&mut owner).await? {
+            assert!(start(&mut owner, &pipeline).await?);
+        }
+        Ok(())
     }
 
     async fn sql(&self, statement: &'static str) -> Fallible {

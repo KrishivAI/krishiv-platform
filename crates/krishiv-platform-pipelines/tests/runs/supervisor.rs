@@ -387,11 +387,57 @@ async fn a_restored_pipeline_starts_nothing_while_old_runs_may_still_write() -> 
     assert!(it.work.shop().asks.is_empty());
     assert_eq!(it.token().await?, 0);
 
-    it.sql("UPDATE pipelines SET writer_unproven = false")
-        .await?;
+    it.confirm_stopped().await?;
     step(&it, &lease).await?;
     step(&it, &lease).await?;
     assert_eq!(it.asked().await?, ["1 started"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_restored_pipeline_goes_on_once_its_old_runs_are_said_to_be_stopped() -> Fallible {
+    let it = Running::new().await?;
+    let old = it.started().await?;
+    // What a restore makes of a run that was at work.
+    it.sql(
+        "UPDATE updates SET state = 'cancelled', error_class = 'KRISHIV_RESTORED', ended_at = now()",
+    )
+    .await?;
+    it.sql("UPDATE pipelines SET writer_unproven = true")
+        .await?;
+    // The engine it ran on is gone, and nothing answers for it.
+    {
+        let mut shop = it.work.shop();
+        shop.runs.clear();
+        shop.stopped = true;
+    }
+    let next = it.queued().await?;
+    assert_ne!(old, next);
+    for _ in 0..3 {
+        it.step(next).await?;
+    }
+    assert_eq!(it.last("wait").await?, "writer_unproven");
+    assert_eq!(it.asked().await?, ["1 started"]);
+
+    it.confirm_stopped().await?;
+    assert_eq!(it.asked().await?, ["1 stopped"]);
+    // The compute of the next run is there.
+    it.work.shop().stopped = false;
+    for _ in 0..3 {
+        it.step(next).await?;
+    }
+    assert_eq!(it.asked().await?, ["1 stopped", "2 started"]);
+    let unsettled = it
+        .texts("SELECT id::text FROM updates WHERE ended_at IS NOT NULL AND settled_at IS NULL")
+        .await?;
+    assert!(unsettled.is_empty(), "the old run is settled");
+    let holds = it
+        .texts(
+            "SELECT h.update_id::text FROM dataset_holds h JOIN updates u ON u.id = h.update_id \
+             WHERE u.ended_at IS NOT NULL",
+        )
+        .await?;
+    assert!(holds.is_empty(), "its holds are gone");
     Ok(())
 }
 

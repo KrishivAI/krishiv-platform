@@ -1,72 +1,41 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* The overall state and when it was read, above the table. Only straight under the page: Monitoring has its own line. */
-.k-page > .hl-overall {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  margin-bottom: var(--space-4);
+/* The System page: what is wrong stands above the lists, and what the support asks for behind a press. */
+.sy-warn > .i {
+  color: var(--warn);
 }
-.k-page > .hl-checked {
-  color: var(--muted);
-  margin-bottom: var(--space-4);
-}
-/* The System health page: a table of parts whose cells hold several lines. `.hl-system` in front of the table's own
-   classes, so these rules win whatever order the two stylesheets load in. */
-.k-page .hl-system td {
-  height: auto;
-  white-space: normal;
-  vertical-align: top;
-  padding-block: 10px;
-}
-.k-page .hl-system td p {
-  margin: 4px 0 0;
-}
-.hl-system .hl-figures {
-  margin: 0;
-}
-.hl-system .hl-figures > div {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 8px;
-}
-.hl-system .hl-figures dt {
-  color: var(--muted);
-}
-.hl-system .hl-figures dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-}
-.hl-system code,
-.hl-unreachable code {
+.k-error code,
+.sy-unreachable code {
   overflow-wrap: anywhere;
 }
-.hl-facts {
-  margin-top: var(--space-4);
-}
-.hl-facts .muted {
-  margin: 12px 0 0;
-}
-.hl-passed {
-  margin-top: var(--space-4);
-}
-.hl-passed > summary {
-  display: list-item;
+.sy-support > summary {
   width: fit-content;
-  min-height: 44px;
+  min-height: 32px;
   align-content: center;
+  color: var(--muted);
   cursor: pointer;
-  font-weight: 600;
 }
-/* On a phone a row is a card: long text reads from the left, under its label. */
+.sy-support dl {
+  margin: var(--space-1) 0 0;
+}
+.sy-support dl > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-2);
+}
+.sy-support dt {
+  color: var(--muted);
+}
+.sy-support dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+/* The command that sets backups up, under the rows. */
+.sy-setup {
+  margin-top: var(--space-4);
+}
 @media (max-width: 767px) {
-  .k-page .hl-system td:not(.lead) {
-    display: block;
-    text-align: start;
-  }
-  .k-page .hl-system td:not(.lead)::before {
-    display: block;
-    margin-bottom: 4px;
+  .sy-support > summary {
+    min-height: 44px;
   }
 }

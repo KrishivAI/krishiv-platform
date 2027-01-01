@@ -14,7 +14,8 @@ use crate::backend::{AnyBackend, within};
 use crate::cause;
 use crate::store;
 
-/// How long the row of a sandbox that has ended is kept. Its usage is kept on.
+/// How long the row of a sandbox that has ended is kept, or longer when it names results that are still there. Its usage is
+/// kept on.
 const KEPT: SignedDuration = SignedDuration::from_hours(30 * 24);
 /// The most rows one sweep deletes.
 const DELETED_AT_ONCE: i64 = 1000;
