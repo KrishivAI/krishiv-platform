@@ -5,6 +5,7 @@
 // state and right is unit-tested without a page.
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/compute.ts";
+import { waitsForStart } from "./choose.ts";
 import { SERVED, type ServedPart } from "./served.ts";
 
 export { badgeClass } from "./badge.ts";
@@ -132,9 +133,6 @@ export function rights(c: Pick<Compute, "privileges">): { start: boolean; stop: 
   return { start: has("RUN") || has("MANAGE"), stop: has("MANAGE"), manage: has("MANAGE") };
 }
 
-/** The refusals that a person's Start lifts; the server keeps every other one. */
-const LIFTED_BY_START: readonly StartRefusal[] = ["stopped_by_user", "crash_loop"];
-
 /**
  * The one lifecycle action a row offers, or none: Start on a stopped or failed compute (Start itself lifts a
  * `stopped_by_user` and a `crash_loop` refusal, the others stay), Stop on one that runs or is on its way. A `registered`
@@ -145,7 +143,7 @@ export function rowAction(
 ): "start" | "stop" | null {
   const r = rights(c);
   if (c.state === "stopped" || c.state === "failed") {
-    const blocked = c.start_refusal != null && !LIFTED_BY_START.includes(c.start_refusal);
+    const blocked = c.start_refusal != null && !waitsForStart(c);
     return r.start && !blocked ? "start" : null;
   }
   if (c.state === "stopping") return null;

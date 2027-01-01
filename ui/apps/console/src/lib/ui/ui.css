@@ -1737,9 +1737,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     justify-content: space-between;
     text-align: right;
   }
-  /* A row with nothing to do has no Actions line: `.p-actions` stays in the cell with no button in it. */
-  .k-grid--cards td:empty,
-  .k-grid--cards td:has(> .p-actions):not(:has(> .p-actions > *)) {
+  /* A row with nothing to do has no Actions line. */
+  .k-grid--cards td:empty {
     display: none;
   }
   .k-grid--cards td::before {

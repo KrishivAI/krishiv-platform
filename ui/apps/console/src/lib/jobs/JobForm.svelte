@@ -5,6 +5,7 @@
      page of its own. Problems are held by JSON pointer (`form.ts`): the form's checks and the server's take the person
      to the same field, in the part that has it. -->
 <script lang="ts">
+  import type { IdIn } from "#lib/computes/queries.ts";
   import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { onMount, tick, type Snippet } from "svelte";
@@ -30,12 +31,14 @@
   let {
     values = $bindable(),
     ws,
+    idIn,
     title,
     lead,
     help,
     back,
     cancel,
     start,
+    unchosen,
     busy,
     readonly = false,
     error,
@@ -44,6 +47,8 @@
   }: {
     values: JobFormValues;
     ws: string;
+    /** Of a new job: the workspace it is saved in. */
+    idIn?: IdIn | undefined;
     title: string;
     lead?: string | undefined;
     help?: string | undefined;
@@ -52,6 +57,8 @@
     cancel: string;
     /** The step to open at, by its key, and its statement from 1: the one that broke a run. */
     start?: { step: string | null; statement: number };
+    /** Where a new job runs while nobody chose a compute, once that is known. */
+    unchosen?: string | undefined;
     busy: boolean;
     /** It is shown, not changed: a project deploys it. */
     readonly?: boolean;
@@ -235,7 +242,8 @@
         : first.saved
           ? em.summaryEvent()
           : repeatText(first.expression, locale());
-    return `${when} · ${computeText(values.compute)}`;
+    const runsOn = values.compute || unchosen;
+    return runsOn === undefined ? when : `${when} · ${computeText(runsOn)}`;
   });
 
   showSection("right", () =>
@@ -250,6 +258,7 @@
         <JobPart
           bind:values
           {ws}
+          {idIn}
           part={shown}
           {problems}
           disabled={busy || readonly}

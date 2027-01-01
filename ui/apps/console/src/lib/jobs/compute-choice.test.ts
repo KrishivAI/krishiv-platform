@@ -40,6 +40,7 @@ describe("the compute choices", () => {
 
 it.each([
   ["auto", "Automatic"],
+  ["", "Automatic"],
   ["shared:etl", "etl"],
   ["job:small", "small, made for each run"],
   ["later-form", "later-form"],

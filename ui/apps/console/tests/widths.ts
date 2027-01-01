@@ -26,7 +26,7 @@ function partProblems(part: Locator): Promise<string[]> {
     const wide = document.documentElement;
     if (wide.scrollWidth > wide.clientWidth) out.push(`scrolls sideways: ${wide.scrollWidth} > ${wide.clientWidth}`);
     const texts: { el: Element; r: DOMRect; row: Element | null | undefined; seen: DOMRect }[] = [];
-    // A long form's buttons stay at the bottom of the window and it scrolls under them (FormPage): no fault.
+    // A long form's buttons stay at the bottom of the window and it scrolls under them (FormPage, the job form): no fault.
     // At the end of the page the bar ends with its form, and lies over nothing.
     // A page's main button on a phone stands in a bar above the menu, and the page ends above it.
     // So does a page over its bar of buttons on a phone (PageHead's `bar`), until the page is at its end.

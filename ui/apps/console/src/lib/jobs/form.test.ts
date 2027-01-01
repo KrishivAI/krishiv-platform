@@ -88,8 +88,9 @@ describe("jobForm and definitionOf", () => {
     const v = form((v) => v.tasks[0]?.statements.push("  "));
     expect(definitionOf(v).tasks[0]?.statements).toEqual(["SELECT 1", "SELECT 2"]);
   });
-  it("start a new job with one SQL task, no schedule and the automatic compute", () => {
-    expect(emptyJobForm()).toMatchObject({ tasks: [{ key: "main", kind: "sql" }], triggers: [], compute: "auto" });
+  it("start a new job with one SQL task, no schedule and no compute chosen yet", () => {
+    expect(emptyJobForm()).toMatchObject({ tasks: [{ key: "main", kind: "sql" }], triggers: [], compute: "" });
+    expect(definitionOf(emptyJobForm()).compute).toBe("auto");
   });
 });
 

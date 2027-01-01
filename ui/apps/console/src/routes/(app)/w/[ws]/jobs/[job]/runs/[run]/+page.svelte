@@ -18,6 +18,7 @@
   import { badgeClass } from "#lib/computes/badge.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
+  import { sameSession } from "#lib/person.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as runText from "#lib/i18n/gen/jobs-run.ts";
@@ -144,6 +145,7 @@
   let againAsked: { of: string; parameters: Record<string, string> } | undefined;
   const again = createMutation(() => ({
     mutationFn: async ({ ws, run }: Of) => {
+      const same = sameSession();
       const of = JSON.stringify([ws, run.id]);
       if (againAsked?.of !== of) {
         const job = await client.fetchQuery({ ...jobQuery(ws, run.job_id), staleTime: 0 });
@@ -151,6 +153,8 @@
         const parameters = Object.fromEntries(
           Object.entries(run.parameters).filter(([name]) => Object.hasOwn(declared, name)),
         );
+        // The read took time: another tab may have signed somebody else in.
+        await same();
         againAsked = { of, parameters };
       }
       const { parameters } = againAsked;

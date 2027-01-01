@@ -87,6 +87,8 @@ test("after a save the list shows the new value (the whole compute branch is rea
 
 test("a 412 from a start between the open and the save is sent again on the new version", async ({ page }) => {
   await open(page, "/w/acme/computes/etl-m/edit");
+  // The page has read the compute: only a read after this meets the other change.
+  await expect(page.getByLabel("Queries at once", { exact: true })).toHaveValue("8");
   await sequence(page, "GET", [{ json: { ...ETL, state: "stopped", generation: 9 } }]);
   const patches = await sequence(page, "PATCH", [CONFLICT, { json: { ...ETL, idle_timeout: null, generation: 10 } }]);
   await page.getByRole("radio", { name: /^Never/ }).check();
@@ -100,6 +102,8 @@ test("a 412 from a change to the same field keeps what was typed, names their va
   page,
 }) => {
   await open(page, "/w/acme/computes/etl-m/edit");
+  // The page has read the compute: only a read after this meets the other change.
+  await expect(page.getByLabel("Queries at once", { exact: true })).toHaveValue("8");
   await sequence(page, "GET", [{ json: { ...ETL, idle_timeout: 3600, generation: 9 } }]);
   const patches = await sequence(page, "PATCH", [CONFLICT, { json: { ...ETL, idle_timeout: null, generation: 10 } }]);
   await page.getByRole("radio", { name: /^Never/ }).check();
@@ -121,13 +125,14 @@ test("a 412 from a change to a field this person did not touch shows it, and the
   page,
 }) => {
   await open(page, "/w/acme/computes/etl-m/edit");
+  // The page has read the compute: only a read after this meets the other change.
+  await expect(page.getByLabel("Queries at once", { exact: true })).toHaveValue("8");
   const theirs = { ...ETL, limits: { ...ETL.limits, concurrency: 12 }, generation: 9 };
   await sequence(page, "GET", [{ json: theirs }]);
   const patches = await sequence(page, "PATCH", [
     CONFLICT,
     { json: { ...theirs, idle_timeout: null, generation: 10 } },
   ]);
-  await expect(page.getByLabel("Queries at once", { exact: true })).toHaveValue("8");
   await page.getByRole("radio", { name: /^Never/ }).check();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toHaveText(

@@ -11,6 +11,10 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import * as m from "#lib/i18n/gen/jobs-new.ts";
+  import { newJobCompute } from "#lib/computes/only.ts";
+  import { addressOf, usableComputesNow } from "#lib/computes/at-save.ts";
+  import { savingTo } from "#lib/computes/saving.ts";
+  import { samePerson } from "#lib/person.ts";
   import { leavesSession } from "#lib/session-over.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
@@ -76,28 +80,39 @@
 
   // Back and Escape work while the job is saved. Its page then opens only for someone who still waits for it here.
   let left = false;
+  let idIn = $state.raw(savingTo());
+  // The draft is this person's: another tab of the browser may sign somebody else in.
+  let same = samePerson();
+  $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
   onDestroy(() => (left = true));
   const create = createMutation(() => ({
-    mutationFn: async (ws: string) => {
+    // `to` is the workspace of the click: another one may be open once the computes are read.
+    mutationFn: async (to: string) => {
       const sent = $state.snapshot(values);
-      return body(
+      const id = await idIn(to);
+      if (sent.compute === "") sent.compute = newJobCompute(await usableComputesNow(client, to, id));
+      await same();
+      const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
-          params: { path: { ws } },
+          params: { path: { ws: id } },
           body: { name: sent.name.trim(), definition: definitionOf(sent) },
         }),
       );
+      return { job, at: await addressOf(to, id) };
     },
-    onSuccess: async (job: { id: string }, ws: string) => {
-      await client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+    onSuccess: async ({ job, at }, to) => {
+      await client.invalidateQueries({ queryKey: jobKeys.jobs(to) });
       if (left) return;
-      if (view !== "query") {
+      if (view !== "query" || to !== page.params.ws) {
         // Saved: the window starts empty the next time, so that the same job is not made twice.
         values = empty();
         tried = false;
+        idIn = savingTo();
+        same = samePerson();
         return;
       }
       passing = true;
-      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: job.id }));
+      await goto(resolve("/(app)/w/[ws]/jobs/[job]", { ws: at, job: job.id }));
     },
   }));
 
@@ -189,6 +204,7 @@
         <div class="jb-grid">
           <ComputeSelect
             {ws}
+            {idIn}
             id="{id}-c"
             value={values.compute}
             problem={problems["/definition/compute"]}

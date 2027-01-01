@@ -14,6 +14,7 @@ export const nameNeeded = (): string => msg("sql-save", "nameNeeded", "Give the 
 export const nameLong = (): string => msg("sql-save", "nameLong", "A name is at most 128 characters.");
 export const adminOnly = (): string => msg("sql-save", "adminOnly", "Only an admin can save queries for now. Your text stays in this page.");
 export const saveFailed = (): string => msg("sql-save", "saveFailed", "The query was not saved. Try again.");
+export const saveWhere = (): string => msg("sql-save", "saveWhere", "The query was not saved: the console could not check where to save it. Close this window, then save again.");
 export const namesTaken = (): string => msg("sql-save", "namesTaken", "Queries with this name exist already. Choose another name.");
 export const scheduleTitle = (): string => msg("sql-save", "scheduleTitle", "Schedule the query");
 export const schedule = (): string => msg("sql-save", "schedule", "Schedule");
@@ -22,6 +23,7 @@ export const emptyText = (): string => msg("sql-save", "emptyText", "The query h
 export const jobNameTaken = (): string => msg("sql-save", "jobNameTaken", "A job with this name exists already. Choose another name.");
 export const scheduleRefused = (): string => msg("sql-save", "scheduleRefused", "You are not allowed to create jobs. Ask an admin.");
 export const scheduleFailed = (): string => msg("sql-save", "scheduleFailed", "The query was not scheduled. Try again.");
+export const scheduleWhere = (): string => msg("sql-save", "scheduleWhere", "The query was not scheduled: the console could not check where to make the job. Close this window, then schedule it again.");
 export const queries = (): string => msg("sql-save", "queries", "Queries and notebooks");
 export const newQuery = (): string => msg("sql-save", "newQuery", "New query");
 export const queriesNone = (): string => msg("sql-save", "queriesNone", "No saved queries yet.");

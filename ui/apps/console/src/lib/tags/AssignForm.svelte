@@ -5,6 +5,7 @@
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { lookupQuery } from "#lib/catalog/objects.ts";
+  import { sameSession } from "#lib/person.ts";
   import * as m from "#lib/i18n/gen/tags-assign.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
@@ -91,8 +92,11 @@
 
   const save = createMutation(() => ({
     mutationFn: async (asked: Asked) => {
+      const same = sameSession();
       const on = await target(asked);
-      return on ? assignTag(ws, tag.id, on, asked.body) : undefined;
+      if (!on) return undefined;
+      if (!fixed) await same();
+      return assignTag(ws, tag.id, on, asked.body);
     },
     onSuccess: (now: TagAssignment | undefined) => {
       if (!now) return;

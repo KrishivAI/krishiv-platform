@@ -4,7 +4,20 @@
 // test "create a two-task job with a daily schedule; the next-five-times preview matches the time zone", the
 // server's problems at their fields, and an edit that sends only what changed with `If-Match`.
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES_CREATE_JOB, DAILY, job, JOBS, NOW, stubApi, type Overrides } from "./stubs";
+import { ERROR } from "./auth-helpers";
+import {
+  CAPABILITIES_CREATE_JOB,
+  COMPUTES,
+  DAILY,
+  job,
+  followLink,
+  JOBS,
+  ME,
+  NOW,
+  stubApi,
+  WORKSPACES,
+  type Overrides,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 async function open(page: Page, path: string, overrides: Overrides = {}) {
@@ -791,6 +804,30 @@ test("a job that runs as someone else: Save asks, then sends the change as the c
   expect(patches[1]).toMatchObject({ run_as: "m-1", definition: { tasks: [{ retries: 2 }, { retries: 1 }] } });
 });
 
+test("Save and run as me sends nothing once another person is signed in", async ({ page }) => {
+  const at = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs";
+  const overrides: Overrides = {
+    ...EDIT,
+    [`GET ${at}/daily_device_stats`]: {
+      json: { ...DAILY, run_as: { kind: "person", id: "usr_priya", name: "Priya Shah" } },
+    },
+    [`PATCH ${at}/job_daily_device_stats`]: { status: 403, json: ERROR("KRISHIV_JOB_RUN_AS_NOT_ALLOWED") },
+  };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", overrides);
+  await card(page, "extract").click();
+  await tries(page, "2");
+  await save(page).click();
+  const mine = page.getByRole("dialog", { name: "Run this job as you?" }).getByRole("button", {
+    name: "Save and run as me",
+  });
+  await expect(mine).toBeVisible();
+  const asked = await other(page);
+  await mine.click();
+  await expect.poll(asked).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  expect(stubs.sent.filter((s) => s.method === "PATCH")).toHaveLength(1);
+});
+
 test("a schedule is picked without cron, and a problem in a closed part opens it", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs/new", {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { status: 201, json: CREATED },
@@ -1280,4 +1317,406 @@ test("what happens while the last run is going is under More options, and is sen
   const patch = stubs.sent.find((s) => s.method === "PATCH");
   const sent = patch?.request.postDataJSON() as { definition: { triggers: { overlap: string }[] } };
   expect(sent.definition.triggers.map((t) => t.overlap)).toEqual(["queue"]);
+});
+
+/** One compute to choose, beside one that the server made for a run. */
+const ONE_COMPUTE: Overrides = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": {
+    json: {
+      items: COMPUTES.items.flatMap((c) =>
+        c.name === "etl-m"
+          ? [c]
+          : c.name === "bi"
+            ? [{ ...c, name: "job-0193a5b0c1d27e4f8193a5b0c1d27e4f", kind: "job" }]
+            : [],
+      ),
+    },
+  },
+};
+const POST_JOB: Overrides = {
+  "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { status: 201, json: CREATED },
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_nightly_stats": { json: CREATED },
+};
+
+test("with one compute a new job runs on it, and nothing asks which", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/jobs?new=query", { ...ONE_COMPUTE, ...POST_JOB });
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  const runsOn = dialog.getByRole("group", { name: "Runs on" });
+  await expect(runsOn).toHaveText("Runs on etl-m");
+  await expect(runsOn.getByRole("combobox")).toHaveCount(0);
+  await expect(runsOn.getByRole("button")).toHaveCount(0);
+  await fitsEverywhere(page, dialog, { modal: true });
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+  expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:etl-m" } });
+});
+
+test("with one compute the job editor fills it in, which is no change to ask about", async ({ page }) => {
+  await open(page, "/w/acme/jobs/new", ONE_COMPUTE);
+  await expect(page.getByRole("group", { name: "Runs on" })).toHaveText("Runs on etl-m");
+  await page.getByRole("link", { name: "Cancel", exact: true }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+});
+
+test("with one compute a saved job keeps where it runs until the person moves it", async ({ page }) => {
+  const saved = { ...DAILY, definition: { ...DAILY.definition, compute: "job:S" } };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    ...ONE_COMPUTE,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats": { json: saved },
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      json: { ...saved, current_version: 4, version: 8 },
+    },
+  });
+  const runsOn = page.getByRole("group", { name: "Runs on" });
+  await expect(runsOn.getByText("S, made for each run")).toBeVisible();
+  await expect(page.getByText("Your change is not saved yet")).toHaveCount(0);
+  await runsOn.getByRole("button", { name: "Run on etl-m" }).press("Enter");
+  await expect(runsOn).toHaveText("Runs on etl-m");
+  await expect(runsOn.getByText("etl-m")).toBeFocused();
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_daily_device_stats$/);
+  const patch = stubs.sent.find((s) => s.method === "PATCH");
+  expect(patch?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:etl-m" } });
+});
+
+const COMPUTES_PATH = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes";
+/** One compute, which may start: `bi` of the stub was stopped by a person. */
+const only = (name: string) => ({
+  json: { items: COMPUTES.items.filter((c) => c.name === name).map((c) => ({ ...c, start_refusal: null })) },
+});
+
+test("a new job follows the computes there are until the person chooses", async ({ page }) => {
+  const list = only("etl-m");
+  const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  const runsOn = dialog.getByRole("group", { name: "Runs on" });
+  await expect(runsOn).toHaveText("Runs on etl-m");
+  // It is deleted and another one is there; the window reads the list again when the person comes back to it.
+  list.json = only("bi").json;
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(runsOn).toHaveText("Runs on bi");
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+  expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:bi" } });
+});
+
+test("the job editor says where the job will run also when a step is open before the computes are read", async ({
+  page,
+}) => {
+  let read = () => {};
+  const held = new Promise<void>((done) => (read = done));
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
+    ...ONE_COMPUTE,
+    ...POST_JOB,
+  });
+  await page.route(
+    (url) => url.pathname === COMPUTES_PATH,
+    async (route) => {
+      await held;
+      await route.fallback();
+    },
+  );
+  await page.goto("/w/acme/jobs/new");
+  await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("nightly_stats");
+  await page.getByRole("button", { name: "Add a step" }).click();
+  await page.getByLabel("Statement 1").fill("SELECT 1");
+  const row = page.getByRole("main").getByRole("listitem").filter({ hasText: "Settings" });
+  await expect(row).toContainText("Every day");
+  await expect(row).not.toContainText("Automatic");
+  read();
+  await expect(row).toContainText("etl-m");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+  expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:etl-m" } });
+});
+
+test("a new job is not sent when the computes cannot be read at the save", async ({ page }) => {
+  // After a 404 the name in the address may be another workspace's: the job must not go there.
+  const list: Overrides[string] = { ...only("etl-m") };
+  const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  await expect(dialog.getByRole("group", { name: "Runs on" })).toHaveText("Runs on etl-m");
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  Object.assign(list, { status: 404, json: ERROR("KRISHIV_NOT_FOUND") });
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toEqual([]);
+});
+
+test("a new job is offered the computes of its own workspace when the name goes to another one", async ({ page }) => {
+  const [acme, beta] = WORKSPACES.items;
+  const theirs = `/api/v1/w/${beta?.id}/computes`;
+  const listed: Overrides[string] = { json: WORKSPACES };
+  const jobs: Overrides[string] = { json: JOBS };
+  const stubs = await open(page, "/w/acme/jobs/new", {
+    ...POST_JOB,
+    "GET /api/v1/org/workspaces": listed,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": jobs,
+    [`GET ${theirs}`]: { json: { items: only("etl-m").json.items.map((c) => ({ ...c, name: "theirs" })) } },
+  });
+  const runsOn = page.getByLabel("Runs on");
+  await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
+  // A read answered 404 makes the page look the names up anew: acme is the other workspace now.
+  Object.assign(listed, {
+    json: {
+      items: [
+        { ...acme, name: "acme-old" },
+        { ...beta, name: "acme" },
+      ],
+    },
+  });
+  Object.assign(jobs, { status: 404, json: ERROR("KRISHIV_NOT_FOUND") });
+  const names = () => stubs.sent.filter((s) => s.path === "/api/v1/org/workspaces").length;
+  const reads = () => stubs.sent.filter((s) => s.path === COMPUTES_PATH).length;
+  const [before, read] = [names(), reads()];
+  for (const later of [60_000, 120_000]) {
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + later));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+    await expect.poll(names).toBeGreaterThan(before);
+  }
+  await expect.poll(reads).toBeGreaterThan(read);
+  await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
+  await expect(runsOn.getByRole("option", { name: "theirs" })).toHaveCount(0);
+});
+
+test("with one compute on an engine before 0.4.0 a new job stays automatic, and the list is there", async ({
+  page,
+}) => {
+  const old = { json: { items: only("etl-m").json.items.map((c) => ({ ...c, engine_version: "0.3.2" })) } };
+  await open(page, "/w/acme/jobs?new=query", { [`GET ${COMPUTES_PATH}`]: old });
+  const runsOn = page.getByRole("dialog", { name: "New job" }).getByRole("combobox", { name: "Runs on" });
+  await expect(runsOn).toHaveValue("auto");
+  await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
+});
+
+test("the button that moves a job to a compute with the longest name fits", async ({ page }) => {
+  const saved = { ...DAILY, definition: { ...DAILY.definition, compute: "job:S" } };
+  const name = "w".repeat(63);
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    [`GET ${COMPUTES_PATH}`]: { json: { items: only("etl-m").json.items.map((c) => ({ ...c, name })) } },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats": { json: saved },
+  });
+  const runsOn = page.getByRole("group", { name: "Runs on" });
+  await expect(runsOn.getByRole("button", { name: `Run on ${name}` })).toBeVisible();
+  // The settings stand in the right section, closed below 1200 px until the person opens it: closed and opened here.
+  const section = page.getByRole("button", { name: "Right section" });
+  await section.click();
+  await expect(runsOn).toBeHidden();
+  await section.click();
+  await fitsEverywhere(page, runsOn);
+});
+
+test("a saved job that names the compute in another case runs on it already: nothing to move", async ({ page }) => {
+  const saved = { ...DAILY, definition: { ...DAILY.definition, compute: "shared:ETL-M" } };
+  await open(page, "/w/acme/jobs/daily_device_stats/edit", {
+    ...EDIT,
+    ...ONE_COMPUTE,
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/daily_device_stats": { json: saved },
+  });
+  const runsOn = page.getByRole("group", { name: "Runs on" });
+  await expect(runsOn).toHaveText("Runs on ETL-M");
+  await expect(runsOn.getByRole("button")).toHaveCount(0);
+});
+
+/** Holds each read of the computes from now on; `free(i)` answers the i-th with the list as it was when it was asked. */
+async function holdComputes(page: Page, list: { json: unknown }) {
+  const free: (() => void)[] = [];
+  await page.route(
+    (url) => url.pathname === COMPUTES_PATH,
+    async (route) => {
+      const json = list.json;
+      await new Promise<void>((done) => free.push(done));
+      await route.fulfill({ json: json as object });
+    },
+  );
+  return free;
+}
+
+test("a save does not take the answer of a read of the computes that was already on its way", async ({ page }) => {
+  const list = only("etl-m");
+  const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+  const dialog = page.getByRole("dialog", { name: "New job" });
+  await expect(dialog.getByRole("group", { name: "Runs on" })).toHaveText("Runs on etl-m");
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+  await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  const free = await holdComputes(page, list);
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect.poll(() => free.length).toBe(1);
+  list.json = only("bi").json;
+  await dialog.getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => free.length).toBe(2);
+  for (const answer of free) answer();
+  await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
+  const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+  expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "shared:bi" } });
+});
+
+/** Fills the window or the page of a new job. */
+async function fill(page: Page, from: string) {
+  if (from.endsWith("new")) {
+    await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("nightly_stats");
+    await page.getByRole("button", { name: "Add a step" }).click();
+    await page.getByLabel("Statement 1").fill("SELECT 1");
+  } else {
+    const dialog = page.getByRole("dialog", { name: "New job" });
+    await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
+    await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
+  }
+}
+
+for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
+  test(`a job saved at ${from} stays in its workspace when another one is opened meanwhile`, async ({ page }) => {
+    const list = only("etl-m");
+    const stubs = await open(page, from, { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+    await fill(page, from);
+    const free = await holdComputes(page, list);
+    await (from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true })).click();
+    await expect.poll(() => free.length).toBe(1);
+    // The browser's Back, or a second click. The form asks first, as its job is not saved yet.
+    const gone = followLink(page, "/w/beta");
+    await page.getByRole("button", { name: "Leave", exact: true }).click();
+    await gone;
+    const answer = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/jobs"));
+    free[0]!();
+    expect((await answer).ok()).toBe(true);
+    // Time for a move to the job, which must not come.
+    await page.waitForTimeout(500);
+    await stubs.settled();
+    await expect(page).toHaveURL(/\/w\/beta$/);
+    const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+    expect(posts.map((s) => s.path)).toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs"]);
+  });
+
+/** From now on somebody else is signed in, as after a sign-in in another tab. Returns how often that was asked. */
+async function other(page: Page): Promise<() => number> {
+  let asked = 0;
+  await page.route(
+    (url) => url.pathname === "/api/v1/me",
+    (route) => {
+      asked++;
+      return route.fulfill({ json: { ...ME, id: "usr_ben", name: "Ben Ito" } });
+    },
+  );
+  return () => asked;
+}
+
+for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
+  test(`a job saved at ${from} is not made once another person is signed in`, async ({ page }) => {
+    const list = only("etl-m");
+    const stubs = await open(page, from, { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+    await fill(page, from);
+    const free = await holdComputes(page, list);
+    await (from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true })).click();
+    await expect.poll(() => free.length).toBe(1);
+    const asked = await other(page);
+    free[0]!();
+    await expect.poll(asked).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toEqual([]);
+  });
+
+for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
+  test(`a job saved at ${from} opens in its own workspace when the name goes to another one`, async ({ page }) => {
+    const id = "ws_01jde6x3rgf8xsrbaebxn7q37a";
+    const list = only("etl-m");
+    await open(page, from, { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+    await fill(page, from);
+    const free = await holdComputes(page, list);
+    await (from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true })).click();
+    await expect.poll(() => free.length).toBe(1);
+    // Acme is the other one now, and nothing has told the page.
+    const [acme, beta] = WORKSPACES.items;
+    const items = [
+      { ...acme, name: "acme-old" },
+      { ...beta, name: "acme" },
+    ];
+    const names = "/api/v1/org/workspaces";
+    await page.route(
+      (url) => url.pathname === names,
+      (route) => route.fulfill({ json: { items } }),
+    );
+    for (const answer of free) answer();
+    await expect(page).toHaveURL(new RegExp(`/w/${id}/jobs/job_nightly_stats$`));
+  });
+
+for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
+  test(`a job written at ${from} is saved in its workspace on a second try, when the name has moved`, async ({
+    page,
+  }) => {
+    const id = "ws_01jde6x3rgf8xsrbaebxn7q37a";
+    const stubs = await open(page, from, { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: only("etl-m") });
+    await fill(page, from);
+    const [acme, beta] = WORKSPACES.items;
+    const items = [
+      { ...acme, name: "acme-old" },
+      { ...beta, name: "acme" },
+    ];
+    await page.route(
+      (url) => url.pathname === "/api/v1/org/workspaces",
+      (route) => route.fulfill({ json: { items } }),
+    );
+    // The first try fails, and its 404 makes the page forget the names it holds.
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    const computes = (url: URL) => url.pathname === COMPUTES_PATH;
+    await page.route(computes, (route) => route.fulfill({ status: 404, json: ERROR("KRISHIV_NOT_FOUND") }));
+    const create = () =>
+      from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true });
+    const refused = page.waitForResponse((r) => computes(new URL(r.url())) && r.status() === 404);
+    await create().click();
+    await refused;
+    await expect(create()).toBeEnabled();
+    await page.unroute(computes);
+    await create().click();
+    await expect(page).toHaveURL(new RegExp(`/w/${id}/jobs/job_nightly_stats$`));
+    const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+    expect(posts.map((s) => s.path)).toEqual([`/api/v1/w/${id}/jobs`]);
+  });
+
+const CHOICES = [
+  ["waits for a person to start it", { start_refusal: "stopped_by_user" }],
+  ["is a registered server", { backend: "registered" }],
+] as const;
+for (const [why, change] of CHOICES)
+  test(`the only compute is a choice while it ${why}`, async ({ page }) => {
+    const stopped = { json: { items: only("etl-m").json.items.map((c) => ({ ...c, ...change })) } };
+    const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: stopped });
+    await fill(page, "?new=query");
+    const runsOn = page.getByRole("dialog", { name: "New job" }).getByRole("combobox", { name: "Runs on" });
+    await expect(runsOn).toHaveValue("auto");
+    await expect(runsOn.getByRole("option", { name: "etl-m" })).toBeAttached();
+    await page.getByRole("button", { name: "Create", exact: true }).click();
+    await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
+    const post = stubs.sent.find((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+    expect(post?.request.postDataJSON()).toMatchObject({ definition: { compute: "auto" } });
+  });
+
+test("a refusal of the only compute takes the focus and is read with it", async ({ page }) => {
+  const problem = "no such compute";
+  await open(page, "/w/acme/jobs?new=query", {
+    [`GET ${COMPUTES_PATH}`]: only("etl-m"),
+    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": {
+      status: 400,
+      json: ERROR("KRISHIV_JOB_DEFINITION_INVALID", [{ field: "/definition/compute", problem }]),
+    },
+  });
+  await fill(page, "?new=query");
+  await page.getByRole("button", { name: "Create", exact: true }).click();
+  const runsOn = page.getByRole("dialog", { name: "New job" }).getByRole("group", { name: "Runs on" });
+  await expect(runsOn).toHaveAccessibleDescription(problem);
+  await expect(runsOn.getByText("etl-m")).toBeFocused();
+  await expect(runsOn.getByText("etl-m")).toHaveAccessibleDescription(problem);
 });

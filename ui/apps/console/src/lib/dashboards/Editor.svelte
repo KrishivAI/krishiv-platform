@@ -10,6 +10,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { runsSql } from "#lib/computes/only.ts";
   import { usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
@@ -89,7 +90,8 @@
   // ---- The rows: the saved dashboard's own run, and a run of its own for each query that is not saved yet ----
   const queries = createQuery(() => savedQueriesQuery(ws));
   const usable = createQuery(() => usableComputesQuery(ws));
-  const names = $derived(usable.data?.items.map((c) => c.name) ?? []);
+  const computes = $derived(usable.data?.items.filter(runsSql) ?? []);
+  const names = $derived(computes.map((c) => c.name));
   const compute = $derived(computeOf(d, names));
   /** It names the version, so that a newer one, which may have other queries and another compute, starts nothing. */
   const request = $derived({ ...runBody(readChoices(new URLSearchParams(), savedD)), version: saved.version });
@@ -468,7 +470,7 @@
       <BoardSettings
         {doc}
         {d}
-        computes={names}
+        computes={computes.map((c) => c.name)}
         queries={queries.data}
         {change}
         addPanel={() => add({ type: "table" }, { type: "saved_query", name: "" })}

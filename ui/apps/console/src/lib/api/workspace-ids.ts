@@ -24,6 +24,8 @@ export class WorkspaceIds {
   #now: () => number;
   #names: Promise<ReadonlyMap<string, string>> | undefined;
   #readAt = 0;
+  /** Each name's ids by all the lists that were read: a name can become another workspace's. */
+  #all = new Map<string, Set<string>>();
 
   constructor(read: () => Promise<readonly Named[]>, now: () => number = Date.now) {
     this.#read = read;
@@ -52,6 +54,12 @@ export class WorkspaceIds {
     return before + encodeURIComponent(await this.idOf(decodeURIComponent(segment))) + path.slice(found.length);
   }
 
+  /** Whether a request by `ws`, a name or an id, can have gone to workspace `id`: by one of the lists read so far, as
+   *  each request went by one of them. Asks nothing. */
+  stoodFor(ws: string, id: string): boolean {
+    return ws === id || !!this.#all.get(ws)?.has(id);
+  }
+
   /** The next name is looked up anew: the session ended, or a workspace was made, renamed or deleted. */
   forget(): void {
     this.#names = undefined;
@@ -65,7 +73,10 @@ export class WorkspaceIds {
   #list(): Promise<ReadonlyMap<string, string>> {
     if (this.#names) return this.#names;
     this.#readAt = this.#now();
-    const names = this.#read().then((items) => new Map(items.map((w) => [w.name, w.id])));
+    const names = this.#read().then((items) => {
+      for (const w of items) this.#all.set(w.name, (this.#all.get(w.name) ?? new Set()).add(w.id));
+      return new Map(items.map((w) => [w.name, w.id]));
+    });
     this.#names = names;
     // A failed read is not kept; its callers get the error.
     names.catch(() => {
