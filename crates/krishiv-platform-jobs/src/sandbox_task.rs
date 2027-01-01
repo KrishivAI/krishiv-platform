@@ -421,7 +421,11 @@ impl Attempt<'_> {
     }
 
     /// [`ended_late`] for this attempt. While the time that an answer of the database took decides it, the database is
-    /// asked again, a few times; what stays open then counts for the task.
+    /// asked again, a few times.
+    ///
+    /// What stays open then counts for the task. The code's end is a time of the sandbox's host and the attempt's start
+    /// one of the database, so nothing tells the two apart more finely than the database's quickest answer took: an end
+    /// that is later than the timeout by less than that is accepted.
     async fn ended_late(&mut self, view: &SandboxView) -> Result<bool, Stop> {
         let (executor, claim) = (self.task.executor, self.claim);
         for _ in 0..ASK_AGAIN {
@@ -442,7 +446,7 @@ impl Attempt<'_> {
     async fn look(&mut self, key: SandboxKey) -> Result<Option<SandboxView>, Stop> {
         loop {
             match self.held.renewing(self.task.sandboxes.get(key)).await? {
-                Ok(view) => return Ok(Some(view)),
+                Ok(view) => return Ok(Some(seen(view))),
                 Err(e) if e.code() == ErrorCode::NotFound => return Ok(None),
                 Err(e) => self.again(&e).await?,
             }
@@ -626,6 +630,15 @@ fn timed_out() -> End {
     })
 }
 
+/// `view`, as it just came. Code that ended at a time that nobody noted had ended by now: however long the rest takes
+/// from here on, it does not make the end later.
+fn seen(mut view: SandboxView) -> SandboxView {
+    if view.end.is_some() && view.finished_at.is_none() {
+        view.finished_at = Some(Timestamp::now());
+    }
+    view
+}
+
 /// Whether the sandbox's code ended by itself at least `ago` ago.
 fn ended_before(view: &SandboxView, ago: Duration) -> bool {
     let itself = matches!(
@@ -710,7 +723,7 @@ impl Limit {
 }
 
 /// Whether the code ran on past a timeout that passed `over` ago, while nobody held the attempt. An end at an unknown
-/// time counts as late; how code ended that nobody knows the end of stays unknown.
+/// time counts from when it was [`seen`]; how code ended that nobody knows the end of stays unknown.
 fn ended_late(view: &SandboxView, over: Duration) -> bool {
     !over.is_zero()
         && view.end.is_some_and(|end| end != ProcessEnd::Unknown)
@@ -798,6 +811,38 @@ mod tests {
         assert_eq!(bounds(limit.narrowed(&slower)), (seconds(63), seconds(65)));
     }
 
+    fn exited(finished_at: Option<Timestamp>) -> SandboxView {
+        SandboxView {
+            id: SandboxId::from_uuid(Uuid::nil()),
+            state: SandboxState::Destroyed,
+            endpoint: None,
+            end: Some(ProcessEnd::Exited(0)),
+            stop: None,
+            problem: None,
+            finished_at,
+            results: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_task_seen_ended_before_its_timeout_does_not_get_late_while_the_database_is_asked() {
+        let asked = now();
+        let limit = Limit::new(
+            &Asked {
+                running_for: Duration::from_millis(59_900),
+                sent: asked,
+                answered: asked,
+            },
+            seconds(60),
+        );
+        let (noted, view) = (exited(None), seen(exited(None)));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!ended_late(&view, limit.passed()));
+        assert!(ended_late(&noted, limit.passed()));
+        // Seen only now, after the timeout, it is late.
+        assert!(ended_late(&seen(noted), limit.passed()));
+    }
+
     #[test]
     fn a_task_is_late_when_both_bounds_say_so() {
         let time = now();
@@ -814,16 +859,9 @@ mod tests {
             timeout: seconds(60),
         };
         for (ended_ago, late, open) in [(30, false, false), (15, false, true), (5, true, false)] {
-            let view = SandboxView {
-                id: SandboxId::from_uuid(Uuid::nil()),
-                state: SandboxState::Destroyed,
-                endpoint: None,
-                end: Some(ProcessEnd::Exited(0)),
-                stop: None,
-                problem: None,
-                finished_at: Some(Timestamp::now() - SignedDuration::from_secs(ended_ago)),
-                results: Vec::new(),
-            };
+            let view = exited(Some(
+                Timestamp::now() - SignedDuration::from_secs(ended_ago),
+            ));
             assert_eq!(ended_late(&view, limit.passed()), late, "{ended_ago}");
             assert_eq!(limit.leaves_open(&view), open, "{ended_ago}");
         }
