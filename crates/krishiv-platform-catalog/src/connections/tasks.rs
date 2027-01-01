@@ -196,8 +196,24 @@ pub(super) async fn no_organization_comes(conn: &mut PgConnection) -> Result<(),
 
 /// Keeps the hand-over of the task `id` and the report of its end apart, until the transaction ends: whoever comes
 /// second waits. Taken before every lock on a row, in a transaction that outlives the one that marks the value as open.
+///
+/// The transaction asks for what it needs, whatever the database's defaults are. What it reads after a wait is what is
+/// committed then. It may be idle until the task's deadline is long past, so a session that is ended for that frees no
+/// task that can still be reported.
 pub(super) async fn alone(store: &Store, id: Uuid) -> Result<CrossOrgTx, StoreError> {
     let mut tx = store.cross_organization().await?;
+    sqlx::query("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        .execute(&mut *tx)
+        .await?;
+    // `transaction_timeout` exists from Postgres 17 on.
+    sqlx::query(
+        "SELECT set_config('idle_in_transaction_session_timeout', $1, true), \
+         CASE WHEN current_setting('server_version_num')::int >= 170000 \
+              THEN set_config('transaction_timeout', $1, true) END",
+    )
+    .bind(format!("{}s", 2 * RUNS.as_secs()))
+    .execute(&mut *tx)
+    .await?;
     sqlx::query(
         "SELECT pg_advisory_xact_lock(hashtextextended('connection_task:' || $1::uuid::text, 0))",
     )
