@@ -12,6 +12,7 @@
   import { savingTo } from "#lib/computes/saving.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
+  import { samePerson } from "#lib/person.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import { createNamed, type Try } from "./edit-queries.ts";
@@ -30,13 +31,20 @@
   /** The tries without an answer: they outlive the window, which may be closed and opened again. */
   const held = new Map<string, Try>();
   let idIn = savingTo();
+  let same = samePerson();
   const create = createMutation(() => ({
     // `to` is the workspace of the click: another one may be open once the computes are read.
-    mutationFn: async (o: { to: string; title: string; opened: number; idIn: typeof idIn }) => {
+    mutationFn: async (o: {
+      to: string;
+      title: string;
+      opened: number;
+      idIn: typeof idIn;
+      same: typeof same;
+    }) => {
       // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
       const id = await o.idIn(o.to);
       const only = onlyCompute((await usableComputesNow(client, o.to, id)).filter(runsSql));
-      const made = await createNamed(id, o.title, held, only ? boardCompute(only.name) : null);
+      const made = await createNamed(id, o.title, held, only ? boardCompute(only.name) : null, o.same);
       return { made, at: await addressOf(o.to, id) };
     },
     onSuccess: async ({ made, at }, o) => {
@@ -58,6 +66,7 @@
       sent = false;
       create.reset();
       idIn = savingTo();
+      same = samePerson();
       void idIn(ws).catch(() => undefined); // The save asks again.
     });
   });
@@ -70,7 +79,7 @@
   busy={create.isPending}
   onsubmit={() => {
     sent = true;
-    if (title.trim()) create.mutate({ to: ws, title: title.trim(), opened, idIn });
+    if (title.trim()) create.mutate({ to: ws, title: title.trim(), opened, idIn, same });
   }}
 >
   <div class="k-field" class:k-field--error={missing}>

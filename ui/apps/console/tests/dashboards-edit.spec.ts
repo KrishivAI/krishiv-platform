@@ -5,7 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
 import { ALL_RIGHTS, DOCUMENT, editPage, LATE, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
-import { COMPUTES, followLink, NOW, stubApi, WORKSPACES, type Overrides } from "./stubs";
+import { COMPUTES, followLink, ME, NOW, stubApi, WORKSPACES, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/dashboards/${SALES}`;
@@ -619,6 +619,23 @@ test("a new dashboard stays in its workspace when another one is opened while it
   await expect(page).toHaveURL(/\/w\/beta$/);
   const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/dashboards"));
   expect(posts.map((s) => s.path)).toEqual([`${WS}/dashboards`]);
+});
+
+test("a new dashboard is not made once another person is signed in", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const free = await holdComputes(page);
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  await page.getByRole("dialog").getByLabel("Name").fill("Weekly sales");
+  await page.getByRole("dialog").getByRole("button", { name: "Create", exact: true }).click();
+  await expect.poll(() => free.length).toBe(1);
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben", name: "Ben Ito" } };
+  const asked = () => stubs.sent.filter((s) => s.path === "/api/v1/me").length;
+  const before = asked();
+  free[0]!();
+  await expect.poll(asked).toBeGreaterThan(before);
+  await page.waitForTimeout(500);
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/dashboards"))).toEqual([]);
 });
 
 test("a new dashboard stays in its workspace when the name goes to another one while it is made", async ({ page }) => {

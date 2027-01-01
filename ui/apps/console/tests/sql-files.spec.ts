@@ -6,7 +6,7 @@
 // opens their version or saves theirs as a copy. File tabs hold the open files, are remembered per workspace, and a
 // closed one comes back.
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { followLink, ME, stubApi, WORKSPACES } from "./stubs";
+import { followLink, MAY_CREATE_JOB, ME, stubApi, WORKSPACES } from "./stubs";
 
 /** Where the browser keeps the open queries: one key for each person and workspace. */
 const TABS_KEY = `krishiv.sqlTabs.${ME.id}.acme`;
@@ -89,7 +89,7 @@ async function myFiles(page: Page, files: Record<string, Stored>) {
 async function openEditor(page: Page, path: string, files: Record<string, Stored> = {}) {
   const url = test.info().project.use.baseURL ?? "http://127.0.0.1:4173";
   await page.context().addCookies([{ name: "krishiv_session", value: "s1", url }]);
-  const stubs = await stubApi(page);
+  const stubs = await stubApi(page, MAY_CREATE_JOB);
   const fs = await myFiles(page, files);
   await page.goto(path);
   await stubs.settled();
@@ -684,7 +684,7 @@ test("a server without files (the ticket route answers 404): no Couldn't save, a
 }) => {
   const url = test.info().project.use.baseURL ?? "http://127.0.0.1:4173";
   await page.context().addCookies([{ name: "krishiv_session", value: "s1", url }]);
-  const stubs = await stubApi(page);
+  const stubs = await stubApi(page, MAY_CREATE_JOB);
   let tickets = 0;
   await page.route(
     (u) => u.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets",

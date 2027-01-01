@@ -32,5 +32,14 @@
   "formAddParameter": "[Ådd á párámétér ····]",
   "formSet": "[{label}: {value} ·····]",
   "formByHand": "[Öñlý rüñ ît bý háñd ······]",
-  "formStopAfter": "[Štöp ît áftér ····]"
+  "formStopAfter": "[Štöp ît áftér ····]",
+  "formCron": "[Çröñ ·]",
+  "formCronHelp": "[Mîñüté, höür, dáý, möñth, wéékdáý. ············]",
+  "formZone": "[Tîmé zöñé ··]",
+  "formRepeat": "[Répéátš ·]",
+  "formTime": "[Åt ·]",
+  "formMinute": "[Mîñüté öf thé höür ······]",
+  "formWeekday": "[Dáý öf thé wéék ····]",
+  "formDay": "[Dáý öf thé möñth ·····]",
+  "formDayShort": "[Šhörtér möñthš hávé ñö rüñ. ·········]"
 }

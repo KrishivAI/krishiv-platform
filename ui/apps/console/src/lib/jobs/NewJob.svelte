@@ -16,8 +16,8 @@
   import { newJobCompute } from "#lib/computes/only.ts";
   import { addressOf, usableComputesNow } from "#lib/computes/at-save.ts";
   import { savingTo } from "#lib/computes/saving.ts";
+  import { samePerson } from "#lib/person.ts";
   import { leavesSession } from "#lib/session-over.ts";
-  import { sameSession } from "#lib/person.ts";
   import { NoSuchTable, RowsTo as Rows, tableIsThere } from "#lib/sql/rows-to.svelte.ts";
   import RowsTo from "#lib/sql/RowsTo.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -105,6 +105,8 @@
   // Back and Escape work while the job is saved. Its page then opens only for someone who still waits for it here.
   let left = false;
   let idIn = $state.raw(savingTo());
+  // The draft is this person's: another tab of the browser may sign somebody else in.
+  let same = samePerson();
   $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
   onDestroy(() => (left = true));
   let looked = $state<string>();
@@ -115,11 +117,10 @@
       const { statements, table } = to.sent();
       const sent = { ...now, tasks: now.tasks.map((t) => ({ ...t, statements })) };
       looked = table;
-      const mine = sameSession();
       const id = await idIn(into);
       await tableIsThere(client, id, table);
       if (sent.compute === "") sent.compute = newJobCompute(await usableComputesNow(client, into, id));
-      await mine();
+      await same();
       const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws: id } },
@@ -138,6 +139,7 @@
         to.rows = "replace";
         tried = false;
         idIn = savingTo();
+        same = samePerson();
         return;
       }
       passing = true;

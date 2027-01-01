@@ -56,3 +56,5 @@
 - Fixed: signing out asks about unsaved work first, while you are still signed in. After that nothing holds the page, so
   nothing of it, a new token's secret for example, stays for the next person. Cancel and Escape in the windows of Save
   and Schedule hold from the moment they are pressed.
+- Fixed: Schedule makes its job in the workspace its window was opened in, also when another workspace has the name by
+  then, and it shows only to a person who may create jobs.

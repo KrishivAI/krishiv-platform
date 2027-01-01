@@ -3,6 +3,7 @@
 // A `403` to a read of jobs or runs: the person may not read the workspace any more, so nothing read before stays.
 import type { Query, QueryClient } from "@tanstack/svelte-query";
 import { ApiError } from "#lib/api/client.ts";
+import { resetEach } from "#lib/queries/reset.ts";
 
 /** What a list's read is given. */
 export type PageOf = {
@@ -26,7 +27,7 @@ export function forgetAll(client: QueryClient, ws: string, had: boolean): void {
   const last = forgot.get(client) ?? new Map<string, number>();
   const hide = had || !(Math.abs(Date.now() - (last.get(ws) ?? -Infinity)) < AGAIN_MS);
   const coming = (q: Query) => q.state.data === undefined && q.state.fetchStatus !== "idle";
-  void client.resetQueries({ queryKey: all, predicate: (q) => coming(q) || (hide && read.predicate(q)) });
+  resetEach(client, { queryKey: all, predicate: (q) => coming(q) || (hide && read.predicate(q)) });
   if (hide) forgot.set(client, last.set(ws, Date.now()));
   else {
     client.removeQueries({ ...read, type: "inactive" });

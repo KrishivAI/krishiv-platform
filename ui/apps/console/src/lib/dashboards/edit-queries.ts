@@ -47,12 +47,15 @@ export async function createNamed(
   held: Map<string, Try>,
   /** The compute it is saved with; null leaves it to the server. */
   compute: string | null = null,
+  /** Asked before each try; what it throws ends the creation. */
+  same: () => Promise<void> = () => Promise.resolve(),
 ): Promise<DashboardObject> {
   const base = nameOf(title) || "dashboard";
   const of = JSON.stringify([ws, title, compute]);
   const doc = { ...blankDocument(title), ...(compute === null ? {} : { compute }) };
   let last = held.get(of) ?? { n: 1, key: crypto.randomUUID() };
   for (;;) {
+    await same();
     held.set(of, last);
     const { n, key } = last;
     // The end is taken from the key, so the same try has the same name.

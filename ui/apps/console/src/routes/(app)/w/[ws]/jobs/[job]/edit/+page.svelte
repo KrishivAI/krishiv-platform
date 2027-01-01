@@ -30,7 +30,6 @@
   import { forgetOthers, jobQuery, readSaved } from "#lib/jobs/one.ts";
   import { jobForm, patchOf } from "#lib/jobs/saved.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
-  import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -63,13 +62,13 @@
     askOpen = false;
     untrack(() => save.reset());
   });
-  // Set by a `412`: the version someone else saved.
-  let conflict = $state<number | undefined>();
+  // Set by a `412`: what to say of the version someone else saved.
+  let conflict = $state<string | undefined>();
   // Set by a refused `run_as`: the save to send again as the caller once they say yes.
   let asking = $state<Save | undefined>();
   let askOpen = $state(false);
 
-  type Save = { v: JobFormValues; before: Job; asMe?: boolean };
+  type Save = { v: JobFormValues; before: Job; asMe?: () => Promise<string> };
   /** Nothing is lost by leaving: the job is saved, or the way goes to the form's own job. */
   let saved = $state(false);
   function toOwn() {
@@ -82,11 +81,11 @@
   let left = false;
   onDestroy(() => (left = true));
   const save = createMutation(() => ({
-    mutationFn: async ({ v, before, asMe = false }: Save): Promise<Job> => {
+    mutationFn: async ({ v, before, asMe }: Save): Promise<Job> => {
       conflict = undefined;
       const patch = patchOf(v, before);
       if (Object.keys(patch).length === 0) return before;
-      const sent = asMe ? { ...patch, run_as: (await client.fetchQuery(meQuery())).id } : patch;
+      const sent = asMe ? { ...patch, run_as: await asMe() } : patch;
       try {
         return body(
           await api.PATCH("/api/v1/w/{ws}/jobs/{job}", {
@@ -108,11 +107,10 @@
         if (error instanceof ApiError && error.status === 412) {
           const { rebase } = await import("#lib/jobs/rebase.ts");
           const fresh = await client.fetchQuery({ ...jobQuery(ws, before.id), staleTime: 0 });
-          if (!fresh || base?.id !== fresh.id) throw error;
+          if (!fresh || !values || base?.id !== fresh.id) throw error;
           // The next Save sends what this person changed against the version now current.
-          if (values) values = rebase($state.snapshot(values), before, fresh);
+          ({ values, said: conflict } = rebase($state.snapshot(values), before, fresh));
           base = fresh;
-          conflict = fresh.current_version;
         }
         throw error;
       }
@@ -158,7 +156,7 @@
 
 {#snippet notes()}
   {#if conflict !== undefined}
-    <p class="k-callout k-callout--warn" role="alert">{ep.editConflict({ current: conflict })}</p>
+    <p class="k-callout k-callout--warn" role="alert">{conflict}</p>
   {/if}
   {#if base && isManaged(base)}
     <p class="k-callout">
@@ -218,9 +216,9 @@
         bind:open={askOpen}
         who={ask.before.run_as.name ?? ask.before.run_as.id}
         busy={save.isPending}
-        onconfirm={() => {
+        onconfirm={(asMe) => {
           askOpen = false;
-          save.mutate({ ...ask, asMe: true });
+          save.mutate({ ...ask, asMe });
         }}
       />
     {/snippet}
