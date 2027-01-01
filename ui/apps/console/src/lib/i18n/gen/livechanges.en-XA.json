@@ -61,5 +61,8 @@
   "ownerOurs": "[Krîšhîv ·]",
   "ownerOursLine": "[Thé rölé müšt öwñ évérý táblé. ··········]",
   "script": "[ŠQL för thé dátábášé'š ádmîñ ··········]",
-  "scriptNext": "[Thé ádmîñ pütš á páššwörd îñ whéré thé šçrîpt šáýš šö. Krîšhîv döéš ñöt rüñ ör kéép thîš šçrîpt. ·····································]"
+  "scriptNext": "[Thé ádmîñ pütš á páššwörd îñ whéré thé šçrîpt šáýš šö. Krîšhîv döéš ñöt rüñ ör kéép thîš šçrîpt. ·····································]",
+  "scriptKept": "[Krîšhîv döéš ñöt rüñ ör kéép thîš šçrîpt. ···············]",
+  "spaced": "[Thîš ñámé štártš ör éñdš wîth á špáçé. ··············]",
+  "listLost": "[Thé šlötš çöüld ñöt bé réád ágáîñ. Thîš îš thé lîšt öf {when}. ·······················]"
 }

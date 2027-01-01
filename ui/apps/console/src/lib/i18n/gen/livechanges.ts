@@ -63,3 +63,6 @@ export const ownerOurs = (): string => msg("livechanges", "ownerOurs", "Krishiv"
 export const ownerOursLine = (): string => msg("livechanges", "ownerOursLine", "The role must own every table.");
 export const script = (): string => msg("livechanges", "script", "SQL for the database's admin");
 export const scriptNext = (): string => msg("livechanges", "scriptNext", "The admin puts a password in where the script says so. Krishiv does not run or keep this script.");
+export const scriptKept = (): string => msg("livechanges", "scriptKept", "Krishiv does not run or keep this script.");
+export const spaced = (): string => msg("livechanges", "spaced", "This name starts or ends with a space.");
+export const listLost = (values: { when: string | number }): string => msg("livechanges", "listLost", "The slots could not be read again. This is the list of {when}.", values);

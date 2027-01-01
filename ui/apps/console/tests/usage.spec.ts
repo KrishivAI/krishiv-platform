@@ -35,6 +35,12 @@ async function open(page: Page, overrides: Overrides = {}, search = "") {
   await stubs.settled();
   return stubs;
 }
+/** As the server answers when a size that ran has no rate: no cost anywhere. */
+const UNPRICED = {
+  totals: { ...USAGE.totals, cost: null },
+  groups: USAGE.groups.map((g) => ({ ...g, cost: null })),
+  cost_missing_sizes: ["L", "XL"],
+};
 const usedBy = (page: Page) => page.getByRole("list", { name: "Used by" }).getByRole("listitem");
 const group = (page: Page) => page.getByRole("combobox", { name: "Used by" });
 
@@ -157,7 +163,7 @@ test("what is missing from the hours is named, and nothing is said when nothing 
       json: {
         ...USAGE,
         cores_missing_sizes: ["XXL"],
-        cost_missing_sizes: ["L", "XL"],
+        ...UNPRICED,
         reported_by_computes: [
           { id: "cmp-7", name: "corp-spark", queries: 12, cpu_ns: 4e12 },
           { id: "cmp-8", name: "lab", queries: 1, cpu_ns: 1e9 },
@@ -166,9 +172,10 @@ test("what is missing from the hours is named, and nothing is said when nothing 
     },
   };
   await open(page, overrides);
+  await expect(page.getByText(/at today's rates/)).toHaveCount(0);
   await expect(page.locator(".note")).toHaveText([
     "Some core hours are missing, because the cores of these sizes are not known: XXL.",
-    "Some cost is missing, because these sizes have no rate: L and XL.",
+    "The cost is not known, because these sizes have no rate: L and XL.",
     /in no total: corp-spark \(12 queries\) and lab \(1 query\)\.$/,
   ]);
   overrides[READ] = { json: { ...USAGE, cores_missing_sizes: [], cost_missing_sizes: [] } };
@@ -262,9 +269,14 @@ test("without an expected cost the sizes without a rate are named, a young month
 }) => {
   const none = { ...FORECAST, expected: null, pace_days: null };
   const read = `GET ${API}/usage/forecast`;
-  const overrides: Overrides = { [read]: { json: { ...none, reason: "no_rate", cost_missing_sizes: ["L", "XL"] } } };
+  const overrides: Overrides = {
+    [READ]: { json: { ...USAGE, ...UNPRICED } },
+    [read]: { json: { ...none, reason: "no_rate", cost_missing_sizes: ["L", "XL"] } },
+  };
   await open(page, overrides);
-  await expect(page.getByText("because these sizes have no rate: L and XL.")).toBeVisible();
+  await expect(page.getByText("because these sizes have no rate: L and XL."), "said once").toHaveCount(1);
+  await expect(page.getByText("The cost and the expected cost are not known")).toBeVisible();
+  delete overrides[READ];
   const quiet = [{ json: { ...none, reason: "month_too_young" } }, { status: 400, json: ERROR("invalid_request") }];
   for (const answer of quiet) {
     overrides[read] = answer;

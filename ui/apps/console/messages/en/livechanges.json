@@ -61,5 +61,8 @@
   "ownerOurs": "Krishiv",
   "ownerOursLine": "The role must own every table.",
   "script": "SQL for the database's admin",
-  "scriptNext": "The admin puts a password in where the script says so. Krishiv does not run or keep this script."
+  "scriptNext": "The admin puts a password in where the script says so. Krishiv does not run or keep this script.",
+  "scriptKept": "Krishiv does not run or keep this script.",
+  "spaced": "This name starts or ends with a space.",
+  "listLost": "The slots could not be read again. This is the list of {when}."
 }

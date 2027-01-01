@@ -33,18 +33,22 @@
 
   const read = $derived(readTables(tables));
   const write = createMutation(() => ({
-    mutationFn: async (request: Request) =>
-      body(
+    mutationFn: async (request: Request) => {
+      const { script } = body(
         await api.POST("/api/v1/w/{ws}/connections/{con}:cdc-script", {
           params: { path: { ws, con: connection.id } },
           body: request,
         }),
-      ),
+      );
+      // Only a role that the script makes has a place for its password there.
+      return { script, password: request.new_role };
+    },
     onSuccess: () => (open = false),
   }));
+  // The names go as typed: PostgreSQL takes a space at either end, and without it the name is another one.
   const request = $derived<Request>({
-    role: role.trim(),
-    publication_name: publicationName.trim(),
+    role,
+    publication_name: publicationName,
     tables: read.tables,
     publication,
     service,
@@ -63,11 +67,12 @@
     write.isError &&
       Object.keys(serverProblems(write.error, { role: "", publication_name: "", tables: "" })).length === 0,
   );
+  const spaced = (value: string) => value.trim() !== "" && value !== value.trim();
   const needed = (value: string) => (asked && value.trim() === "" ? m.need() : undefined);
 
   function submit() {
     asked = true;
-    if (!read.problem && request.role && request.publication_name) write.mutate(request);
+    if (!read.problem && role.trim() && publicationName.trim()) write.mutate(request);
   }
 </script>
 
@@ -88,7 +93,7 @@
   <p>{m.setupBody()}</p>
   {#if write.data}
     <CodePanel title={m.script()} code={write.data.script} />
-    <p class="muted">{m.scriptNext()}</p>
+    <p class="muted">{write.data.password ? m.scriptNext() : m.scriptKept()}</p>
   {/if}
 </section>
 
@@ -110,6 +115,7 @@
       <input class="k-input" autocomplete="off" autocapitalize="none" spellcheck="false" {...at} bind:value={role} />
     {/snippet}
   </Field>
+  {#if spaced(role)}<p class="muted" role="status">{m.spaced()}</p>{/if}
   <label class="k-check"><input type="checkbox" bind:checked={newRole} />{m.newRole()}</label>
   <Field label={m.publication()} error={needed(publicationName) ?? refused.publication_name}>
     {#snippet control(at)}
@@ -123,6 +129,7 @@
       />
     {/snippet}
   </Field>
+  {#if spaced(publicationName)}<p class="muted" role="status">{m.spaced()}</p>{/if}
   <Radios
     label={m.owner()}
     options={[

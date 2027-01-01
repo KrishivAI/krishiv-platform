@@ -94,6 +94,8 @@
   const forecast = createQuery(() => ({ ...forecastQuery(ws), enabled: everyones }));
   const expected = $derived(everyones ? forecast.data : undefined);
 
+  const noRate = $derived(expected?.reason === "no_rate" && expected.cost_missing_sizes.length > 0);
+
   const caps = createQuery(() => capabilitiesQuery(ws));
   const mayOpenAccess = $derived(caps.data?.menu.includes("access") ?? false);
   // The tags to group by. Without them the page still works, so a failure here says nothing.
@@ -176,7 +178,8 @@
     const notes: string[] = [];
     if (of.basis !== "hours") notes.push(m.noHours());
     if (of.cores_missing_sizes.length > 0) notes.push(m.coresMissing({ sizes: list.format(of.cores_missing_sizes) }));
-    if (has.cost && of.cost_missing_sizes.length > 0)
+    // One size without a rate leaves no cost at all. An admin reads it above, with the expected cost.
+    if (!noRate && of.cost_missing_sizes.length > 0)
       notes.push(m.costMissing({ sizes: list.format(of.cost_missing_sizes) }));
     if (of.not_metered_computes.length > 0)
       notes.push(m.notMeteredLine({ names: list.format(of.not_metered_computes.map((c) => c.name)) }));
@@ -232,7 +235,7 @@
           help={m.expectedHow({ count: expected.pace_days ?? 7 })}
         />
       </p>
-    {:else if expected?.reason === "no_rate" && u?.totals.cost != null}
+    {:else if expected && noRate}
       <p class="muted cost">{m.expectedNoRate({ sizes: list.format(expected.cost_missing_sizes) })}</p>
     {/if}
     {#if u?.scope === "own"}<p class="muted">{m.ownOnly()}</p>{/if}

@@ -3,7 +3,7 @@
 // The "Live changes" tab of a PostgreSQL connection: its server's replication slots and the setup script.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { EXTERNAL, NOW, SLOTS, stubApi, type Overrides } from "./stubs";
+import { EXTERNAL, NOW, runningClock, SLOTS, stubApi, type Overrides } from "./stubs";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const CON = `${W}/connections/con_crm`;
@@ -84,6 +84,7 @@ test("the setup script: asked for with the names as typed, then shown to copy", 
   await dialog.getByRole("button", { name: "Write the script" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByRole("region", { name: "SQL for the database's admin" })).toContainText("CREATE ROLE");
+  await expect(page.getByText("The admin puts a password in")).toBeVisible();
   expect(stubs.sent.find((s) => s.path === `${CON}:cdc-script`)?.request.postDataJSON()).toEqual({
     role: "krishiv_cdc",
     publication_name: "krishiv",
@@ -95,6 +96,24 @@ test("the setup script: asked for with the names as typed, then shown to copy", 
     service: "self_managed",
     new_role: true,
   });
+});
+
+test("names go as typed, and a role that is there already gets no word on a password", async ({ page }) => {
+  const stubs = await open(page, { ...SLOTS, [`POST ${CON}:cdc-script`]: { json: { script: "BEGIN;\nCOMMIT;" } } });
+  await page.getByRole("button", { name: "Write the script" }).click();
+  const dialog = page.getByRole("dialog");
+  await field(page, "Tables").fill("orders");
+  await field(page, "Role that reads the changes").fill("krishiv ");
+  await expect(dialog.getByText("This name starts or ends with a space.")).toHaveCount(1);
+  await field(page, "Publication name").fill(" changes");
+  await expect(dialog.getByText("This name starts or ends with a space.")).toHaveCount(2);
+  await dialog.getByRole("checkbox", { name: "The script makes this role" }).uncheck();
+  await dialog.getByRole("button", { name: "Write the script" }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.getByText("Krishiv does not run or keep this script.")).toBeVisible();
+  await expect(page.getByText("The admin puts a password in")).toHaveCount(0);
+  const sent: unknown = stubs.sent.find((s) => s.path === `${CON}:cdc-script`)?.request.postDataJSON();
+  expect(sent).toMatchObject({ role: "krishiv ", publication_name: " changes", new_role: false });
 });
 
 test("a role the server refuses is said on its field until it is changed", async ({ page }) => {
@@ -130,6 +149,21 @@ test("a list that cannot be read says so and can be read again", async ({ page }
   await open(page, { ...SLOTS, [`GET ${W}/cdc/slots`]: refusal(500, "internal") });
   await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await expect(page.getByText("No slots here.")).toHaveCount(0);
+});
+
+test("a later read that fails keeps the slots, says from when they are, and the time goes on", async ({ page }) => {
+  await runningClock(page);
+  const overrides: Overrides = { ...SLOTS };
+  const stubs = await stubApi(page, overrides);
+  await page.goto(TAB);
+  await stubs.settled();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(rows(page).nth(0)).not.toContainText("Last checked");
+  overrides[`GET ${W}/cdc/slots`] = refusal(400, "invalid_request");
+  await page.clock.fastForward(3_600_000);
+  await expect(page.getByText(/^The slots could not be read again\. This is the list of /)).toBeVisible();
+  await expect(rows(page)).toHaveCount(3);
+  await expect(rows(page).nth(0)).toContainText("Last checked");
 });
 
 test("a Kafka connection has no such tab", async ({ page }) => {

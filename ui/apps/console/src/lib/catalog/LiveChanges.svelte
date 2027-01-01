@@ -30,8 +30,13 @@
   const when = $derived(
     new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
   );
-  // The time of the last read: a slot that is not checked any more turns into one that is not seen.
-  const now = $derived(slots.dataUpdatedAt && Date.now());
+  // Goes on when a read fails: a slot that is not checked any more turns into one that is not seen.
+  let clock = $state(Date.now());
+  const now = $derived(Math.max(clock, slots.dataUpdatedAt));
+  $effect(() => {
+    const timer = setInterval(() => (clock = Date.now()), CHECK_EVERY_MS);
+    return () => clearInterval(timer);
+  });
 
   let watching = $state(false);
   let name = $state("");
@@ -97,38 +102,43 @@
     <Loading lines={2} />
   {:else if slots.isLoadingError}
     <ErrorState read error={slots.error} onRetry={() => slots.refetch()} />
-  {:else if slots.data?.length}
-    <ul class="k-list k-list--facts" aria-labelledby="{id}-slots">
-      {#each slots.data as slot (slot.id)}
-        {@const row = slotRow(slot, now, locale(), (at) => when.format(Date.parse(at)))}
-        {#snippet menu()}
-          <MoreMenu name={slot.slot_name}>
-            {#snippet items(close)}
-              <button
-                role="menuitem"
-                onclick={() => {
-                  close();
-                  which = slot;
-                  stop.reset();
-                  stopping = true;
-                }}
-              >
-                {m.stop()}
-              </button>
-            {/snippet}
-          </MoreMenu>
-        {/snippet}
-        <ListRow
-          icon={row.tone ?? "db"}
-          tone={row.tone}
-          name={slot.slot_name}
-          line={joined(row.says)}
-          end={manages && slot.origin === "watched" ? menu : undefined}
-        />
-      {/each}
-    </ul>
   {:else}
-    <p class="muted">{m.none()}</p>
+    {#if slots.isRefetchError}
+      <p class="k-callout k-callout--warn" role="status">{m.listLost({ when: when.format(slots.dataUpdatedAt) })}</p>
+    {/if}
+    {#if slots.data?.length}
+      <ul class="k-list k-list--facts" aria-labelledby="{id}-slots">
+        {#each slots.data as slot (slot.id)}
+          {@const row = slotRow(slot, now, locale(), (at) => when.format(Date.parse(at)))}
+          {#snippet menu()}
+            <MoreMenu name={slot.slot_name}>
+              {#snippet items(close)}
+                <button
+                  role="menuitem"
+                  onclick={() => {
+                    close();
+                    which = slot;
+                    stop.reset();
+                    stopping = true;
+                  }}
+                >
+                  {m.stop()}
+                </button>
+              {/snippet}
+            </MoreMenu>
+          {/snippet}
+          <ListRow
+            icon={row.tone ?? "db"}
+            tone={row.tone}
+            name={slot.slot_name}
+            line={joined(row.says)}
+            end={manages && slot.origin === "watched" ? menu : undefined}
+          />
+        {/each}
+      </ul>
+    {:else}
+      <p class="muted">{m.none()}</p>
+    {/if}
   {/if}
 </section>
 {#if manages}<SetupScript {ws} {connection} />{/if}
