@@ -53,13 +53,9 @@ pub trait Files: Send + Sync + 'static {
         generation: i64,
     ) -> SeamFuture<'a, ()>;
 
-    /// Whether the write handle is still open: neither saved, voided nor expired at `now`.
-    fn save_open<'a>(
-        &'a self,
-        tx: &'a mut TenantTx,
-        handle: Uuid,
-        now: Timestamp,
-    ) -> SeamFuture<'a, bool>;
+    /// Whether the write handle has not ended: neither saved nor voided. One that only expired has not: a take over
+    /// then still waits out its time, since a save that got no URL may be asked for again.
+    fn save_open<'a>(&'a self, tx: &'a mut TenantTx, handle: Uuid) -> SeamFuture<'a, bool>;
 }
 
 /// A file's current version and where its bytes are read.

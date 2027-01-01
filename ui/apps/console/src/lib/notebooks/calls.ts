@@ -136,16 +136,6 @@ export async function switchCompute(ws: string, session: string, compute: string
   );
 }
 
-/** Whether nobody holds the editing row now. False when that cannot be told. */
-export async function nobodyEdits(ws: string, file: string): Promise<boolean> {
-  try {
-    const p = body(await api.GET("/api/v1/w/{ws}/notebook-presence/{file}", { params: { path: { ws, file } } }));
-    return !p.holder;
-  } catch {
-    return false;
-  }
-}
-
 /** Gives up the person's editing row when the page goes; a failure is the row's 2 min lapse, never shown. */
 export async function releasePresence(ws: string, file: string): Promise<void> {
   try {

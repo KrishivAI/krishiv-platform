@@ -528,19 +528,12 @@ impl Files for GrantedFiles {
         })
     }
 
-    fn save_open<'a>(
-        &'a self,
-        tx: &'a mut TenantTx,
-        handle: Uuid,
-        now: Timestamp,
-    ) -> SeamFuture<'a, bool> {
+    fn save_open<'a>(&'a self, tx: &'a mut TenantTx, handle: Uuid) -> SeamFuture<'a, bool> {
         Box::pin(async move {
             sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM file_write_handles WHERE id = $1 AND state = 'open' \
-                 AND expires_at > to_timestamp($2::double precision / 1000000))",
+                "SELECT EXISTS (SELECT 1 FROM file_write_handles WHERE id = $1 AND state = 'open')",
             )
             .bind(handle)
-            .bind(now.as_microsecond())
             .fetch_one(&mut **tx)
             .await
             .map_err(database)

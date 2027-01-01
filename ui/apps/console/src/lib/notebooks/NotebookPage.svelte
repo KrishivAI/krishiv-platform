@@ -33,7 +33,6 @@
     openSession,
     readRelayNotebook,
     readSession,
-    nobodyEdits,
     releasePresence,
     requestTicket,
     saveRelayNotebook,
@@ -420,28 +419,21 @@
     openError = undefined;
     holder = undefined;
     try {
-      let r: TicketRight = "edit";
-      const free = await nobodyEdits(ws, file);
-      try {
-        ticket = await ticketOf("edit");
-      } catch (e) {
-        holder = holderOf(e);
-        // Someone else edits, or the person may only read: the page opens read-only.
-        if (holder === undefined && !(e instanceof ApiError && e.status === 403)) throw e;
-        r = "read";
-        ticket = await ticketOf("read");
-      }
-      const doc = await readRelayNotebook(file, ticket).catch((e: unknown) => {
-        // A notebook that did not open is not held against other people. A row the person had before this open
-        // (another tab) stays theirs.
-        if (r === "edit" && free) void releasePresence(ws, file);
-        throw e;
-      });
+      // Read first, edit asked for after: a notebook that does not open is then never held against other people,
+      // and nothing has to be given back that another tab of the person holds.
+      ticket = await ticketOf("read");
+      const doc = await readRelayNotebook(file, ticket);
       // Nothing can be saved, so the page does not hold editing against other people.
-      if (doc.saving_unavailable && r === "edit") {
-        await releasePresence(ws, file);
-        r = "read";
-        ticket = await ticketOf("read");
+      let r: TicketRight = "read";
+      if (!doc.saving_unavailable) {
+        try {
+          ticket = await ticketOf("edit");
+          r = "edit";
+        } catch (e) {
+          holder = holderOf(e);
+          // Someone else edits, or the person may only read: the page stays read-only.
+          if (holder === undefined && !(e instanceof ApiError && e.status === 403)) throw e;
+        }
       }
       if (gone) return;
       right = r;

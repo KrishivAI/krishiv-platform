@@ -113,12 +113,7 @@ impl Files for Fakes {
         Box::pin(async { Ok(()) })
     }
 
-    fn save_open<'a>(
-        &'a self,
-        _tx: &'a mut TenantTx,
-        _handle: Uuid,
-        _now: Timestamp,
-    ) -> SeamFuture<'a, bool> {
+    fn save_open<'a>(&'a self, _tx: &'a mut TenantTx, _handle: Uuid) -> SeamFuture<'a, bool> {
         let saving = self.with(|around| around.saving);
         Box::pin(async move { Ok(saving) })
     }

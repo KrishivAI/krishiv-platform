@@ -172,7 +172,10 @@ test("the notebook opens from the relay with an edit ticket and never the cookie
   await expect(page.getByRole("textbox", { name: "Cell 2 text" })).toHaveText(
     "SELECT device_id FROM samples.fleet.devices",
   );
-  expect(relay.tickets[0]).toEqual({ file_id: FILE, right: "edit" });
+  expect(relay.tickets.slice(0, 2)).toEqual([
+    { file_id: FILE, right: "read" },
+    { file_id: FILE, right: "edit" },
+  ]);
   expect(relay.reads).toEqual([{ auth: "Bearer nbt-1", cookie: undefined }]);
   await expect(saveState(page)).toHaveText("Saved");
 });
@@ -187,7 +190,7 @@ test("an edit is saved within 5 s, code only, with the version read as If-Match"
   await expect(saveState(page)).toHaveText("Saved");
   const put = relay.puts[0];
   expect(put?.ifMatch).toBe('"v1"');
-  expect(put?.auth).toBe("Bearer nbt-1");
+  expect(put?.auth).toBe("Bearer nbt-2");
   expect(put?.cookie).toBeUndefined();
   const saved = JSON.parse(put?.text ?? "{}") as { nbformat_minor: number; cells: Json[]; metadata: Json };
   expect(saved.nbformat_minor).toBe(5);
@@ -288,7 +291,7 @@ test("a SQL cell's result is stored with a run ticket, when it starts and when i
   });
   expect(end).toMatchObject({ match: '"o1"', body: { execution: "st-1", state: "done" } });
   expect(JSON.stringify(end!.body)).toContain("dev-04417");
-  expect(relay.tickets.map((t) => t.right)).toEqual(["edit", "run", "run"]);
+  expect(relay.tickets.map((t) => t.right)).toEqual(["read", "edit", "run", "run"]);
   expect(relay.tickets.every((t) => !("kernel_id" in t))).toBe(true);
   for (const w of store.writes) expect(w).toMatchObject({ auth: expect.stringMatching(/^Bearer nbt-/) });
   for (const w of store.writes) expect(w.cookie).toBeUndefined();
@@ -478,7 +481,7 @@ test("someone else editing opens it read-only with their name", async ({ page })
   await expect(page.getByRole("note")).toHaveText(
     "Bea Lindqvist is editing: you can read this notebook and run its cells.",
   );
-  expect(relay.tickets.map((t) => t.right)).toEqual(["edit", "read"]);
+  expect(relay.tickets.map((t) => t.right)).toEqual(["read", "edit"]);
   await expect(page.getByRole("button", { name: "SQL", exact: true })).toHaveCount(0);
   const editor = page.getByRole("textbox", { name: "Cell 1 text" });
   await editor.click();
@@ -540,7 +543,7 @@ test("Versions lists the kept versions, opens one read-only and restores it over
   const banner = page.getByRole("region", { name: /^Version of .* by Bea Lindqvist$/ });
   await expect(banner).toBeVisible();
   await expect(page.getByRole("heading", { name: /by Bea Lindqvist$/ })).toBeFocused();
-  expect(relay.versionReads).toEqual(["s9 Bearer nbt-1"]);
+  expect(relay.versionReads).toEqual(["s9 Bearer nbt-2"]);
   await expect(cells(page)).toHaveCount(2);
   const old = page.getByRole("textbox", { name: "Cell 1 text" });
   await expect(old).toHaveText("# Late devices (draft)");

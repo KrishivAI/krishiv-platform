@@ -291,7 +291,7 @@ impl Notebooks {
         now: Timestamp,
     ) -> Result<Presence, ApiError> {
         let save_open = match row.over.and_then(|over| over.save) {
-            Some(handle) => self.files.save_open(tx, handle, now).await?,
+            Some(handle) => self.files.save_open(tx, handle).await?,
             None => false,
         };
         row.settle(now.as_microsecond(), save_open);
