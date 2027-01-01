@@ -73,16 +73,23 @@ impl SigningSecrets for Fixed {
     }
 }
 
-/// Ends the sender while it opens the secrets of a delivery.
+/// Ends the sender while it opens the secrets of a delivery; they open only if `opens`.
 #[derive(Debug)]
-struct StopsMeanwhile(tokio::sync::watch::Sender<bool>);
+struct StopsMeanwhile {
+    stop: tokio::sync::watch::Sender<bool>,
+    opens: bool,
+}
 
 impl SigningSecrets for StopsMeanwhile {
     fn open<'a>(&'a self, _: &'a Endpoint) -> OpenFuture<'a> {
         Box::pin(async move {
-            self.0.send_replace(true);
+            self.stop.send_replace(true);
             tokio::time::sleep(Duration::from_millis(500)).await;
-            Ok(vec![Secret::new(SECRET)])
+            if self.opens {
+                Ok(vec![Secret::new(SECRET)])
+            } else {
+                Err(SecretsUnavailable("the key is not here".to_owned()))
+            }
         })
     }
 }
@@ -605,12 +612,12 @@ async fn a_copy_that_loses_the_lock_during_a_pass_begins_no_delivery() -> TestRe
     Ok(())
 }
 
-#[tokio::test]
-async fn a_delivery_whose_pass_ended_before_its_post_is_not_sent_and_is_no_attempt() -> TestResult {
+/// A stop while the secrets are opened: nothing is sent and no attempt is recorded, whether they open or not.
+async fn ends_while_the_secrets_are_opened(opens: bool) -> TestResult {
     let mut w = World::new("admin", "active").await?;
     w.publish(1).await?;
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
-    let sender = w.sender(Arc::new(StopsMeanwhile(stop)))?;
+    let sender = w.sender(Arc::new(StopsMeanwhile { stop, opens }))?;
     let run = sender.run(async move {
         let _ = stopped.wait_for(|s| *s).await;
     });
@@ -621,6 +628,16 @@ async fn a_delivery_whose_pass_ended_before_its_post_is_not_sent_and_is_no_attem
     assert_eq!(w.pass(true).await?.delivered, 1);
     assert_eq!(w.attempts().await?, [(1, Some(200))]);
     Ok(())
+}
+
+#[tokio::test]
+async fn a_delivery_whose_pass_ended_before_its_post_is_not_sent_and_is_no_attempt() -> TestResult {
+    ends_while_the_secrets_are_opened(true).await
+}
+
+#[tokio::test]
+async fn secrets_that_fail_to_open_after_the_pass_ended_are_no_attempt() -> TestResult {
+    ends_while_the_secrets_are_opened(false).await
 }
 
 #[tokio::test]
