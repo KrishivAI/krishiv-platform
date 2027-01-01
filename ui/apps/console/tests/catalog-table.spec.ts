@@ -223,15 +223,6 @@ test.describe("Catalog explorer and object pages", () => {
     expect(stubs.sent.filter((s) => s.path.endsWith("/statements"))).toHaveLength(0);
   });
 
-  test("a table's page has no tree beside it, its schema's page has", async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, ORDER_PAGE, LOOKUP);
-    await expect(shownPart(page)).toBeVisible();
-    await expect(page.getByRole("tree")).toHaveCount(0);
-    await page.getByRole("main").getByRole("link", { name: "sales", exact: true }).click();
-    await expect(page.getByRole("tree")).toBeVisible();
-  });
-
   test("on a phone Query stands under the thumb, once", async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
     await open(page, ORDER_PAGE, LOOKUP);

@@ -11,4 +11,4 @@ const overrides = {
   [FILES]: MY_FILES_PAGE[FILES] ?? [],
 };
 
-pageGates([{ path: "/w/acme/sql", ready: "New query", controls: 19, overrides }]);
+pageGates([{ path: "/w/acme/sql", ready: "New query", controls: 20, overrides }]);

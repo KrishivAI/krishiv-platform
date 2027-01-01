@@ -49,6 +49,11 @@
   padding: var(--space-2) var(--space-3);
   border-left: 2px solid var(--border);
 }
+/* The editor is in a shadow root and has no ring of its own; `:focus-within` also sees the focus in there. */
+.nb-ed:focus-within {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
 .nb-cell:hover .nb-ed,
 .nb-cell.is-selected .nb-ed {
   border-color: var(--gold);
