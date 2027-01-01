@@ -5,6 +5,9 @@
 // the catalog's and the jobs pages' keys are in `catalog/keys.ts` and `jobs/keys.ts`.
 import { frameKeys } from "./frame-query";
 
+/** The compute and the session a query ran in, by their ids. */
+export type QueryAt = { compute: string; session: string };
+
 export const keys = {
   ...frameKeys,
   authMethods: () => ["auth", "methods"] as const,
@@ -83,7 +86,7 @@ export const keys = {
   statementResult: (ws: string, id: string) => ["w", ws, "statement-result", id] as const,
   // A query record (B2): the Query page and the SQL editor's Plan tab read the same answer and keep the served
   // record itself here (each views it on its own), so either can fill the cache for the other.
-  query: (ws: string, id: string, at?: { compute: string; session: string }) =>
+  query: (ws: string, id: string, at?: QueryAt) =>
     ["w", ws, "query", id, at?.compute ?? "", at?.session ?? ""] as const,
   /** Every query read of a workspace (the lists and the records), for a cancel or a run that changes them. */
   queryAll: (ws: string) => ["w", ws, "query"] as const,

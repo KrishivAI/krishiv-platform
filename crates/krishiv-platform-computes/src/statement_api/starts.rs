@@ -105,6 +105,7 @@ impl StatementApi {
             parameters: request.statement.parameters,
             query_tag: None,
             only_reads: true,
+            only_running: false,
         };
         let row = begin(self, &compute, run).await.map_err(|e| e.0)?;
         let (owner, id) = (compute.owner, row.id);
@@ -211,6 +212,7 @@ impl StatementApi {
                 // the caller's rights: it only reads, so a reader is never made to write. A caller that must write
                 // gets an argument of its own, never this default.
                 only_reads: true,
+                only_running: request.only_running,
             };
             match begin(self, &compute, run).await {
                 Ok(row) => started.push(Ok(StatementId::from_uuid(row.id))),

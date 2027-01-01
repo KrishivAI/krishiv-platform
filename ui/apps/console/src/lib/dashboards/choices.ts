@@ -9,8 +9,39 @@ export type Choices = { range: string | null; variables: Record<string, string> 
 /** The ranges offered first; the document's own joins them when it is another. */
 export const PRESETS = ["last_1h", "last_24h", "last_7d", "last_30d"] as const;
 
-const LAST = /^last_([1-9]\d{0,6})([mhdw])$/;
-const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+const LAST = /^last_(\d{1,7})([mhdw])$/;
+const MINUTES = { m: 1, h: 60, d: 1_440, w: 10_080 } as const;
+/** The longest range the server takes: 3660 days. */
+const LONGEST = 3_660 * MINUTES.d;
+const INSTANT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})$/;
+
+/** The last instant that the server's calendar has. */
+const LAST_INSTANT = Date.parse("9999-12-30T22:00:00.999Z");
+
+/** Whether the calendar has this day (`2026-02-30` is none), and the server reads it. `Date` goes on to March. */
+export function isDay(text: string): boolean {
+  const [year = NaN, month = NaN, day = NaN] = text.split("-").map(Number);
+  const at = new Date(0);
+  at.setUTCFullYear(year, month - 1, day);
+  return at.getUTCMonth() === month - 1 && at.getUTCDate() === day && at.getTime() <= LAST_INSTANT;
+}
+
+/** Whether an instant of the right form (day, time and zone) is one: its day, its time of day and its distance from UTC. */
+export function isTime(text: string): boolean {
+  const parts = /^(.{10}).(\d\d):(\d\d)(?::(\d\d))?.*?(?:Z|([+-])(\d\d):(\d\d))$/.exec(text);
+  if (!parts) return false;
+  const [hour = 0, minute = 0, second = 0] = parts.slice(2, 5).map((n) => Number(n ?? 0));
+  const [far = 0, further = 0] = parts.slice(6, 8).map((n) => Number(n ?? 0));
+  // The server takes no leap second, and no zone a day or more from UTC.
+  if (hour > 23 || minute > 59 || second > 59 || far > 23 || further > 59) return false;
+  const day = parts[1] ?? "";
+  if (!isDay(day) && day !== "9999-12-31") return false;
+  const [year = 0, month = 0, date = 0] = day.split("-").map(Number);
+  const at = new Date(0);
+  at.setUTCFullYear(year, month - 1, date);
+  const minutes = hour * 60 + minute - (parts[5] === "-" ? -1 : 1) * (far * 60 + further);
+  return at.getTime() + minutes * 60_000 + second * 1_000 <= LAST_INSTANT;
+}
 
 export type Unit = "m" | "h" | "d" | "w";
 export type Range = { last: number; unit: Unit } | { from: string; to: string };
@@ -19,10 +50,25 @@ export type Range = { last: number; unit: Unit } | { from: string; to: string };
 export function readRange(text: string | null): Range | null {
   if (text === null) return null;
   const last = LAST.exec(text);
-  if (last) return { last: Number(last[1]), unit: last[2] as Unit };
+  if (last) {
+    const range = { last: Number(last[1]), unit: last[2] as Unit };
+    const minutes = range.last * MINUTES[range.unit];
+    return minutes >= 1 && minutes <= LONGEST ? range : null;
+  }
   const [from = "", to = "", ...rest] = text.split("/");
-  const good = (t: string) => INSTANT.test(t) && Number.isFinite(Date.parse(t));
-  return rest.length === 0 && good(from) && good(to) && Date.parse(from) < Date.parse(to) ? { from, to } : null;
+  const good = (t: string) => INSTANT.test(t) && isTime(t) && Number.isFinite(Date.parse(t));
+  const before = () => Date.parse(from) - Date.parse(to) || Number(finer(from)) - Number(finer(to));
+  return rest.length === 0 && good(from) && good(to) && before() < 0 ? { from, to } : null;
+}
+
+/** The six digits after an instant's milliseconds, which a `Date` drops: the server compares two instants with them. */
+const finer = (instant: string) => (/\.\d{3}(\d{1,6})/.exec(instant)?.[1] ?? "").padEnd(6, "0");
+
+/** An instant of a range in UTC, cut to the microsecond as the server does when it runs. */
+export function utcOf(instant: string): string {
+  const utc = new Date(instant).toISOString();
+  const more = finer(instant).slice(0, 3);
+  return more === "000" ? utc : utc.replace("Z", `${more}Z`);
 }
 
 /** The ranges to offer, the document's own among them. */

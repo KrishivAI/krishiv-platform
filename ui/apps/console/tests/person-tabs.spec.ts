@@ -121,7 +121,7 @@ test("a page that never learned whose it is shows nothing but that, and comes wh
 
 test("a sign-in told while the page waits for whose it is counts, not the older answer", async ({ context, page }) => {
   await page.clock.setFixedTime(new Date(NOW));
-  const stubs = await stubApi(page, {});
+  await stubApi(page);
   const late: (() => void)[] = [];
   let asked = 0;
   await page.route("**/api/v1/me", async (route) => {
@@ -138,7 +138,7 @@ test("a sign-in told while the page waits for whose it is counts, not the older 
   await teller.evaluate(() => new BroadcastChannel("krishiv-person").postMessage(null));
   await expect(asOmar(page)).toBeVisible();
   for (const answer of late) answer();
-  await stubs.settled();
+  await page.waitForTimeout(500);
   await expect(asOmar(page)).toBeVisible();
 });
 
