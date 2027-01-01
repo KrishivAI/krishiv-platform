@@ -10,7 +10,7 @@ export const inviteTitle = (): string => msg("personlink", "inviteTitle", "Invit
 export const resetTitle = (): string => msg("personlink", "resetTitle", "Sign-in reset");
 export const send = (values: { email: string | number; date: string | number }): string => msg("personlink", "send", "Send this link to {email}. It works once, until {date}.", values);
 export const inviteNote = (): string => msg("personlink", "inviteNote", "The earlier link no longer works. This one is shown only now.");
-export const resetNote = (): string => msg("personlink", "resetNote", "They cannot sign in before they used it. It is shown only now.");
+export const sendReset = (values: { name: string | number }): string => msg("personlink", "sendReset", "Send this link to {name}.", values);
 export const done = (): string => msg("personlink", "done", "Done");
 export const inviteSent = (): string => msg("personlink", "inviteSent", "Invitation sent");
 export const emailed = (values: { email: string | number }): string => msg("personlink", "emailed", "It was emailed to {email}. If it does not arrive, send this link yourself:", values);

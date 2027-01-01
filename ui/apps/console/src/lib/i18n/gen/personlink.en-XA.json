@@ -3,7 +3,7 @@
   "resetTitle": "[Šîgñ-îñ réšét ····]",
   "send": "[Šéñd thîš lîñk tö {email}. Ît wörkš öñçé, üñtîl {date}. ····················]",
   "inviteNote": "[Thé éárlîér lîñk ñö löñgér wörkš. Thîš öñé îš šhöwñ öñlý ñöw. ·······················]",
-  "resetNote": "[Théý çáññöt šîgñ îñ béföré théý üšéd ît. Ît îš šhöwñ öñlý ñöw. ·······················]",
+  "sendReset": "[Šéñd thîš lîñk tö {name}. ········]",
   "done": "[Döñé ·]",
   "inviteSent": "[Îñvîtátîöñ šéñt ····]",
   "emailed": "[Ît wáš émáîléd tö {email}. Îf ît döéš ñöt árrîvé, šéñd thîš lîñk ýöüršélf: ····························]",

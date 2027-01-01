@@ -24,8 +24,8 @@
     label: string;
     date: string;
     invitation: boolean;
-    /** What is said below the link when no email was tried. */
-    note: string;
+    /** What is said below an invitation's link when no email was tried. */
+    note?: string;
   } = $props();
   const outcome = $derived(code.email.outcome);
   const late = $derived(mayArrive(code.email.reason));
@@ -45,7 +45,7 @@
     <p>{why}</p>
   </div>
 {:else}
-  <p>{m.send({ email, date })}</p>
+  <p>{invitation ? m.send({ email, date }) : m.sendReset({ name })}</p>
 {/if}
 <CopyLink url={code.url} {label} main={outcome !== "sent"} />
-<p class="muted">{outcome === "sent" || outcome === "failed" ? m.worksOnce({ date }) : note}</p>
+<p class="muted">{outcome === "sent" || outcome === "failed" || !invitation ? m.worksOnce({ date }) : note}</p>

@@ -47,5 +47,5 @@
   onsubmit={() => (open = false)}
   {onclose}
 >
-  <LinkToSend {code} {name} {email} {label} {date} {invitation} note={invitation ? m.inviteNote() : m.resetNote()} />
+  <LinkToSend {code} {name} {email} {label} {date} {invitation} note={m.inviteNote()} />
 </FormDialog>

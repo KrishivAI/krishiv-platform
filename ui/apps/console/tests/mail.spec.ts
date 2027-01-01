@@ -296,9 +296,7 @@ test("without a mail server, or with the link asked for, a reset names no addres
   await expect(dialog.getByRole("button", { name: "Reset" })).toBeEnabled();
   await expect(dialog.getByRole("radio")).toHaveCount(0);
   await dialog.getByRole("button", { name: "Reset" }).click();
-  await expect(page.getByRole("dialog", { name: "Sign-in reset" })).toContainText(
-    "Send this link to priya.shah@example.com.",
-  );
+  await expect(page.getByRole("dialog", { name: "Sign-in reset" })).toContainText("Send this link to Priya Shah.");
   expect(sentTo(stubs, "POST", RESET).map((s) => s.request.postData())).toEqual([null]);
 });
 
