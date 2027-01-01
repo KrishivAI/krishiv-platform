@@ -467,6 +467,7 @@ pub const RULES: &[TableRule] = &[
     table("org_audit_records", Rule::Keep),
     table("org_grants", Rule::Keep),
     table("org_keys", Rule::Keep),
+    table("org_mail", Rule::Keep),
     table("org_quotas", Rule::Keep),
     table("org_retention_settings", Rule::Keep),
     table("org_role_bindings", Rule::Keep),

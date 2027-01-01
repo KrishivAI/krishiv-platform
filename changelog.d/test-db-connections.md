@@ -1,0 +1,1 @@
+- Internal: the test database allows 400 connections, and a dashboard history test waits for the read it counts.

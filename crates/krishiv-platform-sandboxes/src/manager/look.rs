@@ -136,8 +136,7 @@ impl Inner {
 
     async fn look_running(&self, claim: &Claim, fenced: Fenced) -> Result<Option<Row>, StoreError> {
         let row = fenced.commit().await?;
-        // Beside each other: neither waits for the other's time limit.
-        let (mut reached, ()) = tokio::join!(self.status(&row), self.ship(&row));
+        let mut reached = self.status(&row).await;
         let observed = match &reached {
             Ok(_) => None,
             Err(error) => {
@@ -202,7 +201,19 @@ impl Inner {
                     .map(Some);
             }
         }
-        fenced.finish(after(self.now(), LOOK_EVERY)).await?;
+        if self.ships(fenced.row()) {
+            // Last: output that is slow to read or to store holds up neither the task's end nor a limit.
+            let row = fenced.commit().await?;
+            self.ship(&row).await;
+            let Some(again) = self.fence(claim).await? else {
+                return Ok(None);
+            };
+            fenced = again;
+            if fenced.row().state != SandboxState::Running {
+                return fenced.commit().await.map(Some);
+            }
+        }
+        fenced.finish(after(now, LOOK_EVERY)).await?;
         Ok(None)
     }
 
@@ -307,6 +318,10 @@ impl Inner {
     async fn end(&self, claim: &Claim, row: Row) -> Result<(), StoreError> {
         let mut row = row;
         let mut stopped = false;
+        // Whether its code is known to have ended. Code that may still run is not left to print meanwhile.
+        let mut over = row.end.is_some() || row.finished_at.is_some();
+        // Whether a later look may still get a result from the agent.
+        let mut missed = false;
         if row.state == SandboxState::Stopping && row.sandbox.is_some() && row.end.is_none() {
             let stopping = async {
                 let mut agent = in_time(AGENT_LIMIT, self.connect(&row)).await?;
@@ -314,10 +329,14 @@ impl Inner {
             };
             stopped = true;
             let (end, finished_at) = match stopping.await {
-                Ok(status) => (status.end, agent_time(status.ended_at_ms, self.now())),
+                Ok(status) => {
+                    over = true;
+                    (status.end, agent_time(status.ended_at_ms, self.now()))
+                }
                 Err(error) => {
                     tracing::info!(sandbox_id = %row.key.id, cause = %cause::of_agent(&error), "a sandbox's agent did not end it");
                     let seen = self.observe(&row).await;
+                    over = seen.is_some_and(|o| o.state == ObservedState::Ended);
                     (seen.and_then(|o| o.end), seen.and_then(|o| o.finished_at))
                 }
             };
@@ -328,25 +347,33 @@ impl Inner {
             row = fenced.commit().await?;
         }
         if has_results(&row) {
-            self.keep_results(&row).await;
+            let kept = self.keep_results(&row).await;
             // That can take long. The claim starts anew, or another manager has the sandbox.
-            let Some(fenced) = self.fence(claim).await? else {
+            let Some(mut fenced) = self.fence(claim).await? else {
                 return Ok(());
             };
+            missed = kept.missed;
+            fenced.kept(kept.names).await?;
             row = fenced.commit().await?;
         }
         if self.ships(&row) {
-            if !stopped {
-                // The output is complete once the agent, which holds it open, is gone.
+            if !stopped && !missed {
+                // The output is complete once the agent, which holds it open, is gone. It stays for a result that was
+                // not kept: when the sandbox cannot be destroyed now, the next look asks for that again.
                 let stopping = async {
                     let mut agent = in_time(AGENT_LIMIT, self.connect(&row)).await?;
                     in_time(GRACE + AGENT_LIMIT, agent.stop(GRACE)).await
                 };
-                if let Err(error) = stopping.await {
-                    tracing::info!(sandbox_id = %row.key.id, cause = %cause::of_agent(&error), "an ended sandbox's agent does not stop");
+                match stopping.await {
+                    Ok(_) => over = true,
+                    Err(error) => {
+                        tracing::info!(sandbox_id = %row.key.id, cause = %cause::of_agent(&error), "an ended sandbox's agent does not stop");
+                    }
                 }
             }
-            self.ship_rest(&row).await;
+            if over {
+                self.ship_rest(&row).await;
+            }
             // As after the results.
             let Some(fenced) = self.fence(claim).await? else {
                 return Ok(());

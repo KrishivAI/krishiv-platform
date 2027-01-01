@@ -1023,6 +1023,42 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/org/mail": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The organization's mail server, without its password; `404` when none is set. */
+        get: operations["get_org_mail"];
+        /** Sets the organization's mail server, which sends invitation and reset emails; a console session only. */
+        put: operations["set_org_mail"];
+        post?: never;
+        /** Removes the organization's mail server and its password; invitations are links again. A console session only. */
+        delete: operations["delete_org_mail"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/org/mail:test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Sends a test email to the caller's own address; a console session only. A retry with the same `Idempotency-Key` sends no second one: while the first is under way, or when its end was lost, it is answered `failed` with `timeout`. */
+        post: operations["test_org_mail"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/org/oidc-providers": {
         parameters: {
             query?: never;
@@ -1241,7 +1277,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. A console session only: a token is `403 session_required`. */
+        /** Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. The link is emailed as an add's is, except to a person who was deactivated before: `email` is then `not_requested`, and the admin gives them the link. A retry with the same `Idempotency-Key` makes no second one: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`. */
         post: operations["reinvite_person"];
         delete?: never;
         options?: never;
@@ -1258,7 +1294,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`. */
+        /** Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. The body is optional: with `email_to` the link is emailed too. A retry with the same `Idempotency-Key` resets nothing again: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`. */
         post: operations["reset_person_credentials"];
         delete?: never;
         options?: never;
@@ -1275,7 +1311,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`. */
+        /** Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. The body is optional: with `email_to` the link is emailed too. A retry with the same `Idempotency-Key` resets nothing again: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`. */
         post: operations["reset_person_second_step"];
         delete?: never;
         options?: never;
@@ -1870,7 +1906,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. */
+        /** What the workspace's alert rules and the tables' freshness and volume rules found, newest first. An event whose subject the caller may not see is in the list without the subject and its figures, with `subject_hidden`; a table's figures need `READ` on it, and no row filter or column mask that applies to the caller. An alert's event is named to who may read the alert. */
         get: operations["list_alert_events"];
         put?: never;
         post?: never;
@@ -1927,7 +1963,7 @@ export interface paths {
         /** The workspace's alerts the caller may read, by name, with their states. */
         get: operations["list_alerts"];
         put?: never;
-        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). Alerts are not evaluated on their schedule yet, only by `:evaluate`. */
+        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`. */
         post: operations["create_alert"];
         delete?: never;
         options?: never;
@@ -5609,6 +5645,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/usage/size-advice": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Which computes of a workspace look too small or too large for their queries. */
+        get: operations["get_size_advice"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/volumes/{vol}/files": {
         parameters: {
             query?: never;
@@ -6257,7 +6310,7 @@ export interface components {
         /** @description `GET /alert-events` item: one finding of an alert rule or of a table's freshness and volume rules. */
         AlertEventItem: {
             /**
-             * @description The numbers the rule compared, by kind; `null` when the caller may not read them (a table's need `READ`,
+             * @description The numbers the rule compared, by kind, none for an alert; `null` when the caller may not read them (a table's need `READ`,
              *     and no row filter or column mask that applies to the caller).
              */
             figures?: Record<string, never> | null;
@@ -6268,19 +6321,22 @@ export interface components {
              * @description The event's id.
              */
             id: number;
-            /** @description What was found, such as `table_late`, `table_volume_drop` or `table_small_load`. */
+            /** @description What was found, such as `table_late`, `table_volume_drop`, `table_small_load`, or `chart` for an alert. */
             kind: string;
             /** @description When it ended, `null` while it is open. */
             resolved_at?: string | null;
-            /** @description The rule that fired; the table's own id for a table rule. `null` when it is a subject the caller may not see. */
+            /** @description The rule that fired; the table's own id for a table rule, the alert's for an alert. `null` when it is a subject the caller may not see. */
             rule_id?: string | null;
-            /** @description The rule's name (`Late`, `Volume drop` or `Small load` for a table rule), `null` as `rule_id` is. */
+            /** @description The rule's name (`Late`, `Volume drop` or `Small load` for a table rule, the alert's name for an alert), `null` as `rule_id` is. */
             rule_name?: string | null;
             /** @description `true` when the caller may not see the subject: the event is listed without what would name it. */
             subject_hidden: boolean;
             /** @description What the event is about, `null` when the caller may not see it. */
             subject_id?: string | null;
-            /** @description What `subject_id` names, such as `table`. */
+            /**
+             * @description What `subject_id` names: `table`, or for an alert `alert` (its condition triggered) or `alert_run_as` (who it
+             *     runs as may not run it).
+             */
             subject_kind: string;
         };
         /** @description What an alert is about. */
@@ -7044,6 +7100,8 @@ export interface components {
             cores_missing_sizes: string[];
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What the amounts of a `cost` budget are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: int64
              * @description The cancels that got no answer. They are tried again.
@@ -7532,6 +7590,11 @@ export interface components {
             endpoints_note?: components["schemas"]["EndpointsNote"] | null;
             /** @description How each limit in effect is enforced. */
             enforcement: components["schemas"]["LimitEnforcement"];
+            /**
+             * @description The version a start runs because this release has none that `engine_setting` names; null when it has one, for
+             *     a registered compute and on an install without an engine of its own.
+             */
+            engine_fallback?: string | null;
             /** @description `stable`, `lts`, `preview`, a minor line or an exact version. */
             engine_setting: string;
             /** @description The exact version of the member that takes new sessions; null with none. */
@@ -7593,6 +7656,7 @@ export interface components {
             spark_version: string;
             /** @description The start refusal, or null. */
             start_refusal?: string | null;
+            start_waiting?: components["schemas"]["StartWaiting"] | null;
             /** @description The page state as a word; a `registered` compute is `running` or `unreachable` only. */
             state: string;
             /**
@@ -7632,7 +7696,10 @@ export interface components {
             auto?: components["schemas"]["AutoBounds"] | null;
             /** @description A backend the install offers; by default the install's first. */
             backend?: string | null;
-            /** @description `stable` (the default), `lts`, `preview`, a minor line or an exact version. */
+            /**
+             * @description `stable`, `lts`, `preview`, a minor line or an exact version. Absent: the minor line of the engine this release
+             *     ships (its exact version when that is a pre-release); `stable` on an install made before 0.2.
+             */
             engine_setting?: string | null;
             /** @description `registered` only: `grpc+tls://host:port`. */
             flight_sql_url?: string | null;
@@ -7959,6 +8026,46 @@ export interface components {
             memory_bytes: number;
             /** @description The name a compute's `size` carries. */
             name: string;
+        };
+        /** @description The advice on one compute. */
+        ComputeSizeAdvice: {
+            /** @description The size to change to. */
+            advised_size: string;
+            /** @description The compute. */
+            compute_id: string;
+            /** @description Its name. */
+            compute_name: string;
+            /**
+             * Format: int64
+             * @description The number of queries at a time that Auto last lowered the compute to in the window, for want of memory; null
+             *     when it did not. A larger size can run more at a time again.
+             */
+            concurrency_lowered_to?: number | null;
+            /** @description Whether that is larger or smaller. */
+            direction: components["schemas"]["SizeDirection"];
+            /**
+             * Format: int64
+             * @description What the larger size costs more in 30 days with the same running time, in the smallest unit of the currency.
+             *     Null without a rate for both sizes, and for a smaller size.
+             */
+            extra_cost?: number | null;
+            /** @description The figures behind it. */
+            figures: components["schemas"]["SizeFigures"];
+            /** @description Why. */
+            reason: components["schemas"]["SizeReason"];
+            /**
+             * Format: int64
+             * @description How long the compute ran in the window, in seconds.
+             */
+            running_seconds: number;
+            /**
+             * Format: int64
+             * @description The most that the smaller size saves in 30 days like the window, in the smallest unit of the currency. A smaller
+             *     compute can run longer for the same work. Null without a rate for both sizes, and for a larger size.
+             */
+            saving?: number | null;
+            /** @description Its size. */
+            size: string;
         };
         /** @description The install's sizes. */
         ComputeSizeList: {
@@ -9012,6 +9119,24 @@ export interface components {
              */
             idle_timeout?: number | null;
         };
+        /** @description What happened to an email. */
+        EmailOutcome: ("sent" | "failed" | "not_configured" | "not_requested") | string;
+        /** @description Why an email was not sent. */
+        EmailReason: ("unresolved" | "address_refused" | "connect" | "tls" | "sign_in" | "sender_refused" | "recipient_refused" | "message_refused" | "timeout" | "daily_limit" | "settings_refused" | "settings_unreadable" | "protocol") | string;
+        /** @description The result of an email; it holds nothing the mail server said but its number. */
+        EmailResult: {
+            /** @description What happened. */
+            outcome: components["schemas"]["EmailOutcome"];
+            /** @description Why it was not sent; only with `failed`. */
+            reason?: components["schemas"]["EmailReason"];
+            /**
+             * Format: int32
+             * @description The number of the mail server's reply, when it refused.
+             */
+            smtp_code?: number;
+        };
+        /** @description How the connection is protected. */
+        Encryption: ("tls" | "starttls" | "none") | string;
         /** @description `endpoints`: where a client connects. */
         Endpoints: {
             /** @description Flight SQL's `host:port` (or the router's `-f` host name), or null. */
@@ -10211,6 +10336,33 @@ export interface components {
             /** @description Its kind. */
             kind: components["schemas"]["SecurableKind"];
         };
+        /** @description The organization's mail server; the password is never shown. */
+        MailServer: {
+            /** @description How the connection is protected. */
+            encryption: components["schemas"]["Encryption"];
+            /** @description The address the emails come from. */
+            from_address: string;
+            /** @description The name shown with it. */
+            from_name: string;
+            /** @description Whether a password is stored. */
+            has_password: boolean;
+            /** @description The host name or IP address. */
+            host: string;
+            /** @description The port. */
+            port: (25 | 465 | 587 | 2525) | number;
+            /**
+             * Format: date-time
+             * @description When it was set (RFC 3339).
+             */
+            set_at: string;
+            /** @description The user name to sign in with. */
+            username?: string;
+            /**
+             * Format: int64
+             * @description The version, for `If-Match`.
+             */
+            version: number;
+        };
         /** @description `GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply. */
         Maintenance: {
             /**
@@ -10553,6 +10705,29 @@ export interface components {
             expires_at?: string | null;
             /** @description The value. */
             value: components["schemas"]["FlagValue"];
+        };
+        /** @description `PUT /api/v1/org/mail`. */
+        NewMailServer: {
+            /**
+             * @description How the connection is protected.
+             * @enum {string}
+             */
+            encryption: "tls" | "starttls" | "none";
+            /** @description The address the emails come from. */
+            from_address: string;
+            /** @description The name shown with it. */
+            from_name?: string;
+            /** @description The host name or IP address, an IPv6 one in brackets. */
+            host: string;
+            /** @description The password. Absent with a user name: the stored one is kept, while host, port and user name stay the same. */
+            password?: components["schemas"]["Secret"];
+            /**
+             * @description The port.
+             * @enum {integer}
+             */
+            port: 25 | 465 | 587 | 2525;
+            /** @description The user name to sign in with; absent for a server that asks for none. */
+            username?: string;
         };
         /** @description The body that adds a member. */
         NewMember: {
@@ -11078,6 +11253,8 @@ export interface components {
         OneUseCode: {
             /** @description The code, shown once. */
             code: components["schemas"]["Secret"];
+            /** @description What happened to the email with the link. */
+            email: components["schemas"]["EmailResult"];
             /**
              * Format: date-time
              * @description When it ends (RFC 3339), 7 days on.
@@ -12498,6 +12675,15 @@ export interface components {
              */
             taken_today: number;
         };
+        /** @description `POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional. */
+        ResetSignIn: {
+            /**
+             * @description Emails the link to this address, which must be the person's own. Whoever reads that mailbox can take over the
+             *     account, and the platform does not check whose it is: give it only when you know it is theirs. Absent: no
+             *     email, only the link of the answer.
+             */
+            email_to?: string;
+        };
         /** @description The settling of one conflict. */
         ResolveGitConflict: {
             /** @description The file, exactly as the conflict lists it. */
@@ -12774,6 +12960,8 @@ export interface components {
              *     work it out).
              */
             cost?: number | null;
+            /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /** @description When it ended. */
             ended_at?: string | null;
             /** @description The logical fire time of a cron run. */
@@ -13329,6 +13517,64 @@ export interface components {
         };
         /** @description Where a sign-in stands after a call; an open value. */
         SignInState: ("signed_in" | "second_step" | "enrol") | string;
+        /** @description The computes of a workspace that have advice. */
+        SizeAdvice: {
+            /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
+            /** @description The first day looked at, in UTC. */
+            from: string;
+            /**
+             * @description One item for each compute with advice, by name. A compute that is not here has no advice, which does not say
+             *     that its size is right.
+             */
+            items: components["schemas"]["ComputeSizeAdvice"][];
+            /** @description The last day looked at, in UTC. */
+            to: string;
+        };
+        /** @description Which way the advised size is. */
+        SizeDirection: ("larger" | "smaller") | string;
+        /** @description The figures behind an advice. */
+        SizeFigures: {
+            /**
+             * Format: int64
+             * @description The CPU time of a member's busiest minute, in milliseconds of 60,000 for each core. Only with the advice to go
+             *     smaller.
+             */
+            busiest_minute_cpu_ms?: number | null;
+            /**
+             * Format: int64
+             * @description The days on which a query spilled or was aborted out of memory.
+             */
+            days_short_of_memory: number;
+            /**
+             * Format: int64
+             * @description The days of the window with queries.
+             */
+            days_with_queries: number;
+            /**
+             * Format: int64
+             * @description The queries that were aborted out of memory.
+             */
+            out_of_memory_aborts: number;
+            /**
+             * Format: int64
+             * @description The most memory that queries running together on a member could have used: the sum of their peaks. Only with
+             *     the advice to go smaller.
+             */
+            peak_memory_bytes?: number | null;
+            /**
+             * Format: int64
+             * @description The queries with figures that ended in the window.
+             */
+            queries: number;
+            /**
+             * Format: int64
+             * @description The queries that spilled.
+             */
+            spilled_queries: number;
+        };
+        /** @description Why a size is advised. */
+        SizeReason: ("out_of_memory" | "spill" | "low_use") | string;
         /**
          * @description Where the source runs.
          * @enum {string}
@@ -13359,6 +13605,18 @@ export interface components {
             start: string | null;
             /** @description How long one step is: `<n>d`, `<n>h` or `<n>m`, at least a minute. `1d` when absent. */
             step?: string;
+        };
+        /** @description `start_waiting`: why a member's start has not been accepted yet, as the compute's event says it. */
+        StartWaiting: {
+            /** @description What the backend answered. */
+            message: string;
+            /**
+             * @description A stable word: `local_user_freeing` (a member that ended still holds the user the new one needs) or
+             *     `backend_unavailable` (an open list).
+             */
+            reason: string;
+            /** @description Since when it waits for this (RFC 3339). */
+            since: string;
         };
         /** @description A new copy and the clone that fills it. */
         StartedGitCopy: {
@@ -14261,6 +14519,8 @@ export interface components {
             cost?: number | null;
             /** @description The sizes that ran and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What `cost` is in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: date-time
              * @description The range's start (RFC 3339), inclusive.
@@ -14309,6 +14569,8 @@ export interface components {
         UsageForecast: {
             /** @description The sizes that ran this month and have no rate. */
             cost_missing_sizes: string[];
+            /** @description What the amounts are in, as three capital letters; null when the operator set no currency. */
+            currency?: string | null;
             /**
              * Format: int64
              * @description The cost at the month's end: `spent`, and the median daily cost of the last full days for each day after today.
@@ -17523,6 +17785,159 @@ export interface operations {
             };
         };
     };
+    get_org_mail: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The mail server. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailServer"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    set_org_mail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NewMailServer"];
+            };
+        };
+        responses: {
+            /** @description The mail server. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MailServer"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    delete_org_mail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    test_org_mail: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What happened to the email. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EmailResult"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_oidc_providers: {
         parameters: {
             query?: {
@@ -18283,7 +18698,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetSignIn"];
+            };
+        };
         responses: {
             /** @description The reset code. */
             200: {
@@ -18324,7 +18743,11 @@ export interface operations {
             };
             cookie?: never;
         };
-        requestBody?: never;
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["ResetSignIn"];
+            };
+        };
         responses: {
             /** @description The reset code. */
             200: {
@@ -34281,6 +34704,42 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UsageForecast"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_size_advice: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The advice. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SizeAdvice"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

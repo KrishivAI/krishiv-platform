@@ -77,6 +77,12 @@ fn data_requests() -> Vec<DataRequest> {
         DataRequest::Open(OpenData {
             version: VERSION,
             sandbox: "sbx_1".into(),
+            control: None,
+        }),
+        DataRequest::Open(OpenData {
+            version: VERSION,
+            sandbox: "sbx_1".into(),
+            control: Some(Sensitive::new("later")),
         }),
         DataRequest::Exec(Exec {
             argv: vec!["python".into(), "-c".into(), "print(1)".into()],
@@ -230,6 +236,16 @@ fn the_wire_form_is_pinned() -> Result<(), Failure> {
         text(open[HEADER_LEN + 1..].to_vec())?,
         r#"{"version":1,"sandbox":"sbx_1","credential":{"bootstrap":{"bootstrap":"first","control":"later"}}}"#
     );
+    for (n, json) in [
+        r#"{"version":1,"sandbox":"sbx_1"}"#,
+        r#"{"version":1,"sandbox":"sbx_1","control":"later"}"#,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let open = encode(&data_requests()[n])?;
+        assert_eq!(text(open[HEADER_LEN + 1..].to_vec())?, json);
+    }
     assert_eq!(
         text(encode(&DataReply::Exited(End::Exited(3)))?[HEADER_LEN + 1..].to_vec())?,
         r#"{"exited":3}"#

@@ -1,0 +1,1 @@
+- Internal: the release build, its images and their scans run weekly without a tag; the chart scan fails when it scanned nothing.

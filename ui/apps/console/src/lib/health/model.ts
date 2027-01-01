@@ -4,54 +4,11 @@
 // counts in a fixed order. The server's lists are open, so a part, count, state or reason this console does not know
 // is shown by its own name, never dropped. Pure functions, so every case is unit-tested without a page.
 import type { components } from "#lib/api/schema.gen.ts";
-import type { Tone } from "#lib/computes/model.ts";
 import * as m from "#lib/i18n/gen/health.ts";
+import { plainReason } from "./state.ts";
 
 export type Health = components["schemas"]["HealthBody"];
 export type Part = components["schemas"]["PartReport"];
-
-/** How often the page reads again while it is visible. A stopped compute must show within a minute, and the server's
- * answer is up to 10 s old. */
-export const POLL_MS = 30_000;
-
-/** A state's word and badge tone. A part that could not be read is neither good nor bad: it has no colour. */
-export function stateView(state: string): { word: string; tone: Tone } {
-  switch (state) {
-    case "ok":
-      return { word: m.stateOk(), tone: "ok" };
-    case "attention":
-      return { word: m.stateAttention(), tone: "warn" };
-    case "failing":
-      return { word: m.stateFailing(), tone: "err" };
-    case "unavailable":
-      return { word: m.stateUnavailable(), tone: "plain" };
-    default:
-      return { word: state, tone: "plain" };
-  }
-}
-
-/** The whole page in one sentence. `ok` with an unreadable part says so: the server leaves such a part out of the
- * overall state. */
-export function overallText(h: Pick<Health, "state" | "parts">): string {
-  const sentence = overall(h.state);
-  const partial = h.state !== "unavailable" && h.parts.some((p) => p.state === "unavailable");
-  return partial ? `${sentence} ${m.overallPartial()}` : sentence;
-}
-
-function overall(state: string): string {
-  switch (state) {
-    case "ok":
-      return m.overallOk();
-    case "attention":
-      return m.overallAttention();
-    case "failing":
-      return m.overallFailing();
-    case "unavailable":
-      return m.overallUnavailable();
-    default:
-      return m.overallOther({ state });
-  }
-}
 
 export function partName(part: string): string {
   switch (part) {
@@ -71,13 +28,6 @@ export function reasonText(p: Pick<Part, "reason" | "counts">): string | undefin
     return count ? some({ count }) : plain();
   };
   switch (p.reason) {
-    case undefined:
-    case null:
-      return undefined;
-    case "timeout":
-      return m.reasonTimeout();
-    case "error":
-      return m.reasonError();
     case "diagnosis_behind":
       return about("undiagnosed", m.reasonDiagnosisBehind, m.reasonDiagnosisBehindPlain);
     case "failures":
@@ -85,7 +35,7 @@ export function reasonText(p: Pick<Part, "reason" | "counts">): string | undefin
     case "compute_failed":
       return about("failed", m.reasonComputeFailed, m.reasonComputeFailedPlain);
     default:
-      return m.reasonOther({ reason: p.reason });
+      return plainReason(p.reason);
   }
 }
 

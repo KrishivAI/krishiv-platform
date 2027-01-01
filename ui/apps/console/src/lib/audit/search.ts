@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The address of an audit search. It has no messages, so a page that only links to a search does not load the trail's.
 
-export const TIMES = ["1h", "24h", "7d", "30d", "dates"] as const;
+export const TIMES = ["1h", "24h", "today", "7d", "30d", "dates"] as const;
 export type AuditTime = (typeof TIMES)[number];
 
 /** A search as the form holds it; "" is "not set". `from` and `to` are days (`2026-12-01`), used with `dates`. */
@@ -25,7 +25,7 @@ export const NO_FILTERS: AuditFilters = {
   object_kind: "",
   object_id: "",
   outcome: "",
-  time: "24h",
+  time: "7d",
   from: "",
   to: "",
 };

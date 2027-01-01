@@ -1,0 +1,22 @@
+{
+  "newTeam": "New team",
+  "create": "Create team",
+  "createFailed": "The team was not created. {reason}",
+  "persons": {
+    "one": "{count} person",
+    "other": "{count} people"
+  },
+  "members": {
+    "one": "{count} member",
+    "other": "{count} members"
+  },
+  "nobody": "Nobody yet",
+  "find": "Find a team",
+  "findPlaceholder": "Team name",
+  "noneMatchTitle": "No team matches",
+  "noneMatchBody": "Look for another name.",
+  "emptyTitle": "No teams yet",
+  "emptyBody": "Give a team access once, and everyone in it has it.",
+  "forbiddenTitle": "Only an organization admin sees the teams",
+  "forbiddenBody": "Ask your organization's admin to add you to a team or to change one."
+}

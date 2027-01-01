@@ -311,7 +311,8 @@ impl Jobs {
             .await
             .map_err(sql_error)?;
         }
-        let run = Self::find_run(tx, id)
+        let run = self
+            .find_run(tx, id)
             .await?
             .ok_or_else(|| internal("the run just repaired is not found"))?;
         let answer = StoredAnswer::new(

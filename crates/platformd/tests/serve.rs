@@ -43,9 +43,10 @@ use platformd::init::{self, parse_args};
 use platformd::managed::StorageRoot;
 use platformd::object_store::{ObjectStoreConfig, StoreKeys};
 use platformd::serve::{
-    CONSOLE_FILES, RELEASE, ServeConfig, ServeError, Started, public_entries, start,
+    CONSOLE_FILES, RELEASE, RouterSettings, ServeConfig, ServeError, Started, XORG_CONNECTIONS,
+    public_entries, start,
 };
-use platformd::settings_file::JobSettings;
+use platformd::settings_file::{JobSettings, MailSettings};
 use sqlx::{Connection as _, Executor as _, PgConnection};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -87,6 +88,8 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        mail: MailSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -2366,6 +2369,95 @@ fn authority_base() -> Result<std::path::PathBuf, std::io::Error> {
     let base = std::env::temp_dir().join(format!("platformd-authority-{}", Uuid::new_v4()));
     std::fs::create_dir(&base)?;
     Ok(base)
+}
+
+/// Every listener holds a connection of the cross-organization pool for the life of the process. A pool that they fill
+/// leaves none for the loops' transactions, and no loop works again.
+#[tokio::test]
+async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() -> TestResult {
+    use krishiv_platform_computes::backend::EngineArtifact;
+    use krishiv_platform_computes::local::LocalConfig;
+    use platformd::compute_loop::{Computes, LocalComputes};
+    use platformd::compute_specs::MemberEngine;
+
+    /// The operations, the housekeeping, the relay, the computes, the copy worker, the router table and the job
+    /// scheduler's two.
+    const LISTENERS: usize = 8;
+    /// What stays for the loops' transactions.
+    const FREE: usize = 8;
+
+    let db = TestDb::new().await?;
+    let base = authority_base()?;
+    let volumes = base.join("volumes");
+    // The storage root is refused when other users can reach it.
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&volumes)?;
+    let mut config = config(&db)?;
+    config.authority_dir = Some(base.join("authority"));
+    config.storage_root = Some(StorageRoot::parse(&format!(
+        "file://{}",
+        volumes.display()
+    ))?);
+    config.router = Some(RouterSettings {
+        domain: "krishiv.test".to_owned(),
+        socket_uid: None,
+    });
+    // No compute exists, so the engine is never started.
+    config.computes = Some(Computes::Local(LocalComputes {
+        engine: MemberEngine {
+            artifact: EngineArtifact::Binary("/bin/false".into()),
+            version: "0.3.1".into(),
+            member_id: false,
+            catalogs: false,
+            access_check: false,
+            statements: false,
+            pipelines: false,
+        },
+        local: LocalConfig {
+            root: base.join("computes"),
+            ports: 21_420..=21_421,
+            host: "127.0.0.1".parse()?,
+            advertised_host: None,
+            cgroup: None,
+            local_users: None,
+            log_writer: None,
+        },
+    }));
+    let args = parse_args(["--print-link".to_owned()])?;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    init::run(&db.store, &args, CONSOLE_URL, &mut stdout, &mut stderr).await?;
+    let running = run(start(&config).await?)?;
+
+    let mut admin = db.connect_admin().await?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let mut settled = false;
+    let listening = loop {
+        // An idle connection shows its last statement, and a listener sends none after its `LISTEN`.
+        let seen: Vec<String> = sqlx::query_scalar(
+            "SELECT query FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN %' \
+             ORDER BY query",
+        )
+        .fetch_all(&mut admin)
+        .await?;
+        // Read once more after a second, for a listener that opens after the known ones.
+        if seen.len() >= LISTENERS && settled {
+            break seen;
+        }
+        settled = seen.len() >= LISTENERS;
+        assert!(
+            std::time::Instant::now() < deadline,
+            "only these listen: {seen:?}"
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    assert!(
+        listening.len() + FREE <= usize::try_from(XORG_CONNECTIONS)?,
+        "{} of {XORG_CONNECTIONS} connections are held for good: {listening:?}",
+        listening.len()
+    );
+    running.stop().await?;
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
 }
 
 #[tokio::test]

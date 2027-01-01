@@ -3,10 +3,15 @@
 //! What a sandbox printed, read from the engine's log of its container.
 //!
 //! The engine gives a log from a second on, as a row of entries that each have a time, and keeps its newest part
-//! only. So a place is a second and how many entries since then were read; the time of the last of them shows
-//! whether the engine still has them all. An entry is a line, or a part of one longer than 16 KiB.
+//! only. So a place is a second and how many entries since then were read; a digest of them shows whether the engine
+//! still has them all. The agent prints a note of its own before it starts anything, so a log that begins with another
+//! line has lost its oldest part before the first read. An entry is a line, or a part of one longer than 16 KiB. All parts of a line have the time of
+//! the first, so a place starts no later than a line whose end was not read yet.
+//!
+//! Entries with the same time and the same bytes cannot be told apart: when the engine drops one of those and adds
+//! another, the loss does not show.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::ControlFlow;
 
 use jiff::Timestamp;
@@ -16,9 +21,11 @@ use krishiv_platform_sandbox_backend::{
 
 use crate::engine::{Engine, EngineError};
 
-/// How many seconds before the last entry a place starts. The engine takes standard output and standard error in
+/// How many seconds before the newest entry a place starts, at least. The engine takes standard output and standard error in
 /// two rows, so an entry can come after one that is a little younger.
 const SLACK: i64 = 1;
+/// How each note of the agent begins. It writes one when it starts, before any code of the task runs.
+const AGENT_NOTE: &[u8] = b"krishiv-sandboxd: ";
 
 /// How far a log was read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,14 +34,19 @@ struct Place {
     since: i64,
     /// The entries from there on that were read.
     seen: u64,
-    /// The time of the last of them.
+    /// The time of the newest of them.
     last: Timestamp,
+    /// The sum of their hashes.
+    digest: u64,
 }
 
 impl Place {
     fn write(&self) -> OutputPlace {
         let last = self.last.as_nanosecond();
-        OutputPlace(format!("{}:{}:{last}", self.since, self.seen))
+        OutputPlace(format!(
+            "{}:{}:{last}:{:x}",
+            self.since, self.seen, self.digest
+        ))
     }
 
     fn read(place: &OutputPlace) -> Option<Self> {
@@ -42,7 +54,13 @@ impl Place {
         let since = parts.next()?.parse().ok()?;
         let seen = parts.next()?.parse().ok()?;
         let last = Timestamp::from_nanosecond(parts.next()?.parse().ok()?).ok()?;
-        parts.next().is_none().then_some(Self { since, seen, last })
+        let digest = u64::from_str_radix(parts.next()?, 16).ok()?;
+        parts.next().is_none().then_some(Self {
+            since,
+            seen,
+            last,
+            digest,
+        })
     }
 }
 
@@ -52,9 +70,37 @@ enum Skip {
     /// It counts them.
     Count(Place),
     /// The engine dropped some of them, so it goes by their time.
-    UpTo(Timestamp),
+    UpTo(Place),
     /// There are none.
     Nothing,
+}
+
+/// Entries that were read.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct Tally {
+    count: u64,
+    digest: u64,
+}
+
+impl Tally {
+    fn add(&mut self, other: Self) {
+        self.count += other.count;
+        self.digest = self.digest.wrapping_add(other.digest);
+    }
+
+    fn of(entry: &[u8]) -> Self {
+        Self {
+            count: 1,
+            digest: hash(entry),
+        }
+    }
+}
+
+/// FNV-1a. A place outlives the process, so its hash must be the same in every build.
+fn hash(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    })
 }
 
 /// One pass over the log.
@@ -62,9 +108,12 @@ struct Pass {
     skip: Skip,
     since: i64,
     /// The entries read from `since` on, by their second.
-    seconds: BTreeMap<i64, u64>,
-    count: u64,
+    seconds: BTreeMap<i64, Tally>,
+    all: Tally,
+    /// The time of the newest entry.
     last: Option<Timestamp>,
+    /// The times of the lines whose end was not read yet: one of each stream at most.
+    open: BTreeSet<Timestamp>,
     pieces: Pieces,
     /// Why it ended before the log did.
     stopped: Option<Stop>,
@@ -85,9 +134,9 @@ impl Pass {
         let mut pieces = Pieces::default();
         let since = match skip {
             Skip::Count(place) => place.since,
-            Skip::UpTo(last) => {
+            Skip::UpTo(place) => {
                 pieces.lose();
-                last.as_second()
+                place.since
             }
             Skip::Nothing => 0,
         };
@@ -95,8 +144,9 @@ impl Pass {
             skip,
             since,
             seconds: BTreeMap::new(),
-            count: 0,
+            all: Tally::default(),
             last: None,
+            open: BTreeSet::new(),
             pieces,
             stopped: None,
         }
@@ -105,44 +155,75 @@ impl Pass {
     /// The place after the entries read so far.
     fn place(&self) -> Option<Place> {
         let last = self.last?;
-        let since = self.since.max(last.as_second() - SLACK);
+        let mut since = last.as_second() - SLACK;
+        if let Some(open) = self.open.first() {
+            since = since.min(open.as_second());
+        }
+        let since = self.since.max(since);
+        let mut read = Tally::default();
+        for (_, second) in self.seconds.range(since..) {
+            read.add(*second);
+        }
         Some(Place {
             since,
-            seen: self.seconds.range(since..).map(|(_, count)| count).sum(),
+            seen: read.count,
             last,
+            digest: read.digest,
         })
+    }
+
+    fn written(&self) -> OutputPlace {
+        let place = self.place();
+        place.map_or_else(|| OutputPlace(String::new()), |place| place.write())
     }
 
     fn entry(&mut self, entry: &[u8]) -> ControlFlow<()> {
         let Some((at, text)) = timed(entry) else {
             return self.stop(Stop::Unreadable);
         };
+        // The engine may give older entries too, once one of `since` came.
+        if at.as_second() < self.since {
+            return ControlFlow::Continue(());
+        }
         let new = match self.skip {
-            Skip::Count(place) if self.count < place.seen => {
-                if self.count + 1 == place.seen && at != place.last {
-                    return self.stop(Stop::Moved);
-                }
-                false
-            }
-            Skip::UpTo(last) => at > last,
-            Skip::Count(_) | Skip::Nothing => true,
+            Skip::Count(place) => self.all.count >= place.seen,
+            Skip::UpTo(place) => at > place.last,
+            Skip::Nothing => true,
         };
+        if matches!(self.skip, Skip::Nothing)
+            && self.last.is_none()
+            && !text.starts_with(AGENT_NOTE)
+        {
+            self.pieces.lose();
+        }
         // The end of a line whose parts came before has nothing of its own.
         if new && !text.is_empty() {
             let line = OutputLine {
                 at: Some(at),
                 text: text.strip_suffix(b"\n").unwrap_or(text).to_vec(),
             };
-            let before = self.place();
-            let before =
-                || before.map_or_else(|| OutputPlace(String::new()), |place| place.write());
-            if !self.pieces.push(line, before) {
+            let mut pieces = std::mem::take(&mut self.pieces);
+            let taken = pieces.push(line, || self.written());
+            self.pieces = pieces;
+            if !taken {
                 return self.stop(Stop::Full);
             }
         }
-        *self.seconds.entry(at.as_second()).or_default() += 1;
-        self.count += 1;
-        self.last = Some(at);
+        let read = Tally::of(entry);
+        self.seconds.entry(at.as_second()).or_default().add(read);
+        self.all.add(read);
+        self.last = self.last.max(Some(at));
+        if text.ends_with(b"\n") {
+            self.open.remove(&at);
+        } else {
+            self.open.insert(at);
+        }
+        if let Skip::Count(place) = self.skip
+            && self.all.count == place.seen
+            && self.all.digest != place.digest
+        {
+            return self.stop(Stop::Moved);
+        }
         ControlFlow::Continue(())
     }
 
@@ -155,18 +236,20 @@ impl Pass {
     fn finish(mut self) -> Result<(Vec<OutputPiece>, bool), Stop> {
         if let Skip::Count(place) = self.skip
             && self.stopped.is_none()
-            && self.count < place.seen
+            && self.all.count < place.seen
         {
             self.stopped = Some(Stop::Moved);
         }
         if let Some(why @ (Stop::Moved | Stop::Unreadable)) = self.stopped {
             return Err(why);
         }
-        let place = self.place();
-        let pieces = self
-            .pieces
-            .finish(|| place.map_or_else(|| OutputPlace(String::new()), |place| place.write()));
-        Ok((pieces, self.stopped.is_none()))
+        let all = self.stopped.is_none();
+        if self.last.is_none() {
+            // Nothing is there, so there is no place to go on from either.
+            return Ok((Vec::new(), all));
+        }
+        let pieces = std::mem::take(&mut self.pieces);
+        Ok((pieces.finish(|| self.written()), all))
     }
 }
 
@@ -191,9 +274,7 @@ pub(crate) async fn read<E: Engine>(
         ),
     };
     let got = match (pass(engine, name, skip).await?, skip) {
-        (Err(Stop::Moved), Skip::Count(place)) => {
-            pass(engine, name, Skip::UpTo(place.last)).await?
-        }
+        (Err(Stop::Moved), Skip::Count(place)) => pass(engine, name, Skip::UpTo(place)).await?,
         (got, _) => got,
     };
     got.map_err(|_| crate::unavailable("the engine's log has an entry without a time"))
@@ -235,9 +316,6 @@ mod tests {
     fn read(log: &[Vec<u8>], skip: Skip) -> Result<(Vec<OutputPiece>, bool), Stop> {
         let mut pass = Pass::new(skip);
         for entry in log {
-            if timed(entry).is_some_and(|(at, _)| at.as_second() < pass.since) {
-                continue;
-            }
             if pass.entry(entry).is_break() {
                 break;
             }
@@ -266,9 +344,10 @@ mod tests {
             since: 5,
             seen: 7,
             last: Timestamp::from_nanosecond(6_000_000_001).unwrap(),
+            digest: u64::MAX,
         };
         assert_eq!(Place::read(&place.write()), Some(place));
-        for wrong in ["", "1:2", "1:2:3:4", "1:-2:3", "x:1:2"] {
+        for wrong in ["", "1:2:3", "1:2:3:4:5", "1:-2:3:4", "x:1:2:3", "1:2:3:x"] {
             assert_eq!(Place::read(&OutputPlace(wrong.to_owned())), None, "{wrong}");
         }
     }
@@ -327,7 +406,7 @@ mod tests {
         for left in [&log[1..], &log[4..], &later[..]] {
             assert_eq!(read(left, Skip::Count(place)), Err(Stop::Moved));
         }
-        let (rest, _) = read(&log[1..], Skip::UpTo(place.last)).unwrap();
+        let (rest, _) = read(&log[1..], Skip::UpTo(place)).unwrap();
         assert_eq!(texts(&rest), ["4", "5"]);
         assert!(rest[0].lost);
         let (on, _) = read(&log[1..], after(&rest)).unwrap();
@@ -346,6 +425,76 @@ mod tests {
         assert_eq!(texts(&got), ["part", "", "x y"]);
         let (none, _) = read(&log, after(&got)).unwrap();
         assert!(none.is_empty());
+    }
+
+    #[test]
+    fn the_rest_of_a_long_line_is_read_however_late_it_comes() {
+        // The parts of a line all have the time of the first one.
+        let mut log = vec![entry(0, "part 1"), entry(9_000, "other\n")];
+        let (first, _) = read(&log, Skip::Nothing).unwrap();
+        assert_eq!(texts(&first), ["part 1", "other"]);
+        log.push(entry(0, "part 2"));
+        let (second, _) = read(&log, after(&first)).unwrap();
+        assert_eq!(texts(&second), ["part 2"]);
+        log.extend([entry(20_000, "more\n"), entry(0, "part 3\n")]);
+        let (third, _) = read(&log, after(&second)).unwrap();
+        assert_eq!(texts(&third), ["more", "part 3"]);
+        assert!(!second[0].lost && !third[0].lost);
+        // The line has ended, so the place no longer waits for it.
+        let newest = timed(&log[3]).unwrap().0;
+        assert_eq!(end(&third).since, newest.as_second() - SLACK);
+        let (none, all) = read(&log, after(&third)).unwrap();
+        assert!(all && none.is_empty());
+    }
+
+    #[test]
+    fn a_first_read_after_the_engine_dropped_entries_shows_the_loss() {
+        let whole = [entry(0, "krishiv-sandboxd: ready\n"), entry(1, "a\n")];
+        let (got, _) = read(&whole, Skip::Nothing).unwrap();
+        assert!(got.iter().all(|piece| !piece.lost));
+        let (got, _) = read(&whole[1..], Skip::Nothing).unwrap();
+        assert_eq!(texts(&got), ["a"]);
+        assert!(got[0].lost);
+        // It is said once.
+        let (rest, _) = read(&[entry(1, "a\n"), entry(2, "b\n")], after(&got)).unwrap();
+        assert_eq!(texts(&rest), ["b"]);
+        assert!(!rest[0].lost);
+        assert_eq!(read(&[], Skip::Nothing), Ok((Vec::new(), true)));
+    }
+
+    #[test]
+    fn a_part_dropped_among_parts_of_the_same_time_shows_as_a_loss() {
+        let part = |n: u8| entry(0, &format!("part {n}"));
+        let (first, _) = read(&[part(1), part(2)], Skip::Nothing).unwrap();
+        let place = end(&first);
+        let log = [part(2), part(3)];
+        assert_eq!(read(&log, Skip::Count(place)), Err(Stop::Moved));
+        // No later time tells that the third is new, but the loss is said, once, and the reading goes on.
+        let (lost, all) = read(&log, Skip::UpTo(place)).unwrap();
+        assert!(all && lost.len() == 1 && lost[0].lost && lost[0].lines.is_empty());
+        let (none, _) = read(&log, after(&lost)).unwrap();
+        assert!(none.is_empty());
+        let log = [part(2), part(3), entry(0, "part 4\n")];
+        let (on, _) = read(&log, after(&lost)).unwrap();
+        assert_eq!(texts(&on), ["part 4"]);
+    }
+
+    #[test]
+    fn an_empty_log_after_a_place_gives_nothing() {
+        let (first, _) = read(&[entry(0, "a\n")], Skip::Nothing).unwrap();
+        let place = end(&first);
+        assert_eq!(read(&[], Skip::Count(place)), Err(Stop::Moved));
+        assert_eq!(read(&[], Skip::UpTo(place)), Ok((Vec::new(), true)));
+    }
+
+    #[test]
+    fn older_entries_than_asked_for_are_not_counted() {
+        let log = [entry(0, "a\n"), entry(5_000, "b\n")];
+        let (first, _) = read(&log, Skip::Nothing).unwrap();
+        // The engine gives them behind the first entry of the second it was asked for.
+        let log = [entry(5_000, "b\n"), entry(0, "a\n"), entry(5_001, "c\n")];
+        let (rest, _) = read(&log, after(&first)).unwrap();
+        assert_eq!(texts(&rest), ["c"]);
     }
 
     #[test]

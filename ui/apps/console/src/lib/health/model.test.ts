@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { clock, countRows, overallText, partName, quiet, reasonText, stateView, windowText } from "./model";
+import { clock, countRows, partName, quiet, reasonText, windowText } from "./model";
+import { overallText } from "./overall";
+import { stateView } from "./state";
 
 describe("a state", () => {
   it("has a word and a tone, and one this console does not know keeps its own name", () => {

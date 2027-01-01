@@ -46,8 +46,8 @@ pub trait Agents: Send + Sync + 'static {
         credential: Credential,
     ) -> SeamFuture<'a, Box<dyn Agent>, AgentError>;
 
-    /// Writes one file into the home of `sandbox`, over the data channel at `channel`. One try; the same file may be
-    /// written again.
+    /// Writes one file into the home of `sandbox`, over the data channel at `channel`. A control connection was opened
+    /// before: the agent wants the credential of that one. One try; the same file may be written again.
     fn put_file<'a>(
         &'a self,
         channel: &'a Endpoint,
@@ -103,6 +103,9 @@ pub struct IdentityFiles {
 
 /// Makes identity files.
 pub trait Identities: Send + Sync + 'static {
+    /// Whether the owner of `sandbox` may still run it. Asked before the owner's files go in.
+    fn check<'a>(&'a self, sandbox: &'a Row) -> SeamFuture<'a, (), IdentityError>;
+
     /// The files of `sandbox` for now. The owner's access is checked here, every time.
     ///
     /// An ingest gets `trust.pem` and an `endpoints.json` with an empty list at most. The manager gives it no files at
@@ -157,7 +160,8 @@ pub struct ResultsUnavailable(pub Cause);
 /// Keeps the files a task leaves.
 pub trait Results: Send + Sync + 'static {
     /// Keeps `content` as `name` of the attempt that `requested_by` names. What is already kept under that name stays:
-    /// the manager may ask twice.
+    /// the manager may ask twice. A write it gave up on may still end later; the name is then not in
+    /// `SandboxView::results`, and only those are results.
     fn keep<'a>(
         &'a self,
         sandbox: SandboxKey,
@@ -175,6 +179,7 @@ pub trait Results: Send + Sync + 'static {
 
     /// Keeps `piece`, the output after `from`, and says how far it is kept then. `None`, with nothing kept, when
     /// the log does not end at `from` any more: [`Self::output_end`] says where it does.
+    /// A log that is deleted already takes nothing: it answers as a full one.
     fn append_output<'a>(
         &'a self,
         sandbox: SandboxKey,

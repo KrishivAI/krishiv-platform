@@ -13,7 +13,8 @@ import { IDLE_DEFAULT } from "./model";
 export type ComputeChange = components["schemas"]["ComputeChange"];
 
 export const CHANNELS = ["stable", "lts", "preview"] as const;
-export type Channel = (typeof CHANNELS)[number];
+/** `default` is a new compute's only: it sends no setting. */
+export type Channel = (typeof CHANNELS)[number] | "default";
 
 export type FormValues = {
   name: string;
@@ -33,7 +34,10 @@ export type FieldErrors = Partial<
 
 // computes: a DNS label that begins with a letter: 1 to 63 lower-case letters, digits and inner `-`.
 const NAME = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const VERSION = /^\d+\.\d+(?:\.\d+)?$/;
+// computes: `Version::parse`: a minor line, or an exact version with its pre-release (`0.4.0-rc.1`), which a compute of
+// a pre-release install is set to.
+const VERSION =
+  /^\d+\.\d+(?:\.\d+(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][\dA-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][\dA-Za-z-]*))*)?)?$/;
 const WHOLE = /^[1-9]\d{0,5}$/;
 const DECIMAL = /^\d{1,7}(?:\.\d{1,3})?$/;
 const GIB = 1024 ** 3;
@@ -58,7 +62,7 @@ export function emptyForm(firstSize = ""): FormValues {
     name: "",
     size: firstSize,
     idle: IDLE_DEFAULT,
-    channel: "stable",
+    channel: "default",
     pin: "",
     concurrency: "",
     memoryGib: "",
@@ -112,7 +116,7 @@ export function validate(v: FormValues, editing: boolean, initial?: FormValues):
 
 const num = (s: string, scale: number) => (s.trim() === "" ? null : Math.round(Number(s.trim()) * scale));
 
-/** The body of `POST …/computes`. */
+/** The body of `POST …/computes`. The default engine sends no setting: the server picks the version. */
 export function createBody(v: FormValues): ComputeChange {
   return {
     name: v.name.trim(),
@@ -215,10 +219,10 @@ export function mergeEdit(typed: FormValues, before: Compute, fresh: Compute): M
   return { values, both, taken };
 }
 
-function editable(v: FormValues): Required<Pick<ComputeChange, "idle_timeout" | "engine_setting" | "limits">> {
+function editable(v: FormValues): Pick<ComputeChange, "idle_timeout" | "engine_setting" | "limits"> {
   return {
     idle_timeout: v.idle,
-    engine_setting: v.channel === "pin" ? v.pin.trim() : v.channel,
+    engine_setting: v.channel === "pin" ? v.pin.trim() : v.channel === "default" ? undefined : v.channel,
     limits: {
       concurrency: num(v.concurrency, 1),
       memory_per_query_bytes: num(v.memoryGib, GIB),

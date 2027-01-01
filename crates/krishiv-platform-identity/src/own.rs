@@ -31,7 +31,7 @@ use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, ETag, HttpError, IfMatch, RouteEntry, page};
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
-use krishiv_platform_store::{TenantTx, ways_in};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
@@ -39,6 +39,7 @@ use krishiv_platform_types::{
 };
 use serde::Deserialize;
 use serde_json::Value;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::authn::Signed;
@@ -48,10 +49,10 @@ use crate::credential::recovery::RegenerateRefused;
 use crate::routes::{AuthApi, Caller as From, commit, internal, store_failure};
 use crate::session::{self, Stage};
 use crate::token::{self, Refused};
-use crate::{auth, me, profile};
+use crate::{auth, me, person, profile};
 
 /// The class of `403` when a token asks for what only a console session does (section 3).
-pub const SESSION_REQUIRED: &str = "KRISHIV_SESSION_REQUIRED";
+pub use krishiv_platform_api::SESSION_REQUIRED;
 
 /// The class of `400` when a console session asks `DELETE /me/tokens/current` to end the token it does not have.
 pub const NOT_A_TOKEN: &str = "KRISHIV_NOT_A_TOKEN";
@@ -323,6 +324,15 @@ impl Context {
     }
 }
 
+/// A change that hands out a code which makes credentials: a console session with the right to change, never a
+/// token (`403 session_required`).
+pub(crate) fn session_only(signed: &Signed) -> Result<(), HttpError> {
+    if signed.session().is_none() {
+        return Err(session_required());
+    }
+    may_change(signed)
+}
+
 /// The [`Signed`] of a route that needs a principal: the access check ran, so the layer found one.
 pub(crate) fn signed(signed: Option<Extension<Signed>>) -> Result<Signed, HttpError> {
     signed.map(|Extension(s)| s).ok_or_else(|| {
@@ -360,13 +370,51 @@ pub(crate) fn second_step_not_allowed() -> HttpError {
 }
 
 pub(crate) fn session_required() -> HttpError {
-    HttpError(
-        ApiError::new(
-            ErrorCode::PermissionDenied,
-            "Do this in Krishiv in your browser; a token cannot.",
-        )
-        .with_class(SESSION_REQUIRED, None),
-    )
+    HttpError(krishiv_platform_api::access::session_required())
+}
+
+/// The answer to a request whose session ended while it ran: as to one with no session.
+pub(crate) fn session_ended() -> HttpError {
+    HttpError(ApiError::new(
+        ErrorCode::Unauthenticated,
+        "Sign in to continue.",
+    ))
+}
+
+/// Refuses a caller who is no longer an active organization admin, or whose session has ended: the access check ran
+/// before this transaction, and a slow request leaves time between them. For the changes that hand out a link which
+/// makes credentials, or choose the server that gets such links. What it saw holds until the transaction ends. A
+/// change of the person `other` names them, so that both are locked in one order.
+///
+/// `403` as the access check answers it; `401` for an ended session.
+pub(crate) async fn still_admin(
+    conn: &mut PgConnection,
+    context: &Context,
+    other: Option<Uuid>,
+) -> Result<(), HttpError> {
+    let db = |e| store_failure(&StoreError::Database(e));
+    let caller = &context.signed;
+    if !person::holds_admin(conn, caller.org_id, caller.principal_id, other)
+        .await
+        .map_err(db)?
+    {
+        return Err(HttpError(
+            ApiError::new(
+                ErrorCode::PermissionDenied,
+                "Only an organization admin can do this.",
+            )
+            .with_hint("Ask an organization admin."),
+        ));
+    }
+    let session = caller.session().ok_or_else(session_required)?;
+    if session::held(conn, caller.org_id, caller.principal_id, session)
+        .await
+        .map_err(db)?
+    {
+        Ok(())
+    } else {
+        Err(session_ended())
+    }
 }
 
 pub(crate) fn credential_failure(error: CredentialError) -> HttpError {
@@ -1124,7 +1172,7 @@ mod tests {
     }
 
     #[test]
-    fn a_credential_that_failed_says_why_in_its_cause_without_the_librarys_text() {
+    fn a_credential_that_failed_says_why_in_its_cause_without_the_text_of_the_library() {
         let said = |error| {
             let HttpError(e) = credential_failure(error);
             (e.code(), e.cause().map(|c| c.as_str().to_owned()))

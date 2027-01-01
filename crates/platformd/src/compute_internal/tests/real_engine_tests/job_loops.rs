@@ -13,8 +13,6 @@ use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::denials::Denials;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
-use krishiv_platform_collector::buffer::{Buffer, DEFAULT_CAPACITY};
-use krishiv_platform_collector::run::{Collector, DEFAULT_BATCH_LINES, Step};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::compute_api::{ComputeApi, ComputeRules};
 use krishiv_platform_computes::settings::{IdleRange, WorkspaceDefaults};
@@ -24,8 +22,6 @@ use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_identity::authority::ROLE_STATEMENTS;
 use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
-use krishiv_platform_records::serve::{InProcess, IngestService};
-use krishiv_platform_records::write::Member;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::{JobId, PersonId, PlatformId as _, RunId, WorkspaceId};
@@ -188,29 +184,7 @@ async fn metered(lab: &Lab, run: Uuid, who: Uuid) -> TestResult {
     .await?;
     tx.rollback().await?;
 
-    let member = Member {
-        org_id: lab.org,
-        workspace_id: lab.ws,
-        compute_id: compute.to_string(),
-        member_id: lab.member.to_string(),
-    };
-    let service = IngestService::new(lab.db.store.clone(), Arc::default());
-    let post = InProcess::new(service, member, tokio::runtime::Handle::current());
-    let buffer = Buffer::open(lab.base.0.join("records.buffer"), DEFAULT_CAPACITY)?;
-    let prefix = lab.base.0.join("engine/events/ev");
-    let mut collector = Collector::new(prefix, buffer, post, DEFAULT_BATCH_LINES);
-    tokio::task::spawn_blocking(move || {
-        for _ in 0..100 {
-            let now = jiff::Timestamp::now().as_microsecond();
-            match collector.finish(now).map_err(|e| e.to_string())? {
-                Step::Finished => return Ok(()),
-                Step::Retry { .. } => std::thread::sleep(Duration::from_millis(100)),
-                _ => {}
-            }
-        }
-        Err("the event file was not read to its end".to_owned())
-    })
-    .await??;
+    lab.ingest_events(compute).await?;
 
     let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
     // `ended_by = 'engine'` shows that the engine's events reached the row, not only the platform's cleanup; usage

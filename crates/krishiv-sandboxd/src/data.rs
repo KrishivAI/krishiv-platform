@@ -20,16 +20,15 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use krishiv_sandbox_protocol::{
-    Bytes, DataReply, DataRequest, Exec, OpenData, Opened, Refusal, RefusalCode, check_argv,
-    check_env,
+    Bytes, DataReply, DataRequest, Exec, Opened, Refusal, RefusalCode, check_argv, check_env,
 };
 use tokio::net::unix::pipe;
 use tokio::sync::OwnedSemaphorePermit;
 
-use crate::agent::{Agent, FIRST_FRAME, version};
+use crate::agent::{Agent, FIRST_FRAME};
 use crate::channel::{ChannelError, Reader, Writer, refusal};
 use crate::files;
-use crate::listen::Incoming;
+use crate::listen::{Access, Incoming};
 
 /// How long an open connection has to say what it wants.
 const REQUEST: Duration = Duration::from_secs(60);
@@ -66,14 +65,15 @@ impl From<ChannelError> for Failed {
     }
 }
 
-/// Answers one connection.
+/// Answers one connection of a caller with `access`.
 pub(crate) async fn serve(
     agent: &Arc<Agent>,
     reader: &mut Reader<Incoming>,
     writer: Writer,
     opening: OwnedSemaphorePermit,
+    access: Access,
 ) {
-    let refused = match operation(agent, reader, &writer, opening).await {
+    let refused = match operation(agent, reader, &writer, opening, access).await {
         Ok(()) | Err(Failed::Gone) => return,
         Err(Failed::Refused(r)) => r,
     };
@@ -85,10 +85,15 @@ async fn operation(
     reader: &mut Reader<Incoming>,
     writer: &Writer,
     opening: OwnedSemaphorePermit,
+    access: Access,
 ) -> Result<(), Failed> {
     let open = tokio::time::timeout(FIRST_FRAME, reader.next()).await;
-    let version = match open.map_err(|_| Failed::Gone)?? {
-        DataRequest::Open(open) => admit(agent, &open)?,
+    let (version, manager) = match open.map_err(|_| Failed::Gone)?? {
+        // The credential alone makes nobody the manager: they may use the control channel too.
+        DataRequest::Open(open) => (
+            agent.admit_data(&open, access)?,
+            access.control && open.control.is_some(),
+        ),
         _ => {
             return Err(refusal(RefusalCode::NotAllowed, "the connection is not open").into());
         }
@@ -98,9 +103,15 @@ async fn operation(
     let request = tokio::time::timeout(REQUEST, reader.next()).await;
     let request = request
         .map_err(|_| refusal(RefusalCode::Timeout, "no operation was asked for in time"))??;
-    // A task's files have to be there before its command starts, and the identity starts it. A put runs nothing that a
-    // user wrote. Counts as activity until this function returns.
-    let _operation = agent.begin(matches!(request, DataRequest::Put(_)))?;
+    if manager && !moves_home_file(&request) {
+        let why = "the manager only moves files of the sandbox's home";
+        return Err(refusal(RefusalCode::NotAllowed, why).into());
+    }
+    // A task's files have to be there before its command starts, and the identity starts it: the manager puts them into
+    // the home. A session's ingress waits for the identity.
+    let early = manager && matches!(&request, DataRequest::Put(_));
+    // Counts as activity until this function returns.
+    let _operation = agent.begin(early)?;
     match request {
         DataRequest::Exec(exec) => run(agent, reader, writer, exec).await,
         DataRequest::Put(put) => files::put(agent, reader, writer, put).await,
@@ -112,16 +123,15 @@ async fn operation(
     }
 }
 
-/// The data channel has no credential of its own: the socket's peer check or the caller's certificate let in the
-/// platform only.
-fn admit(agent: &Agent, open: &OpenData) -> Result<u16, Refusal> {
-    if open.sandbox != agent.config().sandbox {
-        return Err(refusal(
-            RefusalCode::NotAllowed,
-            "this is not the sandbox asked for",
-        ));
-    }
-    version(open.version)
+/// Whether `request` is what the manager may ask: one file of the home, in or out. The way to it follows no link, so the
+/// identity is not in reach.
+fn moves_home_file(request: &DataRequest) -> bool {
+    let path = match request {
+        DataRequest::Put(put) => &put.path,
+        DataRequest::Get(get) => &get.path,
+        _ => return false,
+    };
+    !path.starts_with('/')
 }
 
 async fn run(
