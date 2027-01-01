@@ -2774,6 +2774,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/connections/{con}:test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Tests whether the connection reaches its database, signs in and may read, from the platform's data plane. It needs `USE` on the connection, and the caller must be in the workspace. A body tests changes that are not saved, which needs `MANAGE`, and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 tests a minute. */
+        post: operations["test_connection"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/connectors": {
         parameters: {
             query?: never;
@@ -14167,6 +14184,17 @@ export interface components {
             /** @description Its name. */
             name: string;
         };
+        /** @description What to test in place of what is saved. Nothing of it is saved. */
+        TestConnection: {
+            options?: components["schemas"]["ConnectionOptions"] | null;
+            /**
+             * @description The secrets to test with in place of the saved ones: the full name of a secret, on which the caller needs
+             *     `READ`. This needs `MANAGE` on the connection.
+             */
+            secret_refs?: {
+                [key: string]: string | null;
+            } | null;
+        };
         /** @description The console's theme (`principals.theme`). */
         Theme: ("system" | "light" | "dark") | string;
         /** @description What a ticket allows. */
@@ -24589,6 +24617,86 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CdcScript"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    test_connection: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                con: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["TestConnection"];
+            };
+        };
+        responses: {
+            /** @description The test's operation. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
+                };
+            };
+            /** @description This kind of connection has no test yet, or a change cannot be used. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description The connection has no secret to sign in with, or its secret is gone. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+            /** @description Too many tests; `Retry-After` says when the next one may begin. */
+            429: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
