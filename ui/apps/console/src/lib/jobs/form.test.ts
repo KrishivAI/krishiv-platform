@@ -671,6 +671,68 @@ describe("rebase: a save after someone else's", () => {
     const now = jobOf([sql("src", { capture_result: true }), loop("SELECT 2")]);
     expect(asked(was, now, (v) => (step(v, "src").key = "days"))).toContain("step each");
   });
+  describe("where two steps have each other's name", () => {
+    const reading = (of: string) => ({ expression: `tasks.${of}.values.x > 1`, after: ["a", "b"] });
+    const was = jobOf([sql("a"), sql("b"), cond("ok", "b", reading("b")), sql("load", on("ok")), sql("c")]);
+    const now = (edit: (t: Task[]) => void) => {
+      const job = structuredClone(was);
+      edit(job.definition.tasks);
+      return job;
+    };
+    const swap = (t: Task[]) =>
+      ([t[0], t[1]] = [
+        { ...t[1]!, key: "a" },
+        { ...t[0]!, key: "b" },
+      ]);
+    const swapHere = (v: JobFormValues) => {
+      const [a, b] = [step(v, "a"), step(v, "b")];
+      [a.statements, b.statements] = [b.statements, a.statements];
+    };
+    it("asks about a condition changed on the other side", () => {
+      const turned = reading("a").expression;
+      expect(asked(was, now(swap), (v) => (step(v, "ok").expression = turned))).toBe("step ok, step a, and step b");
+      const theirs = now((t) => Object.assign(t[2]!, reading("a")));
+      expect(asked(was, theirs, swapHere)).toBe("step ok, step a, and step b");
+    });
+    it("asks about a step behind that condition, and about one that only follows them", () => {
+      expect(asked(was, now(swap), (v) => (step(v, "load").retries = "3"))).toBe("step load, step a, and step b");
+      const after = jobOf([sql("a"), sql("b"), sql("end", { after: ["a"] })]);
+      const swapped = structuredClone(after);
+      swap(swapped.definition.tasks);
+      // One of them was changed as well.
+      swapped.definition.tasks[0]!.statements = ["SELECT 'b', 2"];
+      expect(asked(after, swapped, (v) => (step(v, "end").retries = "3"))).toBe("step end and step a");
+    });
+    it("asks about a step whose values the condition reads, and not about one that it only follows", () => {
+      const edit = (i: number) => now((t) => (t[i]!.statements = ["SELECT 9"]));
+      const more = (v: JobFormValues) => (step(v, "ok").expression = "tasks.b.values.x > 2");
+      expect(asked(was, edit(1), more)).toBe("step ok and step b");
+      expect(merged(was, edit(0), more).tasks[0]?.statements).toEqual(["SELECT 9"]);
+    });
+    it("asks about a loop over the values of one of them", () => {
+      const each = {
+        key: "each",
+        kind: "for_each",
+        after: ["a", "b"],
+        items: { task: "a", value: "days" },
+        task: { kind: "sql", statements: ["SELECT :item"] },
+      } as unknown as Task;
+      const loop = jobOf([sql("a"), sql("b"), each]);
+      const other = structuredClone(loop);
+      other.definition.tasks[0]!.statements = ["SELECT 9"];
+      expect(asked(loop, other, (v) => (step(v, "each").retries = "3"))).toBe("step each and step a");
+    });
+    it("puts the swap beside a step that does not follow them", () => {
+      const out = merged(was, now(swap), (v) => (step(v, "c").retries = "3"));
+      expect(out.tasks.map((t) => t.statements?.[0])).toEqual([
+        "SELECT 'b'",
+        "SELECT 'a'",
+        undefined,
+        "SELECT 'load'",
+        "SELECT 'c'",
+      ]);
+    });
+  });
   it("knows a condition named constructor", () => {
     const was = jobOf([sql("up"), cond("constructor", "up"), sql("load", { after: ["constructor"] }), sql("other")]);
     const now = structuredClone(was);

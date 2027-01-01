@@ -12,7 +12,7 @@ import { locale } from "#lib/i18n/runtime.svelte.ts";
 import { definitionOf, type JobDefinition, type JobFormValues, type TaskValues } from "./form.ts";
 import type { Job } from "./model";
 import { jobForm } from "./saved.ts";
-import { settleKeys } from "./steps.ts";
+import { listFrom, settleKeys } from "./steps.ts";
 
 /** The order of the names in an object says nothing, as in `when` or a job's parameters. */
 const inOrder = (x: unknown) =>
@@ -44,8 +44,22 @@ const byName = (all: readonly Step[], key: string | undefined) => all.find((s) =
 const gate = (s: Step | undefined) =>
   s && [s.sent.kind, s.sent.expression, s.sent.after, s.sent.when, s.sent.run_if ?? "all_succeeded"];
 
-/** A step of the result: the same one here and there, where it is on that side, and whose changes it has. */
-type Merged = { out: Step; mine?: Step | undefined; theirs?: Step | undefined; by: Side[]; gateBy: Side[] };
+/** What a step does, whatever its name, when it runs and how often it is tried. */
+const NOT_DOING = new Set(["key", "after", "when", "run_if", "retries", "retry_backoff_seconds", "timeout_seconds"]);
+const does = (s: Step | undefined) => s && Object.entries(s.sent).filter(([part]) => !NOT_DOING.has(part));
+
+/** The names of the steps whose values a condition or a loop's list reads. In quotes it is none, but asks no harm. */
+const reads = ({ t, sent }: Step): string[] => [
+  ...[...(sent.expression ?? "").matchAll(/\btasks\s*\.\s*(\w+)\s*\.\s*values\b/g)].flatMap(([, up]) => up ?? []),
+  ...(sent.kind === "for_each" ? [listFrom(t.saved)?.task ?? []].flat() : []),
+];
+
+/** A step of the result: the same one here and there, where it is on that side, and whose changes it has: any, those of
+ *  what decides whether it runs, those of what it does, and those that gave what it does to another name. */
+type Merged = { out: Step; mine?: Step | undefined; theirs?: Step | undefined } & Record<
+  "by" | "gateBy" | "doesBy" | "movedBy",
+  Side[]
+>;
 type Side = "mine" | "theirs";
 
 /** The steps with what each of the two changed, and the names of those that need the person. */
@@ -71,17 +85,27 @@ function steps(v: JobFormValues, before: JobFormValues, fresh: JobFormValues): {
       const [x, y, z] = [of(t), of(a), of(b)];
       return [...(same(x, y) ? [] : ["mine" as const]), ...(same(z, y) ? [] : ["theirs" as const])];
     };
+    // The name stands for another step by now: it does what another one did, or another one does what it did.
+    const renamed = (y: Step | undefined, side: Step[]) =>
+      !!a &&
+      !!y &&
+      !same(does(y), does(a)) &&
+      (was.some((s) => s !== a && same(does(s), does(y))) || side.some((s) => s !== y && same(does(s), does(a))));
+    // What both made the same is no surprise to either.
+    const unlike = (of: (s: Step | undefined) => unknown) => (same(of(t), of(b)) ? [] : changed(of));
     if (out)
       all.push({
         out,
         mine: t,
         theirs: b,
         by: changed((s) => s?.sent),
-        // What both made the same is no surprise to either.
-        gateBy: same(gate(t), gate(b)) ? [] : changed(gate),
+        gateBy: unlike(gate),
+        doesBy: unlike(does),
+        movedBy: unlike(does).filter((side) => (side === "mine" ? renamed(t, mine) : renamed(b, now))),
       });
   }
-  for (const s of mine) if (!old(s)) all.push({ out: s, mine: s, by: ["mine"], gateBy: ["mine"] });
+  for (const s of mine)
+    if (!old(s)) all.push({ out: s, mine: s, by: ["mine"], gateBy: ["mine"], doesBy: ["mine"], movedBy: [] });
 
   const named = (key: string) => all.filter((s) => s.out.sent.key === key);
   for (const s of all) {
@@ -99,12 +123,16 @@ function steps(v: JobFormValues, before: JobFormValues, fresh: JobFormValues): {
         if (meant && !named(up).some((o) => o[side] === meant)) ask.add(key).add(up);
       }
     }
-    // Nothing that decides whether it runs, however far before it, was changed by the other one.
+    // However far before it, the other one changed nothing that decides whether it runs, gave no name to another step,
+    // and changed no step whose values are read on the way.
     const ahead = new Set([s]);
     // A set takes in what is added to it meanwhile.
     for (const at of ahead) for (const up of at.out.sent.after) for (const o of named(up)) ahead.add(o);
-    for (const o of ahead)
-      if (o !== s && s.by.some((side) => o.gateBy.some((other) => other !== side))) ask.add(key).add(o.out.sent.key);
+    const read = new Set([...ahead].flatMap((o) => reads(o.out)));
+    for (const o of ahead) {
+      const changes = [...o.gateBy, ...o.movedBy, ...(read.has(o.out.sent.key) ? o.doesBy : [])];
+      if (o !== s && s.by.some((side) => changes.some((other) => other !== side))) ask.add(key).add(o.out.sent.key);
+    }
   }
   return { tasks: all.map((s) => s.out.t), ask: [...ask] };
 }
