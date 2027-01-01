@@ -3584,7 +3584,8 @@ export interface paths {
     delete?: never;
     options?: never;
     head?: never;
-    patch?: never;
+    /** Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`). An object that a project declares is `409`. */
+    patch: operations["update_saved_query"];
     trace?: never;
   };
   "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}": {
@@ -3614,7 +3615,8 @@ export interface paths {
     /** The workspace's saved query objects the caller may read, by name, without their documents. */
     get: operations["list_saved_queries"];
     put?: never;
-    post?: never;
+    /** Creates a saved query and its version 1. A name in use is `409`. */
+    post: operations["create_saved_query"];
     delete?: never;
     options?: never;
     head?: never;
@@ -5898,8 +5900,10 @@ export interface components {
       /** @description The Iceberg snapshot id as a decimal string (64-bit ids lose digits as JSON numbers past 2^53). */
       snapshot_id?: string | null;
       committed_at: string;
-      /** @description Principal id (the platform's service principal for maintenance). */
-      committed_by: string;
+      /** @description The stored id of the person or service principal; null for the platform's own work. */
+      committed_by?: string | null;
+      /** @description The platform's own work that made the commit, such as catalog.branch_cleanup; null otherwise. */
+      committed_by_work?: string | null;
       /** @description append, overwrite, delete, replace; null without a snapshot. */
       operation?: string | null;
       /** @description RESTORE TABLE ... TO VERSION AS OF <snapshot_id>; null without a snapshot. */
@@ -11812,6 +11816,58 @@ export interface components {
            */
           seconds: number;
         };
+    CreateSavedQuery: {
+      /** @description The document of version 1. */
+      document: components["schemas"]["SavedQuery"];
+      /**
+       * @description `[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's objects of the kind. It does
+       *     not change: other documents and `krishiv.yaml` name the object by it.
+       */
+      name: string;
+      /** @description A note for the version, at most 500 characters. */
+      note?: string | null;
+    };
+    UpdateSavedQuery: {
+      /** @description The new document, whole. */
+      document: components["schemas"]["SavedQuery"];
+      /** @description A note for the version, at most 500 characters. */
+      note?: string | null;
+    };
+    /** @description A saved query definition. */
+    SavedQuery: {
+      /** @description The compute it runs on, by name; `None` uses the workspace's default. */
+      compute?: string | null;
+      /** @description What the query answers, in Markdown; may be empty. */
+      description?: string;
+      /** @description The parameters the statement reads, in the order the console shows them. */
+      parameters?: components["schemas"]["Parameter"][];
+      /** @description The statement; parameters are `:name`. */
+      sql: string;
+      /** @description The title the console lists. */
+      title: string;
+      /**
+       * Format: int32
+       * @description The document version, [`DOCUMENT_VERSION`] when written by this crate.
+       */
+      version: number;
+    };
+    /** @description A named, typed parameter of a saved query. */
+    Parameter: {
+      /** @description The value used when none is given, as text in the type's literal form; `None` makes the parameter required. */
+      default?: string | null;
+      /**
+       * @description The name, `[a-z][a-z0-9_]*`; the statement reads it as `:name` and a dashboard variable of the same name
+       *     fills it.
+       */
+      name: string;
+      /** @description The Spark type the value binds as. */
+      type: components["schemas"]["ParameterType"];
+    };
+    /**
+     * @description The Spark type a parameter binds as.
+     * @enum {string}
+     */
+    ParameterType: "string" | "long" | "double" | "boolean" | "date" | "timestamp";
   };
   responses: never;
   parameters: never;
@@ -22844,6 +22900,55 @@ export interface operations {
       };
     };
   };
+  update_saved_query: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+        "If-Match"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        saved_query: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["UpdateSavedQuery"];
+      };
+    };
+    responses: {
+      /** @description The saved query. */
+      200: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SavedQueryObject"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
   get_saved_query_version: {
     parameters: {
       query?: never;
@@ -22919,6 +23024,53 @@ export interface operations {
             /** @description The token for the next page; absent on the last. */
             next_page_token?: components["schemas"]["PageToken"];
           };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  create_saved_query: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CreateSavedQuery"];
+      };
+    };
+    responses: {
+      /** @description The saved query. */
+      201: {
+        headers: {
+          /** @description The resource's `version`. */
+          ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["SavedQueryObject"];
         };
       };
       /** @description An error: `code` is what a program branches on. */

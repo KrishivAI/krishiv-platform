@@ -40,3 +40,12 @@ export const formAddParameter = (): string => msg("jobs-edit-part", "formAddPara
 export const formSet = (values: { label: string | number; value: string | number }): string => msg("jobs-edit-part", "formSet", "{label}: {value}", values);
 export const formByHand = (): string => msg("jobs-edit-part", "formByHand", "Only run it by hand");
 export const formStopAfter = (): string => msg("jobs-edit-part", "formStopAfter", "Stop it after");
+export const formCron = (): string => msg("jobs-edit-part", "formCron", "Cron");
+export const formCronHelp = (): string => msg("jobs-edit-part", "formCronHelp", "Minute, hour, day, month, weekday.");
+export const formZone = (): string => msg("jobs-edit-part", "formZone", "Time zone");
+export const formRepeat = (): string => msg("jobs-edit-part", "formRepeat", "Repeats");
+export const formTime = (): string => msg("jobs-edit-part", "formTime", "At");
+export const formMinute = (): string => msg("jobs-edit-part", "formMinute", "Minute of the hour");
+export const formWeekday = (): string => msg("jobs-edit-part", "formWeekday", "Day of the week");
+export const formDay = (): string => msg("jobs-edit-part", "formDay", "Day of the month");
+export const formDayShort = (): string => msg("jobs-edit-part", "formDayShort", "Shorter months have no run.");

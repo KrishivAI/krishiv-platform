@@ -12,6 +12,7 @@
   import { savingTo } from "#lib/computes/saving.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
+  import { samePerson } from "#lib/person.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import { NAME } from "./check.ts";
   import { createDashboard } from "./edit-queries.ts";
@@ -32,13 +33,22 @@
   /** Counts the times the dialog opened: a creation sent before it was closed and opened again does not close it. */
   let opened = 0;
   let idIn = savingTo();
+  let same = samePerson();
   const create = createMutation(() => ({
     // `to` is the workspace of the click: another one may be open once the computes are read.
-    mutationFn: async (o: { to: string; name: string; title: string; opened: number; idIn: typeof idIn }) => {
+    mutationFn: async (o: {
+      to: string;
+      name: string;
+      title: string;
+      opened: number;
+      idIn: typeof idIn;
+      same: typeof same;
+    }) => {
       // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
       const id = await o.idIn(o.to);
       const only = onlyCompute((await usableComputesNow(client, o.to, id)).filter(runsSql));
       const compute = only ? boardCompute(only.name) : null;
+      await o.same();
       const made = await createDashboard(id, o.name, { ...blankDocument(o.title), ...(compute ? { compute } : {}) });
       return { made, at: await addressOf(o.to, id) };
     },
@@ -62,6 +72,7 @@
       typed = null;
       create.reset();
       idIn = savingTo();
+      same = samePerson();
       void idIn(ws).catch(() => undefined); // The save asks again.
       dialog?.showModal();
     } else if (!open && dialog?.open) dialog.close();
@@ -82,7 +93,7 @@
     onsubmit={(event) => {
       event.preventDefault();
       if (title.trim() && NAME.test(name) && !create.isPending)
-        create.mutate({ to: ws, name, title: title.trim(), opened, idIn });
+        create.mutate({ to: ws, name, title: title.trim(), opened, idIn, same });
     }}
   >
     <header><h2 id="{uid}-h">{m.newDashboard()}</h2></header>

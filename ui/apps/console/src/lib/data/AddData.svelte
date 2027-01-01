@@ -44,7 +44,7 @@
     type WriteMode,
   } from "#lib/catalog/newtable.ts";
   import { lookupQuery, nameParts } from "#lib/catalog/objects.ts";
-  import { cellText } from "#lib/catalog/sample.ts";
+  import { cellText } from "#lib/sql/cells.ts";
   import { storedChoice } from "#lib/computes/current.svelte.ts";
   import { runsSql, toChoose } from "#lib/computes/only.ts";
   import { pickCompute } from "#lib/computes/picker.ts";

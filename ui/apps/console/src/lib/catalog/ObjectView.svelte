@@ -1,12 +1,13 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- An object's page under its head: its facts, then its tabs, each filled only by what the API answers. Overview has
-     the comment, changed on the version shown (If-Match; a 412 is "Changed since you opened it"), the first rows of a
-     sample, run only when asked, and what the object is connected to. The other views are a chunk each. The tab is
-     kept in the address (`?tab=`). Lineage (LineageView, its own chunk) and Rename and Drop (ObjectActions, its own
-     chunk) are for tables and views, once `LINEAGE_SERVED`. -->
+<!-- An object's page under its head, each tab filled only by what the API answers and in a chunk of its own; the tab is
+     kept in the address (`?tab=`). A table or a view opens on its columns, under one line that the head shows (`lead`)
+     and its comment; what is rarely needed (Details, Health, Branches) is a tab only while it is open, and the head's
+     menu leads there (`more`) and asks for the rest (`ask`). Every other kind has its facts, then Overview with the
+     comment and what the object is connected to. The comment is changed on the version shown (If-Match; a 412 is
+     "Changed since you opened it"). -->
 <script lang="ts">
-  import { onDestroy } from "svelte";
+  import { onDestroy, tick, untrack } from "svelte";
   import { ago } from "#lib/ago.ts";
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -30,7 +31,16 @@
   import { addressOf } from "./address.ts";
   import { CERTIFIABLE } from "./certification.ts";
   import { queryable } from "./kindnames.ts";
-  import { branchable, HAS_COLUMNS, HAS_LINEAGE, keepsVersions, nameParts, SAMPLED, setComment } from "./objects.ts";
+  import {
+    branchable,
+    HAS_COLUMNS,
+    HAS_LINEAGE,
+    keepsVersions,
+    nameParts,
+    type ObjectItem,
+    SAMPLED,
+    setComment,
+  } from "./objects.ts";
   import { isDefined } from "./definition.ts";
   import { metricDefinition } from "./metricview.ts";
   import { LINEAGE_SERVED } from "./served.ts";
@@ -38,7 +48,27 @@
   import { objectQuery, ownerQuery, ownerText } from "./queries.ts";
   import { rowCount, statsQuery } from "./tablestats.ts";
 
-  let { ws, id, ondropped }: { ws: string; id: string; ondropped?: () => void } = $props();
+  let {
+    ws,
+    id,
+    lead = $bindable(),
+    more = $bindable([]),
+    ask,
+    ondropped,
+    onclosed,
+  }: {
+    ws: string;
+    id: string;
+    /** A table's or view's one line for the head: undefined until it is known, "" when there is nothing to say. */
+    lead?: string | undefined;
+    /** The views the head's menu leads to. */
+    more?: { label: string; href: string }[];
+    /** What the head's menu asked for; a new object each time. */
+    ask?: { what: "comment" | "rename" | "drop" } | undefined;
+    ondropped?: () => void;
+    /** The comment's form, asked for from the head, was closed. */
+    onclosed?: () => void;
+  } = $props();
 
   const client = useQueryClient();
   // What the drop answered. The object itself is gone, so its page is not read again.
@@ -48,6 +78,7 @@
   const owner = createQuery(() => ownerQuery(ws, o));
   const isMetricView = $derived(o?.kind === "metric_view");
   const isTable = $derived(o?.kind === "table");
+  const plain = $derived(SAMPLED.includes(o?.kind ?? ""));
 
   const hasLineage = $derived(LINEAGE_SERVED && HAS_LINEAGE.includes(o?.kind ?? ""));
   // The page is told of a drop only while this view is on it: a late answer says nothing about the object shown then.
@@ -76,6 +107,19 @@
   };
   type Tab = keyof typeof LABELS;
   const kind = $derived(o?.kind ?? "");
+  /** A table's or a view's tabs in their order; the last three are shown while they are open. */
+  const PLAIN: readonly Tab[] = [
+    "columns",
+    "sample",
+    "definition",
+    "history",
+    "lineage",
+    "grants",
+    "health",
+    "branches",
+    "details",
+  ];
+  const RARE: readonly Tab[] = ["health", "branches", "details"];
   // A volume opens on its files: they are what it is for.
   const shown = $derived<Record<Tab, boolean>>({
     files: kind === "volume",
@@ -90,16 +134,27 @@
     grants: true,
     details: true,
   });
-  const ids = $derived((Object.keys(LABELS) as Tab[]).filter((id) => shown[id]) as [Tab, ...Tab[]]);
+  const ids = $derived((plain ? PLAIN : (Object.keys(LABELS) as Tab[])).filter((id) => shown[id]) as [Tab, ...Tab[]]);
   const tab = $derived(openTab(page.url, ids));
   const tabs = $derived(
-    ids.map((id) => ({ id, label: LABELS[id](), ...(id === "columns" && { count: o?.columns?.length ?? 0 }) })),
+    ids
+      .filter((id) => !plain || id === tab || !RARE.includes(id))
+      .map((id) => ({
+        id,
+        label: LABELS[id](),
+        ...(!plain && id === "columns" && { count: o?.columns?.length ?? 0 }),
+      })),
   );
   const toTab = (id: Tab) => tabHref(page.url, id, ids[0], ["prefix"]);
   let sampleRun = $state<string>();
 
   const when = $derived(
-    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }),
+    new Intl.DateTimeFormat(locale(), {
+      timeZone: timeZone(),
+      dateStyle: "medium",
+      timeStyle: "short",
+      hourCycle: "h23",
+    }),
   );
   const dateText = (iso: string) => {
     const t = Date.parse(iso);
@@ -139,16 +194,54 @@
     ...readsQuery(ws, o && queryable(o.kind) ? `${o.kind}/${o.id}` : ""),
     retry: false,
   }));
+  // When the question itself fails, reading says what is wrong.
+  const allowed = $derived(reads.isPending ? undefined : reads.data !== false);
   const facts = $derived(
     o
       ? [
           ...measured,
-          { label: m.factUpdated(), value: updatedAgo },
+          // A table's or a view's is in the line under its name, and in full below these.
+          ...(plain ? [] : [{ label: m.factUpdated(), value: updatedAgo }]),
           { label: m.factOwner(), value: ownerText(owner, o.owner) },
           ...(reads.isSuccess ? [{ label: m.factYouCan(), value: reads.data ? m.canRead() : m.canSee() }] : []),
         ]
       : [],
   );
+  // The head's line: how many rows, when they last changed.
+  const leadText = $derived.by(() => {
+    if (dropped || object.isError) return "";
+    if (!o) return undefined;
+    if (!plain) return "";
+    if (isTable && stats.isPending) return undefined;
+    const count = last && rowCount(last);
+    const rows = count && "rows" in count ? count.rows : undefined;
+    const at = Date.parse(updated);
+    const day = new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium" });
+    const time = new Intl.DateTimeFormat(locale(), {
+      timeZone: timeZone(),
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    });
+    return [
+      rows === undefined ? "" : rows === 1 ? m.leadRow() : m.leadRows({ n: compact(rows) }),
+      Number.isFinite(at) ? m.leadUpdated({ when: (day.format(at) === day.format(now) ? time : day).format(at) }) : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  });
+  const compact = (n: number) =>
+    new Intl.NumberFormat(
+      locale(),
+      n < 1_000_000 ? {} : { notation: "compact", compactDisplay: "long", maximumFractionDigits: 1 },
+    ).format(n);
+  $effect(() => {
+    lead = leadText;
+  });
+  $effect(() => {
+    more =
+      plain && !dropped ? RARE.filter((id) => shown[id]).map((id) => ({ label: LABELS[id](), href: toTab(id) })) : [];
+  });
   const schemaParts = $derived(nameParts(o?.full_name ?? "").slice(0, -1));
 
   // The comment, changed on the version it was read at when the edit began: the object may be read again meanwhile.
@@ -159,13 +252,29 @@
   let commentError = $state<unknown>();
   let saved = $state(false);
   function startEdit() {
-    if (!o) return;
+    // Asked for again while it is open: what was typed stays.
+    if (!o || editing) return;
     draft = o.comment ?? "";
     editVersion = o.version;
     commentError = undefined;
     saved = false;
     editing = true;
   }
+  function closeEdit() {
+    editing = false;
+    if (plain) onclosed?.();
+  }
+  $effect(() => {
+    if (ask?.what !== "comment") return;
+    untrack(startEdit);
+    void tick().then(() => document.getElementById("o-comment")?.focus());
+  });
+  // Rename and Drop are loaded when first asked for, and stay for their answer.
+  let changing = $state.raw<{ what: "rename" | "drop" }>();
+  $effect(() => {
+    const what = ask?.what;
+    if (what === "rename" || what === "drop") changing = { what };
+  });
   async function save() {
     if (!o) return;
     saving = true;
@@ -173,8 +282,8 @@
     try {
       const next = await setComment(ws, o.id, editVersion, draft.trim() === "" ? null : draft);
       client.setQueryData(keys.object(ws, o.id), next);
-      editing = false;
       saved = true;
+      closeEdit();
     } catch (e) {
       commentError = e;
     } finally {
@@ -211,6 +320,36 @@
 {/snippet}
 {#snippet updatedAgo()}{@render timeAgo(updated)}{/snippet}
 
+{#snippet commentForm()}
+  <form
+    class="o-comment"
+    onsubmit={(e) => {
+      e.preventDefault();
+      void save();
+    }}
+  >
+    <label for="o-comment">{m.commentLabel()}</label>
+    <textarea id="o-comment" class="k-textarea" rows="2" bind:value={draft}></textarea>
+    <div class="o-actions">
+      <button class="k-btn" type="submit" disabled={saving}>{m.commentSave()}</button>
+      <button class="k-btn k-btn--ghost" type="button" onclick={closeEdit}>
+        {s.cancel()}
+      </button>
+    </div>
+  </form>
+  {#if commentError}
+    <ErrorState error={commentError} onRetry={changed ? reload : save} />
+  {/if}
+{/snippet}
+{#snippet certification(o: ObjectItem)}
+  {#if CERTIFIABLE.includes(o.kind)}
+    {@const object = `${o.kind}/${o.id}`}
+    <Lazy load={certificationNote}>
+      {#snippet children(CertificationNote)}<CertificationNote {ws} {object} {dateText} />{/snippet}
+    </Lazy>
+  {/if}
+{/snippet}
+
 {#if dropped}
   <Lazy load={droppedView} loading={Loading}>
     {#snippet children(Dropped)}
@@ -222,8 +361,25 @@
 {:else if object.isError}
   <ReadError {ws} error={object.error} onRetry={() => object.refetch()} />
 {:else if o}
-  <div aria-busy={owner.isLoading}><Facts items={facts} /></div>
-  {#if hasLineage}
+  {#if plain}
+    {#if editing}
+      <div class="o-about">{@render commentForm()}</div>
+    {:else if o.comment}
+      <p class="o-comment-text o-about">{o.comment}</p>
+    {/if}
+    <p class="sr-only" role="status">{saved ? m.commentSaved() : ""}</p>
+    {@render certification(o)}
+    {#if changing}
+      <Lazy load={objectActions}>
+        {#snippet children(ObjectActions)}
+          <ObjectActions {ws} {o} ask={changing} ondropped={(answer) => gone(answer, o.schema_id)} />
+        {/snippet}
+      </Lazy>
+    {/if}
+  {:else}
+    <div aria-busy={owner.isLoading}><Facts items={facts} /></div>
+  {/if}
+  {#if hasLineage && !plain}
     <Lazy load={objectActions} loading={Loading}>
       {#snippet children(ObjectActions)}
         <ObjectActions {ws} {o} ondropped={(answer) => gone(answer, o.schema_id)} />
@@ -236,12 +392,7 @@
     {#if tab === "overview"}
       <div class="o-cols">
         <div class="o-main">
-          {#if CERTIFIABLE.includes(o.kind)}
-            {@const object = `${o.kind}/${o.id}`}
-            <Lazy load={certificationNote}>
-              {#snippet children(CertificationNote)}<CertificationNote {ws} {object} {dateText} />{/snippet}
-            </Lazy>
-          {/if}
+          {@render certification(o)}
           <section class="k-panel" aria-labelledby="o-about">
             <div class="k-panel-head">
               <h2 id="o-about">{m.about()}</h2>
@@ -253,25 +404,7 @@
             </div>
             <div class="k-panel-body">
               {#if editing}
-                <form
-                  class="o-comment"
-                  onsubmit={(e) => {
-                    e.preventDefault();
-                    void save();
-                  }}
-                >
-                  <label for="o-comment">{m.commentLabel()}</label>
-                  <textarea id="o-comment" class="k-textarea" rows="2" bind:value={draft}></textarea>
-                  <div class="o-actions">
-                    <button class="k-btn" type="submit" disabled={saving}>{m.commentSave()}</button>
-                    <button class="k-btn k-btn--ghost" type="button" onclick={() => (editing = false)}>
-                      {s.cancel()}
-                    </button>
-                  </div>
-                </form>
-                {#if commentError}
-                  <ErrorState error={commentError} onRetry={changed ? reload : save} />
-                {/if}
+                {@render commentForm()}
               {:else}
                 <p class="o-comment-text">
                   {o.comment ?? m.commentNone()}
@@ -280,18 +413,6 @@
               {/if}
             </div>
           </section>
-          {#if shown.sample}
-            <section class="k-panel k-panel--flush" aria-labelledby="o-sample">
-              <div class="k-panel-head"><h2 id="o-sample">{m.tabSample()}</h2></div>
-              <div class="k-panel-body">
-                <Lazy load={sampleView} loading={Loading}>
-                  {#snippet children(SampleView)}
-                    <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} first={6} />
-                  {/snippet}
-                </Lazy>
-              </div>
-            </section>
-          {/if}
         </div>
         <section class="k-panel" aria-labelledby="o-connected">
           <div class="k-panel-head"><h2 id="o-connected">{m.connected()}</h2></div>
@@ -358,9 +479,10 @@
         {/snippet}
       </Lazy>
     {:else if tab === "details"}
+      {#if plain}<div aria-busy={owner.isLoading}><Facts items={facts} /></div>{/if}
       <Lazy load={detailsView} loading={Loading}>
         {#snippet children(DetailsView)}
-          <DetailsView object={o} {dateText} />
+          <DetailsView object={o} measured={plain && last?.total_bytes != null} {dateText} />
         {/snippet}
       </Lazy>
     {:else if tab === "history"}
@@ -392,7 +514,7 @@
     {:else if tab === "sample"}
       <Lazy load={sampleView} loading={Loading}>
         {#snippet children(SampleView)}
-          <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} />
+          <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} {allowed} />
         {/snippet}
       </Lazy>
     {:else}
@@ -441,9 +563,17 @@
   .o-rows a {
     overflow-wrap: anywhere;
   }
+  .o-about {
+    max-width: 80ch;
+    margin-bottom: var(--space-4);
+    color: var(--text-2);
+  }
   .o-comment-text {
     margin: 0;
     overflow-wrap: anywhere;
+  }
+  .o-comment-text.o-about {
+    margin-bottom: var(--space-4);
   }
   .o-comment {
     display: grid;

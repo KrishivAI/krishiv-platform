@@ -15,7 +15,7 @@ import {
   settleKeys,
   type JobFormValues,
 } from "./form";
-import { rebase } from "./rebase.ts";
+import { rebase as rebased } from "./rebase.ts";
 import { jobForm, patchOf } from "./saved.ts";
 import type { Job } from "./model";
 
@@ -430,6 +430,7 @@ describe("a saved for_each task", () => {
 });
 
 describe("rebase: a save after someone else's", () => {
+  const rebase = (...of: Parameters<typeof rebased>) => rebased(...of).values;
   const theirs = (change: (d: typeof JOB.definition) => void, name = JOB.name) => {
     const fresh = { ...structuredClone(JOB), name, version: JOB.version + 1 };
     change(fresh.definition);
@@ -489,13 +490,123 @@ describe("rebase: a save after someone else's", () => {
     expect(saved((v) => (v.tasks[2]!.retries = "3"))).toMatchObject({ after: ["b"], when: { b: false }, retries: 3 });
     // By the name their step has here.
     expect(saved((v) => (v.tasks[1]!.key = "check"))).toMatchObject({ after: ["check"], when: { check: false } });
-    // Changed here, or theirs is a step that is not here: both stay as they are here.
-    const both = saved((v) => (v.tasks[2]!.after = ["b", "a"]));
-    expect(both).toMatchObject({ after: ["b", "a"], when: { a: true } });
-    const added = structuredClone(before);
-    added.definition.tasks.splice(1, 0, { key: "new", kind: "condition", expression: "3 = 3" });
-    Object.assign(added.definition.tasks[3]!, { after: ["new"], when: { new: true } });
-    expect(saved((v) => (v.tasks[2]!.retries = "3"), added)).toMatchObject({ after: ["a"], when: { a: true } });
+  });
+  it("keeps the branch they put a step on when it follows one more here, and what was taken out here stays out", () => {
+    const before = structuredClone(JOB);
+    before.definition.tasks = [
+      { key: "a", kind: "condition", expression: "1 = 1" },
+      { key: "b", kind: "sql", statements: ["SELECT 1"] },
+      { key: "c", kind: "sql", statements: ["SELECT 1"], after: ["a"] },
+    ];
+    const fresh = structuredClone(before);
+    fresh.definition.tasks[2]!.when = { a: true };
+    const last = (after: string[], on = fresh) => {
+      const v = jobForm(before);
+      v.tasks[2]!.after = after;
+      return patchOf(rebase(v, before, on), on).definition?.tasks[2];
+    };
+    expect(last(["a", "b"])).toMatchObject({ after: ["a", "b"], when: { a: true } });
+    expect(last(["b"])).toMatchObject({ after: ["b"] });
+    expect(last(["b"])).not.toHaveProperty("when");
+    // They took the one out, here another was put in.
+    const out = structuredClone(before);
+    out.definition.tasks[2]!.after = [];
+    expect(last(["a", "b"], out)).toMatchObject({ after: ["b"] });
+  });
+  it("brings the step they added, and the branch it guards another one by", () => {
+    const fresh = theirs((d) => {
+      d.tasks.splice(1, 0, { key: "check", kind: "condition", expression: "1 = 1", after: ["extract"] });
+      Object.assign(d.tasks[2]!, { after: ["check"], when: { check: true } });
+    });
+    const merged = (edit: (v: JobFormValues) => void) => {
+      const v = form(edit);
+      settleKeys(v);
+      return patchOf(rebase(v, JOB, fresh), fresh).definition?.tasks;
+    };
+    const tasks = merged((v) => (v.tasks[1]!.file = "jobs/mine.py"));
+    expect(tasks?.map((t) => t.key)).toEqual(["extract", "check", "aggregate"]);
+    expect(tasks?.[1]).toMatchObject({ expression: "1 = 1", after: ["extract"] });
+    expect(tasks?.[2]).toMatchObject({ file: "jobs/mine.py", after: ["check"], when: { check: true } });
+    // One that is new here has the name already.
+    const two = merged((v) => v.tasks.push(emptyTask("check")));
+    expect(two?.map((t) => t.key)).toEqual(["extract", "check_2", "aggregate", "check"]);
+    expect(two?.[2]).toMatchObject({ after: ["check_2"], when: { check_2: true } });
+    // Behind a step that has another name here.
+    expect(merged((v) => (v.tasks[0]!.key = "load"))?.[1]).toMatchObject({ key: "check", after: ["load"] });
+  });
+  it("leaves out a step removed here, unless a step of theirs follows it by now", () => {
+    const check = { key: "check", kind: "condition", expression: "1 = 1" } as const;
+    const before = structuredClone(JOB);
+    before.definition.tasks.push(check);
+    const keys = (fresh: Job) => {
+      const v = jobForm(before);
+      removeTask(v, 2);
+      v.tasks[0]!.retries = "3";
+      return rebase(v, before, fresh).tasks.map((t) => t.key);
+    };
+    expect(keys({ ...structuredClone(before), version: 9 })).toEqual(["extract", "aggregate"]);
+    const fresh = structuredClone(before);
+    Object.assign(fresh.definition.tasks[1]!, { after: ["check"], when: { check: true } });
+    expect(keys(fresh)).toEqual(["extract", "aggregate", "check"]);
+  });
+  it("leaves out a step they removed, and takes the other kind they made one, unless it was changed here", () => {
+    const fresh = theirs((d) => {
+      d.tasks = [{ key: "extract", kind: "python", file: "x.py" }];
+    });
+    const v = form((f) => f.tasks.push(emptyTask("more")));
+    const out = rebase(v, JOB, fresh).tasks;
+    expect(out.map((t) => [t.key, t.kind])).toEqual([
+      ["extract", "python"],
+      ["more", "sql"],
+    ]);
+    // A step here follows it.
+    v.tasks[2]!.after = ["aggregate"];
+    expect(rebase(v, JOB, fresh).tasks.map((t) => t.key)).toEqual(["extract", "aggregate", "more"]);
+  });
+  it("merges the schedules and the parameters", () => {
+    const cron = (expression: string) => ({
+      kind: "cron" as const,
+      expression,
+      time_zone: "UTC",
+      overlap: "skip" as const,
+    });
+    const before = structuredClone(JOB);
+    before.definition.triggers = [cron("1 * * * *"), cron("2 * * * *"), cron("3 * * * *")];
+    before.definition.parameters = { a: "1", b: "1", c: "1" };
+    const fresh = structuredClone(before);
+    fresh.definition.triggers = [cron("11 * * * *"), cron("2 * * * *"), cron("33 * * * *"), cron("4 * * * *")];
+    fresh.definition.parameters = { a: "2", c: "1", d: "1" };
+    const v = jobForm(before);
+    v.triggers[2]!.expression = "30 * * * *";
+    v.triggers.splice(1, 1);
+    v.parameters[2]!.value = "3";
+    v.parameters.push({ name: "", value: "half typed" });
+    const out = rebase(v, before, fresh);
+    // The third was changed by both: nothing says that it is the same one, so both stand there to choose from.
+    expect(out.triggers.map((t) => t.expression)).toEqual(["11 * * * *", "33 * * * *", "4 * * * *", "30 * * * *"]);
+    expect(out.parameters).toEqual([
+      { name: "a", value: "2" },
+      { name: "c", value: "3" },
+      { name: "", value: "half typed" },
+      { name: "d", value: "1" },
+    ]);
+  });
+  it.each([
+    { what: "one removed by both, the other changed by them", theirs: ["22"], mine: ["2"], out: ["22"] },
+    { what: "one removed here and changed by them", theirs: ["11", "2"], mine: ["2"], out: ["11", "2"] },
+    { what: "one they put before the other, removed here", theirs: ["7", "11"], mine: [], out: ["7", "11"] },
+    { what: "both changed by both alike", theirs: ["5", "6"], mine: ["5", "6"], out: ["5", "6"] },
+    { what: "one removed by them, one new here", theirs: ["2"], mine: ["1", "2", "9"], out: ["2", "9"] },
+  ])("loses no schedule of theirs: $what", ({ theirs, mine, out }) => {
+    const job = (hours: string[]): Job => ({
+      ...JOB,
+      definition: {
+        ...JOB.definition,
+        triggers: hours.map((h) => ({ kind: "cron", expression: `0 ${h} * * *`, time_zone: "UTC", overlap: "skip" })),
+      },
+    });
+    const merged = rebase(jobForm(job(mine)), job(["1", "2"]), job(theirs));
+    expect(merged.triggers.map((t) => t.expression.split(" ")[1])).toEqual(out);
   });
   it("keeps a step that is new here, and one they removed or made another kind while it was changed here", () => {
     const fresh = theirs((d) => {
@@ -503,8 +614,86 @@ describe("rebase: a save after someone else's", () => {
     });
     const v = jobForm(JOB);
     v.tasks[0]!.statements = ["SELECT 2"];
+    v.tasks[1]!.file = "mine.py";
     v.tasks.push(emptyTask("more"));
     const out = rebase(v, JOB, fresh);
     expect(out.tasks).toEqual(v.tasks);
+  });
+
+  describe("a step they gave another name", () => {
+    const before = structuredClone(JOB);
+    before.definition.tasks = [
+      { key: "a", kind: "sql", statements: ["INSERT INTO t SELECT 1"] },
+      { key: "c", kind: "sql", statements: ["SELECT 2"], after: ["a"], when: { a: true } },
+    ];
+    const fresh = (edit: (tasks: typeof before.definition.tasks) => void = () => undefined) => {
+      const on = structuredClone(before);
+      on.definition.tasks[0]!.key = "b";
+      Object.assign(on.definition.tasks[1]!, { after: ["b"], when: { b: true } });
+      edit(on.definition.tasks);
+      return on;
+    };
+    const merged = (edit: (v: JobFormValues) => void, on = fresh()) => {
+      const v = jobForm(before);
+      edit(v);
+      settleKeys(v);
+      const { values, said } = rebased(v, before, on);
+      return { tasks: patchOf(values, before).definition?.tasks, patch: patchOf(values, on), said };
+    };
+
+    it.each(["b", "mine"])("is one step when it was renamed here too, to %s", (key) => {
+      const { tasks, said } = merged((v) => (v.tasks[0]!.key = key));
+      expect(tasks).toMatchObject([
+        { key, statements: ["INSERT INTO t SELECT 1"] },
+        { key: "c", after: [key], when: { [key]: true } },
+      ]);
+      expect(tasks).toHaveLength(2);
+      expect(said).not.toContain("no step");
+    });
+    it("has their name and what was changed here, and so has what follows it", () => {
+      const { tasks } = merged((v) => {
+        v.tasks[0]!.statements = ["INSERT INTO t SELECT 9"];
+        v.tasks[1]!.retries = "3";
+      });
+      expect(tasks).toHaveLength(2);
+      expect(tasks).toMatchObject([
+        { key: "b", statements: ["INSERT INTO t SELECT 9"] },
+        { key: "c", after: ["b"], when: { b: true }, retries: 3 },
+      ]);
+    });
+    it("leaves nothing to save when nothing was changed here", () => {
+      expect(merged(() => undefined).patch).toEqual({});
+    });
+    it("is found with the one behind it renamed too, and when it follows another step by now", () => {
+      const on = fresh((tasks) => (tasks[1]!.key = "d"));
+      expect(merged((v) => (v.tasks[1]!.retries = "3"), on).tasks).toMatchObject([
+        { key: "b" },
+        { key: "d", retries: 3 },
+      ]);
+      const moved = fresh((tasks) => {
+        tasks.unshift({ key: "check", kind: "condition", expression: "1 = 1" });
+        tasks[1]!.after = ["check"];
+      });
+      const { tasks } = merged((v) => (v.tasks[0]!.retries = "3"), moved);
+      expect(tasks?.map((t) => t.key)).toEqual(["check", "b", "c"]);
+      expect(tasks?.[1]).toMatchObject({ after: ["check"], retries: 3 });
+    });
+    it("stays out when it was removed here", () => {
+      expect(merged((v) => removeTask(v, 0)).tasks?.map((t) => t.key)).toEqual(["c"]);
+    });
+    it("keeps the name from here when another step here has theirs", () => {
+      const { tasks } = merged((v) => v.tasks.push({ ...emptyTask("b"), statements: ["SELECT 3"] }));
+      expect(tasks).toMatchObject([{ key: "a" }, { key: "c", after: ["a"] }, { key: "b", statements: ["SELECT 3"] }]);
+    });
+    it("is named beside theirs when they changed it too, as nothing tells that it is the same one", () => {
+      const on = fresh((tasks) => (tasks[0]!.statements = ["INSERT INTO t SELECT 5"]));
+      const { tasks, said } = merged((v) => (v.tasks[0]!.key = "mine"), on);
+      expect(tasks?.map((t) => t.key).sort()).toEqual(["b", "c", "mine"]);
+      expect(said).toContain("no step mine any more, but it has a new one: b.");
+      // Not changed here: theirs alone.
+      const { tasks: theirs, said: plain } = merged(() => undefined, on);
+      expect(theirs?.map((t) => t.key)).toEqual(["b", "c"]);
+      expect(plain).not.toContain("no step");
+    });
   });
 });

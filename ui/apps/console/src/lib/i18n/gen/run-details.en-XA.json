@@ -1,0 +1,21 @@
+{
+  "factStartedBy": "[Štártéd bý ··]",
+  "factStarted": "[Štártéd ·]",
+  "factEnded": "[Éñdéd ·]",
+  "factCost": "[Çöšt ·]",
+  "factCostHelp": "[Åt tödáý'š rátéš, îñ thé šmálléšt üñît öf ýöür öpérátör'š çürréñçý. ·························]",
+  "factJobDeleted": "[Jöb délétéd ···]",
+  "runRepairPass": "[Répáîr pášš {n} ····]",
+  "runStarted": "[Štártéd {time} ····]",
+  "replayOf": "[Répláý öf ··]",
+  "attemptReplayed": "[Réšült képt fröm thé répláýéd rüñ ············]",
+  "taskTitle": "[Štép {task} ···]",
+  "queryLink": "[Qüérý {n} ··]",
+  "factPlanned": "[Pláññéd för ···]",
+  "factRepaired": "[Répáîréd ··]",
+  "repairedTimes": {
+    "one": "[{count} tîmé ···]",
+    "other": "[{count} tîméš ····]"
+  },
+  "factRunId": "[Rüñ ·]"
+}

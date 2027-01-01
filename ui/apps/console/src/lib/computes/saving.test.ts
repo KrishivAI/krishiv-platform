@@ -1,0 +1,28 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+import { afterEach, expect, it, vi } from "vitest";
+import { workspaceIds } from "#lib/api/client.ts";
+import { savingIn, savingTo } from "./saving";
+
+const X = "ws_01jde6x3rgf8xsrbaebxn7q37a";
+const Y = "ws_01jde6x3rgf8xsrbaebxn7q37b";
+
+afterEach(() => vi.restoreAllMocks());
+
+it("a save to a name that no workspace has fails", async () => {
+  const idOf = vi.spyOn(workspaceIds, "idOf").mockResolvedValue("acme");
+  await expect(savingIn("acme")).rejects.toMatchObject({ status: 404 });
+  idOf.mockResolvedValue(X);
+  expect(await savingIn("acme")).toBe(X);
+});
+
+it("a draft keeps the workspace it was begun in, and looks it up again only after a failure", async () => {
+  const idOf = vi.spyOn(workspaceIds, "idOf").mockRejectedValueOnce(new Error("offline")).mockResolvedValue(X);
+  const idIn = savingTo();
+  await expect(idIn("acme")).rejects.toThrow("offline");
+  expect(await idIn("acme")).toBe(X);
+  idOf.mockResolvedValue(Y);
+  expect(await idIn("acme")).toBe(X);
+  expect(await idIn("beta")).toBe(Y);
+  expect(await savingTo()("acme")).toBe(Y);
+});

@@ -69,6 +69,21 @@
   const database = (...path: string[]) => (linked ? { path, href: addressOf(ws, "__database", ...path) } : {});
   let root = $state<HTMLUListElement>();
 
+  // The SQL page opens the way to the first tables by itself, once: the person's own data, not the samples.
+  let opened: string | undefined;
+  function openFirst(catalogs: CatalogSummary[]): void {
+    const first = catalogs.find((c) => c.kind !== "foreign" && c.name !== "samples");
+    if (linked || opened !== undefined || !first) return;
+    opened = first.id;
+    tree.expanded.add(`k:${first.id}`);
+  }
+  function openOnly(catalog: string, schemas: SchemaSummary[], more: boolean): void {
+    if (opened !== catalog) return;
+    opened = "";
+    const [only] = schemas;
+    if (only && schemas.length === 1 && !more) tree.expanded.add(`s:${only.id}`);
+  }
+
   /** Objects with columns open to them; other kinds are leaves. */
   const WITH_COLUMNS = new Set(["table", "view"]);
   const objectIcon = (kind: string): IconName =>
@@ -138,7 +153,7 @@
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- addressOf writes a resolved address
       else await goto(li.dataset.href, { reset: false });
     }
-    tree.active = key;
+    tree.active = tree.chosen = key;
     await tick();
     rowOf(key)?.focus();
   }
@@ -225,7 +240,7 @@
   {onclick}
   {onkeydown}
 >
-  <TreeLevel level={1} query={() => catalogsQuery(ws)} empty={m.treeNoCatalogs()}>
+  <TreeLevel level={1} query={() => catalogsQuery(ws)} empty={m.treeNoCatalogs()} onfirst={openFirst}>
     {#snippet item(cat: CatalogSummary)}
       <TreeRow
         key={`k:${cat.id}`}
@@ -242,7 +257,12 @@
             {#snippet item(sch: { id: string; name: string })}{@render foreignSchemaRow(cat, sch)}{/snippet}
           </TreeLevel>
         {:else}
-          <TreeLevel level={2} parent={`k:${cat.id}`} query={() => schemasQuery(ws, cat.id)}>
+          <TreeLevel
+            level={2}
+            parent={`k:${cat.id}`}
+            query={() => schemasQuery(ws, cat.id)}
+            onfirst={(items: SchemaSummary[], more) => openOnly(cat.id, items, more)}
+          >
             {#snippet item(sch: SchemaSummary)}{@render schemaRow(cat, sch)}{/snippet}
           </TreeLevel>
         {/if}

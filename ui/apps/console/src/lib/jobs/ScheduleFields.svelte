@@ -9,6 +9,7 @@
   import { REPEAT_LABELS, weekdayName } from "#lib/jobs/schedule-text.ts";
   import { OVERLAPS, type Overlap, type TriggerValues } from "#lib/jobs/form.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
+  import * as ep from "#lib/i18n/gen/jobs-edit-part.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -56,7 +57,7 @@
 
 <div class="jb-grid">
   <div class="k-field" class:k-field--error={problem && pick.repeat !== "cron"}>
-    <label for="{id}-repeat">{em.formRepeat()}</label>
+    <label for="{id}-repeat">{ep.formRepeat()}</label>
     <span class="k-select-wrap">
       <select
         id="{id}-repeat"
@@ -73,7 +74,7 @@
   </div>
   {#if pick.repeat === "cron"}
     <div class="k-field" class:k-field--error={problem}>
-      <label for="{id}-cron">{em.formCron()}</label>
+      <label for="{id}-cron">{ep.formCron()}</label>
       <input
         id="{id}-cron"
         class="k-input mono"
@@ -83,13 +84,13 @@
         aria-invalid={problem ? "true" : undefined}
         aria-describedby={problem ? `${id}-cron-e ${id}-cron-h` : `${id}-cron-h`}
       />
-      <p class="help" id="{id}-cron-h">{em.formCronHelp()}</p>
+      <p class="help" id="{id}-cron-h">{ep.formCronHelp()}</p>
       {#if problem}<p class="k-field-msg" id="{id}-cron-e">{problem}</p>{/if}
     </div>
   {:else}
     {#if pick.repeat === "weekly"}
       <div class="k-field">
-        <label for="{id}-weekday">{em.formWeekday()}</label>
+        <label for="{id}-weekday">{ep.formWeekday()}</label>
         <span class="k-select-wrap">
           <select
             id="{id}-weekday"
@@ -103,7 +104,7 @@
       </div>
     {:else if pick.repeat === "monthly"}
       <div class="k-field">
-        <label for="{id}-day">{em.formDay()}</label>
+        <label for="{id}-day">{ep.formDay()}</label>
         <span class="k-select-wrap">
           <select
             id="{id}-day"
@@ -115,12 +116,12 @@
           </select>
           <Icon name="cd" small />
         </span>
-        {#if pick.day > 28}<p class="help" id="{id}-day-h">{em.formDayShort()}</p>{/if}
+        {#if pick.day > 28}<p class="help" id="{id}-day-h">{ep.formDayShort()}</p>{/if}
       </div>
     {/if}
     {#if pick.repeat === "hourly"}
       <div class="k-field">
-        <label for="{id}-minute">{em.formMinute()}</label>
+        <label for="{id}-minute">{ep.formMinute()}</label>
         <span class="k-select-wrap">
           <select
             id="{id}-minute"
@@ -134,7 +135,7 @@
       </div>
     {:else}
       <div class="k-field">
-        <label for="{id}-time">{em.formTime()}</label>
+        <label for="{id}-time">{ep.formTime()}</label>
         <!-- An emptied input shows the kept time again once it is left. -->
         <input
           id="{id}-time"
@@ -148,7 +149,7 @@
     {/if}
   {/if}
   <div class="k-field" class:k-field--error={zoneProblem}>
-    <label for="{id}-tz">{em.formZone()}</label>
+    <label for="{id}-tz">{ep.formZone()}</label>
     <span class="k-select-wrap">
       <select
         id="{id}-tz"

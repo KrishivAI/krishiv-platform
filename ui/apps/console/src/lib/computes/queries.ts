@@ -4,7 +4,7 @@
 // stream refreshes them all.
 import { ApiError, api, body } from "#lib/api/client.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
-import { toChoose } from "./only.ts";
+import { toChoose } from "./choose.ts";
 
 /** The sessions tab polls every 10 s while the page is visible. */
 export const SESSIONS_POLL_MS = 10_000;

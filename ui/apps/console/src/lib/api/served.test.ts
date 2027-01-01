@@ -15,6 +15,7 @@ import { BACKFILL_SERVED, REPLAY_SERVED } from "#lib/jobs/served.ts";
 import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
 import { DRIFT_SERVED } from "#lib/projects/served.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
+import { MY_FILES_SERVED } from "#lib/sql/served.ts";
 
 const SRC = join(import.meta.dirname, "../..");
 const DESCRIPTION = join(SRC, "../../../../openapi.json");
@@ -117,6 +118,10 @@ describe("the routes the console calls", () => {
       .filter(([c]) => !served.has(c) && !waiting.has(c) && !closed.has(c))
       .map(([c, files]) => `${c} (${files.join(", ")})`);
     expect(missing.sort()).toEqual([]);
+  });
+
+  it("list the query files exactly when the server opens them", () => {
+    expect(MY_FILES_SERVED).toBe(served.has("POST /w/{}/tickets"));
   });
 
   it("leave the waiting list once they are served or nothing calls them", () => {

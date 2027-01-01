@@ -26,6 +26,7 @@
   import { loadPart } from "#lib/nav.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import { samePerson } from "#lib/person.ts";
   import { ownZone } from "#lib/zones.ts";
 
   const ws = $derived(page.params.ws ?? "");
@@ -44,6 +45,7 @@
   let start = $state(first);
   followOwnZone(() => [...start.triggers, ...values.triggers]);
   const idIn = savingTo();
+  const same = samePerson();
   // Choosing what the job would run on anyway is no change.
   const computes = createQuery(() => usableComputesQuery(ws, idIn));
   const own = $derived(newJobCompute(computes.data?.items));
@@ -67,7 +69,7 @@
     // `to` is the workspace of the click: another one may be open once the computes are read.
     mutationFn: async ({ to, v }: { to: string; v: JobFormValues }) => {
       const id = await idIn(to);
-      return (await saver()).createJob(client, to, id, v);
+      return (await saver()).createJob(client, to, id, v, same);
     },
     onSuccess: async ({ job, at }, { to }) => {
       await client.invalidateQueries({ queryKey: jobKeys.jobs(to) });

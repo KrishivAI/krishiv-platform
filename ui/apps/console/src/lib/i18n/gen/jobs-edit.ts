@@ -42,9 +42,6 @@ export const formTaskUnnamed = (): string => msg("jobs-edit", "formTaskUnnamed",
 export const formRetries = (): string => msg("jobs-edit", "formRetries", "Retries");
 export const formBackoff = (): string => msg("jobs-edit", "formBackoff", "Wait before a retry (s)");
 export const formAddTask = (): string => msg("jobs-edit", "formAddTask", "Add a step");
-export const formCron = (): string => msg("jobs-edit", "formCron", "Cron");
-export const formCronHelp = (): string => msg("jobs-edit", "formCronHelp", "Minute, hour, day, month, weekday.");
-export const formZone = (): string => msg("jobs-edit", "formZone", "Time zone");
 export const formOverlap = (): string => msg("jobs-edit", "formOverlap", "If the last run is still going");
 export const formCompute = (): string => msg("jobs-edit", "formCompute", "Runs on");
 export const formRunAs = (): string => msg("jobs-edit", "formRunAs", "Runs execute as you, the job's creator.");
@@ -60,18 +57,12 @@ export const formOverlapSkip = (): string => msg("jobs-edit", "formOverlapSkip",
 export const formOverlapQueue = (): string => msg("jobs-edit", "formOverlapQueue", "Queue it");
 export const formOverlapReplace = (): string => msg("jobs-edit", "formOverlapReplace", "Cancel the old run and start");
 export const formMore = (): string => msg("jobs-edit", "formMore", "More options");
-export const formRepeat = (): string => msg("jobs-edit", "formRepeat", "Repeats");
 export const repeatHourly = (): string => msg("jobs-edit", "repeatHourly", "Every hour");
 export const repeatDaily = (): string => msg("jobs-edit", "repeatDaily", "Every day");
 export const repeatWeekdays = (): string => msg("jobs-edit", "repeatWeekdays", "Monday to Friday");
 export const repeatWeekly = (): string => msg("jobs-edit", "repeatWeekly", "Every week");
 export const repeatMonthly = (): string => msg("jobs-edit", "repeatMonthly", "Every month");
 export const repeatCron = (): string => msg("jobs-edit", "repeatCron", "Cron");
-export const formTime = (): string => msg("jobs-edit", "formTime", "At");
-export const formMinute = (): string => msg("jobs-edit", "formMinute", "Minute of the hour");
-export const formWeekday = (): string => msg("jobs-edit", "formWeekday", "Day of the week");
-export const formDay = (): string => msg("jobs-edit", "formDay", "Day of the month");
-export const formDayShort = (): string => msg("jobs-edit", "formDayShort", "Shorter months have no run.");
 export const computeAuto = (): string => msg("jobs-edit", "computeAuto", "Automatic");
 export const computeShared = (): string => msg("jobs-edit", "computeShared", "Computes of this workspace");
 export const computeSizes = (): string => msg("jobs-edit", "computeSizes", "Made for each run");

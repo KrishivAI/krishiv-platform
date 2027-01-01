@@ -4,6 +4,7 @@
 <script lang="ts">
   import { resolve } from "$app/paths";
   import * as m from "#lib/i18n/gen/jobs.ts";
+  import * as d from "#lib/i18n/gen/run-details.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { principalText, runTook, triggerKindText, type Run } from "#lib/jobs/model.ts";
   import { longText, nameText } from "#lib/jobs/when.ts";
@@ -17,17 +18,17 @@
     const took = runTook(run, now);
     const trigger = triggerKindText(run.trigger_kind);
     return [
-      { label: m.factStartedBy(), value: run.actor ? `${trigger}, ${principalText(run.actor)}` : trigger },
-      ...(run.fire_time ? [{ label: m.factPlanned(), value: time(run.fire_time) }] : []),
-      { label: m.factStarted(), value: time(run.started_at) },
-      ...(run.ended_at ? [{ label: m.factEnded(), value: time(run.ended_at) }] : []),
+      { label: d.factStartedBy(), value: run.actor ? `${trigger}, ${principalText(run.actor)}` : trigger },
+      ...(run.fire_time ? [{ label: d.factPlanned(), value: time(run.fire_time) }] : []),
+      { label: d.factStarted(), value: time(run.started_at) },
+      ...(run.ended_at ? [{ label: d.factEnded(), value: time(run.ended_at) }] : []),
       { label: m.colTook(), value: took === undefined ? m.noValue() : longText(took, loc) },
-      { label: m.colVersion(), value: run.job_version == null ? m.factJobDeleted() : String(run.job_version) },
-      ...(run.repair_pass > 0 ? [{ label: m.factRepaired(), value: m.repairedTimes({ count: run.repair_pass }) }] : []),
+      { label: m.colVersion(), value: run.job_version == null ? d.factJobDeleted() : String(run.job_version) },
+      ...(run.repair_pass > 0 ? [{ label: d.factRepaired(), value: d.repairedTimes({ count: run.repair_pass }) }] : []),
       // The server does not send a run's cost yet; null means a size that ran has no rate.
       ...(run.cost == null
         ? []
-        : [{ label: m.factCost(), value: new Intl.NumberFormat(loc).format(run.cost), note: m.factCostHelp() }]),
+        : [{ label: d.factCost(), value: new Intl.NumberFormat(loc).format(run.cost), note: d.factCostHelp() }]),
     ];
   });
   const parameters = $derived(Object.entries(run.parameters).sort(([a], [b]) => a.localeCompare(b)));
@@ -43,7 +44,7 @@
   {/each}
   {#if run.replay_of}
     <div>
-      <dt>{m.replayOf()}</dt>
+      <dt>{d.replayOf()}</dt>
       <dd>
         <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job, run: run.replay_of })}>{run.replay_of}</a>
       </dd>
@@ -56,7 +57,7 @@
     </div>
   {/each}
   <div>
-    <dt>{m.factRunId()}</dt>
+    <dt>{d.factRunId()}</dt>
     <dd><code>{run.id}</code></dd>
   </div>
 </dl>
