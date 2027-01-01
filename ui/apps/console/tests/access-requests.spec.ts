@@ -343,6 +343,28 @@ servedTest("a list that was not read to its end does not say that somebody else 
   await expect(side.getByRole("button", { name: "Decline" })).toBeVisible();
 });
 
+servedTest("a request changed after an answer that was refused gives only what it asks for now", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: { status: 409, json: ERROR("KRISHIV_CONFLICT") },
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  // What became of the request is not known: the list was not read to its end.
+  pages[`GET ${REQUESTS}`] = { json: { items: [], truncated: true } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(side.getByRole("alert")).toContainText("The answer was not sent");
+  // The person who asked wants less now, under the same id.
+  const now = { ...asked("arq_1", "notebook/nb_health", "fleet-health", ["READ"]), version: 2 };
+  pages[`GET ${REQUESTS}`] = { json: { items: [now] } };
+  await back();
+  await expect(row(page, "Ravi Shah asks to read fleet-health")).toBeVisible();
+  await expect(side).not.toContainText("Run fleet-health");
+  const approve = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/arq_1:approve"));
+  await side.getByRole("button", { name: "Give access" }).click();
+  expect((await approve).postDataJSON()).toEqual({ verbs: ["READ"] });
+});
+
 servedTest(
   "a refusal of a request that is still open keeps both answers, with what the server says",
   async ({ page }) => {

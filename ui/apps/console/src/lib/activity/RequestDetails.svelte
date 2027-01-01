@@ -40,9 +40,11 @@
    *  the answer first. Any other request that left the list, and this one for another person, is not shown. */
   let answered = $state.raw<{ request: AccessRequest; by: string; late: boolean }>();
   const own = $derived(answered && answered.by === me.data?.id ? answered : undefined);
-  const late = $derived(own?.late ?? false);
-  // A read that is older than the answer must not open the request again.
-  const r = $derived(listed && !(own && listed.state === "open") ? listed : own?.request);
+  // A read that is older than the answer must not open the request again. A later version may: the person who asked can
+  // change an open request, and then only what it asks for now may be given.
+  const older = $derived(own && listed?.state === "open" && listed.version <= own.request.version);
+  const r = $derived(listed && !older ? listed : own?.request);
+  const late = $derived(own !== undefined && r === own.request && own.late);
   $effect(() => {
     if (!r && requests.isSuccess && requests.hasNextPage && !requests.isFetching && !requests.isError)
       void requests.fetchNextPage();

@@ -67,7 +67,10 @@
       // The alert names its query; the server reads a version by the query's id.
       const { id: query } = await client.fetchQuery({ ...savedQueryQuery(ws, o.query), staleTime: 0 });
       // Asked after the name was looked up: a change before that lookup shows here, so the id is the alert's query.
-      const now = await client.fetchQuery({ ...alertQuery(ws, id), staleTime: 0 });
+      // A read already under way may have begun before it, and would be taken for this one.
+      const { queryKey, queryFn } = alertQuery(ws, id);
+      await client.cancelQueries({ queryKey, exact: true });
+      const now = await client.fetchQuery({ queryKey, queryFn, staleTime: 0 });
       const same = now.saved_query_version === o.version && readAlert(now.document).query === o.query;
       if (now.query_changed || !same) throw new Changed();
       const version = await client.fetchQuery(queryVersionQuery(ws, query, o.version));

@@ -11,6 +11,8 @@
   import { page } from "$app/state";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
+  import { readOne } from "#lib/activity/one-query.ts";
+  import { forget } from "#lib/forget.ts";
   import { isNotServed } from "#lib/frame/absence.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import { badgeClass } from "#lib/computes/model.ts";
@@ -48,34 +50,47 @@
   const id = $derived(page.params.id ?? "");
   // The engine's id is unique within a session only. A link that knows the compute and the session says them; without
   // them the server takes the running or queued one, else the newest that ended.
-  const at = $derived({
-    compute: page.url.searchParams.get("compute") ?? "",
-    session: page.url.searchParams.get("session") ?? "",
-  });
+  const compute = $derived(page.url.searchParams.get("compute") ?? "");
+  const session = $derived(page.url.searchParams.get("session") ?? "");
   const live = (s: string | undefined) => s === "queued" || s === "running";
 
-  const one = $derived({ queryKey: keys.query(ws, id, at), queryFn: () => readRecord(ws, id, at) });
+  const one = $derived.by(() => {
+    const [w, of, at] = [ws, id, { compute, session }];
+    const queryKey = keys.query(w, of, at);
+    // Without them another query can get the id later: from the first read on, this one is read by its own key.
+    let ownKey: string | undefined;
+    const queryFn = async () => {
+      const own = ownKey ?? client.getQueryData<QueryRecord>(queryKey)?.id;
+      const read = own ? await readOne(w, own) : await readRecord(w, of, at);
+      ownKey = read.id;
+      return read;
+    };
+    return { queryKey, queryFn };
+  });
   const record = createQuery(() => ({
     ...one,
     // A query still queued or running is read again until it finishes (no `query.state` event in phase 1).
     refetchInterval: (q: { state: { data?: QueryRecord } }) => (live(q.state.data?.state) ? LIVE_POLL_MS : false),
     retry: false,
   }));
+  // It may be read no longer: then its text, read before, is not shown either, also when a later read fails otherwise.
+  const notFound = $derived(record.error instanceof ApiError && record.error.status === 404);
+  $effect(() => {
+    if (notFound) forget(client, one.queryKey);
+  });
+  const shown = $derived(notFound ? undefined : record.data);
   // The compute by its name while it exists (a live record carries only its id); once the computes are read, a
   // finished record whose compute is not among them shows the stored record as a gone compute's. A queued or running
   // query's compute is not gone.
   const computes = createQuery(() => computesQuery(ws));
-  const ran = $derived(computes.data ? ranOn(computes.data.items, record.data) : undefined);
+  const ran = $derived(computes.data ? ranOn(computes.data.items, shown) : undefined);
   const q = $derived(
-    record.data
-      ? detailOf(record.data, ran?.name, !computes.data || ran !== undefined || live(record.data.state))
-      : undefined,
+    shown ? detailOf(shown, ran?.name, !computes.data || ran !== undefined || live(shown.state)) : undefined,
   );
   // The person's name leads to their page in Access when the viewer may open it.
   const caps = createQuery(() => capabilitiesQuery(ws));
   const people = $derived(isNotServed(caps.error) || (caps.data?.menu.includes("access") ?? false));
-  const offer = $derived(record.data ? undefined : offerOf(record.error));
-  const notFound = $derived(record.error instanceof ApiError && record.error.status === 404);
+  const offer = $derived(shown ? undefined : offerOf(record.error));
 
   const loc = $derived(locale());
   const nf = $derived(new Intl.NumberFormat(loc));
@@ -122,12 +137,8 @@
   const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const again = createMutation(() => ({
     // Read anew: the person may have lost the right to read it since the page was opened, and its text with it.
-    mutationFn: async ({ shown, read, w }: { shown: string | undefined; read: typeof one; w: string }) => {
-      const now = await client.fetchQuery({ ...read, staleTime: 0 });
-      // An address without the compute and the session may name a newer query by now.
-      if (now.id !== shown) throw new ApiError(404, undefined);
-      return openMasked(w, now.statement_text);
-    },
+    mutationFn: async ({ read, w }: { read: typeof one; w: string }) =>
+      openMasked(w, (await client.fetchQuery({ ...read, staleTime: 0 })).statement_text),
     onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
   }));
 </script>
@@ -156,7 +167,7 @@
       type="button"
       class="k-btn k-btn--primary"
       disabled={again.isPending}
-      onclick={() => again.mutate({ shown: record.data?.id, read: one, w: ws })}
+      onclick={() => again.mutate({ read: one, w: ws })}
     >
       {dm.openInEditor()}
     </button>
