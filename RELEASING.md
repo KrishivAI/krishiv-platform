@@ -143,9 +143,8 @@ calls the same workflow, so while it fails on `main`, every tag fails too, befor
 
 ## The release's images
 
-The compose form names three images, every one by digest (`cargo xtask install-bundle` refuses a tag). The release
-also builds six it does not name, compute, the egress proxy, the sandbox probe, the dataplane, the collector and the
-router:
+The compose form names four images, every one by digest (`cargo xtask install-bundle` refuses a tag). The release
+also builds five it does not name, compute, the egress proxy, the sandbox probe, the collector and the router:
 
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
   release archives' `platformd` and `krishiv-logwriter` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
@@ -189,7 +188,7 @@ router:
   `KRISHIV_SANDBOXES_DOCKER_PROBE_IMAGE`, `_AGENT` and `_HELPER` will name the image and the paths, but `platformd`
   does not read them yet). Scanned, signed and
   attested as platformd's is (a new, private GHCR package, made public by the owner with platformd's).
-- **dataplane** `ghcr.io/krishivai/dataplane`, not named by compose.yml: the two release archives'
+- **dataplane** `ghcr.io/krishivai/dataplane`, which compose.yml runs as the service `external`: the two release archives'
   `krishiv-dataplane` on the same base (`deploy/images/program-image.sh dataplane`), at
   `/usr/local/bin/krishiv-dataplane`; it is run with `--config <file>`. Scanned, signed and attested as platformd's is
   (a new, private GHCR package, made public by the owner with platformd's).
@@ -208,7 +207,7 @@ router:
   GHCR package, made public by the owner with platformd's).
 - **MinIO**: the digest in `deploy/images/third-party.toml`, the one CI's suites run against.
 
-`render` then writes the release file (the three images, each archive's address and SHA-256) and renders
+`render` then writes the release file (the four images, each archive's address and SHA-256) and renders
 `compose.yml` and `install.sh`; `sign` signs both with the other files. Verify the platformd image with
 `cosign verify ghcr.io/krishivai/platformd@<digest> --certificate-identity
 https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs/tags/v<version>

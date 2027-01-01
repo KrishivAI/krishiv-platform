@@ -39,6 +39,7 @@ Each variable is the path of a file that holds one `postgres://` address. The in
 | `KRISHIV_CONSOLE_URL` | `http://localhost:8470` | The address people open in the browser: scheme, lower-case host and, if it is not the scheme's own, a port. No path |
 | `KRISHIV_LISTEN_COMPUTE_INTERNAL` | not set | Where compute members reach `platformd`; a loopback address |
 | `KRISHIV_LISTEN_PROGRAMS` | not set | A Unix socket for programs on this machine, in a directory that is closed to other users |
+| `KRISHIV_PROGRAMS_EXTERNAL_UID` | not set: no connection is tested | The user id of the process that tests connections; it calls over that socket. Needs `KRISHIV_LISTEN_PROGRAMS`, and cannot be the user id of `platformd` or of the router |
 
 `platformd` speaks plain HTTP, so it listens on loopback addresses only. In the Compose form the container listens on
 all its addresses and Docker offers the ports on `127.0.0.1`. To let other machines in, put a reverse proxy in front:

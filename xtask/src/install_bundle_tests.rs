@@ -1388,7 +1388,11 @@ fn the_external_roles_file_is_written_once_and_named_when_it_is_gone() {
     ok(std::fs::remove_file(&file));
     let o = m.install(&["--reuse"]);
     assert_eq!(code(&o), 1);
-    assert!(stderr(&o).contains("missing external.toml"), "{}", stderr(&o));
+    assert!(
+        stderr(&o).contains("missing external.toml"),
+        "{}",
+        stderr(&o)
+    );
 }
 
 #[test]

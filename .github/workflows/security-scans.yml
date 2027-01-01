@@ -209,6 +209,13 @@ jobs:
           echo "::add-mask::$(cat "$RUNNER_TEMP/job-token")"
           TOKEN="$(cat "$RUNNER_TEMP/job-token")" WORKSPACE="$(cat "$RUNNER_TEMP/job-token.workspace")" \
             EXPECT="$expect" KRISHIV_SCAN_BASE="$BASE" deploy/compose/job-check.sh
+      - name: a connection to an outside database is tested, and one to the platform's own is refused
+        # deploy/compose/external-check.sh: the service `external` as the install runs it, with a PostgreSQL of this
+        # step's own. Before the restore, which ends this token.
+        if: steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+        run: KRISHIV_SCAN_BASE="$BASE" deploy/compose/external-check.sh "$RUNNER_TEMP/krishiv" "$PROJECT"
       - name: a backup restores on the emptied install
         # deploy/compose/restore-check.sh: a real backup, the database and the authority deleted, a real restore with
         # nothing but the store, the tables' storage and the kit. The token from before it is refused after it, so the

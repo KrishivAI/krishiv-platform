@@ -128,7 +128,11 @@ impl Platformd {
     /// Waits for a task, as long as `platformd` lets it. `None`: there was none.
     pub(super) async fn claim(&self) -> Result<Option<Task>, Failure> {
         let (status, body) = self
-            .ask("/internal/v1/external/tasks:claim", &self.me(), CLAIM_TIMEOUT)
+            .ask(
+                "/internal/v1/external/tasks:claim",
+                &self.me(),
+                CLAIM_TIMEOUT,
+            )
             .await?;
         match status {
             StatusCode::NO_CONTENT => Ok(None),
@@ -217,5 +221,6 @@ impl Platformd {
 
 /// Parses an answer. The parser's own message is dropped: it may repeat a value.
 fn read<T: serde::de::DeserializeOwned>(body: &Bytes) -> Result<T, Failure> {
-    serde_json::from_slice(body).map_err(|_| Failure::Lost(Cause::new("the answer is not understood")))
+    serde_json::from_slice(body)
+        .map_err(|_| Failure::Lost(Cause::new("the answer is not understood")))
 }

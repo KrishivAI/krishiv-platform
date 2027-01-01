@@ -239,9 +239,8 @@ a load that the compute refuses is there as `compute.run`.
 
 > **Draft.** The console and the API list, create, change and drop connections, but a connection needs a secret with the
 > password, and nothing yet lets you create a secret, in the console or through the API. Nothing connects to the
-> database yet either. The API takes a [test](#test-one), but the part of the data plane that runs it is not in this
-> release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database cannot be registered in the catalog with a
-> connection yet.
+> database yet either, except a [test](#test-one). Tests run in the Docker Compose install; on Kubernetes a test ends with
+> `KRISHIV_CONNECTION_NO_WORKER`. A database cannot be registered in the catalog with a connection yet.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
 database, which user, and which secret holds the password. It belongs to a workspace. A connection is for reading; it
@@ -265,7 +264,8 @@ who manage it also see the user, the read limits and which secrets it uses.
 | `port` | 5432 | The server's port |
 | `database` | required | One database, as PostgreSQL names it |
 | `user` | required | The database user |
-| `tls` | `verify-full` | How the server's certificate is checked: `verify-full`, or `verify-ca`, which does not check the host name. `verify-ca` needs a certificate authority of your own, which a connection cannot have yet. A connection without TLS is not possible |
+| `tls` | `verify-full` | How the server's certificate is checked: `verify-full`, or `verify-ca`, which does not check the host name. `verify-ca` needs `tls_ca`. A connection without TLS is not possible |
+| `tls_ca` | none: the public authorities | For a server whose certificate is not from a public authority: the authority's certificate as PEM text, at most 64 KiB. Only the authorities in it are then trusted. It is not a secret: never put a private key in it. People with `MANAGE` see it |
 | `read.replica_host` | none | A replica to read from in place of `host` |
 | `read.max_sessions` | 4 | The most sessions that the workspace opens at once, 1 to 64 |
 | `read.statement_timeout_seconds` | 300 | After how many seconds the server ends a statement, at most 86,400 |
@@ -290,7 +290,8 @@ A change that leaves a slot out keeps its secret. `replication_password` sent as
 
 1. In **Catalog**, choose **New connection**, then **Postgres**.
 2. Enter a name, the host, the database, the database user and the secret's name, `catalog.schema.secret`. The form
-   never asks for the password itself. **More options** holds the certificate check and the read limits.
+   never asks for the password itself. **More options** holds the certificate check, the
+   certificate authority and the read limits.
 3. Choose **Create and continue**. A field that the server refuses is marked, and what you entered stays.
 
 With the API, this is the body of `POST /api/v1/w/{ws}/connections`:
@@ -321,7 +322,7 @@ grants.
 | Test it as it is saved | `USE` on the connection, and to be a member of the workspace or hold a role there |
 | Test it with changes that are not saved | The rights that saving these changes needs |
 | See and change every option, rename it, delete it | `MANAGE` on the connection |
-| Change `host`, `port`, `tls` or `read.replica_host` | `MANAGE`, and `READ` on every secret that the request does not replace, because the passwords are then sent to the new place |
+| Change `host`, `port`, `tls`, `tls_ca` or `read.replica_host` | `MANAGE`, and `READ` on every secret that the request does not replace, because the passwords are then sent to the new place |
 | Name another secret | `MANAGE`, and `READ` on the new secret |
 
 If you do not see a connection that others use, ask its owner for `USE`.
@@ -346,6 +347,13 @@ for one that failed, what to do about it:
 | `read_tables` | The user may read at least one table |
 | `cdc_setup` | The server is set up for following changes. It only informs: a test succeeds without it |
 
+A test does not connect to the platform's own services, to the machine that the platform runs on, or to a range that the
+administrator refuses; `reach` then fails. The administrator sets this in
+[`external.toml`](../reference/install.md#tests-of-connections).
+
+**A test with a wrong password is a failed sign-in at your database.** If the server locks a user after some of them,
+tests can lock this one.
+
 A test waits about 10 seconds for the data plane, usually less than 15, and then runs for at most 30. One connection
 runs one test at a time, and two more may wait. A workspace may begin 10 tests a minute; past that the API answers
 `429`, and `Retry-After` says when to try again. A test that fails for another reason than a check has one of these
@@ -353,7 +361,8 @@ classes:
 
 | Class | What it means | What to do |
 |---|---|---|
-| `KRISHIV_CONNECTION_NO_WORKER` | No data plane took the test in time | Nothing in this release runs tests yet |
+| `KRISHIV_CONNECTION_NO_WORKER` | No data plane took the test in time | Test again. If it stays, ask the platform's administrator whether the service `external` runs |
+| `KRISHIV_CONNECTION_ADDRESSES_UNKNOWN` | The platform could not find the addresses of its own services, so it sent the password nowhere | Ask the platform's administrator |
 | `KRISHIV_CONNECTION_BUSY` | Another test of the connection ran while this one waited | Test again when that one has ended |
 | `KRISHIV_CONNECTION_CHANGED` | The connection was deleted, or its secret changed, before the test ran | Test again |
 | `KRISHIV_CONNECTION_SECRET_UNAVAILABLE` | The secret could not be opened | Ask the platform's administrator |

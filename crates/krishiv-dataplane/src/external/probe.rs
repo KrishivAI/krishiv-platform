@@ -349,21 +349,53 @@ mod tests {
         };
         assert_eq!(of(good.clone()), ["passed", "passed"]);
         for (facts, read, cdc) in [
-            (pg_check::Facts { usage: false, select: false, ..good.clone() }, "no_usage", "passed"),
-            (pg_check::Facts { select: false, ..good.clone() }, "no_select", "passed"),
-            (pg_check::Facts { is_replica: true, ..good.clone() }, "passed", "is_replica"),
             (
-                pg_check::Facts { wal_level: "replica".to_owned(), ..good.clone() },
+                pg_check::Facts {
+                    usage: false,
+                    select: false,
+                    ..good.clone()
+                },
+                "no_usage",
+                "passed",
+            ),
+            (
+                pg_check::Facts {
+                    select: false,
+                    ..good.clone()
+                },
+                "no_select",
+                "passed",
+            ),
+            (
+                pg_check::Facts {
+                    is_replica: true,
+                    ..good.clone()
+                },
+                "passed",
+                "is_replica",
+            ),
+            (
+                pg_check::Facts {
+                    wal_level: "replica".to_owned(),
+                    ..good.clone()
+                },
                 "passed",
                 "wal_level_not_logical",
             ),
             (
-                pg_check::Facts { replication: false, ..good.clone() },
+                pg_check::Facts {
+                    replication: false,
+                    ..good.clone()
+                },
                 "passed",
                 "no_replication_right",
             ),
             (
-                pg_check::Facts { replication: false, superuser: true, ..good.clone() },
+                pg_check::Facts {
+                    replication: false,
+                    superuser: true,
+                    ..good.clone()
+                },
                 "passed",
                 "passed",
             ),
@@ -396,7 +428,14 @@ mod tests {
         found.out_of_time();
         assert_eq!(
             words(&found),
-            ["passed", "tcp_timeout", "not_run", "not_run", "not_run", "not_run"]
+            [
+                "passed",
+                "tcp_timeout",
+                "not_run",
+                "not_run",
+                "not_run",
+                "not_run"
+            ]
         );
     }
 
@@ -413,10 +452,22 @@ mod tests {
         ] {
             let mut found = Found::default();
             // No rule is asked and no name looked up: `reach` was not run.
-            test(&target("db.invalid", tls, ca), &Rules::new(Vec::new(), false), &mut found).await;
+            test(
+                &target("db.invalid", tls, ca),
+                &Rules::new(Vec::new(), false),
+                &mut found,
+            )
+            .await;
             assert_eq!(
                 words(&found),
-                ["not_run", "ca_unusable", "not_run", "not_run", "not_run", "not_run"],
+                [
+                    "not_run",
+                    "ca_unusable",
+                    "not_run",
+                    "not_run",
+                    "not_run",
+                    "not_run"
+                ],
                 "{tls} {ca:?}"
             );
         }
@@ -458,7 +509,11 @@ mod tests {
         ] {
             let mut found = Found::default();
             test(&target, &rules, &mut found).await;
-            assert_eq!(words(&found).first().map(String::as_str), Some("egress_refused"), "{why}");
+            assert_eq!(
+                words(&found).first().map(String::as_str),
+                Some("egress_refused"),
+                "{why}"
+            );
             let nobody = listener.accept().err().map(|e| e.kind());
             assert_eq!(nobody, Some(std::io::ErrorKind::WouldBlock), "{why}");
         }
@@ -467,12 +522,17 @@ mod tests {
     #[tokio::test]
     async fn a_server_without_tls_gets_no_password() {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
         let port = listener.local_addr().expect("address").port();
         let server = tokio::spawn(async move {
             let (mut stream, _) = listener.accept().await.expect("accept");
             let mut asked = [0; 8];
-            stream.read_exact(&mut asked).await.expect("the request for TLS");
+            stream
+                .read_exact(&mut asked)
+                .await
+                .expect("the request for TLS");
             stream.write_all(b"N").await.expect("no TLS");
             let mut rest = Vec::new();
             let _ = stream.read_to_end(&mut rest).await;
@@ -487,7 +547,14 @@ mod tests {
         test(&target, &rules, &mut found).await;
         assert_eq!(
             words(&found),
-            ["passed", "tls_failed", "not_run", "not_run", "not_run", "not_run"]
+            [
+                "passed",
+                "tls_failed",
+                "not_run",
+                "not_run",
+                "not_run",
+                "not_run"
+            ]
         );
         assert!(server.await.expect("the server").is_empty());
     }

@@ -168,7 +168,8 @@ async fn a_claimed_test_is_made_and_reported_without_the_password() {
         _ => Some((204, String::new())),
     });
     let role = start(&fake);
-    fake.until("a report", |f| !f.named(":finish").is_empty()).await;
+    fake.until("a report", |f| !f.named(":finish").is_empty())
+        .await;
     fake.until("the next claim", |f| f.named("tasks:claim").len() > 1)
         .await;
     assert!(*role.ready.borrow());
@@ -287,7 +288,9 @@ async fn a_stop_ends_the_role_and_its_ops_listener() {
     let task = tokio::spawn(role.run(async {
         let _ = stopped.await;
     }));
-    let mut stream = tokio::net::TcpStream::connect(ops).await.expect("the ops listener");
+    let mut stream = tokio::net::TcpStream::connect(ops)
+        .await
+        .expect("the ops listener");
     stream
         .write_all(b"GET /readyz HTTP/1.1\r\nhost: o\r\nconnection: close\r\n\r\n")
         .await
@@ -296,6 +299,9 @@ async fn a_stop_ends_the_role_and_its_ops_listener() {
     stream.read_to_string(&mut answer).await.expect("an answer");
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     stop.send(()).expect("running");
-    timeout(PATIENCE, task).await.expect("in time").expect("no panic");
+    timeout(PATIENCE, task)
+        .await
+        .expect("in time")
+        .expect("no panic");
     assert!(tokio::net::TcpStream::connect(ops).await.is_err());
 }

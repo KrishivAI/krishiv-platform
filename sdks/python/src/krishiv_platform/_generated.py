@@ -1208,6 +1208,7 @@ ConnectionOptions = TypedDict(
         "read.replica_host": "NotRequired[Union[str, None]]",
         "read.statement_timeout_seconds": "NotRequired[Union[int, None]]",
         "tls": "NotRequired[Union[str, None]]",
+        "tls_ca": "NotRequired[Union[str, None]]",
         "user": "NotRequired[Union[str, None]]",
     },
 )
@@ -5092,7 +5093,7 @@ Condition: TypeAlias = Union["ConditionAnyRows", "ConditionThreshold"]
 
 ConnectionId: TypeAlias = str
 
-ConnectorFieldType: TypeAlias = Union[Literal["host", "text", "integer", "choice", "boolean", "servers"], str]
+ConnectorFieldType: TypeAlias = Union[Literal["host", "text", "integer", "choice", "boolean", "servers", "certificates"], str]
 
 ContextDocument: TypeAlias = dict[str, Any]
 

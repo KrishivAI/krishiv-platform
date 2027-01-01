@@ -69,8 +69,10 @@
 //!
 //! **Program-internal socket** ([`LISTEN_PROGRAMS`], optional; unset: no such listener, and the MCP role of this
 //! process still calls the same router in process): the all-in-one form of the program-internal listener, a Unix
-//! socket whose peers are proven by their user id. Only `platformd`'s own user is a program there, as `Platformd`
-//! in the role `platform-mcp`: the MCP role of the same process or container. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
+//! socket whose peers are proven by their user id. `platformd`'s own user is a program there, as `Platformd`
+//! in the role `platform-mcp`: the MCP role of the same process or container. So are the router's user
+//! (`KRISHIV_PROGRAMS_ROUTER_UID`) and the user of the data plane's role `external`
+//! (`KRISHIV_PROGRAMS_EXTERNAL_UID`), each when it is set. It serves the MCP statement route (`POST /internal/v1/mcp/statements`) over the store
 //! ([`crate::mcp_statements`]), fail closed past the token and compute checks. It drains with the public listener.
 
 use std::future::Future;

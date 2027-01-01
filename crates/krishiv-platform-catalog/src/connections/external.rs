@@ -712,10 +712,11 @@ mod tests {
         let password = "\u{1}".repeat(4096);
         // The longest that an address is written.
         let refuse = vec![IpAddr::from([0xabcd_u16; 8]); 40];
-        let target = target_of(&options, password.as_bytes(), &refuse).map(|target| ExternalTarget {
-            expires_in_seconds: 1.0 / 3.0,
-            ..target
-        });
+        let target =
+            target_of(&options, password.as_bytes(), &refuse).map(|target| ExternalTarget {
+                expires_in_seconds: 1.0 / 3.0,
+                ..target
+            });
         let body = target.as_ref().and_then(body_of).unwrap_or_default();
         assert!(body.len() > 6 * password.len());
         // Written once, the buffer kept the room it was made with.

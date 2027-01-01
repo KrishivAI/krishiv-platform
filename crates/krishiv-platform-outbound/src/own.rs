@@ -79,7 +79,11 @@ fn local_v4(text: &str) -> io::Result<Vec<Cidr>> {
         {
             let address = leaf.ok_or_else(broken)?;
             let prefix = rest.split_whitespace().next().unwrap_or_default();
-            own.push(format!("{address}/{prefix}").parse().map_err(|_| broken())?);
+            own.push(
+                format!("{address}/{prefix}")
+                    .parse()
+                    .map_err(|_| broken())?,
+            );
         }
     }
     // Every network namespace has at least its loopback address once that is up; a table without any is not understood.

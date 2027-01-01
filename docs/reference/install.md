@@ -4,15 +4,16 @@ description: "What a one-machine install starts, where its computes run, and wha
 
 # What an install starts
 
-`install.sh` needs Docker 24 or later with Docker Compose 2. It starts three containers, in the project `krishiv`:
+`install.sh` needs Docker 24 or later with Docker Compose 2. It starts four containers, in the project `krishiv`:
 
 | Container | What it runs |
 |---|---|
 | `platformd` | The platform: console and API on `127.0.0.1:8470`, health and metrics on `127.0.0.1:8471` |
 | `postgres` | The platform's own database |
 | `minio` | An object store on `127.0.0.1:8473`. It holds the files of volumes; by default, tables are not in it |
+| `external` | Tests [connections](../console/load-data.md#test-one) to databases outside the platform. It publishes no port |
 
-A fourth, `migrate`, runs once before each start and ends. After `bin/krishiv-host backup init` one more, `backup-worker`, runs
+A fifth, `migrate`, runs once before each start and ends. After `bin/krishiv-host backup init` one more, `backup-worker`, runs
 as well (see [Backups](#backups)).
 
 ## Secrets
@@ -114,6 +115,38 @@ Tables and the sample data are in the Docker volume `krishiv_krishiv-platformd`,
 Each process of a compute keeps its output in two files of 16 MiB that take turns, under `computes/` in the same
 volume, so its logs never take more than about 32 MiB. The oldest lines go first; the files go when the process is
 replaced or the compute is deleted.
+
+## Tests of connections
+
+The container `external` signs in to the databases that people name in a connection, when they test it. It is kept
+apart from the rest: it runs as a user of its own, on a Docker network of its own, without the platform's keys and
+passwords. It gets its tests from `platformd` over a socket in a shared volume.
+
+People choose the host that is tested, so decide what may be reached. A test never connects to this machine through
+Docker, to the platform's own database and object store, or to link-local addresses. It does connect to other private
+addresses, because databases are often there. `external.toml` in the install folder changes this:
+
+```toml
+[external]
+ops_listen = "127.0.0.1:9462"
+platformd_socket = "/run/krishiv/programs/platformd.sock"
+egress_deny = ["192.168.1.10/32", "10.20.0.0/16"]
+allow_host = false
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `egress_deny` | `[]` | Ranges that no test connects to |
+| `allow_host` | `false` | `true`: a test may also connect to this machine through Docker's gateway, for a database that runs on it |
+
+**Put this machine's own address on your network in `egress_deny`.** The container cannot see that address, so it is not
+refused by itself. Add every range with services that the people of your workspaces should not reach.
+
+After a change, start the container again:
+
+```sh
+docker compose -f compose.yml up -d --force-recreate external
+```
 
 ## Signing in
 

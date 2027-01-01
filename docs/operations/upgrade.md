@@ -76,7 +76,23 @@ The `.tar.gz` files belong to `root`, so deleting them later needs `sudo`.
    make the same edits in the new one. Behind a reverse proxy, uploads to and downloads from volumes also need the
    settings named at the top of the new file.
 
-3. Stop the platform, migrate the database, and start it:
+3. Make the file `external.toml` beside it. The new service `external`, which tests connections, reads it, and nothing
+   starts without the file:
+
+   ```sh
+   cat > external.toml <<'EOF'
+   [external]
+   ops_listen = "127.0.0.1:9462"
+   platformd_socket = "/run/krishiv/programs/platformd.sock"
+   egress_deny = []
+   allow_host = false
+   EOF
+   chmod 644 external.toml
+   ```
+
+   [Tests of connections](../reference/install.md#tests-of-connections) says which addresses to put in `egress_deny`.
+
+4. Stop the platform, migrate the database, and start it:
 
    ```sh
    docker compose stop platformd
@@ -90,7 +106,7 @@ The `.tar.gz` files belong to `root`, so deleting them later needs `sudo`.
 
 The PostgreSQL image changes as well. The server version and the data volume stay as they are, and no dump is needed.
 
-These steps change `compose.yml` only. The installer's record in `.install.json` and the `krishiv` script in the
+These steps change `compose.yml` and add `external.toml`. The installer's record in `.install.json` and the `krishiv` script in the
 folder stay those of 0.1. So `./krishiv status --json` can name version 0.1.0 while the platform does not answer, and a
 later `install.sh --reuse` of 0.2 refuses the folder.
 

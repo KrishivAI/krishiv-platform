@@ -326,8 +326,7 @@ mod tests {
     const LEAST: &str = "[dataplane]\nlisten = \"127.0.0.1:1\"\nops_listen = \"127.0.0.1:2\"\n\
         platformd_socket = \"/s\"\nconsole_origin = \"https://c.example.com\"\n";
 
-    const EXTERNAL: &str =
-        "[external]\nops_listen = \"127.0.0.1:2\"\nplatformd_socket = \"/s\"\n";
+    const EXTERNAL: &str = "[external]\nops_listen = \"127.0.0.1:2\"\nplatformd_socket = \"/s\"\n";
 
     fn relay(text: &str) -> Result<DataplaneConfig, ConfigError> {
         match Config::parse(text)? {
@@ -429,10 +428,7 @@ mod tests {
             "answer_timeout_ms = 0",
             "stop_timeout_ms = 60001",
         ] {
-            assert!(
-                relay(&format!("{LEAST}{line}\n")).is_err(),
-                "{line}"
-            );
+            assert!(relay(&format!("{LEAST}{line}\n")).is_err(), "{line}");
         }
     }
 
@@ -468,9 +464,7 @@ mod tests {
 
     #[test]
     fn the_origin_is_what_a_browser_sends() {
-        let with = |origin: &str| {
-            relay(&LEAST.replace("https://c.example.com", origin)).is_ok()
-        };
+        let with = |origin: &str| relay(&LEAST.replace("https://c.example.com", origin)).is_ok();
         for origin in [
             "https://c.example.com:8443",
             "http://localhost:3000",
@@ -493,6 +487,28 @@ mod tests {
         ] {
             assert!(!with(origin), "{origin}");
         }
+    }
+
+    /// The file that the installer writes is one that this program starts with, and it refuses this machine.
+    #[test]
+    fn the_installers_file_is_a_configuration() {
+        const INSTALLER: &str = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../deploy/install/install.sh"
+        ));
+        let (_, rest) = INSTALLER
+            .split_once("<<'KRISHIV_EXTERNAL_TOML_EOF'\n")
+            .expect("the installer writes external.toml");
+        let (file, _) = rest
+            .split_once("\nKRISHIV_EXTERNAL_TOML_EOF\n")
+            .expect("the end of external.toml");
+        let config = external(file).expect("a configuration");
+        assert_eq!(
+            config.platformd_socket,
+            Path::new("/run/krishiv/programs/platformd.sock")
+        );
+        assert!(config.egress_deny.is_empty());
+        assert!(!config.allow_host);
     }
 
     #[test]

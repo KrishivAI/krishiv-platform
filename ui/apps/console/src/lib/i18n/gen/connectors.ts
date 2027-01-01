@@ -27,6 +27,10 @@ export const fieldMechanism = (): string => msg("connectors", "fieldMechanism", 
 export const fieldTls = (): string => msg("connectors", "fieldTls", "Server certificate");
 export const tlsFull = (): string => msg("connectors", "tlsFull", "Check the certificate and the host name");
 export const tlsCa = (): string => msg("connectors", "tlsCa", "Check the certificate only");
+export const fieldTlsCa = (): string => msg("connectors", "fieldTlsCa", "Certificate authority");
+export const helpTlsCa = (): string => msg("connectors", "helpTlsCa", "For a server whose certificate is not from a public authority: the authority's certificate as PEM text. Only this authority is then trusted.");
+export const needTlsCa = (): string => msg("connectors", "needTlsCa", "Paste the authority's certificate, or check the host name too.");
+export const badCertificates = (): string => msg("connectors", "badCertificates", "Paste certificates only, each with its BEGIN CERTIFICATE and END CERTIFICATE lines. Never paste a private key.");
 export const fieldKafkaUser = (): string => msg("connectors", "fieldKafkaUser", "User");
 export const fieldSessions = (): string => msg("connectors", "fieldSessions", "Sessions at once");
 export const fieldTimeout = (): string => msg("connectors", "fieldTimeout", "Longest statement, in seconds");

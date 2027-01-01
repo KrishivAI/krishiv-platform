@@ -87,7 +87,8 @@ A program of the install that asks `platformd` for a certificate proves who it i
 | `krishiv-router` | `default` |
 | `krishiv-collector` | `default` |
 
-The role `external` is for tests of connections. No program of this release uses it yet.
+The role `external` tests connections. In the Compose form it needs no secret: `platformd` knows the service by its user
+id (`KRISHIV_PROGRAMS_EXTERNAL_UID`). The Kubernetes form does not run it yet.
 
 For example, `platformd admin init --no-link --program-secret krishiv-router:default:/etc/krishiv/router.secret`.
 
