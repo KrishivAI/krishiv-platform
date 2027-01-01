@@ -37,7 +37,8 @@ impl MailOut for AlertMailOut {
 fn delivery(result: EmailResult) -> Delivery {
     match result.outcome {
         EmailOutcome::Sent => Delivery::Sent,
-        EmailOutcome::NotConfigured => Delivery::NoServer,
+        // `NotRequested` is an answer of the people routes; the mailer never gives it.
+        EmailOutcome::NotConfigured | EmailOutcome::NotRequested => Delivery::NoServer,
         EmailOutcome::Failed if result.reason == Some(EmailReason::DailyLimit) => Delivery::UsedUp,
         EmailOutcome::Failed => Delivery::Failed {
             reason: result.reason.map_or("failed", EmailReason::as_str),
