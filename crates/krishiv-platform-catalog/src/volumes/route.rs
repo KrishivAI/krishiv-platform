@@ -462,17 +462,22 @@ impl<B: StorageBackend> Files<B> {
                 .ok_or_else(ApiError::not_found)?;
         let at_path = format!("{}/{}", handles::folder(&volume.location), path.as_str());
         let copy_pending = file.head_object != at_path;
-        let etag: Option<String> =
-            sqlx::query_scalar("SELECT copied_etag FROM volume_files WHERE id = $1")
-                .bind(file.file_id)
-                .fetch_optional(&mut *tx)
-                .await
-                .map_err(failed)?
-                .flatten();
+        // The `ETag` of the object `head_object` names: a save's staged object until its copy, else the object last
+        // copied to the path, which a rename has yet to move.
+        let etag: Option<String> = sqlx::query_scalar(
+            "SELECT coalesce((SELECT h.staged_etag FROM file_write_handles h \
+                              WHERE h.file_id = f.id AND h.staging_key = f.head_object), f.copied_etag) \
+             FROM volume_files f WHERE f.id = $1",
+        )
+        .bind(file.file_id)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?
+        .flatten();
         tx.commit().await.map_err(failed)?;
         Ok(ToRead {
             copy_pending,
-            etag: etag.filter(|_| !copy_pending),
+            etag,
             reader: principal(caller.principal_id, &kind, name).map_err(failed)?,
             reader_kind: kind,
             file,
@@ -483,8 +488,9 @@ impl<B: StorageBackend> Files<B> {
     /// The download URL of one file for another module's route, good for `seconds`, with the record a download
     /// leaves. The caller of this has already checked that `caller` may read the volume's files: this does not.
     ///
-    /// With it the `ETag` recorded for the object the URL reads, when the URL names the file's path: an object with
-    /// another was written outside the platform, and its bytes are not this version's.
+    /// With it the `ETag` recorded for the object the URL reads, the file's path or a save's staged object: an object
+    /// with another was written over, and its bytes are not this version's. `None` only for a file at its path whose
+    /// object the catalog never recorded.
     ///
     /// # Errors
     /// As `GET /volumes/{vol}/files/{path}`.

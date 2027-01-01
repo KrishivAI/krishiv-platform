@@ -446,8 +446,9 @@
         storedOutputs: doc.stored_outputs,
         readOnly: r === "read" || doc.read_only === true,
       });
+      if (doc.saving_unavailable && r === "edit") nb.readOnly ??= "no-saving";
       // The relay refuses saves of a format newer than it writes, also where the page could read it.
-      if (doc.read_only) nb.readOnly ??= "newer-format";
+      if (doc.read_only && !doc.saving_unavailable) nb.readOnly ??= "newer-format";
       loadIds = nb.idsAssigned ? nb.cells.map((c) => c.id) : undefined;
       stored = undefined;
       storedError = false;
@@ -781,6 +782,7 @@
     if (!nb) return undefined;
     if (nb.readOnly === "too-large") return m.readOnlyLarge();
     if (nb.readOnly === "newer-format") return m.readOnlyNewer();
+    if (nb.readOnly === "no-saving") return m.readOnlyNoSaving();
     if (nb.readOnly === "not-notebook") return m.readOnlyNotNotebook();
     if (saveState.kind === "taken-over")
       return saveState.holder ? m.takenOver({ name: saveState.holder.name }) : m.takenOverNoName();

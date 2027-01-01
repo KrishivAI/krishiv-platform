@@ -3,7 +3,7 @@
 //! The relay's storage: `platformd` says whether the person of a ticket may still read the notebook and where its
 //! bytes are, and the program reads them with the URL it is given. It has no right of its own on either.
 //!
-//! Only the current version is read. A save, an earlier version and stored outputs answer
+//! Only the current version is read, and it is answered read-only. A save, an earlier version and stored outputs answer
 //! [`FilesError::Unavailable`]: `platformd` has no route that makes an upload the current version yet.
 
 use std::path::PathBuf;
@@ -236,6 +236,10 @@ impl NotebookFiles for PlatformdFiles {
                 VersionName::Numbered(_) | VersionName::Stored(_) => Err(FilesError::Unavailable),
             }
         })
+    }
+
+    fn saves(&self) -> bool {
+        false
     }
 
     fn save<'a>(

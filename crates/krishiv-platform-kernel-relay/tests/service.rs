@@ -13,6 +13,7 @@ mod common;
 
 use std::collections::BTreeMap;
 use std::io::Error;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -92,9 +93,14 @@ struct Files {
     bytes: Mutex<Vec<u8>>,
     outputs: Memory,
     ended: bool,
+    saves: AtomicBool,
 }
 
 impl NotebookFiles for Files {
+    fn saves(&self) -> bool {
+        self.saves.load(Ordering::Relaxed)
+    }
+
     fn open<'a>(
         &'a self,
         _ticket: &'a Ticket,
@@ -223,6 +229,7 @@ impl Relay {
             bytes: Mutex::new(notebook(MARKER)),
             outputs: Memory::default(),
             ended,
+            saves: AtomicBool::new(true),
         });
         let log = Arc::new(Mutex::new(Vec::new()));
         let lines = Arc::clone(&log);
@@ -338,6 +345,19 @@ fn untouched() -> Body {
     Body::from_stream(tokio_stream::iter(std::iter::from_fn(
         || -> Option<Result<Vec<u8>, std::io::Error>> { panic!("the body was read") },
     )))
+}
+
+#[tokio::test]
+async fn where_nothing_can_be_saved_a_notebook_is_read_only() {
+    let relay = Relay::new();
+    let view = relay.send(Call::new("GET", "", &reads())).await.json();
+    assert!(view.get("read_only").is_none() && view.get("saving_unavailable").is_none());
+
+    relay.files.saves.store(false, Ordering::Relaxed);
+    let view = relay.send(Call::new("GET", "", &reads())).await.json();
+    assert_eq!(view["read_only"], true);
+    assert_eq!(view["saving_unavailable"], true);
+    assert_eq!(view["version_token"], "t1");
 }
 
 #[tokio::test]

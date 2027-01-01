@@ -211,10 +211,16 @@ impl Relay {
             .await
             .map_err(refusal::files)?;
         held.shrink(opened.bytes.len());
+        let saves = self.files.saves();
         let bytes = blocking(held, move || {
             NotebookView::new(opened.place, opened.version, &opened.bytes, embedded)
                 .map_err(|e| refusal::notebook(&e))
-                .and_then(|view| encoded(&view))
+                .and_then(|mut view| {
+                    if !saves {
+                        view.without_saving();
+                    }
+                    encoded(&view)
+                })
         })
         .await?;
         Ok(json_bytes(bytes))

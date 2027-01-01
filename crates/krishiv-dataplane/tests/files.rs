@@ -293,6 +293,7 @@ async fn an_object_the_catalog_did_not_record_is_not_given_the_version() {
 #[tokio::test]
 async fn a_save_is_not_connected_yet() {
     let world = world("save", "200 OK", found(1), NOTEBOOK).await;
+    assert!(!world.files.saves());
     let (_, ticket) = ticket();
     let refused = world.files.save(&ticket, "v7", b"{}".to_vec()).await;
     assert_eq!(refused.expect_err("save"), FilesError::Unavailable);
