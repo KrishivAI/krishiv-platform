@@ -2,7 +2,8 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import type { Compute, ComputeSize } from "./model.ts";
-import { computeLine, failedAtStart, idleText, sizeShort, sizeText, tone, users, waitText, whyText } from "./rows.ts";
+import { computeLine, failedAtStart, idleText, sizeShort, sizeText, tone, users, whyText } from "./rows.ts";
+import { waitText } from "./wait.ts";
 
 const NOW = Date.parse("2026-11-28T17:41:00Z");
 type Line = Parameters<typeof computeLine>[0];

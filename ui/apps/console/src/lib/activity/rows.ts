@@ -323,17 +323,19 @@ const timed = (r: Row): boolean => !r.now && !r.waits && !r.quiet;
 export type Section = { id: string; kind: "waits" | "now" | "day" | "quiet"; /** Its day. */ at: number; rows: Row[] };
 
 /**
- * The page's sections: what goes on now, today with what waits for the person since today, the days before, and the
- * alerts without a problem. What has waited since before today comes first of all, or nobody would find it.
+ * The page's sections: what goes on now, today, the days before, and the alerts without a problem. What waits for the
+ * person since today stands under today. Once something has waited since before today, all that waits comes first of
+ * all, under one heading: nobody would find the old one, and the heading must not hold only a part.
  */
 export function sectionsOf(rows: readonly Row[], now: number, from = 0): Section[] {
   const newest = (a: Row, b: Row) => b.at - a.at;
   const today = (r: Row) => daysFrom(now, r.at) >= 0;
-  const waits = rows.filter((r) => r.waits && !today(r)).sort(newest);
+  const all = rows.filter((r) => r.waits).sort(newest);
+  const waits = all.every(today) ? [] : all;
   const going = rows.filter((r) => r.now).sort((a, b) => a.at - b.at);
   const quiet = rows.filter((r) => r.quiet).sort((a, b) => a.name.localeCompare(b.name));
   const days = new Map<number, Row[]>();
-  for (const r of rows.filter((r) => (timed(r) && r.at >= from) || (r.waits && today(r))).sort(newest)) {
+  for (const r of rows.filter((r) => (timed(r) && r.at >= from) || (r.waits && waits.length === 0)).sort(newest)) {
     const day = Math.min(0, daysFrom(now, r.at));
     days.set(day, [...(days.get(day) ?? []), r]);
   }

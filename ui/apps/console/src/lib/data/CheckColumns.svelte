@@ -221,6 +221,10 @@
     justify-items: start;
     gap: var(--space-3);
   }
+  /* Its words start where the table does, not its unseen edge. */
+  .columns > .k-btn--ghost {
+    margin-inline-start: -11px;
+  }
   table {
     width: 100%;
     border-collapse: collapse;

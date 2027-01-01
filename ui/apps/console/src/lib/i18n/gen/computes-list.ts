@@ -41,11 +41,7 @@ export const whyTimeout = (): string => msg("computes-list", "whyTimeout", "It w
 export const whyCrashed = (): string => msg("computes-list", "whyCrashed", "It ended by itself. Its running queries are lost.");
 export const whyQuota = (): string => msg("computes-list", "whyQuota", "The limits that an admin set leave no room for it. Stop another compute or choose a smaller size.");
 export const whyQueue = (): string => msg("computes-list", "whyQueue", "It waited too long for a free place.");
-export const whyUsers = (): string => msg("computes-list", "whyUsers", "This server already runs as many computes as it can. Stop another one.");
 export const whyCertificate = (): string => msg("computes-list", "whyCertificate", "This server has no valid certificate for it. Ask an admin.");
-export const waitsFreeing = (): string => msg("computes-list", "waitsFreeing", "Its last run is still ending, then it starts.");
-export const waitsUnreachable = (): string => msg("computes-list", "waitsUnreachable", "The place it runs in does not answer. It is tried again.");
-export const waitsOther = (): string => msg("computes-list", "waitsOther", "It is not ready yet, and is tried again.");
 export const whyOther = (): string => msg("computes-list", "whyOther", "The details for support say more.");
 export const gone = (): string => msg("computes-list", "gone", "This compute is not here");
 export const goneBody = (): string => msg("computes-list", "goneBody", "It was deleted, or you may not use it.");
