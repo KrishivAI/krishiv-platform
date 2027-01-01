@@ -707,6 +707,10 @@ test("the next person's new dashboard is not the one the last person was still m
   const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
   const { stubs } = await open(page, overrides, "/w/acme/dashboards");
   const first = await hold(page, "POST", `${WS}/dashboards`);
+  const keys: (string | undefined)[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/dashboards")) keys.push(r.headers()["idempotency-key"]);
+  });
   const dialog = await sendNew(page);
   await expect.poll(() => first.count.asked).toBe(1);
   await page.keyboard.press("Escape");
@@ -719,8 +723,49 @@ test("the next person's new dashboard is not the one the last person was still m
   await stubs.idle();
   await sendNew(page);
   await expect.poll(() => first.count.asked).toBe(2);
+  expect(new Set(keys).size).toBe(2);
   first.answer();
   await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+});
+
+test("a dashboard is not opened for the next person who signs in right after it was made", async ({ page }) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const post = await hold(page, "POST", `${WS}/dashboards`);
+  await sendNew(page);
+  await expect.poll(() => post.count.asked).toBe(1);
+  const names = await hold(page, "GET", "/api/v1/org/workspaces");
+  post.answer();
+  await expect.poll(() => names.count.asked).toBe(1);
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben", name: "Ben Ito" } };
+  const asked = () => stubs.sent.filter((s) => s.path === "/api/v1/me").length;
+  const before = asked();
+  await lookAgain(page);
+  await expect.poll(asked).toBeGreaterThan(before);
+  await page.waitForTimeout(500);
+  names.answer();
+  await page.waitForTimeout(1_000);
+  expect(new URL(page.url()).pathname).toBe("/w/acme/dashboards");
+});
+
+test("the same name sent again while the address of the one just made is read makes one dashboard", async ({
+  page,
+}) => {
+  const overrides: Overrides = { ...editPage(), ...only("bi"), [`POST ${WS}/dashboards`]: MADE };
+  const { stubs } = await open(page, overrides, "/w/acme/dashboards");
+  const post = await hold(page, "POST", `${WS}/dashboards`);
+  const dialog = await sendNew(page);
+  await expect.poll(() => post.count.asked).toBe(1);
+  const names = await hold(page, "GET", "/api/v1/org/workspaces");
+  post.answer();
+  await expect.poll(() => names.count.asked).toBe(1);
+  await page.keyboard.press("Escape");
+  await expect(dialog).toBeHidden();
+  await sendNew(page);
+  await page.waitForTimeout(300);
+  names.answer();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path === `${WS}/dashboards`)).toHaveLength(1);
 });
 
 test("a dashboard that was made is opened by the next try when who is signed in could not be read", async ({
