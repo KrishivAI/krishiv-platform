@@ -70,6 +70,7 @@ test.describe("the organization's settings", () => {
     "/org",
     "/org/people",
     "/org/sign-in",
+    "/org/mail",
     "/org/workspaces",
     "/org/settings",
     "/org/quotas",

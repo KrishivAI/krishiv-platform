@@ -43,12 +43,8 @@ export const signOutAllTitle = (values: { name: string | number }): string => ms
 export const signOutAllBody = (values: { name: string | number }): string => msg("people", "signOutAllBody", "Every session of {name} ends, and their CLI tokens stop working. They can sign in again.", values);
 export const signedOutAll = (values: { name: string | number }): string => msg("people", "signedOutAll", "{name} is signed out everywhere.", values);
 export const resetSecondStep = (): string => msg("people", "resetSecondStep", "Reset second step");
-export const resetSecondTitle = (values: { name: string | number }): string => msg("people", "resetSecondTitle", "Reset the second step for {name}?", values);
-export const resetSecondBody = (): string => msg("people", "resetSecondBody", "Their passkeys, authenticator app and recovery codes are deleted and every session of theirs ends. Their password stays, and their API tokens keep working: to cut those off too, use Reset sign-in. You get a link, shown once, that they open with their password to set up a new second step.");
 export const resetNoPassword = (values: { name: string | number }): string => msg("people", "resetNoPassword", "{name} has no password to keep, so the second step cannot be reset alone. Use Reset sign-in instead.", values);
 export const resetSignIn = (): string => msg("people", "resetSignIn", "Reset sign-in");
-export const resetTitle = (values: { name: string | number }): string => msg("people", "resetTitle", "Reset sign-in for {name}?", values);
-export const resetBody = (): string => msg("people", "resetBody", "Their password, passkeys, authenticator app and recovery codes are deleted, every session and token of theirs ends, and you get a link, shown once, for them to set up a new sign-in.");
 export const resetLink = (values: { name: string | number }): string => msg("people", "resetLink", "Reset link for {name}", values);
 export const resetSelf = (): string => msg("people", "resetSelf", "You cannot reset your own sign-in here. Change it in My profile, under Sign-in.");
 export const resetOidcOnly = (values: { name: string | number }): string => msg("people", "resetOidcOnly", "{name} signs in with single sign-on, so there is no password or passkey to reset here. Sign them out everywhere or suspend them instead.", values);
@@ -57,3 +53,4 @@ export const newOwner = (): string => msg("people", "newOwner", "New owner of wh
 export const keepOwner = (values: { name: string | number }): string => msg("people", "keepOwner", "Keep {name} as owner", values);
 export const newOwnerHelp = (values: { count: number; name: string | number }): string => plural("people", "newOwnerHelp", {"one":"{count} thing is owned by {name}. Jobs keep running either way.","other":"{count} things are owned by {name}. Jobs keep running either way."} as { other: string }, values);
 export const suspendBodyMove = (values: { name: string | number }): string => msg("people", "suspendBodyMove", "{name} is signed out everywhere at once, and their tokens and agent tokens stop working. You can restore them later.", values);
+export const answerShownOnce = (): string => msg("people", "answerShownOnce", "This was done, but the link is shown only once. Ask for a new one.");

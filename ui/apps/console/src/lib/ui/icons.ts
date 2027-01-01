@@ -112,6 +112,10 @@ export const ICONS = {
   // Drawn for the notebook page on the same grid: a "more" menu and a cell's "clear output".
   more: [["path", { d: "M5 12h.01M12 12h.01M19 12h.01", "stroke-width": "3" }]],
   erase: [["path", { d: "M8 20h12M5.5 14.5l8-8 5 5-6.5 6.5H9.5z" }]],
+  mail: [
+    ["rect", { x: "3", y: "5", width: "18", height: "14", rx: "2" }],
+    ["path", { d: "M3 7l9 6 9-6" }],
+  ],
 } as const satisfies Record<string, readonly IconElement[]>;
 
 export type IconName = keyof typeof ICONS;

@@ -35,27 +35,28 @@ If a link is lost or has ended, choose **Resend**. The new link replaces the old
 ### Invitations by email
 
 The platform can also email these links through your organization's own mail server.
-The console has no page for the mail server yet. It is set with
+Connect it under **Settings**, **Email**. The same can be done with
 [`PUT /api/v1/org/mail`](../reference/api/index.md), which takes an admin's browser session and no token:
 
 - **Host and port** of the server, port 25, 465, 587 or 2525. An IPv6 address goes in brackets: `[2001:db8::1]`. A server on
   your company network must be one of the hosts the operator allows, see
   [`KRISHIV_EGRESS_PRIVATE_HOSTS`](../reference/settings.md).
-- **Encryption**: `tls` or `starttls`. The server's certificate is checked. `none` is only for a server that the
+- **Encryption**: STARTTLS or TLS. The server's certificate is checked. **None** is only for a server that the
   operator allows, that has a private address and that asks for no password.
 - **User name and password**, if the server asks for them. The password is stored encrypted and never shown again. If
   you change the host, the port or the user name, enter it again.
-- **From address and name** of the emails.
+- **Sender address and name** of the emails.
 
-`POST /api/v1/org/mail:test` sends a test email to your own address.
+**Send a test** sends an email to your own address, with the saved settings. If it fails, the page says why and what to
+do. **Remove** deletes the mail server and its password; you then copy each link yourself again.
 
-The answer to an invitation says whether the email was sent. *Sent* means that your mail server accepted it, not that
-it arrived. If it was not sent, the answer says why, and the person is still invited: send them the link yourself. After
-`timeout` the email can still arrive; it has the same link. An organization sends at most 50 emails a day, unless the operator [sets another number](../reference/install.md).
+After an invitation the console says whether the email was sent. *Sent* means that your mail server accepted it, not that
+it arrived. If it was not sent, the console says why, and the person is still invited: send them the link yourself. If
+the mail server did not answer in time, the email can still arrive; it has the same link. An organization sends at most 50 emails a day, unless the operator [sets another number](../reference/install.md).
 
 **A reset link is emailed only when you ask for it.** Whoever reads the mailbox can take over the account, and the
-platform does not check that a stored address still belongs to the person. So the console gives you the link and
-sends no email. To email it, name the person's address in the request, once you know it is theirs:
+platform does not check that a stored address still belongs to the person. So the console shows you the link unless you
+choose **Email the link** and type the person's address, once you know it is theirs. In the API that is
 `POST /api/v1/org/people/{person}:reset-credentials` or `:reset-second-step` with `{"email_to": "ana@example.com"}`.
 Any address other than the one stored for the person is refused and nothing is reset. Capital letters count before the
 `@`, because `Ana@` and `ana@` can be two mailboxes.

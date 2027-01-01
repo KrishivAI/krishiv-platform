@@ -197,6 +197,7 @@ export const aNotebook = (): string => msg("audit-words", "aNotebook", "a notebo
 export const aSession = (): string => msg("audit-words", "aSession", "a notebook session");
 export const theProvider = (values: { name: string | number }): string => msg("audit-words", "theProvider", "the sign-in provider {name}", values);
 export const aProvider = (): string => msg("audit-words", "aProvider", "a sign-in provider");
+export const theMailServer = (): string => msg("audit-words", "theMailServer", "the mail server");
 export const anOrganization = (): string => msg("audit-words", "anOrganization", "the organization");
 export const thePerson = (values: { name: string | number }): string => msg("audit-words", "thePerson", "{name}", values);
 export const aPerson = (): string => msg("audit-words", "aPerson", "a person");

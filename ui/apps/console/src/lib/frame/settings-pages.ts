@@ -77,6 +77,7 @@ export function settingsPages({ ws, ids, org, several }: SettingsOf): SettingsPa
       settings && page("settings", "sliders", `${base}/settings/general`, m.general()),
       settings && SECRETS_SERVED && page("secrets", "key", `${base}/settings/secrets`, m.secrets()),
       settings && WEBHOOKS_SERVED && page("webhooks", "bell", `${base}/settings/webhooks`, m.webhooks()),
+      org && page("mail", "mail", "/org/mail", m.mail()),
       org && page("quotas", "usage", "/org/quotas", m.quotas()),
       org && page("flags", "code", "/org/flags", m.flags()),
       // With one workspace it is a tab of the general settings, for who may open those. Where the server does not say

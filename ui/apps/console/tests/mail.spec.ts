@@ -1,0 +1,351 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The mail server's page: connecting one, keeping or typing the password again, the refusals, a change made elsewhere,
+// the test and its answers, removing it; and what a set server changes where a sign-in is reset or a person invited.
+import { expect, test, type Page } from "@playwright/test";
+import { ERROR } from "./auth-helpers";
+import { MAIL, MAIL_SERVER, mailSet } from "./mail-stubs";
+import { addedPerson, ME, NOW, PEOPLE, RESET_CODE, stubApi, type Overrides } from "./stubs";
+import { fitsEverywhere } from "./widths";
+
+const PASSWORD = "not-a-real-password";
+const PRIYA = PEOPLE.items[3];
+const RESET = `/api/v1/org/people/${PRIYA?.id}:reset-credentials`;
+
+async function open(page: Page, overrides: Overrides = {}, path = "/org/mail") {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto(path);
+  await stubs.settled();
+  return stubs;
+}
+type Stubs = Awaited<ReturnType<typeof open>>;
+const sentTo = (stubs: Stubs, method: string, path: string) =>
+  stubs.sent.filter((s) => s.method === method && s.path === path);
+const field = (page: Page, name: string) => page.getByRole("main").getByLabel(name, { exact: true });
+const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true }).click();
+const sendTest = (page: Page) => page.getByRole("button", { name: "Send a test" });
+const refused = (...details: { field: string; problem: string }[]) => ({
+  error: { code: "invalid_request", message: "The mail server is not accepted.", support_id: "s-1", details },
+});
+
+test("a mail server is connected: everything typed is sent, on version 0, and the password leaves the page", async ({
+  page,
+}) => {
+  const stubs = await open(page, { [`PUT ${MAIL}`]: { json: { ...MAIL_SERVER, version: 1 } } });
+  await expect(page.getByRole("main")).toContainText("Until then you copy each link yourself.");
+  await expect(sendTest(page)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Remove" })).toHaveCount(0);
+  await expect(field(page, "Port")).toHaveValue("587");
+  await expect(field(page, "Encryption")).toHaveValue("starttls");
+  await field(page, "Host").fill(" smtp.example.com ");
+  await field(page, "User name").fill("krishiv");
+  await field(page, "Password").fill(PASSWORD);
+  await field(page, "Sender address").fill("krishiv@example.com");
+  await field(page, "Sender name").fill("Acme data");
+  await save(page);
+  await expect(page.getByRole("status").filter({ hasText: "Saved." })).toBeFocused();
+  const puts = sentTo(stubs, "PUT", MAIL);
+  expect(puts.map((s) => s.request.postDataJSON())).toEqual([
+    {
+      host: "smtp.example.com",
+      port: 587,
+      encryption: "starttls",
+      from_address: "krishiv@example.com",
+      from_name: "Acme data",
+      username: "krishiv",
+      password: PASSWORD,
+    },
+  ]);
+  expect(await puts[0]?.request.headerValue("If-Match")).toBe('"0"');
+  await expect(field(page, "Password")).toHaveValue("");
+  await expect(sendTest(page)).toBeEnabled();
+});
+
+test("an empty form names what is missing and sends nothing", async ({ page }) => {
+  const stubs = await open(page);
+  await save(page);
+  await expect(page.getByText("Enter the host name of the mail server.")).toBeVisible();
+  await expect(page.getByText("Enter an email address, such as krishiv@example.com.")).toBeVisible();
+  await expect(field(page, "Host")).toBeFocused();
+  await fitsEverywhere(page, page.getByRole("main"));
+  expect(sentTo(stubs, "PUT", MAIL)).toHaveLength(0);
+});
+
+test("the saved password is kept while host, port and user name stay, and is not sent", async ({ page }) => {
+  const stubs = await open(page, {
+    ...mailSet(),
+    [`PUT ${MAIL}`]: { json: { ...MAIL_SERVER, from_name: "Acme", version: 4 } },
+  });
+  await expect(field(page, "Password")).toHaveValue("");
+  await expect(field(page, "Password")).toHaveAttribute("placeholder", "A password is set");
+  await save(page);
+  await expect(page.getByRole("status").getByText("Saved.")).toBeVisible();
+  expect(sentTo(stubs, "PUT", MAIL)).toHaveLength(0);
+  await field(page, "Sender name").fill("Acme");
+  await save(page);
+  await expect(page.getByRole("status").getByText("Saved.")).toBeVisible();
+  const puts = sentTo(stubs, "PUT", MAIL);
+  expect(puts).toHaveLength(1);
+  expect(puts[0]?.request.postDataJSON()).not.toHaveProperty("password");
+  expect(await puts[0]?.request.headerValue("If-Match")).toBe('"3"');
+});
+
+for (const [name, change] of [
+  ["Host", (page: Page) => field(page, "Host").fill("smtp.example.org")],
+  ["Port", (page: Page) => field(page, "Port").selectOption("2525")],
+  ["User name", (page: Page) => field(page, "User name").fill("other")],
+] as const) {
+  test(`another value of ${name} asks for the password again before anything is sent`, async ({ page }) => {
+    const stubs = await open(page, mailSet());
+    await expect(page.getByText("Leave it empty to keep it")).toBeVisible();
+    await change(page);
+    await expect(page.getByText(/^Type the password again\. The saved one belongs to /)).toBeVisible();
+    await expect(page.getByText("Leave it empty to keep it")).toHaveCount(0);
+    await expect(field(page, "Password")).not.toHaveAttribute("placeholder");
+    await save(page);
+    await expect(field(page, "Password")).toBeFocused();
+    expect(sentTo(stubs, "PUT", MAIL)).toHaveLength(0);
+  });
+}
+
+test("no encryption is refused at the field while there is a user name", async ({ page }) => {
+  const stubs = await open(page, mailSet());
+  await field(page, "Encryption").selectOption({ label: "None" });
+  await expect(page.getByText("Without encryption the password could be read on its way.")).toBeVisible();
+  await save(page);
+  await expect(field(page, "Encryption")).toBeFocused();
+  expect(sentTo(stubs, "PUT", MAIL)).toHaveLength(0);
+});
+
+test("what the server refuses is said at its fields, and what was typed stays", async ({ page }) => {
+  await open(page, {
+    ...mailSet(),
+    [`PUT ${MAIL}`]: { status: 400, json: refused({ field: "host", problem: "must be a host name" }) },
+  });
+  await field(page, "Host").fill("smtp example");
+  await field(page, "Password").fill(PASSWORD);
+  await save(page);
+  await expect(page.getByText("Enter a host name or an IP address.")).toBeVisible();
+  await expect(field(page, "Host")).toBeFocused();
+  await expect(field(page, "Host")).toHaveValue("smtp example");
+  await expect(field(page, "Password")).toHaveValue(PASSWORD);
+});
+
+test("a change made elsewhere is said, keeps what is typed, and the next Save is on the new version", async ({
+  page,
+}) => {
+  const overrides: Overrides = { ...mailSet() };
+  const stubs = await open(page, overrides);
+  await field(page, "Sender name").fill("Acme");
+  overrides[`PUT ${MAIL}`] = { status: 412, json: ERROR("conflict") };
+  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, from_address: "data@example.com", version: 5 } };
+  await save(page);
+  await expect(page.getByRole("alert")).toContainText("Someone else changed the mail server");
+  await expect(field(page, "Sender name")).toHaveValue("Acme");
+  await expect(field(page, "Sender address")).toHaveValue("data@example.com");
+  overrides[`PUT ${MAIL}`] = { json: { ...MAIL_SERVER, version: 6 } };
+  await save(page);
+  await expect(page.getByRole("status").getByText("Saved.")).toBeVisible();
+  const puts = sentTo(stubs, "PUT", MAIL);
+  expect(await Promise.all(puts.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"', '"5"']);
+});
+
+test("a test goes out with the saved settings only, and the answer says to look in the inbox", async ({ page }) => {
+  const stubs = await open(page, { ...mailSet(), [`POST ${MAIL}:test`]: { json: { outcome: "sent" } } });
+  const main = page.getByRole("main");
+  await expect(main).toContainText(`It goes to ${ME.email}, with the saved settings`);
+  await field(page, "Sender name").fill("Acme");
+  await expect(sendTest(page)).toBeDisabled();
+  await expect(main).toContainText("Save first: a test uses the saved settings");
+  await field(page, "Sender name").fill(MAIL_SERVER.from_name);
+  await sendTest(page).click();
+  await expect(main).toContainText("The mail server took the test");
+  await expect(main).toContainText("Now look in your inbox");
+  await expect(page.getByRole("button", { name: "Send again" })).toBeVisible();
+  const posts = sentTo(stubs, "POST", `${MAIL}:test`);
+  expect(posts).toHaveLength(1);
+  expect(posts[0]?.request.postData()).toBeNull();
+  expect(await posts[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+});
+
+test("a test that failed says why and what to do; one without an answer in time is not called unsent", async ({
+  page,
+}) => {
+  const overrides: Overrides = {
+    ...mailSet(),
+    [`POST ${MAIL}:test`]: {
+      headers: { "X-Request-Id": "req_sample_535" },
+      json: { outcome: "failed", reason: "sign_in", smtp_code: 535 },
+    },
+  };
+  const stubs = await open(page, overrides);
+  await sendTest(page).click();
+  const main = page.getByRole("main");
+  await expect(
+    main.getByRole("heading", { name: "The mail server refused the user name or the password" }),
+  ).toBeVisible();
+  await expect(main).toContainText("No email was sent. Type the password again");
+  await page.getByText("Details for support").click();
+  await expect(main).toContainText("535");
+  await expect(main).toContainText("req_sample_535");
+  await fitsEverywhere(page, main);
+  overrides[`POST ${MAIL}:test`] = { json: { outcome: "failed", reason: "timeout" } };
+  await sendTest(page).click();
+  await expect(main).toContainText("The email may still arrive.");
+  await expect(main).not.toContainText("No email was sent");
+  // Each is a new test, not a repeat of the one before.
+  const keys = sentTo(stubs, "POST", `${MAIL}:test`).map((s) => s.request.headers()["idempotency-key"]);
+  expect(new Set(keys).size).toBe(2);
+});
+
+test("removing asks first, on the version shown, and the page starts anew", async ({ page }) => {
+  const stubs = await open(page, { ...mailSet(), [`DELETE ${MAIL}`]: { status: 204 } });
+  await page.getByRole("button", { name: "Remove" }).click();
+  const dialog = page.getByRole("dialog", { name: "Remove the mail server?" });
+  await fitsEverywhere(page, dialog, { modal: true });
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect(page.getByRole("status").filter({ hasText: "The mail server is removed." })).toBeFocused();
+  await expect(field(page, "Host")).toHaveValue("");
+  await expect(sendTest(page)).toHaveCount(0);
+  const sent = sentTo(stubs, "DELETE", MAIL);
+  expect(await Promise.all(sent.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"']);
+});
+
+test("a server changed elsewhere is not removed without a second look", async ({ page }) => {
+  const overrides: Overrides = { ...mailSet(), [`DELETE ${MAIL}`]: { status: 412, json: ERROR("conflict") } };
+  const stubs = await open(page, overrides);
+  await page.getByRole("button", { name: "Remove" }).click();
+  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, version: 4 } };
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Remove it all the same?");
+  overrides[`DELETE ${MAIL}`] = { status: 204 };
+  await dialog.getByRole("button", { name: "Remove" }).click();
+  await expect(dialog).toHaveCount(0);
+  const sent = sentTo(stubs, "DELETE", MAIL);
+  expect(await Promise.all(sent.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"', '"4"']);
+});
+
+test("who may not read it is told whom to ask", async ({ page }) => {
+  await open(page, { [`GET ${MAIL}`]: { status: 403, json: ERROR("permission_denied") } });
+  await expect(page.getByRole("heading", { name: "Only for organization admins" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Save" })).toHaveCount(0);
+});
+
+const PERSON = `/org/people/${PRIYA?.id}`;
+async function reset(page: Page) {
+  await page.getByRole("main").getByRole("button", { name: "Reset sign-in", exact: true }).click();
+  return page.getByRole("dialog", { name: "Reset sign-in for Priya Shah?" });
+}
+
+test("a reset link is emailed only to an address the admin types", async ({ page }) => {
+  const stubs = await open(
+    page,
+    { ...mailSet(), [`POST ${RESET}`]: { json: { ...RESET_CODE, email: { outcome: "sent" } } } },
+    PERSON,
+  );
+  const dialog = await reset(page);
+  await expect(dialog.getByRole("radio", { name: /^Show me the link/ })).toBeChecked();
+  await dialog.getByRole("radio", { name: /^Email the link/ }).check();
+  const address = dialog.getByLabel("Email address of Priya Shah");
+  await expect(address).toHaveValue("");
+  await expect(dialog).not.toContainText("priya.shah@example.com");
+  await fitsEverywhere(page, dialog, { modal: true });
+  await dialog.getByRole("button", { name: "Reset" }).click();
+  await expect(dialog).toContainText("Enter their email address.");
+  expect(sentTo(stubs, "POST", RESET)).toHaveLength(0);
+  await address.fill("priya.shah@example.com");
+  await dialog.getByRole("button", { name: "Reset" }).click();
+  const done = page.getByRole("dialog", { name: "Sign-in reset" });
+  await expect(done).toContainText("The link was emailed to priya.shah@example.com.");
+  await expect(done.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveValue(RESET_CODE.url);
+  expect(sentTo(stubs, "POST", RESET).map((s) => s.request.postDataJSON())).toEqual([
+    { email_to: "priya.shah@example.com" },
+  ]);
+});
+
+test("an address that is not theirs resets nothing and stays to be changed", async ({ page }) => {
+  await open(
+    page,
+    {
+      ...mailSet(),
+      [`POST ${RESET}`]: {
+        status: 400,
+        json: refused({ field: "email_to", problem: "is not the address of this person" }),
+      },
+    },
+    PERSON,
+  );
+  const dialog = await reset(page);
+  await dialog.getByRole("radio", { name: /^Email the link/ }).check();
+  const address = dialog.getByLabel("Email address of Priya Shah");
+  const addressHelp = "Be sure it is theirs";
+  await expect(dialog).toContainText(addressHelp);
+  await address.fill("someone@example.net");
+  await dialog.getByRole("button", { name: "Reset" }).click();
+  await expect(dialog).toContainText("This is not the address saved for Priya Shah. Nothing was reset");
+  await expect(dialog).not.toContainText(addressHelp);
+  await expect(address).toHaveValue("someone@example.net");
+  await expect(address).toHaveAttribute("aria-invalid", "true");
+});
+
+test("without a mail server, or with the link asked for, a reset names no address", async ({ page }) => {
+  const stubs = await open(page, {}, PERSON);
+  const dialog = await reset(page);
+  await expect(dialog.getByRole("button", { name: "Reset" })).toBeEnabled();
+  await expect(dialog.getByRole("radio")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Reset" }).click();
+  await expect(page.getByRole("dialog", { name: "Sign-in reset" })).toContainText(
+    "Send this link to priya.shah@example.com.",
+  );
+  expect(sentTo(stubs, "POST", RESET).map((s) => s.request.postData())).toEqual([null]);
+});
+
+test("a reset whose email failed says so, and the link is the way", async ({ page }) => {
+  await open(
+    page,
+    {
+      ...mailSet(),
+      [`POST ${RESET}`]: { json: { ...RESET_CODE, email: { outcome: "failed", reason: "connect" } } },
+    },
+    PERSON,
+  );
+  const dialog = await reset(page);
+  await dialog.getByRole("radio", { name: /^Email the link/ }).check();
+  await dialog.getByLabel("Email address of Priya Shah").fill("priya.shah@example.com");
+  await dialog.getByRole("button", { name: "Reset" }).click();
+  const done = page.getByRole("dialog", { name: "Sign-in reset" });
+  await expect(done.getByRole("alert")).toContainText("The email was not sent");
+  await expect(done.getByRole("alert")).toContainText(
+    "The sign-in is reset, so send this link to Priya Shah yourself.",
+  );
+});
+
+test("invitations say who was emailed and who was not", async ({ page }) => {
+  const answer = (name: string, email: object) => {
+    const a = addedPerson({ name, email: `${name.toLowerCase()}@example.com` });
+    return { status: 201, json: { ...a, invitation: { ...a.invitation, email } } };
+  };
+  await open(
+    page,
+    {
+      ...mailSet(),
+      "POST /api/v1/org/people": [
+        answer("Ana", { outcome: "sent" }),
+        answer("Ben", { outcome: "failed", reason: "recipient_refused" }),
+      ],
+    },
+    "/org/people",
+  );
+  await page.getByRole("button", { name: "Invite" }).click();
+  const form = page.getByRole("dialog", { name: "Invite people" });
+  await form.getByLabel("Email").fill("Ana <ana@example.com>, Ben <ben@example.com>");
+  await form.getByRole("button", { name: "Make 2 invitations" }).click();
+  const ready = page.getByRole("dialog", { name: "2 invitations ready" });
+  await expect(ready).toContainText("Send each person who got no email their own link.");
+  await expect(ready.getByRole("listitem").filter({ hasText: "Ana" })).toContainText("Emailed");
+  await expect(ready.getByRole("listitem").filter({ hasText: "Ben" })).toContainText(
+    "Not emailed: The mail server does not take mail for this address",
+  );
+});

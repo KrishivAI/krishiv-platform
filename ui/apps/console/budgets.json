@@ -25,6 +25,7 @@
     "/(app)/org/service-principals": "home-or-list",
     "/(app)/org/service-principals/[service_principal]": "home-or-list",
     "/(app)/org/sign-in": "home-or-list",
+    "/(app)/org/mail": "home-or-list",
     "/(app)/org/workspaces": "home-or-list",
     "/(app)/org/workspaces/[ws]": "home-or-list",
     "/(app)/org/settings": "home-or-list",

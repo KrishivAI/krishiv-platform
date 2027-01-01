@@ -3,10 +3,12 @@
 // The page gates of a workspace's settings pages: see `page-gates.ts`.
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
+import { mailSet } from "./mail-stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/settings", ready: "Settings", controls: 26 },
+  // With a mail server set up: the 404 that says there is none is a line in the browser's console.
+  { path: "/w/acme/settings", ready: "Settings", controls: 25, overrides: mailSet() },
   { path: "/w/acme/settings/general", ready: "General settings", controls: 23 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
   ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 18 }] : []),

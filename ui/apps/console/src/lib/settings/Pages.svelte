@@ -11,7 +11,16 @@
   import type { Lines } from "#lib/settings/lines.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
 
-  let { settings, first }: { settings: SettingsOf; first?: Snippet } = $props();
+  let {
+    settings,
+    first,
+    inFirst = [],
+  }: {
+    settings: SettingsOf;
+    first?: Snippet;
+    /** The pages `first` leads to: they are not listed again. */
+    inFirst?: readonly string[];
+  } = $props();
 
   const pages = $derived(settingsPages(settings));
   const shown = $derived(new Set([...pages.access, ...pages.running].map((p) => p.id)));
@@ -40,10 +49,10 @@
   {@render part(m.access(), pages.access)}
   {@render part(m.running(), pages.running)}
 </div>
-<!-- Not the page this list is on. -->
+<!-- Not the page this list is on, nor one that `first` names. -->
 {@render part(
   m.more(),
-  pages.more.filter((p) => consolePath(p.path) !== page.url.pathname),
+  pages.more.filter((p) => consolePath(p.path) !== page.url.pathname && !inFirst.includes(p.id)),
 )}
 
 <style>

@@ -212,6 +212,7 @@ const KINDS: Record<string, Kind> = {
   kernel: ["file", m.aSession],
   oidc_provider: ["lock", m.aProvider, m.theProvider],
   organization: ["home", m.anOrganization],
+  org_mail: ["mail", m.theMailServer],
   organization_quota: QUOTA,
   org_setting: SETTING,
   person: PERSON,

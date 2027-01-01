@@ -53,6 +53,8 @@ export const keys = {
   flag: (key: string) => ["org", "flag", "one", key] as const,
   // `oidc_provider` and `setting`: the subject types of `oidc_provider.*` and `setting.update`.
   providers: () => ["org", "oidc_provider", "list"] as const,
+  // `org_mail`: the subject type of `org_mail.*`.
+  mail: () => ["org", "org_mail"] as const,
   systemHealth: () => ["org", "system", "health"] as const,
   orgSettings: () => ["org", "setting", "list"] as const,
   analyticsSettings: () => ["org", "setting", "analytics"] as const,

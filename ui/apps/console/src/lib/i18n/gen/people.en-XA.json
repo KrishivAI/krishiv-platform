@@ -36,12 +36,8 @@
   "signOutAllBody": "[Évérý šéššîöñ öf {name} éñdš, áñd théîr ÇLÎ tökéñš štöp wörkîñg. Théý çáñ šîgñ îñ ágáîñ. ··································]",
   "signedOutAll": "[{name} îš šîgñéd öüt évérýwhéré. ···········]",
   "resetSecondStep": "[Réšét šéçöñd štép ·····]",
-  "resetSecondTitle": "[Réšét thé šéçöñd štép för {name}? ············]",
-  "resetSecondBody": "[Théîr pášškéýš, áüthéñtîçátör ápp áñd réçövérý çödéš áré délétéd áñd évérý šéššîöñ öf théîrš éñdš. Théîr páššwörd štáýš, áñd théîr ÅPÎ tökéñš kéép wörkîñg: tö çüt thöšé öff töö, üšé Réšét šîgñ-îñ. Yöü gét á lîñk, šhöwñ öñçé, thát théý öpéñ wîth théîr páššwörd tö šét üp á ñéw šéçöñd štép. ··················································································································]",
   "resetNoPassword": "[{name} háš ñö páššwörd tö kéép, šö thé šéçöñd štép çáññöt bé réšét álöñé. Üšé Réšét šîgñ-îñ îñštéád. ······································]",
   "resetSignIn": "[Réšét šîgñ-îñ ····]",
-  "resetTitle": "[Réšét šîgñ-îñ för {name}? ········]",
-  "resetBody": "[Théîr páššwörd, pášškéýš, áüthéñtîçátör ápp áñd réçövérý çödéš áré délétéd, évérý šéššîöñ áñd tökéñ öf théîrš éñdš, áñd ýöü gét á lîñk, šhöwñ öñçé, för thém tö šét üp á ñéw šîgñ-îñ. ·······································································]",
   "resetLink": "[Réšét lîñk för {name} ·······]",
   "resetSelf": "[Yöü çáññöt réšét ýöür öwñ šîgñ-îñ héré. Çháñgé ît îñ Mý pröfîlé, üñdér Šîgñ-îñ. ······························]",
   "resetOidcOnly": "[{name} šîgñš îñ wîth šîñglé šîgñ-öñ, šö théré îš ñö páššwörd ör pášškéý tö réšét héré. Šîgñ thém öüt évérýwhéré ör šüšpéñd thém îñštéád. ·····················································]",
@@ -52,5 +48,6 @@
     "one": "[{count} thîñg îš öwñéd bý {name}. Jöbš kéép rüññîñg éîthér wáý. ························]",
     "other": "[{count} thîñgš áré öwñéd bý {name}. Jöbš kéép rüññîñg éîthér wáý. ························]"
   },
-  "suspendBodyMove": "[{name} îš šîgñéd öüt évérýwhéré át öñçé, áñd théîr tökéñš áñd ágéñt tökéñš štöp wörkîñg. Yöü çáñ réštöré thém látér. ·············································]"
+  "suspendBodyMove": "[{name} îš šîgñéd öüt évérýwhéré át öñçé, áñd théîr tökéñš áñd ágéñt tökéñš štöp wörkîñg. Yöü çáñ réštöré thém látér. ·············································]",
+  "answerShownOnce": "[Thîš wáš döñé, büt thé lîñk îš šhöwñ öñlý öñçé. Åšk för á ñéw öñé. ·························]"
 }

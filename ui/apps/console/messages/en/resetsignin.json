@@ -1,0 +1,16 @@
+{
+  "title": "Reset sign-in for {name}?",
+  "secondTitle": "Reset the second step for {name}?",
+  "body": "The password, passkeys, app and recovery codes are deleted. {name} is signed out everywhere, and their tokens stop.",
+  "secondBody": "The password and the tokens stay. Passkeys, app and recovery codes are deleted, and {name} is signed out everywhere.",
+  "way": "How {name} gets the new link",
+  "show": "Show me the link",
+  "showLine": "You send it yourself",
+  "email": "Email the link",
+  "emailLine": "You type the address",
+  "address": "Email address of {name}",
+  "addressHelp": "Be sure it is theirs: whoever reads this mailbox can take over the account",
+  "addressRequired": "Enter their email address.",
+  "addressWrong": "This is not the address saved for {name}. Nothing was reset",
+  "reset": "Reset"
+}

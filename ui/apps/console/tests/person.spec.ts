@@ -343,8 +343,8 @@ test("Reset sign-in asks first and shows the reset link once", async ({ page }) 
   await press(page, "Reset sign-in");
   const dialog = page.getByRole("dialog", { name: "Reset sign-in for Priya Shah?" });
   await fitsEverywhere(page, dialog, { modal: true });
-  await expect(dialog).toContainText("every session and token of theirs ends");
-  await dialog.getByRole("button", { name: "Reset sign-in" }).click();
+  await expect(dialog).toContainText("Priya Shah is signed out everywhere, and their tokens stop");
+  await dialog.getByRole("button", { name: "Reset" }).click();
   await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveValue(RESET_CODE.url);
   await expect(
     page.getByText("Send this link to priya.shah@example.com. It works once, until December 8."),
@@ -352,6 +352,7 @@ test("Reset sign-in asks first and shows the reset link once", async ({ page }) 
   const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-credentials`);
   expect(sent).toHaveLength(1);
   expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+  expect(sent[0]?.request.postData()).toBeNull();
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveCount(0);
 });
@@ -361,7 +362,7 @@ test("a reset the identity provider owns is said in the page's words", async ({ 
     [`POST /api/v1/org/people/${PRIYA?.id}:reset-credentials`]: { status: 409, json: ERROR("reset_oidc_only") },
   });
   await press(page, "Reset sign-in");
-  await page.getByRole("dialog").getByRole("button", { name: "Reset sign-in" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Reset" }).click();
   await expect(page.getByRole("alert")).toHaveText(/^Priya Shah signs in with single sign-on/);
 });
 
@@ -370,12 +371,13 @@ test("Reset second step asks first, says what stays, and shows the reset link on
   await press(page, "Reset second step");
   const dialog = page.getByRole("dialog", { name: "Reset the second step for Priya Shah?" });
   await fitsEverywhere(page, dialog, { modal: true });
-  await expect(dialog).toContainText("Their password stays, and their API tokens keep working");
-  await dialog.getByRole("button", { name: "Reset second step" }).click();
+  await expect(dialog).toContainText("The password and the tokens stay");
+  await dialog.getByRole("button", { name: "Reset" }).click();
   await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveValue(RESET_CODE.url);
   const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-second-step`);
   expect(sent).toHaveLength(1);
   expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+  expect(sent[0]?.request.postData()).toBeNull();
   expect(sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-credentials`)).toHaveLength(0);
 });
 
@@ -386,7 +388,7 @@ test("a second step of someone without a password is not reset alone, and the pa
     [`POST /api/v1/org/people/${PRIYA?.id}:reset-second-step`]: { status: 409, json: ERROR("reset_no_password") },
   });
   await press(page, "Reset second step");
-  await page.getByRole("dialog").getByRole("button", { name: "Reset second step" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Reset" }).click();
   await expect(page.getByRole("alert")).toHaveText(
     /^Priya Shah has no password to keep.* Use Reset sign-in instead\.$/,
   );
@@ -401,6 +403,7 @@ test("Sign out everywhere asks first and ends their sessions and tokens", async 
   const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}/sessions:revoke-all`);
   expect(sent).toHaveLength(1);
   expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+  expect(sent[0]?.request.postData()).toBeNull();
 });
 
 test("on their own page an admin can rename themself, and finds their sign-in in their account", async ({ page }) => {

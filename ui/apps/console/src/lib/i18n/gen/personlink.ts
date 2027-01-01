@@ -7,8 +7,17 @@ import { msg, plural, register } from "../runtime.svelte";
 register("personlink", { "en-XA": () => import("./personlink.en-XA.json") });
 
 export const inviteTitle = (): string => msg("personlink", "inviteTitle", "Invitation ready");
-export const resetTitle = (): string => msg("personlink", "resetTitle", "Reset link ready");
+export const resetTitle = (): string => msg("personlink", "resetTitle", "Sign-in reset");
 export const send = (values: { email: string | number; date: string | number }): string => msg("personlink", "send", "Send this link to {email}. It works once, until {date}.", values);
 export const inviteNote = (): string => msg("personlink", "inviteNote", "The earlier link no longer works. This one is shown only now.");
 export const resetNote = (): string => msg("personlink", "resetNote", "They cannot sign in before they used it. It is shown only now.");
 export const done = (): string => msg("personlink", "done", "Done");
+export const inviteSent = (): string => msg("personlink", "inviteSent", "Invitation sent");
+export const emailed = (values: { email: string | number }): string => msg("personlink", "emailed", "It was emailed to {email}. If it does not arrive, send this link yourself:", values);
+export const resetEmailed = (values: { email: string | number }): string => msg("personlink", "resetEmailed", "The link was emailed to {email}. If it does not arrive, send it yourself:", values);
+export const notSent = (): string => msg("personlink", "notSent", "The email was not sent");
+export const late = (): string => msg("personlink", "late", "The mail server did not answer in time");
+export const notSentInvite = (values: { reason: string | number; name: string | number }): string => msg("personlink", "notSentInvite", "{reason}. Send this link to {name} yourself.", values);
+export const notSentReset = (values: { reason: string | number; name: string | number }): string => msg("personlink", "notSentReset", "{reason}. The sign-in is reset, so send this link to {name} yourself.", values);
+export const lateText = (values: { name: string | number }): string => msg("personlink", "lateText", "The email may still arrive. If it does not, send this link to {name} yourself.", values);
+export const worksOnce = (values: { date: string | number }): string => msg("personlink", "worksOnce", "The link works once, until {date}. It is shown only now.", values);

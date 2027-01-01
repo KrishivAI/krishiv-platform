@@ -24,6 +24,7 @@
     kindWord,
     nameProblem,
     newOwners,
+    notTheirs,
     type OneUseCode,
     ownedQuery,
     peopleQuery,
@@ -102,6 +103,7 @@
   const roleWindow = () => import("#lib/people/RoleWindow.svelte");
   const teamsWindow = () => import("#lib/people/TeamsWindow.svelte");
   const giveWindow = () => import("#lib/people/GiveWindow.svelte");
+  const resetWindow = () => import("#lib/people/ResetWindow.svelte");
   const linkWindow = () => import("#lib/people/LinkWindow.svelte");
   function show(next: Open) {
     done = "";
@@ -199,11 +201,13 @@
   // The actions. Suspend, Reset second step (`reset2`), Reset sign-in and Sign out everywhere ask first; Restore and
   // Resend do not.
   type Action = "suspend" | "restore" | "resend" | "reset2" | "reset" | "signout";
-  type Act = { person: Person; to: Action; reassign?: string };
+  type Act = { person: Person; to: Action; reassign?: string; emailTo?: string | undefined };
   let asking = $state<Action | undefined>();
   let askOpen = $state(false);
   // Suspend's new owner: "" keeps the person as owner (the request sends no `reassign_to`).
   let reassignTo = $state("");
+  // The address typed for a reset's email is not theirs: the window stays, and nothing was reset.
+  let wrongAddress = $state(false);
   let done = $state("");
   let failed = $state<unknown>();
   // The new owner a refused Suspend named, for its refusal's words.
@@ -228,8 +232,9 @@
   // A resend or reset answers a one-use link: shown once in `code`, kept in no mutation (#lib/api/secret.ts).
   const act = createMutation(() => ({
     ...SECRET,
-    mutationFn: async ({ person, to, reassign }: Act) => {
+    mutationFn: async ({ person, to, reassign, emailTo }: Act) => {
       const path = { params: { path: { person: person.id } } };
+      const reset = { ...path, ...(emailTo !== undefined && { body: { email_to: emailTo } }) };
       if (to === "suspend")
         body(
           await api.POST("/api/v1/org/people/{person}:deactivate", {
@@ -239,8 +244,8 @@
         );
       else if (to === "restore") body(await api.POST("/api/v1/org/people/{person}:reactivate", path));
       else if (to === "resend") return body(await api.POST("/api/v1/org/people/{person}:reinvite", path));
-      else if (to === "reset2") return body(await api.POST("/api/v1/org/people/{person}:reset-second-step", path));
-      else if (to === "reset") return body(await api.POST("/api/v1/org/people/{person}:reset-credentials", path));
+      else if (to === "reset2") return body(await api.POST("/api/v1/org/people/{person}:reset-second-step", reset));
+      else if (to === "reset") return body(await api.POST("/api/v1/org/people/{person}:reset-credentials", reset));
       else await api.POST("/api/v1/org/people/{person}/sessions:revoke-all", path);
       return undefined;
     },
@@ -248,6 +253,7 @@
       failed = undefined;
       done = "";
       code = undefined;
+      wrongAddress = false;
     },
     onSuccess: (answer: OneUseCode | undefined, { person, to }: Act) => {
       askOpen = false;
@@ -258,7 +264,12 @@
       else if (to === "signout") done = m.signedOutAll({ name: person.name });
       act.reset();
     },
-    onError: (error: unknown, { reassign }: Act) => {
+    onError: (error: unknown, { reassign, emailTo }: Act) => {
+      act.reset(); // the address typed is in its variables
+      if (emailTo !== undefined && notTheirs(error)) {
+        wrongAddress = true;
+        return;
+      }
       askOpen = false;
       failed = error;
       failedTarget = reassign === undefined ? undefined : owners.find((o) => o.id === reassign)?.name;
@@ -268,6 +279,7 @@
 
   function ask(to: Action) {
     asking = to;
+    wrongAddress = false;
     reassignTo = "";
     askOpen = true;
   }
@@ -482,6 +494,7 @@
         {#snippet children(LinkWindow)}
           <LinkWindow
             code={made.code}
+            name={p.name}
             email={p.email}
             invitation={made.for === "resend"}
             label={made.for === "resend" ? m.linkLabel({ name: p.name }) : m.resetLink({ name: p.name })}
@@ -552,28 +565,20 @@
           </div>
         {/if}
       </Confirm>
-    {:else if asking === "reset2"}
-      <Confirm
-        bind:open={askOpen}
-        title={m.resetSecondTitle({ name: p.name })}
-        action={m.resetSecondStep()}
-        danger
-        busy={act.isPending}
-        onconfirm={() => act.mutate({ person: p, to: "reset2" })}
-      >
-        <p>{m.resetSecondBody()}</p>
-      </Confirm>
-    {:else if asking === "reset"}
-      <Confirm
-        bind:open={askOpen}
-        title={m.resetTitle({ name: p.name })}
-        action={m.resetSignIn()}
-        danger
-        busy={act.isPending}
-        onconfirm={() => act.mutate({ person: p, to: "reset" })}
-      >
-        <p>{m.resetBody()}</p>
-      </Confirm>
+    {:else if (asking === "reset" || asking === "reset2") && askOpen}
+      {@const to = asking}
+      <Lazy load={resetWindow}>
+        {#snippet children(ResetWindow)}
+          <ResetWindow
+            bind:open={askOpen}
+            bind:wrong={wrongAddress}
+            name={p.name}
+            second={to === "reset2"}
+            busy={act.isPending}
+            onreset={(emailTo) => act.mutate({ person: p, to, emailTo })}
+          />
+        {/snippet}
+      </Lazy>
     {:else if asking === "signout"}
       <Confirm
         bind:open={askOpen}

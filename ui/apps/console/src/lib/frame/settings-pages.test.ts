@@ -17,6 +17,7 @@ describe("the pages of the settings", () => {
     expect(new Set(all).size).toBe(all.length);
     expect(all).toContain("/w/acme/settings/general");
     expect(all).not.toContain("/org/workspaces");
+    expect(all).toContain("/org/mail");
   });
   it("are the workspace's own for who administers only that", () => {
     const pages = of(false, false);
