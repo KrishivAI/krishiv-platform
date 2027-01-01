@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The chart of a query's result: which columns it draws, and as lines or bars. The drawing is the dashboards'.
-import { chartData, MOST, type ChartData, type Column, type Rows } from "#lib/dashboards/rows.ts";
+import { chartData, MAX_BARS, MOST, type ChartData, type Column, type Rows } from "#lib/dashboards/rows.ts";
 import { isNumeric } from "./cells.ts";
 
 /** The columns the person chose; an empty name leaves the choice to the page. */
@@ -44,7 +44,7 @@ export function resultChart(r: Rows, picked: Picked): ResultChart | null {
   const y = values.includes(picked.y) ? picked.y : (values[0] ?? "");
   // One point makes no line.
   const lines = r.rows.length > 1 && (/^(date|timestamp)/i.test(across.type) || isNumeric(across.type));
-  const most = lines ? MOST.line : MOST.bar;
+  const most = lines ? MOST.line : MAX_BARS;
   const rows = r.rows.slice(0, most);
   const data = chartData({ ...r, rows }, x, [y], lines);
   if ("missing" in data) return null;
