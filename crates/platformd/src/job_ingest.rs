@@ -34,6 +34,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::job_volumes::JobVolumes;
+use crate::serve::log;
 use crate::table_loads::Seat;
 
 /// The [`VolumeLoads`] of an install.
@@ -158,7 +159,7 @@ impl JobIngest {
         }
         if let Err(cause) = self.ingest.remove(&who(work), id).await {
             // The hourly sweep removes it.
-            tracing::warn!(cause = %cause, "an ingest's copy of a file was left");
+            log("job_ingest", cause.as_str());
         }
     }
 

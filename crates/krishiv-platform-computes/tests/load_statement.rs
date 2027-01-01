@@ -302,7 +302,7 @@ impl World {
 }
 
 fn source() -> Source {
-    Source {
+    Source::File {
         path: "/data/.load/f.parquet".to_owned(),
         format: Format::Parquet,
     }

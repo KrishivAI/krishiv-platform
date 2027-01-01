@@ -31,7 +31,7 @@ fn file(lab: &Lab, text: &str) -> Result<Source, Box<dyn Error>> {
     std::fs::create_dir_all(&dir)?;
     let path = dir.join("file");
     std::fs::write(&path, text)?;
-    Ok(Source {
+    Ok(Source::File {
         path: path.display().to_string(),
         format: Format::Csv {
             header: true,
