@@ -844,7 +844,20 @@ for (const what of ["Save", "Schedule"] as const) {
 
 test("a job that is gone leaves the list of jobs read before too", async ({ page }) => {
   const JOBS = `GET ${WS}/jobs`;
-  const job = (SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: object }).json;
+  const one = (SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: { definition: object } }).json;
+  // The list shows more of a job than the query's page does.
+  const who = { id: "usr_1", kind: "user", name: "Priya Shah" };
+  const job = {
+    ...one,
+    definition: { ...one.definition, tasks: [{ key: "query", kind: "sql", sql: SQL }] },
+    owner: who,
+    run_as: who,
+    managed_by: "ui",
+    created_at: NOW,
+    updated_at: NOW,
+    current_version: 1,
+    version: 1,
+  };
   const answers: Overrides = { ...SCHEDULING, [JOBS]: { json: { items: [job] } } };
   await stubApi(page, answers);
   await statements(page, {});
