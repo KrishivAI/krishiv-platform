@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Step 2 of "Register a database": tests the chosen connection and gives the database its catalog name. Loaded when a
-     connection is chosen. It ends on the database's own page. -->
+<!-- Step 2 of "Register a database": tests the chosen connection and gives the database, or the outside catalog, its
+     name here. Loaded when a connection is chosen. It ends on the database's own page. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -12,6 +12,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import { addressOf, isCatalog, optionsOf, text } from "./connectors.ts";
   import { catalogNameOk, connectionQuery, nameTaken, schemaNames } from "./external.ts";
   import { catalogKeys as keys } from "./keys.ts";
   import { CONNECTION_TEST_SERVED } from "./served.ts";
@@ -44,6 +45,11 @@
   let badDatabase = $state(false);
   const databaseShown = $derived(database ?? connection.data?.options.database ?? "");
 
+  /** An outside catalog has no database to name. */
+  const lake = $derived(isCatalog(connection.data?.kind ?? ""));
+  const registerLabel = $derived(lake ? m.registerCatalog() : m.registerDatabase());
+  const warehouse = $derived(connection.data ? text(optionsOf(connection.data).warehouse) : "");
+
   const register = createMutation(() => ({
     mutationFn: async () => {
       const only = schemaNames(schemas);
@@ -54,7 +60,10 @@
             name: catalog.trim(),
             kind: "foreign",
             connection: chosen,
-            options: { database: databaseShown.trim(), ...(only.length > 0 ? { schemas: only } : {}) },
+            options: {
+              ...(lake ? {} : { database: databaseShown.trim() }),
+              ...(only.length > 0 ? { schemas: only } : {}),
+            },
           },
         }),
       );
@@ -67,7 +76,7 @@
   async function second(e: SubmitEvent) {
     e.preventDefault();
     badCatalog = !catalogNameOk(catalog);
-    badDatabase = databaseShown.trim() === "";
+    badDatabase = !lake && databaseShown.trim() === "";
     if (badCatalog || badDatabase) await focusFirst();
     else register.mutate();
   }
@@ -80,10 +89,11 @@
 {:else}
   <div class="stack k-measure">
     <p><strong>{connection.data.name}</strong></p>
+    {#if lake}<p class="muted">{[addressOf(connection.data), warehouse].filter(Boolean).join(" · ")}</p>{/if}
     {#if CONNECTION_TEST_SERVED}{#key chosen}<Lazy load={check}>
           {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} id={chosen} />{/snippet}
         </Lazy>{/key}{/if}
-    <form class="stack" novalidate onsubmit={second} bind:this={element} aria-label={m.registerDatabase()}>
+    <form class="stack" novalidate onsubmit={second} bind:this={element} aria-label={registerLabel}>
       <fieldset class="stack" disabled={register.isPending}>
         <div class="k-form-row">
           {@render field(
@@ -97,17 +107,19 @@
             },
             badCatalog ? m.needCatalog() : undefined,
           )}
-          {@render field(
-            "db",
-            m.fieldDatabase(),
-            m.fieldDatabaseHelp(),
-            databaseShown,
-            (v) => {
-              database = v;
-              badDatabase = false;
-            },
-            badDatabase ? m.needDatabase() : undefined,
-          )}
+          {#if !lake}
+            {@render field(
+              "db",
+              m.fieldDatabase(),
+              m.fieldDatabaseHelp(),
+              databaseShown,
+              (v) => {
+                database = v;
+                badDatabase = false;
+              },
+              badDatabase ? m.needDatabase() : undefined,
+            )}
+          {/if}
         </div>
         <div class="k-form-row">
           {@render field("schemas", m.schemas(), m.schemasHelp(), schemas, (v) => (schemas = v), undefined)}
@@ -116,11 +128,11 @@
       {#if nameTaken(register.error)}
         <p class="k-field-msg" role="alert">{m.nameTaken()}</p>
       {:else if register.isError}
-        <ErrorState error={register.error} title={m.registerFailed()} />
+        <ErrorState error={register.error} title={lake ? m.registerCatalogFailed() : m.registerFailed()} />
       {/if}
       <div class="row">
         <button class="k-btn k-btn--primary" disabled={register.isPending}>
-          {register.isPending ? m.registering() : m.registerDatabase()}
+          {register.isPending ? m.registering() : registerLabel}
         </button>
       </div>
     </form>

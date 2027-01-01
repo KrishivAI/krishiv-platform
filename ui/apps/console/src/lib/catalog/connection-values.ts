@@ -28,6 +28,7 @@ const MAX_SERVERS = 16;
 const SECRETS: Partial<Record<string, () => string>> = {
   password: m.secretPassword,
   replication_password: m.secretReplication,
+  credential: m.secretCredential,
 };
 export const secretLabel = (slot: string): string => SECRETS[slot]?.() ?? m.secretOther({ slot });
 
@@ -48,6 +49,21 @@ export const isMore = (field: ManifestField): boolean =>
   (field.name.includes(".") || isCertificates(field)) && !field.required;
 /** Certificates are text of many lines. The type is a plain string here, as in `fieldProblem`. */
 export const isCertificates = (field: ManifestField): boolean => (field.type as string) === "certificates";
+
+/** What only a client with a secret of its own has, for a catalog's sign-in. */
+const OF_CLIENT = ["client_id", "scope", "token_uri"];
+const withClient = (values: Values) => values[optionKey("auth")] === "oauth2_client_credentials";
+/** Whether the values leave no use for a field. The server refuses one that is set all the same. */
+export const isIdle = (manifest: Manifest, name: string, values: Values): boolean =>
+  manifest.kind === "iceberg_rest" && OF_CLIENT.includes(name) && !withClient(values);
+/** The values without what a field of no use still holds: it stays in the form, for a choice that is taken back. */
+const used = (manifest: Manifest, values: Values): Values =>
+  Object.fromEntries(
+    Object.entries(values).map(([key, value]) => [
+      key,
+      isIdle(manifest, key.slice(optionKey("").length), values) ? "" : value,
+    ]),
+  );
 
 /** The form of a new connection: every default filled in. */
 export function initialValues(manifest: Manifest): Values {
@@ -87,6 +103,9 @@ const MISSING: Partial<Record<string, () => string>> = {
   bootstrap_servers: m.needBootstrap,
 };
 
+/** An address is refused here when it may hold a password, as a host is. */
+const badUrl = (url: string): boolean => !/^https:\/\/[^\s/@?#]+(?:\/[^\s@?#]*)?$/i.test(url);
+
 function fieldProblem(field: ManifestField, value: string): string | undefined {
   if (value === "") return field.required ? (MISSING[field.name] ?? m.needField)() : undefined;
   if (field.max_length && [...value].length > field.max_length) return m.tooLong({ n: String(field.max_length) });
@@ -94,6 +113,8 @@ function fieldProblem(field: ManifestField, value: string): string | undefined {
   switch (field.type as string) {
     case "host":
       return badHost(value) ? (field.name === "host" ? x.needHost() : m.badHost()) : undefined;
+    case "url":
+      return badUrl(value) ? m.badUri() : undefined;
     case "servers": {
       const servers = value.split(",").map((s) => s.trim());
       if (servers.some(badServer)) return m.badServers();
@@ -113,7 +134,8 @@ function fieldProblem(field: ManifestField, value: string): string | undefined {
 }
 
 /** What cannot be sent as typed, under the form's keys and in its order. A form without secrets asks for none. */
-export function formProblems(manifest: Manifest, values: Values): Problems {
+export function formProblems(manifest: Manifest, typed: Values): Problems {
+  const values = used(manifest, typed);
   const problems: Problems = {};
   const name = (values.name ?? "").trim();
   if (name === "") problems.name = x.needName();
@@ -124,6 +146,8 @@ export function formProblems(manifest: Manifest, values: Values): Problems {
     // The public authorities sign for any host, so without the host's name they prove nothing.
     else if (f.name === "tls_ca" && values[optionKey("tls")] === "verify-ca" && !values[optionKey("tls_ca")]?.trim())
       problems[optionKey(f.name)] = m.needTlsCa();
+    else if (f.name === "client_id" && withClient(values) && !values[optionKey(f.name)]?.trim())
+      problems[optionKey(f.name)] = m.needField();
   }
   for (const s of manifest.secrets) {
     const value = values[secretKey(s.name)];
@@ -139,7 +163,8 @@ function typed(field: ManifestField, value: string): Option {
 }
 
 /** Only what differs from the connector's default is sent, so a later default reaches the connection too. */
-export function createBody(manifest: Manifest, values: Values): Schemas["CreateConnection"] {
+export function createBody(manifest: Manifest, form: Values): Schemas["CreateConnection"] {
+  const values = used(manifest, form);
   const options: Record<string, Option> = {};
   for (const f of openFields(manifest)) {
     const value = (values[optionKey(f.name)] ?? "").trim();
@@ -163,7 +188,8 @@ export const changedKeys = (before: Values, after: Values): string[] =>
   Object.keys(after).filter((k) => (after[k] ?? "").trim() !== (before[k] ?? "").trim());
 
 /** Only what the person changed. An emptied option goes back to the connector's default. */
-export function patchBody(manifest: Manifest, before: Values, after: Values): Schemas["UpdateConnection"] {
+export function patchBody(manifest: Manifest, before: Values, form: Values): Schemas["UpdateConnection"] {
+  const after = used(manifest, form);
   const changed = new Set(changedKeys(before, after));
   const patch: Schemas["UpdateConnection"] = {};
   if (changed.has("name")) patch.name = (after.name ?? "").trim();

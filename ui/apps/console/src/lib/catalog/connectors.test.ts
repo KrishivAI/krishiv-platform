@@ -47,6 +47,19 @@ const KAFKA = {
   fields: [field("bootstrap_servers", "servers", { required: true })],
 } as unknown as Manifest;
 
+const LAKE = {
+  ...POSTGRES,
+  kind: "iceberg_rest",
+  fields: [
+    field("uri", "url", { required: true }),
+    field("auth", "choice", { default: "bearer", choices: ["bearer", "oauth2_client_credentials"] }),
+    field("client_id", "text"),
+    field("scope", "text"),
+    field("token_uri", "url"),
+  ],
+  secrets: [{ name: "credential", required: true }],
+} as unknown as Manifest;
+
 const GOOD = {
   ...initialValues(POSTGRES),
   name: " crm_pg ",
@@ -139,6 +152,51 @@ describe("a new connection", () => {
   ])("brokers %s: %s", (servers, ok) =>
     expect("options.bootstrap_servers" in formProblems(KAFKA, { "options.bootstrap_servers": servers })).toBe(!ok),
   );
+});
+
+describe("a connection to an Iceberg REST catalog", () => {
+  const token = {
+    ...initialValues(LAKE),
+    name: "lake",
+    "options.uri": "https://lake.example.com/catalog",
+    "secret_refs.credential": "main.app.token",
+  };
+  const client = { ...token, "options.auth": "oauth2_client_credentials", "options.client_id": "reader" };
+
+  it.each([
+    ["https://lake.example.com", true],
+    ["https://lake.example.com:8443/a/b", true],
+    ["https://[2001:db8::4]/a", true],
+    ["http://lake.example.com", false],
+    ["lake.example.com", false],
+    ["https://u:pw@lake.example.com", false],
+    ["https://lake.example.com/a?token=x", false],
+    ["https://lake.example.com/a#b", false],
+    ["https://", false],
+  ])("address %s: %s", (uri, ok) =>
+    expect("options.uri" in formProblems(LAKE, { ...token, "options.uri": uri })).toBe(!ok),
+  );
+
+  it("needs a client only for a client's sign-in", () => {
+    expect(formProblems(LAKE, token)).toEqual({});
+    expect(formProblems(LAKE, client)).toEqual({});
+    expect(Object.keys(formProblems(LAKE, { ...client, "options.client_id": " " }))).toEqual(["options.client_id"]);
+  });
+
+  it("sends nothing of a client with a token, and takes it away from a saved one", () => {
+    const back = { ...client, "options.scope": "all", "options.token_uri": "no address", "options.auth": "bearer" };
+    expect(formProblems(LAKE, back)).toEqual({});
+    expect(createBody(LAKE, back).options).toEqual({ uri: "https://lake.example.com/catalog" });
+    expect(patchBody(LAKE, client, { ...client, "options.auth": "bearer" })).toEqual({
+      options: { auth: "bearer", client_id: null },
+    });
+  });
+
+  it("points at its address", () => {
+    expect(addressOf({ options: { uri: "https://lake.example.com" } } as unknown as Connection)).toBe(
+      "https://lake.example.com",
+    );
+  });
 });
 
 describe("a change", () => {

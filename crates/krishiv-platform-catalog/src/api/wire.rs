@@ -155,7 +155,7 @@ pub struct CatalogItem {
 /// `GET /catalogs/{cat}/schemas` item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SchemaItem {
-    /// The schema's id. A foreign catalog's schema has none, and this is its name in the database.
+    /// The schema's id. A foreign catalog's schema has none, and this is its name in its source.
     pub id: String,
     /// The catalog's id.
     pub catalog_id: String,
@@ -281,7 +281,7 @@ pub struct CatalogPatch {
     pub options: Option<ForeignPatch>,
 }
 
-/// A change of a foreign catalog's options. Its database and its connection never change.
+/// A change of a foreign catalog's options. What it was registered with, its database and its connection never change.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ForeignPatch {
@@ -301,7 +301,8 @@ pub struct ForeignPatch {
 /// `POST /catalogs/{cat}:refresh` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct CatalogRefresh {
-    /// The number of the catalog's listing. The next look at its schemas or tables reads the database again.
+    /// The number of the catalog's listing. The next look at its schemas or tables reads the
+    /// source again.
     pub generation: i64,
     /// When it was last refreshed.
     pub refreshed_at: String,
@@ -323,37 +324,38 @@ pub struct ForeignTableList {
     pub truncated: bool,
 }
 
-/// One table or view of a foreign catalog, as its database has it now.
+/// One table or view of a foreign catalog, as its source has it now. The list of an outside Iceberg catalog holds
+/// names: the rest is read when the table is opened.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ForeignTable {
-    /// It has no id: this is its name in the database, as a foreign catalog's schema has it.
+    /// It has no id: this is its name in its source, as a foreign catalog's schema has it.
     pub id: String,
-    /// Its name in the database, which is also its `{tbl}` in a path, percent-encoded.
+    /// Its name in its source, which is also its `{tbl}` in a path, percent-encoded.
     pub name: String,
-    /// What it is in the database.
+    /// What it is in its source.
     pub kind: ListedKind,
-    /// The comment in the database, if any.
+    /// The comment in its source, if any. `null` in the list of an Iceberg catalog.
     pub comment: Option<String>,
-    /// The database's own estimate; `null` for a table it never analyzed.
+    /// The database's own estimate; `null` for a table it never analyzed and for one of an Iceberg catalog.
     pub estimated_rows: Option<u64>,
-    /// Whether it has a primary key.
+    /// Whether it has a primary key. `false` in the list of an Iceberg catalog, which does not say.
     pub has_primary_key: bool,
 }
 
 /// `GET /catalogs/{cat}/schemas/{sch}/tables/{tbl}` answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ForeignTableDetail {
-    /// It has no id: this is its name in the database, as a foreign catalog's schema has it.
+    /// It has no id: this is its name in its source, as a foreign catalog's schema has it.
     pub id: String,
-    /// Its name in the database.
+    /// Its name in its source.
     pub name: String,
-    /// What it is in the database.
+    /// What it is in its source.
     pub kind: ListedKind,
-    /// The comment in the database, if any.
+    /// The comment in its source, if any.
     pub comment: Option<String>,
-    /// The database's own estimate; `null` for a table it never analyzed.
+    /// The database's own estimate; `null` for a table it never analyzed and for one of an Iceberg catalog.
     pub estimated_rows: Option<u64>,
-    /// Whether it has a primary key.
+    /// Whether it has a primary key; of an Iceberg table, whether it has identifier fields.
     pub has_primary_key: bool,
     /// The columns that the connection's user may read, in the table's order. Absent for a caller without `READ` on
     /// the table.
@@ -365,14 +367,14 @@ pub struct ForeignTableDetail {
 /// One column of a [`ForeignTableDetail`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ForeignColumn {
-    /// Its name in the database.
+    /// Its name in its source.
     pub name: String,
-    /// Its type as the database writes it (`numeric(10,2)`, `timestamp with time zone`).
+    /// Its type as its source writes it (`numeric(10,2)`, `timestamp with time zone`; of Iceberg, `decimal(10, 2)`).
     #[serde(rename = "type")]
     pub data_type: String,
     /// Whether it may hold `NULL`.
     pub nullable: bool,
-    /// The comment in the database, if any.
+    /// The comment in its source, if any.
     pub comment: Option<String>,
     /// Its place in the primary key, from 1; `null` for a column that is not in it.
     pub key_position: Option<u32>,
@@ -890,7 +892,7 @@ pub enum NewCatalogKind {
     /// Its tables lie under the workspace's managed root.
     #[default]
     Managed,
-    /// A database of a connection.
+    /// What a connection leads to: a database, or an outside Iceberg catalog.
     Foreign,
 }
 

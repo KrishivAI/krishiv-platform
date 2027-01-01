@@ -15,6 +15,7 @@
     formProblems,
     initialValues,
     isCertificates,
+    isIdle,
     isMore,
     keyLabel,
     openFields,
@@ -65,10 +66,10 @@
   });
 
   /** Fields that belong together share a row where there is room. */
-  const BESIDE: Partial<Record<string, string>> = { port: "host", user: "database" };
+  const BESIDE: Partial<Record<string, string>> = { port: "host", user: "database", warehouse: "uri" };
   const main = $derived.by(() => {
     const rows: ManifestField[][] = [];
-    for (const f of openFields(manifest).filter((f) => !isMore(f))) {
+    for (const f of openFields(manifest).filter((f) => !isMore(f) && !isIdle(manifest, f.name, values))) {
       const last = rows.at(-1);
       if (last?.length === 1 && last[0]?.name === BESIDE[f.name]) last.push(f);
       else rows.push([f]);
@@ -94,6 +95,11 @@
     "postgres.user": x.fieldUserHelp,
     "postgres.tls_ca": m.helpTlsCa,
     "kafka.bootstrap_servers": m.helpBootstrap,
+    "iceberg_rest.uri": m.helpUri,
+    "iceberg_rest.warehouse": m.helpWarehouse,
+    "iceberg_rest.scope": m.helpScope,
+    "iceberg_rest.token_uri": m.helpTokenUri,
+    "iceberg_rest.tls_ca": m.helpTlsCa,
   };
 </script>
 

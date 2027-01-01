@@ -46,6 +46,28 @@ export const POSTGRES_MANIFEST: Schemas["ConnectorManifest"] = {
   checks: [],
 };
 
+/** A catalog that speaks the Iceberg REST protocol, as the server answers it. Its kind is offered by a test that asks. */
+export const ICEBERG_MANIFEST: Schemas["ConnectorManifest"] = {
+  kind: "iceberg_rest",
+  manifest_version: 1,
+  fields: [
+    field("uri", "url", { required: true, moves_secrets: true, max_length: 2048 }),
+    field("warehouse", "text", { max_length: 1024 }),
+    field("auth", "choice", {
+      moves_secrets: true,
+      default: "bearer",
+      choices: ["bearer", "oauth2_client_credentials"],
+    }),
+    field("client_id", "text", { max_length: 1024 }),
+    field("scope", "text", { max_length: 1024 }),
+    field("token_uri", "url", { moves_secrets: true, max_length: 2048 }),
+    field("tls_ca", "certificates", { moves_secrets: true, max_length: 65_536 }),
+  ],
+  secrets: [{ name: "credential", required: true }],
+  modes: [],
+  checks: [],
+};
+
 /** What the connectors' routes answer, or nothing for another call. */
 export function connectorAnswer(method: string, path: string): object | undefined {
   if (method !== "GET") return undefined;

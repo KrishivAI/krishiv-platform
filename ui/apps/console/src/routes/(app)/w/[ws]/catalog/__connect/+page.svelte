@@ -11,7 +11,7 @@
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
-  import { connectorsQuery, kindName, modeName } from "#lib/catalog/connectors.ts";
+  import { connectorsQuery, kindName, modeName, registers } from "#lib/catalog/connectors.ts";
   import { connectionsQuery } from "#lib/catalog/external.ts";
   import { CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
@@ -38,10 +38,9 @@
   const chosen = $derived(page.url.searchParams.get("connection") ?? "");
   const kind = $derived(chosen === "" ? (page.url.searchParams.get("kind") ?? "") : "");
   const here = $derived(resolve("/(app)/w/[ws]/catalog/__connect", { ws }));
-  // Only a database becomes a catalog. Every other kind ends on its connection's page.
-  const registers = (of: string) => FOREIGN_CATALOGS_SERVED && of === "postgres";
+  const leads = (of: string) => FOREIGN_CATALOGS_SERVED && registers(of);
   const choose = (id: string, of: string) =>
-    registers(of)
+    leads(of)
       ? // eslint-disable-next-line svelte/no-navigation-without-resolve -- this page resolved, plus its query string
         goto(`${here}?connection=${encodeURIComponent(id)}`)
       : goto(resolve("/(app)/w/[ws]/catalog/__connections/[connection]", { ws, connection: id }));
@@ -65,7 +64,7 @@
   const picking = $derived(chosen === "" && kind === "");
   const list = createInfiniteQuery(() => ({ ...connectionsQuery(ws), enabled: picking && offerExisting }));
   const existing = $derived(
-    (list.data?.pages.flatMap((p) => p.items) ?? []).filter((k) => !FOREIGN_CATALOGS_SERVED || registers(k.kind)),
+    (list.data?.pages.flatMap((p) => p.items) ?? []).filter((k) => !FOREIGN_CATALOGS_SERVED || leads(k.kind)),
   );
   const kinds = createQuery(() => ({ ...connectorsQuery(ws), enabled: picking && canCreate }));
   let picked = $state("");

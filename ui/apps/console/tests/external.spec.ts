@@ -6,7 +6,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { CAPABILITIES, CRM, FOREIGN, NOW, stubApi, type Overrides } from "./stubs";
-import { POSTGRES_MANIFEST } from "./stubs-connectors";
+import { ICEBERG_MANIFEST, POSTGRES_MANIFEST } from "./stubs-connectors";
 
 const DB_NOTHING = "Nothing to show here";
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -26,6 +26,14 @@ const CONNECTION = {
   owner: "usr_asha",
   created_at: NOW,
   version: 1,
+};
+const LAKE = {
+  ...CONNECTION,
+  id: "con_lake",
+  name: "lake_rest",
+  kind: "iceberg_rest",
+  options: { uri: "https://lake.example.com/catalog", warehouse: "shop" },
+  secret_refs: { credential: "main.app.lake_token" },
 };
 const FOUND = {
   checked_at: NOW,
@@ -321,6 +329,70 @@ test.describe("register an external Postgres and browse it", () => {
     await expect(page).toHaveURL(/__connections\/con_events$/);
   });
 
+  test("an Iceberg REST catalog is connected and registered without a database", async ({ page }) => {
+    test.skip(!FOREIGN_CATALOGS_SERVED, "no catalog can name a connection");
+    const stubs = await open(page, "/w/acme/catalog/__connect?kind=iceberg_rest", {
+      ...CREATOR,
+      ...CRM,
+      [`GET ${W}/connectors/iceberg_rest/manifest`]: { json: ICEBERG_MANIFEST },
+      [`GET ${W}/connections`]: { json: { items: [LAKE] } },
+      [`POST ${W}/connections`]: { status: 201, json: LAKE },
+      [`GET ${W}/connections/con_lake`]: { json: LAKE },
+      [`GET ${W}/connections/con_lake/capabilities`]: refusal(404, "not_found"),
+      [`POST ${W}/catalogs`]: { status: 201, json: FOREIGN },
+    });
+    await field(page, "Connection name").fill("lake_rest");
+    await field(page, "Catalog address").fill("https://u:pw@lake.example.com/catalog");
+    await expect(field(page, "Client ID")).toHaveCount(0);
+    await page.getByLabel("Sign-in method").selectOption("With a client ID and its secret (OAuth 2)");
+    await field(page, "Scope").fill("all");
+    await page.getByRole("button", { name: /^Create/ }).click();
+    await expect(page.getByText("Enter an address that starts with https://")).toBeVisible();
+    await expect(page.getByText("Fill in this field.")).toHaveCount(1);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    // Back to a token: what was typed for a client is not sent.
+    await page.getByLabel("Sign-in method").selectOption("With a token");
+    await field(page, "Catalog address").fill(LAKE.options.uri);
+    await field(page, "Warehouse").fill("shop");
+    await field(page, "Secret with the token or the client's secret").fill("main.app.lake_token");
+    await page.getByRole("button", { name: /^Create/ }).click();
+    await expect(page).toHaveURL(/__connect\?connection=con_lake$/);
+    const posted = (path: string) => stubs.sent.find((s) => s.method === "POST" && s.path === path);
+    expect(posted(`${W}/connections`)?.request.postDataJSON()).toEqual({
+      name: "lake_rest",
+      kind: "iceberg_rest",
+      options: LAKE.options,
+      secret_refs: LAKE.secret_refs,
+    });
+
+    await expect(page.getByText("https://lake.example.com/catalog · shop")).toBeVisible();
+    await expect(field(page, "Database")).toHaveCount(0);
+    await field(page, "Catalog name").fill("crm");
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.getByRole("button", { name: "Register the catalog" }).click();
+    await expect(page).toHaveURL(/\/w\/acme\/catalog\/__database\/crm$/);
+    expect(posted(`${W}/catalogs`)?.request.postDataJSON()).toEqual({
+      name: "crm",
+      kind: "foreign",
+      connection: "con_lake",
+      options: {},
+    });
+  });
+
+  test("an Iceberg REST catalog's page says where it is and leads to registering it", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__connections/con_lake", {
+      [`GET ${W}/connections/con_lake`]: { json: LAKE },
+      [`GET ${W}/connections/con_lake/capabilities`]: refusal(404, "not_found"),
+      [`GET ${W}/connections/con_lake/sessions`]: { json: { items: [] } },
+    });
+    await expect(page.locator(".k-facts").first()).toHaveText(
+      /Catalog address\s*https:\/\/lake\.example\.com\/catalog\s*Warehouse\s*shop/,
+    );
+    await expect(page.getByRole("link", { name: "Register the catalog with it" })).toHaveCount(
+      FOREIGN_CATALOGS_SERVED ? 1 : 0,
+    );
+  });
+
   test("with no right and no connection, the page says who can help", async ({ page }) => {
     await open(page, "/w/acme/catalog/__connect", { [`GET ${W}/connections`]: { json: { items: [] } } });
     await expect(page.getByRole("heading", { name: "No connection to use yet" })).toBeVisible();
@@ -590,6 +662,21 @@ test.describe("register an external Postgres and browse it", () => {
     await expect(page.getByRole("cell", { name: "BIGINT" })).toBeVisible();
     await expect(page.getByText("Primary key", { exact: true })).toBeVisible();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+  });
+
+  test("a list of names only says nothing about rows or keys", async ({ page }) => {
+    const names = ["orders", "log"].map((name) => ({
+      ...{ id: name, name, kind: "table", comment: null },
+      ...{ estimated_rows: null, has_primary_key: false },
+    }));
+    await open(page, "/w/acme/catalog/__database/crm/sales", {
+      ...CRM,
+      [`GET ${W}/catalogs/cat_crm/schemas/sales/tables`]: { json: { items: names, truncated: false } },
+    });
+    const list = page.getByRole("table", { name: "Tables" });
+    await expect(list.getByRole("link")).toHaveText(["orders", "log"]);
+    await expect(list.getByRole("columnheader")).toHaveText(["Name"]);
+    await expect(list.getByText("No primary key")).toHaveCount(0);
   });
 
   test("a table whose columns the caller may not read says so", async ({ page }) => {

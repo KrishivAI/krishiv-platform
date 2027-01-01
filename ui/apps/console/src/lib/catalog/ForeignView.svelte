@@ -57,6 +57,8 @@
       ? (schemas.data?.pages.flatMap((p) => p.items) ?? [])
       : (tables.data?.pages.flatMap((p) => p.items) ?? []),
   );
+  /** An outside catalog's list holds names only: what a table has is read when it is opened. */
+  const estimates = $derived(sch !== "" && children.some((c) => c.estimated_rows != null || c.has_primary_key));
   const pathOf = (name: string) => [...parts, name].map(encodeURIComponent).join("/");
   const number = $derived(new Intl.NumberFormat(locale()));
   const time = $derived(
@@ -68,7 +70,7 @@
   const heading = $derived(tbl !== "" ? m.dbColumns() : sch !== "" ? m.dbTables() : m.dbSchemas());
   /** The database's own estimate for the open table. */
   const estimate = $derived(tbl !== "" ? table.data?.estimated_rows : undefined);
-  /** The database has more tables than one listing holds. */
+  /** It has more tables than one listing holds. */
   const cut = $derived(sch !== "" && tbl === "" && tables.data?.pages.at(-1)?.truncated === true);
 
   const refresh = createMutation(() => ({
@@ -167,7 +169,7 @@
         <thead>
           <tr>
             <th scope="col">{m.dbName()}</th>
-            {#if sch !== ""}<th scope="col">{m.dbRowsLabel()}</th>{/if}
+            {#if estimates}<th scope="col">{m.dbRowsLabel()}</th>{/if}
           </tr>
         </thead>
         <tbody>
@@ -178,9 +180,11 @@
                   {c.name}
                 </a>
                 {#if c.kind && c.kind !== "table"}<span class="k-badge">{c.kind}</span>{/if}
-                {#if c.has_primary_key === false && c.kind === "table"}<span class="k-badge">{m.dbNoKey()}</span>{/if}
+                {#if estimates && c.has_primary_key === false && c.kind === "table"}
+                  <span class="k-badge">{m.dbNoKey()}</span>
+                {/if}
               </td>
-              {#if sch !== ""}
+              {#if estimates}
                 <td data-label={m.dbRowsLabel()}>{c.estimated_rows == null ? "" : about(c.estimated_rows)}</td>
               {/if}
             </tr>

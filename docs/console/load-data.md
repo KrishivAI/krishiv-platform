@@ -1,5 +1,5 @@
 ---
-description: "Make a table from a file or add its rows to one, connect to PostgreSQL databases outside the platform, and set up access to files in your own S3 buckets: what each needs, and what to do when a load stops."
+description: "Make a table from a file or add its rows to one, connect to PostgreSQL databases and Iceberg catalogs outside the platform, and set up access to files in your own S3 buckets: what each needs, and what to do when a load stops."
 ---
 
 # Load data
@@ -245,7 +245,8 @@ a load that the compute refuses is there as `compute.run`.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
 database, which user, and which secret holds the password. It belongs to a workspace. A connection is for reading; it
-never writes to the database.
+never writes to the database. A connection can also lead to a catalog outside the platform that speaks the
+[Iceberg REST protocol](#an-iceberg-rest-catalog).
 
 **Catalog** lists the connections that you may use under **Connections**. Open one to see its host and database. People
 who manage it also see the user, the read limits and which secrets it uses.
@@ -287,12 +288,37 @@ a form. `GET /api/v1/w/{ws}/connectors` lists the kinds of connection.
 
 A change that leaves a slot out keeps its secret. `replication_password` sent as `null` is emptied.
 
+### An Iceberg REST catalog
+
+A connection of the kind `iceberg_rest` signs in to a catalog outside the platform that speaks the Iceberg REST
+protocol. Krishiv lists its namespaces, tables and views, and shows a table's columns. It reads no data files, and it
+writes nothing.
+
+| Option | Default | What it is |
+|---|---|---|
+| `uri` | required | The catalog's address without `/v1`, such as `https://lake.example.com/catalog`. It starts with `https://` and holds no user, password or query |
+| `warehouse` | none | The name that the catalog gives the warehouse, for a catalog that has more than one |
+| `auth` | `bearer` | How Krishiv signs in: `bearer`, with a token, or `oauth2_client_credentials`, with a client's ID and secret |
+| `client_id` | none | The client's ID. Required with `oauth2_client_credentials`, and refused with `bearer`, as are the next two |
+| `scope` | `catalog`, or none with a `token_uri` | The scope that the client asks for |
+| `token_uri` | the catalog's own `v1/oauth/tokens` | The address of the server that gives the tokens |
+| `tls_ca` | none: the public authorities | As for a database |
+
+Its one secret slot, `credential`, is required. It holds the token, or the client's secret.
+
+Krishiv sends the credential to `uri` and `token_uri` only. It follows no redirect, and it does not use another address
+that the catalog names in its configuration. A new `uri`, `token_uri`, `auth` or `tls_ca` needs `READ` on the secret, as
+a new host does. Signing requests with AWS keys (`sigv4`) is not possible.
+
+A test of such a connection checks `reach`, `tls`, `login` and `catalog`. The last one passes when the catalog answers
+and the warehouse is there.
+
 ### Create one
 
 1. In **Catalog**, choose **New connection**, then **Postgres**.
-2. Enter a name, the host, the database, the database user and the secret's name, `catalog.schema.secret`. The form
-   never asks for the password itself. **More options** holds the certificate check, the
-   certificate authority and the read limits.
+2. For a database, enter a name, the host, the database, the database user and the secret's name,
+   `catalog.schema.secret`. The form never asks for the password itself. **More options** holds the certificate check,
+   the certificate authority and the read limits.
 3. Choose **Create and continue**. A field that the server refuses is marked, and what you entered stays.
 
 With the API, this is the body of `POST /api/v1/w/{ws}/connections`:
@@ -424,8 +450,9 @@ Everybody who may use the connection sees the slots. The rest needs `MANAGE` on 
 ## Register a database
 
 A registered database is a catalog of kind `foreign`. The catalog then shows the database's schemas, tables and
-columns. Nothing is copied: the lists come from the database, with the connection's user. Queries cannot read these
-tables yet.
+columns. An [Iceberg REST catalog](#an-iceberg-rest-catalog) is registered the same way; its button is **Register the
+catalog with it**. Nothing is copied: the lists come from the source, with the connection's user or credential. Queries
+cannot read these tables yet.
 
 1. Open the connection and choose **Register a database with it**.
 2. Enter the name that the database gets in the catalog. To show only some schemas, enter their names with commas
@@ -451,11 +478,19 @@ With the API, this is the body of `POST /api/v1/w/{ws}/catalogs`:
 stricter; a value that is looser than the connection's is refused. `PATCH /api/v1/w/{ws}/catalogs/{cat}` changes the
 comment, `schemas` and `settings`, and needs `MANAGE` on the catalog. The connection and the database cannot change.
 
+For an Iceberg REST catalog, leave `database` out: the connection's `warehouse` says what is registered. The names in
+`schemas` are its namespaces, and the levels of a nested one are joined with a `.`, as in `sales.eu`.
+
 ### Browse it
 
 Open the catalog to see its schemas, then a schema for its tables. A table shows its columns, its primary key and
 about how many rows it has. The number is the database's own estimate, and it is empty for a table that the database
 never analyzed.
+
+An Iceberg REST catalog lists names only. Its tables have no number of rows, and a table's columns, comment and key,
+which are its identifier fields, are read when somebody who may read the table opens it. A namespace or a table whose
+name holds a `.` is left out, because it could not be told from a nested one. To list a large catalog faster, name the
+namespaces to show: each one costs a request.
 
 With the API, a schema and a table are named in the path, percent-encoded, because they have no id. The
 `id` in an answer is that name too:

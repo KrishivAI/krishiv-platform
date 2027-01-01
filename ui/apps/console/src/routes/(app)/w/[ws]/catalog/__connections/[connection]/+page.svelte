@@ -7,7 +7,15 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import { canManage, choiceLabel, fieldLabel, kindName, optionsOf } from "#lib/catalog/connectors.ts";
+  import {
+    canManage,
+    choiceLabel,
+    fieldLabel,
+    kindName,
+    optionsOf,
+    isCatalog,
+    registers,
+  } from "#lib/catalog/connectors.ts";
   import { connectionQuery, connectionSessionsQuery } from "#lib/catalog/external.ts";
   import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
@@ -61,7 +69,10 @@
   let dropAsked = $state(false);
 
   // Where it points and how it signs in: the options outside a group, as far as the caller may see them.
-  const WHERE = ["host", "port", "database", "bootstrap_servers", "sasl_mechanism", "user", "tls"];
+  const WHERE = [
+    ...["host", "port", "database", "bootstrap_servers", "sasl_mechanism", "user", "tls"],
+    ...["uri", "warehouse", "auth", "client_id", "scope", "token_uri"],
+  ];
   const where = $derived.by(() => {
     const of = connection.data;
     if (!of) return [];
@@ -115,9 +126,11 @@
           {n.edit()}
         </a>
       {/if}
-      {#if FOREIGN_CATALOGS_SERVED && of.kind === "postgres"}
+      {#if FOREIGN_CATALOGS_SERVED && registers(of.kind)}
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, plus its query string -->
-        <a class="k-btn k-btn--primary" href={registerHref}>{m.connectionRegister()}</a>
+        <a class="k-btn k-btn--primary" href={registerHref}>
+          {isCatalog(of.kind) ? m.connectionRegisterCatalog() : m.connectionRegister()}
+        </a>
       {/if}
       {#if manages}
         <MoreMenu name={of.name}>

@@ -30,7 +30,11 @@ export const manifestQuery = (ws: string, kind: string) => ({
     body(await api.GET("/api/v1/w/{ws}/connectors/{kind}/manifest", { params: { path: { ws, kind } } })),
 });
 
-const KINDS: Partial<Record<string, () => string>> = { postgres: m.kindPostgres, kafka: m.kindKafka };
+const KINDS: Partial<Record<string, () => string>> = {
+  postgres: m.kindPostgres,
+  kafka: m.kindKafka,
+  iceberg_rest: m.kindIceberg,
+};
 const MODES: Partial<Record<string, () => string>> = {
   full: m.modeFull,
   append: m.modeAppend,
@@ -51,6 +55,12 @@ const LABELS: Partial<Record<string, () => string>> = {
   tls_ca: m.fieldTlsCa,
   bootstrap_servers: m.fieldBootstrap,
   sasl_mechanism: m.fieldMechanism,
+  uri: m.fieldUri,
+  warehouse: m.fieldWarehouse,
+  auth: m.fieldMechanism,
+  client_id: m.fieldClientId,
+  scope: m.fieldScope,
+  token_uri: m.fieldTokenUri,
   "read.max_sessions": m.fieldSessions,
   "read.statement_timeout_seconds": m.fieldTimeout,
   "read.replica_host": m.fieldReplica,
@@ -66,6 +76,8 @@ export const fieldLabel = (kind: string, name: string): string =>
 const CHOICES: Partial<Record<string, () => string>> = {
   "tls.verify-full": m.tlsFull,
   "tls.verify-ca": m.tlsCa,
+  "auth.bearer": m.authBearer,
+  "auth.oauth2_client_credentials": m.authClient,
   "read.large_scan_hint.managers": m.hintManagers,
   "read.large_scan_hint.everyone": m.hintEveryone,
 };
@@ -77,10 +89,15 @@ export const text = (value: Option): string => (value === null || value === unde
 export const optionsOf = (connection: Pick<Connection, "options">): Record<string, Option> =>
   connection.options as unknown as Record<string, Option>;
 
+/** The kinds that become a catalog. Every other one ends on its connection's page. */
+export const registers = (kind: string): boolean => kind === "postgres" || isCatalog(kind);
+/** Whether a kind holds tables in namespaces, with no database to choose. */
+export const isCatalog = (kind: string): boolean => kind === "iceberg_rest";
+
 /** Where a connection points, in one line. */
 export function addressOf(connection: Pick<Connection, "options">): string {
   const o = optionsOf(connection);
-  const host = text(o.host ?? o.bootstrap_servers);
+  const host = text(o.host ?? o.bootstrap_servers ?? o.uri);
   return o.port && host !== "" ? `${host}:${text(o.port)}` : host;
 }
 
