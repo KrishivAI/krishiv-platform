@@ -157,6 +157,8 @@
     {:else}
       <p class="muted">{m.dbColumnsHidden()}</p>
     {/if}
+  {:else if children.length === 0 && !list.hasNextPage && cut}
+    <p class="muted">{m.dbTruncated()}</p>
   {:else if children.length === 0 && !list.hasNextPage}
     <Empty title={m.dbNothing()} body={m.dbNothingBody()} icon="db" />
   {:else}

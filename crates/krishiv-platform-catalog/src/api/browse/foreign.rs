@@ -31,11 +31,15 @@ use super::{BrowseRoutes, Level, Rights, Row, Stop, Who, apart, internal, refuse
 use crate::connections::Right;
 use crate::connections::check::Manifest;
 use crate::connections::foreign::ForeignOptions;
+use crate::connections::object::FromObject;
 use crate::connections::store::{self as connections, ConnectionRow};
 use crate::context::store::Tenant;
 
 /// The kind word of a refusal on a connection.
 pub(super) const CONNECTION: &str = "connection";
+
+/// The refusal of a caller who sees the catalog without `USE` on it: its database is not asked for them.
+pub(super) const NO_USE: &str = "You need `USE` on this catalog to read its database.";
 
 /// What a foreign catalog's row holds beside every catalog's columns, as the lists read it.
 #[derive(Debug, Deserialize)]
@@ -161,12 +165,8 @@ fn check(
         })
         .collect();
     let problems = options.problems(|name, value| {
-        let limit = held.get(name).map(String::as_str);
-        gate.check_setting(name, value, limit)
-            .map_err(|why| match limit {
-                Some(limit) => format!("{why} (asked for {value}, the connection has {limit})"),
-                None => why,
-            })
+        // The refusal does not say the connection's value: the caller may not be one who sees it.
+        gate.check_setting(name, value, held.get(name).map(String::as_str))
     });
     if problems.is_empty() {
         return Ok(());
@@ -288,6 +288,15 @@ impl BrowseRoutes {
             )
             .into());
         }
+        if !row.may(rights.as_ref(), Need::Use)? {
+            return Err(Stop::denied(
+                rights.as_ref(),
+                SecurableKind::Catalog,
+                write.action(),
+                "USE",
+                NO_USE,
+            ));
+        }
         let bumped: Option<(i64, i64)> = sqlx::query_as(
             "UPDATE catalogs SET generation = generation + 1, refreshed_at = now() \
              WHERE id = $1 AND (refreshed_at IS NULL OR refreshed_at <= now() - interval '10 seconds') \
@@ -354,7 +363,7 @@ where
                   recorder: Recorder,
                   Path((ws, id)): Path<(String, String)>,
                   if_match: IfMatch,
-                  ApiJson(body): ApiJson<CatalogPatch>| async move {
+                  ApiJson(FromObject(body)): ApiJson<FromObject<CatalogPatch>>| async move {
                 let caller = signed_in(caller).map_err(HttpError)?;
                 let workspace = workspace_of(&ws).map_err(HttpError)?;
                 let id = id_of(&id).map_err(HttpError)?;

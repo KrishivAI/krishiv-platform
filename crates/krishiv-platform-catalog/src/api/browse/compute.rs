@@ -10,6 +10,8 @@
 //!
 //! **Errors** are flat: `{"code", "message", "details"}`. What is missing and what the person may not see are the same
 //! `404`. An engine waits and asks again on `429` `cap_busy`.
+//!
+//! A read that is refused to a person who sees the catalog or the table is in the audit log, as `table.read`.
 
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path, RawQuery, State};
@@ -17,6 +19,7 @@ use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Extension, Json, Router};
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{ApiQuery, Caller, HttpError};
 use krishiv_platform_store::Store;
 use krishiv_platform_types::{ApiError, ErrorCode, PageToken, SupportId};
@@ -25,7 +28,9 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use uuid::Uuid;
 
-use super::database::{ByName, Database};
+use super::super::refusal::Refusal;
+use super::super::wire::SecurableKind;
+use super::database::{ByName, Database, READ_TABLE};
 use super::foreign::Stored;
 use super::{BrowseRoutes, Need, PageQuery, Stop, unrecorded};
 use crate::Name;
@@ -97,6 +102,12 @@ pub fn frame_error(error: &ApiError, support_id: SupportId) -> Response {
 
 fn flat(code: &str, message: &str, details: Value) -> Value {
     json!({"code": code, "message": message, "details": details})
+}
+
+/// The object id of a grant on the table (`ForeignObject` in the access crate), so that a record names it alike.
+fn granted_as(catalog: Uuid, schema: &str, table: &str) -> String {
+    let escape = |name: &str| name.replace('%', "%25").replace('/', "%2F");
+    format!("{catalog}/{}/{}", escape(schema), escape(table))
 }
 
 /// Why a route does not answer what was asked.
@@ -280,12 +291,7 @@ impl ForeignReads {
         id.ok_or_else(ApiError::not_found)
     }
 
-    async fn database(
-        &self,
-        who: &Who,
-        ws: &str,
-        catalog: &str,
-    ) -> Result<(Uuid, Database), Refused> {
+    async fn database(&self, who: &Who, ws: &str, catalog: &str) -> Result<(Uuid, Database), Stop> {
         let id = self.catalog(who, ws, catalog).await?;
         let database = self
             .browse
@@ -295,7 +301,7 @@ impl ForeignReads {
     }
 
     /// Refuses the caller whom a row filter or a column mask applies to: the engine would read past it.
-    async fn no_policy(&self, who: &Who, database: &Database) -> Result<(), Refused> {
+    async fn no_policy(&self, who: &Who, database: &Database) -> Result<(), Stop> {
         let (mut tx, _) = self.browse.open(&who.caller, who.reader.workspace).await?;
         let gate = self.browse.gate.as_ref();
         let workspace = who.reader.workspace;
@@ -307,12 +313,47 @@ impl ForeignReads {
         if policies.is_empty() {
             return Ok(());
         }
-        Err(ApiError::new(
-            ErrorCode::PermissionDenied,
-            "A row filter or a column mask applies to your reads of this catalog, and a table that is read in place \
-             cannot apply it.",
-        )
-        .into())
+        let (id, kind) = database.rights.party();
+        Err(Stop::Denied {
+            message: "A row filter or a column mask applies to your reads of this catalog, and a table that is read \
+                      in place cannot apply it.",
+            action: READ_TABLE,
+            privilege: "READ",
+            policies,
+            party: (id.to_owned(), kind),
+            kind: SecurableKind::Table.word(),
+        })
+    }
+
+    /// The answer to `stop`, whose refusal on `object` is in the audit log first.
+    async fn refused(&self, who: &Who, recorder: &Recorder, object: &str, stop: Stop) -> Refused {
+        if let Stop::Denied {
+            action,
+            privilege,
+            policies,
+            party,
+            kind,
+            ..
+        } = &stop
+        {
+            let recorded = Refusal {
+                org: who.caller.org_id,
+                workspace: who.reader.workspace,
+                action,
+                privilege: Some(privilege),
+                policies,
+                party,
+                kind,
+                id: object,
+                recorder,
+            }
+            .record(self.store(), self.browse.clock.now())
+            .await;
+            if let Err(error) = recorded {
+                return store_failed(error).into();
+            }
+        }
+        stop.into()
     }
 }
 
@@ -423,25 +464,38 @@ async fn read(
     State(state): State<ForeignReads>,
     caller: Option<Extension<Caller>>,
     reader: Option<Extension<Reader>>,
+    recorder: Recorder,
     Path((ws, catalog)): Path<(String, String)>,
     body: Bytes,
 ) -> Result<Response, Refused> {
     let who = Who::of(caller, reader)?;
     let asked: ReadRequest = object_in(&body).map_err(|_| malformed())?;
-    let (id, database) = state.database(&who, &ws, &catalog).await?;
+    let id = state.catalog(&who, &ws, &catalog).await?;
+    let database = state.browse.database(&who.caller, who.reader.workspace, id);
+    let database = match database.await {
+        Ok(database) => database,
+        Err(stop) => {
+            return Err(state.refused(&who, &recorder, &id.to_string(), stop).await);
+        }
+    };
     let schema = database.schema_named(&asked.schema)?;
     let table = database.table_named(&schema, &asked.table)?;
-    if !database
-        .rights
-        .may_foreign(Need::Read, &database.catalog, &schema, Some(&table))
-    {
-        return Err(ApiError::new(
-            ErrorCode::PermissionDenied,
+    let rights = database.rights.as_ref();
+    let allowed = if rights.may_foreign(Need::Read, &database.catalog, &schema, Some(&table)) {
+        state.no_policy(&who, &database).await
+    } else {
+        Err(Stop::denied(
+            rights,
+            SecurableKind::Table,
+            READ_TABLE,
+            "READ",
             "You need `READ` on this table.",
-        )
-        .into());
+        ))
+    };
+    if let Err(stop) = allowed {
+        let object = granted_as(id, &schema, &table);
+        return Err(state.refused(&who, &recorder, &object, stop).await);
     }
-    state.no_policy(&who, &database).await?;
     let stored = Stored::read(&database.row.details)?;
     let wanted = Wanted {
         read: asked.read_id,

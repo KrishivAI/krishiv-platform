@@ -166,6 +166,52 @@ async fn a_read_needs_the_persons_own_right_on_the_table() -> TestResult {
     Ok(())
 }
 
+/// Who sees what they may not read is told so, and the audit log says it; what they do not see is a `404` alone.
+#[tokio::test]
+async fn a_read_refused_to_who_sees_the_object_is_recorded() -> TestResult {
+    const REFUSED: &str = "SELECT count(*) FROM audit_records WHERE action = 'table.read' AND outcome = 'denied' \
+                           AND object_id = $1";
+    // What the person has, and the right and the object that the refusal is about.
+    for (grants, lacks, table) in [
+        (&[("foreign_catalog/{id}", "READ")][..], "USE", false),
+        (
+            &[
+                ("foreign_catalog/{id}", "USE"),
+                ("table/{id}/public/orders", "WRITE"),
+            ],
+            "READ",
+            true,
+        ),
+    ] {
+        let b = bench().await?;
+        let path = b.listed(json!({})).await?;
+        let id = catalog_id(&path)?.to_string();
+        let other = Engine::of(b.w.other);
+        let before = b.releases().await?;
+        assert_eq!(b.read(other, Uuid::new_v4()).await?.status, 404);
+        assert!(b.w.outcomes("table.read").await?.is_empty());
+        for (object, verb) in grants {
+            let object = object.replace("{id}", &id);
+            let given = b.w.give(b.w.maker, &object, &[verb]).await?;
+            assert!(given.status < 300, "{object}: {}", given.body);
+        }
+        let said = b.read(other, Uuid::new_v4()).await?;
+        assert_eq!(said.status, 403, "{}", said.body);
+        assert_eq!(said.body["code"], "permission_denied", "{}", said.body);
+        let message = said.body["message"].as_str().ok_or("no message")?;
+        assert!(message.contains(lacks), "{message}");
+        assert_eq!(b.w.outcomes("table.read").await?, ["denied"]);
+        let object = if table {
+            format!("{id}/public/orders")
+        } else {
+            id
+        };
+        assert_eq!(b.w.count(REFUSED, &object).await?, 1, "{object}");
+        assert_eq!(b.releases().await?, before);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_name_that_differs_by_case_alone_is_found_when_it_is_the_only_one() -> TestResult {
     let b = bench().await?;

@@ -2984,6 +2984,43 @@ async fn a_create_in_the_system_catalog_is_forbidden() -> TestResult {
     Ok(())
 }
 
+/// A foreign catalog's schemas and tables are its database's: a write through Iceberg makes none, with every verb.
+#[tokio::test]
+async fn a_create_in_a_foreign_catalog_is_forbidden() -> TestResult {
+    let mut c = Creates::new().await?;
+    let mut tx = c.w.db.store.workspace(c.w.org, c.w.ws).await?;
+    let foreign: Uuid = sqlx::query_scalar(
+        "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, connection_id, owner_id, created_by, \
+         options) SELECT org_id, workspace_id, gen_random_uuid(), 'crm', 'crm', 'foreign', gen_random_uuid(), \
+         owner_id, owner_id, '{\"database\": \"db\"}' FROM catalogs WHERE id = $1 RETURNING id",
+    )
+    .bind(c.w.catalog)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    c.w.catalog = foreign;
+    let app = c.w.app(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", c.w.prefix());
+    let asked = Some(json!({"namespace": ["x"]}));
+    let (status, body) = call(&app, Method::POST, &base, asked).await?;
+    assert_eq!(
+        (status, kind(&body)),
+        (StatusCode::FORBIDDEN, "ForbiddenException"),
+        "{body}"
+    );
+    let mut tx = c.w.db.store.workspace(c.w.org, c.w.ws).await?;
+    let made: i64 = sqlx::query_scalar("SELECT count(*) FROM schemas WHERE catalog_id = $1")
+        .bind(foreign)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    assert_eq!(made, 0);
+    Ok(())
+}
+
 /// Moves `c.w.catalog`'s schemas into a new external catalog, which then is `c.w.catalog`.
 async fn into_external(c: &mut Creates) -> TestResult {
     let mut tx = c.w.db.store.workspace(c.w.org, c.w.ws).await?;

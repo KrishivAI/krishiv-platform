@@ -82,6 +82,9 @@ pub struct ExternalInstance {
     pub instance: String,
 }
 
+/// The option that says how many seconds a statement may take.
+pub(super) const STATEMENT_TIMEOUT: &str = "read.statement_timeout_seconds";
+
 /// A claimed task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ExternalTask {
@@ -108,6 +111,8 @@ pub struct ExternalTarget<'a> {
     pub password: &'a str,
     /// How the server's certificate is checked: `verify-full` or `verify-ca`.
     pub tls: &'a str,
+    /// The most seconds that one statement may take.
+    pub statement_timeout_seconds: u64,
     /// The seconds until the task's deadline, when its session has to be closed.
     pub expires_in_seconds: f64,
 }
@@ -332,14 +337,12 @@ impl External {
             };
             let mut failed = None;
             for at in waiting {
-                // Before the claim sets the deadline, so what is left is never told too long.
-                let asked = Instant::now();
                 match tasks::claim(&self.store, at, instance).await {
-                    Ok(Some(kind)) => {
+                    Ok(Some((kind, from))) => {
                         return Ok(Some(ExternalTask {
                             task: OperationId::from_uuid(at.id),
                             kind,
-                            expires_in_seconds: RUNS.saturating_sub(asked.elapsed()).as_secs(),
+                            expires_in_seconds: RUNS.saturating_sub(from.elapsed()).as_secs(),
                         }));
                     }
                     Ok(None) => {}
@@ -468,7 +471,7 @@ impl External {
     }
 
     /// Ends a task whose time was up before its answer went out. By the database's clock it may have a moment left, in
-    /// which it must not pass.
+    /// which it must not pass. The caller holds [`tasks::alone`], so no report was read since the value was marked open.
     async fn too_late(&self, at: Place, instance: &str) -> Result<(), ApiError> {
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
         let has = tasks::hold(&mut tx, at, instance)
@@ -493,6 +496,10 @@ impl External {
         connection: Uuid,
         mut target: ExternalTarget<'_>,
     ) -> Result<Zeroizing<Vec<u8>>, ApiError> {
+        // Held until it is certain whether the value goes out: a report waits for that.
+        let mut alone = tasks::alone(&self.store, at.id)
+            .await
+            .map_err(super::store_failed)?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
         // Every lock first: a wait for them is over before the clocks are read, so it is not taken off twice. The task's
         // row comes after the connection's, as in a claim.
@@ -518,9 +525,9 @@ impl External {
             return Err(ApiError::not_found());
         }
         // The tenant's transaction cannot ask this. Its lock keeps the answer true until it commits.
-        if !tasks::one_organization_now(&self.store)
+        if !tasks::one_organization(&mut alone)
             .await
-            .map_err(super::store_failed)?
+            .map_err(db_failed)?
         {
             return Err(more_organizations());
         }
@@ -544,6 +551,10 @@ impl External {
             .at;
         let names = Manifest::of(TESTED).map_or(&[][..], |manifest| manifest.checks);
         let verdict = judge(names, &report.checks)?;
+        // After a hand-over that is under way, which may still end the task.
+        let _alone = tasks::alone(&self.store, task)
+            .await
+            .map_err(super::store_failed)?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
         let opened = tasks::hold(&mut tx, at, &report.instance)
             .await
@@ -566,6 +577,10 @@ impl External {
             .held(task, &report.instance, Some(Kind::LISTING))
             .await?
             .at;
+        // As in `finish`.
+        let _alone = tasks::alone(&self.store, task)
+            .await
+            .map_err(store_failed)?;
         self.listings.take(at, report).await
     }
 }
@@ -588,6 +603,7 @@ fn target_of<'a>(options: &'a Options, password: &'a [u8]) -> Option<ExternalTar
         user: text("user")?,
         password: std::str::from_utf8(password).ok()?,
         tls: text("tls")?,
+        statement_timeout_seconds: options.get(STATEMENT_TIMEOUT)?.as_u64()?,
         expires_in_seconds: 0.0,
     })
 }
@@ -717,7 +733,10 @@ mod tests {
         ]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.into()))
-        .chain([("port".to_owned(), 5432.into())])
+        .chain([
+            ("port".to_owned(), 5432.into()),
+            (STATEMENT_TIMEOUT.to_owned(), 300.into()),
+        ])
         .collect();
         // A control character is the longest that JSON writes.
         let password = "\u{1}".repeat(4096);
@@ -733,6 +752,7 @@ mod tests {
         let read: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
         assert_eq!(read["password"], password);
         assert_eq!(read["port"], 5432);
+        assert_eq!(read["statement_timeout_seconds"], 300);
         // A password that is not text cannot be sent.
         assert!(target_of(&options, &[0xff]).is_none());
     }

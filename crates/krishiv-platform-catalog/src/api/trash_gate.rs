@@ -31,6 +31,8 @@ pub struct Step {
 pub enum Need {
     /// To see it: any verb on it, with `USE` above (`visible()`). Without it the securable is absent.
     See,
+    /// `USE` on it, with `USE` above.
+    Use,
     /// `READ` on it, with `USE` above.
     Read,
     /// `RUN` on it, with `USE` above.

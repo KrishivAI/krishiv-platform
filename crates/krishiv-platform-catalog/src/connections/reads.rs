@@ -31,7 +31,7 @@ use zeroize::Zeroizing;
 
 use super::binding::BindingKind;
 use super::check::{Manifest, Options};
-use super::external::{ConnectionSecrets, NoValue, RELEASED};
+use super::external::{ConnectionSecrets, NoValue, RELEASED, STATEMENT_TIMEOUT as TIMEOUT};
 use super::foreign::ForeignOptions;
 use super::routes::{changed, object};
 use super::tasks::{self, Kind, Place};
@@ -45,8 +45,7 @@ pub const GRANTED: Duration = Duration::from_secs(300);
 /// After how many seconds an engine asks again when every session is taken.
 pub const ASK_AGAIN: u32 = 2;
 
-/// The limits of a read: a catalog may set each one lower than its connection does, and not higher.
-const TIMEOUT: &str = "read.statement_timeout_seconds";
+/// The limit of a read beside its time. A catalog may set each one lower than its connection does, and not higher.
 const ROWS: &str = "read.max_estimated_rows";
 
 /// Why a read failed, in the engine's words.

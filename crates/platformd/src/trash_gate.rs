@@ -199,6 +199,7 @@ impl Rights {
                     Outcome::Allowed | Outcome::Denied
                 );
             }
+            Need::Use => Verb::Use,
             Need::Read => Verb::Read,
             Need::Run => Verb::Run,
             Need::Manage => Verb::Manage,
