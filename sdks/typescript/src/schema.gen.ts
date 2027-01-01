@@ -2209,7 +2209,7 @@ export interface paths {
         /** The catalogs the caller may `USE`, foreign included (`kind`), by name then id. */
         get: operations["list_catalogs"];
         put?: never;
-        /** CREATE CATALOG: a managed catalog, owned by the caller. Needs `CREATE CATALOG` on the workspace (a workspace admin has it). */
+        /** CREATE CATALOG: a managed catalog, or a foreign one that shows a database of a connection, owned by the caller. Needs `CREATE CATALOG` on the workspace (a workspace admin has it), and for a foreign one `CREATE FOREIGN CATALOG` on the connection too. Making one does not reach the database. */
         post: operations["create_catalog"];
         delete?: never;
         options?: never;
@@ -2232,7 +2232,7 @@ export interface paths {
         delete: operations["drop_catalog"];
         options?: never;
         head?: never;
-        /** Changes a catalog's comment; `If-Match` on its version. Needs `MANAGE` on it or ownership. */
+        /** Changes a catalog's comment, and which schemas a foreign catalog shows and how it reads; `If-Match` on its version. Needs `MANAGE` on it or ownership. */
         patch: operations["patch_catalog"];
         trace?: never;
     };
@@ -2243,11 +2243,45 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The schemas of a catalog the caller may see, by name then id. */
+        /** The schemas of a catalog the caller may see, by name then id. A foreign catalog's are read from its database, when that was not done for 5 minutes. */
         get: operations["list_schemas"];
         put?: never;
         /** CREATE SCHEMA in a catalog. Needs `CREATE SCHEMA` on the catalog, with `USE` on it. */
         post: operations["create_schema"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The tables and views of a foreign catalog's schema that the caller may see, by name. `{sch}` is the schema's name in the database, percent-encoded. Reads the database when it was not read for 5 minutes. */
+        get: operations["list_foreign_tables"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables/{tbl}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One table or view of a foreign catalog, with its columns for a caller who may `READ` it. `{sch}` and `{tbl}` are the names in the database, percent-encoded. */
+        get: operations["get_foreign_table"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -2265,6 +2299,23 @@ export interface paths {
         put?: never;
         /** Purges a dropped catalog and everything in the trash under it for good, also what was dropped before it. Not undoable. */
         post: operations["purge_catalog"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/catalogs/{cat}:refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Makes the next look at a foreign catalog read its schemas and tables from the database again, for everybody. Does nothing when the last refresh is under 10 seconds old. Needs `USE` on the catalog. */
+        post: operations["refresh_catalog"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2721,6 +2772,23 @@ export interface paths {
         head?: never;
         /** Changes a connection. A change of the host, the port, the TLS mode or the replica also needs `READ` on every stored secret that the request does not replace, because the passwords are sent there. A secret that the request names needs `READ` too. */
         patch: operations["update_connection"];
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/connections/{con}/sessions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What has the connection's sessions now, the oldest first. Needs `MANAGE` on the connection. A session whose end nobody told counts until 10 seconds after its deadline. */
+        get: operations["list_connection_sessions"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/w/{ws}/connections/{con}/slots": {
@@ -7217,17 +7285,24 @@ export interface components {
             /** @description Its type as Spark SQL writes it (`decimal(10,2)`, `array<string>`). */
             type: string;
         };
-        /** @description `POST /catalogs` body: a new managed catalog of the workspace, its tables under the workspace's managed root. */
+        /** @description `POST /catalogs` body: a new catalog of the workspace, a managed one unless `kind` says otherwise. */
         CatalogCreate: {
             /** @description Its comment, 4,000 characters at most. */
             comment?: string | null;
+            /** @description A foreign catalog's connection (`con_…`), which it needs and no other kind takes. */
+            connection?: string | null;
+            /** @description What it is. */
+            kind?: components["schemas"]["NewCatalogKind"];
             /** @description Its name, by the rules of a catalog's name. */
             name: string;
+            options?: components["schemas"]["ForeignOptions"] | null;
         };
         /** @description `GET /catalogs` item: a catalog the caller may `USE`. */
         CatalogItem: {
             /** @description The comment, if any. */
             comment?: string | null;
+            /** @description A foreign catalog's connection (`con_…`); `null` for every other kind. */
+            connection?: string | null;
             /** @description When it was created. */
             created_at: string;
             /** @description The catalog's id. */
@@ -7239,13 +7314,35 @@ export interface components {
             kind: string;
             /** @description Its name as created (the case kept). */
             name: string;
+            options?: components["schemas"]["ForeignOptions"] | null;
             /** @description Its owner's principal id. */
             owner: string;
+            /** @description When a foreign catalog was last refreshed; `null` when it never was, and for every other kind. */
+            refreshed_at?: string | null;
             /**
              * Format: int64
              * @description The row's version (`ETag`, TA4.5).
              */
             version: number;
+        };
+        /** @description `PATCH /catalogs/{cat}` body: a JSON merge patch; a field left out is unchanged. Takes `If-Match`. */
+        CatalogPatch: {
+            /** @description The new comment; `null` removes it; left out, it stays. */
+            comment?: string | null;
+            /** @description A foreign catalog's options; no other kind has them. */
+            options?: components["schemas"]["ForeignPatch"];
+        };
+        /** @description `POST /catalogs/{cat}:refresh` answer. */
+        CatalogRefresh: {
+            /**
+             * Format: int64
+             * @description The number of the catalog's listing. The next look at its schemas or tables reads the database again.
+             */
+            generation: number;
+            /** @description `false` when the last refresh is under 10 seconds old, and nothing changed. */
+            refreshed: boolean;
+            /** @description When it was last refreshed. */
+            refreshed_at: string;
         };
         /** @description How many failures had a cause. */
         CauseCount: {
@@ -8219,6 +8316,25 @@ export interface components {
              *     it does with every option below.
              */
             user?: string | null;
+        };
+        /** @description Some sessions of a connection that are in use, or were a moment ago. */
+        ConnectionSession: {
+            /** @description The compute that has them; `null` for the platform's own. */
+            compute?: string | null;
+            /**
+             * Format: date-time
+             * @description When they were given out.
+             */
+            granted_at: string;
+            /** @description Tells it from the others. */
+            id: string;
+            /** @description What they are for: `check` (a test of the connection) or `listing` (the schemas and tables of a catalog). */
+            kind: string;
+            /**
+             * Format: int32
+             * @description How many of the connection's sessions they count for.
+             */
+            slots: number;
         };
         /** @description A kind of connection. */
         Connector: {
@@ -9543,6 +9659,98 @@ export interface components {
             /** @description The last replace's failure. */
             last_failure?: string | null;
         };
+        /** @description One column of a [`ForeignTableDetail`]. */
+        ForeignColumn: {
+            /** @description The comment in the database, if any. */
+            comment?: string | null;
+            /**
+             * Format: int32
+             * @description Its place in the primary key, from 1; `null` for a column that is not in it.
+             */
+            key_position?: number | null;
+            /** @description Its name in the database. */
+            name: string;
+            /** @description Whether it may hold `NULL`. */
+            nullable: boolean;
+            /** @description Its type as the database writes it (`numeric(10,2)`, `timestamp with time zone`). */
+            type: string;
+        };
+        /**
+         * @description What a foreign catalog shows and how it reads, as `POST /catalogs` takes it, the catalog's row stores it and the
+         *     answers show it.
+         */
+        ForeignOptions: {
+            /** @description The database, on the connection's server. It cannot change later. */
+            database: string;
+            /** @description The schemas it shows, by their names in the database; left out or `null`, all of them. */
+            schemas?: string[] | null;
+            /** @description The connection's `read.*` options that this catalog makes stricter, as text. */
+            settings?: {
+                [key: string]: string;
+            };
+        };
+        /** @description A change of a foreign catalog's options. Its database and its connection never change. */
+        ForeignPatch: {
+            /** @description The schemas it shows from now on; `null` shows all of them; left out, they stay. */
+            schemas?: string[] | null;
+            /** @description The `read.*` options to set; one that is `null` goes back to the connection's; one left out stays. */
+            settings?: {
+                [key: string]: string | null;
+            };
+        };
+        /** @description One table or view of a foreign catalog, as its database has it now. */
+        ForeignTable: {
+            /** @description The comment in the database, if any. */
+            comment?: string | null;
+            /**
+             * Format: int64
+             * @description The database's own estimate; `null` for a table it never analyzed.
+             */
+            estimated_rows?: number | null;
+            /** @description Whether it has a primary key. */
+            has_primary_key: boolean;
+            /** @description It has no id: this is its name in the database, as a foreign catalog's schema has it. */
+            id: string;
+            /** @description What it is in the database. */
+            kind: components["schemas"]["ListedKind"];
+            /** @description Its name in the database, which is also its `{tbl}` in a path, percent-encoded. */
+            name: string;
+        };
+        /** @description `GET /catalogs/{cat}/schemas/{sch}/tables/{tbl}` answer. */
+        ForeignTableDetail: {
+            /**
+             * @description The columns that the connection's user may read, in the table's order. Absent for a caller without `READ` on
+             *     the table.
+             */
+            columns?: components["schemas"]["ForeignColumn"][];
+            /** @description The comment in the database, if any. */
+            comment?: string | null;
+            /**
+             * Format: int64
+             * @description The database's own estimate; `null` for a table it never analyzed.
+             */
+            estimated_rows?: number | null;
+            /** @description Whether it has a primary key. */
+            has_primary_key: boolean;
+            /** @description It has no id: this is its name in the database, as a foreign catalog's schema has it. */
+            id: string;
+            /** @description What it is in the database. */
+            kind: components["schemas"]["ListedKind"];
+            /** @description Its name in the database. */
+            name: string;
+        };
+        /** @description `GET /catalogs/{cat}/schemas/{sch}/tables` answer: tables of one schema of a foreign catalog, by name. */
+        ForeignTableList: {
+            /** @description The tables and views of this page. */
+            items: components["schemas"]["ForeignTable"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+            /**
+             * @description The schema holds more than the platform lists, and some tables are left out of every page. A grant and a query
+             *     still take their names.
+             */
+            truncated: boolean;
+        };
         /** @description A file that differs from the last commit. */
         GitChange: {
             /** @description `added`, `changed` or `deleted` (open). */
@@ -10245,6 +10453,8 @@ export interface components {
             /** @description Its session. */
             session_id: string;
         };
+        /** @description What a relation of the database is. */
+        ListedKind: ("table" | "partitioned" | "view" | "materialized_view" | "foreign") | string;
         /** @description One column to load. */
         LoadColumn: {
             /** @description What a value that does not fit the type does. */
@@ -10719,6 +10929,11 @@ export interface components {
             /** @description The kind's parameters. */
             params?: Record<string, never>;
         };
+        /**
+         * @description The kinds of catalog that can be made.
+         * @enum {string}
+         */
+        NewCatalogKind: "managed" | "foreign";
         /** @description The answer to a new credential: the only place its secret is ever shown. */
         NewCredential: components["schemas"]["AgentCredential"] & {
             /** @description The secret. */
@@ -13312,9 +13527,9 @@ export interface components {
             comment?: string | null;
             /** @description When it was created. */
             created_at: string;
-            /** @description The schema's id. */
+            /** @description The schema's id. A foreign catalog's schema has none, and this is its name in the database. */
             id: string;
-            /** @description Its name as created. */
+            /** @description Its name as created. The owner, the time and the version of a foreign catalog's schema are its catalog's. */
             name: string;
             /** @description Its owner's principal id. */
             owner: string;
@@ -22424,7 +22639,7 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogItem"];
                 };
             };
-            /** @description The name or the comment is not one a catalog takes. */
+            /** @description A field is not one a catalog takes, or the connection is none the caller sees. */
             400: {
                 headers: {
                     /** @description The request's support id. */
@@ -22433,7 +22648,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description The caller may not create a catalog in the workspace. */
+            /** @description The caller may not create a catalog in the workspace, or not over the connection. */
             403: {
                 headers: {
                     /** @description The request's support id. */
@@ -22614,7 +22829,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ObjectPatch"];
+                "application/json": components["schemas"]["CatalogPatch"];
             };
         };
         responses: {
@@ -22631,7 +22846,7 @@ export interface operations {
                     "application/json": components["schemas"]["CatalogItem"];
                 };
             };
-            /** @description The comment is longer than 4,000 characters or holds U+0000. */
+            /** @description The comment or an option is not one the catalog takes. */
             400: {
                 headers: {
                     /** @description The request's support id. */
@@ -22717,6 +22932,24 @@ export interface operations {
             };
             /** @description No such securable, or the caller cannot see it. */
             404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The database cannot be read now: no data plane runs, or the connection or its secret is gone or changed. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The database could not be reached or refused the connection's user. The answer says which. */
+            503: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
@@ -22820,6 +23053,165 @@ export interface operations {
             };
         };
     };
+    list_foreign_tables: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                cat: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                sch: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of tables. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForeignTableList"];
+                };
+            };
+            /** @description The catalog is not a foreign one. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The database cannot be read now: no data plane runs, or the connection or its secret is gone or changed. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The database could not be reached or refused the connection's user. The answer says which. */
+            503: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_foreign_table: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                cat: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                sch: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                tbl: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The table. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ForeignTableDetail"];
+                };
+            };
+            /** @description The catalog is not a foreign one. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The database cannot be read now: no data plane runs, or the connection or its secret is gone or changed. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The database could not be reached or refused the connection's user. The answer says which. */
+            503: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     purge_catalog: {
         parameters: {
             query?: never;
@@ -22870,6 +23262,67 @@ export interface operations {
             };
             /** @description `KRISHIV_PURGE_TOO_LARGE`: with the workspace's purges still running it would pass the purge safety stop; the details hold the counts and the limits. Nothing was purged. */
             409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    refresh_catalog: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                cat: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The catalog's refresh. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CatalogRefresh"];
+                };
+            };
+            /** @description The catalog is not a foreign one. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such securable, or the caller cannot see it. */
+            404: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
@@ -24465,6 +24918,54 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Connection"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_connection_sessions: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order granted_at, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                con: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The sessions. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["ConnectionSession"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
                 };
             };
             /** @description An error: `code` is what a program branches on. */

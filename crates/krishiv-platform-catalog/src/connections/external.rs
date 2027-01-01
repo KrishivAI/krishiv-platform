@@ -8,9 +8,10 @@
 //!   committed before the value is opened, so an answer that is lost costs the test and never makes a second release.
 //!   When the value is open, the task's row is asked again: one that ended meanwhile, or whose connection or workspace
 //!   is gone, gets nothing.
-//! - `tasks/{op}:finish` takes what the instance found ([`super::verdict`]).
+//! - `tasks/{op}:finish` takes what a test found ([`super::verdict`]).
+//! - `tasks/{op}:listing` takes what a listing read, or why it could not ([`super::listing`]).
 //!
-//! A task that is not there, has ended, is past its deadline or belongs to another instance answers `404` on both.
+//! A task that is not there, has ended, is past its deadline or belongs to another instance answers `404` on each.
 //! Neither the password nor a body that holds it is logged, printed or stored here.
 //!
 //! What the person who asked for a task may do was checked when they asked. It is not asked again at the release, which
@@ -34,7 +35,7 @@ use krishiv_platform_api::{
 use krishiv_platform_store::Store;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ConnectionId, ErrorCode, ErrorEnvelope, OperationId, PlatformId,
+    ApiError, CatalogId, ConnectionId, ErrorCode, ErrorEnvelope, OperationId, PlatformId,
 };
 use serde::{Deserialize, Serialize};
 use tokio::sync::watch;
@@ -45,9 +46,10 @@ use zeroize::Zeroizing;
 
 use super::binding::BindingKind;
 use super::check::{Manifest, Options};
+use super::listing::{self, ListingReport, Listings};
 use super::object::{FromObject, object_in, objects};
 use super::routes::{changed, object};
-use super::tasks::{self, End, Held, Place, RUNS, TEST};
+use super::tasks::{self, End, Held, Kind, Place, RUNS, TEST};
 use super::test_route::TESTED;
 use super::verdict::{ReportedCheck, judge};
 use super::{db_failed, field, internal, store, store_failed};
@@ -81,12 +83,15 @@ pub struct ExternalInstance {
     pub instance: String,
 }
 
+/// The option that says how many seconds a statement may take.
+pub(super) const STATEMENT_TIMEOUT: &str = "read.statement_timeout_seconds";
+
 /// A claimed task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ExternalTask {
-    /// The task: the id of its operation.
+    /// The task: for a test, the id of its operation. A listing has no operation.
     pub task: OperationId,
-    /// What to do: `test`.
+    /// What to do: `test` or `listing`.
     pub kind: String,
     /// The seconds until the task's deadline.
     pub expires_in_seconds: u64,
@@ -113,6 +118,8 @@ pub struct ExternalTarget<'a> {
     /// The platform's own addresses at this moment. No connection is made to them, on any port.
     #[schema(value_type = Vec<String>)]
     pub refuse: &'a [IpAddr],
+    /// The most seconds that one statement may take.
+    pub statement_timeout_seconds: u64,
     /// The seconds until the task's deadline, when its session has to be closed.
     pub expires_in_seconds: f64,
 }
@@ -227,10 +234,34 @@ pub static FINISH: RouteEntry = RouteEntry::internal(
     ],
 });
 
+/// `POST /internal/v1/external/tasks/{op}:listing`.
+pub static LISTED: RouteEntry = RouteEntry::internal(
+    Method::Post,
+    "/internal/v1/external/tasks/{op}:listing",
+    Listener::ProgramInternal,
+    CALLERS,
+    Object::CheckedByHandler("a listing that the instance in the body has claimed"),
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.body_limit(listing::BODY_LIMIT)
+.doc(Doc {
+    operation_id: "finish_external_listing",
+    summary: "Ends a claimed listing with the schemas, tables and columns that the connection's user may read, or with \
+              the reason why there are none. They are kept in memory only.",
+    request: Some(schema::<ListingReport>),
+    answers: &[
+        Answer::empty(204, "The listing has ended."),
+        Answer::empty(400, "The body has not exactly one of `schemas` and `reason`, or it has an unknown reason."),
+        Answer::empty(404, "The instance has no such listing."),
+        Answer::empty(409, "The listing has schemas, but its secret was never given out."),
+    ],
+});
+
 /// The entries [`mount`] mounts.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![&CLAIM, &RESOLVE, &FINISH]
+    vec![&CLAIM, &RESOLVE, &FINISH, &LISTED]
 }
 
 /// Why the value of a secret cannot be had.
@@ -272,6 +303,7 @@ pub struct External {
     addresses: Arc<dyn PlatformAddresses>,
     closed: Arc<watch::Sender<bool>>,
     wait: Duration,
+    listings: Listings,
 }
 
 impl std::fmt::Debug for External {
@@ -289,6 +321,7 @@ impl External {
         addresses: Arc<dyn PlatformAddresses>,
     ) -> Self {
         Self {
+            listings: Listings::new(store.clone()),
             store,
             secrets,
             addresses,
@@ -301,6 +334,13 @@ impl External {
     #[must_use]
     pub fn with_wait(mut self, wait: Duration) -> Self {
         self.wait = wait;
+        self
+    }
+
+    /// Sets where the listings go: to the ones that the browse routes read.
+    #[must_use]
+    pub fn with_listings(mut self, listings: Listings) -> Self {
+        self.listings = listings;
         self
     }
 
@@ -322,10 +362,10 @@ impl External {
             let mut failed = None;
             for at in waiting {
                 match tasks::claim(&self.store, at, instance).await {
-                    Ok(Some(from)) => {
+                    Ok(Some((kind, from))) => {
                         return Ok(Some(ExternalTask {
                             task: OperationId::from_uuid(at.id),
-                            kind: "test".to_owned(),
+                            kind,
                             expires_in_seconds: RUNS.saturating_sub(from.elapsed()).as_secs(),
                         }));
                     }
@@ -345,8 +385,8 @@ impl External {
         }
     }
 
-    async fn held(&self, task: Uuid, instance: &str) -> Result<Held, ApiError> {
-        tasks::held_by(&self.store, task, instance)
+    async fn held(&self, task: Uuid, instance: &str, kind: Option<&str>) -> Result<Held, ApiError> {
+        tasks::held_by(&self.store, task, instance, kind)
             .await
             .map_err(store_failed)?
             .ok_or_else(ApiError::not_found)
@@ -360,7 +400,7 @@ impl External {
     }
 
     async fn resolve(&self, task: Uuid, instance: &str) -> Result<Zeroizing<Vec<u8>>, ApiError> {
-        let held = self.held(task, instance).await?;
+        let held = self.held(task, instance, None).await?;
         // Asked again here: another organization may have come since the claim.
         if !held.one_organization {
             return Err(more_organizations());
@@ -394,19 +434,27 @@ impl External {
             tasks::commit(tx).await?;
             return Err(ApiError::not_found());
         };
+        let binding = if release.catalog.is_some() {
+            BindingKind::Listing
+        } else {
+            BindingKind::Test
+        };
         let may_have = Manifest::of(&row.kind).is_some_and(|manifest| {
             let mut slots = manifest.secrets.iter();
-            slots.any(|s| s.name == release.slot && BindingKind::Test.may_have(s))
+            slots.any(|s| s.name == release.slot && binding.may_have(s))
         });
         let connection = ConnectionId::from_uuid(row.id).to_string();
-        let operation = OperationId::from_uuid(task).to_string();
+        let why = release.catalog.map_or_else(
+            || ("operation", OperationId::from_uuid(task).to_string()),
+            |catalog| ("catalog", CatalogId::from_uuid(catalog).to_string()),
+        );
         let (secret, version) = (
             release.secret.to_string(),
             release.secret_version.to_string(),
         );
         let on = Changed {
             details: &[
-                ("operation", &operation),
+                (why.0, &why.1),
                 ("slot", &release.slot),
                 ("secret", &secret),
                 ("secret_version", &version),
@@ -533,7 +581,10 @@ impl External {
     }
 
     async fn finish(&self, task: Uuid, report: &ExternalReport) -> Result<(), ApiError> {
-        let at = self.held(task, &report.instance).await?.at;
+        let at = self
+            .held(task, &report.instance, Some(Kind::TEST))
+            .await?
+            .at;
         let names = Manifest::of(TESTED).map_or(&[][..], |manifest| manifest.checks);
         let verdict = judge(names, &report.checks)?;
         // After a hand-over that is under way, which may still end the task.
@@ -555,6 +606,18 @@ impl External {
         let how = verdict.failure.map_or(End::Passed, End::Failed);
         tasks::end(&mut tx, at, how, Some(&verdict.progress)).await?;
         tasks::commit(tx).await
+    }
+
+    async fn listed(&self, task: Uuid, report: ListingReport) -> Result<(), ApiError> {
+        let at = self
+            .held(task, &report.instance, Some(Kind::LISTING))
+            .await?
+            .at;
+        // As in `finish`.
+        let _alone = tasks::alone(&self.store, task)
+            .await
+            .map_err(store_failed)?;
+        self.listings.take(at, report).await
     }
 }
 
@@ -582,6 +645,7 @@ fn target_of<'a>(
         tls: text("tls")?,
         tls_ca: text("tls_ca"),
         refuse,
+        statement_timeout_seconds: options.get(STATEMENT_TIMEOUT)?.as_u64()?,
         expires_in_seconds: 0.0,
     })
 }
@@ -621,7 +685,7 @@ fn report_of(body: &Bytes) -> Result<ExternalReport, ApiError> {
     })
 }
 
-fn instance_of(text: &str) -> Result<&str, ApiError> {
+pub(super) fn instance_of(text: &str) -> Result<&str, ApiError> {
     let fits = (1..=64).contains(&text.len())
         && text
             .bytes()
@@ -650,7 +714,7 @@ pub fn mount<S>(router: ApiRouter<S>, external: &External) -> Result<ApiRouter<S
 where
     S: Clone + Send + Sync + 'static,
 {
-    let [claim, resolve, finish] = std::array::from_fn(|_| external.clone());
+    let [claim, resolve, finish, listed] = std::array::from_fn(|_| external.clone());
     router
         .mount(
             &CLAIM,
@@ -688,6 +752,16 @@ where
                 finish.finish(task, &body).await.map_err(HttpError)?;
                 Ok::<_, HttpError>(StatusCode::NO_CONTENT)
             },
+        )?
+        .mount(
+            &LISTED,
+            move |Path(op): Path<String>, body: Bytes| async move {
+                let task = task_of(&op).map_err(HttpError)?;
+                let report = listing::report_of(body).await.map_err(HttpError)?;
+                instance_of(&report.instance).map_err(HttpError)?;
+                listed.listed(task, report).await.map_err(HttpError)?;
+                Ok::<_, HttpError>(StatusCode::NO_CONTENT)
+            },
         )
 }
 
@@ -706,7 +780,10 @@ mod tests {
         ]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.into()))
-        .chain([("port".to_owned(), 5432.into())])
+        .chain([
+            ("port".to_owned(), 5432.into()),
+            (STATEMENT_TIMEOUT.to_owned(), 300.into()),
+        ])
         .collect();
         // A control character is the longest that JSON writes.
         let password = "\u{1}".repeat(4096);
@@ -728,6 +805,7 @@ mod tests {
         assert_eq!(read["tls_ca"], "a\nb\n");
         assert_eq!(read["refuse"].as_array().map(Vec::len), Some(40));
         assert_eq!(read["refuse"][0], "abcd:abcd:abcd:abcd:abcd:abcd:abcd:abcd");
+        assert_eq!(read["statement_timeout_seconds"], 300);
         // A password that is not text cannot be sent.
         assert!(target_of(&options, &[0xff], &refuse).is_none());
     }

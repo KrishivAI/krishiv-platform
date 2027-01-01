@@ -59,6 +59,7 @@ w/{ws}/budgets
 w/{ws}/catalogs
 w/{ws}/catalogs/{cat}/schemas
 w/{ws}/catalogs/{cat}:purge
+w/{ws}/catalogs/{cat}:refresh
 w/{ws}/catalogs/{cat}:undrop
 w/{ws}/compute-policies
 w/{ws}/computes

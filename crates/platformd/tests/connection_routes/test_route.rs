@@ -8,6 +8,7 @@ use std::fmt::{Debug, Write as _};
 use std::net::IpAddr;
 use std::sync::{Mutex, PoisonError};
 
+use super::foreign::catalog_id;
 use super::*;
 use axum::http::StatusCode;
 use jiff::Timestamp;
@@ -19,6 +20,8 @@ use krishiv_platform_catalog::connections::tasks::TaskExpiry;
 use krishiv_platform_secrets::file_root::create_root_key_file;
 use krishiv_platform_secrets::{Binding, SecretId, SecretValue, insert_secret, rotate_secret};
 use krishiv_platform_store::queue::housekeeping::Work;
+use krishiv_platform_store::roles::Role;
+use krishiv_platform_store::{Store, StoreConfig};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, OperationId};
@@ -26,6 +29,9 @@ use platformd::connection_secrets::RootConnectionSecrets;
 use platformd::root_key::{RootKeyFiles, RootKeys};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
+
+#[path = "test_route/listing.rs"]
+mod listing;
 
 /// The password. No other secret of these tests has these letters.
 const MARK: &str = "hunter2-do-not-print";
@@ -81,7 +87,8 @@ async fn bench() -> Result<Bench, Box<dyn Error>> {
     ));
     let secrets = RootConnectionSecrets::new(Some(Arc::clone(&keys)));
     let external = External::new(w.db.store.clone(), Arc::new(secrets), Arc::new(Named))
-        .with_wait(Duration::ZERO);
+        .with_wait(Duration::ZERO)
+        .with_listings(w.listings.clone());
     let mut bench = Bench {
         w,
         keys,
@@ -98,6 +105,25 @@ async fn bench() -> Result<Bench, Box<dyn Error>> {
 }
 
 impl Bench {
+    /// The routes over a database whose defaults are the strictest for the role that holds a hand-over's lock: a
+    /// transaction reads what was committed at its start, and a session that is idle in one for a second is ended.
+    fn under_strict_defaults(&mut self) {
+        let store = Store::connect_lazy(&StoreConfig {
+            app: self.w.db.options(Role::App),
+            cross_org: self.w.db.options(Role::CrossOrg).options([
+                ("default_transaction_isolation", "repeatable read"),
+                ("idle_in_transaction_session_timeout", "1s"),
+            ]),
+            position: self.w.db.options(Role::Position),
+            housekeeping: self.w.db.options(Role::Housekeeping),
+            app_max_connections: 4,
+            cross_org_max_connections: 4,
+            acquire_timeout: Duration::from_secs(30),
+        });
+        let secrets = RootConnectionSecrets::new(Some(Arc::clone(&self.keys)));
+        self.external = External::new(store, Arc::new(secrets)).with_wait(Duration::ZERO);
+    }
+
     /// A secret of the schema with a value.
     async fn live_secret(&self, name: &str, text: &str) -> Result<Uuid, Box<dyn Error>> {
         let w = &self.w;
@@ -555,6 +581,7 @@ async fn a_test_runs_from_the_request_to_its_checks() -> TestResult {
         ("user", json!("reader")),
         ("password", json!(MARK)),
         ("tls", json!("verify-full")),
+        ("statement_timeout_seconds", json!(300)),
     ] {
         assert_eq!(target[name], value, "{name}");
     }
@@ -1052,6 +1079,34 @@ async fn an_organization_that_comes_while_the_password_opens_keeps_it_back() -> 
 }
 
 #[tokio::test]
+async fn an_organization_that_commits_while_the_answer_waits_for_it_keeps_the_password_back()
+-> TestResult {
+    let mut b = bench().await?;
+    b.under_strict_defaults();
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    // Not committed yet, so the resolve begins with one organization and then waits for this one.
+    let mut coming = b.w.db.connect_admin().await?;
+    sqlx::query("BEGIN").execute(&mut coming).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'p', 'p')")
+        .bind(Uuid::new_v4())
+        .execute(&mut coming)
+        .await?;
+    let come = async {
+        b.w.until_one_waits().await?;
+        sqlx::query("COMMIT").execute(&mut coming).await?;
+        TestResult::Ok(())
+    };
+    let (told, come) = tokio::join!(b.resolve(id, ONE), come);
+    come?;
+    let (status, body) = told?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(!body.to_string().contains(MARK));
+    assert_eq!(b.finish(id, ONE, all_passed()).await?, StatusCode::CONFLICT);
+    Ok(())
+}
+
+#[tokio::test]
 async fn no_change_crosses_a_password_that_is_handed_out() -> TestResult {
     const COME: &str = "INSERT INTO organizations (id, name, name_key) VALUES ($1, 'p', 'p')";
     let mut b = bench().await?;
@@ -1179,7 +1234,8 @@ async fn a_password_whose_commit_outlasts_the_task_goes_nowhere() -> TestResult 
 
 #[tokio::test]
 async fn a_report_waits_until_it_is_certain_who_has_the_password() -> TestResult {
-    let b = bench().await?;
+    let mut b = bench().await?;
+    b.under_strict_defaults();
     let mut admin = b.w.db.connect_admin().await?;
     // The mark takes three seconds before the database reads its clock, so this process counts three seconds less than
     // the database. Its commit ends between the two: the time is up here, and not there.

@@ -109,7 +109,8 @@ pub struct PinnedImage {
 pub struct Callers {
     /// The certificate authority of the callers, as PEM.
     pub ca: String,
-    /// The name in the certificate of the caller that controls sandboxes.
+    /// The name in the certificate of the caller that controls sandboxes. It also opens the data channel of a task
+    /// with [`SandboxSpec::manager_files`], and of no other sandbox.
     pub control: String,
     /// The name in the certificate of the caller that reaches the ports of a session, if there is one.
     pub data: Option<String>,

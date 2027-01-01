@@ -12,9 +12,15 @@
 //! in it doubled. A name may hold a `.`, so only this form says where a part ends. `name` fields hold one
 //! bare part, never quoted.
 
+use std::collections::BTreeMap;
+
 use krishiv_platform_types::PageToken;
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
+
+use crate::connections::foreign::ForeignOptions;
+use crate::connections::listing::ListedKind;
+use crate::connections::object::object_or_null;
 
 /// What a securable of the catalog is: the two containers and every kind of the `objects` table (its `CHECK`; a test
 /// compares the two). The list is closed: a new kind is a new value here and in `openapi.json`.
@@ -138,16 +144,22 @@ pub struct CatalogItem {
     pub created_at: String,
     /// The row's version (`ETag`, TA4.5).
     pub version: i64,
+    /// A foreign catalog's connection (`con_…`); `null` for every other kind.
+    pub connection: Option<String>,
+    /// What a foreign catalog shows and how it reads; `null` for every other kind.
+    pub options: Option<ForeignOptions>,
+    /// When a foreign catalog was last refreshed; `null` when it never was, and for every other kind.
+    pub refreshed_at: Option<String>,
 }
 
 /// `GET /catalogs/{cat}/schemas` item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 pub struct SchemaItem {
-    /// The schema's id.
+    /// The schema's id. A foreign catalog's schema has none, and this is its name in the database.
     pub id: String,
     /// The catalog's id.
     pub catalog_id: String,
-    /// Its name as created.
+    /// Its name as created. The owner, the time and the version of a foreign catalog's schema are its catalog's.
     pub name: String,
     /// The principal whose personal schema this is, else `null`.
     pub personal_of: Option<String>,
@@ -245,6 +257,125 @@ pub struct ObjectPatch {
     )]
     #[schema(value_type = Option<String>, nullable = true)]
     pub comment: Option<Option<String>>,
+}
+
+/// `PATCH /catalogs/{cat}` body: a JSON merge patch; a field left out is unchanged. Takes `If-Match`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CatalogPatch {
+    /// The new comment; `null` removes it; left out, it stays.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<String>, nullable = true)]
+    pub comment: Option<Option<String>>,
+    /// A foreign catalog's options; no other kind has them.
+    #[serde(
+        default,
+        deserialize_with = "object_or_null",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(nullable = false)]
+    pub options: Option<ForeignPatch>,
+}
+
+/// A change of a foreign catalog's options. Its database and its connection never change.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct ForeignPatch {
+    /// The schemas it shows from now on; `null` shows all of them; left out, they stay.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    #[schema(value_type = Option<Vec<String>>, nullable = true)]
+    pub schemas: Option<Option<Vec<String>>>,
+    /// The `read.*` options to set; one that is `null` goes back to the connection's; one left out stays.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub settings: BTreeMap<String, Option<String>>,
+}
+
+/// `POST /catalogs/{cat}:refresh` answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+pub struct CatalogRefresh {
+    /// The number of the catalog's listing. The next look at its schemas or tables reads the database again.
+    pub generation: i64,
+    /// When it was last refreshed.
+    pub refreshed_at: String,
+    /// `false` when the last refresh is under 10 seconds old, and nothing changed.
+    pub refreshed: bool,
+}
+
+/// `GET /catalogs/{cat}/schemas/{sch}/tables` answer: tables of one schema of a foreign catalog, by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ForeignTableList {
+    /// The tables and views of this page.
+    pub items: Vec<ForeignTable>,
+    /// The token for the next page; absent on the last.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub next_page_token: Option<PageToken>,
+    /// The schema holds more than the platform lists, and some tables are left out of every page. A grant and a query
+    /// still take their names.
+    pub truncated: bool,
+}
+
+/// One table or view of a foreign catalog, as its database has it now.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ForeignTable {
+    /// It has no id: this is its name in the database, as a foreign catalog's schema has it.
+    pub id: String,
+    /// Its name in the database, which is also its `{tbl}` in a path, percent-encoded.
+    pub name: String,
+    /// What it is in the database.
+    pub kind: ListedKind,
+    /// The comment in the database, if any.
+    pub comment: Option<String>,
+    /// The database's own estimate; `null` for a table it never analyzed.
+    pub estimated_rows: Option<u64>,
+    /// Whether it has a primary key.
+    pub has_primary_key: bool,
+}
+
+/// `GET /catalogs/{cat}/schemas/{sch}/tables/{tbl}` answer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ForeignTableDetail {
+    /// It has no id: this is its name in the database, as a foreign catalog's schema has it.
+    pub id: String,
+    /// Its name in the database.
+    pub name: String,
+    /// What it is in the database.
+    pub kind: ListedKind,
+    /// The comment in the database, if any.
+    pub comment: Option<String>,
+    /// The database's own estimate; `null` for a table it never analyzed.
+    pub estimated_rows: Option<u64>,
+    /// Whether it has a primary key.
+    pub has_primary_key: bool,
+    /// The columns that the connection's user may read, in the table's order. Absent for a caller without `READ` on
+    /// the table.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub columns: Option<Vec<ForeignColumn>>,
+}
+
+/// One column of a [`ForeignTableDetail`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct ForeignColumn {
+    /// Its name in the database.
+    pub name: String,
+    /// Its type as the database writes it (`numeric(10,2)`, `timestamp with time zone`).
+    #[serde(rename = "type")]
+    pub data_type: String,
+    /// Whether it may hold `NULL`.
+    pub nullable: bool,
+    /// The comment in the database, if any.
+    pub comment: Option<String>,
+    /// Its place in the primary key, from 1; `null` for a column that is not in it.
+    pub key_position: Option<u32>,
 }
 
 /// `GET /lookup?name=` answer: every visible securable of that name. A table and a function (and each other name
@@ -752,7 +883,18 @@ pub struct BranchItem {
     pub warehouse: String,
 }
 
-/// `POST /catalogs` body: a new managed catalog of the workspace, its tables under the workspace's managed root.
+/// The kinds of catalog that can be made.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum NewCatalogKind {
+    /// Its tables lie under the workspace's managed root.
+    #[default]
+    Managed,
+    /// A database of a connection.
+    Foreign,
+}
+
+/// `POST /catalogs` body: a new catalog of the workspace, a managed one unless `kind` says otherwise.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogCreate {
@@ -761,6 +903,15 @@ pub struct CatalogCreate {
     /// Its comment, 4,000 characters at most.
     #[serde(default)]
     pub comment: Option<String>,
+    /// What it is.
+    #[serde(default)]
+    pub kind: NewCatalogKind,
+    /// A foreign catalog's connection (`con_…`), which it needs and no other kind takes.
+    #[serde(default)]
+    pub connection: Option<String>,
+    /// A foreign catalog's options, which it needs and no other kind takes.
+    #[serde(default, deserialize_with = "object_or_null")]
+    pub options: Option<ForeignOptions>,
 }
 
 /// `POST /catalogs/{cat}/schemas` body: a new schema.

@@ -15,3 +15,6 @@ export const changedTitle = (): string => msg("save_problem", "changedTitle", "C
 export const changedBody = (values: { name: string | number }): string => msg("save_problem", "changedBody", "Someone saved {name} after you opened it. Your text is still here and is not saved over theirs.", values);
 export const openTheirs = (): string => msg("save_problem", "openTheirs", "Open their version");
 export const saveCopy = (): string => msg("save_problem", "saveCopy", "Save mine as a copy");
+export const managedTitle = (): string => msg("save_problem", "managedTitle", "A project manages this query");
+export const managedBody = (): string => msg("save_problem", "managedBody", "It changes only in that project, so your changes are not saved here. Save them as a copy to keep them.");
+export const dropMine = (): string => msg("save_problem", "dropMine", "Drop my changes");

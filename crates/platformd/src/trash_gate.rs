@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 
 use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Role, Verb};
+use krishiv_platform_access::foreign::{ForeignObject, check_catalog_setting};
 use krishiv_platform_access::grant_read::principal_refs;
 use krishiv_platform_access::grant_routes::principal_party;
 use krishiv_platform_access::policy::read::applied;
@@ -23,6 +24,7 @@ use krishiv_platform_access::read::{
 use krishiv_platform_api::Caller;
 use krishiv_platform_catalog::api::trash_gate::{Children, Need, Step, TrashGate, TrashRights};
 use krishiv_platform_catalog::api::wire::SecurableKind;
+use krishiv_platform_catalog::connections::Right;
 use krishiv_platform_catalog::trash::BoxFuture;
 use krishiv_platform_store::records::audit::PrincipalKind;
 use krishiv_platform_store::{StoreError, TenantTx};
@@ -33,6 +35,15 @@ use uuid::Uuid;
 pub(crate) struct TrashGrants;
 
 impl TrashGate for TrashGrants {
+    fn check_setting(
+        &self,
+        name: &str,
+        value: &str,
+        connection: Option<&str>,
+    ) -> Result<(), String> {
+        check_catalog_setting(name, value, connection).map_err(|refused| refused.to_string())
+    }
+
     fn rights<'a>(
         &'a self,
         tx: &'a mut TenantTx,
@@ -179,6 +190,23 @@ impl Rights {
         self.read.decide(self.workspace, path, verb).outcome
     }
 
+    /// Whether the caller has `need` on the last of `nodes`, which the access model has a word for.
+    fn has(&self, need: Need, nodes: &[Node]) -> bool {
+        let verb = match need {
+            Need::See => {
+                return matches!(
+                    self.decide(nodes, Verb::Use),
+                    Outcome::Allowed | Outcome::Denied
+                );
+            }
+            Need::Use => Verb::Use,
+            Need::Read => Verb::Read,
+            Need::Run => Verb::Run,
+            Need::Manage => Verb::Manage,
+        };
+        self.decide(nodes, verb) == Outcome::Allowed
+    }
+
     /// The nodes from the workspace down `steps`, without a last step whose kind the access model does not know.
     fn path(&self, steps: &[Step]) -> Vec<Node> {
         nodes(self.workspace, steps, false)
@@ -195,8 +223,24 @@ impl TrashRights for Rights {
             && self.decide(&[self.root()], Verb::Manage) == Outcome::Allowed
     }
 
-    fn may_drop(&self, path: &[Step]) -> bool {
-        self.decide(&self.path(path), Verb::Manage) == Outcome::Allowed
+    fn may_drop(&self, path: &[Step], foreign: bool) -> bool {
+        self.decide(&nodes(self.workspace, path, foreign), Verb::Manage) == Outcome::Allowed
+    }
+
+    fn may_register(&self, id: Uuid, owner: Uuid) -> Right {
+        let path = [
+            self.root(),
+            Node {
+                kind: NodeKind::Connection,
+                id: id.to_string(),
+                owner: Some(owner),
+            },
+        ];
+        match self.decide(&path, Verb::Create(NodeKind::ForeignCatalog)) {
+            Outcome::Allowed => Right::Allowed,
+            Outcome::Denied => Right::Denied,
+            Outcome::Hidden | Outcome::Inactive(_) => Right::Hidden,
+        }
     }
 
     fn may_create(&self, parent: &[Step], kind: SecurableKind) -> bool {
@@ -210,20 +254,36 @@ impl TrashRights for Rights {
 
     fn may(&self, need: Need, path: &[Step], foreign: bool) -> bool {
         let nodes = nodes(self.workspace, path, foreign);
-        let verb = match need {
-            // The last step's kind has no word in the access model: `nodes` ends at what it lies in.
-            _ if nodes.len() <= path.len() => Verb::Manage,
-            Need::See => {
-                return matches!(
-                    self.decide(&nodes, Verb::Use),
-                    Outcome::Allowed | Outcome::Denied
-                );
-            }
-            Need::Read => Verb::Read,
-            Need::Run => Verb::Run,
-            Need::Manage => Verb::Manage,
+        // The last step's kind has no word in the access model: `nodes` ends at what it lies in.
+        let need = if nodes.len() <= path.len() {
+            Need::Manage
+        } else {
+            need
         };
-        self.decide(&nodes, verb) == Outcome::Allowed
+        self.has(need, &nodes)
+    }
+
+    fn may_foreign(&self, need: Need, catalog: &Step, schema: &str, table: Option<&str>) -> bool {
+        let mut nodes = nodes(self.workspace, std::slice::from_ref(catalog), true);
+        let mut object = ForeignObject {
+            catalog: catalog.id,
+            schema: schema.to_owned(),
+            table: None,
+        };
+        nodes.push(Node {
+            kind: NodeKind::Schema,
+            id: object.object_id(),
+            owner: None,
+        });
+        if let Some(table) = table {
+            object.table = Some(table.to_owned());
+            nodes.push(Node {
+                kind: NodeKind::Table,
+                id: object.object_id(),
+                owner: None,
+            });
+        }
+        self.has(need, &nodes)
     }
 
     fn children(&self, parent: &[Step], foreign: bool, kinds: &[SecurableKind]) -> Children {
@@ -393,6 +453,78 @@ mod tests {
                 owner: None,
             }
         );
+    }
+
+    #[test]
+    fn a_foreign_catalog_is_dropped_by_a_grant_of_its_own_kind() {
+        let (rights, path) = rights(|catalog, _| {
+            vec![
+                (NodeKind::ForeignCatalog, catalog, Verb::Use),
+                (NodeKind::ForeignCatalog, catalog, Verb::Manage),
+            ]
+        });
+        assert!(rights.may_drop(&path[..1], true));
+        assert!(!rights.may_drop(&path[..1], false));
+    }
+
+    #[test]
+    fn a_foreign_table_is_seen_by_grants_on_exact_names_with_use_above() {
+        // `READ` on the object, and `USE` on its catalog unless `closed`.
+        let see = |closed: bool, held: (&str, Option<&str>), asked: (&str, Option<&str>)| {
+            let (mut rights, path) = rights(|catalog, _| {
+                let open = (NodeKind::ForeignCatalog, catalog, Verb::Use);
+                if closed { vec![] } else { vec![open] }
+            });
+            let (schema, table) = held;
+            rights.read.rows.push(HeldGrant {
+                kind: table.map_or(NodeKind::Schema, |_| NodeKind::Table),
+                id: ForeignObject {
+                    catalog: path[0].id,
+                    schema: schema.to_owned(),
+                    table: table.map(str::to_owned),
+                }
+                .object_id(),
+                verb: Verb::Read,
+                grantee: Uuid::from_u128(1),
+                expires_at: None,
+                tag: None,
+            });
+            rights.may_foreign(Need::See, &path[0], asked.0, asked.1)
+        };
+        // `READ` on a schema counts for its tables, and for no other schema's.
+        assert!(see(false, ("a_b", None), ("a_b", Some("t"))));
+        for other in ["axb", "A_b", "a_b/", "a"] {
+            assert!(!see(false, ("a_b", None), (other, Some("t"))), "{other}");
+        }
+        assert!(!see(false, ("a/b", None), ("a%2Fb", Some("t"))));
+        let table = ("s", Some("t"));
+        assert!(see(false, table, table));
+        assert!(!see(false, table, ("s", Some("t2"))));
+        assert!(!see(false, table, ("s2", Some("t"))));
+        // `USE` on the catalog flows to its schemas, as in every catalog. Without it nothing in it is there.
+        assert!(see(false, table, ("s2", None)));
+        assert!(!see(true, table, table));
+        assert!(!see(true, ("s", None), ("s", None)));
+    }
+
+    #[test]
+    fn a_catalog_is_registered_over_a_connection_by_its_own_right() {
+        let connection = Uuid::from_u128(8);
+        let owner = Uuid::from_u128(4);
+        let of = |verbs: &[Verb]| {
+            let verbs = verbs.to_vec();
+            let (rights, _) = rights(move |_, _| {
+                verbs
+                    .iter()
+                    .map(|verb| (NodeKind::Connection, connection, *verb))
+                    .collect()
+            });
+            rights.may_register(connection, owner)
+        };
+        let create = Verb::Create(NodeKind::ForeignCatalog);
+        assert_eq!(of(&[]), Right::Hidden);
+        assert_eq!(of(&[Verb::Use]), Right::Denied);
+        assert_eq!(of(&[Verb::Use, create]), Right::Allowed);
     }
 
     #[test]

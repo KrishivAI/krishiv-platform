@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // External Postgres databases: connections, their test, and a registered database as a catalog
-// whose schemas and tables the database lists live through a compute. Shapes marked "not yet in openapi.json" in
-// api/openapi.stub.json are the console's proposal until the server routes them. The console holds no password: a
-// connection names a secret.
+// whose schemas and tables the database lists live. Shapes marked "not yet in openapi.json" in api/openapi.stub.json
+// are the console's proposal until the server routes them. The console holds no password: a connection names a secret.
 import { api, ApiError, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { catalogKeys as keys } from "./keys.ts";
@@ -125,8 +124,8 @@ export const foreignTableQuery = (ws: string, cat: string, sch: string, tbl: str
     ),
 });
 
-/** No compute took the listing, or the one that did has not answered: the person can start one. */
-export const needsCompute = (error: unknown): boolean => error instanceof ApiError && error.code === "not_ready";
+/** No process that reads outside databases took the listing: nothing about the database is known. */
+export const noReader = (error: unknown): boolean => error instanceof ApiError && error.code === "not_ready";
 
 /** The schema names typed with commas between them, each once. */
 export const schemaNames = (text: string): string[] => [

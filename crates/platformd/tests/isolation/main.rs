@@ -133,6 +133,9 @@ enum Class {
     /// A live securable of the catalog by id or by name: the other organization's is absent, also inside the caller's
     /// own workspace ([`catalog::the_other_organizations_securables_are_absent`]).
     Securable,
+    /// The tables of a database by the names it gives them, under its catalog's id: the other organization's catalog is
+    /// absent ([`catalog::the_other_organizations_databases_are_absent`]).
+    ForeignDatabase,
     /// An OIDC provider by id: the other organization's is absent, to a read and to a change
     /// ([`organization::the_other_organizations_oidc_providers_are_absent`]).
     Provider,
@@ -1035,6 +1038,8 @@ const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/tables/{id}/maintenance",
     // The grades and figures of the table the path names.
     "/api/v1/w/{ws}/tables/{id}/health",
+    // No worker holds a session of the world's connection: the list is empty.
+    "/api/v1/w/{ws}/connections/{con}/sessions",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
     // The world sets no default compute: the settings name no object.

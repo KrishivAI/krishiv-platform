@@ -59,9 +59,10 @@ impl World {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         let catalog: Uuid = sqlx::query_scalar(
             "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, connection_id, owner_id, \
-                                   created_by) \
+                                   created_by, options) \
              VALUES ($1, $2, gen_random_uuid(), $3, $3, $3, \
-                     CASE WHEN $3 = 'foreign' THEN gen_random_uuid() END, $4, $4) RETURNING id",
+                     CASE WHEN $3 = 'foreign' THEN gen_random_uuid() END, $4, $4, \
+                     CASE WHEN $3 = 'foreign' THEN '{\"database\": \"db\"}'::jsonb ELSE '{}' END) RETURNING id",
         )
         .bind(self.org)
         .bind(self.ws)

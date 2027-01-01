@@ -35,7 +35,7 @@ use super::routes::{
     Asked, ConnectionOptions, USER, allowed, changed, connection_of, manifest_of, object,
     put_secrets, reads_all, secrets,
 };
-use super::tasks::{self, NewTask, TEST};
+use super::tasks::{self, Kind, NewTask, TEST};
 use super::{Connections, Need, Right, db_failed, field, internal, store};
 
 /// The kind of connection that has a test.
@@ -259,7 +259,8 @@ impl Connections {
         )
         .await?;
         let task = NewTask {
-            operation: made.id.as_uuid(),
+            kind: Kind::Test,
+            id: made.id.as_uuid(),
             connection: id,
             connection_version: row.version,
             options: &manifest.answered(&new.options, true),

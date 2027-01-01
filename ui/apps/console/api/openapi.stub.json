@@ -10282,167 +10282,6 @@
         }
       }
     },
-    "/api/v1/w/{ws}/settings/agents": {
-      "get": {
-        "operationId": "get_agent_settings",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentSettingsAnswer"
-                }
-              }
-            },
-            "description": "The settings.",
-            "headers": {
-              "ETag": {
-                "description": "The resource's `version`.",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "The workspace's settings for agents and MCP.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "manage"
-        }
-      },
-      "put": {
-        "operationId": "update_agent_settings",
-        "parameters": [
-          {
-            "description": "The workspace's id, not its name.",
-            "in": "path",
-            "name": "ws",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
-            "in": "header",
-            "name": "If-Match",
-            "required": false,
-            "schema": {
-              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
-              "type": "string"
-            }
-          },
-          {
-            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
-            "in": "header",
-            "name": "X-Krishiv-Csrf",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AgentSettings"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AgentSettingsAnswer"
-                }
-              }
-            },
-            "description": "The settings as they are now.",
-            "headers": {
-              "ETag": {
-                "description": "The resource's `version`.",
-                "schema": {
-                  "type": "string"
-                }
-              },
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          },
-          "default": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "An error: `code` is what a program branches on.",
-            "headers": {
-              "X-Request-Id": {
-                "description": "The request's support id.",
-                "schema": {
-                  "pattern": "^[0-9a-f]{32}$",
-                  "type": "string"
-                }
-              }
-            }
-          }
-        },
-        "summary": "Sets all of the workspace's settings for agents and MCP. A limit left out is the platform's default.",
-        "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "manage"
-        }
-      }
-    },
     "/api/v1/w/{ws}/computes": {
       "get": {
         "operationId": "computesList",
@@ -20724,6 +20563,110 @@
           "resource_kind": "workspace",
           "verb": "use"
         }
+      },
+      "patch": {
+        "operationId": "update_saved_query",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "saved_query",
+            "required": true,
+            "schema": {
+              "pattern": "^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateSavedQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedQueryObject"
+                }
+              }
+            },
+            "description": "The saved query.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Saves a new document, whole, and keeps a version of it: in place of the newest kept version when the same person made that one and it was first written less than a minute ago, else as a new one. `If-Match` takes the `version` (stale: `412`). An object that a project declares is `409`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
       }
     },
     "/api/v1/w/{ws}/saved-queries/{saved_query}/versions/{number}": {
@@ -20919,6 +20862,102 @@
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_saved_query",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateSavedQuery"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SavedQueryObject"
+                }
+              }
+            },
+            "description": "The saved query.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Creates a saved query and its version 1. A name in use is `409`.",
+        "x-krishiv-needs": {
+          "resource_kind": "saved_query",
+          "verb": "create"
         }
       }
     },
@@ -28811,6 +28850,167 @@
           "verb": "use"
         }
       }
+    },
+    "/api/v1/w/{ws}/settings/agents": {
+      "get": {
+        "operationId": "get_agent_settings",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsAnswer"
+                }
+              }
+            },
+            "description": "The settings.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The workspace's settings for agents and MCP.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      },
+      "put": {
+        "operationId": "update_agent_settings",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentSettingsAnswer"
+                }
+              }
+            },
+            "description": "The settings as they are now.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Sets all of the workspace's settings for agents and MCP. A limit left out is the platform's default.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "manage"
+        }
+      }
     }
   },
   "components": {
@@ -29418,15 +29618,19 @@
       },
       "ConnectionSession": {
         "type": "object",
-        "description": "Sessions one compute holds on the database now.",
-        "required": ["compute", "kind", "slots", "granted_at"],
+        "description": "Sessions held on the database now, by a compute or by Krishiv itself.",
+        "required": ["id", "kind", "slots", "granted_at"],
         "properties": {
+          "id": {
+            "type": "string"
+          },
           "compute": {
-            "type": "string",
-            "description": "The compute's name."
+            "type": ["string", "null"],
+            "description": "The compute's name; null for a session of Krishiv itself."
           },
           "kind": {
-            "type": "string"
+            "type": "string",
+            "description": "check or listing; open value."
           },
           "slots": {
             "type": "integer"
@@ -29518,8 +29722,12 @@
       "ForeignTable": {
         "type": "object",
         "description": "A table of a registered database, as the database lists it now.",
-        "required": ["name", "kind"],
+        "required": ["id", "name", "kind"],
         "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its name: an external table has no other id."
+          },
           "name": {
             "type": "string"
           },
@@ -29551,14 +29759,22 @@
           },
           "next_page_token": {
             "type": ["string", "null"]
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "The database has more tables than one listing holds."
           }
         }
       },
       "ForeignTableDetail": {
         "type": "object",
         "description": "One table with its columns. No column value and no value statistic is in it.",
-        "required": ["name", "kind", "columns"],
+        "required": ["id", "name", "kind"],
         "properties": {
+          "id": {
+            "type": "string",
+            "description": "Its name: an external table has no other id."
+          },
           "name": {
             "type": "string"
           },
@@ -29576,14 +29792,35 @@
           "has_primary_key": {
             "type": "boolean"
           },
-          "last_analyzed_at": {
-            "type": ["string", "null"]
-          },
           "columns": {
             "type": "array",
+            "description": "Absent for a caller without READ on the table.",
             "items": {
-              "$ref": "#/components/schemas/CatalogColumn"
+              "$ref": "#/components/schemas/ForeignColumn"
             }
+          }
+        }
+      },
+      "ForeignColumn": {
+        "type": "object",
+        "required": ["name", "type", "nullable"],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string",
+            "description": "As the database writes it."
+          },
+          "nullable": {
+            "type": "boolean"
+          },
+          "comment": {
+            "type": ["string", "null"]
+          },
+          "key_position": {
+            "type": ["integer", "null"],
+            "description": "Its place in the primary key, from 1."
           }
         }
       },
@@ -30796,7 +31033,7 @@
       "CommitItem": {
         "type": "object",
         "description": "GET /tables/{id}/commits item, newest first. Draft shapes of the catalog API: not yet in openapi.json.",
-        "required": ["id", "committed_at", "committed_by"],
+        "required": ["id", "committed_at"],
         "properties": {
           "id": {
             "type": "integer",
@@ -30810,8 +31047,12 @@
             "type": "string"
           },
           "committed_by": {
-            "type": "string",
-            "description": "Principal id (the platform's service principal for maintenance)."
+            "type": ["string", "null"],
+            "description": "The stored id of the person or service principal; null for the platform's own work."
+          },
+          "committed_by_work": {
+            "type": ["string", "null"],
+            "description": "The platform's own work that made the commit, such as catalog.branch_cleanup; null otherwise."
           },
           "operation": {
             "type": ["string", "null"],
@@ -42808,6 +43049,103 @@
             "type": "object"
           }
         ]
+      },
+      "CreateSavedQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/SavedQuery",
+            "description": "The document of version 1."
+          },
+          "name": {
+            "description": "`[a-z][a-z0-9_]*`, at most 64 characters, unique among the workspace's objects of the kind. It does\nnot change: other documents and `krishiv.yaml` name the object by it.",
+            "type": "string"
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["name", "document"],
+        "type": "object"
+      },
+      "UpdateSavedQuery": {
+        "additionalProperties": false,
+        "properties": {
+          "document": {
+            "$ref": "#/components/schemas/SavedQuery",
+            "description": "The new document, whole."
+          },
+          "note": {
+            "description": "A note for the version, at most 500 characters.",
+            "type": ["string", "null"]
+          }
+        },
+        "required": ["document"],
+        "type": "object"
+      },
+      "SavedQuery": {
+        "additionalProperties": false,
+        "description": "A saved query definition.",
+        "properties": {
+          "compute": {
+            "description": "The compute it runs on, by name; `None` uses the workspace's default.",
+            "type": ["string", "null"]
+          },
+          "description": {
+            "description": "What the query answers, in Markdown; may be empty.",
+            "type": "string"
+          },
+          "parameters": {
+            "description": "The parameters the statement reads, in the order the console shows them.",
+            "items": {
+              "$ref": "#/components/schemas/Parameter"
+            },
+            "type": "array"
+          },
+          "sql": {
+            "description": "The statement; parameters are `:name`.",
+            "type": "string"
+          },
+          "title": {
+            "description": "The title the console lists.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The document version, [`DOCUMENT_VERSION`] when written by this crate.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": ["version", "title", "sql"],
+        "type": "object"
+      },
+      "Parameter": {
+        "additionalProperties": false,
+        "description": "A named, typed parameter of a saved query.",
+        "properties": {
+          "default": {
+            "description": "The value used when none is given, as text in the type's literal form; `None` makes the parameter required.",
+            "type": ["string", "null"]
+          },
+          "name": {
+            "description": "The name, `[a-z][a-z0-9_]*`; the statement reads it as `:name` and a dashboard variable of the same name\nfills it.",
+            "type": "string"
+          },
+          "type": {
+            "$ref": "#/components/schemas/ParameterType",
+            "description": "The Spark type the value binds as."
+          }
+        },
+        "required": ["name", "type"],
+        "type": "object"
+      },
+      "ParameterType": {
+        "description": "The Spark type a parameter binds as.",
+        "enum": ["string", "long", "double", "boolean", "date", "timestamp"],
+        "type": "string",
+        "x-krishiv-open": true
       },
       "AgentSettingsAnswer": {
         "description": "`GET /w/{ws}/settings/agents`.",

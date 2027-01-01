@@ -650,22 +650,43 @@ class CatalogColumn(TypedDict):
 
 
 class CatalogCreate(TypedDict):
-    """`POST /catalogs` body: a new managed catalog of the workspace, its tables under the workspace's managed root."""
+    """`POST /catalogs` body: a new catalog of the workspace, a managed one unless `kind` says otherwise."""
 
     comment: NotRequired[Union[str, None]]
+    connection: NotRequired[Union[str, None]]
+    kind: NotRequired["NewCatalogKind"]
     name: Required[str]
+    options: NotRequired[Union["ForeignOptions", None]]
 
 
 class CatalogItem(TypedDict):
     """`GET /catalogs` item: a catalog the caller may `USE`."""
 
     comment: NotRequired[Union[str, None]]
+    connection: NotRequired[Union[str, None]]
     created_at: Required[str]
     id: Required[str]
     kind: Required[str]
     name: Required[str]
+    options: NotRequired[Union["ForeignOptions", None]]
     owner: Required[str]
+    refreshed_at: NotRequired[Union[str, None]]
     version: Required[int]
+
+
+class CatalogPatch(TypedDict):
+    """`PATCH /catalogs/{cat}` body: a JSON merge patch; a field left out is unchanged. Takes `If-Match`."""
+
+    comment: NotRequired[Union[str, None]]
+    options: NotRequired["ForeignPatch"]
+
+
+class CatalogRefresh(TypedDict):
+    """`POST /catalogs/{cat}:refresh` answer."""
+
+    generation: Required[int]
+    refreshed: Required[bool]
+    refreshed_at: Required[str]
 
 
 class CauseCount(TypedDict):
@@ -1212,6 +1233,16 @@ ConnectionOptions = TypedDict(
         "user": "NotRequired[Union[str, None]]",
     },
 )
+
+
+class ConnectionSession(TypedDict):
+    """Some sessions of a connection that are in use, or were a moment ago."""
+
+    compute: NotRequired[Union[str, None]]
+    granted_at: Required[str]
+    id: Required[str]
+    kind: Required[str]
+    slots: Required[int]
 
 
 class Connector(TypedDict):
@@ -1976,6 +2007,63 @@ class FloorReplace(TypedDict):
 
     engine_setting: Required[str]
     last_failure: NotRequired[Union[str, None]]
+
+
+class ForeignColumn(TypedDict):
+    """One column of a [`ForeignTableDetail`]."""
+
+    comment: NotRequired[Union[str, None]]
+    key_position: NotRequired[Union[int, None]]
+    name: Required[str]
+    nullable: Required[bool]
+    type: Required[str]
+
+
+class ForeignOptions(TypedDict):
+    """What a foreign catalog shows and how it reads, as `POST /catalogs` takes it, the catalog's row stores it and the
+    answers show it."""
+
+    database: Required[str]
+    schemas: NotRequired[Union[list[str], None]]
+    settings: NotRequired[dict[str, str]]
+
+
+class ForeignPatch(TypedDict):
+    """A change of a foreign catalog's options. Its database and its connection never change."""
+
+    schemas: NotRequired[Union[list[str], None]]
+    settings: NotRequired[dict[str, Union[str, None]]]
+
+
+class ForeignTable(TypedDict):
+    """One table or view of a foreign catalog, as its database has it now."""
+
+    comment: NotRequired[Union[str, None]]
+    estimated_rows: NotRequired[Union[int, None]]
+    has_primary_key: Required[bool]
+    id: Required[str]
+    kind: Required["ListedKind"]
+    name: Required[str]
+
+
+class ForeignTableDetail(TypedDict):
+    """`GET /catalogs/{cat}/schemas/{sch}/tables/{tbl}` answer."""
+
+    columns: NotRequired[list["ForeignColumn"]]
+    comment: NotRequired[Union[str, None]]
+    estimated_rows: NotRequired[Union[int, None]]
+    has_primary_key: Required[bool]
+    id: Required[str]
+    kind: Required["ListedKind"]
+    name: Required[str]
+
+
+class ForeignTableList(TypedDict):
+    """`GET /catalogs/{cat}/schemas/{sch}/tables` answer: tables of one schema of a foreign catalog, by name."""
+
+    items: Required[list["ForeignTable"]]
+    next_page_token: NotRequired["PageToken"]
+    truncated: Required[bool]
 
 
 class GitChange(TypedDict):
@@ -5177,6 +5265,8 @@ Kind: TypeAlias = Union[Literal["value", "none", "other", "idle", "not_attribute
 
 LineKind: TypeAlias = Union[Literal["same", "added", "removed"], str]
 
+ListedKind: TypeAlias = Union[Literal["table", "partitioned", "view", "materialized_view", "foreign"], str]
+
 LoadEncoding: TypeAlias = Literal["utf8", "latin1", "utf16"]
 
 LoadFormat: TypeAlias = Union["LoadFormatCsv", "LoadFormatJson", "LoadFormatParquet"]
@@ -5192,6 +5282,8 @@ McpClientId: TypeAlias = str
 McpDataTools: TypeAlias = Union[Literal["on", "metadata_only", "off"], str]
 
 NetworkAllowlistMode: TypeAlias = Union[Literal["off", "allowlist", "private_link_only"], str]
+
+NewCatalogKind: TypeAlias = Literal["managed", "foreign"]
 
 NoForecast: TypeAlias = Union[Literal["no_rate", "month_too_young", "too_little_history"], str]
 
@@ -5419,6 +5511,8 @@ __all__ = [
     "CatalogColumn",
     "CatalogCreate",
     "CatalogItem",
+    "CatalogPatch",
+    "CatalogRefresh",
     "CauseCount",
     "CdcScript",
     "CdcScriptRequest",
@@ -5479,6 +5573,7 @@ __all__ = [
     "Connection",
     "ConnectionId",
     "ConnectionOptions",
+    "ConnectionSession",
     "Connector",
     "ConnectorField",
     "ConnectorFieldType",
@@ -5585,6 +5680,12 @@ __all__ = [
     "FlagValue",
     "FlagView",
     "FloorReplace",
+    "ForeignColumn",
+    "ForeignOptions",
+    "ForeignPatch",
+    "ForeignTable",
+    "ForeignTableDetail",
+    "ForeignTableList",
     "GitChange",
     "GitConflict",
     "GitCopy",
@@ -5652,6 +5753,7 @@ __all__ = [
     "LineageUsedByAnswer",
     "LineageUsedByCoverage",
     "ListedKernel",
+    "ListedKind",
     "LoadColumn",
     "LoadEncoding",
     "LoadFormat",
@@ -5695,6 +5797,7 @@ __all__ = [
     "NetworkAllowlistTest",
     "NetworkAllowlistTested",
     "NewAlertRule",
+    "NewCatalogKind",
     "NewCredential",
     "NewFlagRule",
     "NewMailServer",
@@ -6173,6 +6276,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_failure_causes": ("GET", "/api/v1/w/{ws}/failure-causes"),
     "get_file_upload": ("GET", "/api/v1/w/{ws}/volumes/{vol}/uploads/{handle}"),
     "get_flag": ("GET", "/api/v1/org/flags/{flag}"),
+    "get_foreign_table": ("GET", "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables/{tbl}"),
     "get_git_conflict": ("GET", "/api/v1/w/{ws}/git-copies/{copy}/conflicts/{path}"),
     "get_git_copy": ("GET", "/api/v1/w/{ws}/git-copies/{copy}"),
     "get_git_operation": ("GET", "/api/v1/w/{ws}/git-copies/{copy}/operations/{operation}"),
@@ -6273,6 +6377,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_sessions": ("GET", "/api/v1/w/{ws}/computes/{compute}/sessions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
     "list_computes": ("GET", "/api/v1/w/{ws}/computes"),
+    "list_connection_sessions": ("GET", "/api/v1/w/{ws}/connections/{con}/sessions"),
     "list_connections": ("GET", "/api/v1/w/{ws}/connections"),
     "list_connectors": ("GET", "/api/v1/w/{ws}/connectors"),
     "list_context_items": ("GET", "/api/v1/w/{ws}/context"),
@@ -6284,6 +6389,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_file_versions": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}/versions"),
     "list_files": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files"),
     "list_flags": ("GET", "/api/v1/org/flags"),
+    "list_foreign_tables": ("GET", "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables"),
     "list_git_copies": ("GET", "/api/v1/w/{ws}/git-copies"),
     "list_grants": ("GET", "/api/v1/w/{ws}/grants"),
     "list_job_fires": ("GET", "/api/v1/w/{ws}/jobs/fires"),
@@ -6359,6 +6465,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "read_file": ("GET", "/api/v1/w/{ws}/volumes/{vol}/files/{path}"),
     "read_git_status": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:status"),
     "read_result_share": ("GET", "/api/v1/w/{ws}/result-shares/{share}/rows"),
+    "refresh_catalog": ("POST", "/api/v1/w/{ws}/catalogs/{cat}:refresh"),
     "regenerate_my_recovery_codes": ("POST", "/api/v1/me/credentials/recovery:regenerate"),
     "register_mcp_client": ("POST", "/api/v1/auth/clients"),
     "reinvite_person": ("POST", "/api/v1/org/people/{person}:reinvite"),
