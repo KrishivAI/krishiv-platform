@@ -817,6 +817,14 @@
   const stmt = createQuery(() => statementQuery(ws, runId));
   const s = $derived(runId !== undefined ? stmt.data : undefined);
   const busy = $derived(submitting || (runId !== undefined && !isTerminal(s?.state)));
+  // While a query waits, its compute is read again: it may fail, or wait for something before it can start.
+  const waiting = $derived(s?.state === "pending");
+  $effect(() => {
+    if (!waiting) return;
+    const queryKey = keys.usableComputes(ws);
+    const timer = setInterval(() => void client.invalidateQueries({ queryKey }), 3000);
+    return () => clearInterval(timer);
+  });
   // The history knows the end of a query too: the server sends no event for it.
   let told: string | undefined;
   $effect(() => {
@@ -1563,14 +1571,14 @@
         <span>{waitsOn.text}</span>
       {:else}
         <span class="k-badge k-badge--info">{m.running()}</span>
-        <span>{progressText(s, compute?.state)}</span>
+        <span>{progressText(s, usable.data?.items ?? [])}</span>
       {/if}
       {#if s}<span class="muted">{m.elapsed({ time })}</span>{/if}
     </p>
     <!-- Outside the status line: the engine's last log lines can be long, and are not read out on every change. -->
     {#if waitsOn?.reason}<p class="sqlx-why">{waitsOn.reason}</p>{/if}
     {#if !waitsOn || waitsOn.view.busy}
-      <progress aria-label={waitsOn?.text ?? progressText(s, compute?.state)}></progress>
+      <progress aria-label={waitsOn?.text ?? progressText(s, usable.data?.items ?? [])}></progress>
     {/if}
   </div>
 {/snippet}
