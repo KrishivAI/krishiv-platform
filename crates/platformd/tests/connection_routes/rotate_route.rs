@@ -9,6 +9,7 @@ use krishiv_platform_catalog::connections::rotation::{
     NewValue, RotatedSecrets, SealFuture, SealingKey,
 };
 use krishiv_platform_store::TenantTx;
+use sqlx::Connection as _;
 
 use super::*;
 
@@ -421,7 +422,7 @@ async fn the_answer_names_the_others_with_the_secret_that_the_caller_manages() -
     // One that they may use, whose secret no read tells them.
     let used = b.w.create(b.w.other, "orders", "main.sales.live").await?;
     assert_eq!(used.status, 201, "{}", used.body);
-    let used = ConnectionId::parse(used.body["id"].as_str().ok_or("no id")?)?.as_uuid();
+    let used = uuid_of(used.body["id"].as_str().ok_or("no id")?)?;
     b.w.grant(b.w.maker, "USE", "", "connection", used).await?;
     let told = b
         .rotation_of(b.w.maker, &b.path, json!({"value": NEW}))
