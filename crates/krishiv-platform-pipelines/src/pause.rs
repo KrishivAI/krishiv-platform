@@ -56,10 +56,12 @@ fn not_deployed() -> ApiError {
         .with_hint("Deploy it first. A deployed pipeline can be paused and resumed.")
 }
 
-/// Whether the pipeline has a deployed version. A copy that came back paused has none until its next deploy.
+/// Whether the pipeline has a deployed version. A copy that came back paused has none until its next deploy. A deploy that
+/// diverged before its last step was never live.
 async fn has_version(tx: &mut TenantTx, pipeline: Uuid) -> Result<bool, ApiError> {
     sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pipeline_versions WHERE pipeline_id = $1 AND state IN ('live', 'diverged'))",
+        "SELECT EXISTS (SELECT 1 FROM pipeline_versions WHERE pipeline_id = $1 \
+         AND (state = 'live' OR (state = 'diverged' AND deploy_step = 5)))",
     )
     .bind(pipeline)
     .fetch_one(&mut **tx)
@@ -97,7 +99,7 @@ impl Pipelines {
             return Ok(None);
         };
         let working = self.working()?;
-        cancel_waiting(tx, (subject.org_id, subject.workspace_id, id)).await?;
+        cancel_waiting(tx, id).await?;
         if let Some(job_run) = job_run {
             working.queue.cancel(tx, caller, subject, job_run).await?;
         }

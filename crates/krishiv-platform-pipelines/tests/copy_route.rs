@@ -1085,7 +1085,12 @@ async fn a_deploy_that_never_ended_does_not_come_back_with_its_copy() -> Fallibl
 
 #[tokio::test]
 async fn a_copy_that_was_paused_or_has_triggers_comes_back_paused() -> Fallible {
-    for paused in [true, false] {
+    let trigger = "INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) \
+         SELECT org_id, workspace_id, gen_random_uuid(), id, 'target_lag', '{\"seconds\": 86400}', owner_principal \
+         FROM pipelines WHERE id = $1";
+    let paused = "UPDATE pipelines SET engine_state = 'paused' WHERE id = $1";
+    let stopped = "UPDATE pipelines SET engine_state = 'stopped' WHERE id = $1";
+    for before in [&[paused][..], &[trigger], &[trigger, stopped]] {
         let orders = Orders::deployed().await?;
         orders.copy(orders.asha, &mine()).await?;
         assert_eq!(orders.ended().await?, "succeeded -");
@@ -1093,19 +1098,9 @@ async fn a_copy_that_was_paused_or_has_triggers_comes_back_paused() -> Fallible 
         let copy = PipelineId::from_uuid(id).to_string();
         orders.twin.world().changed.insert("main.sales.daily");
         orders.deploy(&copy).await?;
-        orders
-            .sql(
-                if paused {
-                    "UPDATE pipelines SET engine_state = 'paused' WHERE id = $1"
-                } else {
-                    "INSERT INTO pipeline_triggers (org_id, workspace_id, id, pipeline_id, kind, spec, created_by) \
-                     SELECT org_id, workspace_id, gen_random_uuid(), id, 'target_lag', \
-                     '{\"seconds\": 86400}', owner_principal FROM pipelines \
-                     WHERE id = $1"
-                },
-                id,
-            )
-            .await?;
+        for statement in before {
+            orders.sql(statement, id).await?;
+        }
         let app = orders.app(orders.asha)?;
         let gone = send(&app, "DELETE", &orders.at(&copy, ""), None).await?;
         assert_eq!(gone.status, StatusCode::NO_CONTENT, "{}", gone.body);

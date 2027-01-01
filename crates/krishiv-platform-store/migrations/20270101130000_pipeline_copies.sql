@@ -45,13 +45,18 @@ CREATE INDEX pipelines_copies_end ON pipelines (expires_at) WHERE copy_of IS NOT
 ALTER TABLE schemas ADD COLUMN copy_of uuid;
 -- The dataset's table in the live version. `table_id` is the newest deploy's, which binds its tables before it is live.
 ALTER TABLE pipeline_datasets ADD COLUMN live_table_id uuid;
--- Not where a deploy is open: nothing says which of its tables it has bound. The next version that is live fills it.
+-- A deploy binds its tables after step 3. So not where one is open from there on, or was replaced there by a deploy that
+-- is not live: nothing says which tables it has bound. The next version that is live fills it.
 -- The owner of the tables is held to the policies too (FORCE) and names no workspace here.
 ALTER TABLE pipeline_datasets NO FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_versions NO FORCE ROW LEVEL SECURITY;
 UPDATE pipeline_datasets d SET live_table_id = d.table_id
     WHERE d.retired_at IS NULL AND NOT EXISTS (SELECT 1 FROM pipeline_versions v WHERE v.org_id = d.org_id
-        AND v.workspace_id = d.workspace_id AND v.pipeline_id = d.pipeline_id AND v.state = 'pending');
+        AND v.workspace_id = d.workspace_id AND v.pipeline_id = d.pipeline_id
+        AND (v.state = 'pending' AND v.deploy_step >= 3 OR v.state = 'superseded' AND v.deploy_step IN (3, 4)
+            AND NOT EXISTS (SELECT 1 FROM pipeline_versions l WHERE l.org_id = v.org_id
+                AND l.workspace_id = v.workspace_id AND l.pipeline_id = v.pipeline_id AND l.state = 'live'
+                AND l.number > v.number)));
 ALTER TABLE pipeline_versions FORCE ROW LEVEL SECURITY;
 ALTER TABLE pipeline_datasets FORCE ROW LEVEL SECURITY;
 CREATE INDEX schemas_copies ON schemas (org_id, workspace_id, copy_of) WHERE copy_of IS NOT NULL;

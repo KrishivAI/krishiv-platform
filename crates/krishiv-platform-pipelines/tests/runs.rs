@@ -98,6 +98,9 @@ struct Held {
 #[derive(Clone, Default)]
 struct Work(Arc<Mutex<Shop>>);
 
+/// How many datasets are held.
+const HELD: &str = "SELECT count(*)::text FROM dataset_holds";
+
 fn no_answer() -> ApiError {
     ApiError::new(ErrorCode::Unavailable, "The engine does not answer.")
 }
@@ -393,6 +396,17 @@ impl Running {
         assert_eq!(self.step(job_run).await?, Progress::Running, "started");
         assert_eq!(self.last("state").await?, "running");
         Ok(job_run)
+    }
+
+    /// Has the engine answer the run that it takes none yet, so that it waits again with its datasets chosen.
+    async fn put_off(&self, job_run: Uuid) -> Fallible {
+        self.work.shop().not_yet = true;
+        assert_eq!(self.step(job_run).await?, Progress::Running, "resolved");
+        assert!(self.work.shop().asks.is_empty());
+        assert!(matches!(self.step(job_run).await?, Progress::Waiting(_)));
+        assert_eq!(self.work.shop().asks.len(), 1, "the engine was asked");
+        assert_eq!(self.last("state").await?, "waiting");
+        Ok(())
     }
 
     async fn step(&self, job_run: Uuid) -> Fallible<Progress> {
@@ -751,8 +765,7 @@ async fn a_copy_past_its_end_date_starts_nothing_until_it_is_extended() -> Falli
 async fn a_run_that_waits_when_its_copy_ends_is_never_started() -> Fallible {
     let it = Running::new().await?;
     let job_run = it.queued().await?;
-    it.work.shop().not_yet = true;
-    it.step(job_run).await?;
+    it.put_off(job_run).await?;
     let asked = it.work.shop().asks.len();
     it.past_its_end().await?;
     it.work.shop().not_yet = false;
@@ -784,6 +797,52 @@ async fn a_copy_ends_though_a_run_of_it_waits_and_not_while_one_is_under_way() -
     assert_eq!(swept.ended, [copy]);
     assert_eq!(it.work.shop().cancelled, [waits]);
     assert_eq!(it.last("state").await?, "cancelled");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_the_engine_put_off_is_cancelled_with_its_datasets() -> Fallible {
+    // Its copy ends, its pipeline is paused, or somebody stops it.
+    for how in ["end", ":pause", ":stop"] {
+        let it = Running::new().await?;
+        let waits = it.queued().await?;
+        it.put_off(waits).await?;
+        assert_eq!(it.datasets().await?, ["orders queued"]);
+        assert_eq!(it.texts(HELD).await?, ["1"]);
+        if how == "end" {
+            let copy = it.pipeline().await?;
+            it.past_its_end().await?;
+            let swept = it.pipelines.sweep_copies().await;
+            let swept = swept.map_err(|e| e.message().to_owned())?;
+            assert_eq!(swept.ended, [copy]);
+        } else {
+            let answer = it.call(how).await?;
+            assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        }
+        assert_eq!(it.work.shop().cancelled, [waits], "{how}");
+        assert_eq!(it.last("state").await?, "cancelled", "{how}");
+        assert_eq!(it.datasets().await?, ["orders cancelled"], "{how}");
+        assert_eq!(it.texts(HELD).await?, ["0"], "{how}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_paused_pipeline_is_not_resumed_on_a_deploy_that_was_never_live() -> Fallible {
+    let it = Running::new().await?;
+    assert_eq!(it.call(":pause").await?.status, StatusCode::OK);
+    it.sql("UPDATE pipeline_versions SET state = 'diverged', deploy_step = 3 WHERE state = 'live'")
+        .await?;
+    let early = it.call(":resume").await?;
+    assert_eq!(early.status, StatusCode::CONFLICT, "{}", early.body);
+    assert_eq!(early.class(), NOT_DEPLOYED);
+
+    // One that was live before the engine went another way counts.
+    it.sql("UPDATE pipeline_versions SET deploy_step = 5 WHERE state = 'diverged'")
+        .await?;
+    let resumed = it.call(":resume").await?;
+    assert_eq!(resumed.status, StatusCode::OK, "{}", resumed.body);
+    assert_eq!(resumed.body["state"], "active");
     Ok(())
 }
 

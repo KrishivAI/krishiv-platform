@@ -194,8 +194,8 @@ impl Pipelines {
     }
 
     /// Brings a deleted copy back with its id, folder and schemas, on the version that runs now.
-    /// What it builds stays as it was where the call chooses nothing. One that was paused or has triggers is paused, so
-    /// that a deploy starts nothing by itself.
+    /// What it builds stays as it was where the call chooses nothing. One that was paused or has triggers is paused,
+    /// also a stopped one, whose triggers would fire: a deploy starts nothing by itself.
     async fn bring_back(
         &self,
         tx: &mut TenantTx,
@@ -234,8 +234,9 @@ impl Pipelines {
             .await?;
         sqlx::query(
             "UPDATE pipelines SET deleted_at = NULL, deleted_by = NULL, version = version + 1, updated_at = now(), \
-             engine_state = CASE WHEN engine_state IN ('paused', 'stopped') THEN engine_state \
-             WHEN EXISTS (SELECT 1 FROM pipeline_triggers t WHERE t.pipeline_id = pipelines.id) THEN 'paused' END, \
+             engine_state = CASE WHEN engine_state = 'paused' \
+             OR EXISTS (SELECT 1 FROM pipeline_triggers t WHERE t.pipeline_id = pipelines.id) THEN 'paused' \
+             WHEN engine_state = 'stopped' THEN 'stopped' END, \
              current_version_id = $2, base_version = $3, \
              sampled = CASE WHEN $4 = '{}'::jsonb AND $5::jsonb IS NULL THEN sampled ELSE $5 END, \
              selection = CASE WHEN $4 = '{}'::jsonb THEN selection ELSE $4 END WHERE id = $1",
