@@ -16,5 +16,6 @@ pagePictures([
     part: "#db-history .k-diff >> nth=0",
     overrides: historyPage(),
   },
+  { name: "dashboard-change", path: `${SALES_PAGE}?change=1`, ready: "Sales", at: NOW, overrides: editPage() },
   { name: "dashboard-edit", path: `${SALES_PAGE}/edit`, ready: "Edit Sales", at: NOW, overrides: editPage() },
 ]);

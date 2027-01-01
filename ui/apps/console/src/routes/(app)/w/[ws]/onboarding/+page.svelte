@@ -17,6 +17,7 @@
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/onboarding.ts";
+  import * as sampleText from "#lib/i18n/gen/sample.ts";
   import * as st from "#lib/i18n/gen/states.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { consolePath } from "#lib/nav.ts";
@@ -161,7 +162,7 @@
 {#snippet notes()}
   <p>{m.installedBody()}</p>
   <p>{m.agentOther()}</p>
-  <p>{m.sampleNote()}</p>
+  <p>{sampleText.sampleNote()}</p>
   <p>{m.dismissNote()}</p>
 {/snippet}
 
@@ -245,10 +246,10 @@
                 {step.at ? m.stepDone({ time: when(step.at) }) : m.stepDoneNoTime()}
               </span>
             {:else if step.step === "data_connected" && !shown && sampleState === "installing"}
-              <span class="k-badge" role="status">{m.sampleInstalling()}</span>
+              <span class="k-badge" role="status">{sampleText.sampleInstalling()}</span>
             {:else if step.step === "data_connected" && !shown && (sampleState === "failed" || sample.isError)}
               <!-- A closed step does not hide that its loading failed. -->
-              <span class="k-badge k-badge--err" role="alert">{m.sampleFailed()}</span>
+              <span class="k-badge k-badge--err" role="alert">{sampleText.sampleFailed()}</span>
             {:else}
               <span class="k-badge">{m.stepNotDone()}</span>
             {/if}
@@ -273,27 +274,29 @@
                 <p>{m.dataBody()}</p>
                 <div class="stack">
                   {#if sampleState === "installed"}
-                    <p role="status"><Icon name="check" small /> {m.sampleInstalled()}</p>
+                    <p role="status"><Icon name="check" small /> {sampleText.sampleInstalled()}</p>
                   {:else if sampleState === "installing"}
-                    <p role="status" aria-busy="true">{m.sampleInstalling()}</p>
+                    <p role="status" aria-busy="true">{sampleText.sampleInstalling()}</p>
                   {:else}
                     {#if sample.isError}
                       <!-- The API's answer (class, message, support id): a 403 or 429 is not fixed by a retry. -->
-                      <ErrorState error={sample.error} title={m.sampleFailed()} />
+                      <ErrorState error={sample.error} title={sampleText.sampleFailed()} />
                     {:else if sampleState === "failed"}
                       <div class="k-callout k-callout--err" role="alert">
                         <Icon name="err" />
-                        <p>{m.sampleFailed()}</p>
+                        <p>{sampleText.sampleFailed()}</p>
                       </div>
                     {/if}
                     {#if asking}
                       <Loading lines={1} />
                     {:else if sampleRefused(caps.data)}
-                      <p class="help">{m.sampleNoRight()}</p>
+                      <p class="help">{sampleText.sampleNoRight()}</p>
                     {:else}
                       <div>
                         <button class="k-btn" class:k-btn--primary={!allDone} onclick={() => sample.mutate()}>
-                          {sampleState === "failed" || sample.isError ? m.sampleRetry() : m.sampleLoad()}
+                          {sampleState === "failed" || sample.isError
+                            ? sampleText.sampleRetry()
+                            : sampleText.sampleLoad()}
                         </button>
                       </div>
                     {/if}
@@ -310,7 +313,9 @@
               {:else if step.step === "first_query"}
                 <p>{m.queryBody()}</p>
                 {@render copyable(SAMPLE_QUERY, m.queryTitle())}
-                <div><a class="k-btn" class:k-btn--primary={!allDone} href={`${base}/sql`}>{m.queryEditor()}</a></div>
+                <div>
+                  <a class="k-btn" class:k-btn--primary={!allDone} href={`${base}/sql`}>{sampleText.queryEditor()}</a>
+                </div>
               {/if}
             </div>
           {/if}

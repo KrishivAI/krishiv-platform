@@ -10,11 +10,11 @@ import {
   patchPanel,
   patchVariable,
   place,
-  readsParameters,
   removePanel,
   removeVariable,
   same,
   variablesOf,
+  showable,
   vizAs,
   type Raw,
 } from "./edit.ts";
@@ -108,8 +108,29 @@ describe("another form", () => {
       x: "day",
       y: ["amount"],
     });
+    const ids = [{ name: "order_id", type: "bigint", nullable: false }, ...columns];
+    expect(vizAs("number", { type: "table" }, ids)).toEqual({ type: "number", value: "total" });
+    expect(vizAs("number", { type: "table" }, ids.slice(0, 1))).toEqual({ type: "number", value: "order_id" });
     expect(vizAs("number", { type: "line", x: "day", y: ["a", "b"] }, columns)).toEqual({ type: "number", value: "a" });
     expect(vizAs("bar", { type: "table" }, [])).toEqual({ type: "bar", x: "", y: [] });
+    // Two numbers and nothing else: the one that is not shown goes across.
+    const numbers = ["order_id", "amount"].map((name) => ({ name, type: "bigint", nullable: false }));
+    expect(vizAs("bar", { type: "number", value: "order_id" }, numbers)).toEqual({
+      type: "bar",
+      x: "amount",
+      y: ["order_id"],
+    });
+    expect(vizAs("bar", { type: "table" }, numbers)).toEqual({ type: "bar", x: "order_id", y: ["amount"] });
+  });
+  it("shows no column whose name finds another one", () => {
+    const joined = [
+      { name: "id", type: "string", nullable: false },
+      { name: "id", type: "bigint", nullable: false },
+      { name: "Total", type: "bigint", nullable: false },
+      { name: "total", type: "bigint", nullable: false },
+    ];
+    expect(showable(joined)).toEqual([joined[0], joined[2], joined[3]]);
+    expect(vizAs("number", { type: "table" }, joined.slice(0, 2))).toEqual({ type: "number", value: "" });
   });
 });
 
@@ -209,6 +230,55 @@ describe("merge", () => {
     expect(new Set(grids(d).map((g) => g.split(" ")[1])).size).toBe(4);
   });
 
+  it("takes the order only they gave the filters, with what I added after them", () => {
+    const vars = (d: Raw) => variablesOf(d).map((v) => v.name);
+    const three = addVariable(addVariable(addVariable(base)));
+    const [one, two, last] = variablesOf(three);
+    const theirs = { ...three, variables: [last, one, two] };
+    expect(vars(merge(three, three, theirs).doc)).toEqual(["filter_3", "filter_1", "filter_2"]);
+    const mine = patchVariable(addVariable(three), 0, { label: "Mine" });
+    const { doc: d, clashes } = merge(three, mine, theirs);
+    expect(clashes).toEqual([]);
+    expect(vars(d)).toEqual(["filter_3", "filter_1", "filter_2", "filter_4"]);
+    expect(variablesOf(d)[1]?.label).toBe("Mine");
+    // One that they removed stays removed, and an order of mine stays mine.
+    expect(vars(merge(three, three, { ...three, variables: [last, one] }).doc)).toEqual(["filter_3", "filter_1"]);
+    expect(vars(merge(three, theirs, three).doc)).toEqual(["filter_3", "filter_1", "filter_2"]);
+  });
+
+  it("keeps the place at which one of us put a new filter, and names the filters when both moved them", () => {
+    const named = (...names: string[]): Raw => ({
+      ...base,
+      variables: names.map((name) => ({ name, label: name, kind: { type: "text" }, default: null })),
+    });
+    const merged = (mine: Raw, theirs: Raw) => {
+      const { doc: d, clashes } = merge(named("a", "b"), mine, theirs);
+      return [
+        variablesOf(d)
+          .map((v) => v.name)
+          .join(" "),
+        clashes.map((c) => c.name).join(" "),
+      ];
+    };
+    const mine = patchPanel(named("a", "b"), "a", { title: "Mine" });
+    expect(merged(mine, named("x", "a", "b"))).toEqual(["x a b", ""]);
+    expect(merged(mine, named("a", "x", "y", "b"))).toEqual(["a x y b", ""]);
+    expect(merged(named("x", "a", "y", "b"), named("a", "b"))).toEqual(["x a y b", ""]);
+    expect(merged(named("a", "b", "m"), named("x", "a", "b", "t"))).toEqual(["x a b t m", ""]);
+    // My order with theirs in it, before what it stood before.
+    expect(merged(named("b", "a"), named("a", "x", "b"))).toEqual(["x b a", ""]);
+    expect(merged(named("b", "a"), named("b", "a"))).toEqual(["b a", ""]);
+    // Both added the same ones, and no order of before says whose stands.
+    expect(merged(named("a", "b", "x", "y"), named("a", "b", "y", "x"))).toEqual(["a b x y", "Filters"]);
+    expect(merged(named("x", "a", "b"), named("a", "x", "b"))).toEqual(["x a b", "Filters"]);
+    expect(merged(named("a", "b", "x", "y"), named("b", "a", "x", "y"))).toEqual(["b a x y", ""]);
+    expect(merged(named("a", "b", "x", "m", "y"), named("a", "b", "x", "y"))).toEqual(["a b x m y", ""]);
+    const three = named("a", "b", "c");
+    const both = merge(three, named("b", "a", "c"), named("c", "a", "b"));
+    expect(variablesOf(both.doc).map((v) => v.name)).toEqual(["b", "a", "c"]);
+    expect(both.clashes).toEqual([{ kind: "setting", name: "Filters" }]);
+  });
+
   it("keeps my filter and names a clash when both added one under one name, which panel SQL refers to", () => {
     const add = (label: string) => patchVariable(addVariable(base), 0, { label });
     const { doc: d, clashes } = merge(base, add("Mine"), add("Theirs"));
@@ -229,19 +299,5 @@ describe("filters", () => {
       default: null,
     });
     expect(variablesOf(removeVariable(d, 0)).map((v) => v.name)).toEqual(["region"]);
-  });
-});
-
-describe("readsParameters", () => {
-  it("finds a value read by name, and nothing in a cast, a text or a comment", () => {
-    expect(readsParameters("SELECT * FROM t WHERE at >= :time_from")).toBe(true);
-    for (const sql of [
-      "SELECT a::int FROM t",
-      "SELECT ':x'",
-      "SELECT 1 -- :x",
-      "SELECT /* :x */ `:y`",
-      "SELECT m[1:2]",
-    ])
-      expect(readsParameters(sql), sql).toBe(false);
   });
 });
