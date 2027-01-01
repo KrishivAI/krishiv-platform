@@ -138,7 +138,7 @@ pub enum AskError {
     /// No such compute in this workspace (or it has no claim row), or, for a stop, it is deleted.
     #[error("no such compute")]
     NotFound,
-    /// A `:restart` of a compute that should not run.
+    /// A `:restart` of a compute that should not run, or a statement that is not to start one.
     #[error("{STOPPED}")]
     NotRunning,
     /// The queue of starts is full (K2.2): the system's refusal, not a cause of the compute's.

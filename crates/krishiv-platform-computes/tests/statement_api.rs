@@ -31,16 +31,16 @@ use krishiv_platform_api::statement_start::{
 };
 use krishiv_platform_api::task_session::{OpenAnswer, TaskSession, TaskSessions as _};
 use krishiv_platform_api::{
-    ApiRouter, Caller, CapScope, FrameConfig, Listener, RouteEntry, RouteTable, TokenCap,
-    TraceContext, trace,
+    ApiRouter, Caller, CallerToken, CapScope, FrameConfig, Listener, RouteEntry, RouteTable,
+    TokenCap, TraceContext, trace,
 };
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
     self, CancelAnswer, Column, ConnectEngine, ConnectSessions, EngineFailure, KEEP_EVERY,
     NO_COLUMNS, NOT_FINISHED, NoAnswer, PAGE_GONE, Page, PageLimits, PageRead, Progress,
-    ResultTypes, RunDecision, START_GONE, StatementAccess, StatementApi, StatementEngine,
-    Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
+    RefusalRecord, RestsOn, ResultTypes, RunDecision, START_GONE, StatementAccess, StatementApi,
+    StatementEngine, Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
 };
 use krishiv_platform_computes::statements::{
     self, MEMBER_LOST, NOT_RUN, OUTCOME_UNKNOWN, Owner, RESUBMIT_WINDOW, RESULT_LIFE,
@@ -55,7 +55,7 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::Clock as _;
 use krishiv_platform_types::{
-    ApiError, ComputeId, PlatformId, StatementId, SupportId, WorkspaceId,
+    ApiError, ComputeId, ErrorCode, PlatformId, StatementId, SupportId, TokenId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -267,23 +267,39 @@ impl AccessCheck for Gate {
 
 /// `RUN` by compute: absent means allowed.
 #[derive(Default)]
-struct Access(Mutex<HashMap<Uuid, RunDecision>>);
+struct Access {
+    decisions: Mutex<HashMap<Uuid, RunDecision>>,
+    rests: Rests,
+}
+
+fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What a request rested on, and whether it still holds: the answer when it ended, and each time it was asked.
+#[derive(Default)]
+struct Rests {
+    ended: Mutex<Option<ErrorCode>>,
+    asked: Mutex<Vec<(RestsOn, RefusalRecord)>>,
+}
+
+impl Rests {
+    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<ApiError> {
+        held(&self.asked).push((rests.clone(), record));
+        held(&self.ended).map(|code| ApiError::new(code, "ended"))
+    }
+}
 
 impl Access {
     fn decided(&self, compute_id: Uuid) -> RunDecision {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        held(&self.decisions)
             .get(&compute_id)
             .cloned()
             .unwrap_or(RunDecision::Allowed { may_write: false })
     }
 
     fn now(&self, compute_id: Uuid, decision: RunDecision) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(compute_id, decision);
+        held(&self.decisions).insert(compute_id, decision);
     }
 }
 
@@ -306,8 +322,20 @@ impl StatementAccess for Access {
         &'a self,
         _owner: &'a Owner,
         compute_id: Uuid,
+        _record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
         Box::pin(async move { Ok(self.decided(compute_id)) })
+    }
+
+    fn still_rests<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        rests: &'a RestsOn,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+        let ended = self.rests.still(rests, record);
+        Box::pin(async move { Ok(ended) })
     }
 
     fn record_hidden<'a>(
@@ -370,6 +398,10 @@ async fn authenticate(mut request: Request, next: Next) -> Response {
             scope,
             workspaces: Vec::new().into(),
         });
+    }
+    if let Some(token) = header_id(&request, "x-test-token") {
+        let token = CallerToken(TokenId::from_uuid(token));
+        request.extensions_mut().insert(token);
     }
     next.run(request).await
 }
@@ -969,6 +1001,41 @@ async fn a_token_without_the_scope_write_runs_statements_that_only_read() -> Tes
         let response = w.app.clone().oneshot(cancel).await?;
         assert_eq!(response.status(), StatusCode::OK, "{scope}");
     }
+    Ok(())
+}
+
+/// A request with `read_only` cannot write, whatever its caller may do: the engine refuses it, and the member is not
+/// asked whether it takes writes. The same key without the field is another request.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_request_that_only_reads_cannot_write() -> TestResult {
+    let w = World::new("stmtreadonly").await?;
+    serving(&w).await?;
+    w.access
+        .0
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
+    {
+        let mut script = w.engine.script();
+        script.takes_writes = true;
+        script.refuse_writes_that_only_read = true;
+    }
+    let request = |read_only: Value| json!({"text": "INSERT INTO t VALUES (1)", "compute": "ETL", "wait_timeout": SETTLE_WAIT, "read_only": read_only});
+    let (status, body) = w.run(request(json!(true)), Some("same")).await?;
+    assert_eq!((status, &body["state"]), (StatusCode::OK, &json!("failed")));
+    assert_eq!(body["error"]["class"], "TEST_WRITE_IN_READ_ONLY", "{body}");
+    {
+        let script = w.engine.script();
+        let modes: Vec<_> = script.submitted.iter().map(|s| s.target.mode).collect();
+        assert_eq!((modes, script.modes_asked), (vec![SessionMode::Read], 0));
+    }
+    let (status, body) = w.run(request(json!(false)), Some("same")).await?;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body}");
+    assert_eq!(body["error"]["code"], "idempotency_mismatch");
+    // Anything but true or false is refused, not read as false.
+    let (status, body) = w.run(request(json!("yes")), None).await?;
+    assert!(status.is_client_error(), "{status}: {body}");
+    assert_eq!(w.engine.script().submitted.len(), 1);
     Ok(())
 }
 
@@ -1602,6 +1669,52 @@ async fn a_statement_whose_owner_may_not_run_any_more_when_the_compute_serves_di
         let (_, member_id, ..) = w.stored(&id).await?;
         assert_eq!(member_id, None, "{label}");
         assert!(w.engine.script().submitted.is_empty(), "{label}");
+    }
+    Ok(())
+}
+
+/// The API token a statement came with is read again too: once it ended, the statement is sent to nobody. A statement
+/// of a signed-in person names nothing to read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_whose_token_ended_while_the_compute_started_did_not_run() -> TestResult {
+    let token = Uuid::from_u128(5);
+    for (label, sent, ended, state) in [
+        ("stmttokend", Some(token), true, "failed"),
+        ("stmttoklive", Some(token), false, "running"),
+        ("stmttoknone", None, true, "running"),
+    ] {
+        let w = World::new(label).await?;
+        w.engine.script().progress = Some(Progress::Running);
+        let mut request = Request::post(format!("/api/v1/w/{}/statements", w.ws()))
+            .header("x-test-org", w.key.org_id.to_string())
+            .header("x-test-principal", w.principal.to_string())
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(token) = sent {
+            request = request.header("x-test-token", token.to_string());
+        }
+        let request = request.body(Body::from(select("SELECT 1").to_string()))?;
+        let response = w.app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{label}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let id = id_of(&serde_json::from_slice(&body)?)?;
+        *held(&w.access.rests.ended) = ended.then_some(ErrorCode::Unauthenticated);
+        serving(&w).await?;
+        let body = w.state_until(&id, |b| b["state"] == state).await?;
+        let refused = state == "failed";
+        assert_eq!(w.engine.script().submitted.is_empty(), refused, "{label}");
+        if refused {
+            assert_eq!(class_of(&body), Some(RUN_REFUSED), "{body}");
+            w.tasks_ended().await?;
+        }
+        let named = sent.map(|token| {
+            let rests = RestsOn {
+                token: Some(CallerToken(TokenId::from_uuid(token))),
+                ..RestsOn::default()
+            };
+            (rests, RefusalRecord::Decision)
+        });
+        let asked = held(&w.access.rests.asked).clone();
+        assert_eq!(asked, Vec::from_iter(named), "{label}");
     }
     Ok(())
 }
@@ -2925,6 +3038,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
     let request = |compute| StartStatements {
         workspace_id: w.key.workspace_id,
         compute,
+        only_running: false,
         recorder: &recorder,
         statements: ["SELECT :a", "SELECT 2"]
             .map(|text| StartStatement {
@@ -2994,6 +3108,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
     let write = StartStatements {
         workspace_id: w.key.workspace_id,
         compute: Some("etl"),
+        only_running: false,
         recorder: &recorder,
         statements: vec![StartStatement {
             text: "INSERT INTO t VALUES (1)".to_owned(),
@@ -3034,6 +3149,7 @@ async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
     let request = StartStatements {
         workspace_id: w.key.workspace_id,
         compute: Some("etl"),
+        only_running: false,
         recorder: &recorder,
         statements: vec![StartStatement {
             text: "SELECT 1".to_owned(),
@@ -3046,6 +3162,52 @@ async fn a_stopped_compute_refuses_each_statement_started() -> TestResult {
         .map(|s| s.as_ref().err().and_then(ApiError::class))
         .collect();
     assert_eq!(classes, [Some("KRISHIV_COMPUTE_STOPPED")]);
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_only_for_a_running_compute_does_not_start_it() -> TestResult {
+    let w = World::new("stmtapionlyrun").await?;
+    let api = StatementApi::new(
+        w.db.store.clone(),
+        w.access.clone(),
+        w.engine.clone(),
+        w.clock.clone(),
+    );
+    let caller = Caller {
+        org_id: w.key.org_id,
+        principal_id: w.principal,
+    };
+    let recorder = Recorder::default();
+    let request = |only_running| StartStatements {
+        workspace_id: w.key.workspace_id,
+        compute: Some("etl"),
+        only_running,
+        recorder: &recorder,
+        statements: vec![StartStatement {
+            text: "SELECT 1".to_owned(),
+            parameters: Parameters::None,
+        }],
+    };
+    let class = |started: &[Result<_, ApiError>]| {
+        let error = started.first().and_then(|s| s.as_ref().err());
+        error.and_then(ApiError::class).map(str::to_owned)
+    };
+    let not_run = Some("KRISHIV_STATEMENT_NOT_RUN".to_owned());
+
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), not_run);
+    assert_eq!(desired(&w).await?, "stopped");
+    // Without the flag the same statement asks for the start; one that comes while it waits is still refused.
+    let started = api.start(&caller, request(false)).await?;
+    assert_eq!(class(&started), None);
+    assert_eq!(desired(&w).await?, "queued");
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), not_run);
+
+    serving(&w).await?;
+    let started = api.start(&caller, request(true)).await?;
+    assert_eq!(class(&started), None);
     Ok(())
 }
 

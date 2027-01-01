@@ -560,7 +560,13 @@ async fn the_servers_password_rounds_are_limited() -> TestResult {
         rounds,
         limit: 100_000,
     };
+    let too_few = |rounds| ConnectError::TooFewRounds {
+        rounds,
+        limit: 4_096,
+    };
     for (text, expected) in [
+        ("r=x,s=AAAA,i=1", too_few(1)),
+        ("r=x,s=AAAA,i=4095", too_few(4_095)),
         ("r=x,s=AAAA,i=100001", too_many(100_001)),
         ("r=x,s=AAAA,i=4294967295", too_many(4_294_967_295)),
         ("r=x,s=AAAA,i=99999999999999999999999", too_many(u64::MAX)),

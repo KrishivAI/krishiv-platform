@@ -25,8 +25,9 @@ use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::start_row::{NotRenewed, renew};
 use super::{
-    Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RunDecision, RunRequest, StatementApi,
-    StatementBody, body, caller, internal, invalid, store_internal, wait, workspace,
+    Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RefusalRecord, RestsOn, RunDecision,
+    RunRequest, StatementApi, StatementBody, body, caller, internal, invalid, store_internal, wait,
+    workspace,
 };
 use crate::claims::ComputeKey;
 use crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED;
@@ -34,12 +35,13 @@ use crate::refusal::GateRefusal;
 use crate::start::{AskError, AskedStart, Outside};
 use crate::statement_history::keep_error;
 use crate::statements::{
-    self, End, ErrorDetail, Inserted, NewStatement, NotRun, OUTCOME_UNKNOWN,
+    self, End, ErrorDetail, Inserted, NOT_RUN, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, RESUBMIT_WINDOW, Statement, StatementError,
     StatementState, Submitting, Unsubmitted, Waiting,
 };
 
-/// `POST /api/v1/w/{ws}/statements`. With a token, only the scope `write` lets the statement write.
+/// `POST /api/v1/w/{ws}/statements`. A request with `read_only` cannot write; with a token, only the scope `write` lets
+/// the statement write.
 pub(super) async fn run(
     State(api): State<StatementApi>,
     caught: Caught,
@@ -69,7 +71,8 @@ pub(super) async fn run(
     let key = idempotency_key(&headers)?;
 
     let compute = allowed(&api, &caller, &recorder, workspace_id, &request.compute).await?;
-    let only_reads = cap.is_some_and(|Extension(cap)| cap.scope != CapScope::Write);
+    let only_reads =
+        request.read_only || cap.is_some_and(|Extension(cap)| cap.scope != CapScope::Write);
     let request_hash = request_hash(&request, compute.id, only_reads);
     let row = begin(
         &api,
@@ -83,6 +86,7 @@ pub(super) async fn run(
             parameters,
             query_tag: request.query_tag,
             only_reads,
+            only_running: false,
         },
     )
     .await?;
@@ -106,6 +110,8 @@ pub(super) struct Allowed {
     outside: Outside,
     /// The caller's statements may write.
     may_write: bool,
+    /// What else the request rests on.
+    rests: RestsOn,
 }
 
 impl Allowed {
@@ -116,6 +122,7 @@ impl Allowed {
             owner: self.owner,
             outside: self.outside,
             may_write: self.may_write,
+            rests: self.rests,
         }
     }
 }
@@ -172,6 +179,10 @@ pub(super) async fn allowed(
         owner,
         outside,
         may_write,
+        rests: RestsOn {
+            token: recorder.token(),
+            ..RestsOn::default()
+        },
     })
 }
 
@@ -193,6 +204,8 @@ pub(super) struct NewRun {
     pub(super) query_tag: Option<String>,
     /// Whether it only reads, whatever its owner may: its session is then never one that writes.
     pub(super) only_reads: bool,
+    /// Whether it is refused where it would start its compute.
+    pub(super) only_running: bool,
 }
 
 /// Commits the statement's row and hands its submit to a task of its own; the row, or the gate's refusal.
@@ -247,6 +260,8 @@ pub(super) async fn begin(
         schema: run.schema,
         parameters: run.parameters,
         may_write: new.may_write,
+        only_running: run.only_running,
+        rests: allowed.rests.clone(),
     };
     go_on(api, owner, allowed.outside, &row, text, now).await?;
     Ok(row)
@@ -264,6 +279,10 @@ pub(super) struct RunText {
     pub(super) parameters: Parameters,
     /// Whether it may write.
     pub(super) may_write: bool,
+    /// What the request rests on besides the owner's `RUN`.
+    pub(super) rests: RestsOn,
+    /// Whether it is refused where it would start its compute.
+    pub(super) only_running: bool,
 }
 
 /// A committed row's way on: the start gate, then its submit in a task of its own. A refusal ends the row and is the
@@ -284,9 +303,16 @@ pub(super) async fn go_on(
             workspace_id: owner.workspace_id,
             compute_id: row.compute_id,
         };
-        match statements::start_for_statement(&api.store, &compute, &outside, &api.admission).await
-        {
-            Ok(_) => {
+        let asked = if run.only_running {
+            statements::serves_statements(&api.store, &compute, &outside).await
+        } else {
+            statements::start_for_statement(&api.store, &compute, &outside, &api.admission)
+                .await
+                .map(|_| ())
+        };
+        match asked {
+            Ok(()) => {
+                // The task waits and never asks for a start: a compute that stops now ends the row.
                 let task = Task {
                     api: api.clone(),
                     owner: *owner,
@@ -299,6 +325,7 @@ pub(super) async fn go_on(
                     parameters: run.parameters,
                     trace: trace::current(),
                     may_write: run.may_write,
+                    rests: run.rests,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -367,8 +394,18 @@ pub(super) async fn go_on(
                 }
             }
             Err(AskError::Store(e)) => return Err(store_internal(e)),
-            // Only a `:restart` answers it.
-            Err(AskError::NotRunning) => return Err(internal(crate::start::STOPPED)),
+            Err(AskError::NotRunning) => {
+                statements::not_run(&api.store, owner, row.id, NotRun::NoMember, now)
+                    .await
+                    .map_err(store_internal)?;
+                return Err(HttpError(
+                    ApiError::new(
+                        ErrorCode::NotReady,
+                        "The compute does not run, and the statement was not to start it: it did not run.",
+                    )
+                    .with_class(NOT_RUN, None),
+                ));
+            }
         }
     }
     Ok(())
@@ -394,8 +431,8 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, HttpError> {
 
 /// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema, and the parameters
 /// and the tag as sent (each only when there is one, so a request without any hashes as it did before they were
-/// taken). The wait is not part of it (a repeat may wait another time). A token that only reads is: a repeat with a
-/// token of another scope is another request, never the first one run in the other mode.
+/// taken). The wait is not part of it (a repeat may wait another time). That it only reads is, by its `read_only` or its
+/// token's scope: a repeat that may write is another request, never the first one run in the other mode.
 fn request_hash(request: &RunRequest, compute_id: Uuid, only_reads: bool) -> [u8; 32] {
     let mut canonical = serde_json::json!({
         "text": request.text,
@@ -485,6 +522,8 @@ struct Task {
     /// The owner's statements may write (the decision of this request), and this one was not started as one that
     /// only reads.
     may_write: bool,
+    /// What the request rests on besides the owner's `RUN`.
+    rests: RestsOn,
     text: String,
     catalog: Option<String>,
     schema: Option<String>,
@@ -538,7 +577,17 @@ impl Task {
                     self.make_room(&target, act_as_statement).await;
                     let (id, session) = (self.row.id, self.row.session_id);
                     let compute = self.compute.compute_id;
-                    match renew(&self.api, &self.owner, compute, id, session).await {
+                    let record = RefusalRecord::Decision;
+                    let renewed = renew(
+                        &self.api,
+                        &self.owner,
+                        compute,
+                        id,
+                        session,
+                        &self.rests,
+                        record,
+                    );
+                    match renewed.await {
                         Ok(now) => {
                             target.session_id = now.session_id;
                             let may_write = self.may_write && now.may_write;

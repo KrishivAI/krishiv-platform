@@ -39,6 +39,7 @@ use crate::{Audit, Caller, CallerClient, CallerToken, HttpError, RouteEntry};
 pub struct Recorder {
     caller: Option<Caller>,
     token: Option<String>,
+    caller_token: Option<CallerToken>,
     client: Option<CallerClient>,
     address: Option<IpAddr>,
     user_agent: Option<String>,
@@ -381,6 +382,7 @@ impl Recorder {
         Self {
             caller: extensions.get::<Caller>().copied(),
             token: extensions.get::<CallerToken>().map(|t| t.0.to_string()),
+            caller_token: extensions.get::<CallerToken>().copied(),
             client: extensions.get::<CallerClient>().copied(),
             address: extensions
                 .get::<ConnectInfo<SocketAddr>>()
@@ -407,6 +409,12 @@ impl Recorder {
     #[must_use]
     pub fn support(&self) -> Option<&str> {
         self.support.as_deref()
+    }
+
+    /// The API token the request came with, for work that outlives the request and asks again whether the token lives.
+    #[must_use]
+    pub const fn token(&self) -> Option<CallerToken> {
+        self.caller_token
     }
 
     /// This recorder for a statement: its records name the engine session and the query it ran as.

@@ -67,8 +67,8 @@ use axum::extract::rejection::PathRejection;
 use axum::{Extension, extract::Path};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
-    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, QueryKind, QueryParam,
-    RouteEntry,
+    ApiRouter, Audit, Caller, CallerToken, Credential, HttpError, Method, MountError, QueryKind,
+    QueryParam, RouteEntry,
     openapi::{Answer, Doc, schema},
     store_cause,
 };
@@ -167,6 +167,46 @@ pub enum RunDecision {
     },
 }
 
+/// Who writes the audit record when [`StatementAccess::run_again`] refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalRecord {
+    /// The decision does, with its answer: nothing else records the statement's end.
+    Decision,
+    /// The caller does, as the one record of its call: the decision writes none.
+    Caller,
+}
+
+/// What a statement or a load was allowed by besides its owner's `RUN`, as its request had it. All of it can end while
+/// the compute starts ([`StatementAccess::still_rests`]). The default names nothing, as for a signed-in person's query.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RestsOn {
+    /// The API token the request came with.
+    pub token: Option<CallerToken>,
+    /// The agent's call that the statement answers.
+    pub agent: Option<AgentCall>,
+    /// The volume whose file a load reads.
+    pub volume: Option<Uuid>,
+}
+
+impl RestsOn {
+    /// Whether there is nothing to ask again.
+    #[must_use]
+    pub const fn is_nothing(&self) -> bool {
+        self.token.is_none() && self.agent.is_none() && self.volume.is_none()
+    }
+}
+
+/// The tool call of an agent that a statement answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCall {
+    /// The `jti` of the agent's token.
+    pub jti: String,
+    /// The client the token was given to.
+    pub client_id: String,
+    /// The tool's name.
+    pub tool: &'static str,
+}
+
 /// What the statement routes ask outside the compute manager: the decision function (identity's, a module crate
 /// this one never depends on), the catalog's name key, and the start gate's outside causes. `platformd` implements
 /// it; the tests over a fixed list.
@@ -197,13 +237,26 @@ pub trait StatementAccess: Send + Sync {
     ) -> BoxFuture<'a, Result<(), ApiError>>;
 
     /// The `RUN` of a row's owner on the compute, and whether its statements may write, as they are now: for a statement
-    /// that waited for its compute after [`Self::run`] allowed it. A refusal, [`RunDecision::Hidden`] too, has been
-    /// recorded as [`Self::run`] records a denied one; when it cannot be, the answer is an `unavailable` error.
+    /// that waited for its compute after [`Self::run`] allowed it. With [`RefusalRecord::Decision`] a refusal,
+    /// [`RunDecision::Hidden`] too, has been recorded as [`Self::run`] records a denied one; when it cannot be, the
+    /// answer is an `unavailable` error.
     fn run_again<'a>(
         &'a self,
         owner: &'a Owner,
         compute_id: Uuid,
+        record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
+
+    /// Whether what the request was allowed by besides `RUN` still holds, for a statement or a load that waited for its
+    /// compute: `None` when it does, else the refusal to answer. With [`RefusalRecord::Decision`] the refusal has been
+    /// recorded; when it cannot be, the answer is an `unavailable` error.
+    fn still_rests<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+        rests: &'a RestsOn,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>>;
 
     /// The start gate's outside causes for the organization: the admin run state, the
     /// certificate, the operations workspace.
@@ -624,10 +677,11 @@ mod tests {
         assert_eq!(
             fixed_message(READ_ONLY, None),
             "This statement ran in a session that only reads tables by name. Reading a file path, writing, creating \
-             or dropping objects, SET and temporary views are refused. Writing needs the role operator or admin in \
-             the workspace, the scope write when a token is used, and a compute whose engine takes writes: restart a \
-             compute that was started before the last upgrade. Each statement runs in a session of its own, so a \
-             setting or a temporary view would not last to the next statement. If the request had a \
+             or dropping objects, SET and temporary views are refused. Writing needs a request without `read_only`, \
+             the role operator or admin in the workspace, the scope write when a token is used, and a compute whose \
+             engine takes writes: restart a compute that was started before the last upgrade. Each statement runs in \
+             a session of its own, so a setting or a temporary view would not last to the next statement. If the \
+             request had a \
              `catalog` or a `schema`, that may be the cause. The compute's engine version takes no `catalog` or \
              `schema` with a statement. Leave both out, and name each table in full: catalog.schema.table."
         );

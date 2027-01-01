@@ -28,7 +28,7 @@ use super::engine::{
 use super::mcp::outcome_unknown;
 use super::read::{PROGRESS_SLACK, release};
 use super::start_row::{NotAsked, NotRenewed, Renewed, ask_start, not_run, renew, stopped_before};
-use super::{StatementApi, internal, store_internal};
+use super::{RefusalRecord, RestsOn, StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
 use crate::statement_history::keep_error;
@@ -64,6 +64,8 @@ pub struct TableLoad {
     pub start_time: Duration,
     /// How long it may run.
     pub time: Duration,
+    /// What the request rests on besides the person's `RUN`: its token and the file's volume.
+    pub rests: RestsOn,
 }
 
 /// Without the plan, which holds the file's path.
@@ -88,6 +90,8 @@ pub struct LoadPlace {
     pub outside: Outside,
     /// The caller's statements there may write.
     pub may_write: bool,
+    /// What the request rests on besides `RUN`.
+    pub rests: RestsOn,
 }
 
 /// The compute `name` of the workspace, once the caller's `RUN` on it is decided and recorded.
@@ -164,6 +168,7 @@ pub async fn run_load(api: &StatementApi, load: TableLoad) -> LoadEnd {
         request_hash,
         start_time,
         time,
+        rests,
     } = load;
     let mode = SessionMode::Load(plan.step());
     let work = Work {
@@ -176,6 +181,7 @@ pub async fn run_load(api: &StatementApi, load: TableLoad) -> LoadEnd {
         },
         id,
         mode,
+        rests,
     };
     let target = match work.reach(&outside, request_hash, start_time).await {
         Ok(target) => target,
@@ -200,6 +206,7 @@ struct Work<'a> {
     compute: ComputeKey,
     id: Uuid,
     mode: SessionMode,
+    rests: RestsOn,
 }
 
 impl Work<'_> {
@@ -296,7 +303,17 @@ impl Work<'_> {
     /// append also without the right to write, ends its row.
     async fn still_allowed(&self, session_id: Uuid) -> Result<Uuid, LoadEnd> {
         let (api, compute) = (self.api, self.compute.compute_id);
-        let error = match renew(api, &self.owner, compute, self.id, session_id).await {
+        let record = RefusalRecord::Decision;
+        let renewed = renew(
+            api,
+            &self.owner,
+            compute,
+            self.id,
+            session_id,
+            &self.rests,
+            record,
+        );
+        let error = match renewed.await {
             Ok(Renewed {
                 session_id,
                 may_write,
@@ -304,7 +321,7 @@ impl Work<'_> {
                 if may_write || self.mode != SessionMode::Load(LoadStep::Append) {
                     return Ok(session_id);
                 }
-                not_run(api, &self.owner, self.id, NotRun::NotAllowed).await;
+                not_run(api, &self.owner, self.id, NotRun::MayNotWrite).await;
                 ApiError::permission_denied(
                     "You cannot load into tables in this workspace any more.",
                     serde_json::json!([]),

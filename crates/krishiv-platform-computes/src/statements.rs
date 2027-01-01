@@ -1070,6 +1070,8 @@ pub async fn page_read(
 
 /// The class of a statement whose owner lost `RUN` on the compute while it waited for the compute's start.
 pub const RUN_REFUSED: &str = "KRISHIV_STATEMENT_RUN_REFUSED";
+/// The class of a load whose owner may still run on the compute, and lost the right to write while it waited.
+pub const WRITE_REFUSED: &str = "KRISHIV_STATEMENT_WRITE_REFUSED";
 /// The row's fixed message of a [`NOT_RUN`] end.
 pub const NOT_RUN_MESSAGE: &str =
     "the statement was never submitted: it did not run and is safe to run again";
@@ -1096,6 +1098,8 @@ pub enum NotRun {
     QueueFull,
     /// The owner lost `RUN` on the compute while the statement waited for it: [`RUN_REFUSED`].
     NotAllowed,
+    /// The owner lost the right to write while an append waited for the compute: [`WRITE_REFUSED`].
+    MayNotWrite,
 }
 
 impl NotRun {
@@ -1107,6 +1111,7 @@ impl NotRun {
             Self::QueueTimeout => KRISHIV_COMPUTE_START_QUEUE_TIMEOUT,
             Self::QueueFull => KRISHIV_COMPUTE_START_QUEUE_FULL,
             Self::NotAllowed => RUN_REFUSED,
+            Self::MayNotWrite => WRITE_REFUSED,
         }
     }
 
@@ -1122,7 +1127,10 @@ impl NotRun {
                 "too many computes wait to start: the statement did not run; send it again later with a new Idempotency-Key"
             }
             Self::NotAllowed => {
-                "you may not run statements on this compute any more: the statement did not run"
+                "the right to run it ended while it waited for the compute: the statement did not run"
+            }
+            Self::MayNotWrite => {
+                "you may not write to tables in this workspace any more: the statement did not run"
             }
         }
     }
@@ -1407,6 +1415,26 @@ pub async fn start_for_statement(
     Ok(ForStatement::Starting(
         ask_start(store, key, AskedStart::Statement, outside, admission).await?,
     ))
+}
+
+/// For a statement that is not to start its compute: that a member takes sessions now, read without writing.
+///
+/// # Errors
+/// [`AskError::NotRunning`] when none does, [`AskError::Refused`] as the gate, or the database.
+pub(crate) async fn serves_statements(
+    store: &Store,
+    key: &ComputeKey,
+    outside: &Outside,
+) -> Result<(), AskError> {
+    let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
+    let gate = gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await?;
+    let serving = gate == Gate::Open && serving_member(&mut tx, key).await?.is_some();
+    tx.commit().await?;
+    if serving {
+        Ok(())
+    } else {
+        Err(AskError::NotRunning)
+    }
 }
 
 /// A member that takes sessions, as [`serving_member`] reads it.

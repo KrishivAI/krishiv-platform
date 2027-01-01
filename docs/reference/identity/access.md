@@ -89,7 +89,7 @@ From the time you set, new requests are refused and the grant is no longer liste
 | Decisions on API routes and the Iceberg catalog | at `expires_at` |
 | A new statement on a compute | at `expires_at` |
 | A statement asked for shortly before, which starts to read a table after | up to about 30 seconds later: the compute keeps what it knows about a table for that long |
-| A statement, a table load or an agent's query that waits for its compute to start | at `expires_at`: your rights are checked again when the compute is ready, and without `RUN` it does not run |
+| A statement, a table load or an agent's query that waits for its compute to start | at `expires_at`: your rights are checked again when the compute is ready, and without `RUN` it does not run. The same goes for the API token it was sent with, for `READ` on the volume of a load, and for the agent's token and the workspace's agent settings |
 | The statements of a job run that has started | up to about 30 seconds later, for the same reason |
 | A compute that checked `RUN` for you just before | up to 30 seconds later |
 | Whatever reacts to a removed grant, and the `grant.expire` audit record | about a minute later |
@@ -216,6 +216,7 @@ write:
 | Workspace `operator` or `admin`, person or service principal | read, and write what the caller's grants allow |
 | Everybody else: `viewer`, a member without a role, an organization admin without one, an agent | read only |
 | A token with the scope `read` or `run`, whoever holds it | read only |
+| A request to `/statements` with `"read_only": true`, whoever sends it | read only |
 
 - **A session that only reads** refuses writing, creating and dropping objects, `GRANT` and `REVOKE` with the class
   `KRISHIV_STATEMENT_READ_ONLY`. An operator gets one too on a compute whose engine takes no writes: one before 0.4.0, or

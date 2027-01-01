@@ -158,8 +158,9 @@ show hours only, and a budget can only be in core hours.
 
 ### Advice on compute sizes
 
-`GET /api/v1/w/{ws}/usage/size-advice` names the computes that look too small or too large for the queries of the last
-14 full days, in UTC. Only workspace admins can ask. It changes nothing: you decide, and you change the size yourself.
+**Advice on sizes**, on the Usage page, names the computes that look too small or too large for the queries of the last
+14 full days, in UTC. Only workspace admins see it, and only while there is advice. It changes nothing: you decide, and
+you change the size yourself on the compute's page. The API gives the same with `GET /api/v1/w/{ws}/usage/size-advice`.
 
 | Advice | When |
 |---|---|
@@ -168,7 +169,7 @@ show hours only, and a budget can only be in core hours.
 
 - Each advice has the figures behind it. With a [cost rate](../reference/settings.md#cost-rates) for both sizes it also
   says what the change saves at most, or costs, in 30 days. A smaller compute can take longer for the same work.
-- A compute that is not in the answer has no advice. That does not mean that its size is right.
+- A compute that is not listed has no advice. That does not mean that its size is right.
 - There is no advice for a compute with fewer than 100 queries or queries on fewer than 5 days, with figures missing
   for more than 5% of its queries, that had another size in those days, or that ran a pipeline. The same goes for
   registered and serverless computes, the computes of job runs, and a workspace that keeps its query history for less
