@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::api::{PipelineTrigger, TablesUpdated};
 use crate::checks::{bad_field, internal, sql_error};
+use crate::owner::starts_by_itself;
 use crate::pipelines::Pipelines;
 use crate::seams::{EventSource, Watch};
 
@@ -181,13 +182,14 @@ impl Pipelines {
             .workspace(org, ws)
             .await
             .map_err(krishiv_platform_api::store_error)?;
-        let found = sqlx::query(
+        let found = sqlx::query(concat!(
             "SELECT p.owner_principal AS owner, t.upstream_job_id, t.watched_tables, t.volume_ref \
              FROM pipeline_triggers t JOIN pipelines p ON p.org_id = t.org_id \
              AND p.workspace_id = t.workspace_id AND p.id = t.pipeline_id \
-             WHERE t.id = $1 AND p.engine_state = 'active' \
-             AND t.kind IN ('job_finished', 'table_updated', 'file_arrived')",
-        )
+             WHERE t.id = $1 AND ",
+            starts_by_itself!("p"),
+            " AND t.kind IN ('job_finished', 'table_updated', 'file_arrived')"
+        ))
         .bind(id)
         .fetch_optional(&mut *tx)
         .await
@@ -368,9 +370,11 @@ pub(crate) async fn answered(tx: &mut TenantTx, id: Uuid, started: bool) -> Resu
 }
 
 /// The event triggers that have something to do.
-pub(crate) const DUE: &str = "t.kind IN ('job_finished', 'table_updated', 'file_arrived') AND (t.feed_lost \
-     OR (t.feed_due AND p.engine_state = 'active') \
-     OR t.feed_position < (SELECT removed_through FROM outbox_floor)";
+pub(crate) const DUE: &str = concat!(
+    "t.kind IN ('job_finished', 'table_updated', 'file_arrived') AND (t.feed_lost OR (t.feed_due AND ",
+    starts_by_itself!("p"),
+    ") OR t.feed_position < (SELECT removed_through FROM outbox_floor)"
+);
 
 /// The condition of [`DUE`], with the events that are still unread.
 pub(crate) fn due_condition() -> String {

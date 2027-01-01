@@ -126,7 +126,7 @@ pub(crate) struct Row {
     pub(crate) version: i64,
     /// `active`, `paused`, `stopped` or `awaiting_owner`; none before the first deploy.
     pub(crate) engine_state: Option<String>,
-    /// It got another owner before its first deploy.
+    /// It got another owner, who has not agreed to it yet.
     pub(crate) owner_unasked: bool,
     pub(crate) created_us: i64,
     pub(crate) updated_us: i64,
@@ -156,12 +156,13 @@ impl Row {
         })
     }
 
-    /// Whether it has an owner who has not agreed to it yet, by resuming it or by its first deploy.
-    pub(crate) fn waits_for_owner(&self) -> bool {
-        self.owner_unasked || self.engine_state.as_deref() == Some("awaiting_owner")
-    }
-
     pub(crate) fn answer(self) -> Result<Pipeline, ApiError> {
+        // A deployed one that waits for its owner says so, whichever server made it wait.
+        let state = if self.engine_state.is_some() && self.waits_for_owner() {
+            Some("awaiting_owner".to_owned())
+        } else {
+            self.engine_state
+        };
         let owner = principal(self.owner, self.owner_kind.as_deref(), self.owner_name);
         Ok(Pipeline {
             id: PipelineId::from_uuid(self.id).to_string(),
@@ -171,7 +172,7 @@ impl Row {
             managed_by: self.managed_by,
             mode: self.mode,
             current_version: number_of(self.number)?,
-            state: self.engine_state,
+            state,
             run_as: owner.clone(),
             owner,
             created_at: time_text(self.created_us)?,

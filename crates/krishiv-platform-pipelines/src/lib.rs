@@ -22,6 +22,7 @@ mod graph;
 mod lease;
 mod left;
 mod measure;
+mod owner;
 mod pause;
 pub mod pipelines;
 mod plan;
@@ -42,8 +43,8 @@ mod triggers;
 use krishiv_platform_store::owned::OwnedKind;
 
 pub use advance::{
-    COMPUTE_LOST, DRIVER_REPLACED, OWNER_DIFFERS, Progress, RUN_ENDED, RUN_FAILED, RUN_LOST,
-    RUN_STALE,
+    COMPUTE_LOST, DRIVER_REPLACED, OWNER_DIFFERS, OWNER_MAY_NOT_USE_COMPUTE, Progress, RUN_ENDED,
+    RUN_FAILED, RUN_LOST, RUN_STALE,
 };
 pub use checks::NOT_FOUND;
 pub use dataset_use::Rolled;

@@ -28,6 +28,7 @@ use crate::{
     api::{PipelineTrigger, PipelineTriggerState, PipelineTriggers, SetPipelineTriggers},
     checks::{bad_field, internal, object_body, principal, sql_error},
     feed::{Watched, answered, due_condition, hear},
+    owner::starts_by_itself,
     pause::may_start,
     pipelines::{Pipelines, Row, Target, Which, denied, find, not_by_project},
     record::By,
@@ -374,11 +375,12 @@ impl Pipelines {
             return Ok(fired);
         }
         let events = due_condition();
+        let active = starts_by_itself!("p");
         let found: Vec<(Uuid, Uuid, Uuid, Uuid, Uuid)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT t.org_id, t.workspace_id, t.pipeline_id, t.id, p.owner_principal FROM pipeline_triggers t \
              JOIN pipelines p ON p.org_id = t.org_id AND p.workspace_id = t.workspace_id AND p.id = t.pipeline_id \
              WHERE p.deleted_at IS NULL AND (t.next_fire_at <= now() \
-             OR (t.kind = 'target_lag' AND p.engine_state = 'active') OR ({events})) \
+             OR (t.kind = 'target_lag' AND {active}) OR ({events})) \
              ORDER BY t.next_fire_at NULLS LAST, t.org_id, t.workspace_id, t.id"
         )))
         .fetch_all(&mut *tx)

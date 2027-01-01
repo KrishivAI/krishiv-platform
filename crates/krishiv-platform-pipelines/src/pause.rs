@@ -32,13 +32,15 @@ pub const AWAITING_OWNER: &str = "KRISHIV_PIPELINE_AWAITING_OWNER";
 
 /// Refuses a run of a pipeline that is not to run.
 pub(crate) fn may_start(row: &Row) -> Result<(), ApiError> {
+    if row.waits_for_owner() {
+        return Err(awaiting_owner());
+    }
     match row.engine_state.as_deref() {
         Some("paused") => Err(
             ApiError::new(ErrorCode::Conflict, "This pipeline is paused.")
                 .with_class(PAUSED, None)
                 .with_hint("Resume it, then run it."),
         ),
-        Some("awaiting_owner") => Err(awaiting_owner()),
         _ => Ok(()),
     }
 }
@@ -112,14 +114,15 @@ impl Pipelines {
             );
         };
         // Whoever starts it lends it the owner's rights, so only the owner does that. A pause would hide the wait.
-        if state == "awaiting_owner" && (paused || by.caller.principal_id != row.owner) {
+        let waits = row.waits_for_owner();
+        if waits && (paused || by.caller.principal_id != row.owner) {
             return Err(awaiting_owner());
         }
         let next = if paused { "paused" } else { "active" };
-        if state != next {
+        if state != next || waits {
             let mut cancelled = None;
             // A run that waits since before a change of owner was asked for in the name of the one before.
-            if paused || state == "awaiting_owner" {
+            if paused || waits {
                 let waiting = sqlx::query(
                     "SELECT id, job_run_id FROM updates \
                      WHERE pipeline_id = $1 AND state IN ('queued', 'waiting') FOR UPDATE",
@@ -143,7 +146,9 @@ impl Pipelines {
                     cancelled = Some(PipelineUpdateId::from_uuid(id).to_string());
                 }
             }
-            sqlx::query("UPDATE pipelines SET engine_state = $2, updated_at = now() WHERE id = $1")
+            sqlx::query(
+                "UPDATE pipelines SET engine_state = $2, owner_unasked = false, updated_at = now() WHERE id = $1",
+            )
                 .bind(row.id)
                 .bind(next)
                 .execute(&mut **tx)
@@ -160,7 +165,8 @@ impl Pipelines {
         .await
         .map_err(sql_error)?;
             }
-            let mut details = vec![("before", state.as_str())];
+            let before = if waits { "awaiting_owner" } else { &state };
+            let mut details = vec![("before", before)];
             if let Some(cancelled) = &cancelled {
                 details.push(("cancelled", cancelled));
             }

@@ -128,7 +128,8 @@ Nothing changes until you select **Save**. The schedule of a pipeline that a pro
 ## Pause it
 
 **Pause** in the menu of a pipeline's page keeps anything from starting a run, until you select **Resume**. A pipeline
-that got a new owner is **Waiting for its owner**: only that owner can resume it.
+that got a new owner is **Waiting for its owner**: only that owner can resume it. After an upgrade from a version
+before 0.2 this is also the state of a pipeline that somebody got earlier, when the owner before was deactivated.
 
 ## Read the versions
 
@@ -232,7 +233,11 @@ Its owner cannot give it to somebody else by that alone: a transfer (`POST
 /api/v1/w/{ws}/pipelines/{pipeline}:transfer`) needs `MANAGE` on the workspace, and a pipeline that you can see. After a
 transfer the new owner has to resume it. Until then nobody else can deploy it, and a deploy that stopped half-way is
 not finished by itself. One that was never deployed waits for a deploy by its new owner. A transfer waits for the end of
-a run and of its checks. When an owner is deactivated, a run of theirs is stopped and commits nothing more. An engine that still has the former owner refuses its runs with
-`KRISHIV_PIPELINE_OWNER_DIFFERS`, also after that: the platform cannot change the owner in the engine yet.
+a run and of its checks. When an owner is deactivated, a run of theirs is stopped and commits nothing more. An engine
+that still has the former owner refuses its runs with `KRISHIV_PIPELINE_OWNER_DIFFERS`, also after that: the platform
+cannot change the owner in the engine yet.
+
+A run works with the rights of the pipeline's owner, whoever started it. The owner needs `RUN` on the compute of the
+run, or the run fails with `KRISHIV_PIPELINE_OWNER_MAY_NOT_USE_COMPUTE`.
 
 What each privilege holds is in the [access reference](../reference/identity/access.md).

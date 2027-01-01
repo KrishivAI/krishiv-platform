@@ -190,7 +190,11 @@ async fn given_undeployed(left: bool) -> Fallible<(Running, Uuid)> {
     Ok((it, ana))
 }
 
-async fn deploy(it: &Running, holds: &'static [&'static str], by: Uuid) -> Fallible<Answer> {
+pub(super) async fn deploy(
+    it: &Running,
+    holds: &'static [&'static str],
+    by: Uuid,
+) -> Fallible<Answer> {
     let caller = Caller {
         org_id: it.case.place.org,
         principal_id: by,
@@ -598,8 +602,11 @@ async fn a_start_that_was_lost_is_not_sent_again_for_an_owner_who_left() -> Fall
 
 /// What the deactivation of its owner does to a pipeline.
 pub(super) async fn moved(it: &Running, to: Uuid) -> Fallible {
+    reassigned(it, it.case.maker.principal_id, to).await
+}
+
+pub(super) async fn reassigned(it: &Running, from: Uuid, to: Uuid) -> Fallible {
     let place = it.case.place;
-    let from = it.case.maker.principal_id;
     let mut tx = it.case.db.store.workspace(place.org, place.ws).await?;
     let moved = owned::reassign(&mut tx, OWNED_KINDS, place.org, place.ws, from, to).await?;
     assert_eq!(moved.len(), 1, "{moved:?}");

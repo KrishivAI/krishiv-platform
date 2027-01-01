@@ -34,6 +34,7 @@ use crate::{
     checks::{after_of, bad_field, internal, object_body, principal, sql_error},
     deploy::{MAX_REASON, refused, subject_of},
     measure,
+    owner::run_owner,
     pause::may_start,
     pipelines::{PageQuery, Pipelines, Row, Target, Which, denied},
     plan::Planned,
@@ -324,7 +325,10 @@ impl Pipelines {
             concat!(
                 "SELECT u.id, u.job_run_id, u.requested_datasets, u.include_downstream, u.full_refresh, ",
                 asked_whole!("u"),
-                " AS whole FROM updates u WHERE u.pipeline_id = $1 AND u.state IN ('queued', 'waiting') FOR UPDATE"
+                " AS whole, ",
+                run_owner!("u"),
+                " AS owner_principal \
+                 FROM updates u WHERE u.pipeline_id = $1 AND u.state IN ('queued', 'waiting') FOR UPDATE"
             ),
         )
         .bind(row.id)
@@ -338,9 +342,17 @@ impl Pipelines {
                 Some(job_run) => working.queue.ended(tx, job_run).await?,
                 None => None,
             };
+            let id: Uuid = left.try_get("id").map_err(sql_error)?;
             if let Some(end) = end {
-                let left: Uuid = left.try_get("id").map_err(sql_error)?;
-                end_unstarted(tx, left, &Ending::of_job(&end)).await?;
+                end_unstarted(tx, id, &Ending::of_job(&end)).await?;
+                waiting = None;
+            } else if !row.works_for(left.try_get("owner_principal").map_err(sql_error)?) {
+                // Nor will one that the owner before was asked for: its next step ends it.
+                end_unstarted(tx, id, &Ending::CANCELLED).await?;
+                if let Some(job_run) = job_run {
+                    let subject = subject_of(caller.org_id, ws, row);
+                    working.queue.cancel(tx, caller, &subject, job_run).await?;
+                }
                 waiting = None;
             }
         }

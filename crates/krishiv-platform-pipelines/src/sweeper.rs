@@ -11,9 +11,9 @@ use krishiv_platform_types::{ApiError, PipelineId, PlatformId as _};
 use uuid::Uuid;
 
 use crate::checks::sql_error;
-use crate::deploy::{Deploys, Details, go_live, subject_of};
+use crate::deploy::{Deploys, Details, go_live, refused, subject_of};
+use crate::owner::deploys_for;
 use crate::pipelines::{Pipelines, Which, find};
-use crate::seams::Subject;
 use crate::settle::Standing;
 
 /// The action of the record of a deploy.
@@ -123,10 +123,13 @@ impl Pipelines {
             Standing::Open(version) => version,
         };
         // Asked again: a deactivation does not wait for the lock.
-        if self.waits_for_owner(&subject).await? {
-            return Ok(Outcome::Settled);
+        let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
+        match deploys_for(&mut tx, &subject, None).await {
+            Err(e) if refused(&e) => return Ok(Outcome::Settled),
+            asked => asked?,
         }
-        self.bind(deploys, lock, &subject, &version).await?;
+        tx.rollback().await.map_err(store_error)?;
+        self.bind(deploys, lock, &subject, &version, None).await?;
         lock.check().await.map_err(store_error)?;
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
         // Nobody asks for it now, so it is refused when the owner changed since.
@@ -153,23 +156,5 @@ impl Pipelines {
         .await?;
         tx.commit().await.map_err(store_error)?;
         Ok(Outcome::Finished)
-    }
-
-    /// Whether the pipeline has an owner who has not agreed to it yet.
-    async fn waits_for_owner(&self, subject: &Subject) -> Result<bool, ApiError> {
-        let mut tx = self
-            .store
-            .workspace(subject.org_id, subject.workspace_id)
-            .await
-            .map_err(store_error)?;
-        let waits = sqlx::query_scalar(
-            "SELECT owner_unasked OR engine_state IS NOT DISTINCT FROM 'awaiting_owner' FROM pipelines WHERE id = $1",
-        )
-        .bind(subject.pipeline_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(sql_error)?;
-        tx.rollback().await.map_err(store_error)?;
-        Ok(waits)
     }
 }

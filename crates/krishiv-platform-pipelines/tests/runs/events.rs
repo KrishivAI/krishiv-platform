@@ -337,6 +337,17 @@ async fn an_owner_who_no_longer_reads_the_source_starts_nothing() -> Fallible {
 }
 
 #[tokio::test]
+async fn an_event_starts_nothing_before_the_owner_agreed() -> Fallible {
+    let trigger = json!({ "kind": "file_arrived", "path": "/Volumes/main/raw/landing/in" });
+    let (it, _world) = heard(json!([trigger])).await?;
+    it.sql("UPDATE pipelines SET owner_unasked = true").await?;
+    it.file("in/a.csv").await?;
+    assert_eq!(it.fire().await?, 0);
+    assert!(it.work.shop().queued.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_new_owner_is_asked_about_before_an_event_starts_their_run() -> Fallible {
     let trigger = json!({ "kind": "file_arrived", "path": "/Volumes/main/raw/landing/in" });
     let (it, world) = heard(json!([trigger])).await?;

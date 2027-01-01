@@ -11,6 +11,7 @@ use std::sync::Arc;
 
 use krishiv_platform_api::{Caller, store_error};
 use krishiv_platform_computes::compute_api::{AdminMember, MemberAdmin};
+use krishiv_platform_computes::statement_api::RunDecision;
 use krishiv_platform_engine_client::admin::NO_PIPELINE;
 use krishiv_platform_engine_client::proto::{
     PipelineMemberRun, PipelineRun, RunPipelineRequest, Timestamp,
@@ -28,14 +29,18 @@ use krishiv_platform_pipelines::seams::{
     RunAsk, Runs, SeamFuture, SentAsk, Subject,
 };
 use krishiv_platform_pipelines::{
-    NOT_DEPLOYED, OWNER_DIFFERS, Pipelines, Progress, RUN_FAILED, RUN_UNAVAILABLE,
+    NOT_DEPLOYED, OWNER_DIFFERS, OWNER_MAY_NOT_USE_COMPUTE, Pipelines, Progress, RUN_FAILED,
+    RUN_UNAVAILABLE,
 };
 use krishiv_platform_store::restore::pipelines::MEMBER_MAY_RUN;
 use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use sqlx::Row as _;
 use uuid::Uuid;
+
+use crate::statement_access::DecisionStatements;
 
 /// How many of a pipeline's newest runs are searched for one whose start was not answered.
 const NEWEST: i32 = 10;
@@ -222,6 +227,7 @@ impl Queue for JobQueue {
 pub(crate) struct EngineRuns {
     store: Store,
     members: Arc<dyn MemberAdmin>,
+    access: DecisionStatements,
 }
 
 /// A live member of a compute, and which generation it is.
@@ -234,8 +240,12 @@ struct Live {
 
 impl EngineRuns {
     /// Over the engines `members` reaches.
-    pub(crate) fn new(store: Store, members: Arc<dyn MemberAdmin>) -> Self {
-        Self { store, members }
+    pub(crate) fn new(store: Store, members: Arc<dyn MemberAdmin>, clock: Arc<dyn Clock>) -> Self {
+        Self {
+            access: DecisionStatements::new(store.clone(), clock),
+            store,
+            members,
+        }
     }
 
     /// The transaction of `subject`'s workspace.
@@ -419,6 +429,7 @@ impl EngineRuns {
         subject: &Subject,
         ask: &RunAsk,
     ) -> Result<(AdminClient, String), ApiError> {
+        may_use(&self.access, subject, ask.generation.compute_id).await?;
         let id = self.engine_id(subject).await?;
         let mut live = self.live(subject, ask.generation.compute_id).await?;
         // The ask is stored as one of this generation. A run in another could not be proven stopped by it.
@@ -718,6 +729,27 @@ fn same_owner(engine: &str, owner: Uuid) -> Result<(), ApiError> {
         "Give the pipeline back to its former owner to run it. If that person is no longer active, it cannot run \
          until the engine has its new owner.",
     ))
+}
+
+/// Refuses a run on a compute that the pipeline's owner may not use now, whoever asked for the run and whatever the
+/// owner had when the pipeline got the compute. The refusal is in the audit log.
+async fn may_use(
+    access: &DecisionStatements,
+    subject: &Subject,
+    compute: Uuid,
+) -> Result<(), ApiError> {
+    let decision = access
+        .decide_background(subject.org_id, subject.owner, subject.workspace_id, compute)
+        .await?;
+    if matches!(decision, RunDecision::Allowed { .. }) {
+        return Ok(());
+    }
+    Err(ApiError::new(
+        ErrorCode::Conflict,
+        "The pipeline's owner may not use the compute of this run.",
+    )
+    .with_class(OWNER_MAY_NOT_USE_COMPUTE, None)
+    .with_hint("Give the owner RUN on the compute, or choose another compute for the pipeline."))
 }
 
 /// The engine does not know the pipeline.

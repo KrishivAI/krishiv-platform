@@ -543,6 +543,8 @@ const CANCELLED: Progress = Progress::Over {
     class: None,
 };
 
+#[path = "runs/agreement.rs"]
+mod agreement;
 #[path = "runs/events.rs"]
 mod events;
 

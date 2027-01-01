@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The upgrade that adds `pipelines.owner_unasked` (`KRISHIV_PLATFORM_TEST_DATABASE_URL`).
+//! The upgrade that makes a pipeline wait for an owner who was not asked (`KRISHIV_PLATFORM_TEST_DATABASE_URL`).
 
 use std::error::Error;
 
@@ -12,8 +12,13 @@ use uuid::Uuid;
 /// The migration that adds the column.
 const MIGRATION: i64 = 20_270_101_120_000;
 
+/// Each pipeline with what it waits for or is.
+const STATES: &str = "SELECT name || ': ' || CASE WHEN owner_unasked THEN 'unasked' ELSE '' END \
+     || coalesce(engine_state, CASE WHEN owner_unasked THEN '' ELSE '-' END) \
+     FROM pipelines ORDER BY name COLLATE \"C\"";
+
 #[tokio::test]
-async fn an_undeployed_pipeline_that_a_deactivation_gave_away_waits_for_its_owner()
+async fn a_pipeline_that_was_given_away_before_the_upgrade_or_by_an_older_server_waits_for_its_owner()
 -> Result<(), Box<dyn Error>> {
     let db = TestDb::empty().await?;
     let mut before = sqlx::migrate!();
@@ -46,8 +51,12 @@ async fn an_undeployed_pipeline_that_a_deactivation_gave_away_waits_for_its_owne
     let mut tx = db.store.workspace(org, ws).await?;
     for (name, now, state) in [
         ("given", other, None),
-        ("given and deployed", other, Some("awaiting_owner")),
+        ("given, active", other, Some("active")),
+        ("given, paused", other, Some("paused")),
+        ("given, waits", other, Some("awaiting_owner")),
         ("kept", maker, None),
+        ("kept, active", maker, Some("active")),
+        ("kept, paused", maker, Some("paused")),
     ] {
         let id = Uuid::new_v4();
         sqlx::query(
@@ -77,23 +86,35 @@ async fn an_undeployed_pipeline_that_a_deactivation_gave_away_waits_for_its_owne
 
     sqlx::migrate!().run(&mut owner).await?;
     let mut tx = db.store.workspace(org, ws).await?;
-    let unasked: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pipelines WHERE owner_unasked ORDER BY name")
-            .fetch_all(&mut *tx)
-            .await?;
-    assert_eq!(unasked, ["given"]);
+    let unasked: Vec<String> = sqlx::query_scalar(STATES).fetch_all(&mut *tx).await?;
+    assert_eq!(
+        unasked,
+        [
+            "given: unasked",
+            "given, active: awaiting_owner",
+            "given, paused: awaiting_owner",
+            "given, waits: awaiting_owner",
+            "kept: -",
+            "kept, active: active",
+            "kept, paused: paused",
+        ]
+    );
     // A server of the version before, which still runs, knows nothing of the column.
     sqlx::query(
-        "UPDATE pipelines SET owner_principal = $1, version = version + 1 WHERE name = 'kept'",
+        "UPDATE pipelines SET owner_principal = $1, version = version + 1 WHERE name LIKE 'kept%'",
     )
     .bind(other)
     .execute(&mut *tx)
     .await?;
-    let unasked: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pipelines WHERE owner_unasked ORDER BY name")
-            .fetch_all(&mut *tx)
-            .await?;
-    assert_eq!(unasked, ["given", "kept"]);
+    let unasked: Vec<String> = sqlx::query_scalar(STATES).fetch_all(&mut *tx).await?;
+    assert_eq!(
+        unasked[4..],
+        [
+            "kept: unasked",
+            "kept, active: awaiting_owner",
+            "kept, paused: awaiting_owner",
+        ]
+    );
     tx.rollback().await?;
     let forced: bool = sqlx::query_scalar(
         "SELECT relforcerowsecurity FROM pg_class WHERE oid = 'pipelines'::regclass",

@@ -1,0 +1,339 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+
+//! Nothing works with an owner's rights before they agreed to have the pipeline, and nothing that was asked for in the
+//! name of the owner before goes on.
+
+use krishiv_platform_pipelines::seams::DatasetClass;
+use krishiv_platform_pipelines::{PLAN_STALE, Swept, USER_CODE_UNSUPPORTED};
+use tokio::sync::Semaphore;
+
+use crate::deployed::{Fake, Gate, STOPPED_AFTER_BIND, member};
+
+use super::supervisor::{at_work, claim, continuous, runs, step};
+use super::transfer::{deploy, moved, reassigned, resumed_by, someone};
+use super::*;
+
+/// The state of a pipeline that is active to a server which knows nothing of the wait.
+const UNASKED: &str = "UPDATE pipelines SET owner_unasked = true";
+
+/// As a server of the version before leaves a run.
+const NO_OWNER: &str = "UPDATE updates SET owner_principal = NULL";
+
+/// Writes the row of a job run that was queued for `by` and repaired by `repaired`.
+async fn job_run_of(it: &Running, job_run: Uuid, by: Uuid, repaired: Uuid) -> Fallible {
+    let place = it.case.place;
+    let mut tx = it.case.db.store.workspace(place.org, place.ws).await?;
+    sqlx::query(
+        "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+         first_run_as, run_as_principal) VALUES ($1, $2, $3, $3, 'orders', $3, 'running', 'manual', $4, $5)",
+    )
+    .bind(place.org)
+    .bind(place.ws)
+    .bind(job_run)
+    .bind(by)
+    .bind(repaired)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_of_an_older_server_belongs_to_the_owner_its_job_run_was_queued_for() -> Fallible {
+    let it = Running::new().await?;
+    it.owned().await?;
+    let ana = someone(&it, "person", "active", true).await?;
+    let job_run = it.started().await?;
+    let token = it.token().await?;
+    it.sql(NO_OWNER).await?;
+    assert_eq!(
+        it.may_commit(token).await?,
+        Err(RUN_STALE.to_owned()),
+        "nothing says whose it is"
+    );
+    job_run_of(&it, job_run, it.case.maker.principal_id, ana).await?;
+    assert_eq!(it.may_commit(token).await?, Ok(()));
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    assert!(it.work.shop().stops.is_empty());
+
+    moved(&it, ana).await?;
+    resumed_by(&it, ana).await?;
+    assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
+    it.step(job_run).await?;
+    assert_eq!(it.work.shop().stops, ["run-1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_continuous_run_of_an_older_server_belongs_to_the_owner_who_asked_for_it() -> Fallible {
+    let it = continuous().await?;
+    it.owned().await?;
+    let ana = someone(&it, "person", "active", true).await?;
+    let lease = claim(&it).await?;
+    at_work(&it, &lease).await?;
+    let token = it.token().await?;
+    it.sql(NO_OWNER).await?;
+    assert_eq!(it.may_commit(token).await?, Ok(()));
+    step(&it, &lease).await?;
+    assert!(it.work.shop().stops.is_empty());
+
+    moved(&it, ana).await?;
+    resumed_by(&it, ana).await?;
+    assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
+    step(&it, &lease).await?;
+    assert_eq!(it.work.shop().stops, ["run-1"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_active_pipeline_starts_nothing_before_its_owner_agreed() -> Fallible {
+    for trigger in [hourly(), lag(3600)] {
+        let it = Running::new().await?;
+        let scheduled = trigger == hourly();
+        it.triggered(json!([trigger])).await?;
+        it.sql(UNASKED).await?;
+        if scheduled {
+            it.sql(DUE).await?;
+        }
+        assert_eq!(it.fire().await?, 0);
+        let refused = it.run(&json!({})).await?;
+        assert_eq!(refused.class(), AWAITING_OWNER, "{}", refused.body);
+        let refused = it.call(":pause").await?;
+        assert_eq!(refused.class(), AWAITING_OWNER, "{}", refused.body);
+        let manager = it.other(ALL)?;
+        let refused = send(&manager, "POST", &it.case.at(":resume"), None).await?;
+        assert_eq!(refused.class(), AWAITING_OWNER, "{}", refused.body);
+        let shown = send(&it.owner, "GET", &it.case.at(""), None).await?;
+        assert_eq!(shown.body["state"], "awaiting_owner", "{}", shown.body);
+        assert!(it.work.shop().queued.is_empty());
+
+        let resumed = it.call(":resume").await?;
+        assert_eq!(resumed.body["state"], "active", "{}", resumed.body);
+        assert_eq!(
+            it.texts("SELECT owner_unasked::text FROM pipelines")
+                .await?,
+            ["false"]
+        );
+        assert_eq!(
+            it.texts(
+                "SELECT details->>'before' FROM audit_records WHERE action = 'pipeline.resume' \
+                 AND outcome = 'allowed'",
+            )
+            .await?,
+            ["awaiting_owner"]
+        );
+        if scheduled {
+            it.sql(DUE).await?;
+        }
+        assert_eq!(it.fire().await?, 1);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_continuous_pipeline_begins_no_run_before_its_owner_agreed() -> Fallible {
+    let it = continuous().await?;
+    let lease = claim(&it).await?;
+    it.sql(UNASKED).await?;
+    for _ in 0..3 {
+        step(&it, &lease).await?;
+    }
+    assert_eq!(runs(&it).await?, Vec::<String>::new());
+    assert!(it.work.shop().asks.is_empty());
+    let resumed = it.call(":resume").await?;
+    assert_eq!(resumed.body["state"], "active", "{}", resumed.body);
+    at_work(&it, &lease).await
+}
+
+#[tokio::test]
+async fn a_start_that_the_engine_put_off_is_over_when_the_owner_changed_meanwhile() -> Fallible {
+    for resumes in [false, true] {
+        let it = Running::new().await?;
+        it.owned().await?;
+        let ana = someone(&it, "person", "active", true).await?;
+        let job_run = it.queued().await?;
+        assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+        let held = Arc::new(Held::default());
+        {
+            let mut shop = it.work.shop();
+            shop.held = Some(Arc::clone(&held));
+            shop.not_yet = true;
+        }
+        let (stepped, left) = tokio::join!(it.step(job_run), async {
+            held.asked.notified().await;
+            let done = async {
+                moved(&it, ana).await?;
+                if resumes {
+                    resumed_by(&it, ana).await?;
+                }
+                Fallible::Ok(())
+            }
+            .await;
+            held.let_go.notify_one();
+            done
+        });
+        left?;
+        assert_eq!(stepped?, CANCELLED, "{resumes}");
+        assert_eq!(it.asked().await?, ["1 refused"]);
+        assert_eq!(it.last("state").await?, "cancelled", "{resumes}");
+        if resumes {
+            // The new owner's request is a run of its own.
+            let own = super::transfer::as_owner(&it, ana)?;
+            let asked = send(&own, "POST", &it.case.at(":run"), Some(&json!({}))).await?;
+            assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
+            assert_eq!(it.work.shop().queued.len(), 2);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_request_does_not_join_the_run_that_waits_for_another_owner() -> Fallible {
+    for of in [
+        NO_OWNER,
+        "UPDATE updates SET owner_principal = gen_random_uuid()",
+    ] {
+        let it = Running::new().await?;
+        let first = it.queued().await?;
+        it.sql(of).await?;
+        let second = it.queued().await?;
+        assert_ne!(first, second, "{of}");
+        assert_eq!(runs(&it).await?, ["cancelled", "queued"], "{of}");
+        assert_eq!(it.work.shop().cancelled, [first]);
+        // The same owner's request joins the one that waits.
+        assert_eq!(it.queued().await?, second);
+    }
+    Ok(())
+}
+
+/// An engine whose tables wait at a gate once they are made.
+fn gated() -> (Fake, Arc<Gate>) {
+    let gate = Arc::new(Gate {
+        reached: Semaphore::new(0),
+        go: Semaphore::new(0),
+    });
+    let mut fake = Fake::new();
+    fake.made_gate = Some(gate.clone());
+    (fake, gate)
+}
+
+#[tokio::test]
+async fn a_deploy_makes_no_further_table_once_the_owner_changed() -> Fallible {
+    // The pipeline goes to somebody else; or it comes back to the one before, who was not asked either.
+    for returns in [false, true] {
+        let (fake, gate) = gated();
+        fake.world()
+            .members
+            .push(member("totals", DatasetClass::Added));
+        let it = Running::over(Case::with(fake).await?)?;
+        it.owned().await?;
+        let maker = it.case.maker.principal_id;
+        let ana = someone(&it, "person", "active", true).await?;
+        let other = it.case.fake.app(&it.case.db, it.case.place.person(), ALL)?;
+        let (path, ask) = (it.case.at(":deploy"), json!({}));
+        let (deployed, left) = tokio::join!(send(&other, "POST", &path, Some(&ask)), async {
+            gate.reached.acquire().await?.forget();
+            let done = async {
+                moved(&it, ana).await?;
+                if returns {
+                    reassigned(&it, ana, maker).await?;
+                }
+                Fallible::Ok(())
+            }
+            .await;
+            gate.go.add_permits(100);
+            done
+        });
+        left?;
+        let deployed = deployed?;
+        assert_eq!(deployed.class(), PLAN_STALE, "{returns}: {}", deployed.body);
+        assert_eq!(it.case.fake.world().made_as, [maker], "{returns}");
+        assert_eq!(it.case.states().await?, ["1 pending"]);
+        assert_eq!(
+            it.texts("SELECT dataset_name FROM dataset_sources WHERE target_table_id IS NOT NULL")
+                .await?,
+            Vec::<String>::new(),
+            "a table was kept for the owner before"
+        );
+        assert_eq!(
+            it.texts("SELECT step_error::text FROM pipeline_versions WHERE step_error IS NOT NULL")
+                .await?,
+            Vec::<String>::new(),
+            "the next owner goes on with it"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_sweeper_goes_on_for_the_new_owner_who_agreed() -> Fallible {
+    let (fake, gate) = gated();
+    gate.go.add_permits(1);
+    let it = Running::over(Case::with(fake).await?)?;
+    it.owned().await?;
+    let ana = someone(&it, "person", "active", true).await?;
+    deploy(&it, &[], it.case.maker.principal_id).await?;
+    gate.reached.acquire().await?.forget();
+    it.case.change(STOPPED_AFTER_BIND).await?;
+    it.case.fake.world().made_as.clear();
+    let (swept, left) = tokio::join!(it.case.fake.sweep(&it.case.db), async {
+        gate.reached.acquire().await?.forget();
+        let done = async {
+            moved(&it, ana).await?;
+            resumed_by(&it, ana).await
+        }
+        .await;
+        gate.go.add_permits(100);
+        done
+    });
+    left?;
+    assert_eq!(swept?.finished, 0);
+    assert_eq!(it.case.states().await?, ["1 pending"]);
+    let swept = it.case.fake.sweep(&it.case.db).await?;
+    assert_eq!(
+        swept,
+        Swept {
+            finished: 1,
+            ..Swept::default()
+        }
+    );
+    assert_eq!(
+        it.case.fake.world().made_as,
+        [it.case.maker.principal_id, ana]
+    );
+    assert_eq!(it.case.states().await?, ["1 live"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_read_a_changed_view_does_not_begin_again_for_another_owner() -> Fallible {
+    let it = Running::new().await?;
+    it.owned().await?;
+    let ana = someone(&it, "person", "active", true).await?;
+    let view = Uuid::now_v7();
+    it.case.fake.world().views = vec![UsedName {
+        name: "main.raw.recent".to_owned(),
+        view_id: view,
+        view_version: 1,
+    }];
+    let job_run = it.started().await?;
+    assert_eq!(it.stale(view).await?, 1);
+    moved(&it, ana).await?;
+    resumed_by(&it, ana).await?;
+    it.work.says(0, "FAILED", vec![dataset("FAILED")])?;
+    let over = it.step(job_run).await?;
+    assert!(matches!(over, Progress::Over { .. }), "{over:?}");
+    assert_eq!(it.work.shop().asks.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_live_version_with_what_does_not_run_any_more_is_not_run() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    it.case.fake.world().not_run = Some(USER_CODE_UNSUPPORTED);
+    assert_eq!(it.step(job_run).await?, failed(USER_CODE_UNSUPPORTED));
+    assert!(it.work.shop().asks.is_empty(), "the engine was asked");
+    Ok(())
+}

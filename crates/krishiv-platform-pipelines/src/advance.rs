@@ -29,6 +29,7 @@ use crate::{
     deploy::{refused, subject_of, write_sources},
     lease,
     measure::{self, Limits},
+    owner::run_owner,
     pipelines::{Pipelines, Row, by_id},
     run_state::{
         Asked, RunEnd, asked_whole, dataset_at_end, dataset_is_over, dataset_state, every, runs,
@@ -70,6 +71,9 @@ pub const RUN_ENDED: &str = "KRISHIV_PIPELINE_RUN_ENDED";
 /// The class of a start that the engine would run as another owner than the pipeline's.
 pub const OWNER_DIFFERS: &str = "KRISHIV_PIPELINE_OWNER_DIFFERS";
 
+/// The class of a run on a compute that the pipeline's owner may not use.
+pub const OWNER_MAY_NOT_USE_COMPUTE: &str = "KRISHIV_PIPELINE_OWNER_MAY_NOT_USE_COMPUTE";
+
 /// The class of a step by a driver that no longer carries the run on.
 pub const DRIVER_REPLACED: &str = "KRISHIV_PIPELINE_DRIVER_REPLACED";
 
@@ -95,7 +99,7 @@ struct Run {
     ws: Uuid,
     id: Uuid,
     pipeline: Uuid,
-    /// The pipeline's owner when it was asked for. None for a run of a server that did not write it.
+    /// The pipeline's owner when it was asked for. None when nothing says it: such a run goes no further.
     owner: Option<Uuid>,
     /// The job run it runs in. A continuous one has none.
     job_run: Option<Uuid>,
@@ -125,7 +129,9 @@ struct Run {
 }
 
 const RUN_COLUMNS: &str = concat!(
-    "SELECT u.org_id, u.workspace_id, u.id, u.pipeline_id, u.owner_principal, u.job_run_id, u.state, \
+    "SELECT u.org_id, u.workspace_id, u.id, u.pipeline_id, ",
+    run_owner!("u"),
+    " AS owner_principal, u.job_run_id, u.state, \
      u.wait_reason, u.requested_datasets, u.include_downstream, u.full_refresh, u.selected_datasets, u.request_id, \
      (SELECT v.engine_version FROM pipeline_versions v WHERE v.org_id = u.org_id \
      AND v.workspace_id = u.workspace_id AND v.id = u.pipeline_version_id)::bigint AS engine_version, \
@@ -384,10 +390,7 @@ impl Pipelines {
         } else if run.state == "resolving" {
             self.launch(run, &subject).await
         } else {
-            // Nor does it go on with the rights of somebody who lost the pipeline, whoever resumed it since.
-            let stop = run.cancel
-                || pipeline.deleted_us.is_some()
-                || changed_owner(&run, pipeline, &subject);
+            let stop = is_to_end(&run, pipeline, &subject);
             self.follow(run, &subject, stop).await
         }
     }
@@ -512,14 +515,12 @@ impl Pipelines {
             .as_ref()
             .map(Run::of)
             .transpose()?
-            .filter(|run| !run.stale && !run.cancel);
+            .filter(|run| !run.stale);
         let row = by_id(tx, pipeline).await?;
         let subject = subject_of(org, ws, &row);
         // The run of a deleted pipeline is stopped like a cancelled one, so it commits nothing either; nor does the run
         // of an owner who lost the pipeline.
-        let Some(run) =
-            run.filter(|run| row.deleted_us.is_none() && !changed_owner(run, &row, &subject))
-        else {
+        let Some(run) = run.filter(|run| !is_to_end(run, &row, &subject)) else {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
                 "This run may not commit: it is over or being cancelled, its pipeline has another owner, or a view it read \
@@ -585,7 +586,7 @@ impl Pipelines {
         if !run.unstarted() {
             return Ok(run.progress());
         }
-        if run.cancel || pipeline.deleted_us.is_some() || changed_owner(&run, &pipeline, subject) {
+        if is_to_end(&run, &pipeline, subject) {
             return over(tx, &run, &run.stopped()).await;
         }
         if asks::unproven(&mut tx, run.pipeline).await? {
@@ -630,9 +631,12 @@ impl Pipelines {
         lock.release().await;
         match resolved {
             Err(e) if refused(&e) => {
-                let (tx, _, run) = self.relock(&run).await?;
+                let (tx, pipeline, run) = self.relock(&run).await?;
                 if !run.unstarted() {
                     return Ok(run.progress());
+                }
+                if is_to_end(&run, &pipeline, subject) {
+                    return over(tx, &run, &run.stopped()).await;
                 }
                 let class = e.class().unwrap_or(RUN_FAILED);
                 over(tx, &run, &Ending::failed(class, e.message(), true)).await
@@ -768,7 +772,7 @@ impl Pipelines {
         if !run.unstarted() {
             return Ok(run.progress());
         }
-        if run.cancel || pipeline.deleted_us.is_some() || changed_owner(&run, &pipeline, subject) {
+        if is_to_end(&run, &pipeline, subject) {
             return over(tx, &run, &run.stopped()).await;
         }
         let deploying: bool = sqlx::query_scalar(
@@ -782,6 +786,8 @@ impl Pipelines {
             return waits(tx, &run, "deploying").await;
         }
         let (version, plan) = live_plan(&mut tx, run.pipeline).await?;
+        // A version that went live before may hold what does not run any more.
+        deploys.engine.may_run(&plan.run)?;
         if version.engine_version.is_none() {
             return Err(internal(
                 "a live pipeline version has no version of the engine",
@@ -899,7 +905,7 @@ impl Pipelines {
             drop(tx);
             return self.adopt_unstored(&run, subject, last_us).await;
         }
-        if now.cancel || pipeline.deleted_us.is_some() || changed_owner(&now, &pipeline, subject) {
+        if is_to_end(&now, &pipeline, subject) {
             return over(tx, &now, &now.stopped()).await;
         }
         if asks::unproven(&mut tx, now.pipeline).await? {
@@ -929,10 +935,8 @@ impl Pipelines {
         let (mut tx, pipeline, now) = self.relock(&run).await?;
         if now.state != "resolving"
             || now.request != run.request
-            || now.cancel
-            || pipeline.deleted_us.is_some()
             // Before the ask is stored: nothing is sent with the rights of the owner before after they lost it.
-            || changed_owner(&now, &pipeline, subject)
+            || is_to_end(&now, &pipeline, subject)
             || asks::unproven(&mut tx, now.pipeline).await?
             || asks::blocked(&mut tx, now.pipeline, now.id).await?
         {
@@ -976,17 +980,19 @@ impl Pipelines {
             full_refresh: run.asked.full_refresh.clone(),
         };
         let answer = working.runs.start(subject, &ask).await;
-        self.answered(&run, token, answer).await
+        self.answered(&run, subject, token, answer).await
     }
 
     /// Writes down what the engine said to the ask `token`, when nobody has found that out before.
     async fn answered(
         &self,
         run: &Run,
+        subject: &Subject,
         token: i64,
         answer: Result<Answer, ApiError>,
     ) -> Result<Progress, ApiError> {
-        let (mut tx, _, now) = self.relock(run).await?;
+        let (mut tx, pipeline, now) = self.relock(run).await?;
+        let ends = is_to_end(&now, &pipeline, subject);
         if now.state != "resolving" || !asks::is_open(&mut tx, now.pipeline, token).await? {
             return Ok(now.progress());
         }
@@ -997,7 +1003,7 @@ impl Pipelines {
             }
             Ok(Answer::Refused(e)) => {
                 asks::close(&mut tx, now.pipeline, token, Closed::Refused).await?;
-                let ending = if now.cancel {
+                let ending = if ends {
                     now.stopped()
                 } else {
                     Ending::failed(e.class().unwrap_or(RUN_FAILED), e.message(), true)
@@ -1014,6 +1020,10 @@ impl Pipelines {
                     &json!({"class": e.class(), "message": e.message()}),
                 )
                 .await?;
+                // It started nothing, and nobody is to join it.
+                if ends {
+                    return over(tx, &now, &now.stopped()).await;
+                }
                 // Only one run can wait. With one queued behind, this one keeps its turn and stays resolving.
                 sqlx::query(
                     "UPDATE updates SET state = CASE WHEN EXISTS (SELECT 1 FROM updates WHERE pipeline_id = $3 \
@@ -1081,10 +1091,7 @@ impl Pipelines {
                     return waits(tx, &now, START_UNCONFIRMED).await;
                 }
                 asks::close(&mut tx, now.pipeline, sent.token, Closed::Stopped).await?;
-                if now.cancel
-                    || pipeline.deleted_us.is_some()
-                    || changed_owner(&now, &pipeline, subject)
-                {
+                if is_to_end(&now, &pipeline, subject) {
                     return over(tx, &now, &now.stopped()).await;
                 }
                 tx.commit().await.map_err(store_error)?;
@@ -1144,6 +1151,8 @@ impl Pipelines {
         if now.over().is_some() || now.engine_run != run.engine_run {
             return Ok(now.progress());
         }
+        // The engine was asked without the lock, and the pipeline may have another owner since.
+        let stop = stop || is_to_end(&now, &pipeline, subject);
         let engine = match read {
             Ok(engine) => engine,
             // The run may still write, so its stop waits for the compute, and the page says so.
@@ -1392,12 +1401,10 @@ async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Prog
     Ok(Progress::Waiting(reason))
 }
 
-/// Whether the pipeline got another owner since the run was asked for or since this step began, or has one who has not
-/// started it yet. The run then starts nothing more, commits nothing more and is stopped.
-fn changed_owner(run: &Run, pipeline: &Row, subject: &Subject) -> bool {
-    run.owner.is_some_and(|owner| owner != pipeline.owner)
-        || pipeline.owner != subject.owner
-        || pipeline.engine_state.as_deref() == Some("awaiting_owner")
+/// Whether the run starts nothing more, commits nothing more and is stopped: it was cancelled, or its pipeline does not
+/// work any more for the owner that it was asked for by and that this step, which began with `subject`, works for.
+fn is_to_end(run: &Run, pipeline: &Row, subject: &Subject) -> bool {
+    run.cancel || !pipeline.works_for(run.owner) || !pipeline.works_for(Some(subject.owner))
 }
 
 /// Ends `run`, and with it each of its datasets that was not over.

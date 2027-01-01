@@ -19,6 +19,7 @@ use crate::{
     advance::{COMPUTE_LOST, Progress, RUN_LOST},
     api::PipelineCheck,
     checks::{internal, sql_error},
+    owner::{run_owner, waits_for_owner},
     pipelines::Pipelines,
     plan::Planned,
     run_state::RunEnd,
@@ -425,19 +426,23 @@ impl Pipelines {
         Ok(over)
     }
 
-    /// Whether `subject` has the owner that the run `update` was asked for by, who owns the pipeline still. The checks
-    /// are that owner's code, so they never read with the rights of another one.
+    /// Whether `subject` has the owner that the run `update` was asked for by, who owns the pipeline still and agreed.
+    /// The checks are that owner's code, so they never read with the rights of another one.
     async fn is_the_owners(&self, subject: &Subject, update: Uuid) -> Result<bool, ApiError> {
         let mut tx = self
             .store
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
-        let same = sqlx::query_scalar(
+        let same = sqlx::query_scalar(concat!(
             "SELECT EXISTS (SELECT 1 FROM updates u JOIN pipelines p ON p.org_id = u.org_id \
              AND p.workspace_id = u.workspace_id AND p.id = u.pipeline_id \
-             WHERE u.id = $1 AND u.owner_principal = $2 AND p.owner_principal = $2)",
-        )
+             WHERE u.id = $1 AND ",
+            run_owner!("u"),
+            " = $2 AND p.owner_principal = $2 AND NOT ",
+            waits_for_owner!("p"),
+            ")"
+        ))
         .bind(update)
         .bind(subject.owner)
         .fetch_one(&mut *tx)

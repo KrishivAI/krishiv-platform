@@ -6,9 +6,12 @@
   `KRISHIV_PIPELINE_OWNER_DIFFERS`, also after the new owner resumed it.
 - Fixed: a pipeline that got a new owner because its owner was deactivated no longer runs with the new owner's rights
   before the new owner resumed it. A run that the owner before had started is stopped, and commits nothing more. The
-  checks of a run that the owner before asked for are then not measured, with the
-  reason `owner_changed`. A deploy that stopped half-way is not finished by itself while the pipeline waits for its new
-  owner. Pipelines that a deactivation gave away before their first deploy, before this upgrade, wait too.
+  checks of a run that the owner before asked for are then not measured, with the reason `owner_changed`. A deploy that
+  stopped half-way is not finished by itself while the pipeline waits for its new owner, and a deploy that is under way
+  while the owner changes stops with `KRISHIV_PLAN_STALE`. Pipelines that a deactivation gave away before this
+  upgrade wait for their owner once more, whether they were deployed or not: the owner resumes or deploys them.
+- Changed: a run starts only while the owner of the pipeline may run statements on the compute it is for. Otherwise it
+  fails with `KRISHIV_PIPELINE_OWNER_MAY_NOT_USE_COMPUTE`. Give the owner `RUN` on the compute, or choose another one.
 - Changed: a pipeline with a dataset that runs Python or other user code is refused at the check and at the deploy, with
   `KRISHIV_PIPELINE_USER_CODE_UNSUPPORTED`, because a compute on one machine is not separated from the platform in 0.2.
   A deploy that stopped half-way is not finished for such a pipeline either.

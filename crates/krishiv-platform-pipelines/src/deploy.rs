@@ -28,6 +28,7 @@ use uuid::Uuid;
 use crate::api::DeployPipeline;
 use crate::checks::{bad_field, internal, not_found, sql_error};
 use crate::datasets::{bind_table, retire, write_datasets};
+use crate::owner::deploys_for;
 use crate::pause::awaiting_owner;
 use crate::pipelines::{
     Pipelines, Row, Target, VERSION_SELECT, Which, denied, next_number, not_by_project, version_of,
@@ -301,7 +302,8 @@ impl Pipelines {
                     .await?
             }
         };
-        self.bind(deploys, lock, &subject, &version).await?;
+        self.bind(deploys, lock, &subject, &version, Some(caller.principal_id))
+            .await?;
         lock.check().await.map_err(store_error)?;
         Ok((subject, version))
     }
@@ -566,15 +568,17 @@ impl Pipelines {
     }
 
     /// Step 4: writes down the sources of `version` and makes its missing tables. It can be repeated. A refusal is kept
-    /// with the version, which waits for a person; any other error leaves it to the sweeper.
+    /// with the version, which waits for a person; any other error leaves it to the sweeper. Nothing is made or kept in
+    /// the name of an owner for whom the deploy may not go on: see [`deploys_for`], also for `by`.
     pub(crate) async fn bind(
         &self,
         deploys: &Deploys,
         lock: &mut SessionLock,
         subject: &Subject,
         version: &Version,
+        by: Option<Uuid>,
     ) -> Result<(), ApiError> {
-        let made = self.bind_once(deploys, lock, subject, version).await;
+        let made = self.bind_once(deploys, lock, subject, version, by).await;
         let why = match &made {
             Ok(()) => None,
             Err(e) if refused(e) => Some(kept(e)),
@@ -585,6 +589,10 @@ impl Pipelines {
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
+        // A refusal that comes from a change of owner says nothing of the version: the next owner goes on with it.
+        if let Err(e) = deploys_for(&mut tx, subject, by).await {
+            return made.and(Err(e));
+        }
         sqlx::query(
             "UPDATE pipeline_versions SET step_error = $2, deploy_step = CASE WHEN $2::jsonb IS NULL THEN 4 ELSE 3 END \
              WHERE id = $1 AND state = 'pending'",
@@ -604,6 +612,7 @@ impl Pipelines {
         lock: &mut SessionLock,
         subject: &Subject,
         version: &Version,
+        by: Option<Uuid>,
     ) -> Result<(), ApiError> {
         let planned = version
             .plan
@@ -619,34 +628,40 @@ impl Pipelines {
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
+        // A deactivation waits for no deploy. Its tables are not made in the name of somebody who lost the pipeline.
+        deploys_for(&mut tx, subject, by).await?;
         deploys
             .sources
             .hold(&mut tx, subject, &planned.sources)
             .await?;
         write_datasets(&mut tx, subject, &planned.run.members).await?;
         write_sources(&mut tx, subject, version.number, &planned.sources).await?;
-        let (engine_id, owner): (Option<Uuid>, Uuid) = sqlx::query_as(
-            "SELECT engine_pipeline_id, owner_principal FROM pipelines WHERE id = $1",
-        )
-        .bind(subject.pipeline_id)
-        .fetch_one(&mut *tx)
-        .await
-        .map_err(sql_error)?;
-        // A deactivation waits for no deploy. Its tables are not made in the name of somebody who lost the pipeline.
-        if owner != subject.owner {
-            return Err(stale());
-        }
+        let engine_id: Option<Uuid> =
+            sqlx::query_scalar("SELECT engine_pipeline_id FROM pipelines WHERE id = $1")
+                .bind(subject.pipeline_id)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(sql_error)?;
         tx.commit().await.map_err(store_error)?;
         let engine_id =
             engine_id.ok_or_else(|| internal("a deployed pipeline has no id in the engine"))?;
         for member in planned.run.members.iter().filter(|m| m.has_table()) {
             lock.check().await.map_err(store_error)?;
+            // Asked before each table, and again with the lock that its row is written under.
+            let mut tx = self
+                .store
+                .workspace(subject.org_id, subject.workspace_id)
+                .await
+                .map_err(store_error)?;
+            deploys_for(&mut tx, subject, by).await?;
+            tx.rollback().await.map_err(store_error)?;
             let table = deploys.tables.make(subject, engine_id, member).await?;
             let mut tx = self
                 .store
                 .workspace(subject.org_id, subject.workspace_id)
                 .await
                 .map_err(store_error)?;
+            deploys_for(&mut tx, subject, by).await?;
             sqlx::query(
                 "UPDATE dataset_sources SET target_table_id = $3 \
                  WHERE pipeline_id = $1 AND dataset_name = $2 AND retired_at IS NULL",
@@ -779,30 +794,16 @@ pub(crate) async fn write_sources(
     Ok(())
 }
 
-/// Step 5: `version` is the live one. Refused where it is not this deploy's any more, where the pipeline got another
-/// owner since `subject` was read, and where its owner has not agreed to it and is not `by`, who asks for it now, if
-/// anybody does. An owner agrees to a pipeline that was never deployed by deploying it.
+/// Step 5: `version` is the live one. Refused where it is not this deploy's any more, and as [`deploys_for`] says, since
+/// its tables were bound in the name of `subject`'s owner. An owner agrees to a pipeline that was never deployed by
+/// deploying it.
 pub(crate) async fn go_live(
     tx: &mut TenantTx,
     subject: &Subject,
     version: &Version,
     by: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    let there: Option<(Uuid, bool)> = sqlx::query_as(
-        "SELECT owner_principal, owner_unasked OR engine_state IS NOT DISTINCT FROM 'awaiting_owner' \
-         FROM pipelines WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
-    )
-    .bind(subject.pipeline_id)
-    .fetch_optional(&mut **tx)
-    .await
-    .map_err(sql_error)?;
-    let Some((owner, waits)) = there else {
-        return Err(not_found(&subject.name));
-    };
-    // Its tables were bound in the name of the owner that `subject` has.
-    if owner != subject.owner || (waits && by != Some(owner)) {
-        return Err(stale());
-    }
+    deploys_for(tx, subject, by).await?;
     let ours: Option<bool> = sqlx::query_scalar(
         "SELECT true FROM pipeline_versions \
          WHERE id = $1 AND deploy_id = $2 AND state = 'pending' AND deploy_step = 4 FOR UPDATE",
