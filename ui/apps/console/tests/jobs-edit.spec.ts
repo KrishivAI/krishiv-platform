@@ -693,7 +693,7 @@ test("someone saved in between: what was typed stays, and the next save goes on 
   expect(patches[1]?.request.postDataJSON().definition.tasks[0]).toMatchObject({ key: "first", kind: "condition" });
 });
 
-test("someone renamed and changed the step that was changed here: both are named, as both would run", async ({
+test("someone renamed the step that was changed here: it is asked, and nothing is saved before the answer", async ({
   page,
 }) => {
   const overrides: Overrides = {
@@ -725,9 +725,31 @@ test("someone renamed and changed the step that was changed here: both are named
   await card(page, "extract").click();
   await tries(page, "3");
   await save(page).click();
-  await expect(page.getByRole("alert")).toContainText("no step extract any more, but it has a new one: load.");
-  await expect(card(page, "extract")).toBeVisible();
-  await expect(card(page, "load")).toBeVisible();
+  const question = page.getByRole("alert");
+  await expect(question).toContainText("These differ: step extract.");
+  await expect(page.getByLabel("Retries")).toHaveValue("3");
+  await expect(card(page, "load")).toHaveCount(0);
+  await fitsEverywhere(page, question);
+  // Saving again sends the version the form was opened on, so the server refuses it, and the question stays.
+  await save(page).click();
+  const patches = () => stubs.sent.filter((s) => s.method === "PATCH").map((s) => s.request.headers()["if-match"]);
+  await expect.poll(patches).toEqual(['"7"', '"7"']);
+  const other = question.getByRole("button", { name: "Drop mine, load the saved job" });
+  await other.focus();
+  await page.keyboard.press("Enter");
+  await expect(question).toHaveCount(0);
+  await expect(page.locator("#main")).toBeFocused();
+  await expect(card(page, "extract")).toHaveCount(0);
+  await card(page, "load").click();
+  await expect(page.getByLabel("Retries")).toHaveValue("7");
+
+  overrides["PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats"] = {
+    json: { ...DAILY, current_version: 5, version: 9 },
+  };
+  await tries(page, "2");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  expect(patches()).toEqual(['"7"', '"7"', '"8"']);
 });
 
 test("a job that runs as someone else: Save asks, then sends the change as the caller", async ({ page }) => {

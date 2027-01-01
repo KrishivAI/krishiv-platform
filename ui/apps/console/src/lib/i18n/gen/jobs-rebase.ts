@@ -7,6 +7,11 @@ import { msg, plural, register } from "../runtime.svelte";
 register("jobs-rebase", { "en-XA": () => import("./jobs-rebase.en-XA.json") });
 
 export const conflict = (values: { current: string | number }): string => msg("jobs-rebase", "conflict", "Someone saved this job while you were editing. Your changes are still here: check them against version {current} on the job's page, then save again.", values);
-export const twins = (values: { step: string | number; others: string | number }): string => msg("jobs-rebase", "twins", "Their version has no step {step} any more, but it has a new one: {others}. If it is the same step, remove one of them here. Otherwise both run.", values);
-export const added = (values: { step: string | number; other: string | number }): string => msg("jobs-rebase", "added", "You both added a step {step}. Theirs is {other} here. If it is the same step, remove one of them here. Otherwise both run.", values);
-export const free = (values: { step: string | number; up: string | number }): string => msg("jobs-rebase", "free", "Step {step} ran only for one result of the condition {up}. Step {up} is no condition any more, so {step} now runs after it each time. Check that this is right, or remove {step}.", values);
+export const ask = (values: { current: string | number; parts: string | number }): string => msg("jobs-rebase", "ask", "Someone saved version {current} of this job while you were editing, and your changes cannot be put on it safely. Your form is as you left it, and nothing was saved. These differ: {parts}. Copy what you want to keep, then load the saved job and make your changes there.", values);
+export const load = (): string => msg("jobs-rebase", "load", "Drop mine, load the saved job");
+export const partName = (): string => msg("jobs-rebase", "partName", "the job's name");
+export const partStep = (values: { step: string | number }): string => msg("jobs-rebase", "partStep", "step {step}", values);
+export const partSchedules = (): string => msg("jobs-rebase", "partSchedules", "the schedules");
+export const partParameter = (values: { name: string | number }): string => msg("jobs-rebase", "partParameter", "parameter {name}", values);
+export const partTimeLimit = (): string => msg("jobs-rebase", "partTimeLimit", "the job's time limit");
+export const partCompute = (): string => msg("jobs-rebase", "partCompute", "the compute");

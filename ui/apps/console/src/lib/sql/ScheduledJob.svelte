@@ -25,7 +25,8 @@
     void place(ws, made).then((now) => left || (at = now));
     return () => (left = true);
   });
-  const job = createQuery(() => ({ ...jobQuery(at ?? ws, made.job), enabled: at !== undefined }));
+  // Read at every opening of the query, whatever another page read before: the job may be gone since.
+  const job = createQuery(() => ({ ...jobQuery(at ?? ws, made.job), enabled: at !== undefined, staleTime: 0 }));
   $effect(() => {
     if (!(job.error instanceof ApiError && job.error.status === 404)) return;
     let left = false;
