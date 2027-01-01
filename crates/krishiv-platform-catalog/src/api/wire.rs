@@ -20,6 +20,7 @@ use utoipa::ToSchema;
 
 use crate::connections::foreign::ForeignOptions;
 use crate::connections::listing::ListedKind;
+use crate::connections::object::object_or_null;
 
 /// What a securable of the catalog is: the two containers and every kind of the `objects` table (its `CHECK`; a test
 /// compares the two). The list is closed: a new kind is a new value here and in `openapi.json`.
@@ -271,7 +272,11 @@ pub struct CatalogPatch {
     #[schema(value_type = Option<String>, nullable = true)]
     pub comment: Option<Option<String>>,
     /// A foreign catalog's options; no other kind has them.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        deserialize_with = "object_or_null",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[schema(nullable = false)]
     pub options: Option<ForeignPatch>,
 }
@@ -905,7 +910,7 @@ pub struct CatalogCreate {
     #[serde(default)]
     pub connection: Option<String>,
     /// A foreign catalog's options, which it needs and no other kind takes.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "object_or_null")]
     pub options: Option<ForeignOptions>,
 }
 

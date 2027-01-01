@@ -23,7 +23,7 @@ use super::super::wire::{
     ForeignColumn, ForeignTable, ForeignTableDetail, ForeignTableList, SchemaItem,
 };
 use super::super::{routes, trash_routes::id_of};
-use super::foreign::Stored;
+use super::foreign::{NO_USE, Stored};
 use super::{
     BYTE_ORDER, BrowseRoutes, Level, ListRequest, Of, PageQuery, Rights, Row, Stop, Who, bad_token,
     listed, seen, size_of, unrecorded,
@@ -121,15 +121,25 @@ impl Database {
     }
 }
 
+/// Refuses a caller who sees the catalog through another verb than `USE`.
+fn usable(row: &Row, rights: &Rights) -> Result<(), ApiError> {
+    if row.may(rights.as_ref(), Need::Use)? {
+        return Ok(());
+    }
+    Err(ApiError::new(ErrorCode::PermissionDenied, NO_USE))
+}
+
 impl BrowseRoutes {
-    /// The database of the foreign catalog `id`, which the caller has to see before and after the wait for it.
+    /// The database of the foreign catalog `id`, which takes `USE` on the catalog before and after the wait for it.
     pub(super) async fn database(
         &self,
         caller: &Caller,
         workspace: Uuid,
         id: Uuid,
     ) -> Result<Database, Stop> {
-        let row = self.one(caller, workspace, Level::Catalog, id).await?;
+        let (mut tx, rights) = self.open(caller, workspace).await?;
+        let row = seen(&mut tx, rights.as_ref(), Level::Catalog, id).await?;
+        tx.commit().await?;
         if row.c_kind != "foreign" {
             return Err(ApiError::new(
                 ErrorCode::InvalidRequest,
@@ -137,6 +147,7 @@ impl BrowseRoutes {
             )
             .into());
         }
+        usable(&row, &rights)?;
         let tenant = Tenant {
             org_id: caller.org_id,
             workspace_id: workspace,
@@ -145,6 +156,7 @@ impl BrowseRoutes {
         let (mut tx, rights) = self.open(caller, workspace).await?;
         let row = seen(&mut tx, rights.as_ref(), Level::Catalog, id).await?;
         tx.commit().await?;
+        usable(&row, &rights)?;
         let catalog = row.path()?.pop().ok_or_else(ApiError::not_found)?;
         Ok(Database {
             options: Stored::read(&row.details)?.options,

@@ -528,6 +528,12 @@
             "minimum": 0,
             "type": "integer"
           },
+          "statement_timeout_seconds": {
+            "description": "The most seconds that one statement may take.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "tls": {
             "description": "How the server's certificate is checked: `verify-full` or `verify-ca`.",
             "type": "string"
@@ -544,6 +550,7 @@
           "user",
           "password",
           "tls",
+          "statement_timeout_seconds",
           "expires_in_seconds"
         ],
         "type": "object"

@@ -186,6 +186,60 @@ async fn one_read_of_the_database_answers_everyone_with_what_they_may_see() -> T
     Ok(())
 }
 
+/// `READ` on the catalog shows it. Its database is read for whoever has `USE`, and for nobody else.
+#[tokio::test]
+async fn only_use_on_the_catalog_reads_its_database() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let (w, object) = (&b.w, format!("foreign_catalog/{}", catalog_id(&path)?));
+    let given = w.give(w.maker, &object, &["READ"]).await?;
+    assert!(given.status < 300, "{}", given.body);
+    assert_eq!(w.get(w.other, &path).await?.status, 200);
+
+    let schemas = format!("{path}/schemas");
+    for path in [
+        schemas.clone(),
+        format!("{schemas}/public/tables"),
+        format!("{schemas}/public/tables/orders"),
+    ] {
+        let refused = w.get(w.other, &path).await?;
+        assert_eq!(code(&refused), (403, "permission_denied"), "{path}");
+    }
+    let refresh = format!("{path}:refresh");
+    let refused = w.send(w.other, "POST", &refresh, None, None).await?;
+    assert_eq!(code(&refused), (403, "permission_denied"));
+    let outcomes = w.outcomes("catalog.refresh").await?;
+    assert_eq!(outcomes, ["denied"]);
+    assert_eq!(b.listings().await?, 0);
+    // The refusal counted no refresh: the next one is the first.
+    let first = w.send(w.maker, "POST", &refresh, None, None).await?;
+    assert_eq!(first.body["generation"], 2, "{}", first.body);
+    assert_eq!(first.body["refreshed"], true);
+    Ok(())
+}
+
+/// A listing's statements take as long as the catalog allows, and never longer than its connection does.
+#[tokio::test]
+async fn a_listing_keeps_the_stricter_time_limit() -> TestResult {
+    let limit = "read.statement_timeout_seconds";
+    for (more, seconds) in [(json!({}), 300), (json!({"settings": {limit: "60"}}), 60)] {
+        let b = bench().await?;
+        let path = b.foreign(more).await?;
+        let schemas = format!("{path}/schemas");
+        let work = async {
+            let task = b.listing(ONE).await?;
+            let (_, target) = b.resolve(task, ONE).await?;
+            let told = b.report(task, json!({"instance": ONE, "schemas": []}));
+            assert_eq!(told.await?, StatusCode::NO_CONTENT);
+            Ok::<_, Box<dyn Error>>(target)
+        };
+        let (read, target) = tokio::join!(b.w.get(b.w.maker, &schemas), work);
+        assert_eq!(target?["statement_timeout_seconds"], seconds);
+        assert_eq!(read?.status, 200);
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_failure_is_told_in_words_and_a_refresh_reads_again() -> TestResult {
     let b = bench().await?;
@@ -370,6 +424,30 @@ async fn a_refresh_during_a_listing_is_not_answered_with_the_older_one() -> Test
         let told = b.report(old, json!({"instance": ONE, "schemas": schema("before")}));
         assert_eq!(told.await?, StatusCode::NO_CONTENT);
         b.serve(schema("after")).await
+    };
+    let (read, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), work);
+    worked?;
+    let read = read?;
+    assert_eq!(names(&read), ["after"], "{}", read.body);
+    assert_eq!(b.listings().await?, 2);
+    Ok(())
+}
+
+/// The listing from before a refresh fails: the caller gets what the next one reads, not the old failure.
+#[tokio::test]
+async fn a_refresh_during_a_listing_is_not_answered_with_the_older_failure() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let schemas = format!("{path}/schemas");
+    let work = async {
+        let old = b.listing(ONE).await?;
+        assert_eq!(b.resolve(old, ONE).await?.0, StatusCode::OK);
+        let refresh = format!("{path}:refresh");
+        let fresh = b.w.send(b.w.maker, "POST", &refresh, None, None).await?;
+        assert_eq!(fresh.body["generation"], 2, "{}", fresh.body);
+        let told = b.report(old, json!({"instance": ONE, "reason": "auth_failed"}));
+        assert_eq!(told.await?, StatusCode::NO_CONTENT);
+        b.serve(json!([{"name": "after", "tables": []}])).await
     };
     let (read, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), work);
     worked?;

@@ -128,13 +128,50 @@ async fn a_catalog_reads_no_looser_than_its_connection() -> TestResult {
     let looser = w.register(w.maker, &path, "crm", rows("20000000")).await?;
     assert_eq!(looser.status, 400, "{}", looser.body);
     let text = looser.body.to_string();
-    for part in [
-        "read.max_estimated_rows",
-        "20000000",
-        "10000000",
-        "stricter",
-    ] {
+    for part in ["read.max_estimated_rows", "stricter"] {
         assert!(text.contains(part), "{part}: {text}");
+    }
+
+    // The refusal does not tell the connection's own value, which not everyone who may use it sees.
+    let connection = uuid_of(&path)?;
+    w.grant(w.other, "CREATE", "catalog", "workspace", w.ws)
+        .await?;
+    w.grant(w.other, "USE", "", "connection", connection)
+        .await?;
+    w.grant(
+        w.other,
+        "CREATE",
+        "foreign_catalog",
+        "connection",
+        connection,
+    )
+    .await?;
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query(
+        "UPDATE connections SET options = options || \
+         '{\"read.replica_host\": \"replica.example.com\", \"read.max_estimated_rows\": 7654321}' WHERE id = $1",
+    )
+    .bind(connection)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let made = w.register(w.other, &path, "theirs", rows("100")).await?;
+    assert_eq!(made.status, 201, "{}", made.body);
+    let id = made.body["id"].as_str().ok_or("no id")?;
+    let catalog = format!("catalogs/{id}");
+    for settings in [
+        json!({"read.max_estimated_rows": "20000000"}),
+        json!({"read.replica_host": "elsewhere.example.com"}),
+    ] {
+        let more = json!({"settings": settings});
+        let created = w.register(w.other, &path, "crm", more.clone()).await?;
+        let changed = w.patch(w.other, &catalog, json!({"options": more}));
+        for answer in [created, changed.await?] {
+            let text = answer.body.to_string();
+            assert_eq!(answer.status, 400, "{text}");
+            assert!(!text.contains("7654321"), "{text}");
+            assert!(!text.contains("replica.example.com"), "{text}");
+        }
     }
     for bad in [
         json!({"settings": {"read.max_sessions": "1"}}),
@@ -194,6 +231,28 @@ async fn a_change_keeps_what_it_leaves_out_and_needs_manage() -> TestResult {
         .send(w.maker, "PATCH", &path, Some(&tag), database)
         .await?;
     assert_eq!(fixed.status, 400, "{}", fixed.body);
+
+    // Options are an object. A list would be read field by field, and its `null` would remove what is set.
+    for body in [
+        json!({"options": [null, {}]}),
+        json!({"options": []}),
+        json!([null, null, {}]),
+    ] {
+        let refused = w
+            .send(w.maker, "PATCH", &path, Some(&tag), Some(body.clone()))
+            .await?;
+        assert_eq!(refused.status, 400, "{body}: {}", refused.body);
+    }
+    let kept = w.get(w.maker, &path).await?;
+    assert_eq!(kept.body["options"], changed.body["options"]);
+    let listed = json!({
+        "name": "listed", "kind": "foreign", "options": ["shop"],
+        "connection": kept.body["connection"],
+    });
+    let refused = w
+        .send(w.maker, "POST", "catalogs", None, Some(listed))
+        .await?;
+    assert_eq!(refused.status, 400, "{}", refused.body);
 
     // A managed catalog has no such options, and a foreign one takes no schema.
     let managed = format!("catalogs/{}", w.catalog);

@@ -23,6 +23,7 @@ p256 = { workspace = true, features = ["pem"] }
 krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
 krishiv-platform-http = { workspace = true }
+krishiv-platform-mail = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }
@@ -33,6 +34,7 @@ serde_json = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true, features = ["fs", "macros", "rt", "sync", "time"] }
+tracing = { workspace = true }
 url = { workspace = true }
 utoipa = { workspace = true }
 zeroize = { workspace = true }
