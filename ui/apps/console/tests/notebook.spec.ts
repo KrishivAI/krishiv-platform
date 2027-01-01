@@ -943,7 +943,7 @@ test("on a phone a notebook opens at the cell whose last run failed", async ({ p
   await page.setViewportSize({ width: 390, height: 844 });
   await withFailure(page);
   const cell = cells(page).nth(13);
-  await expect(cell).toContainText("Division by zero.");
+  await expect(cell).toContainText("Division by zero");
   await expect(cell).toBeInViewport({ ratio: 1 });
   await expect(cell).toHaveAttribute("aria-current", "true");
   const clear = (part: Locator) => async () => {
@@ -970,14 +970,47 @@ test("a notebook does not move to its failed cell once the person uses it, nor o
   await cells(page).nth(0).click();
   free();
   await opening;
-  await expect(cells(page).nth(13)).toContainText("Division by zero.");
+  await expect(cells(page).nth(13)).toContainText("Division by zero");
   await expect(cells(page).nth(0)).toBeInViewport();
   await expect(cells(page).nth(0)).toHaveAttribute("aria-current", "true");
 
   await page.setViewportSize({ width: 1440, height: 500 });
   await page.reload();
-  await expect(cells(page).nth(13)).toContainText("Division by zero.");
+  await expect(cells(page).nth(13)).toContainText("Division by zero");
   await expect(cells(page).nth(0)).toHaveAttribute("aria-current", "true");
+});
+
+test("a failed SQL cell has the reason as its title, then the line and the names that may be meant", async ({ page }) => {
+  await open(page);
+  await page.route(
+    (url) => /\/statements(\/[^/]+)?$/.test(url.pathname),
+    (route: Route) =>
+      route.fulfill({
+        json: {
+          id: "run-0",
+          state: "failed",
+          compute: "default",
+          submitted_at: NOW,
+          error: {
+            class: "UNRESOLVED_COLUMN.WITH_SUGGESTION",
+            sqlstate: "42703",
+            message:
+              "[UNRESOLVED_COLUMN.WITH_SUGGESTION] A column, variable, or function parameter with name `device` cannot be resolved. Did you mean one of the following? [`device_id`, `seen_at`, `gap_hours`]. SQLSTATE: 42703",
+            position: { start: 7, stop: 12 },
+          },
+        },
+      }),
+  );
+  await cells(page).nth(1).getByRole("button", { name: "Run this cell" }).click();
+  const alert = cells(page).nth(1).getByRole("alert");
+  await expect(alert.getByRole("heading")).toHaveText(
+    "A column, variable, or function parameter with name `device` cannot be resolved",
+  );
+  await expect(alert.getByRole("paragraph")).toHaveText([
+    "Line 1. Did you mean device_id, seen_at, or gap_hours?",
+    "Error class UNRESOLVED_COLUMN.WITH_SUGGESTION, SQLSTATE 42703",
+  ]);
+  await fitsEverywhere(page, alert);
 });
 
 test("the menu leads to the folder the notebook is in", async ({ page }) => {

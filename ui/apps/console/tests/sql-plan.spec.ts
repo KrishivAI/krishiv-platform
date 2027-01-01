@@ -61,6 +61,37 @@ test("the plan reads the query record when it opens; Messages lists the steps; R
   await expect(rows).toBeVisible();
 });
 
+test("a plan that cannot be read says why in its title; the platform's own refusal keeps its words", async ({ page }) => {
+  await open(page, {
+    state: () => statement("succeeded", { row_count: 3, started_at: NOW, finished_at: NOW, query_id: "q-77" }),
+  });
+  let error: Record<string, string> = {
+    code: "internal",
+    class: "KRISHIV_CATALOG_FAILURE",
+    message: "[KRISHIV_CATALOG_FAILURE] The catalog `main` did not answer. It was asked for 10 s.",
+    support_id: "sup-1",
+  };
+  await page.route(
+    (url) => url.pathname.endsWith("/queries/q-77"),
+    (route) => route.fulfill({ status: 400, json: { error } }),
+  );
+  await typeSql(page, "SELECT 1");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(page.getByRole("region", { name: "Result rows" }).getByRole("row")).toHaveCount(4);
+  await page.getByRole("button", { name: "More actions: Result" }).click();
+  await page.getByRole("menuitem", { name: "Plan" }).click();
+  const alert = page.getByRole("region", { name: "Plan" }).getByRole("alert");
+  await expect(alert.getByRole("heading")).toHaveText("The catalog `main` did not answer");
+  await expect(alert).toContainText("It was asked for 10 s.");
+  await expect(alert).toContainText("Error class KRISHIV_CATALOG_FAILURE");
+  await fitsEverywhere(page, alert);
+
+  error = { code: "conflict", class: "conflict", message: "The record is being written. Ask again.", support_id: "s" };
+  await alert.getByRole("button", { name: "Retry" }).click();
+  await expect(alert).toContainText("The record is being written. Ask again.");
+  await expect(alert.getByRole("heading")).not.toContainText("The record is being written");
+});
+
 test("the chart draws the rows read, keeps the columns chosen and fits every screen", async ({ page }) => {
   test.setTimeout(90_000);
   const columns = [

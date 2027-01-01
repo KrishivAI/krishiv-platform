@@ -8,9 +8,10 @@
 <script lang="ts">
   import * as m from "#lib/i18n/gen/sql_failed.ts";
   import * as sql from "#lib/i18n/gen/sql.ts";
-  import { errorHint } from "#lib/sql/hint.ts";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { failureBody, type Statement } from "#lib/sql/model.ts";
   import { quickFix } from "#lib/sql/quick-fix.ts";
+  import { reasonOf } from "#lib/sql/reason.ts";
   import SupportId from "#lib/states/SupportId.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
@@ -36,15 +37,9 @@
   } = $props();
 
   const TRY_DIVIDE = "try_divide";
-  const TITLES: Record<string, () => string> = {
-    DIVIDE_BY_ZERO: m.divisionTitle,
-    UNRESOLVED_COLUMN: m.columnTitle,
-    TABLE_OR_VIEW_NOT_FOUND: m.objectTitle,
-    PARSE_SYNTAX_ERROR: m.syntaxTitle,
-  };
 
   const why = $derived(s.error && failureBody(s.error));
-  const title = $derived((TITLES[why?.class?.split(".", 1)[0] ?? ""] ?? m.failedTitle)());
+  const reason = $derived(why && reasonOf(why, at !== null, locale()));
   const fix = $derived(inEditor && canEdit ? quickFix(s, text) : null);
   const cls = $derived(
     !why?.class
@@ -53,16 +48,18 @@
         ? sql.errorClassSqlstate({ class: why.class, sqlstate: why.sqlstate })
         : sql.errorClass({ class: why.class }),
   );
-  const hint = $derived(why?.hint || errorHint(why?.class));
+  const body = $derived(
+    [at && m.failedLine({ line: at.line }), fix ? m.tryDivideBody({ name: TRY_DIVIDE }) : reason?.text]
+      .filter(Boolean)
+      .join(" "),
+  );
 </script>
 
 <div class="k-error sqlx-failed" role="alert">
   <Icon name="err" />
-  <h3>{title}</h3>
-  <p>
-    {at ? `${m.failedLine({ line: at.line })} ` : ""}{fix ? m.tryDivideBody({ name: TRY_DIVIDE }) : why?.message}
-  </p>
-  {#if hint && !fix}<p class="muted">{hint}</p>{/if}
+  <h3>{reason?.title ?? m.failedTitle()}</h3>
+  {#if body}<p>{body}</p>{/if}
+  {#if reason?.hint && !fix}<p class="muted">{reason.hint}</p>{/if}
   {#if fix}
     <div class="acts">
       <button class="k-btn" onclick={() => onfix(fix)}>{m.useTryDivide({ name: TRY_DIVIDE })}</button>

@@ -3,6 +3,7 @@
 // The SQL page: an engine error, the line it marks, and an expired result.
 import { expect, test } from "@playwright/test";
 import { statement, type Script, open, typeSql } from "./sql-page";
+import { fitsEverywhere } from "./widths";
 
 test("an engine error says what and where, marks the line, and keeps its class and SQLSTATE for support", async ({
   page,
@@ -24,13 +25,12 @@ test("an engine error says what and where, marks the line, and keeps its class a
   await typeSql(page, "SELECT\n  device_rgn\nFROM samples.fleet.devices");
   await page.keyboard.press("ControlOrMeta+Enter");
   const alert = page.getByRole("alert");
-  await expect(alert.getByRole("heading")).toHaveText("Column not found");
-  await expect(alert).toContainText("A column with name `rgn` cannot be resolved.");
+  await expect(alert.getByRole("heading")).toHaveText("A column with name `rgn` cannot be resolved");
   await expect(alert).toContainText("UNRESOLVED_COLUMN.WITH_SUGGESTION");
   await expect(alert).toContainText("42703");
   await expect(alert).toContainText("sup-42");
   await expect(alert).toContainText("Correct the statement: check the spelling");
-  await expect(alert).toContainText("Line 2. A column");
+  await expect(alert).toContainText("Line 2.");
   await expect(alert.getByText("sup-42")).toBeHidden();
   await alert.getByText("Details for support").click();
   await expect(alert.getByText("sup-42")).toBeVisible();
@@ -68,6 +68,31 @@ test("the server's own hint replaces the class hint, and a class without advice 
   await page.keyboard.press("ControlOrMeta+Enter");
   await expect(alert).toContainText("Something else went wrong.");
   await expect(alert.locator("p.muted")).toHaveCount(0);
+});
+
+test("names the engine suggests become one question, without the general advice", async ({ page }) => {
+  await open(page, {
+    state: () =>
+      statement("failed", {
+        error: {
+          code: "KRISHIV_STATEMENT_FAILED",
+          class: "UNRESOLVED_COLUMN.WITH_SUGGESTION",
+          sqlstate: "42703",
+          message:
+            "A column, variable, or function parameter with name `device` cannot be resolved. Did you mean one of the following? [`device_id`, `seen_at`].",
+          position: { start: 7, stop: 12 },
+        },
+      }),
+  });
+  await typeSql(page, "SELECT device FROM samples.fleet.devices");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const alert = page.getByRole("alert");
+  await expect(alert.getByRole("heading")).toHaveText(
+    "A column, variable, or function parameter with name `device` cannot be resolved",
+  );
+  await expect(alert).toContainText("Line 1. Did you mean device_id or seen_at?");
+  await expect(alert).not.toContainText("Correct the statement");
+  await fitsEverywhere(page, alert);
 });
 
 test("a division by zero is corrected from the page: the text changes as one step and runs again", async ({ page }) => {

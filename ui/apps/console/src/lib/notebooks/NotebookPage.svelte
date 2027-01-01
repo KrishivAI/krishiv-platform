@@ -1386,6 +1386,7 @@
                 {@const kept = sqlStored[c.id]}
                 <SqlOutput
                   run={r}
+                  source={r?.source}
                   stored={kept && storedSql(kept)}
                   label={m.result({ n: i + 1 })}
                   earlier={earlier(c)}

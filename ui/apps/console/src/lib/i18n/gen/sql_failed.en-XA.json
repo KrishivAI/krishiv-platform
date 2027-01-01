@@ -1,9 +1,6 @@
 {
   "failedTitle": "[Thé štátéméñt fáîléd ······]",
-  "divisionTitle": "[Dîvîšîöñ bý zérö ·····]",
-  "columnTitle": "[Çölümñ ñöt föüñd ·····]",
-  "objectTitle": "[Táblé ñöt föüñd ····]",
-  "syntaxTitle": "[Thé štátéméñt çáññöt bé réád ··········]",
+  "didYouMean": "[Dîd ýöü méáñ {names}? ·······]",
   "failedLine": "[Lîñé {line}. ···]",
   "failedAt": "[Lîñé {line}, çölümñ {column} ··········]",
   "useTryDivide": "[Üšé {name} ··]",

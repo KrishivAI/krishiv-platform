@@ -15,6 +15,7 @@
     error,
     onRetry,
     title,
+    body,
     retryLabel,
     read = false,
     detail,
@@ -24,6 +25,8 @@
     error: unknown;
     onRetry?: (() => void) | undefined;
     title?: string;
+    /** The text below `title` in place of the server's message, when the title already holds a part of it. */
+    body?: string | undefined;
     /** What the button does, when it is not a retry. */
     retryLabel?: string;
     /** A page's or panel's own read (inside a workspace, or a list or settings read of /org and /me): a 404 there is
@@ -60,6 +63,7 @@
   }
 
   function text(): string | undefined {
+    if (body !== undefined) return body;
     if (later) return m.laterBody();
     if (changed) return m.changedBody();
     if (api?.code === "rate_limited" && retryAfter !== undefined) {

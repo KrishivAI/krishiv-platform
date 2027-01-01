@@ -13,12 +13,13 @@
   import { SHOWN_ROWS, type SqlRun } from "#lib/notebooks/sqlcell.ts";
   import { totalOf, type StoredSql, type StoreNote } from "#lib/notebooks/sqlstore.ts";
   import type { Picked } from "#lib/sql/chart.ts";
-  import { failureBody } from "#lib/sql/model.ts";
+  import { errorPosition, failureBody } from "#lib/sql/model.ts";
   import SqlError from "#lib/sql/SqlError.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
 
   let {
     run,
+    source = "",
     stored,
     label,
     earlier = false,
@@ -29,6 +30,8 @@
   }: {
     /** This page's run; it goes before `stored`. */
     run?: SqlRun;
+    /** The text `run` sent: the engine's place is in it. */
+    source?: string | undefined;
     stored?: StoredSql;
     label: string;
     /** The output ran another version of the cell's source. */
@@ -55,6 +58,8 @@
     const e = stored?.error;
     return e && new ApiError(400, { class: e.name, code: "statement_failed", message: e.message, support_id: "" });
   });
+
+  const line = $derived(errorPosition(run?.statement, source)?.line);
 
   const table = $derived.by(() => {
     if (run) {
@@ -94,7 +99,7 @@
     {/if}
     {#if sessionState}<p class="nb-quiet">{m.sqlNoCarry()}</p>{/if}
     {#if !run && stored?.tooLarge}<p class="nb-lost">{m.outputTooLarge()}</p>{/if}
-    {#if failure !== undefined}<SqlError error={failure} heading={2} />{/if}
+    {#if failure !== undefined}<SqlError error={failure} {line} heading={2} />{/if}
     {#if table && chartRows}
       {#if table.rows.length === 0}
         <p class="nb-quiet">{m.noRows()}</p>

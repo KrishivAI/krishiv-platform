@@ -7,10 +7,7 @@ import { msg, plural, register } from "../runtime.svelte";
 register("sql_failed", { "en-XA": () => import("./sql_failed.en-XA.json") });
 
 export const failedTitle = (): string => msg("sql_failed", "failedTitle", "The statement failed");
-export const divisionTitle = (): string => msg("sql_failed", "divisionTitle", "Division by zero");
-export const columnTitle = (): string => msg("sql_failed", "columnTitle", "Column not found");
-export const objectTitle = (): string => msg("sql_failed", "objectTitle", "Table not found");
-export const syntaxTitle = (): string => msg("sql_failed", "syntaxTitle", "The statement cannot be read");
+export const didYouMean = (values: { names: string | number }): string => msg("sql_failed", "didYouMean", "Did you mean {names}?", values);
 export const failedLine = (values: { line: string | number }): string => msg("sql_failed", "failedLine", "Line {line}.", values);
 export const failedAt = (values: { line: string | number; column: string | number }): string => msg("sql_failed", "failedAt", "Line {line}, column {column}", values);
 export const useTryDivide = (values: { name: string | number }): string => msg("sql_failed", "useTryDivide", "Use {name}", values);
