@@ -54,6 +54,7 @@
     onSuccess: async (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
       void client.invalidateQueries({ queryKey: ["w", sent.ws, "saved-query"] });
       const id = await idIn(sent.ws);
+      // By its id as well when it cannot be learnt whose the name is now.
       const now = await workspaceIds.idOf(sent.ws).catch(() => undefined);
       void sent.onsaved(q, titleOf(q), now === id ? sent.ws : id);
     },

@@ -1,13 +1,15 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- "More" of a phone's bottom bar: every page the bar has no room for, as one list in the place of the page. -->
+<!-- "More" of a phone's bottom bar: every page the bar has no room for, as one list in the place of the page; of the
+     settings those that many people open, and last the overview, which leads to the others. -->
 <script lang="ts">
+  import { organization } from "#lib/i18n/gen/admin.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
   import { consolePath } from "#lib/nav.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
-  import { adminEntries, adminLabel, type AdminPage } from "./admin-area.ts";
   import { menuLabel } from "./labels.ts";
   import type { MenuEntry } from "./menu.ts";
+  import { overviewPath, type SettingsOf, settingsPages } from "./settings-pages.ts";
 
   let {
     entries,
@@ -19,12 +21,22 @@
     entries: readonly MenuEntry[];
     /** The path of the workspace's pages. */
     base: string;
-    settings: AdminPage;
+    settings: SettingsOf;
     /** What the entry of the requests says about them; empty when none waits. */
     waits: string;
   } = $props();
 
-  const pages = $derived(adminEntries(settings));
+  const pages = $derived.by(() => {
+    const { access, running, more } = settingsPages(settings);
+    const listed = [...access, ...running];
+    if (listed.length === 0 && more.length === 0) return [];
+    // Without a workspace there is no overview to lead to the others.
+    if (settings.ws === undefined) return [...listed, ...more];
+    return [
+      ...listed,
+      { id: "overview", icon: "home" as const, path: overviewPath(settings.ws), label: organization() },
+    ];
+  });
   let first: HTMLElement | undefined = $state();
   $effect(() => first?.focus());
 </script>
@@ -46,7 +58,7 @@
       <h2>{m.menuSettings()}</h2>
       <ul class="k-list">
         {#each pages as e (e.id)}
-          <ListRow icon={e.icon} name={adminLabel(e.id)} href={consolePath((e.root ?? "/org") + e.path)} />
+          <ListRow icon={e.icon} name={e.label} href={consolePath(e.path)} />
         {/each}
       </ul>
     </section>

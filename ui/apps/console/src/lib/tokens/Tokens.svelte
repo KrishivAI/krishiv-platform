@@ -23,20 +23,16 @@
   import Loading from "#lib/states/Loading.svelte";
   import {
     canText,
-    type CreatedToken,
     defaultLifetime,
     expiry,
     lastUsedText,
     lifetimeChoices,
-    type NewToken,
     newTokenBody,
     SCOPES,
     scopeWord,
-    type Token,
-    type TokenScope,
-    type TokenSource,
     type TokenTexts,
   } from "#lib/tokens/model.ts";
+  import type { CreatedToken, NewToken, Token, TokenScope, TokenSource } from "#lib/tokens/sources.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";

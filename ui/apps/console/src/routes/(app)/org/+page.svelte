@@ -2,7 +2,8 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The organization on one screen, `/org`: what needs an admin first, then its people, sign-in, workspaces and
      administrators; a number or name with a page of its own links to it. A section the install does not have is left
-     out, and the workspaces where there is only one. Only an organization administrator gets here (the layout). -->
+     out, and the workspaces where there is only one. Without any workspace there is no settings overview, so the pages of
+     the settings are listed here. Only an organization administrator gets here (the layout). -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
@@ -14,6 +15,7 @@
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { stateTone, stateWord } from "#lib/org/model.ts";
   import { attentionText, editionWord, type Overview, OVERVIEW_WATCH, overviewQuery } from "#lib/org/overview.ts";
+  import Pages from "#lib/settings/Pages.svelte";
   import { methodWord } from "#lib/signin/model.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -223,6 +225,9 @@
           </div>
         </section>
       </div>
+      {#if o.workspaces.total === 0}
+        <Pages settings={{ ws: undefined, ids: undefined, org: true, several: true }} />
+      {/if}
     </div>
   {/if}
 </div>

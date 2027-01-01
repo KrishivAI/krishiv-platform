@@ -3,11 +3,9 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import {
-  type Agent,
   filterAgents,
   isNameTaken,
   nameProblem,
-  ownerName,
   ownerOf,
   purposeProblem,
   reasonProblem,
@@ -15,6 +13,7 @@ import {
   stateTone,
   stateWord,
 } from "./model";
+import { type Agent, ownerName } from "#lib/agents/queries.ts";
 
 const agent = (name: string, more: Partial<Agent> = {}): Agent => ({
   id: `sp_${name}`,

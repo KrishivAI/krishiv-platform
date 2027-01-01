@@ -4,4 +4,4 @@
 import { AUDIT_OVERRIDES } from "./stubs";
 import { pageGates } from "./page-gates";
 
-pageGates([{ path: "/w/acme/audit", ready: "Audit", controls: 38, overrides: AUDIT_OVERRIDES }]);
+pageGates([{ path: "/w/acme/audit", ready: "Audit log", controls: 22, overrides: AUDIT_OVERRIDES }]);

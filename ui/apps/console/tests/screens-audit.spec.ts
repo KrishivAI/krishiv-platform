@@ -4,4 +4,4 @@
 import { AUDIT_OVERRIDES, NOW } from "./stubs";
 import { pagePictures } from "./page-pictures";
 
-pagePictures([{ name: "audit", path: "/w/acme/audit", ready: "Audit", at: NOW, overrides: AUDIT_OVERRIDES }]);
+pagePictures([{ name: "audit", path: "/w/acme/audit", ready: "Audit log", at: NOW, overrides: AUDIT_OVERRIDES }]);

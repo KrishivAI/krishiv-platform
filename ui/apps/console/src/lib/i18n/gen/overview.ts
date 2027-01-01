@@ -20,7 +20,7 @@ export const attentionNeedsReset = (values: { count: number }): string => plural
 export const attentionExpired = (values: { count: number }): string => plural("overview", "attentionExpired", {"one":"{count} invitation ended before it was accepted. Send a new one.","other":"{count} invitations ended before they were accepted. Send new ones."} as { other: string }, values);
 export const attentionExpiring = (values: { count: number }): string => plural("overview", "attentionExpiring", {"one":"{count} invitation ends within two days.","other":"{count} invitations end within two days."} as { other: string }, values);
 export const openPeople = (): string => msg("overview", "openPeople", "Open People");
-export const openSystem = (): string => msg("overview", "openSystem", "Open System health");
+export const openSystem = (): string => msg("overview", "openSystem", "Open System");
 export const organization = (): string => msg("overview", "organization", "Organization");
 export const name = (): string => msg("overview", "name", "Name");
 export const edition = (): string => msg("overview", "edition", "Edition");
@@ -34,7 +34,7 @@ export const active = (): string => msg("overview", "active", "Active");
 export const invited = (): string => msg("overview", "invited", "Invited");
 export const deactivated = (): string => msg("overview", "deactivated", "Deactivated");
 export const teams = (): string => msg("overview", "teams", "Teams");
-export const servicePrincipals = (): string => msg("overview", "servicePrincipals", "Service principals");
+export const servicePrincipals = (): string => msg("overview", "servicePrincipals", "Service accounts");
 export const tokens = (): string => msg("overview", "tokens", "Active tokens");
 export const signIn = (): string => msg("overview", "signIn", "Sign-in");
 export const method = (): string => msg("overview", "method", "How people sign in");
