@@ -26,7 +26,7 @@
   import Loading from "#lib/states/Loading.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import Details from "#lib/frame/RowDetails.svelte";
-  import { requestRow } from "./rows.ts";
+  import { requestStands } from "./rows.ts";
 
   let { ws, id, phone, list, close }: { ws: string; id: string; phone: boolean; list: string; close: () => void } =
     $props();
@@ -183,7 +183,7 @@
     </dl>
     <p role="status">
       {#if late && r.state === "open"}{m.answeredBefore()}
-      {:else if r.state !== "open" || !mayAnswer}{requestRow(r, me.data?.id).line}{:else if mustPick}{m.mustPick()}{/if}
+      {:else if r.state !== "open" || !mayAnswer}{requestStands(r, me.data?.id)}{:else if mustPick}{m.mustPick()}{/if}
     </p>
     {#if answer.isError}<ErrorState error={answer.error} title={m.answerFailed()} />{/if}
   {:else if requests.isError}

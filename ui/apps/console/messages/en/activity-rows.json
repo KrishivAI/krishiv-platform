@@ -42,7 +42,6 @@
   "youAskedUse": "You asked to use {name}",
   "youAskedManage": "You asked to manage {name}",
   "youAskedAccess": "You asked for access to {name}",
-  "waitsForYou": "Waits for you",
   "waitsForAnswer": "Waits for an answer",
   "given": "Access given",
   "givenBy": "Access given by {who}",

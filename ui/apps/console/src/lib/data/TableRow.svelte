@@ -8,6 +8,7 @@
   import { kindWord } from "#lib/catalog/kinds.ts";
   import type { CatalogObject } from "#lib/catalog/queries.ts";
   import { statsQuery } from "#lib/catalog/tablestats.ts";
+  import { capital } from "#lib/format.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
   import { tableLine } from "./tables.ts";
@@ -39,7 +40,7 @@
   const known = $derived(tableLine(stats.data?.pages[0]?.items ?? [], Date.now(), locale()));
   // While the numbers are on their way the row keeps its height and says nothing yet.
   const wait = $derived(o.kind === "table" && stats.isPending && !stats.isError);
-  const line = $derived(known ?? (wait ? "\u00a0" : o.comment || kindWord(o.kind)));
+  const line = $derived(known ?? (wait ? "\u00a0" : o.comment || capital(kindWord(o.kind), locale())));
 </script>
 
 <ListRow icon="table" name={o.name} {line} {current} onselect={onopen}>
