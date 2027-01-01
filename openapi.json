@@ -58823,7 +58823,7 @@
             }
           },
           {
-            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order full_name, id.",
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order the names of its catalog, schema and itself, by their bytes, id.",
             "in": "query",
             "name": "page_token",
             "required": false,
@@ -58912,7 +58912,7 @@
             }
           }
         },
-        "summary": "The secrets the caller may see, by dotted name then id; no value in any item.",
+        "summary": "The secrets the caller may see, by the names of their catalog, schema and themselves; no value in any item.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -58983,7 +58983,7 @@
             }
           },
           "403": {
-            "description": "`permission_denied`: no `CREATE SECRET` on the schema. `quota_exceeded`: objects per schema.",
+            "description": "`permission_denied`: no `CREATE SECRET` or no `USE` on the schema. `quota_exceeded`: objects per schema.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",

@@ -5233,7 +5233,7 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** The secrets the caller may see, by dotted name then id; no value in any item. */
+        /** The secrets the caller may see, by the names of their catalog, schema and themselves; no value in any item. */
         get: operations["list_secrets"];
         put?: never;
         /** Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema. `Idempotency-Key` is ignored, so that nothing of the value is kept: a repeat is `409`. */
@@ -33157,7 +33157,7 @@ export interface operations {
             query?: {
                 /** @description Items on the page (default 50). */
                 page_size?: number;
-                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order full_name, id. */
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order the names of its catalog, schema and itself, by their bytes, id. */
                 page_token?: string;
                 /** @description Only the secrets of this schema id; one the caller cannot see has none. */
                 schema?: string;
@@ -33241,7 +33241,7 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description `permission_denied`: no `CREATE SECRET` on the schema. `quota_exceeded`: objects per schema. */
+            /** @description `permission_denied`: no `CREATE SECRET` or no `USE` on the schema. `quota_exceeded`: objects per schema. */
             403: {
                 headers: {
                     /** @description The request's support id. */

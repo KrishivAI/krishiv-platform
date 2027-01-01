@@ -469,6 +469,22 @@ impl World {
         Ok(())
     }
 
+    /// The workspace role `viewer` for `who`.
+    async fn viewer(&self, who: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+             VALUES ($1, $2, $3, 'viewer', $3)",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(who)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// `action outcome` of every audit record, then `type seq` of every event.
     async fn traces(&self) -> Result<Vec<String>, Box<dyn Error>> {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
@@ -1093,7 +1109,8 @@ async fn a_secret_of_another_workspace_is_absent() -> TestResult {
 #[tokio::test]
 async fn a_secret_is_made_only_with_use_on_its_schema() -> TestResult {
     let w = world().await?;
-    w.grant(w.reader, "USE", "catalog", w.catalog).await?;
+    // A viewer uses the catalogs and no schema; a `USE` grant on the catalog would reach its schemas too.
+    w.viewer(w.reader).await?;
     w.grant_create(w.reader, "secret", "schema", w.schema)
         .await?;
     let (status, _, body) = w.make(w.reader, "a", "v").await?;
@@ -1207,9 +1224,7 @@ async fn an_allowed_write_that_fails_leaves_a_failed_record_without_the_value() 
     );
     assert_eq!(
         w.records("secret.update").await?,
-        [format!(
-            "failed precondition_failed secret {id} main.sales.a"
-        )]
+        [format!("failed conflict secret {id} main.sales.a")]
     );
     assert!(!w.trail().await?.contains("hunter2"));
     assert_eq!(w.value(id, &Binding::Generic).await?, "v");

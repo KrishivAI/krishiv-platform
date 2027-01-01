@@ -34,9 +34,9 @@ use uuid::Uuid;
 
 use super::writes::{SYSTEM, Traced, Write, checked, trace, version_of};
 use super::{
-    BYTE_ORDER, BrowseRoutes, Level, Need, ROUND_ROWS, ROUNDS, Rights, Row, SecurableKind, Stop,
-    Who, apart, bad_token, dotted, failure, found, id_of, internal, limit, live, refused, size_of,
-    tagged, unrecorded,
+    BYTE_ORDER, BrowseRoutes, Children, Level, Need, ROUND_ROWS, ROUNDS, Rights, Row,
+    SecurableKind, Stop, Who, apart, bad_token, dotted, failure, found, id_of, internal, limit,
+    live, refused, size_of, tagged, unrecorded,
 };
 use crate::api::secrets::{
     Binding, BindingProblem, Fields, SECRET_BINDING_FIXED, SECRET_CREATE, SECRET_PATCH,
@@ -227,21 +227,69 @@ impl After {
 /// One round of the workspace's secrets, by the bytes of their names, each with its facts: both from one statement, so
 /// that no answer pairs a row with the facts of a later rotate. It starts from the `secrets` rows, which are few beside
 /// a workspace's other objects.
+///
+/// It reads only what the caller may see: every secret of the schemas `$8`, and of the schemas `$9` those with an id of
+/// `$10` or of the owner `$11` ([`Seen`]). The ids come as one array and the facts row by row (`OFFSET 0`), so that a
+/// plan made before the tables have statistics does not read all secrets again for each one.
 const LIST_SECRETS: &str = concat!(
     "WITH page AS (",
     objects!(
     list "AND o.kind = 'secret' \
-          AND o.id IN (SELECT object_id FROM secrets WHERE $2::text IS NULL OR secret_kind = $2) \
+          AND o.id = ANY(ARRAY(SELECT object_id FROM secrets WHERE $2::text IS NULL OR secret_kind = $2)) \
+          AND (o.schema_id = ANY($8) OR (o.schema_id = ANY($9) AND (o.id = ANY($10) OR o.owner_id = $11))) \
           AND ($1::uuid IS NULL OR o.schema_id = $1) \
           AND ($3::text IS NULL OR (c.name COLLATE \"C\", s.name COLLATE \"C\", o.name COLLATE \"C\", o.id) \
                                  > ($3, $4::text, $5::text, $6::uuid)) \
           ORDER BY c.name COLLATE \"C\", s.name COLLATE \"C\", o.name COLLATE \"C\", o.id LIMIT $7"
     ),
-    ") SELECT page.*, f.secret_kind, f.host, f.current_version::bigint AS current_version, ",
-    micros!("f.rotated_at"),
-    "rotated_at FROM page JOIN secrets f ON f.object_id = page.id \
+    ") SELECT page.*, f.* FROM page CROSS JOIN LATERAL ( \
+         SELECT secret_kind, host, current_version::bigint AS current_version, ",
+    micros!("rotated_at"),
+    "rotated_at FROM secrets WHERE object_id = page.id OFFSET 0) f \
      ORDER BY page.c_name COLLATE \"C\", page.s_name COLLATE \"C\", page.o_name COLLATE \"C\", page.id"
 );
+
+/// The live schemas that hold a secret, or the one of them with the id `$1`.
+const SCHEMAS_WITH_SECRETS: &str = schemas!(
+    "AND ($1::uuid IS NULL OR s.id = $1) \
+     AND s.id = ANY(ARRAY(SELECT DISTINCT x.schema_id FROM objects x \
+                          WHERE x.deleted_at IS NULL AND x.id = ANY(ARRAY(SELECT object_id FROM secrets))))"
+);
+
+/// Which secrets the list reads: never fewer than the caller sees, and the list still decides on each.
+#[derive(Default)]
+struct Seen {
+    /// The schemas of which the caller sees every secret.
+    whole: Vec<Uuid>,
+    /// Those of which it sees the secrets in `ids` and its own.
+    some: Vec<Uuid>,
+    ids: Vec<Uuid>,
+    owner: Option<Uuid>,
+}
+
+impl Seen {
+    async fn of(tx: &mut TenantTx, rights: &Rights, schema: Option<Uuid>) -> Result<Self, Stop> {
+        let schemas: Vec<Row> = sqlx::query_as(SCHEMAS_WITH_SECRETS)
+            .bind(schema)
+            .fetch_all(&mut **tx)
+            .await?;
+        let mut seen = Self::default();
+        for schema in schemas {
+            let foreign = schema.c_kind == "foreign";
+            match rights.children(&schema.path()?, foreign, &[SecurableKind::Secret]) {
+                Children::All => seen.whole.push(schema.id),
+                Children::Only { ids, owner, .. } => {
+                    seen.some.push(schema.id);
+                    // The caller's grants on secrets are the same ones for each schema.
+                    seen.ids = ids;
+                    seen.owner = owner;
+                }
+                Children::None => {}
+            }
+        }
+        Ok(seen)
+    }
+}
 
 /// What a `secrets` row says beside its object's: never the value.
 #[derive(sqlx::FromRow)]
@@ -488,6 +536,7 @@ impl BrowseRoutes {
             .transpose()?;
         let (mut tx, rights) = self.open(caller, workspace).await?;
         // A schema the caller does not see holds nothing it sees, so it reads as an empty one, as an absent one does.
+        let seen = Seen::of(&mut tx, &rights, schema).await?;
         let mut kept: Vec<Listed> = Vec::new();
         let mut more = true;
         let mut rounds = 0;
@@ -502,6 +551,10 @@ impl BrowseRoutes {
                 .bind(names.map(|n| &n[2]))
                 .bind(after.as_ref().map(|a| a.id))
                 .bind(limit(ROUND_ROWS))
+                .bind(&seen.whole)
+                .bind(&seen.some)
+                .bind(&seen.ids)
+                .bind(seen.owner)
                 .fetch_all(&mut *tx)
                 .await?;
             // One row past the round says whether the list goes on.
