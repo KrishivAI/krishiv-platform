@@ -1721,6 +1721,38 @@ test("a save is not made for the person who signed in while its workspace was lo
   expect(writes).toEqual([]);
 });
 
+test("a save is not made for the next person when the first one was learnt from the return to the tab", async ({
+  page,
+}) => {
+  const answers: Overrides = {};
+  await stubApi(page, answers);
+  await statements(page, {});
+  const writes = await savedQueries(page, {});
+  const { held, open: answer } = gate();
+  let asked = 0;
+  // The page's own first question is answered late, after the one that the return to the tab asks.
+  await page.route("**/api/v1/me", async (route) => {
+    if (asked++ === 0) await held;
+    return route.fallback();
+  });
+  await page.goto("/w/acme/sql");
+  await expect.poll(() => asked).toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await typeSql(page, "SELECT 'private'");
+  expect(asked).toBe(2);
+  await actions(page).getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  const read = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/me");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await read;
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).not.toContainText("private");
+  answer();
+  await settle(page);
+  expect(writes).toEqual([]);
+});
+
 test("an edit that waits to be saved is not written for the person who signed in in another tab", async ({ page }) => {
   const answers: NonNullable<Parameters<typeof stubApi>[1]> = {};
   await stubApi(page, answers);

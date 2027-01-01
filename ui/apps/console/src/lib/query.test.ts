@@ -74,6 +74,26 @@ describe("makeQueryClient", () => {
     get.mockRestore();
   });
 
+  it("knows the person also from an answer that did not come from the read of it", async () => {
+    // A page just loaded: nobody is known yet.
+    vi.resetModules();
+    const [fresh, { api: calls }, person] = await Promise.all([
+      import("./frame-query"),
+      import("./api/client"),
+      import("./person.ts"),
+    ]);
+    const client = fresh.makeQueryClient();
+    const get = vi.spyOn(calls, "GET").mockImplementation((() => Promise.resolve({ data: { id: "ben" } })) as never);
+    const typed = person.samePerson();
+    fresh.knowMe(client, { id: "asha" } as never);
+    const [page, save] = [person.samePerson(), person.sameSession()];
+    await expect(save()).rejects.toThrow("The session ended.");
+    await expect(page()).rejects.toThrow("Another person is signed in.");
+    expect(get).toHaveBeenCalledOnce();
+    await typed(); // no one typed before asha was known, so this is whoever is found first
+    get.mockRestore();
+  });
+
   it("asks who is signed in also when nothing is held any more", async () => {
     const client = makeQueryClient();
     let id = "asha";

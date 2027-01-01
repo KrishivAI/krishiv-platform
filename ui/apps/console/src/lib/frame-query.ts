@@ -78,6 +78,15 @@ export function makeQueryClient(
 /** Who is signed in. */
 export const readMe = async () => body(await api.GET("/api/v1/me"));
 
+/**
+ * Holds `me` as the server answered it to something else than the read of it. The cache notes the person only for what
+ * it read itself, so it is noted here: work begun now would otherwise take the next one found for the same.
+ */
+export function knowMe(client: QueryClient, me: Awaited<ReturnType<typeof readMe>>): void {
+  personIs(me);
+  client.setQueryData(frameKeys.me(), me);
+}
+
 /** Changes that end more than their subject: the query branches they refresh besides their own. */
 const ALSO_REFRESHES: ReadonlyMap<string, readonly string[]> = new Map([
   ["credential.update", ["session", "token"]],

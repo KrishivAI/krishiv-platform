@@ -15,7 +15,7 @@
   import { useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
-  import { frameKeys, readMe } from "#lib/frame-query.ts";
+  import { frameKeys, knowMe, readMe } from "#lib/frame-query.ts";
   import * as m from "#lib/i18n/gen/states.ts";
   import { onOtherTab, personIs } from "#lib/person.ts";
   import { pageCovered, reloadForOther } from "#lib/session-over.ts";
@@ -59,7 +59,7 @@
       // What the whole console goes by: the person may have another role by now.
       await client.cancelQueries({ queryKey: frameKeys.me(), exact: true });
       if (mine !== asked) return;
-      client.setQueryData(frameKeys.me(), now);
+      knowMe(client, now);
       // The pages hear it in a task of its own, and those the person may not see any more go in the next render.
       await new Promise((heard) => setTimeout(heard));
       await tick();
