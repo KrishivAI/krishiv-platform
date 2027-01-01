@@ -56,6 +56,13 @@ pub struct RunDashboard {
     /// Only these panels, by `id`; every panel when absent.
     #[serde(default)]
     pub panels: Option<Vec<String>>,
+    /// Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one,
+    /// whichever it is, when absent.
+    #[serde(default)]
+    pub version: Option<u64>,
+    /// Only while the compute runs: a stopped compute is not started, and each panel says that it did not run.
+    #[serde(default)]
+    pub only_running: bool,
 }
 
 /// The answer of a run: what each panel reads its rows from.
@@ -213,6 +220,10 @@ impl Dashboards {
         let found = Self::found::<Dashboard>(&mut tx, (caller.org_id, ws), object, id)
             .await?
             .stored;
+        // Before anything starts: another version may name another compute, which a start would wake.
+        if body.version.is_some_and(|asked| asked != found.version) {
+            return Err(ApiError::stale_version());
+        }
         let dashboard = &found.document;
         let wanted = wanted(dashboard, body.panels.as_deref())?;
         let panels = || {
@@ -269,6 +280,7 @@ impl Dashboards {
             let request = StartStatements {
                 workspace_id: ws,
                 compute: dashboard.compute.as_deref(),
+                only_running: body.only_running,
                 recorder: act.recorder,
                 statements,
             };
