@@ -176,27 +176,26 @@
       {#if USED_BY_SERVED}<UsedBy {ws} node={id} of={object.full_name} table={isTable(object.kind)} />{/if}
     </div>
 
-    <p class="l-note l-covered">
-      {#if coverage.recorded.length === 0}
-        {m.coverageNone()}
-      {:else}
-        {m.recorded({
-          sources: list.format(
-            coverage.recorded.map((c) => m.recordedSince({ source: sourceText(c.source), date: dayText(c.since) })),
-          ),
-        })}
-        {#if coverage.missing.length > 0}
-          {m.notRecorded({ sources: list.format(coverage.missing.map(sourceText)) })}
-        {/if}
-      {/if}
-    </p>
-
     <details bind:open={wholeOpen}>
       <summary>
         <h2>{m.wholePicture()}</h2>
         <Icon name="cd" small />
       </summary>
       <div class="l-whole">
+        <p class="l-note">
+          {#if coverage.recorded.length === 0}
+            {m.coverageNone()}
+          {:else}
+            {m.recorded({
+              sources: list.format(
+                coverage.recorded.map((c) => m.recordedSince({ source: sourceText(c.source), date: dayText(c.since) })),
+              ),
+            })}
+            {#if coverage.missing.length > 0}
+              {m.notRecorded({ sources: list.format(coverage.missing.map(sourceText)) })}
+            {/if}
+          {/if}
+        </p>
         <!-- The answer does not say whether it left out copies, so they can always be asked for. -->
         <div class="l-toggles" aria-busy={first.isPlaceholderData}>
           {#if hasSelf}
@@ -417,9 +416,6 @@
   .l-note {
     margin: 0;
     color: var(--text-2);
-  }
-  .l-covered {
-    color: var(--muted);
   }
   .l-toggles,
   .l-fields,

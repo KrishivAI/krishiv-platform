@@ -17,9 +17,9 @@ pageGates([
   { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 19 },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
-    ready: "update_context_item",
-    longReady: "update_context_item",
-    controls: 14,
+    ready: "Update context item",
+    longReady: "Update context item",
+    controls: 15,
   },
   ...(ACCESS_REQUESTS_SERVED
     ? [

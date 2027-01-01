@@ -324,6 +324,8 @@ test("the tab opens on two lists: what the table comes from, one step back, and 
 }) => {
   await open(page);
   await expect(graph(page)).toBeHidden();
+  // What is recorded explains the picture, not the list of views.
+  await expect(page.getByText("Recorded: notebooks")).toBeHidden();
   const from = page.getByRole("region", { name: "Comes from" }).getByRole("listitem");
   await expect(from).toHaveCount(2);
   await expect(from.first().getByRole("link", { name: "raw.raw_orders" })).toHaveAttribute(

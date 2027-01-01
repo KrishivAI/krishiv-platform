@@ -842,9 +842,17 @@ code {
     min-height: 44px;
   }
 }
+/* A phone: what can be pressed is 12 px wider than the word, so a short word keeps the distance of the others. */
 @media (max-width: 767px) {
   .k-tabs.k-page-tabs {
     gap: var(--space-4);
+  }
+  .k-page-tabs .k-tab {
+    padding-right: 12px;
+    margin-right: -12px;
+  }
+  .k-tabs.k-page-tabs .k-tab::after {
+    right: 12px;
   }
 }
 /* The narrowest phones (360 px): tabs stand closer, so a page's tabs stay in one row. */
@@ -2187,16 +2195,29 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   gap: var(--space-2);
   margin-top: var(--space-3);
 }
-.k-error > details {
+.k-error > details,
+.rd-set + details {
   margin-top: 12px;
   font-size: 13px;
 }
-.k-error > details > summary {
+.k-error > details > summary,
+.rd-set + details > summary {
   width: fit-content;
   color: var(--muted);
   cursor: pointer;
 }
-.k-error > details > p {
+@media (pointer: coarse), (max-width: 767px) {
+  .k-error > details,
+  .rd-set + details {
+    margin-top: 0;
+  }
+  .k-error > details > summary,
+  .rd-set + details > summary {
+    line-height: 44px;
+  }
+}
+.k-error > details > p,
+.rd-set + details > p {
   margin-top: 6px;
 }
 .k-support {

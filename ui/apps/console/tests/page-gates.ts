@@ -159,7 +159,8 @@ async function screenProblems(page: Page): Promise<string[]> {
       if (!area) continue;
       const left = r.left - area.left;
       const right = area.right - r.right;
-      if (el.matches(".k-page") && Math.max(left, right) > 8 && r.width < 2488)
+      // A page of text or fields (`k-measure`) is as wide as a form on purpose; it still stands in the middle.
+      if (el.matches(".k-page:not(.k-measure)") && Math.max(left, right) > 8 && r.width < 2488)
         out.push(`leaves room: ${el.className} ${left} left, ${right} right`);
       else if (Math.abs(left - right) > 8) out.push(`off-centre: ${el.className} ${left} left, ${right} right`);
     }

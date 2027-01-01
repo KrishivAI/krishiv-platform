@@ -535,7 +535,7 @@
 .jb-rerun-from legend {
   padding: 0;
 }
-.jb-rerun-from .c-radios {
+.jb-rerun-from .k-radios {
   display: grid;
 }
 /* Fifty steps scroll inside the window, so its buttons stay in sight. */

@@ -1,16 +1,18 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* Approvals: the agent's own words, and the payload, which wraps so that none of it is off to the side of what a person
-   reads before approving. */
-.ap-words {
-  display: block;
-  color: var(--muted);
-  overflow-wrap: anywhere;
-}
-.ap-id {
-  overflow-wrap: anywhere;
-}
+/* One proposal. The payload wraps, so that none of it is off to the side of what a person reads before approving. */
 .ap-payload {
+  margin: var(--space-4) 0 0;
+  font: var(--t-data);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+.ap-ok > .i {
+  color: var(--ok);
+}
+.ap-warn > .i {
+  color: var(--warn);
+}
+.ap-plain > .i {
+  color: var(--muted);
 }

@@ -3,12 +3,12 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import {
-  approvalText,
-  listFrom,
-  listOf,
+  endingOf,
+  newest,
+  operationWords,
   payloadText,
   plainText,
-  refusalText,
+  refusal,
   stateAt,
   stateView,
   whoText,
@@ -18,26 +18,15 @@ const NOW = Date.parse("2026-11-28T17:41:00Z");
 const later = "2026-11-28T17:41:01Z";
 const at = (state: string, expires_at = later) => ({ state, expires_at });
 
-describe("which list a proposal is in", () => {
+describe("the state now", () => {
   it("an open one waits until its time, then it is expired whatever the server still says", () => {
-    expect(listOf(at("open"), NOW)).toBe("waiting");
-    expect(listOf(at("open", "2026-11-28T17:41:00Z"), NOW)).toBe("expired");
+    expect(stateAt(at("open"), NOW)).toBe("open");
     expect(stateAt(at("open", "2026-11-28T17:41:00Z"), NOW)).toBe("expired");
-    expect(listOf(at("expired"), NOW)).toBe("expired");
   });
-  it("a decision stays one after its time, and an unknown state is not offered as waiting", () => {
+  it("a decision stays one after its time, and an unknown state is shown as it is", () => {
     for (const state of ["approved", "applying", "applied", "failed", "rejected", "withdrawn", "parked"])
-      expect(listOf(at(state, "2026-01-01T00:00:00Z"), NOW), state).toBe("decided");
+      expect(stateAt(at(state, "2026-01-01T00:00:00Z"), NOW), state).toBe(state);
     expect(stateView("parked")).toEqual({ word: "parked", tone: "plain" });
-  });
-});
-
-describe("the list the address asks for", () => {
-  it("is the one it names, and what waits otherwise", () => {
-    expect(listFrom(new URLSearchParams("list=decided"))).toBe("decided");
-    expect(listFrom(new URLSearchParams("list=expired&x=1"))).toBe("expired");
-    for (const query of ["", "list=", "list=waiting", "list=Decided"])
-      expect(listFrom(new URLSearchParams(query)), query).toBe("waiting");
   });
 });
 
@@ -68,36 +57,69 @@ describe("an agent's text", () => {
   });
 });
 
-describe("what an approval came to", () => {
-  const failed = { state: "failed", error_class: "KRISHIV_X" } as const;
-  it("is the proposal as read again, once the answer came before the change", () => {
-    for (const state of ["approved", "applying"] as const) {
-      expect(approvalText({ state }, undefined)).toEqual({ text: "Approved. The change is being made.", tone: "ok" });
-      expect(approvalText({ state }, { state: "open" }).text).toContain("being made");
-      expect(approvalText({ state }, { state: "applying" }).text).toContain("being made");
-      expect(approvalText({ state }, { state: "applied" })).toEqual({
-        text: "Approved, and the change was made.",
-        tone: "ok",
-      });
-      expect(approvalText({ state }, failed).text).toContain("not made (KRISHIV_X)");
-      expect(approvalText({ state }, failed).tone).toBe("warn");
-      expect(approvalText({ state }, { state: "expired" }).text).toContain("expired before the change was made");
-      expect(approvalText({ state }, { state: "expired" }).tone).toBe("warn");
-    }
-  });
-  it("is the answer when that already says how it ended", () => {
-    expect(approvalText({ state: "applied" }, { state: "open" }).text).toContain("was made");
-    expect(approvalText(failed, { state: "open" }).tone).toBe("warn");
+describe("the operation in words", () => {
+  it("has spaces, and every hidden character written out", () => {
+    expect(operationWords("update_context_item")).toBe("update context item");
+    expect(operationWords("drop\u202e_table")).toBe("drop\\u202e table");
   });
 });
 
-describe("a decision that did not go through", () => {
+describe("the newer of an answer and a read", () => {
+  const of = (answer: string | undefined, read: string) =>
+    newest(answer === undefined ? undefined : { state: answer }, { state: read }).state;
+  it("is the answer while the read is older, and the read from then on", () => {
+    expect(of(undefined, "open")).toBe("open");
+    expect(of("approved", "open")).toBe("approved");
+    expect(of("applied", "open")).toBe("applied");
+    expect(of("applied", "applying")).toBe("applied");
+    expect(of("failed", "approved")).toBe("failed");
+    expect(of("approved", "applying")).toBe("applying");
+    for (const end of ["applied", "failed", "expired"]) expect(of("approved", end)).toBe(end);
+  });
+});
+
+describe("how a proposal ended", () => {
+  const ME = { kind: "person", id: "usr_1" } as const;
+  const other = { kind: "person", id: "usr_2", name: "Ravi\u202e" } as const;
+  const text = (state: string, by?: typeof ME | typeof other) => {
+    const e = endingOf(state, by, "usr_1");
+    return e && [e.title, e.body];
+  };
+  it("is not said while it waits", () => expect(text("open")).toBeUndefined());
+  it("names who answered", () => {
+    expect(text("applied", ME)).toEqual(["The change was made", "You approved it."]);
+    expect(text("applied", other)).toEqual(["The change was made", "Ravi\\u202e approved it."]);
+    expect(text("applied")).toEqual(["The change was made", "Somebody approved it."]);
+    expect(text("applying", ME)).toEqual(["The change is being made", "You approved it."]);
+    expect(text("rejected", ME)).toEqual(["The change will not be made", "You declined it."]);
+    expect(text("withdrawn")).toEqual(["The change will not be made", "The agent took it back."]);
+  });
+  it("without a reader that is known, an answer is nobody's own", () => {
+    expect(endingOf("applied", undefined, undefined)?.body).toBe("Somebody approved it.");
+  });
+  it("says that the agent has to ask again when the change was not made", () => {
+    for (const [state, by] of [
+      ["failed", ME],
+      ["failed", other],
+      ["expired", ME],
+      ["expired", undefined],
+    ] as const) {
+      expect(text(state, by)?.[0]).toBe("The change was not made");
+      expect(text(state, by)?.[1]).toContain("The agent has to ask again.");
+    }
+    expect(text("expired")?.[1]).toContain("Nobody answered in time.");
+    expect(text("expired", other)?.[1]).toContain("Ravi\\u202e approved it, but its time ran out first.");
+  });
+  it("is the server's own word for a state this console does not know", () =>
+    expect(text("parked")).toEqual(["parked", undefined]));
+});
+
+describe("an answer that did not go through", () => {
   const error = (status: number) => new ApiError(status, { code: "x", message: "Why.", support_id: "s-1" });
   it("is said by what is known of it", () => {
-    expect(refusalText(error(409))).toContain("in the meantime");
-    expect(refusalText(error(404))).toContain("in the meantime");
-    expect(refusalText(error(403))).toContain("cannot decide");
-    expect(refusalText(error(500))).toContain("may or may not");
-    expect(refusalText(new TypeError("Failed to fetch"))).toContain("may or may not");
+    for (const status of [404, 409]) expect(refusal(error(status)).title).toBe("Your answer came too late");
+    expect(refusal(error(403))).toEqual({ title: "You cannot answer this request", body: "Why." });
+    expect(refusal(error(422))).toEqual({ title: "Your answer was not taken", body: "Why." });
+    for (const e of [error(500), new TypeError("Failed to fetch")]) expect(refusal(e).title).toContain("not known");
   });
 });

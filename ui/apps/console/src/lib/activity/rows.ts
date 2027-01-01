@@ -6,7 +6,14 @@ import { nameOf } from "#lib/access/name.ts";
 import type { AlertObject, Condition } from "#lib/alerts/document.ts";
 import { readAlert } from "#lib/alerts/document.ts";
 import { testText } from "#lib/alerts/text.ts";
-import { plainText, stateAt, stateView as proposalState, whoText, type Proposal } from "#lib/approvals/model.ts";
+import {
+  operationWords,
+  plainText,
+  stateAt,
+  stateView as proposalState,
+  whoText,
+  type Proposal,
+} from "#lib/approvals/model.ts";
 import { capital } from "#lib/format.ts";
 import * as m from "#lib/i18n/gen/activity-rows.ts";
 import { runStateView, runTook, type Run } from "#lib/jobs/model.ts";
@@ -277,7 +284,7 @@ export function proposalRow(p: Proposal, now: number): Row {
   const who = whoText(p.proposer);
   // The summary is the agent's own claim, so it stands in quotes, and what would really run stands under it.
   const summary = plainText(p.summary).trim();
-  const what = plainText(p.target).replaceAll("_", " ");
+  const what = operationWords(p.target);
   return {
     kind: "proposal",
     id: p.id,

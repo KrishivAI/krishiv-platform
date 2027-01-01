@@ -122,8 +122,8 @@ The **Lineage** tab has two lists: **Comes from**, the objects this one is made 
 use it. **Whole picture** opens a graph of three steps each way, and a table with the same content. Choose **+** on a card
 to see one step more. On a phone only the table is shown.
 
-- The tab names what is recorded, such as notebooks and SQL, and since when, and what is not recorded. An object with no
-  lineage may still be in use by something that is not recorded.
+- **Whole picture** also names what is recorded, such as notebooks and SQL, and since when, and what is not recorded.
+  An object with no lineage may still be in use by something that is not recorded.
 - You see only objects you may see. A connection that runs through others says "through objects you cannot see".
 - **Used by** lists the views and materialized views whose stored definition reads the object, as far as you may see them.
   It names the views that could not be read. Nothing else is looked up: queries, dashboards, jobs and programs can use the

@@ -16,35 +16,34 @@ means.
 The list has the proposals that you filed or could approve, so it can be empty for you and not for someone else.
 Those that wait for a decision come first, under **Waits for you**. **Show more** loads older ones.
 
-### Decide on a proposal
+### Answer a proposal
 
-Open the proposal and read **What would run** first. It shows the exact arguments of the call. Approve what is there,
-not the agent's description of it: the agent's own words are further down, under **What was asked**.
+Open the proposal and read **The exact change** first. It shows exactly what runs. Approve what is there, not the
+agent's description of it: that is further down, under **Who asks**.
 
 - **Approve** asks you to confirm. The change then runs once, now, as you and with your rights. The audit log names
   you and the agent.
-- **Reject** closes the proposal. The agent has to ask again if it still wants the change.
+- **Decline** closes the proposal at once. The agent has to ask again if it still wants the change.
 
-To decide, you need `MANAGE` on the workspace, and to approve you also need the rights that the change itself needs.
-An agent or service principal cannot decide.
+To answer, you need `MANAGE` on the workspace, and to approve you also need the rights that the change itself needs.
+An agent or service principal cannot answer.
 
 Characters that you could not see, or that change the order of the text around them, are written out as `\u` codes.
-If the console cannot show the arguments whole and exact, it does not offer **Approve**. You can still reject the
-proposal.
+If the console cannot show the change whole and exactly, it does not offer **Approve**. You can still decline it.
 
-### After you decide
+### After the answer
 
-| The proposal says | What happened |
+The page says how the proposal ended and who answered it.
+
+| The page says | What happened |
 |---|---|
-| Done | The change ran |
-| Failed | You approved it, but the change did not go through. The page names the error |
-| Being made | The change is still running. The page shows the result when it is there |
-| Rejected | Someone rejected it |
-| Withdrawn | The agent took it back |
-| Expired | Nobody decided in time |
+| The change was made | The change ran |
+| The change is being made | The change is still running. The page shows the result when it is there |
+| The change was not made | It was approved but did not go through, or its time ran out. **Details for support** has the error |
+| The change will not be made | Someone declined it, or the agent took it back |
 
-If someone else decided first, the console says so and shows the state as it is now. If the console got no answer to
-your decision, look at the state before you try again: the change may have run.
+If someone else answered first, the console says so and shows how the proposal ended. If the console got no reply to
+your answer, look at the page before you try again: the change may have run.
 
 ## Feature flags
 

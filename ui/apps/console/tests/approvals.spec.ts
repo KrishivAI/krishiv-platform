@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // Approvals: the changes agents ask for as rows of Activity's requests; one proposal (`/w/{ws}/approvals/{id}`) with its
-// whole payload; Approve and Reject with what each sends and how each answer is said; no Approve for a payload that is
-// not shown whole, or past its time; the page and both dialogs at every screen size, light and dark.
+// whole payload; Approve and Decline with what each sends and how each answer is said; no Approve for a payload that is
+// not shown whole, or past its time; the page and its window at every screen size, light and dark.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
 import { CAPABILITIES, nextPoll, runningClock, stubApi, type Overrides } from "./stubs";
@@ -31,11 +31,16 @@ const waits = (page: Page) => rows(page).filter({ hasText: "Waits for you" });
 const row = (page: Page, id: string) => page.locator("li.k-item").filter({ has: page.locator(`a[href$="${id}"]`) });
 const button = (page: Page, name: string) => page.getByRole("main").getByRole("button", { name, exact: true });
 
-/** Presses the page's button, then the same one in its dialog. */
-async function decide(page: Page, name: "Approve" | "Reject") {
-  await button(page, name).click();
-  await page.getByRole("dialog").getByRole("button", { name, exact: true }).click();
+const exact = (page: Page) => page.getByRole("region", { name: "The exact change" });
+const title = (page: Page) => page.getByRole("heading", { level: 1 });
+
+/** Presses Approve, then the same in its window. */
+async function approve(page: Page) {
+  await button(page, "Approve").click();
+  await page.getByRole("dialog").getByRole("button", { name: "Approve", exact: true }).click();
 }
+/** Nothing to confirm: the change only does not run, and the agent can ask again. */
+const decline = (page: Page) => button(page, "Decline").click();
 
 test("what agents ask to change is among the requests: what waits, and how the others ended", async ({ page }) => {
   await open(page, "/w/acme", MAY_DECIDE);
@@ -95,87 +100,107 @@ test("an empty page of the answer is read past, and only so far", async ({ page 
   await expect(rows(page)).toHaveCount(1);
 });
 
-test("a proposal shows the whole payload, the operation before the agent's words", async ({ page }) => {
+test("a proposal shows the exact change before the agent's words, and until when to answer", async ({ page }) => {
   await open(page, `${LIST}/${WAITING_UPDATE}`);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("update_context_item");
-  const shown = await page.getByRole("region", { name: "The arguments of update_context_item" }).textContent();
-  expect(shown).toBe(JSON.stringify("arguments" in PAYLOAD ? PAYLOAD.arguments : undefined, null, 2));
+  await expect(title(page)).toHaveText("Update context item");
+  expect(await exact(page).textContent()).toBe(
+    JSON.stringify("arguments" in PAYLOAD ? PAYLOAD.arguments : undefined, null, 2),
+  );
+  await expect(page.getByRole("heading", { level: 2 })).toHaveText(["The exact change", "Who asks"]);
   await expect(page.getByText("Say that orders are counted in euros")).toBeVisible();
+  await expect(page.getByText("Answer before")).toBeVisible();
+  await page.getByText("Details for support").click();
+  await expect(page.getByText("Operation: update_context_item")).toBeVisible();
 });
 
-test("Approve asks first, sends one decision, and says the change was made", async ({ page }) => {
+test("Approve asks first, sends one answer, and says the change was made", async ({ page }) => {
   const stubs = await open(page, `${LIST}/${WAITING_UPDATE}`);
   await button(page, "Approve").click();
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("update_context_item runs now, as you and with your rights.");
-  await expect(dialog).toContainText("the agent sales-helper");
+  await expect(dialog).toContainText("It runs now, once, as you and with your rights.");
+  await expect(dialog).toContainText("names you and sales-helper");
   expect(posts(stubs)).toEqual([]);
   await dialog.getByRole("button", { name: "Approve", exact: true }).click();
-  await expect(page.getByRole("status").getByText("Approved, and the change was made.")).toBeVisible();
+  const said = page.getByRole("status");
+  await expect(said.getByRole("heading", { name: "The change was made" })).toBeVisible();
+  await expect(said.getByText("You approved it.")).toBeVisible();
   await expect(button(page, "Approve")).toHaveCount(0);
-  await expect(page.locator("dd").getByText("you", { exact: true })).toBeVisible();
+  await expect(page.getByText("Answer before")).toHaveCount(0);
   expect(posts(stubs).map((s) => s.path)).toEqual([`${ONE}:accept`]);
   expect(posts(stubs)[0]?.request.headers()["idempotency-key"]).toBeTruthy();
 });
 
-test("an approval whose change is refused says so, with the error", async ({ page }) => {
+test("an approval whose change is refused says so, with the error for support", async ({ page }) => {
   await open(page, `${LIST}/${WAITING_UPDATE}`, {
-    [`POST ${ONE}:accept`]: { json: { ...waiting, state: "failed", error_class: "KRISHIV_VERSION_MISMATCH" } },
+    [`POST ${ONE}:accept`]: {
+      json: {
+        ...waiting,
+        state: "failed",
+        error_class: "KRISHIV_VERSION_MISMATCH",
+        decided_by: { kind: "person", id: "m-1" },
+      },
+    },
   });
-  await decide(page, "Approve");
-  await expect(page.getByRole("status").getByText("refused and not made (KRISHIV_VERSION_MISMATCH)")).toBeVisible();
+  await approve(page);
+  const said = page.getByRole("status");
+  await expect(said.getByText("You approved it, but it was refused. The agent has to ask again.")).toBeVisible();
+  await said.getByText("Details for support").click();
+  await expect(said.getByText("Error: KRISHIV_VERSION_MISMATCH")).toBeVisible();
 });
 
 for (const [state, words] of [
-  ["applied", "Approved, and the change was made."],
-  ["failed", "refused and not made (KRISHIV_VERSION_MISMATCH)"],
-  ["expired", "it expired before the change was made"],
+  ["applied", "The change was made"],
+  ["failed", "but it was refused"],
+  ["expired", "but its time ran out first"],
 ] as const)
   test(`an approval still under way is said again when it ends as ${state}`, async ({ page }) => {
+    const decided_by = { kind: "person", id: "m-1" };
     let now: object = waiting;
     await open(page, `${LIST}/${WAITING_UPDATE}`, {
-      [`POST ${ONE}:accept`]: { json: { ...waiting, state: "approved" } },
+      [`POST ${ONE}:accept`]: { json: { ...waiting, state: "approved", decided_by } },
     });
     await page.route(`**${ONE}`, (route) => route.fulfill({ json: { ...now, payload: PAYLOAD } }));
-    now = { ...waiting, state: "applying" };
-    await decide(page, "Approve");
+    now = { ...waiting, state: "applying", decided_by };
+    await approve(page);
     const said = page.getByRole("status");
-    await expect(said.getByText("Approved. The change is being made.")).toBeVisible();
-    now = { ...waiting, state, error_class: state === "failed" ? "KRISHIV_VERSION_MISMATCH" : null };
+    await expect(said.getByText("The change is being made")).toBeVisible();
+    now = { ...waiting, state, decided_by, error_class: state === "failed" ? "KRISHIV_VERSION_MISMATCH" : null };
     await nextPoll(page);
     await expect(said.getByText(words)).toBeVisible();
     await expect(said.getByText("being made")).toHaveCount(0);
   });
 
-test("Reject sends one decision and says the change will not be made", async ({ page }) => {
+test("Decline sends one answer at once and says the change will not be made", async ({ page }) => {
   const stubs = await open(page, `${LIST}/${WAITING_UPDATE}`, MAY_DECIDE);
-  await decide(page, "Reject");
-  await expect(page.getByText("Rejected. The change will not be made.")).toBeVisible();
-  await expect(button(page, "Reject")).toHaveCount(0);
+  await button(page, "Decline").dblclick();
+  await expect(page.getByRole("heading", { name: "The change will not be made" })).toBeVisible();
+  await expect(page.getByText("You declined it.")).toBeVisible();
+  await expect(button(page, "Decline")).toHaveCount(0);
   expect(posts(stubs).map((s) => s.path)).toEqual([`${ONE}:reject`]);
   await page.getByRole("main").getByRole("link", { name: "Requests" }).click();
   await expect(waits(page)).toHaveCount(1);
+  await expect(row(page, WAITING_UPDATE)).toContainText("Declined");
 });
 
 for (const [status, words] of [
-  [409, "in the meantime"],
-  [403, "You cannot decide on this proposal."],
-  [503, "It may or may not have gone through"],
+  [409, "Your answer came too late"],
+  [403, "You cannot answer this request"],
+  [503, "It is not known whether your answer went through"],
 ] as const)
-  test(`a ${status} to a decision is said, and the proposal read again`, async ({ page }) => {
+  test(`a ${status} to an answer is said, and the proposal read again`, async ({ page }) => {
     const stubs = await open(page, `${LIST}/${WAITING_UPDATE}`, {
       [`POST ${ONE}:accept`]: { status, json: ERROR("KRISHIV_X") },
     });
     const reads = () => stubs.sent.filter((s) => s.method === "GET" && s.path === ONE).length;
     const before = reads();
-    await decide(page, "Approve");
+    await approve(page);
     await expect(page.getByRole("alert")).toContainText(words);
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(reads()).toBeGreaterThan(before);
     expect(posts(stubs)).toHaveLength(1);
   });
 
-test("a payload kept elsewhere, or with a number a browser rounds, can be rejected but not approved", async ({
+test("a payload kept elsewhere, or with a number a browser rounds, can be declined but not approved", async ({
   page,
 }) => {
   for (const payload of [
@@ -184,13 +209,14 @@ test("a payload kept elsewhere, or with a number a browser rounds, can be reject
   ]) {
     await page.unrouteAll();
     await open(page, `${LIST}/${WAITING_UPDATE}`, { [`GET ${ONE}`]: { json: { ...waiting, payload } } });
-    await expect(page.getByText("it cannot be approved here")).toBeVisible();
-    await expect(button(page, "Reject")).toBeVisible();
+    await expect(page.getByText("So it cannot be approved here. You can decline it.")).toBeVisible();
+    await expect(exact(page)).toHaveCount(0);
+    await expect(button(page, "Decline")).toBeVisible();
     await expect(button(page, "Approve")).toHaveCount(0);
   }
 });
 
-test("an open dialog closes when the page moves to another proposal, and stays closed on the way back", async ({
+test("an open window closes when the page moves to another proposal, and stays closed on the way back", async ({
   page,
 }) => {
   const stubs = await open(page, REQUESTS, MAY_DECIDE);
@@ -198,7 +224,7 @@ test("an open dialog closes when the page moves to another proposal, and stays c
     await by();
     await page.waitForURL(`**${LIST}/${id}`);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(
-      id === WAITING_UPDATE ? "update_context_item" : "delete_context_item",
+      id === WAITING_UPDATE ? "Update context item" : "Delete context item",
     );
   };
   // From one proposal straight to the other, in the same page: the case that Back and Forward make.
@@ -213,32 +239,38 @@ test("an open dialog closes when the page moves to another proposal, and stays c
   }, `${LIST}/${WAITING_UPDATE}`);
   await to(WAITING_UPDATE, () => Promise.resolve());
 
-  for (const name of ["Approve", "Reject"]) {
-    await button(page, name).click();
-    await expect(page.getByRole("dialog")).toBeVisible();
-    await to(WAITING_DELETE, () => page.goBack());
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-    await to(WAITING_UPDATE, () => page.goForward());
-    await expect(page.getByRole("dialog")).toHaveCount(0);
-  }
+  await button(page, "Approve").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await to(WAITING_DELETE, () => page.goBack());
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await to(WAITING_UPDATE, () => page.goForward());
+  await expect(page.getByRole("dialog")).toHaveCount(0);
   expect(posts(stubs)).toEqual([]);
-  await decide(page, "Reject");
-  await expect(page.getByText("Rejected. The change will not be made.")).toBeVisible();
+  // Nor does the answer to one proposal stand on the other.
+  await decline(page);
+  await expect(page.getByText("You declined it.")).toBeVisible();
+  await to(WAITING_DELETE, () => page.goBack());
+  await expect(page.getByText("You declined it.")).toHaveCount(0);
+  await expect(button(page, "Decline")).toBeEnabled();
   expect(posts(stubs).map((s) => s.path)).toEqual([`${ONE}:reject`]);
 });
 
-test("a decided and an expired proposal offer no decision", async ({ page }) => {
+test("a decided and an expired proposal say how they ended, and offer no answer", async ({ page }) => {
   await open(page, `${LIST}/${FAILED}`);
-  await expect(page.getByText("KRISHIV_VERSION_MISMATCH")).toBeVisible();
-  for (const id of [FAILED, APPLIED, LATE]) {
+  for (const [id, words] of [
+    [FAILED, "Somebody approved it, but it was refused."],
+    [APPLIED, "You approved it."],
+    [LATE, "Nobody answered in time."],
+  ] as const) {
     await page.goto(`${LIST}/${id}`);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("update_context_item");
+    await expect(title(page)).toHaveText("Update context item");
+    await expect(page.getByRole("status")).toContainText(words);
     await expect(button(page, "Approve")).toHaveCount(0);
-    await expect(button(page, "Reject")).toHaveCount(0);
+    await expect(button(page, "Decline")).toHaveCount(0);
   }
 });
 
-test("time running out on the open page takes the decision away, also in its open dialog", async ({ page }) => {
+test("time running out on the open page takes the answer away, also in its open window", async ({ page }) => {
   await open(page, `${LIST}/${WAITING_DELETE}`);
   await button(page, "Approve").click();
   for (let i = 0; i < 3; i++) await nextPoll(page);
@@ -249,7 +281,7 @@ test("time running out on the open page takes the decision away, also in its ope
 
 test("one that is not there, or not this person's to see, is not found", async ({ page }) => {
   await open(page, `${LIST}/${WAITING_UPDATE}`, { [`GET ${ONE}`]: { status: 404, json: ERROR("KRISHIV_NOT_FOUND") } });
-  await expect(page.getByText("Proposal not found")).toBeVisible();
+  await expect(page.getByText("Request not found")).toBeVisible();
 });
 
 test("the page fits every screen, light and dark", async ({ page }) => {
@@ -258,11 +290,16 @@ test("the page fits every screen, light and dark", async ({ page }) => {
   await fitsEverywhere(page, page.getByRole("main"));
 });
 
-for (const name of ["Approve", "Reject"])
-  test(`the ${name} dialog fits every screen, light and dark`, async ({ page }) => {
-    test.setTimeout(120_000);
-    await open(page, `${LIST}/${WAITING_UPDATE}`);
-    await button(page, name).click();
-    await expect(page.getByRole("dialog").getByRole("region")).toBeVisible();
-    await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
-  });
+test("the Approve window fits every screen, light and dark", async ({ page }) => {
+  test.setTimeout(120_000);
+  await open(page, `${LIST}/${WAITING_UPDATE}`);
+  await button(page, "Approve").click();
+  await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
+});
+
+test("how a refused change ended fits every screen, light and dark", async ({ page }) => {
+  test.setTimeout(120_000);
+  await open(page, `${LIST}/${FAILED}`);
+  await expect(page.getByRole("status")).toContainText("refused");
+  await fitsEverywhere(page, page.getByRole("main"));
+});

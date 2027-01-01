@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// What an agent proposed, as the Approvals pages show it: which list a proposal is in, its state in words, and its
+// What an agent proposed, as Activity and the proposal's own page show it: its state in words, how it ended, and its
 // payload as text. The summary is the agent's own words; the operation and the payload are what an approval runs, so
 // a payload this console cannot show whole and exact is never offered for approval.
 import type { components } from "#lib/api/schema.gen.ts";
@@ -12,28 +12,10 @@ export type Proposal = components["schemas"]["Proposal"];
 export type ProposalDetail = components["schemas"]["ProposalDetail"];
 export type Payload = components["schemas"]["ProposalPayload"];
 
-export const LISTS = ["waiting", "decided", "expired"] as const;
-export type List = (typeof LISTS)[number];
-
-/** The list the address asks for (`?list=`); what waits, when it names none this console knows. */
-export const listFrom = (query: Pick<URLSearchParams, "get">): List =>
-  LISTS.find((l) => l === query.get("list")) ?? "waiting";
-
 /** The state at `now`: an open proposal past its time can no longer be approved, whether or not the server's sweep
  * has marked it yet. */
 export const stateAt = (p: Pick<Proposal, "state" | "expires_at">, now: number): string =>
   p.state === "open" && Date.parse(p.expires_at) <= now ? "expired" : p.state;
-
-export function listOf(p: Pick<Proposal, "state" | "expires_at">, now: number): List {
-  const state = stateAt(p, now);
-  if (state === "open") return "waiting";
-  return state === "expired" ? "expired" : "decided";
-}
-
-export function listWord(list: List): string {
-  if (list === "waiting") return m.listWaiting();
-  return list === "decided" ? m.listDecided() : m.listExpired();
-}
 
 /** A state this console does not know is shown as the server wrote it. */
 export function stateView(state: string): { word: string; tone: Tone } {
@@ -86,25 +68,66 @@ export function payloadText(payload: Payload): string | undefined {
 /** A person's or agent's name, else its id. */
 export const whoText = (who: { id: string; name?: string | null }): string => plainText(who.name || who.id);
 
-type Outcome = Pick<Proposal, "state" | "error_class">;
+/** The operation as words: `update_context_item` is "update context item". */
+export const operationWords = (target: string): string => plainText(target).replaceAll("_", " ");
+
 const underWay = (state: string): boolean => state === "approved" || state === "applying";
 
-/** What an approval came to, in words. The answer to the approval can come before the change is made: from then on the
- * proposal as it is read again says how it ended. One still read as open is older than the answer. */
-export function approvalText(answer: Outcome, read: Outcome | undefined): { text: string; tone: "ok" | "warn" } {
-  const last = underWay(answer.state) && read && read.state !== "open" ? read : answer;
-  if (last.state === "failed")
-    return { text: m.saidFailed({ error: last.error_class ?? m.unknownError() }), tone: "warn" };
-  if (last.state === "expired") return { text: m.saidExpired(), tone: "warn" };
-  return { text: last.state === "applied" ? m.saidApplied() : m.saidPending(), tone: "ok" };
+/** The newer of the answer to a decision and the proposal as it was read. The answer can come before the change is
+ * made: from then on the read says how it ended. One still read as open is older than the answer. */
+export function newest<A extends Pick<Proposal, "state">, R extends Pick<Proposal, "state">>(
+  answer: A | undefined,
+  read: R,
+): A | R {
+  if (!answer) return read;
+  return read.state === "open" || (underWay(read.state) && !underWay(answer.state)) ? answer : read;
 }
 
-/** Why a decision did not go through. A server failure can leave the change made or not, so it promises neither. */
-export function refusalText(error: unknown): string {
-  if (error instanceof ApiError) {
-    if (error.status === 409 || error.status === 404) return m.refusedMoved();
-    if (error.status === 403) return m.refusedForbidden({ message: error.message });
-    if (error.status < 500 && error.status > 0) return error.message;
+export type Ending = {
+  title: string;
+  body?: string;
+  icon: "check" | "err" | "hist" | "x";
+  tone: "ok" | "err" | "plain";
+};
+
+/** How a proposal ended, or that its change is being made; nothing while it waits for an answer. `state` as `stateAt`
+ * gives it, `me` is who reads. */
+export function endingOf(
+  state: string,
+  by: Proposal["decided_by"] | undefined,
+  me: string | undefined,
+): Ending | undefined {
+  const mine = by != null && by.id === me;
+  const who = by?.name ? plainText(by.name) : m.somebody();
+  const said = (own: () => string, other: (v: { who: string }) => string) => (mine ? own() : other({ who }));
+  switch (state) {
+    case "open":
+      return undefined;
+    case "approved":
+    case "applying":
+      return { title: m.making(), body: said(m.youApproved, m.whoApproved), icon: "hist", tone: "plain" };
+    case "applied":
+      return { title: m.made(), body: said(m.youApproved, m.whoApproved), icon: "check", tone: "ok" };
+    case "failed":
+      return { title: m.notMade(), body: said(m.youApprovedRefused, m.whoApprovedRefused), icon: "err", tone: "err" };
+    case "expired":
+      return by
+        ? { title: m.notMade(), body: said(m.youApprovedLate, m.whoApprovedLate), icon: "err", tone: "err" }
+        : { title: m.notMade(), body: m.nobodyAnswered(), icon: "hist", tone: "plain" };
+    case "rejected":
+      return { title: m.notGoing(), body: said(m.youDeclined, m.whoDeclined), icon: "x", tone: "plain" };
+    case "withdrawn":
+      return { title: m.notGoing(), body: m.tookBack(), icon: "x", tone: "plain" };
+    default:
+      return { title: state, icon: "hist", tone: "plain" };
   }
-  return m.refusedUnknown();
+}
+
+/** Why an answer did not go through. A server failure can leave the change made or not, so it promises neither. */
+export function refusal(error: unknown): { title: string; body: string } {
+  if (error instanceof ApiError && error.status > 0 && error.status < 500) {
+    if (error.status === 409 || error.status === 404) return { title: m.lateTitle(), body: m.lateBody() };
+    return { title: error.status === 403 ? m.forbiddenTitle() : m.refusedTitle(), body: error.message };
+  }
+  return { title: m.unknownTitle(), body: m.unknownBody() };
 }

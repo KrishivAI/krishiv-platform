@@ -17,7 +17,7 @@ pagePictures([
   },
   { name: "access-reach", path: "/w/acme/access?tab=reach", ready: "Access", at: NOW },
   { name: "access-person", path: "/w/acme/access/m-1?object=table/main.ops.readings", ready: "Asha Rao", at: NOW },
-  { name: "approval", path: `/w/acme/approvals/${WAITING_UPDATE}`, ready: "update_context_item", at: NOW },
+  { name: "approval", path: `/w/acme/approvals/${WAITING_UPDATE}`, ready: "Update context item", at: NOW },
   ...(ACCESS_REQUESTS_SERVED
     ? [
         {
