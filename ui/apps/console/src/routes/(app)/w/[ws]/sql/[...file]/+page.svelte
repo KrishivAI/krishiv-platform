@@ -170,9 +170,9 @@
 
   const workspaceId = createQuery(() => workspaceIdQuery(ws));
   const usable = createQuery(() => usableComputesQuery(ws));
-  // A schedule is a job: it is offered once the server names Jobs, as Home reads it.
+  // A schedule is a job: it is offered where the server has Jobs and the person may make one.
   const caps = createQuery(() => capabilitiesQuery(ws));
-  const canSchedule = $derived(caps.data?.menu.includes("jobs") ?? false);
+  const canSchedule = $derived((caps.data?.menu.includes("jobs") && caps.data.create.includes("job")) ?? false);
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
   const compute = $derived(pickCompute(usable.data?.items ?? [], storedChoice(ws), wsDefault.data));
   const noCompute = $derived(usable.isSuccess && !wsDefault.isPending && compute === null);
