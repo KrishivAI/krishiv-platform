@@ -23,6 +23,8 @@ class Bridge {
   /** The replay answer's content, and the messages replayed after it. */
   table: Json = { cells: [], lost: [] };
   replay: JupyterMessage[] = [];
+  /** While set, a replay request gets no answer: the socket is open, and nothing may be sent yet. */
+  held = false;
 
   attach(ws: WebSocketRoute) {
     const i = this.sockets.push(ws) - 1;
@@ -38,6 +40,7 @@ class Bridge {
       this.frames[i]?.push(m.header.msg_type);
       if (m.header.msg_type === "krishiv_replay_request") {
         this.replays.push(m.content);
+        if (this.held) return;
         this.send(ws, reply("control", "krishiv_replay_reply", this.table));
         for (const r of this.replay) this.send(ws, r);
       } else this.requests.push(m);
@@ -188,6 +191,17 @@ async function open(
   await expect(page.getByRole("heading", { level: 1, name: "late devices" })).toBeVisible();
   return s;
 }
+
+const GROUPBY_ERROR = {
+  output_type: "error",
+  ename: "AttributeError",
+  evalue: "'DataFrame' object has no attribute 'groupby'. Did you mean: 'groupBy'?",
+  traceback: [
+    "Traceback (most recent call last):",
+    'Cell In[1], line 2\n      1 df = spark.table("iot.readings")\n----> 2 df.groupby("device_id").count()',
+    "AttributeError: 'DataFrame' object has no attribute 'groupby'. Did you mean: 'groupBy'?",
+  ],
+};
 
 const cell = (page: Page, n: number) =>
   page
@@ -439,6 +453,75 @@ test("interrupt and restart are Jupyter messages; Stop kernel goes through the A
   await expect(page.getByText("Python was stopped. Its results and the file are kept.")).toBeVisible();
   expect(s.stops).toEqual(["POST"]);
   await expect(page.getByRole("button", { name: "Start Python" })).toBeVisible();
+});
+
+test("Stop before the connection is there: the run is not sent, and the next one is", async ({ page }) => {
+  const s = await open(page, { ...KERNEL, state: "ready" }, async (x) => void (x.bridge.held = true));
+  const b = s.bridge;
+  await runPython(page);
+  await expect.poll(() => b.replays.length).toBe(1);
+  await expect(cell(page, 3).getByText("Python, waiting")).toBeVisible();
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect(cell(page, 3).getByText("Python", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Run all" })).toBeVisible();
+
+  b.held = false;
+  b.send(b.last, reply("control", "krishiv_replay_reply", b.table));
+  await runPython(page);
+  // One run only: the second.
+  const req = await executed(s);
+  b.send(b.last, iopub(req, "execute_input", { execution_count: 1 }, { seq: 0 }));
+  await expect(cell(page, 3).getByText(/^Python, running/)).toBeVisible();
+  expect(b.requests.filter((r) => r.header.msg_type === "execute_request")).toHaveLength(1);
+  expect(b.requests.map((r) => r.header.msg_type)).not.toContain("interrupt_request");
+});
+
+test("Stop while the connection is away: the page says so, and the cell is stopped once it is back", async ({
+  page,
+}) => {
+  const s = await open(page);
+  const b = s.bridge;
+  await runPython(page);
+  const req = await executed(s);
+  b.send(b.last, iopub(req, "execute_input", { execution_count: 1 }, { seq: 0 }));
+  await expect(cell(page, 3).getByText(/^Python, running/)).toBeVisible();
+  b.held = true;
+  await b.last?.close({ code: 4000, reason: "" });
+  await expect(page.getByText("The connection to Python was lost. Connecting again…")).toBeVisible();
+  const stop = page.getByRole("button", { name: "Stop", exact: true });
+  await stop.click();
+  const later = page.getByText("Python is not connected. The cell is stopped as soon as the connection is back.");
+  await expect(later).toBeVisible();
+  await stop.click();
+
+  await expect.poll(() => b.replays.length, { timeout: 5_000 }).toBe(2);
+  b.send(b.last, reply("control", "krishiv_replay_reply", b.table));
+  await expect(later).toHaveCount(0);
+  await expect.poll(() => b.requests.filter((r) => r.header.msg_type === "interrupt_request").length).toBe(1);
+  expect(b.requests.filter((r) => r.header.msg_type === "execute_request")).toHaveLength(1);
+});
+
+test("on a phone a notebook opens at its failed Python cell, with the line and the name meant", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 500 });
+  await open(page, { ...KERNEL, state: "ready" }, async (s) => {
+    s.outputs = {
+      cells: [
+        {
+          cell_id: "py1",
+          kernel: KERNEL.id,
+          kernel_no: 1,
+          execution: "ex-1",
+          exec_no: 1,
+          seq: 1,
+          object_version: "o1",
+          outputs: [GROUPBY_ERROR],
+        },
+      ],
+    };
+  });
+  await expect(cell(page, 3)).toContainText("Line 2. Did you mean groupBy?");
+  await expect(cell(page, 3)).toHaveAttribute("aria-current", "true");
+  await expect(cell(page, 3).getByRole("group", { name: /groupby/ })).toBeInViewport();
 });
 
 test("a gone kernel keeps the outputs and offers a new one", async ({ page }) => {

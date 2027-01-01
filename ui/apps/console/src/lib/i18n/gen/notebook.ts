@@ -19,6 +19,7 @@ export const runsOn = (): string => msg("notebook", "runsOn", "Runs on");
 export const runningOn = (): string => msg("notebook", "runningOn", "Running on");
 export const stop = (): string => msg("notebook", "stop", "Stop");
 export const stopSome = (): string => msg("notebook", "stopSome", "A cell could not be stopped. Try again.");
+export const stopsLater = (): string => msg("notebook", "stopsLater", "Python is not connected. The cell is stopped as soon as the connection is back.");
 export const files = (): string => msg("notebook", "files", "Queries and notebooks");
 export const changedTitle = (): string => msg("notebook", "changedTitle", "This notebook changed since you opened it");
 export const changedBody = (): string => msg("notebook", "changedBody", "Someone saved a newer version. Your edits are not saved.");

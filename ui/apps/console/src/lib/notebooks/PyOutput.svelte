@@ -47,11 +47,11 @@
     {#if run?.state === "unknown"}<p class="nb-quiet">{m.cellUnknown()}</p>{/if}
     {#if note}<p class="nb-quiet nb-from">{note}</p>{/if}
     {#if earlier}<p class="nb-quiet nb-earlier">{m.earlierVersion()}</p>{/if}
-    {#if out?.tooLarge}<p class="k-callout k-callout--warn nb-lost">{m.outputTooLarge()}</p>{/if}
+    {#if out?.tooLarge}<p class="nb-lost">{m.outputTooLarge()}</p>{/if}
     {#if out && out.lost > 0}
-      <p class="k-callout k-callout--warn nb-lost">{m.outputLost({ n: out.lost.toLocaleString(locale()) })}</p>
+      <p class="nb-lost">{m.outputLost({ n: out.lost.toLocaleString(locale()) })}</p>
     {:else if out?.lostSome}
-      <p class="k-callout k-callout--warn nb-lost">{m.outputLostSome()}</p>
+      <p class="nb-lost">{m.outputLostSome()}</p>
     {/if}
     {#each out?.items ?? [] as item, i (i)}
       {#if i === notStoredAt}<p class="nb-quiet nb-notstored">{m.notStored()}</p>{/if}

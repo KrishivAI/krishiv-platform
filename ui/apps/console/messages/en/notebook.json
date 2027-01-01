@@ -12,6 +12,7 @@
   "runningOn": "Running on",
   "stop": "Stop",
   "stopSome": "A cell could not be stopped. Try again.",
+  "stopsLater": "Python is not connected. The cell is stopped as soon as the connection is back.",
   "files": "Queries and notebooks",
   "changedTitle": "This notebook changed since you opened it",
   "changedBody": "Someone saved a newer version. Your edits are not saved.",

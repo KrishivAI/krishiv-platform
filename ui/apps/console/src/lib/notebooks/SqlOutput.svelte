@@ -93,7 +93,7 @@
       <p class="nb-quiet nb-notstored">{note === "another-run" ? m.sqlAnotherRun() : m.sqlNotStored()}</p>
     {/if}
     {#if sessionState}<p class="nb-quiet">{m.sqlNoCarry()}</p>{/if}
-    {#if !run && stored?.tooLarge}<p class="k-callout k-callout--warn nb-lost">{m.outputTooLarge()}</p>{/if}
+    {#if !run && stored?.tooLarge}<p class="nb-lost">{m.outputTooLarge()}</p>{/if}
     {#if failure !== undefined}<SqlError error={failure} heading={2} />{/if}
     {#if table && chartRows}
       {#if table.rows.length === 0}

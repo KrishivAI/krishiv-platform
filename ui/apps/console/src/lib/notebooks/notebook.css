@@ -11,12 +11,26 @@
   align-items: center;
   gap: 0 var(--space-1);
 }
-.nb-alert,
-.nb-note {
-  margin: 0 0 12px;
+/* What there is to say about the notebook: plain lines under the head, a warning with its mark. */
+.nb-page > .k-page-head {
+  margin-bottom: var(--space-4);
 }
-.nb-alert p {
-  margin: 4px 0 0;
+.nb-note,
+.nb-viewing {
+  margin: 0 0 var(--space-4);
+}
+.nb-note p,
+.nb-viewing p {
+  margin: var(--space-1) 0 0;
+}
+.nb-note--warn {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.nb-note--warn > svg {
+  margin-top: 2px;
+  color: var(--warn);
 }
 .nb-quiet {
   color: var(--muted);
@@ -35,9 +49,11 @@
   column-gap: var(--space-2);
   margin: var(--space-6) 0;
   border-radius: var(--radius-sm);
+  /* Clear of the top bar where the page opens at a cell. */
+  scroll-margin-top: calc(var(--topbar-h) + var(--space-4));
 }
 .nb-cell:first-child {
-  margin-top: var(--space-3);
+  margin-top: 0;
 }
 .nb-cell:focus-visible {
   outline: 2px solid var(--focus);
@@ -86,6 +102,8 @@
   position: absolute;
   top: 0;
   right: 0;
+  /* One line of its heading: the button stands on that line and hangs over it evenly. */
+  height: 24px;
   padding: 0;
 }
 .nb-more {
@@ -192,9 +210,9 @@
   font-size: 0.92em;
 }
 
-/* The banner over an earlier version. */
+/* The head of an earlier version. */
 .nb-viewing h2 {
-  font-size: inherit;
+  font: var(--t-section);
   margin: 0;
 }
 .nb-viewing-acts {

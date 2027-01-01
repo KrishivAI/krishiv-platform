@@ -13,6 +13,7 @@ import {
   NB_VERSIONS,
   NB_VERSIONS_PATH,
   NOTEBOOK_SESSION,
+  NOTEBOOK,
   NOTEBOOK_S9,
   NOW,
   relayNotebook,
@@ -798,6 +799,46 @@ test("Stop ends the cell that runs, and the cells under it do not start", async 
   await expect(cells(page).nth(2).getByText("Python", { exact: true })).toBeVisible();
 });
 
+test("Stop before a followed run has said its state cancels it, once", async ({ page }) => {
+  const store = outputStore(page, [{ ...SQL_CELL, state: "running", outputs: [] }]);
+  const asked: string[] = [];
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => (answer = resolve));
+  await open(page, {
+    before: async () => {
+      await store.route();
+      await page.route(
+        (url) => /\/statements\/[^/]+$/.test(url.pathname),
+        async (route: Route) => {
+          const path = new URL(route.request().url()).pathname;
+          if (route.request().method() === "POST") asked.push(path.slice(path.lastIndexOf("/") + 1));
+          else await held;
+          return route.fulfill({
+            json: { id: "st-0", state: "cancelled", compute: "default", submitted_at: NOW },
+          });
+        },
+      );
+    },
+  });
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await expect.poll(() => asked).toEqual(["st-0:cancel"]);
+  answer();
+  await expect(cells(page).nth(1).getByText("SQL, stopped")).toBeVisible();
+  expect(asked).toEqual(["st-0:cancel"]);
+});
+
+test("the folder's link holds a volume whose name has a dot", async ({ page }) => {
+  await open(page, {
+    before: () =>
+      page.route(
+        (url) => url.pathname === `/k/notebooks/${FILE}`,
+        (route: Route) => route.fulfill({ json: { ...relayNotebook("v1"), volume: "lake.`raw.data`.files" } }),
+      ),
+  });
+  await page.getByRole("button", { name: "More actions: late devices" }).click();
+  await expect(page.locator('a[href*="/files/lake/raw.data/files"]').first()).toBeAttached();
+});
+
 test("a text cell is read as text, opened with Enter or its menu, and read again when it is left", async ({ page }) => {
   await open(page);
   await expect(intro(page).getByRole("heading", { name: "Late devices" })).toBeVisible();
@@ -850,6 +891,73 @@ test("on a phone Versions open over the page and close with the version that is 
   await drawer.locator(".nb-versions > li").nth(1).getByRole("button").click();
   await expect(drawer).toHaveCount(0);
   await expect(page.getByRole("heading", { name: /by Bea Lindqvist$/ })).toBeFocused();
+});
+
+test("the list beside a notebook names the open one, also when it lies in a folder", async ({ page }) => {
+  await open(page);
+  const list = page.getByRole("region", { name: "Queries and notebooks" });
+  await expect(list.getByRole("link", { name: "late devices" })).toHaveAttribute("aria-current", "page");
+  await expect(list.getByText("No saved queries yet.")).toHaveCount(0);
+});
+
+/** A notebook whose SQL cell failed in its last run, with enough notes above it to fill a phone's first screen. */
+async function withFailure(page: Page, hold?: Promise<void>) {
+  const failed = { output_type: "error", ename: "DIVIDE_BY_ZERO", evalue: "Division by zero.", traceback: [] };
+  const store = outputStore(page, [{ ...SQL_CELL, outputs: [failed] }]);
+  return open(page, {
+    before: async () => {
+      await store.route();
+      const notes = Array.from({ length: 12 }, (_, i) => ({
+        cell_type: "markdown",
+        id: `note${i}`,
+        metadata: {},
+        source: `Note ${i}\n\nMore words.`,
+      }));
+      await page.route(
+        (url) => url.pathname === `/k/notebooks/${FILE}`,
+        (route: Route) => {
+          const nb = relayNotebook("v1");
+          return route.fulfill({ json: { ...nb, notebook: { ...NOTEBOOK, cells: [...notes, ...NOTEBOOK.cells] } } });
+        },
+      );
+      if (hold)
+        await page.route(
+          (url) => url.pathname === `/k/notebooks/${FILE}/outputs`,
+          async (route: Route) => {
+            await hold;
+            return route.fallback();
+          },
+        );
+    },
+  });
+}
+
+test("on a phone a notebook opens at the cell whose last run failed", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await withFailure(page);
+  const cell = cells(page).nth(13);
+  await expect(cell).toContainText("Division by zero.");
+  await expect(cell).toBeInViewport({ ratio: 1 });
+  await expect(cell).toHaveAttribute("aria-current", "true");
+});
+
+test("a notebook does not move to its failed cell once the person uses it, nor on a wide screen", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  let free = () => {};
+  const held = new Promise<void>((done) => (free = done));
+  const opening = withFailure(page, held);
+  await expect(cells(page).nth(0)).toBeVisible();
+  await cells(page).nth(0).click();
+  free();
+  await opening;
+  await expect(cells(page).nth(13)).toContainText("Division by zero.");
+  await expect(cells(page).nth(0)).toBeInViewport();
+  await expect(cells(page).nth(0)).toHaveAttribute("aria-current", "true");
+
+  await page.setViewportSize({ width: 1440, height: 500 });
+  await page.reload();
+  await expect(cells(page).nth(13)).toContainText("Division by zero.");
+  await expect(cells(page).nth(0)).toHaveAttribute("aria-current", "true");
 });
 
 test("the menu leads to the folder the notebook is in", async ({ page }) => {

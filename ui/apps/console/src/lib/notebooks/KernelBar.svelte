@@ -51,7 +51,8 @@
   }
 </script>
 
-<p class="nb-quiet nb-kernel" role="status">
+<!-- Always there, so that a start is announced; without words it takes no room. -->
+<p class={["nb-quiet nb-kernel", k?.state !== "starting" && k?.state !== "restarting" && "sr-only"]} role="status">
   {#if k?.state === "starting"}{m.kernelStarting()}{:else if k?.state === "restarting"}{m.kernelRestarting()}{/if}
 </p>
 {#if k?.state === "starting" && kernel.stages.length > 0}
@@ -79,19 +80,16 @@
 {#if kernel.startError !== undefined}
   <ErrorState title={m.startFailed()} error={kernel.startError} onRetry={() => void kernel.ensure()} />
 {:else if k?.state === "stopped"}
-  <div class="k-callout nb-note" role="note">
-    <Icon name="info" />
-    <div>
-      <p>{k.outputs_lost ? `${stoppedText} ${m.stoppedOutputsLost()}` : stoppedText}</p>
-      <p>
-        <button type="button" class="k-btn k-btn--sm" onclick={() => void kernel.ensure()}>
-          {k.reason === "user" || k.reason === "idle" ? m.startKernel() : m.restartKernel()}
-        </button>
-      </p>
-    </div>
+  <div class="nb-note" role="note">
+    <p>{k.outputs_lost ? `${stoppedText} ${m.stoppedOutputsLost()}` : stoppedText}</p>
+    <p>
+      <button type="button" class="k-btn k-btn--sm" onclick={() => void kernel.ensure()}>
+        {k.reason === "user" || k.reason === "idle" ? m.startKernel() : m.restartKernel()}
+      </button>
+    </p>
   </div>
 {:else if conn.kind === "reconnecting"}
-  <div class="k-callout k-callout--warn nb-note" role="status">
+  <div class="nb-note nb-note--warn" role="status">
     <Icon name="warn" />
     <div>
       <p>{m.reconnecting()}</p>

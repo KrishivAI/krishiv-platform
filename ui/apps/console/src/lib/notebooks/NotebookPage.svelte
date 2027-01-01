@@ -25,6 +25,7 @@
   import { layout } from "#lib/frame/section-layout.svelte.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
+  import { nameParts } from "#lib/catalog/objects.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
   import * as sectionWords from "#lib/i18n/gen/sections.ts";
@@ -59,7 +60,6 @@
     type TicketRight,
   } from "#lib/notebooks/calls.ts";
   import { gitPlace } from "#lib/notebooks/git.ts";
-  import GitPanel from "#lib/notebooks/GitPanel.svelte";
   import { GIT_SERVED } from "#lib/notebooks/served.ts";
   import CellEditor from "#lib/notebooks/CellEditor.svelte";
   import KernelBar from "#lib/notebooks/KernelBar.svelte";
@@ -157,6 +157,8 @@
     started?: number;
     source?: string;
     sourceHash?: string;
+    /** The statement of a stored run that is followed: known before its first state comes. */
+    execution?: string;
     note?: StoreNote | "not-kept";
   };
   let runs = $state<Record<string, CellRun>>({});
@@ -196,7 +198,7 @@
   async function followStored(c: StoredCell): Promise<void> {
     const id = c.cell_id;
     const no = ++runNo;
-    const of = { no, sourceHash: c.source_hash };
+    const of = { no, sourceHash: c.source_hash, execution: c.execution };
     runs[id] = { ...of, busy: true };
     const stopped = () => runs[id]?.no !== no || gone;
     const r = await followStatement(
@@ -356,10 +358,14 @@
   let restoring = $state(false);
   let versionNote = $state<{ text: string; reload?: boolean }>();
 
+  /** "Nov 27, 2026, 09:12" */
   const versionTime = (iso: string) =>
-    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }).format(
-      new Date(iso),
-    );
+    new Intl.DateTimeFormat(locale(), {
+      dateStyle: "medium",
+      timeStyle: "short",
+      hourCycle: "h23",
+      timeZone: timeZone(),
+    }).format(Date.parse(iso));
 
   async function openVersion(v: FileVersion): Promise<void> {
     versionNote = undefined;
@@ -475,7 +481,7 @@
       runs = {};
       sqlStored = {};
       sqlStore = newSqlStore();
-      void py.showStored();
+      const storedRead = py.showStored();
       void refreshSession();
       loadNo++;
       nb = readNotebook(doc.notebook, {
@@ -513,11 +519,30 @@
             })
           : undefined;
       startRenewal(r);
+      if (loadNo === 1) void storedRead.then(toFailed);
     } catch (e) {
       openError = e;
     } finally {
       loading = false;
     }
+  }
+
+  /** The person has begun to use the page: it no longer moves by itself. */
+  let begun = false;
+
+  /** On a phone the notebook opens at the first cell whose last run failed. */
+  async function toFailed(): Promise<void> {
+    if (!phone.current || gone || begun) return;
+    await tick();
+    const i = (nb?.cells ?? []).findIndex((c) => {
+      const kept = sqlStored[c.id];
+      if (c.kind === "sql") return kept !== undefined && storedSql(kept).error !== undefined;
+      return py?.outputs[c.id]?.items.some((o) => o.type === "error" && o.ename !== INTERRUPTED) ?? false;
+    });
+    const id = nb?.cells[i]?.id;
+    if (id === undefined) return;
+    selected = i;
+    cellEls[id]?.scrollIntoView({ block: "start" });
   }
 
   /** After a reload: the session as it is now, so a kernel started since it was made is attached to. */
@@ -781,11 +806,11 @@
     stopRunAll = true;
     for (const r of Object.values(runs)) {
       if (!r.busy) continue;
-      if (r.statement) void cancel(r.statement.id);
+      const execution = r.statement?.id ?? r.execution;
+      if (execution !== undefined) void cancel(execution);
       else stopWhenKnown.add(r.no);
     }
-    py?.takeBack();
-    if (py?.interruptible) py.interrupt();
+    py?.stopRuns();
   }
 
   /** The small line under a cell: its kind and how its last run went. */
@@ -847,7 +872,7 @@
     meta &&
       resolve("/(app)/w/[ws]/files/[...volume]", {
         ws,
-        volume: meta.volume.split(".").map(encodeURIComponent).join("/"),
+        volume: nameParts(meta.volume).map(encodeURIComponent).join("/"),
       }) +
         (meta.path.includes("/")
           ? `?prefix=${encodeURIComponent(meta.path.slice(0, meta.path.lastIndexOf("/") + 1))}`
@@ -965,7 +990,14 @@
   const title = $derived(meta ? notebookName(meta.path) : m.title());
 </script>
 
-<svelte:window onbeforeunload={beforeUnload} onpagehide={leave} onpageshow={shownAgain} />
+<svelte:window
+  onbeforeunload={beforeUnload}
+  onpagehide={leave}
+  onpageshow={shownAgain}
+  onpointerdown={() => (begun = true)}
+  onkeydown={() => (begun = true)}
+  onwheel={() => (begun = true)}
+/>
 <svelte:head>
   <title>{title} · {inWorkspace(ws)}{frame.productName()}</title>
 </svelte:head>
@@ -997,7 +1029,9 @@
 
 {#snippet others()}
   <Lazy load={() => import("#lib/sql/SavedQueries.svelte")} loading={Loading}>
-    {#snippet children(SavedQueries)}<SavedQueries {ws} active="" openFile={file} bare />{/snippet}
+    {#snippet children(SavedQueries)}
+      <SavedQueries {ws} active="" openFile={file} openName={meta && notebookName(meta.path)} bare />
+    {/snippet}
   </Lazy>
 {/snippet}
 
@@ -1101,7 +1135,7 @@
     <p class="sr-only" role="status">{said}</p>
 
     {#if saveState.kind === "changed"}
-      <div class="k-callout k-callout--warn nb-alert" role="alert">
+      <div class="nb-note nb-note--warn" role="alert">
         <Icon name="warn" />
         <div>
           <strong>{m.changedTitle()}</strong>
@@ -1110,45 +1144,47 @@
         </div>
       </div>
     {:else if readOnlyNote}
-      <p class="k-callout nb-note" role="note"><Icon name="info" /><span>{readOnlyNote}</span></p>
+      <p class="nb-note" role="note">{readOnlyNote}</p>
     {/if}
     {#if nb.storedOutputs}
-      <div class="k-callout nb-note" role="note">
-        <Icon name="info" />
-        <div>
-          <p>
-            {storedSaved ? m.storedKept() : m.storedOutputs()}
-            {#if stored === undefined}
-              <button type="button" class="k-btn k-btn--sm" onclick={() => void showStored()}>{m.showStored()}</button>
-            {:else}
-              <button type="button" class="k-btn k-btn--sm" onclick={() => (stored = undefined)}>
-                {m.hideStored()}
-              </button>
-            {/if}
-          </p>
-          <p class="nb-quiet">{m.storedWarning()}</p>
-          {#if storedError}<p role="alert">{m.storedFailed()}</p>{/if}
-        </div>
+      <div class="nb-note" role="note">
+        <p>
+          {storedSaved ? m.storedKept() : m.storedOutputs()}
+          {#if stored === undefined}
+            <button type="button" class="k-btn k-btn--sm" onclick={() => void showStored()}>{m.showStored()}</button>
+          {:else}
+            <button type="button" class="k-btn k-btn--sm" onclick={() => (stored = undefined)}>
+              {m.hideStored()}
+            </button>
+          {/if}
+        </p>
+        <p class="nb-quiet">{m.storedWarning()}</p>
+        {#if storedError}<p role="alert">{m.storedFailed()}</p>{/if}
       </div>
     {/if}
     {#if nb.idsAssigned && !editable}
-      <p class="k-callout nb-note" role="note"><Icon name="info" /><span>{m.idsNote()}</span></p>
+      <p class="nb-note" role="note">{m.idsNote()}</p>
     {/if}
 
     {#if gitOpen && place}
-      <GitPanel
-        {ws}
-        folder={place.folder}
-        inRepo={place.inRepo}
-        beforeRun={flushForGit}
-        onChanged={afterGit}
-        alive={() => !gone}
-        onClose={() => (gitOpen = false)}
-      />
+      {@const { folder, inRepo } = place}
+      <Lazy load={() => import("#lib/notebooks/GitPanel.svelte")} loading={Loading}>
+        {#snippet children(GitPanel)}
+          <GitPanel
+            {ws}
+            {folder}
+            {inRepo}
+            beforeRun={flushForGit}
+            onChanged={afterGit}
+            alive={() => !gone}
+            onClose={() => (gitOpen = false)}
+          />
+        {/snippet}
+      </Lazy>
     {/if}
     {#if versionNote}
-      <p class="k-callout nb-note" role="status">
-        <Icon name="info" /><span>{versionNote.text}</span>
+      <p class="nb-note" role="status">
+        {versionNote.text}
         {#if versionNote.reload}
           <button type="button" class="k-btn k-btn--sm" onclick={() => void reload()}>{m.reload()}</button>
         {/if}
@@ -1157,30 +1193,27 @@
 
     {#if viewing}
       {@const v = viewing.v}
-      <div class="k-callout nb-alert nb-viewing" role="region" aria-labelledby="nb-viewing-h">
-        <Icon name="info" />
-        <div>
-          <h2 id="nb-viewing-h" tabindex="-1">
-            {m.viewingTitle({
-              time: versionTime(v.committed_at),
-              name: v.written_by?.name ?? (v.kind === "outside" ? m.outsideWriter() : m.unknownWriter()),
-            })}
-          </h2>
-          <p>{m.viewingNote()}</p>
-          <p class="nb-viewing-acts">
-            {#if editable}
-              <button
-                type="button"
-                class="k-btn k-btn--primary k-btn--sm"
-                disabled={restoring}
-                onclick={() => void restore()}
-              >
-                {m.restore()}
-              </button>
-            {/if}
-            <button type="button" class="k-btn k-btn--sm" onclick={backToCurrent}>{m.backToCurrent()}</button>
-          </p>
-        </div>
+      <div class="nb-viewing" role="region" aria-labelledby="nb-viewing-h">
+        <h2 id="nb-viewing-h" tabindex="-1">
+          {m.viewingTitle({
+            time: versionTime(v.committed_at),
+            name: v.written_by?.name ?? (v.kind === "outside" ? m.outsideWriter() : m.unknownWriter()),
+          })}
+        </h2>
+        <p>{m.viewingNote()}</p>
+        <p class="nb-viewing-acts">
+          {#if editable}
+            <button
+              type="button"
+              class="k-btn k-btn--primary k-btn--sm"
+              disabled={restoring}
+              onclick={() => void restore()}
+            >
+              {m.restore()}
+            </button>
+          {/if}
+          <button type="button" class="k-btn k-btn--sm" onclick={backToCurrent}>{m.backToCurrent()}</button>
+        </p>
       </div>
       <ol class="nb-cells" aria-label={m.cells()}>
         {#each viewing.nb.cells as c, i (`${v.version}:${c.id}`)}
@@ -1202,13 +1235,18 @@
         <KernelBar bind:this={kernelBar} kernel={py} />
       {/if}
       {#if moveFailed}
-        <p class="k-callout k-callout--warn nb-note" role="alert">
-          <Icon name="warn" /><span>{m.moveFailed(moveFailed)}</span>
-          <button type="button" class="k-btn k-btn--sm" onclick={() => void followPicker()}>{m.tryAgain()}</button>
+        <p class="nb-note nb-note--warn" role="alert">
+          <Icon name="warn" /><span>
+            {m.moveFailed(moveFailed)}
+            <button type="button" class="k-btn k-btn--sm" onclick={() => void followPicker()}>{m.tryAgain()}</button>
+          </span>
         </p>
       {/if}
       {#if outputNote}
-        <p class="k-callout nb-note" role="status"><Icon name="info" /><span>{outputNote}</span></p>
+        <p class="nb-note" role="status">{outputNote}</p>
+      {/if}
+      {#if py?.stopsLater}
+        <p class="nb-note" role="status">{m.stopsLater()}</p>
       {/if}
 
       {#if nb.cells.length === 0}

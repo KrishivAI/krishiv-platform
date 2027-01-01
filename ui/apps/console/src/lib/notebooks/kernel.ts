@@ -105,6 +105,14 @@ export class KernelConnection {
     return this.#queue.some((m) => m.header.msg_id === msgId);
   }
 
+  /** Takes a message back that still waits for the socket; false when it was sent, so the kernel may have it. */
+  unsend(msgId: string): boolean {
+    const i = this.#queue.findIndex((m) => m.header.msg_id === msgId);
+    if (i < 0) return false;
+    this.#queue.splice(i, 1);
+    return true;
+  }
+
   /** Reconnects now (a "Reconnect" button), dropping the wait. */
   retryNow(): void {
     if (this.#ended || this.#socket) return;

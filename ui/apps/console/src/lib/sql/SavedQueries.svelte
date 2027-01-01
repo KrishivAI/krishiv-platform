@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- "Queries and notebooks", under the tables: the saved queries by title, then the query files (once the server
-     opens them) and notebooks at the top of My files. Each is a link to its page; the open one is marked. Loaded after the editor. -->
+     opens them) and notebooks at the top of My files; an open notebook that lies elsewhere comes first. Each is a link to its page; the open one is marked. Loaded after the editor. -->
 <script lang="ts">
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
@@ -20,6 +20,7 @@
     ws,
     active,
     openFile,
+    openName,
     bare = false,
     onleave,
   }: {
@@ -28,6 +29,8 @@
     active: string;
     /** The open notebook's file id. */
     openFile?: string;
+    /** Its name, for a notebook that is not at the top of My files. */
+    openName?: string | undefined;
     /** Without its own heading, where the section around it has one. */
     bare?: boolean;
     /** A row was followed (the drawer closes). */
@@ -47,8 +50,18 @@
 
   const OPENS = MY_FILES_SERVED ? /\.(sql|ipynb)$/i : /\.ipynb$/i;
   const mine = $derived(levelOf(files.data?.pages ?? [], "").files.filter((f) => OPENS.test(f.path)));
+  const elsewhere = $derived(
+    openFile !== undefined && openName !== undefined && !mine.some((f) => f.file_id === openFile)
+      ? { id: openFile, name: openName }
+      : undefined,
+  );
   const none = $derived(
-    queries.isSuccess && queries.data.length === 0 && mine.length === 0 && !files.isLoading && !files.hasNextPage,
+    !elsewhere &&
+      queries.isSuccess &&
+      queries.data.length === 0 &&
+      mine.length === 0 &&
+      !files.isLoading &&
+      !files.hasNextPage,
   );
 
   // A new query became a file since the list was read.
@@ -103,6 +116,7 @@
       {@const path = savedQueryPath(q.name)}
       {@render row(sql(path), "code", q.title || q.name, path === active)}
     {/each}
+    {#if elsewhere}{@render row(notebook(elsewhere.id), "file", elsewhere.name, true)}{/if}
     {#each mine as f (f.path)}
       {#if /\.ipynb$/i.test(f.path)}
         {@render row(notebook(f.file_id), "file", f.path.replace(/\.ipynb$/i, ""), f.file_id === openFile)}
