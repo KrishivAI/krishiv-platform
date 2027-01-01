@@ -70,7 +70,7 @@
     </div>
   {/if}
   {#if cls || why?.support_id || at?.column}
-    <details class="sqlx-support">
+    <details>
       <summary>{m.support()}</summary>
       {#if fix}<p>{why?.message}</p>{/if}
       {#if at?.column}<p>{m.failedAt({ line: at.line, column: at.column })}</p>{/if}

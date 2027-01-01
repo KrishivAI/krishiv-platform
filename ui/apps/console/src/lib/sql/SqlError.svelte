@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- An error where a person works with SQL: an engine's reason is the title, then the line, what may be meant or what
-     to do, and last its error class and SQLSTATE, which no other page shows. -->
+     to do. Its error class, SQLSTATE and support id are for whoever is asked for help, behind "Details for support". -->
 <script lang="ts">
   import type { ComponentProps } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
@@ -12,7 +12,7 @@
   const {
     line,
     ...props
-  }: Omit<ComponentProps<typeof ErrorState>, "detail" | "hint" | "title" | "body"> & {
+  }: Omit<ComponentProps<typeof ErrorState>, "detail" | "details" | "hint" | "title" | "body"> & {
     /** The line of the statement the engine names. */
     line?: number | undefined;
   } = $props();
@@ -34,7 +34,7 @@
   // is read once; when it cannot be loaded, the error stands as the server sent it.
   let words = $state.raw<typeof import("./failure-words.ts") | "none">();
   $effect(() => {
-    if (engine && !words) {
+    if (body && !words) {
       import("./failure-words.ts").then(
         (module) => (words = module),
         () => (words = "none"),
@@ -44,6 +44,7 @@
   const reason = $derived(
     engine && body && words && words !== "none" ? words.reasonOf(body, line !== undefined, locale()) : undefined,
   );
+  const details = $derived(words && words !== "none" ? words.support() : undefined);
   const text = $derived(
     words &&
       words !== "none" &&
@@ -52,7 +53,7 @@
 </script>
 
 {#if reason}
-  <ErrorState {...props} {detail} title={reason.title} body={text || ""} hint={reason.hint} />
-{:else if !engine || words}
-  <ErrorState {...props} {detail} />
+  <ErrorState {...props} {detail} {details} title={reason.title} body={text || ""} hint={reason.hint} />
+{:else if !body || words}
+  <ErrorState {...props} {detail} {details} />
 {/if}

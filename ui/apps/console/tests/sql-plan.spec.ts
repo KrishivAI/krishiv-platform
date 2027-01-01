@@ -85,8 +85,13 @@ test("a plan that cannot be read says why in its title; the platform's own refus
   const alert = page.getByRole("region", { name: "Plan" }).getByRole("alert");
   await expect(alert.getByRole("heading")).toHaveText("The catalog `main` did not answer");
   await expect(alert).toContainText("It was asked for 10 s.");
-  await expect(alert).toContainText("Error class KRISHIV_CATALOG_FAILURE");
+  // The engine said what happened itself: no general advice beside it.
+  await expect(alert).not.toContainText("A catalog could not answer");
+  await expect(alert.getByText("Error class KRISHIV_CATALOG_FAILURE")).toBeHidden();
   await fitsEverywhere(page, alert);
+  await alert.getByText("Details for support").click();
+  await expect(alert.getByText("Error class KRISHIV_CATALOG_FAILURE")).toBeVisible();
+  await expect(alert.getByText("sup-1")).toBeVisible();
 
   error = { code: "conflict", class: "conflict", message: "The record is being written. Ask again.", support_id: "s" };
   await alert.getByRole("button", { name: "Try again" }).click();

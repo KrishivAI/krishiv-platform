@@ -1029,11 +1029,10 @@ test("a failed SQL cell has the reason as its title, then the line and the names
   await expect(alert.getByRole("heading")).toHaveText(
     "A column, variable, or function parameter with name `device` cannot be resolved",
   );
-  await expect(alert.getByRole("paragraph")).toHaveText([
-    "Line 1. Did you mean device_id, seen_at, or gap_hours?",
-    "Error class UNRESOLVED_COLUMN.WITH_SUGGESTION, SQLSTATE 42703",
-  ]);
+  await expect(alert.getByRole("paragraph")).toHaveText("Line 1. Did you mean device_id, seen_at, or gap_hours?");
   await fitsEverywhere(page, alert);
+  await alert.getByText("Details for support").click();
+  await expect(alert.getByText("Error class UNRESOLVED_COLUMN.WITH_SUGGESTION, SQLSTATE 42703")).toBeVisible();
 });
 
 test("the menu leads to the folder the notebook is in", async ({ page }) => {

@@ -28,7 +28,7 @@ describe("the reason of a failed statement", () => {
     expect(text("something")).toBe("Did you mean one of the following? [something].");
   });
 
-  it("keeps the rest of the message and the advice of the class below the title", () => {
+  it("keeps the rest of the message below the title, and the advice of the class only without one", () => {
     expect(
       of(
         "The table or view `a. B`.`t` cannot be found. Verify the spelling.\nSearch path: x.",
@@ -37,8 +37,11 @@ describe("the reason of a failed statement", () => {
     ).toEqual({
       title: "The table or view `a. B`.`t` cannot be found",
       text: "Verify the spelling.\nSearch path: x.",
-      hint: m.notFound(),
+      hint: undefined,
     });
+    expect(of("The table `t` cannot be found.", "TABLE_OR_VIEW_NOT_FOUND")?.hint).toBe(m.notFound());
+    // A place is no advice.
+    expect(of("No such table. (line 1, pos 9)", "TABLE_OR_VIEW_NOT_FOUND")?.hint).toBe(m.notFound());
     expect(reasonOf({ class: "TABLE_OR_VIEW_NOT_FOUND", message: "No.", hint: "Ask." }, false)?.hint).toBe("Ask.");
   });
 

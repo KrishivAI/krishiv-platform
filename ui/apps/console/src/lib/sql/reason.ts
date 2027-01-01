@@ -60,10 +60,11 @@ export function reasonOf(f: Failure, placed: boolean, locale?: string): Reason |
   const title = message.slice(0, end).trim().replace(/\.$/, "");
   const rest = message.slice(end).trim();
   const meant = list && m.didYouMean({ names: new Intl.ListFormat(locale, { type: "disjunction" }).format(list) });
-  const suggests = !!meant || /\bDid you mean\b/i.test(message);
+  // The engine's own second sentence, or its suggestion, goes before the general advice: that would repeat the title.
+  const advised = !!meant || !!rest.replace(/\(line \d+, pos \d+\)$/, "").trim() || /\bDid you mean\b/i.test(message);
   return {
     title,
     text: [rest, meant].filter(Boolean).join(" ") || undefined,
-    hint: f.hint || (suggests ? undefined : errorHint(f.class)),
+    hint: f.hint || (advised ? undefined : errorHint(f.class)),
   };
 }

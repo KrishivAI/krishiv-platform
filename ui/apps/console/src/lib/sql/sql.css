@@ -342,18 +342,6 @@
   margin: 0 12px 12px;
   accent-color: var(--accent);
 }
-.sqlx-support {
-  margin-top: 12px;
-  font-size: 13px;
-}
-.sqlx-support > summary {
-  width: fit-content;
-  color: var(--muted);
-  cursor: pointer;
-}
-.sqlx-support > p {
-  margin-top: 6px;
-}
 .sqlx-gridwrap {
   margin: 0 var(--space-6);
   border: 0;
