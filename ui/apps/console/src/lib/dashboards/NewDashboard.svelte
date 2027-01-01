@@ -74,6 +74,8 @@
         const of = JSON.stringify([id, o.title]);
         const before = begun.get(of);
         const joined = before !== undefined && before.seen >= o.opened ? before : undefined;
+        // A try without an answer is sent again under its key, and the server then repeats its first answer.
+        const again = joined !== undefined || held.has(of);
         const mine = joined ?? { board: make(id, o), seen: Infinity };
         begun.set(of, mine);
         const made = await mine.board.catch((error: unknown) => {
@@ -86,7 +88,7 @@
         // Last, with nothing to wait for after it: what follows puts the dashboard where the one signed in sees it.
         stillThey();
         one.seen = opened;
-        return { made, at, again: joined !== undefined };
+        return { made, at, again };
       } catch (error) {
         if (one) one.seen = Infinity;
         throw error;
