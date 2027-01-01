@@ -72,6 +72,13 @@ describe("the graph", () => {
       { from: "aggregate", to: "report", label: "false" },
     ]);
   });
+  it("names no branch for a step that is on none of the condition named constructor", () => {
+    const tasks = [
+      { key: "constructor", kind: "condition" },
+      { key: "load", kind: "sql", after: ["constructor"], when: {} },
+    ] as unknown as TaskDef[];
+    expect(runGraph(tasks, [], false, () => undefined).edges).toEqual([{ from: "constructor", to: "load" }]);
+  });
   it("says of a task without an attempt that it has not started while the run goes on", () => {
     expect(runGraph(defined, [], false, () => undefined).nodes[0]!.state?.word).toBe("Not started");
   });

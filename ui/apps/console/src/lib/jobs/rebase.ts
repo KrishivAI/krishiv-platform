@@ -31,6 +31,13 @@ const asSent = (v: JobFormValues): JobFormValues => ({
   compute: v.compute.trim(),
 });
 
+/** The branch a step is on after `up`. A step may be named `constructor`, which every object has. */
+const branch = (when: TaskValues["when"], up: string) => (when && Object.hasOwn(when, up) ? when[up] : undefined);
+/** A step that the version before the other person's did not have any more is one from here by now, whatever they name
+ *  by its old key since. */
+const ownSteps = (v: TaskValues[], was: TaskValues[]): TaskValues[] =>
+  v.map((t) => (t.saved && !saved(was, t.saved.key) ? { ...t, saved: { ...t.saved, key: "" } } : t));
+
 /** `mine` with what is in it as in `was` taken from `now`. */
 function follow<T extends object>(mine: T, was: T, now: T, but: readonly (keyof T)[] = []): T {
   const out = { ...now };
@@ -49,8 +56,9 @@ export function rebase(typed: JobFormValues, before: Job, fresh: Job): { values:
     JobFormValues,
     JobFormValues,
   ];
-  const to = renames(v.tasks, was.tasks, now.tasks);
-  const { tasks, twins, added, free } = steps(taken(v.tasks, to), renamed(was.tasks, to), now.tasks);
+  const typedSteps = ownSteps(v.tasks, was.tasks);
+  const to = renames(typedSteps, was.tasks, now.tasks);
+  const { tasks, twins, added, free } = steps(taken(typedSteps, to), renamed(was.tasks, to), now.tasks);
   return {
     values: {
       ...follow(v, was, now),
@@ -177,7 +185,7 @@ function steps(
   const first = new Map(typed.flatMap((t) => (t.saved ? [[t.saved.key, t.known]] : [])));
   const v = typed.map((t, i) => {
     const key = t.key.trim();
-    const b = t.saved || saved(was, key) ? undefined : saved(now, key);
+    const b = t.saved?.key || saved(was, key) ? undefined : saved(now, key);
     const once = typed.findIndex((o) => o.key.trim() === key) === i;
     if (!b || !once) return t;
     const theirs = { ...b, ...linked(b, first) };
@@ -203,8 +211,8 @@ function steps(
     const [on, by] = [branches(a.when), branches(b.when)];
     const when: Record<string, boolean> = {};
     for (const up of Object.keys({ ...by, ...t.when })) {
-      const ours = t.after.includes(up) && (!all.includes(up) || t.when?.[up] !== on[up]);
-      const is = (ours ? t.when : by)?.[up];
+      const ours = t.after.includes(up) && (!all.includes(up) || branch(t.when, up) !== branch(on, up));
+      const is = branch(ours ? t.when : by, up);
       if (is !== undefined) when[up] = is;
     }
     return { after: [...new Set([...theirs, ...mine])], ...(Object.keys(when).length > 0 ? { when } : {}) };

@@ -155,8 +155,6 @@ function branchOf(t: TaskValues): Pick<TaskDefinition, "when"> {
 
 /** The definition the form describes; fields that do not parse are left out (`check` names them). */
 export function definitionOf(v: JobFormValues): JobDefinition {
-  const parameters: Record<string, string> = {};
-  for (const p of v.parameters) if (p.name.trim() !== "") parameters[p.name.trim()] = p.value;
   return {
     ...v.saved,
     tasks: v.tasks.map((t) => ({
@@ -176,7 +174,10 @@ export function definitionOf(v: JobFormValues): JobDefinition {
     triggers: v.triggers.map(
       (t) => t.saved ?? { kind: "cron", expression: t.expression.trim(), time_zone: t.timeZone, overlap: t.overlap },
     ),
-    parameters,
+    // Also one named `__proto__`, which an assignment would lose.
+    parameters: Object.fromEntries(
+      v.parameters.flatMap((p) => (p.name.trim() === "" ? [] : [[p.name.trim(), p.value]])),
+    ),
     timeout_seconds: v.timeoutMin.trim() === "" ? null : (seconds(v.timeoutMin) ?? null),
     compute: v.compute.trim() === "" ? "auto" : v.compute.trim(),
   };
