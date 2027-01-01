@@ -266,9 +266,10 @@
       else if (to === "signout") done = m.signedOutAll({ name: person.name });
       act.reset();
     },
-    onError: (error: unknown, { reassign, emailTo }: Act) => {
+    onError: (error: unknown, { person, reassign, emailTo }: Act) => {
       act.reset(); // the address typed is in its variables
-      if (emailTo !== undefined && notTheirs(error)) {
+      // Said in the window it was typed in, not in one opened since for another person.
+      if (emailTo !== undefined && person.id === p?.id && notTheirs(error)) {
         wrongAddress = true;
         return;
       }
