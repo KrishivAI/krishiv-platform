@@ -409,8 +409,11 @@ pub const RULES: &[TableRule] = &[
     // drops it by itself: a person looks and asks again.
     table("cdc_slots", Rule::Keep).restore(&[
         "UPDATE cdc_slots SET state = 'orphaned', orphan_cause = 'check_refused', orphaned_at = now(), \
-         drop_task_id = NULL, drop_started_at = NULL, next_drop_at = NULL, version = version + 1 \
-         WHERE state IN ('dropping', 'orphaned')",
+         drop_task_id = NULL, drop_started_at = NULL, drop_handed_out = false, next_drop_at = NULL, \
+         version = version + 1 WHERE state IN ('dropping', 'orphaned')",
+        // An update after the backup may have made the slot, so its record is never just deleted.
+        "UPDATE cdc_slots SET creation_unsure = true, version = version + 1 \
+         WHERE origin = 'managed' AND state = 'creating'",
     ]),
     table("certifications", Rule::Keep),
     table("compute_admission", Rule::Keep),

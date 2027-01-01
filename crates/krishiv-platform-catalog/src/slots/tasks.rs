@@ -74,9 +74,9 @@ pub trait SourceTasks: Send + Sync {
 
     /// Asks for a drop. A reader's session is never ended, and a server or a database that differs is left alone.
     ///
-    /// A pipeline's next slot has the same name on the same server, so an old task must not run late. What hands the
-    /// task out does so only while the slot's record still has this task's id, and the task ends, with its connection
-    /// closed, within four minutes of that: after five it is taken as lost and another one is asked for.
+    /// A pipeline's next slot has the same name on the same server, so an old task must not run late. The worker calls
+    /// [`life::hand_out_drop`](super::life::hand_out_drop) before it touches the source, leaves the source alone when
+    /// that answers nothing, and else has closed its connection within the time that it answers.
     fn drop_slot<'a>(
         &'a self,
         tx: &'a mut TenantTx,

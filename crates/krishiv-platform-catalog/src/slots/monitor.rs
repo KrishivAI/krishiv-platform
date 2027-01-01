@@ -23,8 +23,6 @@ use super::tasks::ReadTask;
 use crate::connections::{Connections, db_failed, internal, store_failed};
 use crate::context::store::Tenant;
 
-/// The readings that one pass asks for.
-const PER_PASS: i64 = 500;
 /// The checks without an answer that are kept after the newest one with an answer.
 const UNREAD_KEPT: usize = 3;
 /// A slot that is not made after this long needs a look.
@@ -367,7 +365,7 @@ impl Connections {
             .cross_organization()
             .await
             .map_err(store_failed)?;
-        let due = super::life_store::checks_due(&mut tx, every, PER_PASS)
+        let due = super::life_store::checks_due(&mut tx, every)
             .await
             .map_err(db_failed)?;
         tx.rollback().await.map_err(store_failed)?;

@@ -318,6 +318,26 @@ pub async fn has_slots(
     .await
 }
 
+/// Whether the platform made a replication slot through the connection, and its record is still there.
+///
+/// # Errors
+/// The store failed.
+pub async fn has_managed_slots(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM cdc_slots WHERE connection_id = $1 AND org_id = $2 AND workspace_id = $3 \
+         AND origin = 'managed')",
+    )
+    .bind(id)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .fetch_one(&mut *conn)
+    .await
+}
+
 /// A foreign catalog.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
 pub struct ForeignCatalog {

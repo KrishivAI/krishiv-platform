@@ -778,6 +778,24 @@ impl Connections {
                 .map_err(HttpError);
         }
         let moved = manifest.address(&old.options) != manifest.address(&new.options);
+        // The connection's row is locked, so no slot is recorded between this question and the change.
+        if moved
+            && store::has_managed_slots(tx, asked.tenant(), id)
+                .await
+                .map_err(|e| HttpError(db_failed(e)))?
+        {
+            return Err(HttpError(
+                ApiError::new(
+                    ErrorCode::Conflict,
+                    "A pipeline reads changes through this connection with a replication slot on its server, so the \
+                     address cannot change.",
+                )
+                .with_hint(
+                    "Make a new connection for the new address. Or remove the change streams first, and wait until \
+                     their slot is dropped.",
+                ),
+            ));
+        }
         let row = store::update(tx, asked.tenant(), id, &new, &refs, moved)
             .await
             .map_err(|e| HttpError(write_failed(e)))?;

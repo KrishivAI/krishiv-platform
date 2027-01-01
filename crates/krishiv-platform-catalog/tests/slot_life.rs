@@ -21,7 +21,7 @@ use krishiv_platform_catalog::slots::tasks::{DropTask, ReadTask, SetupTask, Sour
 use krishiv_platform_catalog::slots::{Reading, WalStatus};
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::ApiError;
+use krishiv_platform_types::{ApiError, ErrorCode};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -297,6 +297,14 @@ impl World {
         Ok(asked.get(before).cloned())
     }
 
+    /// A worker takes the drop.
+    async fn take(&self, task: &DropTask) -> Result<bool, Box<dyn Error>> {
+        let mut tx = self.tx().await?;
+        let runs = life::hand_out_drop(&mut tx, self.at, task.slot_id, task.task_id).await?;
+        tx.commit().await?;
+        Ok(runs.is_some())
+    }
+
     async fn end(&self, task: &DropTask, end: &DropEnd) -> Result<bool, Box<dyn Error>> {
         let mut tx = self.tx().await?;
         let held = life::end_drop(&mut tx, self.at, task.slot_id, task.task_id, end).await?;
@@ -555,6 +563,114 @@ async fn a_drop_survives_a_crash_between_each_two_steps() -> TestResult {
     assert!(w.end(&second, &done).await?);
     assert_eq!(w.seen(id).await?, None);
     assert_eq!(w.operations().await?, ["failed", "succeeded"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slot_that_an_unreported_update_may_have_made_is_never_forgotten() -> TestResult {
+    let w = World::new().await?;
+    // The second update got the permission as the first one did not report, and the third one as the second did not.
+    let id = w.reserve(&w.slot_of(w.pipeline)).await??;
+    assert_eq!(w.start(id).await??, Permission::CreateConfirmed);
+    assert_eq!(w.start(id).await??, Permission::ResumeCreation);
+    // What is there does not agree with the record, yet one of them may have made it.
+    w.refuse(id).await?;
+    assert_eq!(w.begin_drop(id).await?, Dropping::Orphaned);
+    let seen = w.seen(id).await?.ok_or("no row")?;
+    assert_eq!(seen.orphan_cause.as_deref(), Some("not_ours"));
+    w.change("DELETE FROM cdc_slots WHERE id = $1", id).await?;
+
+    // Refused, allowed again without a report, allowed once more, and refused again.
+    let id = w.reserve(&w.slot_of(w.pipeline)).await??;
+    w.start(id).await??;
+    w.refuse(id).await?;
+    w.start(id).await??;
+    w.start(id).await??;
+    w.refuse(id).await?;
+    assert_eq!(w.begin_drop(id).await?, Dropping::Orphaned);
+    assert!(w.seen(id).await?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_late_report_names_the_server_of_a_slot_on_its_way_out() -> TestResult {
+    let w = World::new().await?;
+    let id = w.reserve(&w.slot_of(w.pipeline)).await??;
+    w.start(id).await??;
+    w.begin_drop(id).await?;
+    assert!(w.sweep().await?.is_none(), "the server is not known");
+    assert_eq!(w.state(id).await?, "orphaned");
+    w.report_made(id, false).await?;
+    w.report_made(id, false).await?;
+    assert_eq!(w.audited("cdc_slot.create").await?, 1);
+    let task = w.sweep().await?.ok_or("the drop is due again")?;
+    assert_eq!(task.system_identifier, SERVER);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_drop_that_waited_for_a_worker_has_its_whole_time_from_then() -> TestResult {
+    let w = World::new().await?;
+    let id = w.made().await?;
+    w.begin_drop(id).await?;
+    let first = w.sweep().await?.ok_or("no drop")?;
+    let waited =
+        "UPDATE cdc_slots SET drop_started_at = now() - interval '299 seconds' WHERE id = $1";
+    w.change(waited, id).await?;
+    assert!(w.take(&first).await?);
+    // Two seconds later it would be lost if the time counted from the question.
+    let later = "UPDATE cdc_slots SET drop_started_at = drop_started_at - interval '2 seconds' WHERE id = $1";
+    w.change(later, id).await?;
+    assert!(w.sweep().await?.is_none());
+    let lost =
+        "UPDATE cdc_slots SET drop_started_at = now() - interval '301 seconds' WHERE id = $1";
+    w.change(lost, id).await?;
+    let second = w
+        .sweep()
+        .await?
+        .ok_or("the lost drop was not asked again")?;
+    assert!(!w.take(&first).await?, "the lost one never starts");
+    assert!(w.take(&second).await?);
+    let done = DropEnd::Done {
+        confirmed_lsn: None,
+    };
+    assert!(w.end(&second, &done).await?);
+    assert!(!w.take(&second).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_orphan_that_nothing_tries_again_is_told_again() -> TestResult {
+    let w = World::new().await?;
+    let id = w.made().await?;
+    w.begin_drop(id).await?;
+    let task = w.sweep().await?.ok_or("no drop")?;
+    let end = DropEnd::Differs("plugin".into());
+    assert!(w.end(&task, &end).await?);
+    assert_eq!(w.told("cdc_slot.orphaned").await?, 1);
+    w.sweep().await?;
+    assert_eq!(w.told("cdc_slot.orphaned").await?, 1);
+    let long_ago = "UPDATE cdc_slots SET orphan_told_at = now() - interval '7 hours' WHERE id = $1";
+    w.change(long_ago, id).await?;
+    assert!(w.sweep().await?.is_none(), "nothing is dropped for it");
+    w.sweep().await?;
+    assert_eq!(w.told("cdc_slot.orphaned").await?, 2);
+    let seen = w.seen(id).await?.ok_or("no row")?;
+    assert_eq!(seen.orphan_cause.as_deref(), Some("check_refused"));
+    assert!(!seen.again);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slot_is_not_recorded_for_a_database_that_the_connection_left() -> TestResult {
+    let w = World::new().await?;
+    let mut new = w.slot_of(w.pipeline);
+    new.database = "another".into();
+    let refused = w.reserve(&new).await?;
+    assert_eq!(
+        refused.err().map(|error| error.code()),
+        Some(ErrorCode::Conflict)
+    );
     Ok(())
 }
 

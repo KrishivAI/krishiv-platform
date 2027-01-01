@@ -22,8 +22,13 @@ ALTER TABLE cdc_slots
     ADD COLUMN database_name text,
     ADD COLUMN tables jsonb,
     ADD COLUMN wal_limit_bytes bigint,
+    -- An update had the permission to make the objects and did not report, and another one got it since. What has the
+    -- name may then be ours although a later creation was refused.
+    ADD COLUMN creation_unsure boolean NOT NULL DEFAULT false,
     ADD COLUMN drop_task_id uuid,
+    -- When it was asked, and then when a worker took it.
     ADD COLUMN drop_started_at timestamptz,
+    ADD COLUMN drop_handed_out boolean NOT NULL DEFAULT false,
     ADD COLUMN next_drop_at timestamptz,
     ADD COLUMN drop_attempts integer NOT NULL DEFAULT 0,
     ADD COLUMN orphaned_at timestamptz,
@@ -35,6 +40,9 @@ ALTER TABLE cdc_slots
     ADD COLUMN state_since timestamptz,
     -- When the monitor last asked for a reading, answered or not.
     ADD COLUMN check_asked_at timestamptz;
+
+CREATE INDEX cdc_slots_drop ON cdc_slots (next_drop_at, drop_started_at)
+    WHERE origin = 'managed' AND state IN ('dropping', 'orphaned');
 
 CREATE TABLE ingest_streams (
     org_id uuid NOT NULL,

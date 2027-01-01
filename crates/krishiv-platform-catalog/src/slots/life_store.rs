@@ -16,7 +16,8 @@ macro_rules! select_life {
             "SELECT id, connection_id, pipeline_id, slot_name, origin, state, publication, publication_mode, \
              database_name, system_identifier, creation_started_at IS NOT NULL AS started, \
              create_refused_at IS NOT NULL AS refused, \
-             COALESCE(creation_started_at > create_refused_at, false) AS tried_again, drop_confirmed_by, drop_task_id, drop_attempts, \
+             COALESCE(creation_started_at > create_refused_at, false) AS tried_again, creation_unsure, \
+             drop_confirmed_by, drop_task_id, drop_handed_out, drop_attempts, \
              confirmed_lsn, retained_wal_bytes, safe_wal_size, wal_rate, orphan_cause, orphan_field, created_by, \
              version FROM cdc_slots ",
             $rest
@@ -53,10 +54,15 @@ pub struct LifeRow {
     pub refused: bool,
     /// Whether an update had the permission once more after the refusal, so that either may have made what is there.
     pub tried_again: bool,
+    /// Whether an update had the permission, did not report, and another one got it since. What is there may then be
+    /// ours although a later creation was refused.
+    pub creation_unsure: bool,
     /// Who confirmed its drop.
     pub drop_confirmed_by: Option<Uuid>,
     /// The drop that runs.
     pub drop_task_id: Option<Uuid>,
+    /// Whether a worker has taken that drop, so that it may be at work on the source now.
+    pub drop_handed_out: bool,
     /// The tries of the drop that failed in a row.
     pub drop_attempts: i32,
     /// The last confirmed position that was seen.
@@ -232,19 +238,23 @@ pub(super) async fn set_tables(
 }
 
 /// An update gets the permission to make the objects. A refusal before it stays on the record: after one, what has the
-/// name may be someone else's.
+/// name may be someone else's. `unsure` says that an earlier update had the permission and did not report; only
+/// [`created`] takes that back.
 pub(super) async fn creation_started(
     conn: &mut PgConnection,
     at: Tenant,
     id: Uuid,
+    unsure: bool,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE cdc_slots SET creation_started_at = clock_timestamp(), updated_at = now(), version = version + 1 \
+        "UPDATE cdc_slots SET creation_started_at = clock_timestamp(), \
+         creation_unsure = creation_unsure OR $4, updated_at = now(), version = version + 1 \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
     )
     .bind(at.org_id)
     .bind(at.workspace_id)
     .bind(id)
+    .bind(unsure)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -275,13 +285,38 @@ pub(super) async fn created(
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
         "UPDATE cdc_slots SET state = 'created', system_identifier = $4, create_refused_at = NULL, \
-         state_since = now(), updated_at = now(), version = version + 1 \
+         creation_unsure = false, state_since = now(), updated_at = now(), version = version + 1 \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
     )
     .bind(at.org_id)
     .bind(at.workspace_id)
     .bind(id)
     .bind(system_identifier)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// A slot that is on its way out turns out to be on this server. Its drop is due if it waited for just that.
+pub(super) async fn identified(
+    conn: &mut PgConnection,
+    at: Tenant,
+    id: Uuid,
+    system_identifier: &str,
+    due: bool,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE cdc_slots SET system_identifier = $4, \
+         next_drop_at = CASE WHEN $5 THEN now() ELSE next_drop_at END, \
+         drop_attempts = CASE WHEN $5 THEN 0 ELSE drop_attempts END, \
+         updated_at = now(), version = version + 1 \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+    )
+    .bind(at.org_id)
+    .bind(at.workspace_id)
+    .bind(id)
+    .bind(system_identifier)
+    .bind(due)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -336,7 +371,7 @@ pub(super) async fn drop_asked(
     by: Uuid,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE cdc_slots SET drop_task_id = $4, drop_started_at = now(), next_drop_at = NULL, \
+        "UPDATE cdc_slots SET drop_task_id = $4, drop_started_at = now(), drop_handed_out = false, next_drop_at = NULL, \
          drop_confirmed_by = $5, updated_at = now(), version = version + 1 \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
     )
@@ -348,6 +383,26 @@ pub(super) async fn drop_asked(
     .execute(&mut *conn)
     .await?;
     Ok(())
+}
+
+/// A worker takes the drop `task`. `false` when the slot's drop is not that task any more.
+pub(super) async fn drop_handed_out(
+    conn: &mut PgConnection,
+    at: Tenant,
+    id: Uuid,
+    task: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let taken = sqlx::query(
+        "UPDATE cdc_slots SET drop_started_at = clock_timestamp(), drop_handed_out = true, updated_at = now(), \
+         version = version + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND drop_task_id = $4",
+    )
+    .bind(at.org_id)
+    .bind(at.workspace_id)
+    .bind(id)
+    .bind(task)
+    .execute(&mut *conn)
+    .await?;
+    Ok(taken.rows_affected() == 1)
 }
 
 /// How a try that dropped nothing leaves the row.
@@ -376,7 +431,8 @@ pub(super) async fn drop_failed(
          orphaned_at = CASE WHEN $4 = 'orphaned' THEN COALESCE(orphaned_at, now()) END, \
          orphan_told_at = CASE WHEN $8 THEN now() ELSE orphan_told_at END, \
          next_drop_at = now() + make_interval(secs => $7::double precision), \
-         drop_task_id = NULL, drop_started_at = NULL, drop_attempts = drop_attempts + 1, updated_at = now(), \
+         drop_task_id = NULL, drop_started_at = NULL, drop_handed_out = false, \
+         drop_attempts = drop_attempts + 1, updated_at = now(), \
          version = version + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 RETURNING version",
     )
     .bind(at.org_id)
@@ -406,6 +462,23 @@ pub(super) async fn is_untold(
     .bind(at.workspace_id)
     .bind(id)
     .bind(hours)
+    .fetch_one(&mut *conn)
+    .await
+}
+
+/// Somebody is told of the orphan now. Answers the row's new version.
+pub(super) async fn told(
+    conn: &mut PgConnection,
+    at: Tenant,
+    id: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar(
+        "UPDATE cdc_slots SET orphan_told_at = now(), updated_at = now(), version = version + 1 \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 RETURNING version",
+    )
+    .bind(at.org_id)
+    .bind(at.workspace_id)
+    .bind(id)
     .fetch_one(&mut *conn)
     .await
 }
@@ -441,21 +514,32 @@ impl Place {
     }
 }
 
-/// The slots whose drop is due, and those whose drop did not end in `limit` seconds.
+/// The slots whose drop is due, and those whose drop did not end in `limit` seconds. All of them: an install has a
+/// few for each pipeline, and a bound would let the ones that keep failing hold up the others.
 pub(super) async fn drops_due(
     conn: &mut PgConnection,
     limit: i32,
-    most: i64,
 ) -> Result<Vec<Place>, sqlx::Error> {
     sqlx::query_as(
         "SELECT org_id, workspace_id, id FROM cdc_slots \
          WHERE origin = 'managed' AND state IN ('dropping', 'orphaned') \
          AND ((drop_task_id IS NULL AND next_drop_at <= now()) \
               OR drop_started_at < now() - make_interval(secs => $1)) \
-         ORDER BY COALESCE(next_drop_at, drop_started_at), id LIMIT $2",
+         ORDER BY COALESCE(next_drop_at, drop_started_at), id",
     )
     .bind(limit)
-    .bind(most)
+    .fetch_all(&mut *conn)
+    .await
+}
+
+/// The orphans that nobody was told of in the last `hours`.
+pub(super) async fn untold(conn: &mut PgConnection, hours: i32) -> Result<Vec<Place>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT org_id, workspace_id, id FROM cdc_slots WHERE origin = 'managed' AND state = 'orphaned' \
+         AND (orphan_told_at IS NULL OR orphan_told_at < now() - make_interval(hours => $1)) \
+         ORDER BY orphan_told_at NULLS FIRST, id",
+    )
+    .bind(hours)
     .fetch_all(&mut *conn)
     .await
 }
@@ -480,20 +564,18 @@ pub(super) async fn is_due(
     .await
 }
 
-/// The slots that were not asked for a reading in the last `every` seconds.
+/// The slots that were not asked for a reading in the last `every` seconds. All of them, as in [`drops_due`].
 pub(super) async fn checks_due(
     conn: &mut PgConnection,
     every: i32,
-    most: i64,
 ) -> Result<Vec<Place>, sqlx::Error> {
     sqlx::query_as(
         "SELECT org_id, workspace_id, id FROM cdc_slots \
          WHERE state NOT IN ('creating', 'dropping', 'orphaned') \
          AND (check_asked_at IS NULL OR check_asked_at <= now() - make_interval(secs => $1)) \
-         ORDER BY check_asked_at NULLS FIRST, id LIMIT $2",
+         ORDER BY check_asked_at NULLS FIRST, id",
     )
     .bind(every)
-    .bind(most)
     .fetch_all(&mut *conn)
     .await
 }
