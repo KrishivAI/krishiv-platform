@@ -15,6 +15,9 @@ export const isWorkspaceId = (ws: string): boolean => ID.test(ws);
 /** The workspace's segment of an API path, up to the next `/` or the `:` of a verb (`{ws}:restore`). */
 const SEGMENT = /^(\/api\/v1\/(?:w|org\/workspaces)\/)([^/:?#]+)/;
 
+/** Whose a name is by the last list, and when it was first seen to be. */
+export type Held = { readonly id: string; readonly since: number };
+
 /** A list this old is read again after a 404: the name may be another workspace's by now. */
 const STALE_MS = 30_000;
 
@@ -24,6 +27,8 @@ export class WorkspaceIds {
   #now: () => number;
   #names: Promise<ReadonlyMap<string, string>> | undefined;
   #readAt = 0;
+  /** The last list that was read, also when it is to be read again: each name's id, and since when it was seen so. */
+  #last: ReadonlyMap<string, Held> = new Map();
 
   constructor(read: () => Promise<readonly Named[]>, now: () => number = Date.now) {
     this.#read = read;
@@ -52,6 +57,12 @@ export class WorkspaceIds {
     return before + encodeURIComponent(await this.idOf(decodeURIComponent(segment))) + path.slice(found.length);
   }
 
+  /** Whose `ws` is by the last list that was read, without asking: requests by this name went to that workspace, except
+   *  those from before `since`. An id is its own. */
+  held(ws: string): Held | undefined {
+    return isWorkspaceId(ws) ? { id: ws, since: 0 } : this.#last.get(ws);
+  }
+
   /** The next name is looked up anew: the session ended, or a workspace was made, renamed or deleted. */
   forget(): void {
     this.#names = undefined;
@@ -65,7 +76,12 @@ export class WorkspaceIds {
   #list(): Promise<ReadonlyMap<string, string>> {
     if (this.#names) return this.#names;
     this.#readAt = this.#now();
-    const names = this.#read().then((items) => new Map(items.map((w) => [w.name, w.id])));
+    const names = this.#read().then((items) => {
+      const [before, now] = [this.#last, this.#now()];
+      const since = (w: Named) => (before.get(w.name)?.id === w.id ? before.get(w.name)?.since : undefined) ?? now;
+      this.#last = new Map(items.map((w) => [w.name, { id: w.id, since: since(w) }]));
+      return new Map(items.map((w) => [w.name, w.id]));
+    });
     this.#names = names;
     // A failed read is not kept; its callers get the error.
     names.catch(() => {

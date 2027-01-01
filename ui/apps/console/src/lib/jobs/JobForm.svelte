@@ -84,9 +84,8 @@
   } = $props();
 
   const id = $props.id();
-  // Only a job without steps needs it.
-  const empty = () => import("#lib/states/Empty.svelte");
   const jobPart = () => import("./JobPart.svelte");
+  const empty = () => import("#lib/states/Empty.svelte");
   const graph = () => import("#lib/ui/flow/Graph.svelte");
   const phone = new MediaQuery("(max-width: 767px)", false);
   /** Below this the picture of the steps does not fit: they are rows. */

@@ -138,9 +138,8 @@
     values !== undefined && base !== undefined && JSON.stringify(values) !== JSON.stringify(jobForm(base)),
   );
 
-  // Only a job that is not there needs it.
-  const empty = () => import("#lib/states/Empty.svelte");
   const runAsMe = () => import("#lib/jobs/RunAsMe.svelte");
+  const empty = () => import("#lib/states/Empty.svelte");
   const jobList = () => import("#lib/jobs/JobList.svelte");
   /** Beside the steps and their settings the list has its place from 1200 px; a narrower page has the way back above
    *  the title instead. */
@@ -201,7 +200,9 @@
     />
     {#if missing}
       <Lazy load={empty}>
-        {#snippet children(Empty)}<Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />{/snippet}
+        {#snippet children(Empty)}
+          <Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />
+        {/snippet}
       </Lazy>
     {:else if job.isError}
       <ErrorState read error={job.error} onRetry={() => job.refetch()} />

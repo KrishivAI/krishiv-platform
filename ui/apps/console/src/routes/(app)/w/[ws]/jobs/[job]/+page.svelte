@@ -57,10 +57,9 @@
   }));
   const runList = $derived(runs.data?.pages.flatMap((p) => p.items) ?? []);
 
-  // Only a job that is not there needs it.
-  const empty = () => import("#lib/states/Empty.svelte");
   const shareActions = () => import("#lib/share/ShareActions.svelte");
   // What the page opens with: its code is asked for with the page, not after the runs are read.
+  const empty = () => import("#lib/states/Empty.svelte");
   const overview = () => import("#lib/jobs/JobOverview.svelte");
   void loadPart(overview).catch(() => undefined);
   const jobList = () => import("#lib/jobs/JobList.svelte");
