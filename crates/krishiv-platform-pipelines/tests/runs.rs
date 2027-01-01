@@ -79,6 +79,8 @@ struct Shop {
     /// Whom the engine runs a start as: the owner it was last asked by. `silent`: it does not say.
     runs_as: Option<Uuid>,
     silent: bool,
+    /// The next read of a run gets no answer.
+    misses: bool,
     /// Another attempt takes the task over while the engine starts the run.
     taken_over: bool,
     unreachable: bool,
@@ -234,8 +236,8 @@ impl Runs for Work {
         run_id: &'a str,
     ) -> SeamFuture<'a, Option<EngineRun>> {
         Box::pin(async move {
-            let shop = self.shop();
-            if shop.unreachable {
+            let mut shop = self.shop();
+            if shop.unreachable || std::mem::take(&mut shop.misses) {
                 return Err(no_answer());
             }
             if let Some(class) = shop.unread {

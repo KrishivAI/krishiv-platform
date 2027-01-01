@@ -168,6 +168,25 @@ async fn a_run_that_the_engine_says_nothing_of_works_for_the_owner_its_ask_compa
 }
 
 #[tokio::test]
+async fn whom_the_engine_names_later_counts_more_than_whom_it_was_asked_for() -> Fallible {
+    let it = Running::new().await?;
+    it.work.shop().silent = true;
+    let job_run = it.started().await?;
+    let token = it.token().await?;
+    assert_eq!(it.may_commit(token).await?, Ok(()));
+    for run in it.work.shop().runs.values_mut() {
+        run.run_as = Some(Uuid::now_v7().to_string());
+    }
+    it.work.shop().misses = true;
+    assert!(it.try_step(job_run).await.is_err());
+    assert!(it.work.shop().stops.is_empty(), "it has not said it yet");
+    it.step(job_run).await?;
+    assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
+    assert_eq!(it.work.shop().stops, ["run-1"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_older_servers_run_that_the_engine_put_off_is_tried_again() -> Fallible {
     let it = Running::new().await?;
     it.owned().await?;
@@ -233,7 +252,10 @@ async fn lineage_names_whom_the_engine_ran_it_as_and_nobody_else() -> Fallible {
                 run.run_as = None;
             }
         }
-        it.step(job_run).await?;
+        it.work.shop().misses = true;
+        if it.try_step(job_run).await.is_err() {
+            it.step(job_run).await?;
+        }
         let recorded = it.work.shop().recorded.clone();
         let readers: Vec<String> = recorded.iter().map(|r| r.principal_id.clone()).collect();
         let expected = if says {

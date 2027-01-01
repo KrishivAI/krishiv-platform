@@ -393,43 +393,9 @@ impl Pipelines {
         } else if run.state == "resolving" {
             self.launch(run, &subject).await
         } else {
-            let (run, known) = self.identified(run, &subject).await?;
-            let stop = if known {
-                is_to_end(&run, pipeline, &subject)
-            } else {
-                run.cancel || !pipeline.works_for(Some(subject.owner))
-            };
+            let stop = is_known_to_end(&run, pipeline, &subject);
             self.follow(run, &subject, stop).await
         }
-    }
-
-    /// Asks the engine whom `run` works for, where no row says it: another server began it and did not hear that. Returns
-    /// the run with what is known then, and `false` while the engine cannot be asked: nothing is decided until it can.
-    async fn identified(&self, run: Run, subject: &Subject) -> Result<(Run, bool), ApiError> {
-        let (None, None, Some(id)) = (run.owner, &run.ran_as, &run.engine_run) else {
-            return Ok((run, true));
-        };
-        let who = match self.working()?.runs.read(subject, id).await {
-            Ok(Some(engine)) => engine.run_as,
-            Ok(None) | Err(_) => return Ok((run, false)),
-        };
-        // It works for somebody whom nobody knows, so for nobody who agreed.
-        let Some(who) = who else {
-            return Ok((run, true));
-        };
-        let (mut tx, _, now) = self.relock(&run).await?;
-        if now.over().is_some() || now.engine_run != run.engine_run {
-            return Ok((now, false));
-        }
-        sqlx::query("UPDATE updates SET run_as = $2 WHERE id = $1")
-            .bind(now.id)
-            .bind(&who)
-            .execute(&mut *tx)
-            .await
-            .map_err(sql_error)?;
-        let (_, now) = self.locked(&mut tx, &run).await?;
-        tx.commit().await.map_err(store_error)?;
-        Ok((now, true))
     }
 
     /// Asks that the run of the job run `job_run` stops. One that has not started is over at once; [`Self::advance`]
@@ -1211,12 +1177,32 @@ impl Pipelines {
                 other => other,
             }
         };
-        let (mut tx, pipeline, now) = self.relock(&run).await?;
+        let (mut tx, mut pipeline, mut now) = self.relock(&run).await?;
         if now.over().is_some() || now.engine_run != run.engine_run {
             return Ok(now.progress());
         }
+        // Every read says it again, because the answer to the start may not have, or nobody heard it. All that follows
+        // goes by it: the stop, the lineage, and whose rights the checks are read with.
+        if let Ok(Some(engine)) = &read
+            && engine.run_as.is_some()
+            && engine.run_as != now.ran_as
+        {
+            sqlx::query("UPDATE updates SET run_as = $2 WHERE id = $1")
+                .bind(now.id)
+                .bind(&engine.run_as)
+                .execute(&mut *tx)
+                .await
+                .map_err(sql_error)?;
+            (pipeline, now) = self.locked(&mut tx, &run).await?;
+        }
+        let asked = stop;
         // The engine was asked without the lock, and the pipeline may have another owner since.
-        let stop = stop || is_to_end(&now, &pipeline, subject);
+        let stop = stop
+            || if matches!(read, Ok(Some(_))) {
+                is_to_end(&now, &pipeline, subject)
+            } else {
+                is_known_to_end(&now, &pipeline, subject)
+            };
         let engine = match read {
             Ok(engine) => engine,
             // The run may still write, so its stop waits for the compute, and the page says so.
@@ -1256,6 +1242,10 @@ impl Pipelines {
                     .map_err(sql_error)?;
             }
             tx.commit().await.map_err(store_error)?;
+            if stop && !asked {
+                // Only this read told it. As above, the next step asks again.
+                let _ = working.runs.stop(subject, id).await;
+            }
             return Ok(Progress::Running);
         };
         asks::close_run(&mut tx, now.id, id, Closed::Ended).await?;
@@ -1471,6 +1461,15 @@ async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Prog
 /// work any more for the owner that it was asked for by and that this step, which began with `subject`, works for.
 fn is_to_end(run: &Run, pipeline: &Row, subject: &Subject) -> bool {
     run.cancel || !pipeline.works_for(run.owner) || !pipeline.works_for(Some(subject.owner))
+}
+
+/// [`is_to_end`] before the engine has answered: that nothing says yet whom the run works for does not end it.
+fn is_known_to_end(run: &Run, pipeline: &Row, subject: &Subject) -> bool {
+    if run.owner.is_none() && run.ran_as.is_none() {
+        run.cancel || !pipeline.works_for(Some(subject.owner))
+    } else {
+        is_to_end(run, pipeline, subject)
+    }
 }
 
 /// Ends `run`, and with it each of its datasets that was not over.
