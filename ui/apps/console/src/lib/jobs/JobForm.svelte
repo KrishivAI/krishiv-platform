@@ -30,7 +30,6 @@
   import { partOf, partToFix, type Ask, type Part } from "#lib/jobs/part.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
   import { loadPart } from "#lib/nav.ts";
-  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -86,6 +85,8 @@
   } = $props();
 
   const id = $props.id();
+  // Only a job without steps needs it.
+  const empty = () => import("#lib/states/Empty.svelte");
   const jobPart = () => import("./JobPart.svelte");
   const graph = () => import("#lib/ui/flow/Graph.svelte");
   const phone = new MediaQuery("(max-width: 767px)", false);
@@ -325,7 +326,11 @@
       </div>
     {/if}
     {#if values.tasks.length === 0}
-      <Empty title={em.formFirstTitle()} body={em.formFirstBody()} heading={2} actions={addStep} />
+      <Lazy load={empty}>
+        {#snippet children(Empty)}
+          <Empty title={em.formFirstTitle()} body={em.formFirstBody()} heading={2} actions={addStep} />
+        {/snippet}
+      </Lazy>
     {:else}
       <section class="jb-part" aria-labelledby="{id}-steps">
         <h2 id="{id}-steps">{em.formSteps()}</h2>
