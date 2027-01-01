@@ -784,6 +784,25 @@ async fn run_timed_out(db: &TestDb, w: Workspace) -> TestResult {
     Ok(())
 }
 
+/// The run's timeout and the task's pass at the same moment: the run is over, and the task's retries do not count.
+#[tokio::test]
+async fn a_task_with_the_timeout_of_its_run_ends_the_run() -> TestResult {
+    let mut tasks = one_with_a_next();
+    tasks[0]["timeout_seconds"] = json!(1);
+    let (db, w) = run(tasks).await?;
+    one_second(&db, w).await?;
+    let fake = Fake::new(Fate::Runs);
+    let claim_a = claim_one(&db).await?;
+    exec(
+        &db,
+        w,
+        "UPDATE runs r SET started_at = a.started_at FROM task_attempts a WHERE a.run_id = r.id AND a.task_key = 'a'",
+    )
+    .await?;
+    assert_eq!(drive(&db, &fake, &claim_a).await, Left::Ended);
+    run_timed_out(&db, w).await
+}
+
 /// The run's timeout passed while nobody held the attempt.
 #[tokio::test]
 async fn a_task_taken_over_after_the_run_timeout_counts_when_it_ended_before_it() -> TestResult {

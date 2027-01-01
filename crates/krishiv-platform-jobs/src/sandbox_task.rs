@@ -384,7 +384,8 @@ impl Attempt<'_> {
         }
         let own = started.timeout.unwrap_or(DEFAULT_TIMEOUT);
         let timeout = started.run_limit.map_or(own, |run| own.min(run));
-        self.run_first = timeout < own;
+        // When both pass at once, the run is over: another attempt could not run.
+        self.run_first = started.run_limit.is_some_and(|run| run <= own);
         let deadline = started.asked + timeout.saturating_sub(started.running_for);
         self.held.deadline = Some(deadline);
         let asked = Asked {

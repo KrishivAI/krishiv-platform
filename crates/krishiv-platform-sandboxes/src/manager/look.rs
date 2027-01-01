@@ -432,7 +432,9 @@ impl Inner {
                 row = fenced.commit().await?;
             }
         }
-        if self.ships(&row) {
+        // Nobody has said how its code ended. A backend may know that only once nothing of the sandbox runs.
+        let unknown = !closed && row.end.is_none() && row.sandbox.is_some() && !row.restored();
+        if unknown || self.ships(&row) {
             if !closed {
                 // What the agent does not end holds the output open, and its last line may still have no end.
                 // Code that may still run gets no second try: it is destroyed.
@@ -461,7 +463,19 @@ impl Inner {
                     tokio::time::sleep(HALT_AGAIN).await;
                 }
             }
-            if closed || over {
+            if unknown && let Some(seen) = self.observe(&row).await {
+                // Also when the halt gave no answer: it may have worked.
+                over |= seen.state == ObservedState::Ended;
+                // Code that the halt ended has no end of its own, and the backend says `Unknown` of it.
+                if seen.end.is_some_and(|end| end != End::Unknown) {
+                    let Some(mut fenced) = self.fence(claim).await? else {
+                        return Ok(());
+                    };
+                    fenced.ended(seen.end, seen.finished_at).await?;
+                    row = fenced.commit().await?;
+                }
+            }
+            if (closed || over) && self.ships(&row) {
                 self.ship_rest(&row).await;
             }
             // As after the results.

@@ -739,15 +739,22 @@ async fn a_lost_start_fails_and_its_sandbox_is_destroyed() -> TestResult {
 #[tokio::test]
 async fn code_that_ran_although_its_start_failed_keeps_its_end() -> TestResult {
     let over = Some(End::Exited(0));
-    // Whether the install keeps results, who still knows the end, and the end that is kept.
-    for (results, agent, known, expected) in [
-        (true, true, None, over),
-        (false, true, None, over),
-        (false, false, over, over),
+    let unknown = Some(End::Unknown);
+    // Whether the install keeps results, whether the agent answers, what the backend knows of the end before and after
+    // the halt, and the end that is kept.
+    for (results, agent, known, halted, expected) in [
+        (true, true, None, None, over),
+        (false, true, None, None, over),
+        (false, false, over, None, over),
         // The backend says so of a sandbox whose code never started too.
-        (false, false, Some(End::Unknown), None),
+        (false, false, unknown, None, None),
+        // The code has ended and its container still runs.
+        (true, false, None, over, over),
+        (false, false, None, over, over),
+        // The halt ended the code.
+        (false, false, None, unknown, None),
     ] {
-        let case = format!("{results} {agent} {known:?}");
+        let case = format!("{results} {agent} {known:?} {halted:?}");
         let bench = Bench::new().await?;
         let mut parts = bench.parts(Vec::new());
         if !results {
@@ -773,9 +780,12 @@ async fn code_that_ran_although_its_start_failed_keeps_its_end() -> TestResult {
         if !agent {
             let mut state = bench.world.state();
             state.agent_down = true;
-            let object = state.objects.get_mut(&key.id).ok_or("not made")?;
-            object.observed.state = ObservedState::Ended;
-            object.observed.end = known;
+            state.end_once_halted = halted;
+            if known.is_some() {
+                let object = state.objects.get_mut(&key.id).ok_or("not made")?;
+                object.observed.state = ObservedState::Ended;
+                object.observed.end = known;
+            }
         }
         for _ in 0..200 {
             if manager.get(key).await?.state == SandboxState::Destroyed {
@@ -789,6 +799,31 @@ async fn code_that_ran_although_its_start_failed_keeps_its_end() -> TestResult {
         assert_eq!(view.state, SandboxState::Destroyed, "{case}");
         assert!(class(&view).is_some(), "{case}");
         assert_eq!(view.end, expected, "{case}");
+    }
+    Ok(())
+}
+
+/// The code ended by itself, its container still runs, and the agent does not answer the stop.
+#[tokio::test]
+async fn a_stopped_sandbox_whose_agent_is_lost_keeps_the_end_that_the_halt_shows() -> TestResult {
+    for results in [true, false] {
+        let bench = Bench::new().await?;
+        let mut parts = bench.parts(Vec::new());
+        if !results {
+            parts.results = None;
+        }
+        let manager = Manager::new(parts);
+        let key = bench.start(&manager, bench.task()).await?;
+        {
+            let mut state = bench.world.state();
+            state.agent_down = true;
+            state.end_once_halted = Some(End::Exited(0));
+        }
+        manager.stop(key, StopReason::Deadline).await?;
+        pass(&manager).await?;
+        let view = manager.get(key).await?;
+        assert_eq!(view.state, SandboxState::Destroyed, "{results}");
+        assert_eq!(view.end, Some(End::Exited(0)), "{results}");
     }
     Ok(())
 }
