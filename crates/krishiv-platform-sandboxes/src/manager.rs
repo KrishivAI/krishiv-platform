@@ -9,16 +9,19 @@
 mod backends;
 mod counts;
 mod look;
+mod results;
 mod revocations;
 mod start;
 mod sweep;
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
-    ComputeRoute, CreateSandbox, LEASE, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, MAX_SOURCE_HOSTS,
+    ComputeRoute, CreateSandbox, HomePath, InputFile, LEASE, MAX_FILE_COUNT, MAX_FILES, MAX_RESULT,
+    MAX_RESULT_COUNT, MAX_RESULTS, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, MAX_SOURCE_HOSTS,
     RequestedBy, SandboxFuture, SandboxKey, SandboxService, SandboxView, StopReason,
 };
 use krishiv_platform_api::{store_cause, store_error};
@@ -41,7 +44,9 @@ use crate::backend::AnyBackend;
 use crate::credential::ControlKey;
 use crate::network;
 use crate::row::{Row, STOPPED};
-use crate::seams::{Agents, Identities, IdentityError, IdentityFiles, Settings, WorkspaceSettings};
+use crate::seams::{
+    Agents, Identities, IdentityError, IdentityFiles, Results, Settings, WorkspaceSettings,
+};
 use crate::store::{self, Changed, Inserted, NewRow};
 use backends::Seen;
 use revocations::{Position, Renewals};
@@ -109,6 +114,8 @@ pub struct Parts {
     pub identities: Arc<dyn Identities>,
     /// The workspaces' settings.
     pub settings: Arc<dyn Settings>,
+    /// Where the files of tasks are kept. Without one they are not, and the log says so.
+    pub results: Option<Arc<dyn Results>>,
     /// The time.
     pub clock: Arc<dyn Clock>,
     /// The process's metrics.
@@ -142,6 +149,7 @@ struct Work {
     image: Option<Image>,
     settings: WorkspaceSettings,
     secret_files: Vec<IdentityFile>,
+    files: BTreeMap<HomePath, InputFile>,
 }
 
 impl Manager {
@@ -298,6 +306,7 @@ impl Manager {
                             content: Sensitive::new(secret.expose().to_owned()),
                         })
                         .collect(),
+                    files: request.files,
                 };
                 let starter = Arc::clone(inner);
                 tokio::spawn(async move {
@@ -437,6 +446,7 @@ impl Inner {
             egress,
             in_cell_endpoints,
             ingress_from: session.then_some(IngressRole::KernelRelay),
+            manager_files: !request.files.is_empty() || !request.results.is_empty(),
             bootstrap: BootstrapCredential::new(random_hex()?),
             idle_limit: settings
                 .idle_limit
@@ -542,6 +552,60 @@ fn check(request: &CreateSandbox) -> Result<(), ApiError> {
             "secret_files",
             format!("together more than {MAX_SECRET_FILES} bytes"),
         ));
+    }
+    check_files(request)?;
+    check_results(request)
+}
+
+/// Whether files go into and out of a sandbox of this purpose: a job's task only.
+const fn moves_files(requested_by: &RequestedBy) -> bool {
+    matches!(
+        requested_by,
+        RequestedBy::Run { .. } | RequestedBy::Route { .. }
+    )
+}
+
+fn check_files(request: &CreateSandbox) -> Result<(), ApiError> {
+    let files = &request.files;
+    let refused = |problem: String| Err(invalid("files", problem));
+    if !files.is_empty() && !moves_files(&request.requested_by) {
+        return refused("only a job's task has files".to_owned());
+    }
+    if files.len() > MAX_FILE_COUNT {
+        return refused(format!("more than {MAX_FILE_COUNT} files"));
+    }
+    if files.values().map(|file| file.0.len()).sum::<usize>() > MAX_FILES {
+        return refused(format!("together more than {MAX_FILES} bytes"));
+    }
+    for folder in files.keys() {
+        if files.keys().any(|path| folder.is_folder_of(path)) {
+            return refused(format!("{} is a file and a folder", folder.as_str()));
+        }
+    }
+    Ok(())
+}
+
+fn check_results(request: &CreateSandbox) -> Result<(), ApiError> {
+    let results = &request.results;
+    let refused = |problem: String| Err(invalid("results", problem));
+    if !results.is_empty() && !moves_files(&request.requested_by) {
+        return refused("only a job's task has results".to_owned());
+    }
+    if results.len() > MAX_RESULT_COUNT {
+        return refused(format!("more than {MAX_RESULT_COUNT} results"));
+    }
+    if results
+        .iter()
+        .any(|r| r.max_size == 0 || r.max_size > MAX_RESULT)
+    {
+        return refused(format!("a result has 1 to {MAX_RESULT} bytes"));
+    }
+    if results.iter().map(|r| r.max_size).sum::<u64>() > MAX_RESULTS {
+        return refused(format!("together more than {MAX_RESULTS} bytes"));
+    }
+    let names: BTreeSet<_> = results.iter().map(|r| &r.name).collect();
+    if names.len() < results.len() {
+        return refused("two results have the same name".to_owned());
     }
     Ok(())
 }

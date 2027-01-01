@@ -6,6 +6,7 @@
 import { api, body } from "#lib/api/client.ts";
 import { keys } from "#lib/query.ts";
 import type { ResultPage, Statement } from "./model.ts";
+import type { Bound } from "./query-values.svelte.ts";
 import { isTerminal } from "./statement.ts";
 
 /** Read a running statement's state this often. */
@@ -13,7 +14,7 @@ export const POLL_MS = 2_000;
 
 /**
  * Runs `text`. `key`, when given, is the Idempotency-Key: a retry of the same statement passes its first one. `tag`,
- * when not blank, is the query's tag.
+ * when not blank, is the query's tag. `parameters` are the values of its `:name`s.
  */
 export async function runStatement(
   ws: string,
@@ -21,12 +22,14 @@ export async function runStatement(
   compute: string,
   key?: string,
   tag?: string,
+  parameters?: Bound,
 ): Promise<Statement> {
   const query_tag = tag?.trim();
+  const values = parameters && Object.keys(parameters).length > 0 ? { parameters } : {};
   return body(
     await api.POST("/api/v1/w/{ws}/statements", {
       params: { path: { ws } },
-      body: { text, compute, wait_timeout: 0, ...(query_tag ? { query_tag } : {}) },
+      body: { text, compute, wait_timeout: 0, ...(query_tag ? { query_tag } : {}), ...values },
       ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
     }),
   );
