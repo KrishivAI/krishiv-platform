@@ -135,23 +135,25 @@
       {/if}
     </div>
     {#if update.isError}<ErrorState error={update.error} title={m.updateFailed()} heading={2} />{/if}
-    <Facts
-      items={[
-        { label: m.lastUpdate(), value: s.last_refresh_at ? ago(s.last_refresh_at, locale(), now) : m.never() },
-        ...(s.last_method ? [{ label: m.method(), value: methodText(s.last_method) }] : []),
-        ...(pipeline ? [{ label: m.pipeline(), value: pipelineLink }] : []),
-        ...(s.seen_at ? [{ label: m.checked(), value: ago(s.seen_at, locale(), now) }] : []),
-        ...(reads
-          ? [
-              {
-                label: m.queries(),
-                value: new Intl.NumberFormat(locale()).format(reads.reads),
-                ...(reads.known < 30 && { help: m.queriesHelp({ known: reads.known }) }),
-              },
-            ]
-          : []),
-      ]}
-    />
+    <div>
+      <Facts
+        items={[
+          { label: m.lastUpdate(), value: s.last_refresh_at ? ago(s.last_refresh_at, locale(), now) : m.never() },
+          ...(s.last_method ? [{ label: m.method(), value: methodText(s.last_method) }] : []),
+          ...(pipeline ? [{ label: m.pipeline(), value: pipelineLink }] : []),
+          ...(s.seen_at ? [{ label: m.checked(), value: ago(s.seen_at, locale(), now) }] : []),
+          ...(reads
+            ? [
+                {
+                  label: m.queries(),
+                  value: new Intl.NumberFormat(locale()).format(reads.reads),
+                  ...(reads.known < 30 && { help: m.queriesHelp({ known: reads.known }) }),
+                },
+              ]
+            : []),
+        ]}
+      />
+    </div>
 
     <div class="k-part">
       <h2 id="u-history">{m.history()}</h2>
