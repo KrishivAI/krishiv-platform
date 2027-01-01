@@ -790,6 +790,46 @@ for (const when of ["made before", "answered after"]) {
   });
 }
 
+test("a saved query keeps its job after its workspace was renamed, by the new name and by the id", async ({ page }) => {
+  await stubApi(page, { ...SCHEDULING });
+  await page.clock.setFixedTime(new Date(NOW));
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  const schedule = actions(page).getByRole("button", { name: "Schedule" });
+  await schedule.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+  await dialog.getByRole("radio", { name: "Only check" }).check();
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  const link = page.getByRole("link", { name: "Monday to Friday, 06:30" });
+  await expect(link).toBeVisible();
+
+  const [acme, beta] = WORKSPACES.items;
+  await page.route(
+    (url) => url.pathname === "/api/v1/org/workspaces",
+    (route) => route.fulfill({ json: { items: [{ ...acme, name: "acme-new" }, beta] } }),
+  );
+  for (const at of ["acme-new", acme?.id ?? ""]) {
+    await page.goto(`/w/${at}/sql/query:${NAME}`);
+    await expect(heading(page)).toHaveText(TITLE);
+    await expect(link).toBeVisible();
+    await expect(schedule).toHaveCount(0);
+  }
+  // Once the job is gone the query can be scheduled again, and it stays forgotten.
+  await page.route(
+    (url) => url.pathname.endsWith("/jobs/job_1"),
+    (route) => route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
+  );
+  await page.goto(`/w/acme-new/sql/query:${NAME}`);
+  await expect(schedule).toBeVisible();
+  // It is kept by the query's id under no workspace's name.
+  const kept = () =>
+    page.evaluate(() => Object.entries(localStorage).filter(([key]) => /^krishiv\.sqlJobs\..*\.$/.test(key)));
+  await expect.poll(async () => (await kept()).map(([, jobs]) => jobs)).toEqual(["{}"]);
+});
+
 test("a schedule is not made when no workspace has the name of the page", async ({ page }) => {
   const stubs = await stubApi(page, { ...SCHEDULING });
   await page.clock.setFixedTime(new Date(NOW));
@@ -1528,8 +1568,25 @@ test("an open window cannot be used while the command palette signs the person o
   await page.mouse.click((go?.x ?? 0) + (go?.width ?? 0) / 2, (go?.y ?? 0) + (go?.height ?? 0) / 2);
   await settle(page);
   expect(writes).toEqual([]);
+  // Nor one that opens only now.
+  await page.evaluate(() => {
+    const late = document.createElement("dialog");
+    late.id = "late";
+    const go = late.appendChild(document.createElement("button"));
+    go.textContent = "Deploy";
+    go.addEventListener("click", () => late.close("used"));
+    document.body.append(late);
+    late.showModal();
+  });
+  const late = page.locator("#late");
+  await late.getByRole("button", { name: "Deploy", includeHidden: true }).click({ force: true });
+  await page.keyboard.press("Enter");
+  await settle(page);
+  await expect(late).toBeVisible();
   // Still signed in: the window is as it was, and saves.
   answer();
+  await expect(page.locator("body")).toHaveJSProperty("inert", false);
+  await late.evaluate((d) => d.remove());
   await expect(dialog.getByRole("textbox", { name: "Name" })).toHaveValue(TITLE);
   await dialog.locator("footer .k-btn--primary").click();
   await expect.poll(() => writes.length).toBe(1);

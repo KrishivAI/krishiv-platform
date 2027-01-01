@@ -59,10 +59,14 @@ it("stops the browser's own undo while the sign-out runs, and leaves it its othe
   expect(stopped("keydown", { key: "z", ctrlKey: true })).toBe(true);
   expect(stopped("keydown", { key: "Z", metaKey: true, shiftKey: true })).toBe(true);
   expect(stopped("beforeinput", { inputType: "historyUndo" })).toBe(true);
+  // A window that opens only now is not inert: what is pressed in it does nothing.
+  const pressed = ["pointerdown", "mousedown", "click", "submit"];
+  expect(pressed.map((type) => stopped(type))).toEqual([true, true, true, true]);
   expect(stopped("keydown", { key: "r", ctrlKey: true })).toBe(false);
   expect(stopped("keydown", { key: "z" })).toBe(false);
   fail(new Error("down"));
   await expect(left).rejects.toThrow("down");
   expect(stopped("keydown", { key: "z", ctrlKey: true })).toBe(false);
   expect(stopped("beforeinput", { inputType: "historyUndo" })).toBe(false);
+  expect(pressed.map((type) => stopped(type))).toEqual([false, false, false, false]);
 });

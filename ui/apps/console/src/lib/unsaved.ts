@@ -37,11 +37,12 @@ export async function whileStill<T>(
   while (focus?.shadowRoot?.activeElement) focus = focus.shadowRoot.activeElement;
   // The page's own keys (undo, save) work without a focus, and so does the browser's undo: it changes the last edited
   // text wherever the focus is, also in an inert page, and from its menu too.
+  // The pointer and a form's submit are stopped too: a window that opens from here on is not one of `parts`.
   const stop = (e: Event) => {
     e.stopImmediatePropagation();
-    if (e.type === "beforeinput" || isUndo(e as KeyboardEvent)) e.preventDefault();
+    if (e.type !== "keydown" || isUndo(e as KeyboardEvent)) e.preventDefault();
   };
-  const held = ["keydown", "beforeinput"] as const;
+  const held = ["keydown", "beforeinput", "pointerdown", "mousedown", "click", "submit"] as const;
   for (const type of held) keys.addEventListener(type, stop, { capture: true });
   // An open modal window does not take `inert` from the page around it.
   const parts = [page.body, ...page.querySelectorAll("dialog[open]")].filter((part) => !part.inert);

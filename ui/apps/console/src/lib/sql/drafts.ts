@@ -4,7 +4,7 @@ import { nameParts } from "#lib/catalog/objects.ts";
 import { qualified } from "#lib/catalog/names.ts";
 import { onOtherPerson } from "#lib/person.ts";
 import { rememberSqlJobs, sqlJobs } from "#lib/prefs.ts";
-import { parseJobs, storeJobs, withoutJob, type Jobs, type Made } from "./scheduled.ts";
+import { parseJobs, storeJobs, withJob, withoutJob, type Jobs, type Made } from "./scheduled.ts";
 import { DRAFT } from "./tabs.ts";
 import type { QueryValues } from "./query-values.svelte.ts";
 
@@ -33,16 +33,37 @@ export const jobsMade = (person: string, ws: string): Jobs => ({
   ...(draftJobs[ws] && { [DRAFT]: draftJobs[ws] }),
 });
 
+/** Where the jobs of saved queries are kept by the query's id as well: no workspace has this name. */
+const BY_QUERY = "";
+
+/** The job `person` made here from the saved query `id`, also under another name of its workspace or of its own. */
+export const jobOfQuery = (person: string, id: string | undefined): Made | undefined =>
+  id === undefined ? undefined : jobsMade(person, BY_QUERY)[id];
+
+/** Forgets the job of the saved query `id` by its id. */
+export const forgetJobOfQuery = (person: string, id: string): void =>
+  changeJobsMade(person, BY_QUERY, (held) => withoutJob(held, id));
+
 /** Changes them, whether the workspace shows or not, and tells the page that shows. */
 export function changeJobsMade(person: string, ws: string, change: (held: Jobs) => Jobs): void {
-  const next = change(jobsMade(person, ws));
+  keepJobs(person, ws, change);
+  for (const listener of jobListeners) listener();
+}
+
+function keepJobs(person: string, ws: string, change: (held: Jobs) => Jobs): void {
+  const before = jobsMade(person, ws);
+  const next = change(before);
+  if (ws !== BY_QUERY)
+    for (const [path, made] of Object.entries(next)) {
+      const { query } = made;
+      if (query && made !== before[path]) keepJobs(person, BY_QUERY, (held) => withJob(held, query, made));
+    }
   if (next[DRAFT]) draftJobs[ws] = next[DRAFT];
   else delete draftJobs[ws];
   const stored = storeJobs(next);
   rememberSqlJobs(person, ws, stored);
   if (sqlJobs(person, ws) === stored) delete unstored[`${person}\n${ws}`];
   else unstored[`${person}\n${ws}`] = withoutJob(next, DRAFT);
-  for (const listener of jobListeners) listener();
 }
 
 /** Calls `listener` after each change of the jobs, also one an earlier page asked for. Returns the call that stops it. */
