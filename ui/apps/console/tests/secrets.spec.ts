@@ -262,7 +262,9 @@ test("Delete asks for the name, says the value is gone for good, and sends the v
   await expect(page.getByRole("button", { name: "New secret" })).toBeFocused();
 
   overrides[`GET ${W}/secrets`] = { json: { items: [PG, GIT] } };
-  overrides[`DELETE ${path}`] = { status: 204 };
+  overrides[`DELETE ${path}`] = {
+    json: { id: PG.id, kind: "secret", full_name: PG.full_name, in_trash: false },
+  };
   await page.reload();
   await expect(row(page, "pg_password")).toBeVisible();
   overrides[`GET ${W}/secrets`] = { json: { items: [GIT] } };
