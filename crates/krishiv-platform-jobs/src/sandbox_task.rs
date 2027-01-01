@@ -376,9 +376,11 @@ impl Attempt<'_> {
                 self.held.deadline = Some(deadline.max(now() + self.task.timing.close));
                 let view = self.look(key).await?;
                 self.held.deadline = Some(deadline);
-                // Not from the deadline: that is never before the question, however long the timeout has passed.
-                let over = (started.running_for + now().saturating_sub(started.asked))
-                    .saturating_sub(timeout);
+                let over = passed(
+                    started.running_for,
+                    now().saturating_sub(started.answered),
+                    timeout,
+                );
                 if view.as_ref().is_some_and(|view| ended_late(view, over)) {
                     return Err(timed_out().into());
                 }
@@ -611,6 +613,12 @@ fn ended_before(view: &SandboxView, ago: Duration) -> bool {
         })
 }
 
+/// How long ago `timeout` passed at least, for an attempt that ran `running_for` when the database was asked and whose
+/// answer is `since` old. How long the answer took is not known to have passed: a task is not called late for it.
+fn passed(running_for: Duration, since: Duration, timeout: Duration) -> Duration {
+    (running_for + since).saturating_sub(timeout)
+}
+
 /// Whether the code ran on past a timeout that passed `over` ago, while nobody held the attempt. An end at an unknown
 /// time counts as late; how code ended that nobody knows the end of stays unknown.
 fn ended_late(view: &SandboxView, over: Duration) -> bool {
@@ -659,4 +667,18 @@ fn outcome(view: &SandboxView) -> Option<End> {
             "the task's sandbox is gone and its exit code is not known",
         ),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_time_an_answer_took_does_not_make_a_task_late() {
+        let seconds = Duration::from_secs;
+        // The database said 11 s, and took up to 2 s to say it: the timeout passed 1 s ago, not 3 s.
+        assert_eq!(passed(seconds(11), seconds(0), seconds(10)), seconds(1));
+        assert_eq!(passed(seconds(11), seconds(4), seconds(10)), seconds(5));
+        assert_eq!(passed(seconds(5), seconds(4), seconds(10)), seconds(0));
+    }
 }

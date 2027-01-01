@@ -18,7 +18,6 @@ use std::pin::{Pin, pin};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
@@ -32,8 +31,6 @@ pub const CHUNK_BYTES: usize = 1 << 20;
 pub const FLUSH_EVERY: Duration = Duration::from_secs(5);
 /// The most bytes the log of one attempt holds, without the line that says that it was cut.
 pub const LOG_BYTES: u64 = 1 << 30;
-/// How many chunks the search for a closing line reads at once.
-const READ_AHEAD: usize = 8;
 /// How long the last lines of an attempt may take.
 pub const CLOSE_WITHIN: Duration = Duration::from_secs(5);
 /// What the log says where it was cut.
@@ -262,8 +259,7 @@ impl<'a> TaskLog<'a> {
     /// line is the one that counts.
     ///
     /// The output of a sandbox can come behind the line of the earlier runner. With `again`, for a runner that took the
-    /// attempt over, the newest closing line counts then, however much output is behind it. A search that takes more than half of the time
-    /// ends without one, and the line is written again.
+    /// attempt over, the newest closing line counts then, however much output is behind it.
     pub(crate) async fn close(&self, end: &End, again: bool, within: Duration) {
         let (level, message, class) = match end {
             End::Succeeded => ("info", "the task succeeded", None),
@@ -281,12 +277,8 @@ impl<'a> TaskLog<'a> {
         };
         let within = within.min(CLOSE_WITHIN);
         let all = async {
-            // A search that takes too long leaves time for the line.
-            let closed = self.closed_with(&line).await?
-                || again
-                    && timeout(within / 2, self.closed_before(&line))
-                        .await
-                        .unwrap_or(Ok(false))?;
+            let closed =
+                self.closed_with(&line).await? || again && self.closed_before(&line).await?;
             if !closed {
                 self.line(&line);
                 self.store_waiting().await?;
@@ -310,7 +302,8 @@ impl<'a> TaskLog<'a> {
         Ok(last.is_some_and(|last| last.says(line)))
     }
 
-    /// Whether the newest closing line says what `line` says, with output behind it.
+    /// Whether the newest closing line says what `line` says, with output behind it. The output's last line tells where
+    /// it is, so this takes few reads however much output there is.
     async fn closed_before(&self, line: &Line<'_>) -> Result<bool, LogStoreError> {
         let Some(store) = self.store else {
             return Ok(false);
@@ -318,22 +311,16 @@ impl<'a> TaskLog<'a> {
         if !self.waiting().bytes.is_empty() {
             return Ok(false);
         }
-        let chunks = store.chunks(&self.key).await?;
-        let starts: Vec<u64> = chunks.iter().rev().map(|chunk| chunk.start).collect();
-        let bodies = starts.into_iter().map(|start| store.read(&self.key, start));
-        // In the order of the chunks, the newest first.
-        let mut bodies = stream::iter(bodies).buffered(READ_AHEAD);
-        while let Some(body) = bodies.try_next().await? {
-            let mut lines = body.rsplit(|byte| *byte == b'\n');
-            let closing = lines.find_map(|stored| {
-                let stored = serde_json::from_slice::<LastLine>(stored).ok()?;
-                (stored.source == "platform" && stored.closing).then_some(stored)
-            });
-            if let Some(closing) = closing {
-                return Ok(closing.says(line));
-            }
-        }
-        Ok(false)
+        let end = crate::sandbox_output::end_of(store, &self.key).await?;
+        let Some(start) = end.closed_at else {
+            return Ok(false);
+        };
+        let body = store.read(&self.key, start).await?;
+        let closing = body.rsplit(|byte| *byte == b'\n').find_map(|stored| {
+            let stored = serde_json::from_slice::<LastLine>(stored).ok()?;
+            (stored.source == "platform" && stored.closing).then_some(stored)
+        });
+        Ok(closing.is_some_and(|closing| closing.says(line)))
     }
 
     /// The end of what is stored, and its last line when that can be read. A log that says that it was cut takes no

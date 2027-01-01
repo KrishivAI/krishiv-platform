@@ -114,6 +114,9 @@ pub(crate) struct Started {
     /// sampled it, so a deadline from it does not pass the timeout, and after the transaction's other reads, so their
     /// time is not taken off the statements' share.
     pub(crate) asked: Duration,
+    /// The same clock just after that answer came: never earlier than the sample, so what is added to `running_for`
+    /// from here on is never more than the attempt ran.
+    pub(crate) answered: Duration,
     /// The query ids of the statements started so far, in their order.
     pub(crate) query_ids: Vec<String>,
     /// The engine's side of the session, stored before the first statement.
@@ -288,6 +291,7 @@ impl Executor<'_> {
         .bind(claim.holder.workspace_id)
         .fetch_one(&mut *tx)
         .await?;
+        let answered = crate::held::now();
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
@@ -330,6 +334,7 @@ impl Executor<'_> {
             )
             .map_err(decode)?,
             asked,
+            answered,
             query_ids: row.try_get("query_ids")?,
             engine: engine_session(&row)?,
             ended: usize::try_from(ended).map_err(decode)?,

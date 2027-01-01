@@ -629,7 +629,7 @@ async fn output_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforma
 ///
 /// [`ConformanceFailure`]: the first step that went wrong.
 pub async fn halted<H: Harness>(h: &H) -> Result<(), ConformanceFailure> {
-    let spec = task(h, "echo one; printf 'last'; sleep 600");
+    let spec = task(h, "printf 'one\\nlast'; sleep 600");
     let result = halted_of(h, &spec).await;
     cleaned(h, &[spec.id], result).await
 }
@@ -646,8 +646,7 @@ async fn halted_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforma
         read.more("output while it runs", &backend, &r).await?;
         sleep(PAUSE).await;
     }
-    // The line without an end follows the first one at once.
-    sleep(PAUSE).await;
+    // The line without an end was written together with the first one.
     call("halt", backend.halt(&r).await)?;
     call("halt again", backend.halt(&r).await)?;
     wait_for("observe after halt", &backend, &r, ObservedState::Ended).await?;

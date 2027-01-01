@@ -452,6 +452,7 @@ impl State {
         KeptOutput {
             at: u64::try_from(lines).unwrap_or(u64::MAX),
             place: (lines > 0).then(|| OutputPlace(lines.to_string())),
+            closed_at: None,
             full: lines >= self.log_full,
         }
     }

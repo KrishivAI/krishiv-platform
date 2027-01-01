@@ -32,6 +32,11 @@ const RESULTS_AGAIN: Duration = Duration::from_secs(20);
 const OBSERVE_LIMIT: Duration = Duration::from_secs(10);
 /// How long a backend may take to halt or to destroy a sandbox.
 const DESTROY_LIMIT: Duration = Duration::from_secs(20);
+/// How often one look tries to halt a sandbox whose code has ended. What is left of [`RESULTS_AGAIN`] does not count
+/// for these: the results may have used it up.
+const HALTS: u32 = 3;
+/// The time between two of them.
+const HALT_AGAIN: Duration = Duration::from_secs(1);
 /// When a starting sandbox whose agent does not answer is looked at again.
 const START_AGAIN: Duration = Duration::from_secs(2);
 
@@ -405,22 +410,31 @@ impl Inner {
             }
             if !closed {
                 // What the agent does not end holds the output open, and its last line may still have no end.
-                match self.halt(&row).await {
-                    Ok(()) => closed = true,
-                    Err(error) => {
-                        tracing::warn!(sandbox_id = %row.key.id, cause = %cause::of_backend(&error), "a sandbox was not halted");
+                // Code that may still run gets no second try: it is destroyed.
+                let mut tries = if over { HALTS } else { 1 };
+                loop {
+                    match self.halt(&row).await {
+                        Ok(()) => closed = true,
+                        Err(error) => {
+                            tracing::warn!(sandbox_id = %row.key.id, cause = %cause::of_backend(&error), "a sandbox was not halted");
+                        }
                     }
+                    tries -= 1;
+                    // As after the results.
+                    let Some(fenced) = self.fence(claim).await? else {
+                        return Ok(());
+                    };
+                    let now = self.now();
+                    if !closed && tries == 0 && again(&row, now) {
+                        fenced.finish(after(now, LOOK_EVERY)).await?;
+                        return Ok(());
+                    }
+                    row = fenced.commit().await?;
+                    if closed || tries == 0 {
+                        break;
+                    }
+                    tokio::time::sleep(HALT_AGAIN).await;
                 }
-                // As after the results.
-                let Some(fenced) = self.fence(claim).await? else {
-                    return Ok(());
-                };
-                let now = self.now();
-                if !closed && again(&row, now) {
-                    fenced.finish(after(now, LOOK_EVERY)).await?;
-                    return Ok(());
-                }
-                row = fenced.commit().await?;
             }
             if closed || over {
                 self.ship_rest(&row).await;
