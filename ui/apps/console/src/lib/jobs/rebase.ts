@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // An edit put on the version someone else saved meanwhile. Loaded only when a save was refused for it.
+import * as m from "#lib/i18n/gen/jobs-rebase.ts";
 import type { JobFormValues, TaskValues } from "./form.ts";
 import type { Job } from "./model";
 import { jobForm } from "./saved.ts";
@@ -18,24 +19,98 @@ function follow<T extends object>(mine: T, was: T, now: T, but: readonly (keyof 
 
 /** What is typed (`v`, from the job `before`), on the version someone else saved meanwhile (`fresh`): only what this
  *  person changed is theirs, and the rest, also what the form does not show, is as that version has it. Of the steps,
- *  schedules and parameters, those the other person added come along and those they removed go, unless changed here. */
-export function rebase(v: JobFormValues, before: Job, fresh: Job): JobFormValues {
+ *  schedules and parameters, those the other person added come along and those they removed go, unless changed here.
+ *  `said` is for the person: that someone saved meanwhile, and which steps may be one and the same. */
+export function rebase(v: JobFormValues, before: Job, fresh: Job): { values: JobFormValues; said: string } {
   const was = jobForm(before);
   const now = jobForm(fresh);
+  const to = renames(was.tasks, now.tasks);
+  const { tasks, twins } = steps(taken(v.tasks, to), renamed(was.tasks, to), now.tasks);
   return {
-    ...follow(v, was, now),
-    tasks: steps(v.tasks, was.tasks, now.tasks),
-    triggers: schedules(v.triggers, was.triggers, now.triggers),
-    parameters: parameters(v.parameters, was.parameters, now.parameters),
+    values: {
+      ...follow(v, was, now),
+      tasks,
+      triggers: schedules(v.triggers, was.triggers, now.triggers),
+      parameters: parameters(v.parameters, was.parameters, now.parameters),
+    },
+    said: [m.conflict({ current: fresh.current_version }), ...twins.map((t) => m.twins(t))].join(" "),
   };
 }
 
 const saved = (all: readonly TaskValues[], key: string | undefined) =>
   key === undefined ? undefined : all.find((t) => t.saved?.key === key);
 /** A step without its name and without what it follows. */
-const own = (t: TaskValues) => ({ ...t, key: "", known: "", after: [], when: undefined });
+const own = (t: TaskValues) => ({
+  ...t,
+  key: "",
+  known: "",
+  after: [],
+  when: undefined,
+  saved: { ...t.saved, key: "" },
+});
 
-function steps(v: TaskValues[], was: TaskValues[], now: TaskValues[]): TaskValues[] {
+type Names = ReadonlyMap<string, string>;
+/** What a step follows, by the names of `to`. */
+const linked = ({ after, when }: TaskValues, to: Names) => ({
+  after: after.map((up) => to.get(up) ?? up),
+  ...(when ? { when: Object.fromEntries(Object.entries(when).map(([up, on]) => [to.get(up) ?? up, on])) } : {}),
+});
+const renamed = (all: TaskValues[], to: Names): TaskValues[] =>
+  all.map((t) => {
+    const key = to.get(t.key) ?? t.key;
+    return { ...t, ...linked(t, to), key, known: key, saved: { ...t.saved, key } };
+  });
+
+/** The steps the other person gave a new name, by their old one. A name is all that tells a step, so one that is gone
+ *  and a new one are the same when they do the same after the same steps, or when no others do the same. */
+function renames(was: TaskValues[], now: TaskValues[]): Names {
+  const to = new Map<string, string>();
+  const gone = () => was.filter((a) => !to.has(a.key) && !saved(now, a.key));
+  const added = () => now.filter((b) => !saved(was, b.key) && ![...to.values()].includes(b.key));
+  const find = (): [TaskValues, TaskValues] | undefined => {
+    const pairs = gone().flatMap((a) =>
+      added()
+        .filter((b) => same(own(a), own(b)))
+        .map((b): [TaskValues, TaskValues] => [a, b]),
+    );
+    return (
+      pairs.find(([a, b]) => same(linked(a, to), linked(b, new Map()))) ??
+      pairs.find(([a, b]) => pairs.every((p) => (p[0] === a) === (p[1] === b)))
+    );
+  };
+  for (let pair = find(); pair; pair = find()) to.set(pair[0].key, pair[1].key);
+  return to;
+}
+
+/** The steps here with the names of `to`, except where a step was renamed here too or another one has the name. */
+function taken(v: TaskValues[], to: Names): TaskValues[] {
+  const here = new Map<string, string>();
+  for (const t of v) {
+    const old = t.saved?.key;
+    const name = old === undefined ? undefined : to.get(old);
+    if (
+      name !== undefined &&
+      t.key === old &&
+      t.known === old &&
+      !v.some((o) => o.known === name || o.key.trim() === name)
+    )
+      here.set(old, name);
+  }
+  return v.map((t) => ({
+    ...t,
+    ...linked(t, here),
+    ...(here.has(t.known) ? { key: here.get(t.known) ?? "", known: here.get(t.known) ?? "" } : {}),
+    ...(t.saved ? { saved: { ...t.saved, key: to.get(t.saved.key) ?? t.saved.key } } : {}),
+  }));
+}
+
+/** The steps, and those (`twins`) that the other person took out and that stay for what was changed here, each with
+ *  their new ones of its kind: it may be one of them, renamed and changed. */
+function steps(
+  v: TaskValues[],
+  was: TaskValues[],
+  now: TaskValues[],
+): { tasks: TaskValues[]; twins: { step: string; others: string }[] } {
   // The names the steps have here, by the key each was saved with.
   const names = new Map(v.flatMap((t) => (t.saved ? [[t.saved.key, t.known]] : [])));
   const here = (key: string) => names.get(key) ?? "";
@@ -115,7 +190,12 @@ function steps(v: TaskValues[], was: TaskValues[], now: TaskValues[]): TaskValue
     // `links` has the branch, by the names here, whenever `t` has one.
     out.splice(at + 1, 0, { ...t, ...links(t), key: name, known: name });
   });
-  return out;
+  const twins = out.flatMap((t) => {
+    if (!saved(was, t.saved?.key) || saved(now, t.saved?.key)) return [];
+    const others = now.filter((b) => b.kind === t.kind && !saved(was, b.key)).map((b) => here(b.key));
+    return others.length > 0 ? [{ step: t.key, others: others.join(", ") }] : [];
+  });
+  return { tasks: out, twins };
 }
 
 /** A schedule has no name, so nothing says which one a new one was before: none of theirs is left out, also where this

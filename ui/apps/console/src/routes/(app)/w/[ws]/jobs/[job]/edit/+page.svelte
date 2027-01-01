@@ -63,8 +63,8 @@
     askOpen = false;
     untrack(() => save.reset());
   });
-  // Set by a `412`: the version someone else saved.
-  let conflict = $state<number | undefined>();
+  // Set by a `412`: what to say of the version someone else saved.
+  let conflict = $state<string | undefined>();
   // Set by a refused `run_as`: the save to send again as the caller once they say yes.
   let asking = $state<Save | undefined>();
   let askOpen = $state(false);
@@ -108,11 +108,10 @@
         if (error instanceof ApiError && error.status === 412) {
           const { rebase } = await import("#lib/jobs/rebase.ts");
           const fresh = await client.fetchQuery({ ...jobQuery(ws, before.id), staleTime: 0 });
-          if (!fresh || base?.id !== fresh.id) throw error;
+          if (!fresh || !values || base?.id !== fresh.id) throw error;
           // The next Save sends what this person changed against the version now current.
-          if (values) values = rebase($state.snapshot(values), before, fresh);
+          ({ values, said: conflict } = rebase($state.snapshot(values), before, fresh));
           base = fresh;
-          conflict = fresh.current_version;
         }
         throw error;
       }
@@ -158,7 +157,7 @@
 
 {#snippet notes()}
   {#if conflict !== undefined}
-    <p class="k-callout k-callout--warn" role="alert">{ep.editConflict({ current: conflict })}</p>
+    <p class="k-callout k-callout--warn" role="alert">{conflict}</p>
   {/if}
   {#if base && isManaged(base)}
     <p class="k-callout">

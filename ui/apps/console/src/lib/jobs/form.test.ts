@@ -15,7 +15,7 @@ import {
   settleKeys,
   type JobFormValues,
 } from "./form";
-import { rebase } from "./rebase.ts";
+import { rebase as rebased } from "./rebase.ts";
 import { jobForm, patchOf } from "./saved.ts";
 import type { Job } from "./model";
 
@@ -429,6 +429,7 @@ describe("a saved for_each task", () => {
 });
 
 describe("rebase: a save after someone else's", () => {
+  const rebase = (...of: Parameters<typeof rebased>) => rebased(...of).values;
   const theirs = (change: (d: typeof JOB.definition) => void, name = JOB.name) => {
     const fresh = { ...structuredClone(JOB), name, version: JOB.version + 1 };
     change(fresh.definition);
@@ -616,5 +617,82 @@ describe("rebase: a save after someone else's", () => {
     v.tasks.push(emptyTask("more"));
     const out = rebase(v, JOB, fresh);
     expect(out.tasks).toEqual(v.tasks);
+  });
+
+  describe("a step they gave another name", () => {
+    const before = structuredClone(JOB);
+    before.definition.tasks = [
+      { key: "a", kind: "sql", statements: ["INSERT INTO t SELECT 1"] },
+      { key: "c", kind: "sql", statements: ["SELECT 2"], after: ["a"], when: { a: true } },
+    ];
+    const fresh = (edit: (tasks: typeof before.definition.tasks) => void = () => undefined) => {
+      const on = structuredClone(before);
+      on.definition.tasks[0]!.key = "b";
+      Object.assign(on.definition.tasks[1]!, { after: ["b"], when: { b: true } });
+      edit(on.definition.tasks);
+      return on;
+    };
+    const merged = (edit: (v: JobFormValues) => void, on = fresh()) => {
+      const v = jobForm(before);
+      edit(v);
+      settleKeys(v);
+      const { values, said } = rebased(v, before, on);
+      return { tasks: patchOf(values, before).definition?.tasks, patch: patchOf(values, on), said };
+    };
+
+    it.each(["b", "mine"])("is one step when it was renamed here too, to %s", (key) => {
+      const { tasks, said } = merged((v) => (v.tasks[0]!.key = key));
+      expect(tasks).toMatchObject([
+        { key, statements: ["INSERT INTO t SELECT 1"] },
+        { key: "c", after: [key], when: { [key]: true } },
+      ]);
+      expect(tasks).toHaveLength(2);
+      expect(said).not.toContain("no step");
+    });
+    it("has their name and what was changed here, and so has what follows it", () => {
+      const { tasks } = merged((v) => {
+        v.tasks[0]!.statements = ["INSERT INTO t SELECT 9"];
+        v.tasks[1]!.retries = "3";
+      });
+      expect(tasks).toHaveLength(2);
+      expect(tasks).toMatchObject([
+        { key: "b", statements: ["INSERT INTO t SELECT 9"] },
+        { key: "c", after: ["b"], when: { b: true }, retries: 3 },
+      ]);
+    });
+    it("leaves nothing to save when nothing was changed here", () => {
+      expect(merged(() => undefined).patch).toEqual({});
+    });
+    it("is found with the one behind it renamed too, and when it follows another step by now", () => {
+      const on = fresh((tasks) => (tasks[1]!.key = "d"));
+      expect(merged((v) => (v.tasks[1]!.retries = "3"), on).tasks).toMatchObject([
+        { key: "b" },
+        { key: "d", retries: 3 },
+      ]);
+      const moved = fresh((tasks) => {
+        tasks.unshift({ key: "check", kind: "condition", expression: "1 = 1" });
+        tasks[1]!.after = ["check"];
+      });
+      const { tasks } = merged((v) => (v.tasks[0]!.retries = "3"), moved);
+      expect(tasks?.map((t) => t.key)).toEqual(["check", "b", "c"]);
+      expect(tasks?.[1]).toMatchObject({ after: ["check"], retries: 3 });
+    });
+    it("stays out when it was removed here", () => {
+      expect(merged((v) => removeTask(v, 0)).tasks?.map((t) => t.key)).toEqual(["c"]);
+    });
+    it("keeps the name from here when another step here has theirs", () => {
+      const { tasks } = merged((v) => v.tasks.push({ ...emptyTask("b"), statements: ["SELECT 3"] }));
+      expect(tasks).toMatchObject([{ key: "a" }, { key: "c", after: ["a"] }, { key: "b", statements: ["SELECT 3"] }]);
+    });
+    it("is named beside theirs when they changed it too, as nothing tells that it is the same one", () => {
+      const on = fresh((tasks) => (tasks[0]!.statements = ["INSERT INTO t SELECT 5"]));
+      const { tasks, said } = merged((v) => (v.tasks[0]!.key = "mine"), on);
+      expect(tasks?.map((t) => t.key).sort()).toEqual(["b", "c", "mine"]);
+      expect(said).toContain("no step mine any more, but it has a new one: b.");
+      // Not changed here: theirs alone.
+      const { tasks: theirs, said: plain } = merged(() => undefined, on);
+      expect(theirs?.map((t) => t.key)).toEqual(["b", "c"]);
+      expect(plain).not.toContain("no step");
+    });
   });
 });
