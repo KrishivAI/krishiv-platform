@@ -26,7 +26,6 @@
   import { forgetOthers, jobQuery } from "#lib/jobs/one.ts";
   import { jobFiresQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
-  import { GRID_RUNS } from "#lib/jobs/run-view.ts";
   import { nextText } from "#lib/jobs/when.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { BACKFILL_SERVED } from "#lib/jobs/served.ts";
@@ -359,13 +358,7 @@
       {#if tab === "tasks" && runList.length > 0 && j.definition.tasks.length > 1}
         <Lazy load={jobGrid} loading={Loading}>
           {#snippet children(JobGrid)}
-            <JobGrid
-              {ws}
-              job={j.id}
-              tasks={j.definition.tasks.map((task) => task.key)}
-              runs={runList.slice(0, GRID_RUNS)}
-              {now}
-            />
+            <JobGrid {ws} job={j.id} tasks={j.definition.tasks.map((task) => task.key)} all={runList} {now} />
           {/snippet}
         </Lazy>
       {/if}

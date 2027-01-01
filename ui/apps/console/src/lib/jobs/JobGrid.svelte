@@ -9,7 +9,7 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { attemptStateView, runStateView, type Attempt, type Run } from "#lib/jobs/model.ts";
   import { runTasksQuery } from "#lib/jobs/queries.ts";
-  import { gridCells, gridTasks, runViewSearch } from "#lib/jobs/run-view.ts";
+  import { GRID_RUNS, gridCells, gridTasks, runViewSearch } from "#lib/jobs/run-view.ts";
   import { nameText } from "#lib/jobs/when.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -20,7 +20,7 @@
     ws,
     job,
     tasks,
-    runs,
+    all,
     now,
   }: {
     ws: string;
@@ -28,10 +28,12 @@
     job: string;
     /** The tasks of the job's version now, in its order. */
     tasks: readonly string[];
-    /** Newest first. */
-    runs: readonly Run[];
+    /** The runs that were read, newest first. Only the last ones show. */
+    all: readonly Run[];
     now: number;
   } = $props();
+
+  const runs = $derived(all.slice(0, GRID_RUNS));
 
   // Read again while the run goes on, and after its end until no attempt is left open in what was read.
   const reads = createQueries(() => ({

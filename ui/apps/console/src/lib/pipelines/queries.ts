@@ -1,15 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pipeline reads and writes. Keys start with `["w", ws, "pipelines"]`, so a write reloads what it changed.
+import type { Query, QueryClient } from "@tanstack/svelte-query";
 import type { components } from "#lib/api/schema.gen.ts";
 import { LIVE_POLL_MS } from "#lib/queries/live.ts";
 import { going } from "./runs.ts";
-import { api, body, ifMatch } from "#lib/api/client.ts";
+import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { Pipeline, PipelineFile, PipelinePlan, PipelineVersion } from "./model.ts";
 
 type Schemas = components["schemas"];
 
 export const pipelinesKey = (ws: string) => ["w", ws, "pipelines"] as const;
+
+/** A read of pipelines. A 403 or 404 to it takes away what was read of them before: the person may not read it any more,
+ *  and it must not come back when a later read fails in another way. */
+const readOf =
+  <T>(ws: string, read: (pageParam: string | undefined) => Promise<T>) =>
+  async (of: {
+    client: QueryClient;
+    queryKey: readonly unknown[];
+    signal: AbortSignal;
+    pageParam?: unknown;
+  }): Promise<T> => {
+    // Once this read has ended: it would else be cancelled, and who waits for it not hear why.
+    const forget = (first: boolean) =>
+      setTimeout(() => {
+        const read = { queryKey: pipelinesKey(ws), predicate: (q: Query) => q.state.data !== undefined };
+        // What a page still shows is asked for again, but only the first time: it would else ask without end.
+        if (first) void of.client.resetQueries(read);
+        else of.client.removeQueries({ ...read, type: "inactive" });
+      });
+    try {
+      return await read(of.pageParam as string | undefined);
+    } catch (error) {
+      // `signal` is looked at only here: a read that has looked at it stops when its page is left.
+      if (error instanceof ApiError && [403, 404].includes(error.status) && !of.signal.aborted)
+        forget(of.client.getQueryData(of.queryKey) !== undefined);
+      throw error;
+    }
+  };
 
 export interface PipelineFilter {
   /** Only the person's own. */
@@ -23,7 +52,7 @@ export interface PipelineFilter {
 /** The pipelines the person may read, newest first, a page at a time. */
 export const pipelinesQuery = (ws: string, filter: PipelineFilter) => ({
   queryKey: [...pipelinesKey(ws), "list", filter] as const,
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
+  queryFn: readOf(ws, async (pageParam) =>
     body(
       await api.GET("/api/v1/w/{ws}/pipelines", {
         params: {
@@ -38,25 +67,28 @@ export const pipelinesQuery = (ws: string, filter: PipelineFilter) => ({
         },
       }),
     ),
+  ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
 });
 
 export const pipelineQuery = (ws: string, pipeline: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline] as const,
-  queryFn: async (): Promise<Pipeline> =>
+  queryFn: readOf<Pipeline>(ws, async () =>
     body(await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}", { params: { path: { ws, pipeline } } })),
+  ),
 });
 
 /** The versions of a pipeline without their files, newest first. */
 export const versionsQuery = (ws: string, pipeline: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "versions"] as const,
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
+  queryFn: readOf(ws, async (pageParam) =>
     body(
       await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/versions", {
         params: { path: { ws, pipeline }, query: { page_size: 50, ...(pageParam ? { page_token: pageParam } : {}) } },
       }),
     ),
+  ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
 });
@@ -64,25 +96,26 @@ export const versionsQuery = (ws: string, pipeline: string) => ({
 /** One version; with its files when the person may change the pipeline. */
 export const versionQuery = (ws: string, pipeline: string, number: number) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "version", number] as const,
-  queryFn: async (): Promise<PipelineVersion> =>
+  queryFn: readOf<PipelineVersion>(ws, async () =>
     body(
       await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/versions/{number}", {
         params: { path: { ws, pipeline, number: String(number) } },
       }),
     ),
+  ),
 });
 
 /** How a version stands, from the list: that one comes without the files. `null` when it is no longer near the top. */
 export const deployStateQuery = (ws: string, pipeline: string, number: number) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "state", number] as const,
-  queryFn: async (): Promise<PipelineVersion | null> => {
+  queryFn: readOf<PipelineVersion | null>(ws, async () => {
     const newest = body(
       await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/versions", {
         params: { path: { ws, pipeline }, query: { page_size: 50 } },
       }),
     );
     return newest.items.find((v) => v.number === number) ?? null;
-  },
+  }),
 });
 
 /** The number of the version that the engine has as `engine`, which is what a plan was compared with. Not always the
@@ -91,7 +124,7 @@ export const deployStateQuery = (ws: string, pipeline: string, number: number) =
 export const deployedAsQuery = (ws: string, pipeline: string, engine: number) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "deployed-as", engine] as const,
   staleTime: (q: { state: { data?: number | null } }) => (q.state.data == null ? 0 : ("static" as const)),
-  queryFn: async (): Promise<number | null> => {
+  queryFn: readOf<number | null>(ws, async () => {
     let token: string | null | undefined;
     do {
       const read: { items: PipelineVersion[]; next_page_token?: string | null } = body(
@@ -104,14 +137,15 @@ export const deployedAsQuery = (ws: string, pipeline: string, engine: number) =>
       token = read.next_page_token;
     } while (token);
     return null;
-  },
+  }),
 });
 
 /** What the last check found, for someone who may only read the pipeline. */
 export const changesQuery = (ws: string, pipeline: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "plan"] as const,
-  queryFn: async (): Promise<Schemas["PipelineChanges"]> =>
+  queryFn: readOf<Schemas["PipelineChanges"]>(ws, async () =>
     body(await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/plan", { params: { path: { ws, pipeline } } })),
+  ),
 });
 
 /** A new pipeline with the server's example files. */
@@ -184,7 +218,7 @@ export const resumeDeploy = async (
 
 export const runsQuery = (ws: string, pipeline: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "runs"] as const,
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
+  queryFn: readOf(ws, async (pageParam) =>
     body(
       await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/updates", {
         params: {
@@ -193,6 +227,7 @@ export const runsQuery = (ws: string, pipeline: string) => ({
         },
       }),
     ),
+  ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
 });
@@ -206,12 +241,13 @@ export const liveRunsQuery = (ws: string, pipeline: string) => ({
 
 export const runQuery = (ws: string, pipeline: string, update: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "run", update] as const,
-  queryFn: async (): Promise<Schemas["PipelineRun"]> =>
+  queryFn: readOf<Schemas["PipelineRun"]>(ws, async () =>
     body(
       await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/updates/{update}", {
         params: { path: { ws, pipeline, update } },
       }),
     ),
+  ),
 });
 
 /** Asks for a run. One asked for while another waits joins the waiting one, and the answer is that one. */
@@ -240,19 +276,21 @@ export const stopPipeline = async (
 /** The datasets of the version that is deployed. A pipeline that was never deployed has none, and the answer is 409. */
 export const graphQuery = (ws: string, pipeline: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "graph"] as const,
-  queryFn: async (): Promise<Schemas["PipelineGraph"]> =>
+  queryFn: readOf<Schemas["PipelineGraph"]>(ws, async () =>
     body(await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/graph", { params: { path: { ws, pipeline } } })),
+  ),
 });
 
 /** What happened in the runs of the last 30 days, newest first, a page at a time. */
 export const eventsQuery = (ws: string, pipeline: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "events"] as const,
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
+  queryFn: readOf(ws, async (pageParam) =>
     body(
       await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/events", {
         params: { path: { ws, pipeline }, query: { page_size: 200, ...(pageParam ? { page_token: pageParam } : {}) } },
       }),
     ),
+  ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
 });
@@ -260,8 +298,9 @@ export const eventsQuery = (ws: string, pipeline: string) => ({
 /** What starts the pipeline besides a person. */
 export const triggersQuery = (ws: string, pipeline: string) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "triggers"] as const,
-  queryFn: async (): Promise<Schemas["PipelineTriggers"]> =>
+  queryFn: readOf<Schemas["PipelineTriggers"]>(ws, async () =>
     body(await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/triggers", { params: { path: { ws, pipeline } } })),
+  ),
 });
 
 /** Replaces every trigger of the pipeline. */

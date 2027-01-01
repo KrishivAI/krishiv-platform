@@ -215,6 +215,36 @@ test.describe("a pipeline", () => {
     await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
   });
 
+  for (const status of [403, 404])
+    test(`a pipeline read before is not shown again after a ${status}, nor when a later read fails otherwise`, async ({
+      page,
+    }) => {
+      const overrides: Overrides = {};
+      const stubs = await open(page, LIST, overrides);
+      await page.getByRole("table").getByRole("link", { name: "orders_daily" }).click();
+      const head = page.getByRole("heading", { level: 1 });
+      await expect(head).toHaveText("orders_daily");
+      await stubs.settled();
+
+      const no = refusal(status, "KRISHIV_REFUSED", "Refused.");
+      const all = ["", "/updates", "/versions", "/graph", "/events", "/triggers", "/plan"];
+      for (const rest of all) overrides[`GET ${ONE}${rest}`] = no;
+      overrides[`GET ${PIPELINES}`] = no;
+      await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await expect(head).not.toHaveText("orders_daily");
+      await expect(page.getByText("orders_daily")).toHaveCount(0);
+      await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
+
+      const down = refusal(503, "KRISHIV_UNAVAILABLE", "Not now.");
+      for (const rest of all) overrides[`GET ${ONE}${rest}`] = down;
+      overrides[`GET ${PIPELINES}`] = down;
+      await page.clock.setFixedTime(new Date(Date.parse(NOW) + 120_000));
+      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await stubs.settled();
+      await expect(page.getByText("orders_daily")).toHaveCount(0);
+    });
+
   test("one that a project manages can only be read", async ({ page }) => {
     await open(page, `${LIST}/pl_devices`);
     await expect(page.getByText("Managed by a project")).toBeVisible();
