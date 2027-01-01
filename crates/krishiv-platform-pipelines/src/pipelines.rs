@@ -74,6 +74,7 @@ const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.mo
      LEFT JOIN principals o ON o.org_id = p.org_id AND o.id = p.owner_principal";
 
 pub(crate) const VERSION_SELECT: &str = "SELECT v.id, v.number, v.state, v.source, v.files, v.created_by, c.kind, c.name, \
+     v.engine_version::bigint AS engine_version, \
      (extract(epoch FROM v.created_at) * 1000000)::bigint AS created_us \
      FROM pipeline_versions v LEFT JOIN principals c ON c.org_id = v.org_id AND c.id = v.created_by \
      WHERE v.pipeline_id = $1";
@@ -1228,10 +1229,12 @@ pub(crate) fn version_of(row: &PgRow) -> Result<PipelineVersion, ApiError> {
     let number = number_of(row.try_get("number").map_err(sql_error)?)?;
     let by: Uuid = row.try_get("created_by").map_err(sql_error)?;
     let kind: Option<String> = row.try_get("kind").map_err(sql_error)?;
+    let engine: Option<i64> = row.try_get("engine_version").map_err(sql_error)?;
     Ok(PipelineVersion {
         id: PipelineVersionId::from_uuid(row.try_get("id").map_err(sql_error)?).to_string(),
         number,
         state: row.try_get("state").map_err(sql_error)?,
+        engine_version: engine.and_then(|version| u64::try_from(version).ok()),
         source: row.try_get("source").map_err(sql_error)?,
         created_by: principal(by, kind.as_deref(), row.try_get("name").map_err(sql_error)?),
         created_at: time_text(row.try_get("created_us").map_err(sql_error)?)?,

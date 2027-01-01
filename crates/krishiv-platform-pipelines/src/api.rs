@@ -114,6 +114,11 @@ pub struct PipelineVersion {
     /// the deploy ended without it, `live`, `superseded` by a later one, or `diverged` when the engine has another
     /// version than the one deployed here.
     pub state: String,
+    /// The engine's version that this one was deployed as, also while its deploy is not finished; absent when the engine is
+    /// not known to have it. The `compared_with` of a plan names the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub engine_version: Option<u64>,
     /// What saved it: `console`, `api`, or `rath:<project>@<version>`.
     pub source: String,
     /// Who saved it.

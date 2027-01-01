@@ -1,7 +1,6 @@
 {
   "tabGraph": "Graph",
   "tabEvents": "Events",
-  "tabSchedule": "Schedule",
   "tabDatasets": "Datasets",
   "runViews": "Views of this run",
   "graphLabel": "Datasets of this pipeline and what they read",
@@ -49,10 +48,6 @@
   "awaitingOwnerNote": "This pipeline has a new owner. Nothing starts a run until the owner resumes it.",
   "pauseFailed": "The pipeline could not be paused",
   "resumeFailed": "The pipeline could not be resumed",
-  "nextRun": "Next run",
-  "nextRunNone": "None planned",
-  "nextRunPaused": "None while paused",
-  "nextRunLag": "By target lag",
   "scheduleIntro": "Each run brings all datasets up to date, with the rights of the owner.",
   "scheduleNotDeployed": "Nothing starts a run before a version is deployed.",
   "scheduleNone": "Only people start this pipeline.",

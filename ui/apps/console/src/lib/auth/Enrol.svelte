@@ -3,12 +3,12 @@
 <!-- The forced second step: a restricted session adds a passkey or a one-time code before any other
      page, at setup, after an invitation and at a sign-in that finds none. These are the only routes such a session
      may call (rule 2): `POST /api/v1/me/credentials/passkey:begin|finish` or `…/totp:begin|finish`, each `:finish`
-     naming its `:begin`'s `challenge_id`. The first enrolment's ten recovery codes are shown once. `kind` is the
-     choice the page already asked for; without it this asks. A `401` from a `:begin` means the session is gone (the
+     naming its `:begin`'s `challenge_id`. The first enrolment's ten recovery codes are shown once. `kind` is the only
+     kind the install allows; without it the person picks one of the two, which starts it. A `401` from a `:begin` means the session is gone (the
      window ended): `onSessionEnded` takes the person back to sign in, since every retry here would fail alike.
-     `steps` (setup, a three-page flow) puts "Step 2 of 3" and "Step 3 of 3" above the titles. While this release
+     While this release
      serves no one-time codes (`served.ts`), a passkey is the only second step: no choice, no recovery codes (the
-     server's are not shown, since nothing takes them), a two-page setup, and one line on getting back in after a
+     server's are not shown, since nothing takes them), and one line on getting back in after a
      lost passkey; a browser without passkeys is told to use one that has them. `app` is whether this install takes an
      authenticator app now (`authenticator_app` of the sign-in methods); without one a passkey is the only choice. -->
 <script lang="ts">
@@ -18,7 +18,9 @@
   import * as m from "#lib/i18n/gen/auth.ts";
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import ListRow from "#lib/ui/ListRow.svelte";
   import AuthHead from "./AuthHead.svelte";
+  import AuthNotice from "./AuthNotice.svelte";
   import { begin, enrolPasskey, otpauthUri, SessionEnded } from "./ceremony";
   import type { Credential } from "./errors";
   import FormError from "./FormError.svelte";
@@ -33,16 +35,16 @@
     kind: chosen,
     onDone,
     onSessionEnded,
-    steps = false,
     app = true,
-  }: { kind?: Kind; onDone: () => void; onSessionEnded: () => void; steps?: boolean; app?: boolean } = $props();
+  }: { kind?: Kind; onDone: () => void; onSessionEnded: () => void; app?: boolean } = $props();
 
   const canPasskey = passkeysAvailable();
   const apps = AUTHENTICATOR_APP_SERVED && untrack(() => app);
-  // A page passes `passkey` when the person chose it (only offered where the browser can) or when the install allows
-  // nothing else (`passkey_only`, rule 3). On a browser without passkeys the second case cannot go on: say so.
+  // A page passes `passkey` when the install allows nothing else (`passkey_only`, rule 3). A browser without passkeys
+  // cannot go on then: say so.
   const passkeyNeeded = (untrack(() => chosen) === "passkey" || !apps) && !canPasskey;
-  let kind: Kind = $state(apps && (untrack(() => chosen) === "totp" || !canPasskey) ? "totp" : "passkey");
+  // What the one button starts, where there is no choice.
+  const only: Kind = apps && (untrack(() => chosen) === "totp" || !canPasskey) ? "totp" : "passkey";
   let stage: "choose" | "code" | "codes" = $state("choose");
   let enrolment: Enrolment | undefined = $state();
   let code = $state("");
@@ -51,7 +53,6 @@
   let copied = $state(false);
   let error: unknown = $state(undefined);
   let failedWith: Credential = $state("passkey");
-  const second = $derived(steps ? (RECOVERY_CODES_SERVED ? m.stepSecond() : m.stepSecondOfTwo()) : undefined);
   // The app's address, only when it is an otpauth: one (anything else is not shown as a link).
   const appUri = $derived.by(() => {
     try {
@@ -81,8 +82,8 @@
     else onDone();
   }
 
-  function start(event: SubmitEvent) {
-    event.preventDefault();
+  function start(kind: Kind) {
+    if (busy) return;
     if (kind === "passkey") {
       void step("passkey", async () => enrolled(await enrolPasskey()));
     } else {
@@ -115,7 +116,7 @@
 </script>
 
 {#if stage === "codes"}
-  <AuthHead title={m.codesTitle()} step={steps ? m.stepCodes() : undefined} lead={m.codesBody()} />
+  <AuthHead title={m.codesTitle()} lead={m.codesBody()} />
   <ul class="auth-codes mono" aria-label={m.codesTitle()}>
     {#each codes as c (c)}<li>{c}</li>{/each}
   </ul>
@@ -124,7 +125,7 @@
   </button>
   <button class="k-btn k-btn--primary" type="button" onclick={onDone}>{m.codesDone()}</button>
 {:else if stage === "code" && enrolment}
-  <AuthHead title={m.enrolTitle()} step={second} lead={m.totpBody()} />
+  <AuthHead title={m.enrolTitle()} lead={m.totpBody()} />
   <div class="k-field">
     <span class="k-label">{m.totpKey()}</span>
     <code class="k-code auth-secret">{enrolment.secret}</code>
@@ -137,7 +138,7 @@
     <Field label={m.codeLabel()} id="enrol-code">
       {#snippet control(at)}<input
           {...at}
-          class="k-input"
+          class="k-input auth-digits"
           bind:value={code}
           inputmode="numeric"
           autocomplete="one-time-code"
@@ -147,28 +148,20 @@
     <button class="k-btn k-btn--primary" disabled={busy}>{m.next()}</button>
   </form>
 {:else if passkeyNeeded}
-  <AuthHead title={m.enrolTitle()} step={second}>
-    <p role="alert">{apps ? m.passkeyNeeded() : m.passkeyRequired()}</p>
-  </AuthHead>
+  <AuthHead title={m.enrolTitle()} />
+  <AuthNotice title={m.noPasskeyTitle()} line={apps ? m.passkeyNeeded() : m.passkeyRequired()} />
+{:else if !chosen && canPasskey && apps}
+  <AuthHead title={m.enrolTitle()} lead={m.enrolBody()} />
+  <ul class="k-list">
+    <ListRow icon="key" name={m.enrolPasskey()} line={m.enrolPasskeyLine()} onselect={() => start("passkey")} />
+    <ListRow icon="lock" name={m.enrolTotp()} line={m.enrolTotpLine()} onselect={() => start("totp")} />
+  </ul>
 {:else}
-  <AuthHead title={m.enrolTitle()} step={second} lead={apps ? m.enrolBody() : m.enrolPasskeyBody()}>
-    {#if !AUTHENTICATOR_APP_SERVED}<p class="muted">{m.recoverHow()}</p>{/if}
+  <AuthHead title={m.enrolTitle()} lead={only === "passkey" ? m.enrolPasskeyBody() : m.enrolBody()}>
+    {#if !AUTHENTICATOR_APP_SERVED}<p>{m.recoverHow()}</p>{/if}
   </AuthHead>
-  <form class="stack" onsubmit={start}>
-    {#if !chosen && canPasskey && apps}
-      <fieldset class="auth-choice">
-        <legend class="k-label">{m.enrolLegend()}</legend>
-        <label class="k-check">
-          <input type="radio" name="second-step" bind:group={kind} value="passkey" />{m.enrolPasskey()}
-        </label>
-        <label class="k-check">
-          <input type="radio" name="second-step" bind:group={kind} value="totp" />{m.enrolTotp()}
-        </label>
-      </fieldset>
-    {/if}
-    <button class="k-btn k-btn--primary" disabled={busy}>
-      {#if kind === "passkey"}<Icon name="lock" />{m.addPasskey()}{:else}{m.next()}{/if}
-    </button>
-  </form>
+  <button class="k-btn k-btn--primary" type="button" disabled={busy} onclick={() => start(only)}>
+    {#if only === "passkey"}<Icon name="key" />{m.addPasskey()}{:else}{m.next()}{/if}
+  </button>
 {/if}
 {#if error !== undefined}<FormError {error} credential={failedWith} />{/if}

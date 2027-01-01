@@ -6,17 +6,17 @@ import type { QueryClient } from "@tanstack/svelte-query";
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
-import * as m from "#lib/i18n/gen/frame.ts";
+import * as user from "#lib/i18n/gen/usermenu.ts";
 import { applyTheme, asTheme, type Theme } from "#lib/theme.ts";
 
 export function themeLabel(t: Theme): string {
   switch (t) {
     case "light":
-      return m.themeLight();
+      return user.themeLight();
     case "dark":
-      return m.themeDark();
+      return user.themeDark();
     default:
-      return m.themeSystem();
+      return user.themeSystem();
   }
 }
 

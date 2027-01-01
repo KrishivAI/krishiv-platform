@@ -25,7 +25,11 @@ function rank(task: RunTask, cause: string | undefined): number {
 /** The tasks of a run, the task that broke it first, then other failures, running tasks and the rest by name. */
 export function runTasks(attempts: readonly Attempt[]): RunTask[] {
   const byKey = new Map<string, Attempt[]>();
-  for (const a of attempts) byKey.set(a.task_key, [...(byKey.get(a.task_key) ?? []), a]);
+  for (const a of attempts) {
+    const of = byKey.get(a.task_key);
+    if (of) of.push(a);
+    else byKey.set(a.task_key, [a]);
+  }
   const tasks = [...byKey].flatMap(([key, of]) => {
     const sorted = of.sort(newestFirst);
     const latest = sorted[0];

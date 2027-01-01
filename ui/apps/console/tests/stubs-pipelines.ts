@@ -73,7 +73,12 @@ export const version = (
   ...extra,
 });
 
-export const VERSIONS = [version(3, "saved"), version(2, "live"), version(1, "superseded")];
+/** The engine counts its own versions: 40 and 41 are numbers 1 and 2 here. */
+export const VERSIONS = [
+  version(3, "saved"),
+  version(2, "live", { engine_version: 41 }),
+  version(1, "superseded", { engine_version: 40 }),
+];
 
 const OLD_FILES: Schemas["PipelineFile"][] = [
   { path: "spark-pipeline.yml", content: PROJECT_TEXT },
@@ -101,12 +106,13 @@ const dataset = (
 export const PLAN: Schemas["PipelinePlan"] = {
   version: 3,
   fingerprint: "fp-1",
-  compared_with: 2,
+  // A version of the engine, which counts its own.
+  compared_with: 41,
   datasets: [
     dataset("main.sales.orders_raw", "unchanged", { reads: ["main.sales.orders"] }),
     dataset("main.sales.orders_new", "added"),
     dataset("main.sales.orders_by_day", "definition_changed", {
-      reasons: ["The query changed."],
+      reasons: ["The query changed"],
       reads: ["main.sales.orders_raw"],
       decisions: ["keep", "full_refresh"],
       full_refresh_may_lose_data: true,
@@ -223,7 +229,7 @@ export const EVENTS: Schemas["PipelineEvent"][] = [
     "main.sales.orders_new",
   ),
   event("run_3", 4, "2026-11-28T06:13:10Z", "dataset_state", { state: "completed" }, "main.sales.orders_raw"),
-  event("run_3", 3, "2026-11-28T06:12:09Z", "full_refresh", { reason: "The query changed." }, "main.sales.orders_raw"),
+  event("run_3", 3, "2026-11-28T06:12:09Z", "full_refresh", { reason: "The query changed" }, "main.sales.orders_raw"),
   event("run_3", 2, "2026-11-28T06:12:04Z", "started"),
   event("run_3", 1, "2026-11-28T06:12:00Z", "queued"),
 ];

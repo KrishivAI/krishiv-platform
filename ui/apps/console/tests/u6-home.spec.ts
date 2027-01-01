@@ -8,15 +8,15 @@ import { pageGates } from "./page-gates";
 
 pageGates([
   // The two charts come last: their dashboard is read first, and their code is loaded for them.
-  { path: "/w/acme", ready: "Home", controls: 26, part: ".db-panel >> nth=1", overrides: BUSY_HOME },
+  { path: "/w/acme", ready: "Home", controls: 27, part: ".db-panel >> nth=1", overrides: BUSY_HOME },
   {
     path: "/w/acme?state=first-day", // the query only names the state in the titles
     ready: "Home",
-    controls: 14,
+    controls: 15,
     part: "#home-after",
     overrides: FIRST_DAY,
   },
-  { path: "/w/acme?state=invited", ready: "Home", controls: 9, part: "main h2 >> nth=0", overrides: INVITED },
+  { path: "/w/acme?state=invited", ready: "Home", controls: 10, part: "main h2 >> nth=0", overrides: INVITED },
   // First run: three steps left, each with its name as a button, the first one open with the MCP commands; help and a menu in the head.
   ...(ONBOARDING_SERVED
     ? [

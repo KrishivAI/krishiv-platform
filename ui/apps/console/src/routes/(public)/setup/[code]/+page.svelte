@@ -7,7 +7,7 @@
      organization and you its first person. A `400` names the refused field in `details` (setup.rs: the organization's
      name a setup link needs, a name or address out of shape, the password): its sentence goes under that field, which
      takes focus; only a refusal that names none of the form's fields shows the sentence under the form. The form is
-     `novalidate`: an empty field gets the console's sentence under it (every one, not the browser's first only). The session it opens is restricted, so the second step chosen on the form is enrolled
+     `novalidate`: an empty field gets the console's sentence under it (every one, not the browser's first only). The session it opens is restricted, so a second step is added
      next, then the console. A used or expired link cannot tell which happened, so it offers both: sign in if you
      already set up with it, or run the command for a new link. A link that ends while its form is open keeps the form
      and what was typed: the ended-link sentence goes above it and the button is disabled (also when a refetch, on
@@ -26,11 +26,12 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import AuthCard from "#lib/auth/AuthCard.svelte";
   import AuthHead from "#lib/auth/AuthHead.svelte";
+  import AuthNotice from "#lib/auth/AuthNotice.svelte";
   import { tooLong, tooShort } from "#lib/auth/password.ts";
   import Enrol from "#lib/auth/Enrol.svelte";
   import FormError from "#lib/auth/FormError.svelte";
   import { stageOf, type Stage } from "#lib/auth/flow.ts";
-  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
+  import { AUTHENTICATOR_APP_SERVED } from "#lib/auth/served.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -42,7 +43,6 @@
   import { sessionEndedHref } from "#lib/nav.ts";
   import { forgetSetupRedirects } from "#lib/prefs.ts";
   import Field from "#lib/ui/Field.svelte";
-  import Icon from "#lib/ui/Icon.svelte";
 
   const SOON_MS = 5 * 60_000;
   const code = $derived(page.params.code ?? "");
@@ -88,21 +88,19 @@
   const expiry = $derived.by(() => {
     const at = link.data?.expires_at;
     if (!at || msLeft === undefined || msLeft === 0) return undefined;
-    if (msLeft < SOON_MS) return recover ? m.recoverExpiresSoon() : m.expiresSoon();
+    if (msLeft < SOON_MS) return m.expiresSoon();
     const when = new Date(at);
     const day = (d: Date) => new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "short" }).format(d);
     const style: Intl.DateTimeFormatOptions =
       day(when) === day(new Date(now)) ? { timeStyle: "short" } : { dateStyle: "medium", timeStyle: "short" };
     const time = new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), ...style }).format(when);
-    return recover ? m.recoverExpiresAt({ time }) : m.expiresAt({ time });
+    return m.expiresAt({ time });
   });
 
   let organization = $state("");
   let name = $state("");
   let email = $state("");
   let password = $state("");
-  let choice: "passkey" | "totp" = $state("passkey");
-  const second = $derived(!apps ? "passkey" : passkeysAvailable() ? choice : "totp");
   let tried = $state(false);
   let busy = $state(false);
   let error: unknown = $state(undefined);
@@ -222,57 +220,36 @@
 <svelte:head><title>{title} · {frame.productName()}</title></svelte:head>
 <AuthCard>
   {#if stage?.kind === "enrol"}
-    <Enrol kind={second} app={apps} steps onDone={home} onSessionEnded={signInAgain} />
+    <Enrol kind={apps ? undefined : "passkey"} app={apps} onDone={home} onSessionEnded={signInAgain} />
   {:else if stage !== undefined && stage.kind !== "signed_in"}
-    <h1>{title}</h1>
-    <p role="alert">{auth.unknownStep()}</p>
+    <AuthHead {title} />
+    <AuthNotice title={auth.unknownStep()} line={auth.unknownStepLine()} />
   {:else if link.isPending || methods.isPending}
-    <h1>{title}</h1>
+    <AuthHead {title} />
     <Loading stage={m.loading()} />
   {:else if usedOnSend || (gone && !opened) || (ended && !opened && !link.isError)}
-    <h1>{title}</h1>
-    <div class="k-callout k-callout--warn" role="alert">
-      <Icon name="warn" />
-      <div>
-        <strong>{m.expiredTitle()}</strong>
-        <p>{recover ? m.recoverExpiredBody() : m.expiredBody()}</p>
-      </div>
+    <div role="alert">
+      <AuthHead title={m.expiredTitle()} lead={m.expiredLead()} />
+      <p>{recover ? m.recoverExpiredBody() : m.expiredBody()}</p>
     </div>
     <a class="k-btn k-btn--primary" href={resolve("/(public)/login")}>{m.signIn()}</a>
   {:else if link.isError && !(gone && opened)}
-    <h1>{title}</h1>
+    <AuthHead {title} />
     <ErrorState error={link.error} onRetry={() => link.refetch()} />
   {:else if methods.data === undefined}
-    <h1>{title}</h1>
+    <AuthHead {title} />
     <ErrorState error={methods.error} onRetry={() => methods.refetch()} />
   {:else if !usable}
-    <h1>{title}</h1>
-    <p role="alert">{m.otherKind()}</p>
+    <AuthHead {title} />
+    <AuthNotice title={m.otherKind()} line={m.otherKindLine()} />
   {:else}
-    <AuthHead
-      {title}
-      step={RECOVERY_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()}
-      lead={recover ? m.recoverBody() : undefined}
-    >
-      {#if expiry}<p class="muted">{expiry}</p>{/if}
-    </AuthHead>
-    {#if noPasskey}<p class="k-callout k-callout--warn" role="alert">{auth.passkeyRequired()}</p>{/if}
+    <AuthHead {title}><p>{recover ? m.recoverBody() : m.lead()} {expiry}</p></AuthHead>
+    {#if noPasskey}<AuthNotice tone="warn" title={auth.noPasskeyTitle()} line={auth.passkeyRequired()} />{/if}
     {#if closed}
-      <div class="k-callout k-callout--warn" role="alert">
-        <Icon name="warn" />
-        <div>
-          <strong>{m.expiredTitle()}</strong>
-          <p>{recover ? m.recoverExpiredBody() : m.expiredBody()}</p>
-        </div>
-      </div>
+      <AuthNotice tone="warn" title={m.expiredTitle()} line={recover ? m.recoverExpiredBody() : m.expiredBody()} />
     {/if}
     <form class="stack" novalidate onsubmit={submit}>
-      {#if !recover}<Field
-          label={m.organization()}
-          id="organization"
-          help={m.organizationHelp()}
-          error={msgs.organization}
-        >
+      {#if !recover}<Field label={m.organization()} id="organization" error={msgs.organization}>
           {#snippet control(at)}
             <input {...at} class="k-input" autocomplete="organization" bind:value={organization} required />
           {/snippet}
@@ -287,32 +264,28 @@
           <input {...at} class="k-input" type="email" autocomplete="username" bind:value={email} required />
         {/snippet}
       </Field>
-      <Field label={auth.password()} id="password" help={auth.passwordHelp()} error={msgs.password}>
+      <Field label={auth.choosePassword()} id="password" hint={auth.passwordHelp()} error={msgs.password}>
         {#snippet control(at)}
           <input {...at} class="k-input" type="password" autocomplete="new-password" bind:value={password} required />
         {/snippet}
       </Field>
-      {#if passkeysAvailable() && apps}
-        <fieldset class="auth-choice auth-choice--framed">
-          <legend class="k-label">{auth.enrolLegend()}</legend>
-          <label class="k-check">
-            <input type="radio" name="second-step" bind:group={choice} value="passkey" />{auth.enrolPasskey()}
-          </label>
-          <label class="k-check">
-            <input type="radio" name="second-step" bind:group={choice} value="totp" />{auth.enrolTotp()}
-          </label>
-          <p class="help">{auth.enrolCodesNote()}</p>
-        </fieldset>
-      {/if}
       <button class="k-btn k-btn--primary" disabled={busy || closed || noPasskey}>{m.submit()}</button>
     </form>
     {#if error instanceof ApiError && error.status === 409 && !closed}
       <!-- A 409 is an address someone has, or a link that no longer fits the install; the server says which only in
            English, so one sentence names both and what to do. -->
-      <p class="k-callout k-callout--warn" role="alert">{recover ? m.recoverConflict() : m.conflict()}</p>
+      <AuthNotice
+        tone="warn"
+        title={recover ? m.recoverConflict() : m.conflict()}
+        line={recover ? m.recoverConflictLine() : m.conflictLine()}
+      />
     {:else if error !== undefined && refused === undefined && !closed}
-      <FormError {error} invalid={recover ? m.recoverInvalid() : m.invalid()} />
+      <FormError
+        {error}
+        invalid={recover
+          ? { title: m.recoverInvalid(), line: m.recoverInvalidLine() }
+          : { title: m.invalid(), line: m.invalidLine() }}
+      />
     {/if}
   {/if}
-  {#snippet foot()}<p>{recover ? auth.recoverHow() : m.ssoLater()}</p>{/snippet}
 </AuthCard>

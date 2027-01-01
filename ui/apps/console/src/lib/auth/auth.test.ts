@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import { begin, httpsUrl, otpauthUri, SessionEnded, UnsafeAddress } from "./ceremony";
 import { normalizeUserCode } from "./device-code";
-import { signInError, supportIdOf, waitMinutes } from "./errors";
+import { signInError, signInProblem, supportIdOf, waitMinutes } from "./errors";
 import { offered, stageOf } from "./flow";
 import { tooLong, tooShort } from "./password";
 import { innerOptions, PasskeyCancelled, passkeysAvailable } from "./webauthn";
@@ -36,7 +36,9 @@ describe("stageOf", () => {
 
 describe("signInError", () => {
   it("says the same for an unknown name and a wrong password", () => {
-    expect(signInError(err(401))).toBe("That email and password do not match an account here.");
+    expect(signInError(err(401))).toBe(
+      "The email or the password is not right. After too many tries you have to wait a few minutes.",
+    );
     expect(signInError(err(401), "code")).toBe(
       "That code did not work. Codes change every 30 seconds, so type the one your app shows now.",
     );
@@ -55,7 +57,8 @@ describe("signInError", () => {
   });
 
   it("covers a bad field, a closed passkey prompt and anything else", () => {
-    expect(signInError(err(400), "password", "The page's own sentence.")).toBe("The page's own sentence.");
+    const page = { title: "The page's own words" };
+    expect(signInProblem(err(400), "password", page)).toBe(page);
     expect(signInError(err(400))).toBe("That did not work. Try again.");
     expect(signInError(err(400), "code")).toBe(signInError(err(401), "code"));
     expect(signInError(err(400), "recovery")).toBe(signInError(err(401), "recovery"));
@@ -63,7 +66,7 @@ describe("signInError", () => {
     expect(signInError(new PasskeyCancelled())).toBe("The passkey prompt was closed. Try again, or use another way.");
     expect(signInError(err(503))).toBe("This could not be done right now. Try again in a moment.");
     expect(signInError(err(409))).toBe("That did not work. Try again.");
-    expect(signInError(err(409), "password", undefined, "Sign in instead.")).toBe("Sign in instead.");
+    expect(signInProblem(err(409), "password", undefined, page)).toBe(page);
     expect(signInError(new TypeError("network"))).toBe("That did not work. Try again.");
   });
 

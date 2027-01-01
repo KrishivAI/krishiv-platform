@@ -47,7 +47,7 @@ export const NEW_MENU: readonly NewEntry[] = [
   { create: "table", path: "/catalog/__new-table", takes: "into" },
   { create: "catalog", path: "/catalog?new=catalog" },
   { create: "connection", path: "/catalog/__connect" },
-  { create: "job", path: "/jobs/new", takes: "from" },
+  { create: "job", path: "/jobs?new=job", takes: "from" },
   { create: "pipeline", path: "/pipelines?new=pipeline", takes: "from" },
   { create: "alert", path: "/alerts/new", takes: "from" },
 ];

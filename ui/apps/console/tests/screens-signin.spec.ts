@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pictures of the sign-in, setup, invitation and device pages: see `page-pictures.ts`.
-import { NOW, setupLink } from "./stubs";
+import { ERROR } from "./auth-helpers";
+import { AUTH_METHODS, NOW, setupLink } from "./stubs";
 import { pagePictures } from "./page-pictures";
 
 pagePictures([
@@ -13,6 +14,15 @@ pagePictures([
     overrides: { "GET /api/v1/org/workspaces": { json: { items: [] } } },
   },
   { name: "login", path: "/login", ready: "Sign in" },
+  // No provider: the form stands there, and the note is that of a session that ended.
+  {
+    name: "login-password",
+    path: "/login?session=out",
+    ready: "Sign in",
+    overrides: { "GET /api/v1/auth/methods": { json: { ...AUTH_METHODS, oidc: [], passkey: true } } },
+  },
+  { name: "login-not-added", path: "/login?error=not_added", ready: "You have no access yet" },
+  { name: "enrol", path: "/enrol", ready: "Add a second step" },
   {
     name: "setup",
     path: "/setup/c0de",
@@ -35,8 +45,14 @@ pagePictures([
   {
     name: "invite",
     path: "/invite/c0de",
-    ready: "You were added to Acme",
+    ready: "Join Acme",
     reads: ["/api/v1/auth/invitations/c0de"],
+  },
+  {
+    name: "invite-gone",
+    path: "/invite/c0de",
+    ready: "This link no longer works",
+    overrides: { "GET /api/v1/auth/invitations/c0de": { status: 404, json: ERROR("not_found") } },
   },
   {
     name: "authorize",
@@ -44,5 +60,5 @@ pagePictures([
     ready: "Let a program use a workspace as you?",
     reads: ["/api/v1/me/client-consent"],
   },
-  { name: "device", path: "/device?code=WDJB-MJHT", ready: "Confirm the sign-in from your terminal" },
+  { name: "device", path: "/device?code=WDJB-MJHT", ready: "Is this you?", at: "2026-11-28T18:22:00Z" },
 ]);

@@ -224,6 +224,26 @@ describe("failureLine", () => {
     expect(asked).toEqual([0, 2, 4]);
   });
 
+  it("is about the statement that started before it and has not finished, over all pages", async () => {
+    const said = (offset: number, more: object) => ({
+      offset,
+      line: JSON.stringify({ level: "info", message: "said", ...more }),
+    });
+    const first = said(1, { statement: 1, sql: "SELECT 1", query_id: "q_1" });
+    const over = said(2, { statement: 1, query_id: "q_1" });
+    const second = said(3, { statement: 2, sql: "SELECT 1/0", query_id: "q_2" });
+    const last = async (...pages: LogPage[]) => failureLine(OF, () => Promise.resolve(pages.shift()!));
+    expect(await last(page([first, over, second], 3), page([stored(4), error(5)], 5, true))).toMatchObject({
+      text: "error 5",
+      statement: 2,
+      sql: "SELECT 1/0",
+      queryId: "q_2",
+    });
+    // After the last statement, or before the first, it is about none.
+    expect((await last(page([first, over, error(5)], 5, true)))?.statement).toBeUndefined();
+    expect((await last(page([error(1), first], 5, true)))?.statement).toBeUndefined();
+  });
+
   it("gives up on a log that is too long, rather than name an earlier error", async () => {
     let reads = 0;
     const line = await failureLine(OF, async (_, after) => {

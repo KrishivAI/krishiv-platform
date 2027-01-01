@@ -7,7 +7,7 @@
 //! the member's token file holds a compute-internal token minted by the platform's `Signer`, and the listener
 //! checks it with the production verifier (`PlatformKeys` holding that signer's key), so the whole J6-E4 chain
 //! runs. Ignored by default; nightly's `real-engine` job runs it. By hand, run it with the engine `engine-version.toml`
-//! pins (0.3.2, the released binary, or a build with `--features server,catalog-iceberg-rest`), a database as the other
+//! pins (0.4.0, the released binary, or a build with `--features server,catalog-iceberg-rest`), a database as the other
 //! `platformd` tests take one, and `tpchgen-cli` on the path:
 //!
 //! ```text
@@ -39,8 +39,8 @@ use krishiv_platform_catalog::samples::bundle::DirBundle;
 use krishiv_platform_catalog::samples::install::install;
 use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
 use krishiv_platform_computes::statement_api::{
-    ConnectEngine, EngineFailure, NOT_BY_NAME, Progress, READ_ONLY, READ_ONLY_POSITION_MESSAGE,
-    StatementEngine, Submission, Submitted, Target,
+    ConnectEngine, EngineFailure, NOT_BY_NAME, Progress, READ_ONLY, StatementEngine, Submission,
+    Submitted, Target,
 };
 use krishiv_platform_engine_client::client::{ACT_AS_GROUPS, ACT_AS_USER};
 use krishiv_platform_engine_client::codec::ProstCodec;
@@ -935,29 +935,47 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
             log()
         );
     }
-    // The request's `catalog` and `schema`: engine 0.3.2 refuses the `USE` they need in a session that only reads
-    // (krishiv-engine #1281 allows it, after 0.3.2). When the pin moves to an engine with it, `catalog` alone
-    // succeeds and `catalog` with `schema` is KRISHIV_UNSUPPORTED_FEATURE ("Leave out `schema`").
+    // The request's `catalog` and `schema` are where a statement's short names are looked up, also in a session that
+    // only reads. Engine 0.3 refuses both.
     for (catalog, schema, text) in [
-        (Some("samples"), None, "SELECT count(*) FROM tpch.nation"),
+        (
+            Some("samples"),
+            None,
+            "SELECT assert_true(count(*) = 25) FROM tpch.nation",
+        ),
         (
             Some("samples"),
             None,
             "SELECT count(*) FROM samples.tpch.nation",
         ),
-        (Some("samples"), Some("tpch"), "SELECT count(*) FROM nation"),
+        (
+            Some("samples"),
+            Some("tpch"),
+            "SELECT assert_true(count(*) = 25) FROM nation",
+        ),
         (None, Some("default"), "SELECT 1"),
     ] {
         let end = run_at(authority, server, member, asha, text, catalog, schema).await?;
-        let Outcome::Refused(failure) = &end else {
-            return Err(format!("{catalog:?} {schema:?} {text}: {end:?}").into());
-        };
-        assert_eq!(
-            (failure.class.as_str(), failure.message.as_str()),
-            (READ_ONLY, READ_ONLY_POSITION_MESSAGE),
-            "{catalog:?} {schema:?} {text}: {end:?}"
+        assert!(
+            matches!(end, Outcome::Ended(Progress::Succeeded { .. })),
+            "{catalog:?} {schema:?} {text}: {end:?}\n{}",
+            log()
         );
     }
+    let end = run_at(
+        authority,
+        server,
+        member,
+        asha,
+        "SELECT 1",
+        Some("samples"),
+        Some("absent"),
+    )
+    .await?;
+    let Outcome::Refused(failure) = &end else {
+        return Err(format!("a schema that is not there: {end:?}").into());
+    };
+    assert_eq!(failure.class, "SCHEMA_NOT_FOUND", "{end:?}");
     // The same table's files by their path, which the member itself may read, are not the person's to read.
     let file = parquet_under(&lab.lake)?;
     for path in [file.as_path(), file.parent().unwrap_or(&file)] {
@@ -998,7 +1016,7 @@ async fn a_started_member_reads_the_sample_through_the_listener() -> TestResult 
 /// What a statement that may write needs from a member, on an engine as `platformd` configures it: the engine role of
 /// [`WRITES_GROUP`] and `option.write`. The group of every statement today cannot write, also in a session that is
 /// not read-only. The plain sessions here are this test's own: no production call opens one. `INSERT` into a declared
-/// catalog needs engine PR #1267 (0.4.0): the pinned 0.3.2 answers `KRISHIV_UNSUPPORTED_FEATURE`.
+/// catalog needs engine 0.4.0: 0.3 answers `KRISHIV_UNSUPPORTED_FEATURE`.
 #[tokio::test]
 #[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn only_the_writes_group_writes_and_only_through_the_workspace_s_catalog() -> TestResult {

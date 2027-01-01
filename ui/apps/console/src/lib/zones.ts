@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The time zones a schedule can be in, by today's names.
+import { timeZone } from "#lib/i18n/runtime.svelte.ts";
 
 /** ICU's legacy names that a browser lists in `Intl.supportedValuesOf("timeZone")`, by today's IANA name (tzdata
  * `backward`): a person in India looks for Asia/Kolkata, not Asia/Calcutta. The server takes either. */
@@ -29,6 +30,11 @@ const ZONE_NAMES: Record<string, string> = {
 /** A zone by its IANA name of today. */
 export function zoneName(zone: string): string {
   return ZONE_NAMES[zone] ?? zone;
+}
+
+/** The person's own zone, as the console shows its dates: the profile's, else the browser's. */
+export function ownZone(): string {
+  return zoneName(timeZone() ?? (Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC"));
 }
 
 /** The zones to choose from: the browser's, by today's names, sorted, with UTC first and `keep` (a saved schedule's

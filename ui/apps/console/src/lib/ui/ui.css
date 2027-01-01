@@ -947,11 +947,6 @@ code {
   opacity: 0.55;
   cursor: not-allowed;
 }
-.k-btn .kb {
-  font-family: var(--font-mono);
-  font-weight: 500;
-  font-size: 12px;
-}
 .k-spin {
   width: 16px;
   height: 16px;
@@ -1329,7 +1324,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   .k-filters-more {
     flex-basis: 100%;
   }
-  .k-filters-more:not(.open) {
+  .k-filters-more:not(.open),
+  .k-filters--set > :is(.k-filters-btn, .k-filters-more) {
     display: none;
   }
   .k-filter {
@@ -1498,7 +1494,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: -1px;
+  /* Inside the row: it scrolls sideways, so it cuts off what stands below it. */
+  bottom: 0;
   height: 2px;
   background: var(--accent);
   border-radius: 2px;
@@ -1655,9 +1652,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   font: 400 11px/14px var(--font-mono);
   color: var(--muted);
 }
-.k-grid thead th.has-ty {
-  height: 46px;
-}
 .k-grid tbody tr:hover td {
   background: var(--row-hover);
 }
@@ -1682,15 +1676,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-grid td.data,
 .k-grid td.num {
   font: var(--t-data);
-}
-.k-grid td.rn,
-.k-grid th.rn {
-  width: 1%;
-  color: var(--muted);
-  text-align: right;
-  font: 400 12px/20px var(--font-mono);
-  padding: 0 8px;
-  background: var(--bg-subtle);
 }
 .k-grid td .nul {
   color: var(--null);
@@ -1776,9 +1761,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     max-width: none;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .k-grid--cards td.rn {
-    display: none;
   }
 }
 /* A list as a table: the row's "…" menu is its last cell, `td.acts`. On a phone each row is two lines: the name
@@ -2297,11 +2279,27 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   text-decoration: none;
   overflow-wrap: anywhere;
 }
+.k-item button.name {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
 /* The whole row leads to the thing; what stands at its right is over it. */
 .k-item--link .name::after {
   content: "";
   position: absolute;
   inset: 0;
+}
+.k-item--link .name:focus-visible {
+  outline: none;
+}
+.k-item--link .name:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 .k-item--link:hover .name {
   text-decoration: underline;
@@ -2325,6 +2323,20 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 }
 .k-item div.end {
   position: relative;
+}
+/* On a phone the line takes the lines it needs: there is no window to make wider. */
+@media (max-width: 767px) {
+  .k-item .line {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+/* A list in a dialog goes by the dialog's width, not by the page's. */
+dialog .k-list {
+  container-type: inline-size;
+}
+dialog .sub + .k-list {
+  margin-top: var(--space-3);
 }
 /* The words of a button without a border end where the row ends. */
 .k-item div.end > .k-btn--ghost:last-child {
@@ -2810,129 +2822,69 @@ progress.k-heat::-webkit-progress-value {
   content: "  ";
 }
 
-/* From (the sign-in card), same provenance. The page is the visible viewport
-   (`dvh`: a phone's `vh` counts the browser bar as hidden, which pushed the card down). The free height is shared
-   1 : 1.3 above and below the card, so the block sits a little above the middle, where it reads as centred; a card
-   taller than the page gets no extra space. */
+/* The pages before sign-in: one column in the middle of the window, its top always at the same height, so nothing jumps
+   from one step to the next. */
 .auth {
   min-height: 100vh;
   min-height: 100dvh;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-template-rows: 1fr auto 1.3fr;
+  align-content: start;
   justify-items: center;
-  padding: var(--space-6) var(--space-4);
+  padding: 16vh var(--space-4) var(--space-8);
   background: var(--bg);
 }
-.auth > .auth-card {
-  grid-row: 2;
+@media (max-width: 767px) {
+  .auth {
+    padding-top: var(--space-8);
+  }
 }
 .auth-card {
-  width: min(440px, 100%);
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-}
-.auth-card .box {
-  grid-template-columns: minmax(0, 1fr);
+  width: min(360px, 100%);
 }
 .auth-card .brand {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
+  gap: var(--space-2);
+  margin-bottom: var(--space-8);
+  font-weight: 600;
 }
-.auth-card .brand .k-mark {
-  width: 34px;
-  height: 29px;
-}
-.auth-card .brand .k-btn {
-  width: var(--ctl-h);
-}
-.auth-card .brand b {
-  font: 900 22px/1 var(--font-display);
-  letter-spacing: -0.03em;
-  color: var(--text);
-  /* The line box centres the em box, and the word has ascenders and no descenders, so its ink sat ~1.8px above the
-     mark's middle; this puts the two ink centres on one line (measured at 4x). */
-  transform: translateY(0.08em);
-}
-.auth-card h1 {
-  font: var(--t-page-title);
-  letter-spacing: var(--t-page-title-track);
-}
-.auth-card .box {
-  padding: 24px;
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
+.auth-body {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
-.auth-card .k-btn {
+.auth-head {
+  margin-bottom: var(--space-2);
+}
+.auth-head h1 {
+  font: 600 28px/36px var(--font-display);
+}
+.auth-head p {
+  margin-top: var(--space-1);
+  color: var(--text-2);
+}
+.auth-card .k-input {
+  height: 44px;
+}
+.auth-body > .k-btn,
+.auth-body > form .k-btn {
   width: 100%;
+  height: auto;
+  min-height: 44px;
   white-space: normal;
   text-align: center;
-  line-height: 1.25;
 }
-
-/* An object page's head (icon, title, meta line, actions), two columns of panels, and a key-value list: the
-   compute and person pages. */
-.obj-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: var(--space-4);
+/* Another way stands closer to the button it is another way for. */
+.auth-body > :is(.k-btn, form) + .k-btn {
+  margin-top: calc(-1 * var(--space-2));
 }
-.obj-head .ic {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: var(--surface-2);
-  color: var(--text);
-  flex: none;
-}
-.obj-head h1 {
-  font: var(--t-page-title);
-  letter-spacing: var(--t-page-title-track);
+/* Where a sign-in comes from is read whole. */
+.auth-card .k-item .line {
   overflow-wrap: anywhere;
-}
-.obj-head .meta {
-  display: flex;
-  gap: 6px 16px;
-  flex-wrap: wrap;
-  align-items: center;
-  color: var(--muted);
-  margin-top: 4px;
-  font-size: 13px;
-}
-.obj-head .actions {
-  margin-left: auto;
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-@media (max-width: 767px) {
-  .obj-head .actions {
-    margin-left: 0;
-    width: 100%;
-  }
+  white-space: normal;
 }
 
-.cols2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-  align-items: start;
-}
-@media (max-width: 1023px) {
-  .cols2 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
 .kv {
   display: grid;
   grid-template-columns: auto 1fr;

@@ -15552,6 +15552,12 @@
             "$ref": "#/components/schemas/PipelinePrincipal",
             "description": "Who saved it."
           },
+          "engine_version": {
+            "description": "The engine's version that this one was deployed as, also while its deploy is not finished; absent when the engine is\nnot known to have it. The `compared_with` of a plan names the same.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "files": {
             "description": "Its files, ordered by path: only when one version is read, and only for a caller who may change the pipeline.",
             "items": {
@@ -18231,7 +18237,7 @@
         "description": "`POST /statements`'s body. Its `Debug` leaves the text out.",
         "properties": {
           "catalog": {
-            "description": "The session's current catalog. Engine 0.3.2 refuses a statement with it: name tables in full\n(`catalog.schema.table`).",
+            "description": "The session's current catalog, where `schema.table` is looked up. A compute on an engine before 0.4.0 refuses a\nstatement with it.",
             "type": [
               "string",
               "null"
@@ -18274,7 +18280,7 @@
             "type": "boolean"
           },
           "schema": {
-            "description": "The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.",
+            "description": "The session's current schema, where a table's name alone is looked up: a schema of `catalog`. A compute on an\nengine before 0.4.0 refuses a statement with it.",
             "type": [
               "string",
               "null"

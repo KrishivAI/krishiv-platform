@@ -12040,6 +12040,12 @@ export interface components {
             created_at: string;
             /** @description Who saved it. */
             created_by: components["schemas"]["PipelinePrincipal"];
+            /**
+             * Format: int64
+             * @description The engine's version that this one was deployed as, also while its deploy is not finished; absent when the engine is
+             *     not known to have it. The `compared_with` of a plan names the same.
+             */
+            engine_version?: number;
             /** @description Its files, ordered by path: only when one version is read, and only for a caller who may change the pipeline. */
             files?: components["schemas"]["PipelineFile"][];
             /** @description The number as text. */
@@ -13103,8 +13109,8 @@ export interface components {
         /** @description `POST /statements`'s body. Its `Debug` leaves the text out. */
         RunRequest: {
             /**
-             * @description The session's current catalog. Engine 0.3.2 refuses a statement with it: name tables in full
-             *     (`catalog.schema.table`).
+             * @description The session's current catalog, where `schema.table` is looked up. A compute on an engine before 0.4.0 refuses a
+             *     statement with it.
              */
             catalog?: string | null;
             /** @description The compute's name. */
@@ -13131,7 +13137,10 @@ export interface components {
              *     nothing.
              */
             read_only?: boolean;
-            /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
+            /**
+             * @description The session's current schema, where a table's name alone is looked up: a schema of `catalog`. A compute on an
+             *     engine before 0.4.0 refuses a statement with it.
+             */
             schema?: string | null;
             /** @description The statement. */
             text: string;

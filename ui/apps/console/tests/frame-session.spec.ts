@@ -111,7 +111,7 @@ test("a sign-out answered 401 (no session left) goes to the sign-in page", async
   await expect(page).toHaveURL(/\/login$/);
 });
 
-test("a 401 goes to /login with the page as next", async ({ page }) => {
+test("a 401 of someone who was in goes to /login with the page as next, which says so", async ({ page }) => {
   await stubApi(page, {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
       status: 401,
@@ -119,7 +119,8 @@ test("a 401 goes to /login with the page as next", async ({ page }) => {
     },
   });
   await page.goto("/w/acme?tab=x");
-  await expect(page).toHaveURL(/\/login\?next=%2Fw%2Facme%3Ftab%3Dx$/);
+  await expect(page).toHaveURL(/\/login\?next=%2Fw%2Facme%3Ftab%3Dx&session=out$/);
+  await expect(page.getByRole("status")).toContainText("You were signed out");
 });
 
 test("a restricted session's 403 opens the enrolment, then the page it came for", async ({ page }) => {
@@ -149,10 +150,10 @@ test("a restricted session's 403 opens the enrolment, then the page it came for"
   await answerWith(page, "POST", "/api/v1/me/credentials/passkey:finish", { status: 201, json: ENROLLED("passkey") });
   await page.goto("/w/acme?tab=x");
   await expect(page).toHaveURL(/\/enrol\?next=%2Fw%2Facme%3Ftab%3Dx$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up two-step sign-in");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Add a second step");
   // Enrolled, the session is full: the workspaces answer again.
   delete restricted["GET /api/v1/org/workspaces"];
-  await page.getByRole("button", { name: "Add passkey" }).click();
+  await page.getByRole("button", { name: /^Passkey/ }).click();
   await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme\?tab=x$/);
 });

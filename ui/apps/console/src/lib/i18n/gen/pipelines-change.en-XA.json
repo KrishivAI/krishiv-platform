@@ -1,0 +1,25 @@
+{
+  "see": "[Šéé ýöür çháñgé ····]",
+  "title": "[Yöür çháñgé ···]",
+  "lead": "[{name}, véršîöñ {number}, ñöt lîvé ýét. Ît rüñš áš {owner}. ······················]",
+  "leadLive": "[{name} rüñš áš {owner}. ········]",
+  "back": "[Báçk tö thé fîléš ·····]",
+  "putLive": "[Püt lîvé ··]",
+  "open": "[Šéé thé pîpélîñé ·····]",
+  "tables": "[Whát háppéñš tö thé tábléš ·········]",
+  "stays": "[Štáýš áš ît îš ····]",
+  "staysMore": {
+    "one": "[{count} möré táblé štáýš áš ît îš. ············]",
+    "other": "[{count} möré tábléš štáý áš théý áré. ·············]"
+  },
+  "rows": "[Thé röwš thát áré álréádý théré ···········]",
+  "keep": "[Kéép thé röwš öf {name} ········]",
+  "rebuild": "[Büîld {name} ágáîñ ······]",
+  "files": "[Whát çháñgéd ···]",
+  "filesSame": "[Thé fîléš áré thé šámé áš îñ thé lîvé véršîöñ. ·················]",
+  "filesUnknown": "[Thé éñgîñé háš á véršîöñ thát wáš ñöt déplöýéd fröm héré, šö îtš fîléš çáññöt bé çömpáréd. ··································]",
+  "readers": "[Whö réádš thîš táblé ······]",
+  "readersOf": "[Whö réádš {name} ·····]",
+  "readersNone": "[Ñö öthér táblé öf thîš pîpélîñé réádš ît. ···············]",
+  "readersNote": "[Öñlý thé tábléš öf thîš pîpélîñé áré lîštéd. Å šávéd qüérý, á dášhböárd ör á jöb máý réád ît töö. ·····································]"
+}

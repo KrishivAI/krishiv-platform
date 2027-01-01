@@ -8,7 +8,6 @@ register("pipelines-flow", { "en-XA": () => import("./pipelines-flow.en-XA.json"
 
 export const tabGraph = (): string => msg("pipelines-flow", "tabGraph", "Graph");
 export const tabEvents = (): string => msg("pipelines-flow", "tabEvents", "Events");
-export const tabSchedule = (): string => msg("pipelines-flow", "tabSchedule", "Schedule");
 export const tabDatasets = (): string => msg("pipelines-flow", "tabDatasets", "Datasets");
 export const runViews = (): string => msg("pipelines-flow", "runViews", "Views of this run");
 export const graphLabel = (): string => msg("pipelines-flow", "graphLabel", "Datasets of this pipeline and what they read");
@@ -56,10 +55,6 @@ export const stoppedNote = (): string => msg("pipelines-flow", "stoppedNote", "T
 export const awaitingOwnerNote = (): string => msg("pipelines-flow", "awaitingOwnerNote", "This pipeline has a new owner. Nothing starts a run until the owner resumes it.");
 export const pauseFailed = (): string => msg("pipelines-flow", "pauseFailed", "The pipeline could not be paused");
 export const resumeFailed = (): string => msg("pipelines-flow", "resumeFailed", "The pipeline could not be resumed");
-export const nextRun = (): string => msg("pipelines-flow", "nextRun", "Next run");
-export const nextRunNone = (): string => msg("pipelines-flow", "nextRunNone", "None planned");
-export const nextRunPaused = (): string => msg("pipelines-flow", "nextRunPaused", "None while paused");
-export const nextRunLag = (): string => msg("pipelines-flow", "nextRunLag", "By target lag");
 export const scheduleIntro = (): string => msg("pipelines-flow", "scheduleIntro", "Each run brings all datasets up to date, with the rights of the owner.");
 export const scheduleNotDeployed = (): string => msg("pipelines-flow", "scheduleNotDeployed", "Nothing starts a run before a version is deployed.");
 export const scheduleNone = (): string => msg("pipelines-flow", "scheduleNone", "Only people start this pipeline.");

@@ -4,10 +4,6 @@ description: "The console's Jobs pages: create a job, put it on a schedule, foll
 
 # Jobs
 
-> **Draft.** The Jobs pages are merged or in review, but the menu has no **Jobs** entry yet: a job's SQL task needs an
-> engine 0.4.0 or later, and this release is built against an earlier one. The pages open by address, for example
-> `/w/sales/jobs` for the workspace `sales`. A run started on an older engine fails.
-
 A job runs SQL tasks, in the order you give them, on a schedule or when somebody starts it. Each time it runs is a
 **run**, and each saved change of the job is a **version**. How the statements of a task run, and what a retry repeats,
 is in [SQL tasks](../reference/jobs/sql-tasks.md).

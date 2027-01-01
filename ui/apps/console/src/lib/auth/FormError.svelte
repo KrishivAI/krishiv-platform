@@ -1,26 +1,28 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A failed sign-in call under its form: one sentence (errors.ts), and the support id when it is not the person's
-     own mistake. Announced as an alert. `invalid` is the page's sentence for a `400` that names no field,
-     `taken` the one for a `409`. -->
+<!-- A failed sign-in call: what happened and what to do (errors.ts), and the support id when it is not the person's own
+     mistake. Announced as an alert. `invalid` is the page's words for a `400` that names no field, `taken` the ones for
+     a `409`. -->
 <script lang="ts">
   import SupportId from "#lib/states/SupportId.svelte";
-  import Icon from "#lib/ui/Icon.svelte";
-  import { signInError, supportIdOf, type Credential } from "./errors";
+  import AuthNotice from "./AuthNotice.svelte";
+  import { signInProblem, supportIdOf, type Credential, type Problem } from "./errors";
 
   let {
     error,
     credential = "password",
     invalid,
     taken,
-  }: { error: unknown; credential?: Credential; invalid?: string; taken?: string } = $props();
+  }: {
+    error: unknown;
+    credential?: Credential;
+    invalid?: Problem | undefined;
+    taken?: Problem | undefined;
+  } = $props();
   const supportId = $derived(supportIdOf(error));
+  const problem = $derived(signInProblem(error, credential, invalid, taken));
 </script>
 
-<div class="k-callout k-callout--err" role="alert">
-  <Icon name="err" />
-  <div>
-    <p>{signInError(error, credential, invalid, taken)}</p>
-    {#if supportId}<SupportId id={supportId} />{/if}
-  </div>
-</div>
+<AuthNotice title={problem.title} line={problem.line}>
+  {#if supportId}<SupportId id={supportId} />{/if}
+</AuthNotice>

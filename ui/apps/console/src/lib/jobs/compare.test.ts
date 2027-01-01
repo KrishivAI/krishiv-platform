@@ -148,6 +148,11 @@ describe("two definitions", () => {
       { field: "tasks.load.statements", a: ["SELECT 1"], b: ["SELECT 2"] },
     ]);
   });
+  test("a parameter of one side only that has the name of what every object has", () => {
+    const a = definition({ parameters: {} });
+    const b = definition({ parameters: { constructor: "1" } as unknown as Record<string, string> });
+    expect(definitionDifferences(a, b)).toEqual([{ field: "parameters.constructor", a: undefined, b: "1" }]);
+  });
   test("a task of one side only is one difference, and the order of the tasks is none", () => {
     const [load] = definition().tasks;
     const other = { key: "clean", kind: "sql", statements: ["SELECT 3"] } as Definition["tasks"][number];

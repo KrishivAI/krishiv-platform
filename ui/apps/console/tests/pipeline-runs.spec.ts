@@ -23,62 +23,136 @@ const refusal = (status: number, errorClass: string, message: string) => ({
   json: { error: { code: "refused", class: errorClass, message, details: {}, support_id: "stub-1" } },
 });
 
-const run = (page: Page) => page.getByRole("button", { name: "Run", exact: true });
+const update = (page: Page) => page.getByRole("button", { name: "Update now" });
 
-test.describe("the runs of a pipeline", () => {
+const isRun = (s: { method: string; request: { url(): string } }) =>
+  s.method === "POST" && s.request.url().endsWith(":run");
+
+test.describe("the updates of a pipeline", () => {
+  const updates = (page: Page) => page.getByRole("list", { name: "Updates of this pipeline" });
+
   test("lists them, and each opens its page", async ({ page }) => {
-    await open(page, `${PAGE}?tab=runs`);
-    const table = page.getByRole("region", { name: "Runs of this pipeline" });
-    const failed = table.getByRole("row").nth(1);
-    await expect(failed).toContainText("Failed");
-    await expect(failed).toContainText("Priya Shah");
-    await expect(failed).toContainText("All");
+    await open(page, PAGE);
+    const failed = updates(page).getByRole("listitem").first();
+    await expect(failed).toContainText("Failed after");
+    await expect(failed).toContainText("started by Priya Shah");
     await expect(failed.getByRole("link")).toHaveAttribute("href", `${PAGE}/runs/run_3`);
-    await expect(table.getByRole("row").nth(2)).toContainText("main.sales.orders_by_day");
-    await expect(page.locator(".k-facts > div", { hasText: "Last run" })).toContainText("Failed");
+    await expect(updates(page).getByRole("listitem").nth(1)).toContainText("1 table only");
   });
 
-  test("Run starts one and opens it", async ({ page }) => {
+  test("says which table broke the last update, why, and leads to it", async ({ page }) => {
+    await open(page, PAGE);
+    const broke = page.getByRole("region", { name: "main.sales.orders_new could not be updated" });
+    await expect(broke).toContainText("Division by zero");
+    await expect(broke.getByRole("link", { name: "See the update" })).toHaveAttribute("href", `${PAGE}/runs/run_3`);
+  });
+
+  test("a message the reader may not see is named as hidden", async ({ page }) => {
+    const hidden = { ...FAILED, error_message: undefined, error_message_withheld: true };
+    await open(page, PAGE, {
+      [`GET ${ONE}/updates`]: { json: { items: [hidden] } },
+      [`GET ${ONE}/updates/run_3`]: { json: hidden },
+    });
+    await expect(page.getByText(/^The message is hidden/)).toBeVisible();
+  });
+
+  test("shows five, then the others it read, then the next ones of the server", async ({ page }) => {
+    const many = (from: number, n: number) =>
+      Array.from({ length: n }, (_, i) => ({ ...CHOSEN, id: `run_${from + i}`, refreshes: undefined }));
+    await open(page, PAGE, {
+      [`GET ${ONE}/updates`]: [
+        { json: { items: many(100, 7), next_page_token: "older" } },
+        { json: { items: many(200, 2) } },
+      ],
+      [`GET ${ONE}/updates/run_100`]: { json: { ...CHOSEN, id: "run_100" } },
+    });
+    const more = page.getByRole("button", { name: "Show more" });
+    await expect(updates(page).getByRole("listitem")).toHaveCount(5);
+    await more.click();
+    await expect(updates(page).getByRole("listitem")).toHaveCount(7);
+    await more.click();
+    await expect(updates(page).getByRole("listitem")).toHaveCount(9);
+    await expect(more).toHaveCount(0);
+  });
+
+  test("Update now queues one, says so, and leads to it", async ({ page }) => {
     const stubs = await open(page, PAGE, { [`POST ${ONE}:run`]: { status: 202, json: RUNNING } });
-    await run(page).click();
-    await expect(page).toHaveURL(new RegExp(`${PAGE}/runs/run_4$`));
-    const sent = stubs.sent.find((s) => s.method === "POST" && s.request.url().endsWith(":run"));
+    await update(page).click();
+    await expect(page.getByRole("status").getByText("A new update is queued.")).toBeVisible();
+    const sent = stubs.sent.find(isRun);
     expect(sent?.request.postDataJSON()).toEqual({});
     expect(sent?.request.headers()["idempotency-key"]).toBeTruthy();
+    await page.getByRole("link", { name: "Open the new update" }).click();
+    await expect(page).toHaveURL(new RegExp(`${PAGE}/runs/run_4$`));
   });
 
-  test("a refused run says why, and stays on the page", async ({ page }) => {
+  test("a refused update says why, and stays on the page", async ({ page }) => {
     await open(page, PAGE, {
       [`POST ${ONE}:run`]: refusal(409, "KRISHIV_PIPELINE_RUN_UNAVAILABLE", "This engine cannot run a pipeline."),
     });
-    await run(page).click();
-    await expect(page.getByText("The run could not be started")).toBeVisible();
-    await expect(run(page)).toBeEnabled();
+    await update(page).click();
+    await expect(page.getByText("The update could not be started")).toBeVisible();
+    await expect(update(page)).toBeEnabled();
   });
 
-  test("a version that runs but is not among the newest is still named, with Run and Edit", async ({ page }) => {
+  test("an update tried again after a lost answer is the same one", async ({ page }) => {
+    const stubs = await open(page, PAGE, {
+      [`POST ${ONE}:run`]: [refusal(503, "KRISHIV_UNAVAILABLE", "Not now."), { status: 202, json: RUNNING }],
+    });
+    await update(page).click();
+    await expect(page.getByText("The update could not be started")).toBeVisible();
+    await update(page).click();
+    await expect(page.getByText("A new update is queued.")).toBeVisible();
+    await expect(page.getByText("The update could not be started")).toHaveCount(0);
+    const keys = stubs.sent.filter(isRun).map((s) => s.request.headers()["idempotency-key"]);
+    expect(keys).toHaveLength(2);
+    expect(keys[0]).toBe(keys[1]);
+  });
+
+  test("the answer for one pipeline is not said on another", async ({ page }) => {
+    const stubs = await open(page, PAGE);
+    let answer = () => {};
+    const held = new Promise<void>((done) => (answer = done));
+    await page.route(
+      (url) => url.pathname.endsWith("/pl_orders:run"),
+      async (route) => {
+        await held;
+        await route.fulfill({ status: 202, json: RUNNING });
+      },
+    );
+    await update(page).click();
+    await page
+      .getByRole("complementary", { name: "Jobs" })
+      .getByRole("link", { name: /device_events/ })
+      .click();
+    await expect(page.getByRole("heading", { level: 1, name: "device_events" })).toBeVisible();
+    const came = page.waitForResponse((r) => r.url().endsWith(":run"));
+    answer();
+    await came;
+    await stubs.settled();
+    await expect(update(page)).toBeEnabled();
+    await expect(page.getByText("A new update is queued.")).toHaveCount(0);
+  });
+
+  test("a live version that is not among the newest is still named", async ({ page }) => {
     await open(page, PAGE, {
       [`GET ${ONE}/versions`]: { json: { items: [VERSIONS[0]], next_page_token: "older" } },
     });
-    await expect(page.locator(".k-facts > div", { hasText: "Deployed version" })).toContainText(String(GRAPH.version));
-    await expect(run(page)).toBeEnabled();
-    await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
-    await page
-      .getByRole("button", { name: /^More actions/ })
-      .first()
-      .click();
-    await expect(page.getByRole("menuitem", { name: "Edit", exact: true })).toHaveAttribute("href", `${PAGE}/edit`);
+    await expect(page.getByRole("complementary", { name: "Settings" })).toContainText(`Version ${GRAPH.version}`);
+    await expect(update(page)).toBeEnabled();
   });
 
-  test("one that was never deployed has no Run, and says what comes first", async ({ page }) => {
+  test("one that was never put live has no Update now, and says what comes first", async ({ page }) => {
     await open(page, PAGE, {
       [`GET ${ONE}`]: { json: { ...ORDERS, state: undefined } },
       [`GET ${ONE}/versions`]: { json: { items: [] } },
       [`GET ${ONE}/updates`]: { json: { items: [] } },
     });
-    await expect(page.getByText("Deploy a version first.")).toBeVisible();
-    await expect(run(page)).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveAttribute("href", `${PAGE}/edit`);
+    await expect(page.getByText(/^Not live yet\. Open “Change”/)).toBeVisible();
+    await expect(page.getByRole("heading", { name: "No updates yet" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "Tables", exact: true })).toHaveCount(0);
+    await expect(update(page)).toHaveCount(0);
+    await expect(page.getByRole("link", { name: "Change", exact: true })).toHaveAttribute("href", `${PAGE}/edit`);
   });
 });
 

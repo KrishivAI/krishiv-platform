@@ -58,7 +58,7 @@ test("resting the pointer on a link whose page is missing leaves the open page a
 
 test("a missing chunk loads the page being opened from the server, once", async ({ page }) => {
   const documents = await replaceRelease(page, true);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Confirm the sign-in from your terminal");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Is this you?");
   expect(documents).toEqual(["/device"]);
 });
 

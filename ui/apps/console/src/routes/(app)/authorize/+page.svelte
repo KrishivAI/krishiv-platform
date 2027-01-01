@@ -106,14 +106,14 @@
         </ul>
       </div>
       <button
-        class="k-btn k-btn--primary k-btn--lg"
+        class="k-btn k-btn--primary"
         type="button"
         disabled={decide.isPending}
         onclick={() => decide.mutate(true)}
       >
         {m.allow()}
       </button>
-      <button class="k-btn k-btn--lg" type="button" disabled={decide.isPending} onclick={() => decide.mutate(false)}>
+      <button class="k-btn" type="button" disabled={decide.isPending} onclick={() => decide.mutate(false)}>
         {m.deny()}
       </button>
       {#if decide.isError}<FormError error={decide.error} />{/if}

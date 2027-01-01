@@ -1,7 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The card every page before sign-in uses (sign-in.html, setup.html, invite.html, device.html): the brand, one
-     box with the page's content, and a line under it. -->
+<!-- The one column every page before sign-in uses: the mark, the page's content, and a line under it. No frame, no box. -->
 <script lang="ts">
   import type { Snippet } from "svelte";
   import * as m from "#lib/i18n/gen/auth.ts";
@@ -18,9 +17,9 @@
           d="M298 432L425 305L688 568L671 585H451Z"
         />
       </svg>
-      <b>{m.brand()}</b>
+      <span>{m.brand()}</span>
     </div>
-    <div class="box">{@render children()}</div>
+    <div class="auth-body">{@render children()}</div>
     {#if foot}<div class="auth-foot">{@render foot()}</div>{/if}
   </div>
 </main>

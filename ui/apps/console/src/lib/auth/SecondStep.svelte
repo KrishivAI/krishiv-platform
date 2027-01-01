@@ -16,6 +16,7 @@
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import AuthHead from "./AuthHead.svelte";
+  import AuthNotice from "./AuthNotice.svelte";
   import { signWithPasskey } from "./ceremony";
   import type { Credential } from "./errors";
   import FormError from "./FormError.svelte";
@@ -35,6 +36,10 @@
   let busy = $state(false);
   let error: unknown = $state(undefined);
   let failedWith: Credential = $state("code");
+  // A code is typed: the app's, or a recovery code once the person asked for it.
+  const typed = $derived(app || recovery);
+  const title = $derived(recovery ? m.recoveryTitle() : app ? m.codeTitle() : m.secondTitle());
+  const lead = $derived(recovery ? m.recoveryBody() : app ? m.codeBody() : m.secondBody());
 
   async function run(kind: Credential, work: () => Promise<SignIn>) {
     busy = true;
@@ -70,20 +75,14 @@
   }
 </script>
 
-<AuthHead title={m.secondTitle()} lead={m.secondBody()} />
-{#if !passkey && !app}
-  <p role="alert">{m.passkeyRequired()}</p>
-{/if}
-{#if passkey}
-  <button class="k-btn k-btn--primary k-btn--lg" type="button" disabled={busy} onclick={usePasskey}>
-    <Icon name="lock" />{m.usePasskey()}
-  </button>
-{/if}
-{#if app || recovery}<form class="stack" onsubmit={submitCode}>
+<AuthHead {title} lead={passkey || app || recovery ? lead : undefined} />
+{#if !passkey && !app}<AuthNotice title={m.noPasskeyTitle()} line={m.passkeyRequired()} />{/if}
+{#if typed}
+  <form class="stack" onsubmit={submitCode}>
     <Field label={recovery ? m.recoveryLabel() : m.codeLabel()} id="second-code">
       {#snippet control(at)}<input
           {...at}
-          class={["k-input", recovery && "mono"]}
+          class={["k-input", recovery ? "mono" : "auth-digits"]}
           bind:this={field}
           bind:value={code}
           inputmode={recovery ? "text" : "numeric"}
@@ -94,15 +93,22 @@
           required
         />{/snippet}
     </Field>
-    {#if app && RECOVERY_CODES_SERVED}
-      <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
-        {recovery ? m.useAppCode() : m.useRecovery()}
-      </button>
-    {/if}
-    <button class={["k-btn", !passkey && "k-btn--primary"]} disabled={busy}>{m.next()}</button>
-  </form>{:else if RECOVERY_CODES_SERVED}
-  <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
-    {m.useRecoveryCode()}
+    <button class="k-btn k-btn--primary" disabled={busy}>{m.next()}</button>
+  </form>
+{/if}
+{#if passkey}
+  <button
+    class={["k-btn", typed ? "k-btn--ghost" : "k-btn--primary"]}
+    type="button"
+    disabled={busy}
+    onclick={usePasskey}
+  >
+    {#if typed}{m.passkeyInstead()}{:else}<Icon name="key" />{m.usePasskey()}{/if}
+  </button>
+{/if}
+{#if RECOVERY_CODES_SERVED && (app || !recovery)}
+  <button class="k-btn k-btn--ghost" type="button" disabled={busy} onclick={switchKind}>
+    {recovery ? m.useAppCode() : app ? m.useRecovery() : m.useRecoveryCode()}
   </button>
 {/if}
 {#if error !== undefined}<FormError {error} credential={failedWith} />{/if}

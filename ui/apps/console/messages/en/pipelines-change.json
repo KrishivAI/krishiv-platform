@@ -1,0 +1,25 @@
+{
+  "see": "See your change",
+  "title": "Your change",
+  "lead": "{name}, version {number}, not live yet. It runs as {owner}.",
+  "leadLive": "{name} runs as {owner}.",
+  "back": "Back to the files",
+  "putLive": "Put live",
+  "open": "See the pipeline",
+  "tables": "What happens to the tables",
+  "stays": "Stays as it is",
+  "staysMore": {
+    "one": "{count} more table stays as it is.",
+    "other": "{count} more tables stay as they are."
+  },
+  "rows": "The rows that are already there",
+  "keep": "Keep the rows of {name}",
+  "rebuild": "Build {name} again",
+  "files": "What changed",
+  "filesSame": "The files are the same as in the live version.",
+  "filesUnknown": "The engine has a version that was not deployed from here, so its files cannot be compared.",
+  "readers": "Who reads this table",
+  "readersOf": "Who reads {name}",
+  "readersNone": "No other table of this pipeline reads it.",
+  "readersNote": "Only the tables of this pipeline are listed. A saved query, a dashboard or a job may read it too."
+}

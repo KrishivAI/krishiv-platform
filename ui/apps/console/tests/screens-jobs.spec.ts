@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The pictures of the jobs and run pages: see `page-pictures.ts`.
 import { CAPABILITIES_CREATE_JOB, COMPARE_PAGE, COMPUTES, NOW } from "./stubs";
-import { PIPELINES, RUNNING } from "./stubs-pipelines";
+import { PIPELINES, PLAN, RUNNING } from "./stubs-pipelines";
 import { pagePictures } from "./page-pictures";
 
 const CAN_CREATE = {
@@ -35,11 +35,10 @@ pagePictures([
       },
     },
   },
-  { name: "pipeline-runs", path: "/w/acme/pipelines/pl_orders?tab=runs", ready: "orders_daily", at: NOW },
   {
     name: "pipeline-schedule",
     path: "/w/acme/pipelines/pl_orders?tab=schedule",
-    ready: "orders_daily",
+    ready: "When it updates",
     at: NOW,
     reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
   },
@@ -51,9 +50,14 @@ pagePictures([
   },
   { name: "pipeline-run-graph", path: "/w/acme/pipelines/pl_orders/runs/run_3?tab=graph", ready: /^Run of/, at: NOW },
   { name: "pipeline-run-events", path: "/w/acme/pipelines/pl_orders/runs/run_3?tab=events", ready: /^Run of/, at: NOW },
-  { name: "pipeline-versions", path: "/w/acme/pipelines/pl_orders?tab=versions", ready: "orders_daily", at: NOW },
-  { name: "pipeline-version", path: "/w/acme/pipelines/pl_orders?version=3", ready: "orders_daily", at: NOW },
-  { name: "pipeline-settings", path: "/w/acme/pipelines/pl_orders?tab=settings", ready: "orders_daily", at: NOW },
+  { name: "pipeline-versions", path: "/w/acme/pipelines/pl_orders?tab=versions", ready: "Versions", at: NOW },
+  { name: "pipeline-version", path: "/w/acme/pipelines/pl_orders?version=3", ready: "Versions", at: NOW },
+  {
+    name: "pipeline-settings",
+    path: "/w/acme/pipelines/pl_orders?tab=settings",
+    ready: "Name, storage and delete",
+    at: NOW,
+  },
   {
     name: "pipeline-edit",
     path: "/w/acme/pipelines/pl_orders/edit",
@@ -61,8 +65,17 @@ pagePictures([
     at: NOW,
     part: ".cm-content",
   },
+  {
+    name: "pipeline-change",
+    path: "/w/acme/pipelines/pl_orders/edit?change=1",
+    ready: "orders_daily",
+    at: NOW,
+    overrides: { [`POST ${PIPELINES}/pl_orders:validate`]: { json: PLAN } },
+    then: (page) => page.getByRole("button", { name: "See your change" }).click(),
+    part: ".k-page:not(.pe) > .said",
+  },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
-  { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
+  { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Yesterday, 02:00", at: NOW },
   {
     name: "job-compare",
     path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
@@ -71,14 +84,46 @@ pagePictures([
     part: ".jc-pick",
     overrides: COMPARE_PAGE,
   },
-  { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
+  {
+    name: "jobs-new",
+    path: "/w/acme/jobs?new=job",
+    ready: "Jobs",
+    at: NOW,
+    part: "dialog .k-list",
+    overrides: CAN_CREATE,
+  },
+  {
+    name: "jobs-new-query",
+    path: "/w/acme/jobs?new=query",
+    ready: "Jobs",
+    at: NOW,
+    part: "dialog .jb-window",
+    overrides: CAN_CREATE,
+    reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
+  },
+  {
+    name: "job-new",
+    path: "/w/acme/jobs/new",
+    ready: "New job",
+    at: NOW,
+    part: ".jb-fields",
+    reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
+  },
+  {
+    name: "job-edit-step",
+    path: "/w/acme/jobs/daily_device_stats/edit?step=extract",
+    ready: /^(daily_device_stats|extract)$/,
+    at: NOW,
+    part: ".jb-fields",
+  },
   { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
   {
     name: "job-edit",
     path: "/w/acme/jobs/daily_device_stats/edit",
-    ready: "Edit daily_device_stats",
+    ready: "daily_device_stats",
     at: NOW,
-    // The schedule's next five runs are asked for a moment after the form shows.
+    part: ".jb-fields",
+    // The schedule's next run is asked for a moment after the form shows.
     reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
   },
 ]);

@@ -22,7 +22,15 @@
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { datasetHref } from "#lib/pipelines/address.ts";
   import { principalText } from "#lib/pipelines/people.ts";
-  import { pipelineQuery, pipelinesKey, runPipeline, runQuery, stopPipeline } from "#lib/pipelines/queries.ts";
+  import {
+    idAt,
+    isList,
+    pipelineQuery,
+    pipelinesKey,
+    runPipeline,
+    runQuery,
+    stopPipeline,
+  } from "#lib/pipelines/queries.ts";
   import { runStateText, runStateTone, waitText } from "#lib/pipelines/runs-text.ts";
   import {
     againBody,
@@ -46,24 +54,31 @@
   import Tabs from "#lib/ui/Tabs.svelte";
 
   const ws = $derived(page.params.ws ?? "");
-  const id = $derived(page.params.pipeline ?? "");
+  /** The pipeline's id or its name. */
+  const at = $derived(page.params.pipeline ?? "");
   const runId = $derived(page.params.run ?? "");
 
   const client = useQueryClient();
   const me = createQuery(() => meQuery());
-  const pipeline = createQuery(() => pipelineQuery(ws, id));
+  const pipeline = createQuery(() => pipelineQuery(ws, at));
+  const known = $derived(idAt(at, pipeline.data));
+  const id = $derived(known ?? "");
   const run = createQuery(() => ({
     ...runQuery(ws, id, runId),
+    enabled: !!known,
     refetchInterval: (q: { state: { data?: PipelineRun } }) => (going(q.state.data) ? LIVE_POLL_MS : false),
   }));
   const r = $derived(run.data);
   const busy = $derived(going(r));
-  const missing = $derived(run.error instanceof ApiError && run.error.status === 404);
+  /** Why it is not known whose run it is. */
+  const unread = $derived(known ? undefined : pipeline.error);
+  const error = $derived(unread ?? run.error);
+  const missing = $derived(error instanceof ApiError && error.status === 404);
   const refreshes = $derived(ordered(r?.refreshes ?? []));
   const failed = $derived(firstFailed(r?.refreshes ?? []));
   const skipped = $derived(skippedCount(refreshes));
   const again = $derived(r && !busy && !pipeline.data?.deleted_at ? againBody(r) : undefined);
-  const home = $derived(resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: id }));
+  const home = $derived(resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: at }));
 
   // A continuous run whose compute does not answer is not started elsewhere until that compute is known to be
   // stopped. Those who may stop it get the way there.
@@ -105,7 +120,11 @@
   // What Stop did, said in the status line. Another run's page starts without it.
   let said = $state<{ run: string; text: string }>();
   let statusLine: HTMLElement | undefined = $state();
-  const refresh = () => client.invalidateQueries({ queryKey: [...pipelinesKey(ws), id] });
+  const refresh = () =>
+    client.invalidateQueries({
+      queryKey: pipelinesKey(ws),
+      predicate: ({ queryKey }) => !isList(queryKey) && [id, at].includes(String(queryKey[3])),
+    });
 
   const stopKey = retryKey();
   const stop = createMutation(() => ({
@@ -168,10 +187,10 @@
     </Empty>
   {:else}
     <PageHead {title} back={{ href: home, label: pipeline.data?.name ?? m.backToPipeline() }} {badge} {actions} />
-    {#if run.isPending}
+    {#if run.isPending && !unread}
       <Loading lines={6} />
     {:else if !r}
-      <ErrorState read error={run.error} onRetry={() => void run.refetch()} />
+      <ErrorState read {error} onRetry={() => void (unread ? pipeline : run).refetch()} />
     {:else}
       <div role="status" tabindex="-1" bind:this={statusLine}>
         {#if run.isError}

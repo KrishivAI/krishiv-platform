@@ -527,10 +527,16 @@ async fn after_a_failed_fourth_step_both_ways_on_work() -> Fallible {
         } else {
             case.fake.world().not_made = Some("orders".to_owned());
         }
+        let versions = case.at("/versions");
+        let saved = send(&case.owner, "GET", &versions, None).await?;
+        assert!(saved.body["items"][0].get("engine_version").is_none());
         let answer = case.deploy(&json!({})).await?;
         assert_eq!(answer.class(), class, "{}", answer.body);
         assert_eq!(case.states().await?, ["1 pending"]);
         assert_eq!(case.step_errors().await?, [class]);
+        // The engine has it already, and the version says so: a plan made now is compared with it.
+        let open = send(&case.owner, "GET", &versions, None).await?;
+        assert_eq!(open.body["items"][0]["engine_version"], json!(1));
 
         // It waits for a person: the sweeper leaves it, and resuming while the cause stands is refused again.
         case.fake.sweep(&case.db).await?;

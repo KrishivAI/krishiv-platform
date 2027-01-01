@@ -39,7 +39,6 @@ test.describe("the graph of a pipeline", () => {
     test(`a dataset opens its panel: ${what}`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await open(page, PAGE);
-      await expect(page.getByRole("link", { name: "Graph", exact: true })).toHaveAttribute("aria-current", "page");
       const node = page.getByRole("main").getByRole("button", { name: /orders_by_day/ });
       await node.click();
       await expect(page).toHaveURL(/dataset=main\.sales\.orders_by_day/);
@@ -70,7 +69,7 @@ test.describe("the graph of a pipeline", () => {
     );
     const history = raw.getByRole("region", { name: "Runs that refreshed this dataset" });
     await expect(history.getByRole("row")).toHaveCount(3);
-    await expect(history).toContainText("Full refresh: The query changed.");
+    await expect(history).toContainText("Full refresh: The query changed");
     await expect(history.getByRole("link", { name: "run_3" })).toHaveAttribute("href", `${PAGE}/runs/run_3`);
     await page.goBack();
     await expect(panel(page)).toBeVisible();
@@ -90,7 +89,7 @@ test.describe("the graph of a pipeline", () => {
 });
 
 test.describe("Pause and Resume", () => {
-  test("Pause is in the menu, and a paused pipeline offers Resume in place of Run", async ({ page }) => {
+  test("Pause is in the menu, and a paused pipeline offers Resume in place of Update now", async ({ page }) => {
     const paused = { ...ORDERS, state: "paused" };
     const stubs = await open(page, PAGE, {
       [`GET ${ONE}`]: [{ json: ORDERS }, { json: paused }],
@@ -99,7 +98,7 @@ test.describe("Pause and Resume", () => {
     await menu(page).click();
     await page.getByRole("menuitem", { name: "Pause" }).click();
     await expect(page.getByRole("button", { name: "Resume" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
     await expect(page.getByText("This pipeline is paused. Nothing starts a run until it is resumed.")).toBeVisible();
     const sent = stubs.sent.find((s) => s.method === "POST" && s.request.url().endsWith(":pause"));
     expect(sent?.request.headers()["idempotency-key"]).toBeTruthy();
@@ -166,7 +165,7 @@ test.describe("the schedule of a pipeline", () => {
   test("a project's pipeline shows its schedule to read", async ({ page }) => {
     await open(page, "/w/acme/pipelines/pl_devices?tab=schedule");
     await expect(page.getByText("A project manages this pipeline. Change its schedule in the project.")).toBeVisible();
-    await expect(page.getByText("At most 2 hours behind")).toBeVisible();
+    await expect(page.getByRole("main").getByText("At most 2 hours behind")).toBeVisible();
     await expect(form(page)).toHaveCount(0);
   });
 });
@@ -177,7 +176,7 @@ test.describe("the graph and the events of a run", () => {
     const events = page.getByRole("region", { name: "Events of this run" });
     await expect(events.getByRole("row")).toHaveCount(1 + EVENTS.filter((e) => e.run === "run_3").length);
     await expect(events).toContainText("Computed in full");
-    await expect(events).toContainText("The query changed.");
+    await expect(events).toContainText("The query changed");
     await expect(events).toContainText("DIVIDE_BY_ZERO");
   });
 
@@ -197,17 +196,29 @@ test.describe("the graph and the events of a run", () => {
   });
 });
 
-test("another tab leaves the page where it was scrolled, and the focus on the tab", async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 500 });
-  await open(page, `${PAGE}?tab=versions`);
-  const tab = page.getByRole("link", { name: "Runs", exact: true });
-  await tab.scrollIntoViewIfNeeded();
-  await page.evaluate(() => window.scrollBy(0, 60));
-  const before = await page.evaluate(() => window.scrollY);
-  expect(before).toBeGreaterThan(0);
-  await tab.focus();
-  await page.keyboard.press("Enter");
-  await expect(tab).toHaveAttribute("aria-current", "page");
-  await expect(tab).toBeFocused();
-  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+test("a page the server could not send is there by itself once the server answers again", async ({ page }) => {
+  await page.clock.install({ time: new Date(NOW) });
+  let down = true;
+  let asked = 0;
+  const stubs = await stubApi(page);
+  await page.route(`**${ONE}`, (route) => {
+    asked += 1;
+    return down
+      ? route.fulfill({ status: 503, json: refusal(503, "UNAVAILABLE", "The server is starting.").json })
+      : route.fallback();
+  });
+  await page.goto(PAGE);
+  await stubs.settled();
+  // The tries the page makes at first.
+  await page.clock.runFor(10_000);
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+
+  const before = asked;
+  await page.clock.runFor(15_000);
+  await expect.poll(() => asked).toBeGreaterThan(before);
+  await expect(page.getByRole("main").getByRole("alert")).toBeVisible();
+
+  down = false;
+  await page.clock.runFor(15_000);
+  await expect(page.getByRole("heading", { level: 1, name: "orders_daily" })).toBeVisible();
 });

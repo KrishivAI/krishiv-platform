@@ -2274,11 +2274,11 @@ export const runningClock = (page: Page) => page.clock.install({ time: new Date(
 /** Passes the half minute after which an open page reads what it watches again (`WATCH_POLL_MS`). */
 export const nextPoll = (page: Page) => page.clock.fastForward(31_000);
 
-/** A job's run as a job's list holds it (`recent_runs`), `i` days before NOW. */
+/** A job's run as a job's list holds it (`recent_runs`), at 02:00 `i + 1` days before NOW. */
 const recentRun = (job: string, i: number, state: string) => ({
   id: `run_${job}_${i}`,
   state,
-  queued_at: new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString(),
+  queued_at: `${new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString().slice(0, 10)}T02:00:00Z`,
 });
 
 /** The newest of them that ended and was not skipped, as a job's `last_ended_run` has it. */
@@ -2291,7 +2291,7 @@ const lastEnded = (runs: ReturnType<typeof recentRun>[]) => {
 const ASHA_P = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 const PRIYA_P = { kind: "person", id: "usr_priya", name: "Priya Shah" };
 
-/** A job as the server's `GET …/jobs` and `GET …/jobs/{job}` answer it, with `recent_runs` the console proposes. */
+/** A job as the server's `GET …/jobs` and `GET …/jobs/{job}` answer it; its runs ended in the order they were queued. */
 export const job = (name: string, states: string[], extra: Record<string, unknown> = {}) => ({
   id: `job_${name}`,
   name,
@@ -2473,13 +2473,16 @@ export const logFor = (params: URLSearchParams) => {
   const last =
     attempt === 1
       ? { message: "The table main.ops.readings does not exist.", error_class: "TABLE_OR_VIEW_NOT_FOUND" }
-      : { message: "Division by zero in amount / units.", error_class: "DIVIDE_BY_ZERO", query_id: "q_8a02" };
+      : { message: "Division by zero in amount / units.", error_class: "DIVIDE_BY_ZERO" };
+  const [first, second] = attempt === 1 ? ["q_7f3a90", "q_7f3a91"] : ["q_8a01", "q_8a02"];
   const items = [
-    line(1, { message: "Statement 1 started", statement: 1, sql: "SELECT 1" }),
-    line(2, { message: "Statement 1 finished: 1 row", statement: 1 }),
-    line(3, { ...last, level: "error", statement: 2, sql: "SELECT 2" }),
+    line(1, { message: "the statement starts", statement: 1, sql: "SELECT 1", query_id: first }),
+    line(2, { message: "the statement finished", statement: 1, query_id: first }),
+    line(3, { message: "the statement starts", statement: 2, sql: "SELECT 2", query_id: second }),
+    // As the server closes a log: the error names no statement.
+    line(4, { ...last, level: "error" }),
   ].filter((l) => l.offset > after);
-  return { items, next_after: 300, repair_pass: 0, attempt, ended: true };
+  return { items, next_after: 400, repair_pass: 0, attempt, ended: true };
 };
 
 export const JOB_RUNS = {

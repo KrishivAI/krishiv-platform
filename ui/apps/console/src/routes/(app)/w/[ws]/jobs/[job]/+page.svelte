@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Job, `/w/{ws}/jobs/{job}`: the title with Run now, Share and the "…" menu (Edit, Backfill, Pause or Resume); the
-     facts (last and next run, compute, who it runs as, version); tabs Runs (`GET …/runs?job=`, read again while a run
-     moves), Tasks, Access and Settings (triggers, versions, the definition). Backfill and the progress of open backfills show
-     once the server has them (`served.ts`). -->
+<!-- Job, `/w/{ws}/jobs/{job}`: when it runs next, Change, Run now and the "…" menu (Backfill, Pause or Resume); what broke
+     its last run, its steps and its runs (`GET …/runs?job=`, read again while a run moves). The jobs stand in the section at
+     the left, its settings in the one at the right. The settings lead to its other views, `?tab=`: `tasks`, `access` and
+     `settings` (versions, the definition). Backfill shows once the server has it (`served.ts`). -->
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
@@ -12,39 +12,41 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import { badgeClass } from "#lib/computes/badge.ts";
+  import { retryKey } from "#lib/api/retry-key.ts";
+  import { showSection } from "#lib/frame/sections.svelte.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
+  import { untrack } from "svelte";
+  import { MediaQuery } from "svelte/reactivity";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
-  import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
-  import { lastRun, nextRun, principalText, runStateView, type Job, type Run } from "#lib/jobs/model.ts";
-  import { jobFiresQuery, jobQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
+  import { nextRun, runStateView, unscheduledText, type Job, type Run } from "#lib/jobs/model.ts";
+  import { keepAnswer } from "#lib/jobs/answer.ts";
+  import { forgetOthers, jobQuery } from "#lib/jobs/one.ts";
+  import { jobFiresQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
+  import { LIVE_POLL_MS } from "#lib/queries/live.ts";
+  import { nextText } from "#lib/jobs/when.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { BACKFILL_SERVED } from "#lib/jobs/served.ts";
   import { loadPart } from "#lib/nav.ts";
-  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
-  import { computeText } from "#lib/jobs/compute-choice.ts";
   import Loading from "#lib/states/Loading.svelte";
-  import Facts from "#lib/ui/Facts.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
-  import Tabs from "#lib/ui/Tabs.svelte";
   import { openTab } from "#lib/ui/tabs.ts";
 
   const ws = $derived(page.params.ws ?? "");
   const name = $derived(page.params.job ?? "");
   const client = useQueryClient();
   const job = createQuery(() => jobQuery(ws, name));
-  const j = $derived(job.data);
+  // Nothing read before stays once the server says there is no such job (any more), nor beside the page (`jobQuery`).
+  const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
+  const j = $derived(job.data ?? undefined);
   // `job=` takes the job's id, so the fires wait for the job.
   const fires = createQuery(() => ({ ...jobFiresQuery(ws, j?.id ?? ""), enabled: j !== undefined }));
   const next = $derived(j && fires.data ? nextRun(j, fires.data.fires[0], fires.data.complete) : undefined);
-  const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
 
   const runs = createInfiniteQuery(() => ({
     ...jobRunsQuery(ws, j?.id ?? ""),
@@ -55,9 +57,13 @@
   const runList = $derived(runs.data?.pages.flatMap((p) => p.items) ?? []);
 
   const shareActions = () => import("#lib/share/ShareActions.svelte");
-  // The first tab: its code is asked for with the page, not after the runs are read.
-  const jobRuns = () => import("#lib/jobs/JobRuns.svelte");
-  void loadPart(jobRuns).catch(() => undefined);
+  // What the page opens with: its code is asked for with the page, not after the runs are read.
+  const empty = () => import("#lib/states/Empty.svelte");
+  const overview = () => import("#lib/jobs/JobOverview.svelte");
+  void loadPart(overview).catch(() => undefined);
+  const jobList = () => import("#lib/jobs/JobList.svelte");
+  const jobSettings = () => import("#lib/jobs/JobSettings.svelte");
+  const jobGrid = () => import("#lib/jobs/JobGrid.svelte");
   const jobTab = () => import("#lib/jobs/JobTab.svelte");
   const accessTab = () => import("#lib/share/AccessTab.svelte");
   const runValues = () => import("#lib/jobs/RunValues.svelte");
@@ -68,49 +74,75 @@
   let backfillPresses = $state(0);
   let backfillOpen = $state(false);
 
-  const tab = $derived(openTab(page.url, ["runs", "tasks", "access", "settings"]));
-  const last = $derived(runList[0] ?? (j ? lastRun(j) : undefined));
+  // An address that opens the Share dialog belongs to the view that has its button.
+  const tab = $derived(
+    page.url.searchParams.get("share") === "1" ? "access" : openTab(page.url, ["runs", "tasks", "access", "settings"]),
+  );
+  const path = $derived(resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }));
+  const viewTitle = $derived(
+    tab === "tasks" ? m.stepsTitle() : tab === "access" ? m.setWho() : tab === "settings" ? m.seeVersions() : undefined,
+  );
+  showSection("left", () => ({ label: m.title(), body: jobs }));
+  showSection("right", () => (j ? { label: m.tabSettings(), body: settings, phone: true } : undefined));
 
+  /** The list stands beside the page: no way back to it above the title. */
+  const beside = new MediaQuery("(min-width: 1024px)", true);
   const loc = $derived(locale());
   let now = $state(Date.now());
   $effect(() => {
     const timer = setInterval(() => (now = Date.now()), 60_000);
     return () => clearInterval(timer);
   });
-  const time = (iso: string | null | undefined) => (iso ? startedText(iso, now, loc) : m.noValue());
-  const nextText = $derived(next?.kind === "at" ? time(next.at) : next?.kind === "far" ? m.headNextFar() : m.noValue());
-  const facts = (job: Job) => [
-    { label: m.colLast(), value: lastResult },
-    { label: m.colNext(), value: nextText },
-    { label: m.factCompute(), value: computeText(job.definition.compute ?? "auto") },
-    { label: m.factRunsAs(), value: principalText(job.run_as) },
-    { label: m.colVersion(), value: String(job.current_version) },
-  ];
+  const lead = $derived.by(() => {
+    if (!j) return undefined;
+    if (j.paused) return m.pausedNote();
+    if (next?.kind === "none") return unscheduledText(j.definition.triggers ?? []);
+    if (next?.kind === "far") return m.headNextFar();
+    if (next?.kind !== "at") return undefined;
+    const time = nextText(next.at, next.zone, now, loc);
+    return runs.data && runList.length === 0 ? m.runsFirst({ time }) : m.runsAgain({ time });
+  });
 
-  // Run now (an Idempotency-Key, the client adds it) and Pause or Resume; each says what failed.
+  // Run now (the same key until it is done, `retry-key.ts`) and Pause or Resume; each says what failed.
   type Verb = "run" | "pause" | "resume";
+  /** What is sent, and for which job: the page can show another one before the answer comes. */
+  type Sent = { verb: Verb; ws: string; name: string; id: string; parameters: Record<string, string> | undefined };
   let failed = $state<{ verb: Verb; error: unknown } | undefined>();
   let queued = $state<string | undefined>();
   // The parameters' values for one run, while Run now asks for them.
   let given = $state<Record<string, string> | undefined>();
-  function runNow(job: Job) {
-    const defaults = job.definition.parameters ?? {};
-    if (Object.keys(defaults).length === 0) act.mutate("run");
+  // The page stays when another job is chosen beside it, or when its name now belongs to another job: what was asked,
+  // typed and said is about the job before.
+  const readId = $derived(j?.id);
+  $effect.pre(() => {
+    void [ws, name, readId];
+    untrack(() => {
+      failed = queued = given = backfilled = undefined;
+      backfillOpen = false;
+    });
+  });
+  const isShown = (sent: Sent) => sent.ws === ws && sent.name === name && sent.id === readId;
+  function send(verb: Verb, of: Job) {
+    // Every value the person saw, also those that are the job's own: these can change before a next try, and the run is
+    // the one shown.
+    act.mutate({ verb, ws, name, id: of.id, parameters: verb === "run" ? given : undefined });
+  }
+  function runNow(of: Job) {
+    const defaults = of.definition.parameters ?? {};
+    if (Object.keys(defaults).length === 0) send("run", of);
     else given = given ? undefined : { ...defaults };
   }
+  const runKey = retryKey();
   const act = createMutation(() => ({
-    mutationFn: async (verb: Verb): Promise<{ verb: Verb; run?: Run; job?: Job }> => {
-      // Only the values that differ from the job's: the rest stay its defaults.
-      const defaults = j?.definition.parameters ?? {};
-      const changed = Object.entries(given ?? {}).filter(([k, v]) => v !== defaults[k]);
-      const params = { params: { path: { ws, job: name } } };
+    mutationFn: async ({ verb, parameters, ...of }: Sent): Promise<{ run?: Run; job?: Job }> => {
+      const params = { params: { path: { ws: of.ws, job: of.id } } };
       if (verb === "run") {
         return {
-          verb,
           run: body(
             await api.POST("/api/v1/w/{ws}/jobs/{job}:run", {
               ...params,
-              body: changed.length > 0 ? { parameters: Object.fromEntries(changed) } : {},
+              body: parameters ? { parameters } : {},
+              headers: runKey.headers([of.ws, of.id, parameters]),
             }),
           ),
         };
@@ -119,23 +151,29 @@
         verb === "pause"
           ? await api.POST("/api/v1/w/{ws}/jobs/{job}:pause", params)
           : await api.POST("/api/v1/w/{ws}/jobs/{job}:resume", params);
-      return { verb, job: body(answer) };
+      return { job: body(answer) };
     },
     onMutate: () => {
       failed = undefined;
       queued = undefined;
     },
-    onSuccess: (done: { verb: Verb; run?: Run; job?: Job }) => {
-      if (done.run) {
-        queued = done.run.id;
-        given = undefined;
+    onSuccess: (done: { run?: Run; job?: Job }, sent: Sent) => {
+      if (done.job) {
+        void keepAnswer(client, jobKeys.job(sent.ws, sent.name), done.job);
+        void forgetOthers(client, sent.ws, sent.id, sent.name);
       }
-      if (done.job) client.setQueryData(jobKeys.job(ws, name), done.job);
+      if (!done.run) return;
+      runKey.done();
+      if (!isShown(sent)) return;
+      queued = done.run.id;
+      given = undefined;
     },
-    onError: (error: unknown, verb: Verb) => (failed = { verb, error }),
-    onSettled: () => {
-      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(ws, j?.id ?? "") });
-      void client.invalidateQueries({ queryKey: jobKeys.jobs(ws) });
+    onError: (error: Error, sent: Sent) => {
+      if (isShown(sent)) failed = { verb: sent.verb, error };
+    },
+    onSettled: (_: { run?: Run; job?: Job } | undefined, __: Error | null, sent: Sent) => {
+      void client.invalidateQueries({ queryKey: jobKeys.jobRuns(sent.ws, sent.id) });
+      void client.invalidateQueries({ queryKey: jobKeys.jobs(sent.ws) });
     },
   }));
   const failedTitle = (verb: Verb) =>
@@ -148,28 +186,25 @@
   {#if j && isManaged(j)}<span class="k-badge">{m.managed()}</span>{/if}
 {/snippet}
 
-{#snippet lastResult()}
-  {#if last}
-    {@const v = runStateView(last.state)}
-    <span class={badgeClass(v.tone)}>{v.word}</span>
-  {:else}{m.noValue()}{/if}
+{#snippet jobs()}
+  <Lazy load={jobList} loading={Loading}>
+    {#snippet children(JobList)}<JobList {ws} current={name} />{/snippet}
+  </Lazy>
+{/snippet}
+
+{#snippet settings()}
+  {#if j}
+    {@const shown = j}
+    <Lazy load={jobSettings} loading={Loading}>
+      {#snippet children(JobSettings)}<JobSettings job={shown} view={(to) => `${path}?tab=${to}`} />{/snippet}
+    </Lazy>
+  {/if}
 {/snippet}
 
 {#snippet actions()}
   {#if j}
-    <button class="k-btn k-btn--primary" disabled={act.isPending} onclick={() => runNow(j)}>
-      {m.runNow()}
-    </button>
-    <Lazy load={shareActions}>
-      {#snippet children(ShareActions)}
-        <ShareActions {ws} object={`job/${j.id}`} name={j.name} />
-      {/snippet}
-    </Lazy>
     <MoreMenu name={j.name}>
       {#snippet items(close)}
-        <a role="menuitem" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })} onclick={close}>
-          {m.editJob()}
-        </a>
         {#if BACKFILL_SERVED}
           <button
             role="menuitem"
@@ -187,23 +222,44 @@
           disabled={act.isPending}
           onclick={() => {
             close();
-            act.mutate(j.paused ? "resume" : "pause");
+            send(j.paused ? "resume" : "pause", j);
           }}
         >
           {j.paused ? m.resume() : m.pause()}
         </button>
       {/snippet}
     </MoreMenu>
+    <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })}>{m.editJob()}</a>
+    <button class="k-btn k-btn--primary" disabled={act.isPending} onclick={() => runNow(j)}>
+      {m.runNow()}
+    </button>
+  {/if}
+{/snippet}
+
+{#snippet sharing()}
+  {#if j}
+    {@const shown = j}
+    <Lazy load={shareActions}>
+      {#snippet children(ShareActions)}
+        <ShareActions {ws} object={`job/${shown.id}`} name={shown.name} />
+      {/snippet}
+    </Lazy>
   {/if}
 {/snippet}
 
 <div class="k-page">
-  <PageHead
-    title={missing ? m.notFoundTitle() : (j?.name ?? name)}
-    back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() }}
-    {badge}
-    {actions}
-  />
+  {#if j && viewTitle}
+    <PageHead title={viewTitle} back={{ href: path, label: j.name }} actions={tab === "access" ? sharing : undefined} />
+  {:else}
+    <PageHead
+      title={missing ? m.notFoundTitle() : (j?.name ?? name)}
+      back={beside.current ? undefined : { href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() }}
+      {lead}
+      {badge}
+      {actions}
+      bar
+    />
+  {/if}
   {#if j && backfillPresses > 0}
     {#key backfillPresses}
       <Lazy load={backfill}>
@@ -217,15 +273,20 @@
   {#if job.isPending}
     <Loading lines={6} />
   {:else if missing}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search">
-      {#snippet actions()}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.backToList()}</a>
+    <Lazy load={empty}>
+      {#snippet children(Empty)}
+        <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search">
+          {#snippet actions()}
+            <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.backToList()}</a>
+          {/snippet}
+        </Empty>
       {/snippet}
-    </Empty>
-  {:else if job.isError}
+    </Lazy>
+  {:else if job.isError && !j}
     <ErrorState read error={job.error} onRetry={() => job.refetch()} />
   {:else if j}
-    <Facts items={facts(j)} />
+    <!-- A refresh that failed says so and keeps the page: values for a run may be typed in it. -->
+    {#if job.isError}<ErrorState read error={job.error} onRetry={() => job.refetch()} />{/if}
     {#if given}
       {@const defaults = given}
       <Lazy load={runValues}>
@@ -235,14 +296,19 @@
             busy={act.isPending}
             onrun={(values) => {
               given = values;
-              act.mutate("run");
+              send("run", j);
             }}
           />
         {/snippet}
       </Lazy>
     {/if}
     <div role="status">
-      {#if queued}<p class="k-callout">{m.runQueued({ run: queued })}</p>{/if}
+      {#if queued}
+        <p class="k-callout jb-said">
+          {m.runAgainQueued()}
+          <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: name, run: queued })}>{m.openRun()}</a>
+        </p>
+      {/if}
       {#if backfilled !== undefined}<p class="k-callout">{m.backfillStarted({ count: backfilled })}</p>{/if}
     </div>
     {#if failed}
@@ -257,53 +323,49 @@
       </Lazy>
     {/if}
 
-    <Tabs
-      tabs={[
-        { id: "runs", label: m.tabRuns() },
-        { id: "tasks", label: m.tabTasks() },
-        { id: "access", label: share.access() },
-        { id: "settings", label: m.tabSettings() },
-      ]}
-      current={tab}
-      label={m.tabsLabel()}
-    />
-
-    <div class="qy-panel">
-      {#if tab === "runs"}
-        {#if runs.isPending}
-          <Loading lines={4} />
-        {:else if runs.isError}
-          <ErrorState read error={runs.error} onRetry={() => runs.refetch()} />
-        {:else}
-          <Lazy load={jobRuns} loading={Loading}>
-            {#snippet children(JobRuns)}
-              <JobRuns
+    {#if tab === "runs"}
+      {#if runs.isPending}
+        <Loading lines={4} />
+      {:else if runs.isError}
+        <ErrorState read error={runs.error} onRetry={() => runs.refetch()} />
+      {:else}
+        <Lazy load={overview} loading={Loading}>
+          {#snippet children(JobOverview)}
+            {#key j.id}
+              <JobOverview
                 {ws}
-                job={j.id}
+                job={j}
                 runs={runList}
-                tasks={j.definition.tasks.map((task) => task.key)}
                 {now}
                 more={runs.hasNextPage
                   ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }
                   : undefined}
               />
-            {/snippet}
-          </Lazy>
-        {/if}
-      {:else if tab === "access"}
-        <Lazy load={accessTab} loading={Loading}>
-          {#snippet children(AccessTab)}
-            <AccessTab {ws} object="job/{j.id}" name={j.name} />
-          {/snippet}
-        </Lazy>
-      {:else}
-        {@const other = tab === "tasks" ? "tasks" : "settings"}
-        <Lazy load={jobTab} loading={Loading}>
-          {#snippet children(JobTab)}
-            <JobTab {ws} {name} job={j} tab={other} {now} />
+            {/key}
           {/snippet}
         </Lazy>
       {/if}
-    </div>
+    {:else if tab === "access"}
+      <Lazy load={accessTab} loading={Loading}>
+        {#snippet children(AccessTab)}
+          <AccessTab {ws} object="job/{j.id}" name={j.name} />
+        {/snippet}
+      </Lazy>
+    {:else}
+      {@const other = tab === "tasks" ? "tasks" : "settings"}
+      <Lazy load={jobTab} loading={Loading}>
+        {#snippet children(JobTab)}
+          {#key j.id}<JobTab {ws} job={j} tab={other} {now} />{/key}
+        {/snippet}
+      </Lazy>
+      <!-- Which step failed in which run; with one step the list of runs says the same. -->
+      {#if tab === "tasks" && runList.length > 0 && j.definition.tasks.length > 1}
+        <Lazy load={jobGrid} loading={Loading}>
+          {#snippet children(JobGrid)}
+            <JobGrid {ws} job={j.id} tasks={j.definition.tasks.map((task) => task.key)} all={runList} {now} />
+          {/snippet}
+        </Lazy>
+      {/if}
+    {/if}
   {/if}
 </div>
