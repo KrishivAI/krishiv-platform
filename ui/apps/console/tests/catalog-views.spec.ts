@@ -157,7 +157,7 @@ test.describe("A view's page", () => {
 
   test("Details leaves the definition to its own tab", async ({ page }) => {
     await open(page, `${PAGE}?tab=details`, VIEW_PAGE);
-    await expect(shownPart(page).locator("dt")).toHaveText(["Created", "Updated"]);
+    await expect(shownPart(page).locator("dt")).toHaveText(["Owner", "You can", "Created", "Updated"]);
   });
 
   test("without READ: which access shows the SQL, and no code", async ({ page }) => {

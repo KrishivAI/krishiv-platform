@@ -125,6 +125,22 @@ export const pageOf = (
   n: Pick<LineageNode, "name"> & Partial<Pick<LineageNode, "dropped" | "branch_id">>,
 ): string | undefined => (!n.name || n.dropped || n.branch_id ? undefined : addressOf(ws, ...nameParts(n.name)));
 
+/** A node right beside another, or beside it but for objects the reader cannot see. */
+export type Near = { node: LineageNode; through_hidden: boolean };
+
+/** What the graph's object is made from (`up`) or what is made from it (`down`), one step away, in the order answered. */
+export function neighboursOf(g: LineageGraph, way: "up" | "down"): Near[] {
+  const found = new Map<string, Near>();
+  for (const e of g.edges) {
+    const [at, other] = way === "up" ? [e.to, e.from] : [e.from, e.to];
+    if (at !== g.focus || other === g.focus) continue;
+    const node = g.nodes.find((n) => n.id === other);
+    // A direct way says more than one through what is hidden.
+    if (node && (!found.has(other) || !e.through_hidden)) found.set(other, { node, through_hidden: e.through_hidden });
+  }
+  return [...found.values()];
+}
+
 /** What a node is called: its full name, or its key when no name was recorded before it was dropped. */
 export const nameOf = (n: Pick<LineageNode, "id" | "name">): string => n.name ?? n.id;
 

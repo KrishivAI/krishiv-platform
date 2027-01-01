@@ -33,6 +33,7 @@ use super::store::{SchemaRow, find_schema, find_table, no_nul, resolve_catalog};
 use super::trace::{self, Act, Subject};
 use super::views::{admitted, store::find_view};
 use crate::api::browse::MAX_COMMENT;
+use crate::{Name, NameLevel};
 
 /// Most sources one metric view may name.
 const MAX_SOURCES: usize = 100;
@@ -329,40 +330,51 @@ async fn write(
             verb: Verb::Create(Kind::View),
         };
         let (caller, mut scope, schema, name) = open_schema(&want, caught, segment, query).await?;
-        // Held until the transaction ends, so two replaces take turns.
-        let held = store::holder(&mut scope.tx, scope.writer, schema.id, &name).await?;
-        let visible = match &held {
-            Some(held) => sees(&mut scope, &schema, held).await?,
-            None => false,
-        };
-        // Replacing needs `MANAGE` on the view; anything else needs `CREATE` in the schema, before the name's holder
-        // is told.
-        let replaced = held.as_ref().filter(|held| {
-            !request.if_not_exists && request.or_replace && held.kind == "metric_view" && visible
-        });
-        let (verb, object, subject) = match replaced {
-            Some(held) => (
-                Verb::Manage,
-                metric_view(&scope.catalog, &schema, held),
-                Subject::metric_view(&scope.catalog, &schema, held.id, &held.name),
-            ),
-            None => (
-                want.verb,
-                Object::Schema {
-                    catalog: &scope.catalog,
-                    schema: &schema,
-                },
-                Subject::schema(&scope.catalog, &schema),
-            ),
-        };
-        if let Err(no) = scope.require(verb, object, "writing this metric view") {
-            let asked = Asked {
-                act: want.act,
-                verb,
-                subject,
+        let (held, visible, replaces) = loop {
+            let held = store::find(&mut scope.tx, scope.writer, schema.id, &name).await?;
+            let visible = match &held {
+                Some(held) => sees(&mut scope, &schema, held).await?,
+                None => false,
             };
-            return Err(scope.refused(&state, &support_id, &asked, no).await);
-        }
+            // Replacing needs `MANAGE` on the view; anything else needs `CREATE` in the schema, before the name's
+            // holder is told.
+            let replaced = held.as_ref().filter(|held| {
+                !request.if_not_exists
+                    && request.or_replace
+                    && held.kind == "metric_view"
+                    && visible
+            });
+            let (verb, object, subject) = match replaced {
+                Some(held) => (
+                    Verb::Manage,
+                    metric_view(&scope.catalog, &schema, held),
+                    Subject::metric_view(&scope.catalog, &schema, held.id, &held.name),
+                ),
+                None => (
+                    want.verb,
+                    Object::Schema {
+                        catalog: &scope.catalog,
+                        schema: &schema,
+                    },
+                    Subject::schema(&scope.catalog, &schema),
+                ),
+            };
+            if let Err(no) = scope.require(verb, object, "writing this metric view") {
+                let asked = Asked {
+                    act: want.act,
+                    verb,
+                    subject,
+                };
+                return Err(scope.refused(&state, &support_id, &asked, no).await);
+            }
+            // Locked until the transaction ends, so two replaces take turns; one that changed meanwhile is read and
+            // checked again.
+            let replaces = match replaced {
+                Some(held) if !store::lock(&mut scope.tx, scope.writer, held).await? => continue,
+                replaced => replaced.is_some(),
+            };
+            break (held, visible, replaces);
+        };
         // A retry writes nothing, and answers only a caller who may do the write it repeats.
         if let Some(held) = &held
             && held.kind == "metric_view"
@@ -371,23 +383,9 @@ async fn write(
         {
             return Ok(answer(json!({"id": held.id, "version": held.version})));
         }
-        // `if_not_exists` over a taken name writes nothing, but only answers once the request has passed the checks a
-        // write of it would.
-        let taken = held.is_some() && replaced.is_none();
-        if let Some(held) = &held
-            && taken
-            && !request.if_not_exists
-        {
-            let existing_kind = visible.then_some(match held.kind.as_str() {
-                "table" => "table",
-                "view" => "view",
-                _ => "metric_view",
-            });
-            return Err(IcebergError::NameTaken {
-                name: format!("{}.{name}", schema.name),
-                existing_kind,
-            });
-        }
+        // A taken name writes nothing, and is only told once the request has passed every check a write of it would.
+        let taken = held.is_some() && !replaces;
+        Name::new(NameLevel::Object, &name)?;
         if scope.catalog.read_only() {
             return Err(IcebergError::ReadOnlyCatalog);
         }
@@ -397,7 +395,8 @@ async fn write(
             ));
         }
         admitted(&state, &caller, &mut scope, &schema).await?;
-        if held.is_none() && request.if_version.is_some() {
+        // What the caller does not see has no version for them.
+        if !visible && request.if_version.is_some() {
             return Err(IcebergError::VersionMoved(format!(
                 "{}.{name}",
                 schema.name
@@ -420,9 +419,6 @@ async fn write(
             ));
         }
         let source_ids = source_ids(&mut scope, &request.sources).await?;
-        if taken {
-            return Ok(answer(json!({"created": false})));
-        }
         let definition = Definition {
             yaml: request.yaml,
             spec_version: request.spec_version,
@@ -437,6 +433,23 @@ async fn write(
             comment: request.comment,
             statement_id: request.statement_id,
         };
+        if let Some(held) = &held
+            && taken
+        {
+            store::fits(&mut scope.tx, &definition).await?;
+            if request.if_not_exists {
+                return Ok(answer(json!({"created": false})));
+            }
+            let existing_kind = visible.then_some(match held.kind.as_str() {
+                "table" => "table",
+                "view" => "view",
+                _ => "metric_view",
+            });
+            return Err(IcebergError::NameTaken {
+                name: format!("{}.{name}", schema.name),
+                existing_kind,
+            });
+        }
         let mut facts = vec![
             ("dimensions", Value::from(dimensions)),
             ("measures", Value::from(measures)),
@@ -468,7 +481,8 @@ async fn write(
 }
 
 /// The metric view the address names, when the caller may `verb` it. A hidden
-/// one answers as a missing one; a refusal on a visible one is recorded.
+/// one answers as a missing one; its refusal is recorded, as that on a visible
+/// one is. One to change is locked, once the caller is known to have the right.
 async fn existing(
     want: &Want<'_>,
     caught: Caught,
@@ -477,23 +491,30 @@ async fn existing(
     what: &str,
 ) -> Result<(Scope, SchemaRow, Holder), IcebergError> {
     let (_, mut scope, schema, name) = open_schema(want, caught, segment, query).await?;
-    let absent = IcebergError::NoSuchView(format!("{}.{name}", schema.name));
-    let Some(held) = store::holder(&mut scope.tx, scope.writer, schema.id, &name).await? else {
-        return Err(absent);
-    };
-    if held.kind != "metric_view" || !sees(&mut scope, &schema, &held).await? {
-        return Err(absent);
-    }
-    let object = metric_view(&scope.catalog, &schema, &held);
-    if let Err(no) = scope.require(want.verb, object, what) {
-        let asked = Asked {
-            act: want.act,
-            verb: want.verb,
-            subject: Subject::metric_view(&scope.catalog, &schema, held.id, &held.name),
+    let absent = || IcebergError::NoSuchView(format!("{}.{name}", schema.name));
+    loop {
+        let held = store::find(&mut scope.tx, scope.writer, schema.id, &name).await?;
+        let Some(held) = held.filter(|held| held.kind == "metric_view") else {
+            return Err(scope.missing(want, None, absent()).await);
         };
-        return Err(scope.refused(want.state, want.support_id, &asked, no).await);
+        let subject = Subject::metric_view(&scope.catalog, &schema, held.id, &held.name);
+        if !sees(&mut scope, &schema, &held).await? {
+            return Err(scope.missing(want, Some(subject), absent()).await);
+        }
+        let object = metric_view(&scope.catalog, &schema, &held);
+        if let Err(no) = scope.require(want.verb, object, what) {
+            let asked = Asked {
+                act: want.act,
+                verb: want.verb,
+                subject,
+            };
+            return Err(scope.refused(want.state, want.support_id, &asked, no).await);
+        }
+        // One that changed meanwhile is read and checked again.
+        if want.verb == Verb::Read || store::lock(&mut scope.tx, scope.writer, &held).await? {
+            return Ok((scope, schema, held));
+        }
     }
-    Ok((scope, schema, held))
 }
 
 async fn load(
@@ -512,10 +533,11 @@ async fn load(
             verb: Verb::Read,
         };
         let what = "reading this metric view";
-        let (mut scope, _, held) = existing(&want, caught, segment, query, what).await?;
-        Ok(answer(
-            store::load(&mut scope.tx, scope.writer, held.id).await?,
-        ))
+        let (mut scope, schema, held) = existing(&want, caught, segment, query, what).await?;
+        store::load(&mut scope.tx, scope.writer, held.id)
+            .await?
+            .map(answer)
+            .ok_or_else(|| IcebergError::NoSuchView(format!("{}.{}", schema.name, held.name)))
     }
     .await;
     state.answer_as(&support_id, result)

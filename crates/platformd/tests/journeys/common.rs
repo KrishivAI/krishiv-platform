@@ -182,6 +182,7 @@ fn local_computes(
             statements: false,
             pipelines: false,
             foreign: None,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),

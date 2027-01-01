@@ -97,6 +97,7 @@ The three `KRISHIV_OBJECT_STORE_STS_` settings are refused unless the key mode i
 | `KRISHIV_COMPUTES_LOCAL_ENGINE_PIPELINES` | `false` | Needs `..._ENGINE_CATALOGS=true` and an engine of 0.4.0 or later: members check pipelines whose state is in the workspace's own folder |
 | `KRISHIV_COMPUTES_LOCAL_ENGINE_FOREIGN_CATALOGS` | `false` | Needs `..._ENGINE_CATALOGS=true` and an engine of 0.4.0 or later with PostgreSQL catalogs: queries read the databases of foreign catalogs in place. An older engine does not start with it |
 | `KRISHIV_COMPUTES_LOCAL_ENGINE_FOREIGN_NETWORKS` | unset | Networks of databases on private addresses, separated by commas: `10.20.0.0/16,fd12::/48`. Unset: members connect to public addresses only. All outbound connections of a member may use them, so name as little as you need |
+| `KRISHIV_COMPUTES_LOCAL_ENGINE_METRIC_VIEWS` | `false` | Needs `..._ENGINE_CATALOGS=true` and an engine of 0.4.0 or later: members keep [metric views](../console/metric-views.md) in the workspace's catalogs |
 
 The Compose form sets ports 8480 to 8499, which is room for ten members.
 

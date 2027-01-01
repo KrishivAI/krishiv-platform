@@ -15,6 +15,7 @@
 //! krishiv.catalog.<c>.token            = file:<member-token>
 //! krishiv.catalog.<c>.option.actAsUser = true
 //! krishiv.catalog.<c>.option.write     = true
+//! krishiv.catalog.<c>.option.metricViewsUrl = <listener>/internal/compute/v1/w/<ws id>   (only for an engine that takes it)
 //! krishiv.catalog.<c>.storage          = allowed-prefixes
 //! krishiv.catalog.<c>.allowInsecure    = true          (only for an http:// root on a loopback address)
 //! krishiv.io.local.allowedRoots        = <the workspace's managed folder>
@@ -44,6 +45,9 @@
 //! - **Writing** (`option.write`): without it the engine takes every table of the catalog as read-only. It gives
 //!   nobody a right: a session that only reads refuses a write, so does the engine role of every statement today,
 //!   and `platformd` checks the statement's principal at each commit.
+//! - **Metric views** (`option.metricViewsUrl`): where the engine keeps and finds the catalog's metric views. It sends
+//!   the same credential there as to the Iceberg root, so the address is held to the same rule. Without it the engine
+//!   refuses `CREATE VIEW ... WITH METRICS` in the catalog.
 //! - **Storage.** In key mode `none` `loadTable` vends no key: the engine reads the managed folder with its own
 //!   I/O (`allowed-prefixes`), confined to the workspace's folder `<root>o/<org>/w/<ws>/` by
 //!   `krishiv.io.local.allowedRoots` (engine `ServerLocations`: whole path components, links resolved). The local
@@ -85,6 +89,7 @@
 //! - **Engine version.** `token = file:` read per request and `option.actAsUser` need an engine with engine PR #1239;
 //!   an older engine refuses the unknown option and does not start, so whoever wires these settings into the
 //!   compute loop checks the engine's version or revision first.
+//!   `option.metricViewsUrl` is refused the same way before engine 0.4.0 (engine PR #1548).
 
 use std::collections::BTreeMap;
 use std::net::IpAddr;
@@ -162,6 +167,9 @@ pub struct CatalogInputs<'a> {
     pub managed_folder: &'a Path,
     /// The member's act-as path.
     pub auth: CatalogAuth<'a>,
+    /// The workspace's metric view address on the compute-internal listener (`.../internal/compute/v1/w/<ws id>`);
+    /// `None` for an engine that does not take `option.metricViewsUrl`, which refuses it at start.
+    pub metric_views_url: Option<&'a str>,
 }
 
 /// The settings, sorted by key, and the catalogs left out.
@@ -176,10 +184,10 @@ pub struct CatalogSettings {
 /// Why no settings could be made.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CatalogSettingsError {
-    /// The Iceberg root is not an `http(s)://` URL without user information, query or fragment, or is `http://` on
-    /// an address that is not loopback.
+    /// The Iceberg root, the listener or the metric view address is not an `http(s)://` URL without user information,
+    /// query or fragment, or is `http://` on an address that is not loopback.
     #[error(
-        "the Iceberg root for computes must be https://, or http:// on a loopback address, with no credentials"
+        "an address for computes must be https://, or http:// on a loopback address, with no credentials"
     )]
     Root,
     /// The managed folder is not an absolute path without `.` or `..`, or holds a `,` (the engine's list separator).
@@ -199,6 +207,10 @@ pub fn catalog_settings(
 ) -> Result<CatalogSettings, CatalogSettingsError> {
     let insecure = check_root(inputs.iceberg_root)?;
     let foreign_insecure = check_root(inputs.foreign_root)?;
+    if let Some(url) = inputs.metric_views_url {
+        // The engine decides on plain http here by itself: `allowInsecure` is not about this address.
+        check_root(url)?;
+    }
     let folder = check_folder(inputs.managed_folder)?;
     let ws = inputs.workspace_name;
     if ws.is_empty()
@@ -290,6 +302,9 @@ pub fn catalog_settings(
                 (key("option.write"), "true".to_owned()),
                 (key("storage"), "allowed-prefixes".to_owned()),
             ]);
+            if let Some(url) = inputs.metric_views_url {
+                settings.push((key("option.metricViewsUrl"), url.to_owned()));
+            }
         }
         match &statement {
             None => settings.extend([
@@ -406,6 +421,7 @@ mod tests {
             networks: &[],
             managed_folder: folder,
             auth: CatalogAuth::MemberToken,
+            metric_views_url: None,
         }
     }
 
@@ -456,6 +472,58 @@ mod tests {
                 .all(|(k, v)| !k.ends_with(".token") || v == "file:<member-token>"),
             "only the stand-in, never a token"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn metric_views_are_declared_only_with_an_address_and_on_both_paths()
+    -> Result<(), CatalogSettingsError> {
+        let folder = PathBuf::from("/lake/o/a/w/b");
+        let catalogs = vec!["acme".to_owned()];
+        let url = "http://127.0.0.1:7001/internal/compute/v1/w/ws1";
+        for path in [
+            inputs("https://p/iceberg/", &catalogs, &folder),
+            statement("http://127.0.0.1:7001", &catalogs, &folder),
+        ] {
+            let without = catalog_settings(&path)?;
+            assert!(
+                !without
+                    .settings
+                    .iter()
+                    .any(|(k, _)| k.contains("metricViews")),
+                "an older engine refuses the option at start"
+            );
+            let with = catalog_settings(&CatalogInputs {
+                metric_views_url: Some(url),
+                ..path.clone()
+            })?;
+            for c in ["acme", "samples"] {
+                let key = format!("krishiv.catalog.{c}.option.metricViewsUrl");
+                assert_eq!(get(&with, &key), Some(url));
+            }
+            // Nothing else changes: no other setting, no weaker transport.
+            let rest: Vec<_> = with
+                .settings
+                .into_iter()
+                .filter(|(k, _)| !k.ends_with(".option.metricViewsUrl"))
+                .collect();
+            assert_eq!(rest, without.settings);
+            for bad in [
+                "http://10.0.0.5/internal/compute/v1/w/ws1",
+                "https://u:p@platform.example/w/ws1",
+                "https://platform.example/w/ws1?x=y",
+                "not a url",
+            ] {
+                assert_eq!(
+                    catalog_settings(&CatalogInputs {
+                        metric_views_url: Some(bad),
+                        ..path.clone()
+                    }),
+                    Err(CatalogSettingsError::Root),
+                    "{bad}: the credential would go there"
+                );
+            }
+        }
         Ok(())
     }
 
@@ -592,6 +660,7 @@ mod tests {
                 foreign: &foreign,
                 networks: &networks,
                 auth,
+                metric_views_url: Some("https://p.example/internal/compute/v1/w/ws1"),
                 ..member.clone()
             })?;
             let of = |f: &str| get(&s, &format!("krishiv.catalog.shop.{f}"));
@@ -604,6 +673,15 @@ mod tests {
             assert_eq!(of("allowInsecure"), Some("true"), "by its own root");
             assert_eq!(of("option.write"), None, "the engine only reads it");
             assert_eq!(of("storage"), None, "it has no files");
+            assert_eq!(
+                of("option.metricViewsUrl"),
+                None,
+                "metric views are in the workspace's own catalogs"
+            );
+            assert!(
+                get(&s, "krishiv.catalog.samples.option.metricViewsUrl").is_some(),
+                "which still have them"
+            );
             match auth {
                 CatalogAuth::MemberToken => {
                     assert_eq!(of("auth"), Some("token"));

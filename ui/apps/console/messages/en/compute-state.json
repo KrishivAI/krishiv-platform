@@ -12,6 +12,7 @@
     "other": "{count} credits"
   },
   "pickerLabel": "Compute: {name}, {meta}. Change compute",
+  "pickerOne": "Compute: {name}, {meta}",
   "pickerHeading": "Computes you may use",
   "pickerPrice": "{price} an hour",
   "pickerManage": "Manage computes",

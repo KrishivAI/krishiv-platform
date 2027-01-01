@@ -456,3 +456,43 @@ async fn a_refresh_during_a_listing_is_not_answered_with_the_older_failure() -> 
     assert_eq!(b.listings().await?, 2);
     Ok(())
 }
+
+/// The catalog is refreshed during the first read and its connection changes during the second, which fails: the caller
+/// is told to ask again, not of a failure of the connection as it was.
+#[tokio::test]
+async fn a_failure_from_before_the_last_change_is_not_told() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let schemas = format!("{path}/schemas");
+    let work = async {
+        let first = b.listing(ONE).await?;
+        assert_eq!(b.resolve(first, ONE).await?.0, StatusCode::OK);
+        let refresh = format!("{path}:refresh");
+        let fresh = b.w.send(b.w.maker, "POST", &refresh, None, None).await?;
+        assert_eq!(fresh.body["generation"], 2, "{}", fresh.body);
+        let told = b.report(first, json!({"instance": ONE, "reason": "auth_failed"}));
+        assert_eq!(told.await?, StatusCode::NO_CONTENT);
+
+        let second = b.listing(ONE).await?;
+        assert_eq!(b.resolve(second, ONE).await?.0, StatusCode::OK);
+        let capped = json!({"options": {"read.max_sessions": 2}});
+        let changed = b.w.patch(b.w.maker, &b.path, capped).await?;
+        assert_eq!(changed.status, 200, "{}", changed.body);
+        let told = b.report(second, json!({"instance": ONE, "reason": "auth_failed"}));
+        assert_eq!(told.await?, StatusCode::NO_CONTENT);
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (read, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), work);
+    worked?;
+    let read = read?;
+    assert_eq!(read.status, 409, "{}", read.body);
+
+    // The listing of what is there now waits already, and answers whoever asks again.
+    let after = b.serve(json!([{"name": "after", "tables": []}]));
+    let (read, served) = tokio::join!(b.w.get(b.w.maker, &schemas), after);
+    served?;
+    let read = read?;
+    assert_eq!(names(&read), ["after"], "{}", read.body);
+    assert_eq!(b.listings().await?, 3);
+    Ok(())
+}

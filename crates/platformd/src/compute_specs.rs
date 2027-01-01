@@ -57,7 +57,7 @@ use serde_json::Value;
 use sqlx::Row as _;
 
 use crate::access_check::{ACCESS_CHECK, confirmed_program};
-use crate::compute_internal::FOREIGN_ROOT;
+use crate::compute_internal::{FOREIGN_ROOT, METRIC_VIEWS_ROOT};
 use crate::install_authority::ProgramCertificates;
 use crate::log_text::error_text;
 
@@ -103,6 +103,8 @@ pub struct MemberEngine {
     pub statements: bool,
     /// Whether it takes [`MANAGED_PIPELINES_KEY`] (0.4.0 or later); an older engine refuses it at start.
     pub pipelines: bool,
+    /// Whether it takes a catalog's `option.metricViewsUrl` (0.4.0 or later); an older engine refuses it at start.
+    pub metric_views: bool,
     /// Whether it reads catalogs of type `postgres` (0.4.0 or later, built with `catalog-postgres`); `None` for an
     /// engine that refuses them at start: its members do not see the workspace's foreign catalogs.
     pub foreign: Option<ForeignNetworks>,
@@ -154,7 +156,7 @@ pub struct CatalogWiring {
     /// `<folder>/o/<org>/w/<ws>/`.
     pub storage_folder: PathBuf,
     /// The compute-internal listener's root as a member reaches it (`http://127.0.0.1:<port>`, no final `/`): the
-    /// statement path's issuer and the root of its keys and token routes.
+    /// statement path's issuer, and the root of its keys, token and metric view routes.
     pub listener_root: String,
 }
 
@@ -261,6 +263,12 @@ impl PlatformSpecs {
         }
         let foreign_root = format!("{}{FOREIGN_ROOT}/", wiring.listener_root);
         let folder = managed_folder(&wiring.storage_folder, key);
+        let metric_views_url = self.engine.metric_views.then(|| {
+            format!(
+                "{}{METRIC_VIEWS_ROOT}/{}",
+                wiring.listener_root, key.workspace_id
+            )
+        });
         let made = catalog_settings(&CatalogInputs {
             iceberg_root: &wiring.iceberg_root,
             workspace_name: &workspace,
@@ -276,6 +284,7 @@ impl PlatformSpecs {
                 },
                 ActAsPath::MemberToken => CatalogAuth::MemberToken,
             },
+            metric_views_url: metric_views_url.as_deref(),
         })
         .map_err(invalid)?;
         // The engine refuses at start an allowed root that is not an existing folder, and a workspace's folder is
