@@ -632,7 +632,11 @@ test("someone saved in between: what was typed stays, and the next save goes on 
         ...DAILY,
         current_version: 4,
         version: 8,
-        definition: { ...DAILY.definition, pause_after_failures: 5 },
+        definition: {
+          ...DAILY.definition,
+          pause_after_failures: 5,
+          tasks: [{ key: "first", kind: "condition", expression: "1 = 1" }, ...DAILY.definition.tasks],
+        },
       },
     },
   };
@@ -647,6 +651,9 @@ test("someone saved in between: what was typed stays, and the next save goes on 
   await expect(page.getByRole("alert")).toContainText("Someone saved this job while you were editing.");
   await expect(page.getByRole("alert")).toContainText("version 4");
   await expect(page.getByLabel("Retries")).toHaveValue("3");
+  // The step they put before it is there, and the chosen one is still the one that was open.
+  await expect(card(page, "first")).toBeVisible();
+  await expect(fields(page, "extract").getByLabel("Name", { exact: true })).toHaveValue("extract");
 
   overrides["PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats"] = {
     json: { ...DAILY, current_version: 5, version: 9 },
@@ -657,6 +664,7 @@ test("someone saved in between: what was typed stays, and the next save goes on 
   expect(patches.map((s) => s.request.headers()["if-match"])).toEqual(['"7"', '"8"']);
   // What they changed is not taken back.
   expect(patches[1]?.request.postDataJSON()).toMatchObject({ definition: { pause_after_failures: 5 } });
+  expect(patches[1]?.request.postDataJSON().definition.tasks[0]).toMatchObject({ key: "first", kind: "condition" });
 });
 
 test("a job that runs as someone else: Save asks, then sends the change as the caller", async ({ page }) => {

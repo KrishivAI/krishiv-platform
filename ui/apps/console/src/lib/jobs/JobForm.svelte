@@ -89,6 +89,15 @@
   let ask = $state.raw<Ask>();
   const step = $derived(chosen === "settings" ? undefined : values.tasks[chosen]);
   const stepName = $derived(step?.key.trim() || em.formTaskUnnamed());
+  // Someone else's version put under this one can have other steps before the chosen one (`rebase.ts`).
+  let steps = values.tasks;
+  $effect.pre(() => {
+    if (values.tasks === steps) return;
+    const at = typeof chosen === "number" ? steps[chosen]?.known : undefined;
+    steps = values.tasks;
+    const i = steps.findIndex((t) => t.known === at);
+    chosen = i < 0 ? "settings" : i;
+  });
   /** On a phone: the chosen step has the page. */
   const alone = $derived(phone.current && step !== undefined && page.state.jobStep === true);
   const shown = $derived<Part>(step === undefined || (phone.current && !alone) ? "settings" : chosen);
