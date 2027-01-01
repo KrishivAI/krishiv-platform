@@ -7608,6 +7608,11 @@ export interface components {
             endpoints_note?: components["schemas"]["EndpointsNote"] | null;
             /** @description How each limit in effect is enforced. */
             enforcement: components["schemas"]["LimitEnforcement"];
+            /**
+             * @description The version a start runs because this release has none that `engine_setting` names; null when it has one, for
+             *     a registered compute and on an install without an engine of its own.
+             */
+            engine_fallback?: string | null;
             /** @description `stable`, `lts`, `preview`, a minor line or an exact version. */
             engine_setting: string;
             /** @description The exact version of the member that takes new sessions; null with none. */
@@ -7669,6 +7674,7 @@ export interface components {
             spark_version: string;
             /** @description The start refusal, or null. */
             start_refusal?: string | null;
+            start_waiting?: components["schemas"]["StartWaiting"] | null;
             /** @description The page state as a word; a `registered` compute is `running` or `unreachable` only. */
             state: string;
             /**
@@ -7708,7 +7714,10 @@ export interface components {
             auto?: components["schemas"]["AutoBounds"] | null;
             /** @description A backend the install offers; by default the install's first. */
             backend?: string | null;
-            /** @description `stable` (the default), `lts`, `preview`, a minor line or an exact version. */
+            /**
+             * @description `stable`, `lts`, `preview`, a minor line or an exact version. Absent: the minor line of the engine this release
+             *     ships (its exact version when that is a pre-release); `stable` on an install made before 0.2.
+             */
             engine_setting?: string | null;
             /** @description `registered` only: `grpc+tls://host:port`. */
             flight_sql_url?: string | null;
@@ -13613,6 +13622,18 @@ export interface components {
             start: string | null;
             /** @description How long one step is: `<n>d`, `<n>h` or `<n>m`, at least a minute. `1d` when absent. */
             step?: string;
+        };
+        /** @description `start_waiting`: why a member's start has not been accepted yet, as the compute's event says it. */
+        StartWaiting: {
+            /** @description What the backend answered. */
+            message: string;
+            /**
+             * @description A stable word: `local_user_freeing` (a member that ended still holds the user the new one needs) or
+             *     `backend_unavailable` (an open list).
+             */
+            reason: string;
+            /** @description Since when it waits for this (RFC 3339). */
+            since: string;
         };
         /** @description A new copy and the clone that fills it. */
         StartedGitCopy: {

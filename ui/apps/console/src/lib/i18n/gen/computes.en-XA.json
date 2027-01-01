@@ -105,6 +105,7 @@
   "settingsEdit": "[Édît šéttîñgš ····]",
   "size": "[Šîzé ·]",
   "engineChannel": "[Éñgîñé ·]",
+  "engineFallback": "[Šét tö {setting}, rüñš {version}: thîš réléášé háš ñö {setting} ························]",
   "notFoundTitle": "[Çömpüté ñöt föüñd ·····]",
   "notFoundBody": "[Ît döéš ñöt éxîšt, ör ît îš ñöt šháréd wîth ýöü. ··················]",
   "backToList": "[Åll çömpütéš ···]",
