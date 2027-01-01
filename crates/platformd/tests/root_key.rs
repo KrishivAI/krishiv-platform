@@ -61,6 +61,7 @@ fn config(db: &TestDb, root_key: RootKeyFiles) -> ServeConfig {
         root_key: Some(root_key),
         computes: None,
         router: None,
+        external_uid: None,
         storage_root: None,
         samples_dir: None,
         mcp_spool_dir: None,

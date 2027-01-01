@@ -87,6 +87,7 @@ async fn a_new_install_answers_a_query_in_the_browser() -> TestResult {
         programs_tls: None,
         compute_internal: None,
         router: None,
+        external_uid: None,
         authority_dir: Some(base.path().join("authority")),
         computes: Some(Computes::Local(LocalComputes {
             engine: MemberEngine {

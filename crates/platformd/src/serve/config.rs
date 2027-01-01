@@ -81,6 +81,10 @@ pub const ROUTER_DOMAIN: &str = "KRISHIV_ROUTER_DOMAIN";
 /// router that reaches `platformd` over TLS needs no user id.
 pub const PROGRAMS_ROUTER_UID: &str = "KRISHIV_PROGRAMS_ROUTER_UID";
 
+/// The user id the data plane's role `external` runs as on the program-internal socket, which proves it there; optional,
+/// and only with [`LISTEN_PROGRAMS`]. Unset: no program takes the tests of connections, unless one comes over TLS.
+pub const PROGRAMS_EXTERNAL_UID: &str = "KRISHIV_PROGRAMS_EXTERNAL_UID";
+
 /// The compute-internal listener's address ([`crate::compute_internal`]); unset or empty: no such listener. A
 /// loopback address only ([`check_compute_internal`]): the listener is plain HTTP until it presents TA4.20's
 /// server certificate.
@@ -173,6 +177,9 @@ pub struct ServeConfig {
     pub programs_tls: Option<ProgramsTlsConfig>,
     /// The router's routes ([`ROUTER_DOMAIN`]); `None`: not served.
     pub router: Option<RouterSettings>,
+    /// The user id of the data plane's role `external` ([`PROGRAMS_EXTERNAL_UID`]); `None`: it has no way in by the
+    /// socket.
+    pub external_uid: Option<u32>,
     /// The install authority's directory ([`AUTHORITY_DIR`]); `None`: no authority.
     pub authority_dir: Option<PathBuf>,
     /// The root key files of the install's secrets; none, no secrets store.
@@ -222,6 +229,7 @@ impl fmt::Debug for ServeConfig {
             .field("compute_internal", &self.compute_internal)
             .field("programs_tls", &self.programs_tls)
             .field("router", &self.router)
+            .field("external_uid", &self.external_uid)
             .field("authority_dir", &self.authority_dir)
             .field("root_key", &self.root_key)
             .field("computes", &self.computes)
@@ -292,6 +300,7 @@ impl ServeConfig {
             root.check_store(object_store.as_ref()).map_err(bad_root)?;
         }
         let settings = Settings::from_vars(&var)?;
+        let router = router_settings(&var)?;
         let mut config = Self {
             app: url(APP_URL_FILE)?,
             cross_org: url(XORG_URL_FILE)?,
@@ -311,7 +320,8 @@ impl ServeConfig {
                 .map(PathBuf::from),
             compute_internal,
             programs_tls,
-            router: router_settings(&var)?,
+            external_uid: external_uid(&var, router.as_ref().and_then(|r| r.socket_uid))?,
+            router,
             authority_dir,
             root_key: RootKeyFiles::from_vars(&var).map_err(ServeError::Config)?,
             sandboxes,
@@ -382,23 +392,52 @@ pub fn database_url(
         .map_err(|_| ServeError::Config(format!("{name}: {path} does not hold a postgres URL")))
 }
 
+/// The user id in `name` of a program on the program-internal socket. Never `platformd`'s own: that would prove every one
+/// of its own calls there to be the other program's.
+fn peer_uid(
+    var: &impl Fn(&str) -> Option<String>,
+    name: &str,
+    program: &str,
+) -> Result<Option<u32>, ServeError> {
+    let Some(text) = var(name).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    let uid = text
+        .parse::<u32>()
+        .map_err(|_| ServeError::Config(format!("{name} is not a user id")))?;
+    if uid == rustix::process::geteuid().as_raw() {
+        return Err(ServeError::Config(format!(
+            "{name} is platformd's own user id; the {program} needs its own"
+        )));
+    }
+    Ok(Some(uid))
+}
+
+/// [`ServeConfig::external_uid`] from the environment; `router` is the router's user id.
+fn external_uid(
+    var: &impl Fn(&str) -> Option<String>,
+    router: Option<u32>,
+) -> Result<Option<u32>, ServeError> {
+    let uid = peer_uid(var, PROGRAMS_EXTERNAL_UID, "role `external`")?;
+    if uid.is_some() && uid == router {
+        return Err(ServeError::Config(format!(
+            "{PROGRAMS_EXTERNAL_UID} is the router's user id ({PROGRAMS_ROUTER_UID}); each program needs its own"
+        )));
+    }
+    if uid.is_some() && var(LISTEN_PROGRAMS).is_none_or(|path| path.is_empty()) {
+        return Err(ServeError::Config(format!(
+            "{PROGRAMS_EXTERNAL_UID} is set but {LISTEN_PROGRAMS} is not"
+        )));
+    }
+    Ok(uid)
+}
+
 /// [`ServeConfig::router`] from the environment.
 fn router_settings(
     var: &impl Fn(&str) -> Option<String>,
 ) -> Result<Option<RouterSettings>, ServeError> {
     let set = |name| var(name).filter(|v| !v.is_empty());
-    let socket_uid = set(PROGRAMS_ROUTER_UID)
-        .map(|v| {
-            v.parse::<u32>()
-                .map_err(|_| ServeError::Config(format!("{PROGRAMS_ROUTER_UID} is not a user id")))
-        })
-        .transpose()?;
-    // The same user id would prove every one of `platformd`'s own socket calls to be the router's.
-    if socket_uid == Some(rustix::process::geteuid().as_raw()) {
-        return Err(ServeError::Config(format!(
-            "{PROGRAMS_ROUTER_UID} is platformd's own user id; the router needs its own"
-        )));
-    }
+    let socket_uid = peer_uid(var, PROGRAMS_ROUTER_UID, "router")?;
     let domain = set(ROUTER_DOMAIN);
     if domain.as_deref().is_some_and(|d| !is_domain(d)) {
         return Err(ServeError::Config(format!(

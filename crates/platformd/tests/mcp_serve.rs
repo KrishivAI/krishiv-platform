@@ -130,6 +130,7 @@ fn config(
             root_file: Some(base.join("root.pem")),
         }),
         router: None,
+        external_uid: None,
         sandboxes: None,
         authority_dir: Some(base.join("authority")),
         root_key: None,

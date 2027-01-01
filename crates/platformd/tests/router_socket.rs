@@ -40,6 +40,7 @@ fn config(db: &TestDb, socket: &Path, router_uid: u32) -> Result<ServeConfig, Bo
         forwarded: None,
         console_url: "https://console.krishiv.test".to_owned(),
         programs_socket: Some(socket.to_owned()),
+        external_uid: None,
         compute_internal: None,
         programs_tls: None,
         router: Some(RouterSettings {

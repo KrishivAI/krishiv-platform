@@ -343,6 +343,7 @@ impl Install {
             compute_internal: None,
             programs_tls,
             router: None,
+            external_uid: None,
             sandboxes: None,
             authority_dir: files.as_ref().map(|files| files.0.join("authority")),
             root_key: None,

@@ -182,6 +182,7 @@ impl World {
             programs_socket: None,
             programs_tls: None,
             router: None,
+            external_uid: None,
             compute_internal: None,
             sandboxes: None,
             authority_dir: None,

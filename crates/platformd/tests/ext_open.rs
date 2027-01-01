@@ -34,6 +34,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         compute_internal: None,
         programs_tls: None,
         router: None,
+        external_uid: None,
         authority_dir: None,
         root_key: None,
         computes: None,

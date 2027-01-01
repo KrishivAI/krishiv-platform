@@ -64,7 +64,7 @@ impl FromRef<WithRouter> for WakeApi {
 
 /// The program-internal router: the MCP statement, read, proposal and activity routes, the notebook relay's
 /// and the tasks of connections over the store and, with `router`, `krishiv-router`'s two routes. Callers are proven by `auth`: on the socket by their peer's user id (this
-/// process's own as `Platformd`, role `platform-mcp`; [`super::PROGRAMS_ROUTER_UID`]'s as `Router`), on the TLS
+/// process's own as `Platformd`, role `platform-mcp`; [`super::PROGRAMS_ROUTER_UID`]'s as `Router`, [`super::PROGRAMS_EXTERNAL_UID`]'s as the `Dataplane`'s role `external`), on the TLS
 /// listener by their client certificate.
 ///
 /// `activity`: mount [`ACTIVITY`]. Only the socket's router does: the route asks for no live token, so a certificate
@@ -191,6 +191,9 @@ pub(super) fn routers(
     let mut socket_peers = vec![platformd_peer];
     if let Some(uid) = config.router.as_ref().and_then(|r| r.socket_uid) {
         socket_peers.push((uid, (Program::Router, "default".to_owned())));
+    }
+    if let Some(uid) = config.external_uid {
+        socket_peers.push((uid, (Program::Dataplane, "external".to_owned())));
     }
     let socket = build(
         Arc::new(PeerPrograms::new(

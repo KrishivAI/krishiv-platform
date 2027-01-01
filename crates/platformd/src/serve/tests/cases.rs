@@ -679,6 +679,37 @@ async fn members_that_ask_without_a_listener_refuse_the_start()
 }
 
 #[test]
+fn the_role_external_has_a_user_id_of_its_own() -> Result<(), Box<dyn std::error::Error>> {
+    const SOCKET: (&str, &str) = (LISTEN_PROGRAMS, "/run/krishiv/internal.sock");
+    let own = rustix::process::geteuid().as_raw();
+    let other = own.wrapping_add(1).to_string();
+    let (other, own) = (other.as_str(), own.to_string());
+    assert_eq!(config_with(&[])??.external_uid, None);
+    let empty = config_with(&[(PROGRAMS_EXTERNAL_UID, "")])??;
+    assert_eq!(empty.external_uid, None);
+    let set = config_with(&[SOCKET, (PROGRAMS_EXTERNAL_UID, other)])??;
+    assert_eq!(set.external_uid, other.parse().ok());
+    for refused in [
+        &[SOCKET, (PROGRAMS_EXTERNAL_UID, "external")][..],
+        &[SOCKET, (PROGRAMS_EXTERNAL_UID, own.as_str())],
+        &[(PROGRAMS_EXTERNAL_UID, other)],
+        &[
+            SOCKET,
+            (ROUTER_DOMAIN, "krishiv.test"),
+            (PROGRAMS_ROUTER_UID, other),
+            (PROGRAMS_EXTERNAL_UID, other),
+        ],
+    ] {
+        let config = config_with(refused)?;
+        assert!(
+            matches!(&config, Err(ServeError::Config(text)) if text.contains(PROGRAMS_EXTERNAL_UID)),
+            "{refused:?}: {config:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn the_router_settings_come_from_the_environment() -> Result<(), Box<dyn std::error::Error>> {
     let own = rustix::process::geteuid().as_raw();
     let other = own.wrapping_add(1).to_string();

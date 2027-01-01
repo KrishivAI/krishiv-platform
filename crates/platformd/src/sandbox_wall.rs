@@ -69,6 +69,8 @@ pub fn wall_ports(
         programs_tls,
         // Its routes are served on the program listeners above; it opens none of its own.
         router: _,
+        // Who may come over the socket; no listener.
+        external_uid: _,
         computes,
         object_store: _,
         console_dir: _,
@@ -165,6 +167,7 @@ mod tests {
             mcp_spool_dir: None,
             programs_tls: None,
             router: None,
+            external_uid: None,
             compute_internal: compute_internal.map(|address| address.parse().unwrap()),
             authority_dir: None,
             root_key: None,

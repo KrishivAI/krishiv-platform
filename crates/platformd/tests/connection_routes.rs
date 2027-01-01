@@ -10,6 +10,7 @@ use std::time::Duration;
 use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use axum::{Extension, Router};
+use base64::Engine as _;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::grants;
 use krishiv_platform_api::denials::Denials;
@@ -545,6 +546,22 @@ async fn each_caller_sees_what_their_grants_allow() -> TestResult {
     Ok(())
 }
 
+/// The text of a certificate, as far as the routes read it: the two outer lengths of its DER form.
+fn authority() -> String {
+    let mut der = vec![0x30, 0x81, 0x92, 0x30, 0x81, 0x8f];
+    der.resize(149, 1);
+    let text = base64::engine::general_purpose::STANDARD.encode(der);
+    let lines: Vec<&str> = text
+        .as_bytes()
+        .chunks(64)
+        .filter_map(|line| std::str::from_utf8(line).ok())
+        .collect();
+    format!(
+        "-----BEGIN CERTIFICATE-----\n{}\n-----END CERTIFICATE-----\n",
+        lines.join("\n")
+    )
+}
+
 #[tokio::test]
 async fn sending_the_password_elsewhere_needs_read_on_the_secret() -> TestResult {
     let w = world().await?;
@@ -562,7 +579,7 @@ async fn sending_the_password_elsewhere_needs_read_on_the_secret() -> TestResult
     let moves = [
         json!({"options": {"host": "elsewhere.example.com"}}),
         json!({"options": {"port": 6432}}),
-        json!({"options": {"tls": "verify-ca"}}),
+        json!({"options": {"tls": "verify-ca", "tls_ca": authority()}}),
         json!({"options": {"read.replica_host": "elsewhere.example.com"}}),
     ];
     // Without `READ` it is refused, for a secret the caller does not see and for one they do.

@@ -5,6 +5,7 @@
 //! nowhere.
 
 use std::fmt::{Debug, Write as _};
+use std::net::IpAddr;
 use std::sync::{Mutex, PoisonError};
 
 use super::*;
@@ -12,13 +13,14 @@ use axum::http::StatusCode;
 use jiff::Timestamp;
 use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, ProgramCaller};
 use krishiv_platform_catalog::connections::external::{
-    self, ConnectionSecrets, External, ValueFuture,
+    self, AddressesFuture, ConnectionSecrets, External, PlatformAddresses, ValueFuture,
 };
 use krishiv_platform_catalog::connections::tasks::TaskExpiry;
 use krishiv_platform_secrets::file_root::create_root_key_file;
 use krishiv_platform_secrets::{Binding, SecretId, SecretValue, insert_secret, rotate_secret};
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_telemetry::metrics::Metrics;
+use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, OperationId};
 use platformd::connection_secrets::RootConnectionSecrets;
 use platformd::root_key::{RootKeyFiles, RootKeys};
@@ -78,7 +80,8 @@ async fn bench() -> Result<Bench, Box<dyn Error>> {
         Arc::new(Metrics::new()),
     ));
     let secrets = RootConnectionSecrets::new(Some(Arc::clone(&keys)));
-    let external = External::new(w.db.store.clone(), Arc::new(secrets)).with_wait(Duration::ZERO);
+    let external = External::new(w.db.store.clone(), Arc::new(secrets), Arc::new(Named))
+        .with_wait(Duration::ZERO);
     let mut bench = Bench {
         w,
         keys,
@@ -338,6 +341,55 @@ const END_DEADLINE: &str =
 /// Ends the wait of a task made after another one was claimed.
 const END_NOW: &str = "UPDATE connection_tasks SET deadline = clock_timestamp() WHERE id = $1";
 
+/// The platform's addresses of these tests.
+struct Named;
+
+impl PlatformAddresses for Named {
+    fn now(&self) -> AddressesFuture<'_> {
+        Box::pin(async { Ok(vec![IpAddr::from([192, 0, 2, 7])]) })
+    }
+}
+
+/// Addresses that cannot be told.
+struct Unknown;
+
+impl PlatformAddresses for Unknown {
+    fn now(&self) -> AddressesFuture<'_> {
+        Box::pin(async { Err(Cause::new("the store's host was not found")) })
+    }
+}
+
+#[tokio::test]
+async fn a_test_gets_the_addresses_it_must_not_reach_or_no_password() -> TestResult {
+    let mut b = bench().await?;
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let (status, target) = b.resolve(id, ONE).await?;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(target["refuse"], json!(["192.0.2.7"]));
+    assert_eq!(
+        b.finish(id, ONE, all_passed()).await?,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(b.releases().await?, 1);
+
+    let secrets = RootConnectionSecrets::new(Some(Arc::clone(&b.keys)));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(secrets), Arc::new(Unknown))
+        .with_wait(Duration::ZERO);
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let (status, body) = b.resolve(id, ONE).await?;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!body.to_string().contains(MARK));
+    // Nothing was given out, and nothing is on record as given out.
+    assert_eq!(b.releases().await?, 1);
+    let released =
+        "SELECT count(*) FROM connection_tasks WHERE released_at IS NOT NULL AND $1 = ''";
+    assert_eq!(b.w.count(released, "").await?, 1);
+    b.assert_failed(id, "KRISHIV_CONNECTION_ADDRESSES_UNKNOWN")
+        .await
+}
+
 /// Secrets that take four seconds to open.
 struct Slow(RootConnectionSecrets);
 
@@ -354,7 +406,8 @@ impl ConnectionSecrets for Slow {
 async fn the_time_that_opening_takes_is_not_given_again() -> TestResult {
     let mut b = bench().await?;
     let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
-    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow), Arc::new(Named))
+        .with_wait(Duration::ZERO);
     let id = b.begun().await?;
     assert_eq!(b.claim(ONE).await?, Some(id));
     let (status, target) = b.resolve(id, ONE).await?;
@@ -921,7 +974,8 @@ async fn until_released(b: &Bench, id: Uuid) -> TestResult {
 async fn what_happens_while_the_password_opens_decides_who_gets_it() -> TestResult {
     let mut b = bench().await?;
     let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
-    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow), Arc::new(Named))
+        .with_wait(Duration::ZERO);
 
     // It is not open yet, so nobody signed in with it.
     let id = b.begun().await?;
@@ -975,7 +1029,8 @@ async fn what_happens_while_the_password_opens_decides_who_gets_it() -> TestResu
 async fn an_organization_that_comes_while_the_password_opens_keeps_it_back() -> TestResult {
     let mut b = bench().await?;
     let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
-    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow), Arc::new(Named))
+        .with_wait(Duration::ZERO);
     let id = b.begun().await?;
     assert_eq!(b.claim(ONE).await?, Some(id));
     let come = async {
@@ -1001,7 +1056,8 @@ async fn no_change_crosses_a_password_that_is_handed_out() -> TestResult {
     const COME: &str = "INSERT INTO organizations (id, name, name_key) VALUES ($1, 'p', 'p')";
     let mut b = bench().await?;
     let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
-    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow), Arc::new(Named))
+        .with_wait(Duration::ZERO);
 
     // While the password is being handed out, no organization comes: not made, and not back from its deletion. And
     // the connection, its workspace and its organization stay.
@@ -1197,7 +1253,8 @@ async fn a_claim_that_waits_for_a_lock_has_its_whole_time() -> TestResult {
 async fn a_wait_for_the_tasks_row_is_not_taken_off_twice() -> TestResult {
     let mut b = bench().await?;
     let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
-    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow), Arc::new(Named))
+        .with_wait(Duration::ZERO);
     let id = b.begun().await?;
     assert_eq!(b.claim(ONE).await?, Some(id));
     let mut held = b.w.db.connect_admin().await?;

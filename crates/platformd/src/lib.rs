@@ -54,6 +54,7 @@ pub mod migrate;
 mod mounts;
 mod notebooks_mount;
 pub mod object_store;
+pub mod own_addresses;
 mod pipeline_checks;
 mod pipeline_engine;
 mod pipeline_plan;

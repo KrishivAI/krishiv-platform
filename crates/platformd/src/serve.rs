@@ -122,6 +122,7 @@ use crate::job_loops::JobLoops;
 use crate::mail_sealer::RootMailPasswords;
 use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
+use crate::own_addresses::OwnAddresses;
 use crate::pipeline_checks::ComputeChecks;
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::result_shares::StatementShares;
@@ -171,9 +172,10 @@ pub use config::{
     APP_URL_FILE, AUTHORITY_DIR, CONSOLE_DIR, CONTAINER_PUBLISHED_ON_LOOPBACK,
     HOUSEKEEPING_URL_FILE, INSTALL_ROOT_FILE, LISTEN_COMPUTE_INTERNAL, LISTEN_MAPPED_ADDRESS,
     LISTEN_NOT_IP, LISTEN_OPS, LISTEN_PROGRAMS, LISTEN_PROGRAMS_TLS, LISTEN_PROGRAMS_TLS_NAMES,
-    LISTEN_PUBLIC, MCP_SPOOL_DIR, POSITION_URL_FILE, PROGRAMS_ROUTER_UID, PUBLIC_BIND_NEEDS_TLS,
-    PUBLIC_FORWARDED_HEADER, PUBLIC_TRUSTED_NETWORKS, PUBLIC_TRUSTED_PROXIES, ROUTER_DOMAIN,
-    RouterSettings, SAMPLES_DIR, ServeConfig, XORG_URL_FILE, check_compute_internal, database_url,
+    LISTEN_PUBLIC, MCP_SPOOL_DIR, POSITION_URL_FILE, PROGRAMS_EXTERNAL_UID, PROGRAMS_ROUTER_UID,
+    PUBLIC_BIND_NEEDS_TLS, PUBLIC_FORWARDED_HEADER, PUBLIC_TRUSTED_NETWORKS,
+    PUBLIC_TRUSTED_PROXIES, ROUTER_DOMAIN, RouterSettings, SAMPLES_DIR, ServeConfig, XORG_URL_FILE,
+    check_compute_internal, database_url,
 };
 pub use console::CONSOLE_FILES;
 pub use error::ServeError;
@@ -674,6 +676,7 @@ async fn finish(
     let external = External::new(
         store.clone(),
         Arc::new(RootConnectionSecrets::new(root_keys.clone())),
+        Arc::new(OwnAddresses::new(config)),
     );
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;

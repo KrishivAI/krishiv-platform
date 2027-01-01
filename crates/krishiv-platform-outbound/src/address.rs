@@ -128,6 +128,15 @@ impl FromStr for Cidr {
 }
 
 impl Cidr {
+    /// The one address of the range; `None` for a range of more.
+    #[must_use]
+    pub const fn address(&self) -> Option<IpAddr> {
+        match (self.network, self.prefix) {
+            (IpAddr::V4(_), 32) | (IpAddr::V6(_), 128) => Some(self.network),
+            _ => None,
+        }
+    }
+
     /// Whether `addr` is in the range; an IPv4-mapped IPv6 address is judged as its IPv4 address.
     #[must_use]
     pub fn contains(&self, addr: IpAddr) -> bool {

@@ -297,7 +297,7 @@ fn address(name: &str, url: &str) -> Result<String, ServeError> {
 }
 
 /// The host of `http(s)://host[:port]`, without an IPv6 address's brackets.
-fn host(url: &str) -> &str {
+pub(crate) fn host(url: &str) -> &str {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
     if let Some((v6, _)) = rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
         return v6;
