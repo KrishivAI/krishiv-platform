@@ -1,1 +1,1 @@
-- Internal: the nightly workflow runs the install authority's tests against the pinned engine release (job `real-engine`).
+- Internal: the nightly run names every real-engine test again, and the catalog conformance server gives made-up storage keys.

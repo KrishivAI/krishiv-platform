@@ -86,6 +86,10 @@ jobs:
             | test(/real_engine_tests::/)
             | test(=a_setup_default_compute_starts_a_real_member_that_runs_a_statement)
             | test(=a_signed_in_client_runs_a_select_on_a_real_engine)
+            | test(/::s13_probes_keep_a_compute_only_for_its_idle_timeout$/)
+            | test(/::s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable$/)
+            | test(/::s05_a_failing_task_retries_then_a_repair_run_fixes_it$/)
+            | test(/::s06_a_job_that_keeps_failing_pauses_itself$/)
           NEEDS_NEWER: >-
             test(/_in_a_session_that_writes$/)
             | test(/real_engine_tests::(history|job_loops|loads|pipeline_checks|task_sessions|writes)::/)

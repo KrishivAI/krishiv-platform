@@ -47,7 +47,8 @@ once. For a subset run (`-k`, `-m`, a node id) switch the gate off with an empty
 `CONFORMANCE_EXPECTED= ./run.sh -k test_x` (unset takes `expected/krishiv.txt`).
 
 Against main, every operation in `expected/krishiv.txt` passes and no test fails. A test of an operation that main does
-not serve is skipped. That includes `test_vended_credentials_on_load`, which needs `loadCredentials` (CT-T3b part 2).
+not serve is skipped. The two vended-keys tests get made-up keys from `conformance_server`, which offers them only
+without `S3_ENDPOINT`: they check what the answer holds, and `platformd`'s tests check real keys on a store.
 `test_register_table_from_metadata` is skipped as well: a managed catalog refuses `registerTable` with
 `KRISHIV_REGISTER_NOT_ALLOWED`, by decision. Against a catalog that allows it, the test runs.
 
@@ -58,6 +59,6 @@ Scope items still waiting on a row ("Conformance"):
 
 | Item | Test | Waits on |
 |---|---|---|
-| Vended keys on load | `test_vended_credentials_on_load`, `test_load_credentials` | CT-T3b part 2 |
-| A write through vended keys | `test_append_and_read_back` (asserts the keys come from the load) | CT-T3b part 2 and `S3_ENDPOINT` in the nightly job (CT-T10b) |
+| Real vended keys (a store that accepts them) | `test_vended_credentials_on_load`, `test_load_credentials` with `S3_ENDPOINT` | CT-T10b |
+| A write through vended keys | `test_append_and_read_back` (asserts the keys come from the load) | `S3_ENDPOINT` in the nightly job and real keys (CT-T10b) |
 | Spark and engine clients | none yet | CT-T10b |
