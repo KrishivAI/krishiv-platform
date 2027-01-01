@@ -28,3 +28,23 @@ export function dataBytes(n: number, locale?: string): string {
   }
   return `${new Intl.NumberFormat(locale, { maximumFractionDigits: u === 0 ? 0 : 1 }).format(v)} ${BYTE_UNITS[u]}`;
 }
+
+const DISK_UNITS = ["byte", "kilobyte", "megabyte", "gigabyte", "terabyte", "petabyte"];
+
+/** `215 GB`: room on a disk, or a file on it, in the units disks are sold in, each 1,000 of the one before. */
+export function diskSize(n: number, locale?: string): string {
+  let v = n;
+  let u = 0;
+  // Rounded before the unit is chosen: 999,960 bytes are "1 MB", never "1,000 kB".
+  while (Math.round(v * 10) >= 10_000 && u < DISK_UNITS.length - 1) {
+    v /= 1000;
+    u++;
+  }
+  const unit = DISK_UNITS[u] ?? "byte";
+  return new Intl.NumberFormat(locale, {
+    style: "unit",
+    unit,
+    unitDisplay: u === 0 ? "long" : "short",
+    maximumFractionDigits: v < 100 && u > 0 ? 1 : 0,
+  }).format(v);
+}

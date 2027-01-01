@@ -28,10 +28,11 @@ function partProblems(part: Locator): Promise<string[]> {
     const texts: { el: Element; r: DOMRect; row: Element | null | undefined; seen: DOMRect }[] = [];
     // A long form's buttons stay at the bottom of the window and it scrolls under them (FormPage): no fault.
     // At the end of the page the bar ends with its form, and lies over nothing.
-    // On a phone a page's own buttons stand fixed above the menu, and the page ends below them (PageHead's `bar`).
+    // So does a page over its bar of buttons on a phone (PageHead's `bar`), until the page is at its end.
     const pinned = (el: Element) => {
-      const fixed = el.closest(".actions--bar");
-      if (fixed && getComputedStyle(fixed).position === "fixed") return true;
+      const head = el.closest(".actions--bar");
+      if (head && getComputedStyle(head).position === "fixed")
+        return wide.scrollHeight - wide.scrollTop > wide.clientHeight + 1;
       const bar = el.closest(".k-formpage-actions");
       const form = bar?.closest("form");
       return !!bar && !!form && form.getBoundingClientRect().bottom > bar.getBoundingClientRect().bottom + 1;

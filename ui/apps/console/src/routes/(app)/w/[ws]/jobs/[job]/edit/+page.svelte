@@ -30,8 +30,6 @@
   import { forgetOthers, jobQuery, readSaved } from "#lib/jobs/one.ts";
   import { jobForm, patchOf } from "#lib/jobs/saved.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
-  import { meQuery } from "#lib/session.ts";
-  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -69,7 +67,7 @@
   let asking = $state<Save | undefined>();
   let askOpen = $state(false);
 
-  type Save = { v: JobFormValues; before: Job; asMe?: boolean };
+  type Save = { v: JobFormValues; before: Job; asMe?: () => Promise<string> };
   /** Nothing is lost by leaving: the job is saved, or the way goes to the form's own job. */
   let saved = $state(false);
   function toOwn() {
@@ -82,11 +80,11 @@
   let left = false;
   onDestroy(() => (left = true));
   const save = createMutation(() => ({
-    mutationFn: async ({ v, before, asMe = false }: Save): Promise<Job> => {
+    mutationFn: async ({ v, before, asMe }: Save): Promise<Job> => {
       conflict = undefined;
       const patch = patchOf(v, before);
       if (Object.keys(patch).length === 0) return before;
-      const sent = asMe ? { ...patch, run_as: (await client.fetchQuery(meQuery())).id } : patch;
+      const sent = asMe ? { ...patch, run_as: await asMe() } : patch;
       try {
         return body(
           await api.PATCH("/api/v1/w/{ws}/jobs/{job}", {
@@ -142,6 +140,7 @@
   );
 
   const runAsMe = () => import("#lib/jobs/RunAsMe.svelte");
+  const empty = () => import("#lib/states/Empty.svelte");
   const jobList = () => import("#lib/jobs/JobList.svelte");
   /** Beside the steps and their settings the list has its place from 1200 px; a narrower page has the way back above
    *  the title instead. */
@@ -201,7 +200,11 @@
       back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() }}
     />
     {#if missing}
-      <Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />
+      <Lazy load={empty}>
+        {#snippet children(Empty)}
+          <Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />
+        {/snippet}
+      </Lazy>
     {:else if job.isError}
       <ErrorState read error={job.error} onRetry={() => job.refetch()} />
     {:else}
@@ -218,9 +221,9 @@
         bind:open={askOpen}
         who={ask.before.run_as.name ?? ask.before.run_as.id}
         busy={save.isPending}
-        onconfirm={() => {
+        onconfirm={(asMe) => {
           askOpen = false;
-          save.mutate({ ...ask, asMe: true });
+          save.mutate({ ...ask, asMe });
         }}
       />
     {/snippet}

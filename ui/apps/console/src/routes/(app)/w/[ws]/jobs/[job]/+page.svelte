@@ -31,7 +31,6 @@
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { BACKFILL_SERVED } from "#lib/jobs/served.ts";
   import { loadPart } from "#lib/nav.ts";
-  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -60,6 +59,7 @@
 
   const shareActions = () => import("#lib/share/ShareActions.svelte");
   // What the page opens with: its code is asked for with the page, not after the runs are read.
+  const empty = () => import("#lib/states/Empty.svelte");
   const overview = () => import("#lib/jobs/JobOverview.svelte");
   void loadPart(overview).catch(() => undefined);
   const jobList = () => import("#lib/jobs/JobList.svelte");
@@ -274,11 +274,15 @@
   {#if job.isPending}
     <Loading lines={6} />
   {:else if missing}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search">
-      {#snippet actions()}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.backToList()}</a>
+    <Lazy load={empty}>
+      {#snippet children(Empty)}
+        <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search">
+          {#snippet actions()}
+            <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.backToList()}</a>
+          {/snippet}
+        </Empty>
       {/snippet}
-    </Empty>
+    </Lazy>
   {:else if job.isError && !j}
     <ErrorState read error={job.error} onRetry={() => job.refetch()} />
   {:else if j}
