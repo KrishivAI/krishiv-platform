@@ -15,7 +15,7 @@
   "noComputeBody": "You can read SQL here, but not run it. Ask an admin for a compute.",
   "noComputeAdd": "SQL runs on a compute. Add one to start.",
   "newCompute": "New compute",
-  "computeGone": "This compute was deleted. Choose another one.",
+  "computeGone": "This compute is no longer there, or you can no longer use it. Choose another one.",
   "readOnlyNote": "Read-only: ask an admin for a compute to run queries.",
   "resultRows": "Result rows",
   "rowNumber": "#",

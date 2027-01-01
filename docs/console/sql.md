@@ -68,8 +68,8 @@ other people find the job under **Jobs**.
 With one compute that you may use, queries run on it and nothing is asked. Its name stands beside **Run**, with its
 state when it is not running. With two or more, the name is a picker. It starts at the compute you chose last in this
 workspace, or at the workspace's default. With no compute that you may use, the editor is read-only: ask a
-workspace admin for one, or add one with **New compute** if you may. If the chosen compute was deleted meanwhile, the
-page says so and you choose another one.
+workspace admin for one, or add one with **New compute** if you may. If the chosen compute is no
+longer there, or you can no longer use it, the page says so and you choose another one.
 
 A statement sent to a stopped compute starts it and waits. While it waits, the results area says what for:
 

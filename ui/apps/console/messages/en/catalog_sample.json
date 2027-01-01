@@ -21,7 +21,7 @@
   "sampleFirst": "First {count} rows",
   "sampleHidden": "You can see this table, but not its rows",
   "sampleHiddenBody": "Ask its owner for access to the data.",
-  "sampleHiddenAdmin": "The admin role does not include the data. You can give yourself SELECT.",
+  "sampleHiddenAdmin": "The admin role does not include the data. You can give yourself \"Can view\".",
   "sampleHiddenGive": "Open Access",
   "sampleNotCancelled": "The query could not be cancelled and still runs. Try again."
 }

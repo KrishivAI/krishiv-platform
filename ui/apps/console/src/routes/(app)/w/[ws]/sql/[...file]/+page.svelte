@@ -457,7 +457,9 @@
     }
     const query = savedQueryName(f);
     if (query === undefined) {
+      // Blocked before it is emptied: the empty text is not the person's typing.
       missing = true;
+      editor.replace("");
       return;
     }
     opening = true;
@@ -583,6 +585,7 @@
     blank = text.trim() === "";
     if (blank && !busy) {
       callError = undefined;
+      runNotFound = false;
       if (s?.state === "failed") runId = undefined;
     }
     if (opening || missing || locked || openError !== undefined) return;
@@ -688,6 +691,9 @@
   let submitting = $state(false);
   let cancelling = $state(false);
   let callError = $state<unknown>();
+  // The run was answered "not found": its compute is gone, or this person may not use it any more. Kept apart from
+  // `callError`, which a failed cancel sets too.
+  let runNotFound = $state(false);
   let runToken = 0;
   // `docVersion` when the run read the editor; undefined for "Run again", whose text is not the editor's.
   let ranVersion = $state<number>();
@@ -729,6 +735,7 @@
     early = undefined;
     reopened = undefined;
     callError = undefined;
+    runNotFound = false;
     submitting = false;
     cancelling = false;
     cancelQueued = undefined;
@@ -759,7 +766,7 @@
   // Loaded when a run meets a stopped compute: the page stays inside its size budget (U5).
   const stoppedRunPart = () => import("#lib/computes/StoppedRun.svelte");
   const stopped = $derived(stoppedRun(runError, lastRun?.compute === compute?.name ? compute : null));
-  const computeGone = $derived(runError?.class === "KRISHIV_COMPUTE_NOT_FOUND");
+  const computeGone = $derived(runNotFound || runError?.class === "KRISHIV_COMPUTE_NOT_FOUND");
   // The listed state may be older than the refusal.
   $effect(() => {
     if (runError?.class === COMPUTE_STOPPED || computeGone)
@@ -889,6 +896,7 @@
     void save?.flush();
     editor?.mark(null);
     callError = undefined;
+    runNotFound = false;
     await submit(p, token);
   }
 
@@ -913,6 +921,7 @@
     runToken++;
     view = "rows";
     callError = undefined;
+    runNotFound = false;
     lastRun = undefined;
     ranText = "";
     ranFile = DRAFT;
@@ -982,6 +991,7 @@
       if (token !== runToken) return;
       runId = undefined;
       callError = e;
+      runNotFound = e instanceof ApiError && e.status === 404;
       cancelQueued = undefined;
       cancelling = false;
     } finally {

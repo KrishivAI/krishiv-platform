@@ -83,7 +83,7 @@ async function savedQueries(page: Page, held: Record<string, Held>) {
       return route.fulfill({ status: req.method() === "POST" ? 201 : 200, json: query(name, next, title) });
     },
   );
-  return { reads, writes, refuse, fail, failRead, slow, hold };
+  return { held, reads, writes, refuse, fail, failRead, slow, hold };
 }
 
 async function openEditor(page: Page, path: string, held: Record<string, Held> = {}) {
@@ -318,6 +318,21 @@ test("a query that is not there says so and offers a new query", async ({ page }
   await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   await expect(page.getByText("This query is not there")).toBeHidden();
   await expect(heading(page)).toHaveText("New query");
+});
+
+test("the old address of a file shows no text of the query that was open, and that one stays as it was", async ({
+  page,
+}) => {
+  const fs = await openEditor(page, "/w/acme/sql/query:a", { a: first("SELECT 'a'") });
+  await expect(fs.editor).toContainText("SELECT 'a'");
+  await followLink(page, "/w/acme/sql/old.sql");
+  await expect(page.getByText("This query is not there")).toBeVisible();
+  await expect(fs.editor).not.toContainText("SELECT");
+  await page.goBack();
+  await expect(page).toHaveURL(at("a"));
+  await expect(fs.editor).toContainText("SELECT 'a'");
+  expect(fs.held.a).toEqual(first("SELECT 'a'"));
+  expect(fs.writes).toEqual([]);
 });
 
 /** Every statement call the page starts by its path. */

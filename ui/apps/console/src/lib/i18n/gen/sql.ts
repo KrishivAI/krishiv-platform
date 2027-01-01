@@ -22,7 +22,7 @@ export const noComputeTitle = (): string => msg("sql", "noComputeTitle", "No com
 export const noComputeBody = (): string => msg("sql", "noComputeBody", "You can read SQL here, but not run it. Ask an admin for a compute.");
 export const noComputeAdd = (): string => msg("sql", "noComputeAdd", "SQL runs on a compute. Add one to start.");
 export const newCompute = (): string => msg("sql", "newCompute", "New compute");
-export const computeGone = (): string => msg("sql", "computeGone", "This compute was deleted. Choose another one.");
+export const computeGone = (): string => msg("sql", "computeGone", "This compute is no longer there, or you can no longer use it. Choose another one.");
 export const readOnlyNote = (): string => msg("sql", "readOnlyNote", "Read-only: ask an admin for a compute to run queries.");
 export const resultRows = (): string => msg("sql", "resultRows", "Result rows");
 export const rowNumber = (): string => msg("sql", "rowNumber", "#");

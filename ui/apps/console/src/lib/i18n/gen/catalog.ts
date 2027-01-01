@@ -150,6 +150,7 @@ export const connected = (): string => msg("catalog", "connected", "Connected");
 export const connectedSchema = (): string => msg("catalog", "connectedSchema", "Schema");
 export const connectedChange = (): string => msg("catalog", "connectedChange", "Last change");
 export const connectedAccess = (): string => msg("catalog", "connectedAccess", "Who has access");
+export const openTags = (): string => msg("catalog", "openTags", "Tags");
 export const openSecrets = (): string => msg("catalog", "openSecrets", "Secrets");
 export const leadRows = (values: { n: string | number }): string => msg("catalog", "leadRows", "{n} rows.", values);
 export const leadRow = (): string => msg("catalog", "leadRow", "1 row.");

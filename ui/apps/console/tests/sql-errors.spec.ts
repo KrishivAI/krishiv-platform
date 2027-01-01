@@ -181,21 +181,23 @@ test("a result whose compute was stopped says that, not that an hour has passed"
     { [`GET ${WS}/computes`]: entry },
   );
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("A result is kept for an hour at most, and only while its compute runs.")).toBeVisible();
+  await expect(
+    page.getByText("A result is kept for an hour after its last page was read, and only while its compute runs."),
+  ).toBeVisible();
   // The list of computes is read again when the page is.
   await nextPoll(page);
   await expect(page.getByRole("heading", { name: "The compute no longer holds these rows" })).toBeVisible();
   await expect(page.getByText("It was stopped, and a stopped compute keeps no results.")).toBeVisible();
 });
 
-test("a compute deleted since the page read it: the page says so and reads the list again", async ({ page }) => {
+test("a compute that is gone since the page read it: the page says so and reads the list again", async ({ page }) => {
   const entry = { json: COMPUTES as unknown };
   const calls = await open(
     page,
     {
       refuse: {
         status: 404,
-        json: { error: { code: "not_found", class: "KRISHIV_COMPUTE_NOT_FOUND", message: "no such compute" } },
+        json: { error: { code: "not_found", message: "not found" } },
       },
     },
     { [`GET ${WS}/computes`]: entry },
@@ -204,7 +206,9 @@ test("a compute deleted since the page read it: the page says so and reads the l
   await expect(bar.getByRole("button", { name: /default/ })).toBeVisible();
   entry.json = { ...COMPUTES, items: COMPUTES.items.filter((c) => c.name !== "default") };
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("This compute was deleted. Choose another one.");
+  await expect(page.getByRole("alert")).toHaveText(
+    "This compute is no longer there, or you can no longer use it. Choose another one.",
+  );
   await expect(bar.getByRole("button", { name: /default/ })).toHaveCount(0);
   expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
 });

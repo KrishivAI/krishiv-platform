@@ -1,6 +1,6 @@
 {
   "expiredTitle": "This result has expired",
-  "expiredBody": "A result is kept for an hour at most, and only while its compute runs. Run the statement again to see it.",
+  "expiredBody": "A result is kept for an hour after its last page was read, and only while its compute runs. Run the statement again to see it.",
   "goneTitle": "The compute no longer holds these rows",
   "goneBody": "Run the statement again to see its result.",
   "stoppedBody": "It was stopped, and a stopped compute keeps no results. Run the statement again.",

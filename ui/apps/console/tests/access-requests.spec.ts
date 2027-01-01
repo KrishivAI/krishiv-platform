@@ -53,11 +53,14 @@ const PLACES: { what: string; path: string; name: string; level: 1 | 2; override
     overrides: { [`GET ${W}/queries/q_nope`]: offered("saved_query/sqry_churn", "churn by region") },
   },
   {
-    what: "SQL file",
-    path: "/w/acme/sql/churn.sql",
-    name: "churn.sql",
+    what: "query in the SQL editor",
+    path: "/w/acme/sql/query:churn",
+    name: "churn by region",
     level: 2,
-    overrides: { [`POST ${W}/tickets`]: offered("file/fil_churn", "churn.sql") },
+    overrides: {
+      [`GET ${W}/saved-queries`]: { json: { items: [{ id: "sqry_churn", name: "churn", title: "churn by region" }] } },
+      [`GET ${W}/saved-queries/sqry_churn`]: offered("saved_query/sqry_churn", "churn by region"),
+    },
   },
   {
     what: "notebook",

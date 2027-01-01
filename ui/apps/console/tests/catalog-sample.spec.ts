@@ -292,7 +292,7 @@ test.describe("Catalog explorer and object pages", () => {
       await expect(panel.getByRole("heading", { name: "You can see this table, but not its rows" })).toBeVisible();
       const give = panel.getByRole("link", { name: "Open Access" });
       if (admin) {
-        await expect(panel).toContainText("The admin role does not include the data. You can give yourself SELECT.");
+        await expect(panel).toContainText('You can give yourself "Can view".');
         await give.click();
         await expect(tab(page, "Access")).toHaveAttribute("aria-current", "page");
       } else {

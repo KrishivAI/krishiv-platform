@@ -22,6 +22,6 @@ export const sampleEmpty = (): string => msg("catalog_sample", "sampleEmpty", "N
 export const sampleFirst = (values: { count: number }): string => msg("catalog_sample", "sampleFirst", "First {count} rows", values);
 export const sampleHidden = (): string => msg("catalog_sample", "sampleHidden", "You can see this table, but not its rows");
 export const sampleHiddenBody = (): string => msg("catalog_sample", "sampleHiddenBody", "Ask its owner for access to the data.");
-export const sampleHiddenAdmin = (): string => msg("catalog_sample", "sampleHiddenAdmin", "The admin role does not include the data. You can give yourself SELECT.");
+export const sampleHiddenAdmin = (): string => msg("catalog_sample", "sampleHiddenAdmin", "The admin role does not include the data. You can give yourself \"Can view\".");
 export const sampleHiddenGive = (): string => msg("catalog_sample", "sampleHiddenGive", "Open Access");
 export const sampleNotCancelled = (): string => msg("catalog_sample", "sampleNotCancelled", "The query could not be cancelled and still runs. Try again.");

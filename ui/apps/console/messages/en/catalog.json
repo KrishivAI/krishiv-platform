@@ -170,6 +170,7 @@
   "connectedSchema": "Schema",
   "connectedChange": "Last change",
   "connectedAccess": "Who has access",
+  "openTags": "Tags",
   "openSecrets": "Secrets",
   "leadRows": "{n} rows.",
   "leadRow": "1 row.",
