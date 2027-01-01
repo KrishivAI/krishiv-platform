@@ -188,64 +188,75 @@ for (const [name, now] of [
     expect(await last?.request.headerValue("If-Match")).toBe('"5"');
   });
 
-test("a refresh before Save does not take a typed password to another host either", async ({ page }) => {
+const ELSEWHERE = { json: { ...MAIL_SERVER, host: "smtp.example.net", version: 5 } };
+const changedAlert = (page: Page) => page.getByRole("alert").filter({ hasText: "The form still shows it as it was." });
+
+for (const when of ["before", "while", "after"] as const)
+  test(`a refresh ${when} the password is typed does not change the host, and is said`, async ({ page }) => {
+    const overrides: Overrides = { ...mailSet() };
+    const stubs = await open(page, overrides);
+    const password = field(page, "Password");
+    const first = { before: 0, while: 4, after: PASSWORD.length }[when];
+    await password.focus();
+    await password.pressSequentially(PASSWORD.slice(0, first));
+    overrides[`GET ${MAIL}`] = ELSEWHERE;
+    await refresh(page);
+    await expect(changedAlert(page)).toBeVisible();
+    await expect(field(page, "Host")).toHaveValue(MAIL_SERVER.host);
+    await expect(sendTest(page)).toHaveCount(0);
+    await expect(password).toBeFocused();
+    await password.pressSequentially(PASSWORD.slice(first));
+    await expect(password).toHaveValue(PASSWORD);
+    await fitsEverywhere(page, page.getByRole("main"));
+    overrides[`PUT ${MAIL}`] = { status: 412, json: ERROR("conflict") };
+    await save(page);
+    await expect(page.getByRole("alert")).toContainText("so it is cleared");
+    await expect(changedAlert(page)).toHaveCount(0);
+    await expect(field(page, "Host")).toHaveValue("smtp.example.net");
+    await expect(password).toHaveValue("");
+    await save(page);
+    await expect(password).toBeFocused();
+    const puts = sentTo(stubs, "PUT", MAIL);
+    expect(await Promise.all(puts.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"']);
+  });
+
+test("a refresh after another field was typed does not change the host the password is for", async ({ page }) => {
   const overrides: Overrides = { ...mailSet() };
   const stubs = await open(page, overrides);
-  await field(page, "Password").fill(PASSWORD);
-  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, host: "smtp.example.net", version: 5 } };
-  await refresh(page);
-  await expect(field(page, "Host")).toHaveValue("smtp.example.net");
   await field(page, "Sender name").fill("Acme");
+  overrides[`GET ${MAIL}`] = ELSEWHERE;
+  await refresh(page);
+  await expect(changedAlert(page)).toBeVisible();
+  await field(page, "Password").fill(PASSWORD);
   overrides[`PUT ${MAIL}`] = { status: 412, json: ERROR("conflict") };
   await save(page);
   await expect(field(page, "Password")).toHaveValue("");
   await expect(field(page, "Sender name")).toHaveValue("Acme");
   await save(page);
   await expect(field(page, "Password")).toBeFocused();
-  const puts = sentTo(stubs, "PUT", MAIL);
-  expect(await Promise.all(puts.map((s) => s.request.headerValue("If-Match")))).toEqual(['"3"']);
-});
-
-test("a refresh while the password is typed does not take it to another host", async ({ page }) => {
-  const overrides: Overrides = { ...mailSet() };
-  const stubs = await open(page, overrides);
-  const password = field(page, "Password");
-  await password.pressSequentially(PASSWORD.slice(0, 4));
-  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, host: "smtp.example.net", version: 5 } };
-  await refresh(page);
-  await expect(field(page, "Host")).toHaveValue("smtp.example.net");
-  await password.press("End");
-  await password.pressSequentially(PASSWORD.slice(4));
-  await expect(password).toHaveValue(PASSWORD);
-  overrides[`PUT ${MAIL}`] = { status: 412, json: ERROR("conflict") };
-  await save(page);
-  await expect(page.getByRole("alert")).toContainText("so it is cleared");
-  await expect(password).toHaveValue("");
-  await save(page);
-  await expect(password).toBeFocused();
   expect(sentTo(stubs, "PUT", MAIL)).toHaveLength(1);
 });
 
-test("a password put over another after a refresh goes to neither host when the server changes back", async ({
-  page,
-}) => {
+test("what was changed elsewhere is shown when the person asks for it", async ({ page }) => {
   const overrides: Overrides = { ...mailSet() };
   const stubs = await open(page, overrides);
-  const password = field(page, "Password");
-  await password.fill(PASSWORD);
-  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, host: "smtp.example.net", version: 5 } };
+  overrides[`GET ${MAIL}`] = ELSEWHERE;
   await refresh(page);
+  const show = page.getByRole("button", { name: "Show it as it is now" });
+  await show.click();
+  await expect(page.getByRole("alert")).toBeFocused();
+  await expect(page.getByRole("alert")).toContainText("The form shows it as it is now.");
   await expect(field(page, "Host")).toHaveValue("smtp.example.net");
-  await password.fill(`${PASSWORD}-2`);
-  overrides[`PUT ${MAIL}`] = { status: 412, json: ERROR("conflict") };
-  overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, version: 6 } };
-  await save(page);
-  await expect(page.getByRole("alert")).toContainText("so it is cleared");
-  await expect(field(page, "Host")).toHaveValue(MAIL_SERVER.host);
-  await expect(password).toHaveValue("");
-  await save(page);
-  await expect(password).toBeFocused();
-  expect(sentTo(stubs, "PUT", MAIL)).toHaveLength(1);
+  await expect(sendTest(page)).toBeEnabled();
+  await field(page, "Password").fill(PASSWORD);
+  overrides[`GET ${MAIL}`] = { status: 404, json: ERROR("not_found") };
+  await refresh(page);
+  await expect(page.getByRole("alert").filter({ hasText: "was removed while you were here" })).toBeVisible();
+  await show.click();
+  await expect(page.getByRole("alert")).toContainText("Someone else removed the mail server");
+  await expect(field(page, "Password")).toHaveValue("");
+  await expect(field(page, "Host")).toHaveValue("");
+  expect(sentTo(stubs, "PUT", MAIL)).toHaveLength(0);
 });
 
 test("a typed password stays when its host, port and user name do", async ({ page }) => {
@@ -346,12 +357,14 @@ test("a refresh while the question is open does not change what is removed", asy
   await expect(dialog).toBeVisible();
   overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, host: "smtp.example.net", version: 4 } };
   await refresh(page);
-  await expect(page.getByLabel("Host", { exact: true })).toHaveValue("smtp.example.net");
+  await expect(page.getByText("The form still shows it as it was.")).toBeAttached();
   await dialog.getByRole("button", { name: "Remove" }).click();
   await expect(dialog.getByRole("alert")).toContainText("Remove it all the same?");
   overrides[`GET ${MAIL}`] = { json: { ...MAIL_SERVER, version: 5 } };
+  const reads = sentTo(stubs, "GET", MAIL).length;
   await refresh(page);
-  await expect(page.getByLabel("Host", { exact: true })).toHaveValue(MAIL_SERVER.host);
+  await expect.poll(() => sentTo(stubs, "GET", MAIL).length).toBeGreaterThan(reads);
+  await stubs.settled();
   await dialog.getByRole("button", { name: "Remove" }).click();
   await expect.poll(() => sentTo(stubs, "DELETE", MAIL).length).toBe(2);
   const sent = sentTo(stubs, "DELETE", MAIL);

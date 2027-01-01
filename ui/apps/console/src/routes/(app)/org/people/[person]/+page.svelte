@@ -258,22 +258,23 @@
       wrongAddress = false;
     },
     onSuccess: (answer: OneUseCode | undefined, { person, to }: Act) => {
-      askOpen = false;
-      // Only a resend and the two resets answer a link.
+      act.reset();
+      // Only a resend and the two resets answer a link: it cannot be read again, so it is shown wherever the page went.
       if (answer) code = { for: to, code: answer, person };
-      else if (to === "suspend") done = m.suspended({ name: person.name });
+      // On another person's page by now, what is asked there stays open.
+      if (personId === person.id) askOpen = false;
+      if (to === "suspend") done = m.suspended({ name: person.name });
       else if (to === "restore") done = m.restored({ name: person.name });
       else if (to === "signout") done = m.signedOutAll({ name: person.name });
-      act.reset();
     },
     onError: (error: unknown, { person, reassign, emailTo }: Act) => {
       act.reset(); // the address typed is in its variables
-      // Said in the window it was typed in, not in one opened since for another person.
-      if (emailTo !== undefined && person.id === p?.id && notTheirs(error)) {
+      const here = personId === person.id;
+      if (here && emailTo !== undefined && notTheirs(error)) {
         wrongAddress = true;
         return;
       }
-      askOpen = false;
+      if (here) askOpen = false;
       failed = error;
       failedTarget = reassign === undefined ? undefined : owners.find((o) => o.id === reassign)?.name;
     },

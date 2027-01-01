@@ -49,7 +49,8 @@ your decision, look at the state before you try again: the change may have run.
 ## Feature flags
 
 Only organization admins can open **Feature flags**. A flag appears there when an update of the platform brings one.
-This version has no flags yet, so the list says "No feature flags".
+This version has no flags yet, so **Settings** does not list the page until there is one; at its address, `/org/flags`,
+it says "No feature flags".
 
 A flag is on or off, or has one of a fixed list of values. It applies to everyone in a workspace: there are no flags
 for one person or for a share of the people. A flag never gives anyone access to anything. For that, see the

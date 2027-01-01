@@ -37,7 +37,6 @@
   import * as m from "#lib/i18n/gen/system.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { madeText, scheduleText } from "#lib/org/backup-words.ts";
-  import BackupRefusal from "#lib/org/BackupRefusal.svelte";
   import { backupsQuery, failureText, scheduleQuery, standingOf, stateText } from "#lib/org/backups.ts";
   import { workspacesQuery } from "#lib/session.ts";
   import { computesLine } from "#lib/settings/computes-line.ts";
@@ -109,7 +108,7 @@
       ),
   );
 
-  let refusal = $state<{ text: string; hint?: string } | undefined>();
+  let refusal = $state<{ text: string; hint?: string | undefined } | undefined>();
   let asked = $state(false);
   const key = retryKey();
   const request = createMutation(() => ({
@@ -125,21 +124,23 @@
       key.done();
       asked = true;
     } catch (error) {
-      if (error instanceof ApiError && error.errorClass === "backup_running") {
-        refusal = { text: b.nowRunning() };
-      } else if (error instanceof ApiError && error.status === 403) {
-        refusal = { text: b.refused() };
-      } else {
-        const reason = error instanceof Error ? error.message : String(error);
-        const hint = error instanceof ApiError ? error.body?.hint : undefined;
-        refusal = { text: b.nowFailed({ reason }), ...(hint && { hint }) };
-      }
+      const answer = error instanceof ApiError ? error : undefined;
+      refusal =
+        answer?.errorClass === "backup_running"
+          ? { text: b.nowRunning() }
+          : answer?.status === 403
+            ? { text: b.refused() }
+            : {
+                text: b.nowFailed({ reason: error instanceof Error ? error.message : String(error) }),
+                hint: answer?.body?.hint,
+              };
     }
     void client.invalidateQueries({ queryKey: backupsQuery().queryKey });
   }
 
   let changing = $state(false);
   const scheduleWindow = () => import("#lib/org/BackupScheduleWindow.svelte");
+  const refused = () => import("#lib/org/BackupRefusal.svelte");
   const setUp = () => import("#lib/org/BackupSetUp.svelte");
   async function reread() {
     const fresh = await schedule.refetch();
@@ -178,7 +179,10 @@
     bar={failed !== undefined}
   />
 
-  {#if refusal}<BackupRefusal text={refusal.text} hint={refusal.hint} />{/if}
+  {#if refusal}
+    {@const said = refusal}
+    <Lazy load={refused}>{#snippet children(BackupRefusal)}<BackupRefusal {...said} />{/snippet}</Lazy>
+  {/if}
   {#if asked}
     <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{b.nowDone()}</div>
   {/if}

@@ -45,6 +45,9 @@ export const fieldRefused = (values: { problem: string | number }): string => ms
 export const stale = (): string => msg("mail", "stale", "Someone else changed the mail server while you were here. What you typed is kept: look through the form and save again.");
 export const staleCleared = (): string => msg("mail", "staleCleared", "Someone else changed the mail server while you were here. The password you typed was for the earlier one, so it is cleared: look through the form, type the password again and save.");
 export const staleGone = (): string => msg("mail", "staleGone", "Someone else removed the mail server while you were here. What you typed is kept: type the password again and save.");
+export const staleShown = (): string => msg("mail", "staleShown", "Someone else changed the mail server while you were here. The form shows it as it is now.");
+export const newer = (): string => msg("mail", "newer", "Someone else changed the mail server while you were here. The form still shows it as it was.");
+export const showNewer = (): string => msg("mail", "showNewer", "Show it as it is now");
 export const saveFailed = (): string => msg("mail", "saveFailed", "The mail server was not saved.");
 export const testName = (): string => msg("mail", "testName", "Send yourself a test");
 export const testLine = (values: { email: string | number }): string => msg("mail", "testLine", "It goes to {email}, with the saved settings", values);

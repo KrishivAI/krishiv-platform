@@ -3,3 +3,5 @@
   again.
 - Added: after an invitation or a sign-in reset the console says whether the link was emailed, and why not. A reset link is
   emailed only when the administrator chooses that and types the person's address.
+- Changed: **Settings** lists **Feature flags** only when the server has one.
+- Changed: when another person has signed in in the same browser, an open page of the organization is loaded anew.

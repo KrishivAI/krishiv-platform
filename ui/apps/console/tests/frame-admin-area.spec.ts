@@ -288,3 +288,19 @@ test("the overview says how the system is", async ({ page }) => {
   await open(page, overrides);
   await expect(row(page, "System")).toContainText("Something does not work");
 });
+
+test("the feature flags are listed only while the server has one, and their page keeps its address", async ({
+  page,
+}) => {
+  const overrides: Overrides = { "GET /api/v1/org/flags": { json: { items: [] } } };
+  const stubs = await open(page, overrides);
+  const entry = page.getByRole("main").getByRole("link", { name: /^Feature flags/ });
+  await expect(page.getByRole("main").getByRole("link", { name: /^Quotas/ })).toBeVisible();
+  expect(stubs.sent.filter((s) => s.path === "/api/v1/org/flags")).toHaveLength(1);
+  await expect(entry).toHaveCount(0);
+  await page.goto("/org/flags");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Feature flags");
+  delete overrides["GET /api/v1/org/flags"];
+  await page.goto("/w/acme/settings");
+  await expect(entry).toHaveAttribute("href", "/org/flags");
+});
