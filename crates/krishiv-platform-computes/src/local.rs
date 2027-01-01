@@ -86,9 +86,9 @@ use uuid::Uuid;
 
 use crate::backend::{
     BackendCaps, BackendError, BackendRef, CLIENT_CA_PATH, COMPUTE_INTERNAL_URL, ClientEndpoints,
-    ComputeBackend, EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec,
+    ComputeBackend, DRAIN_KEY, EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec,
     MemberToken, Observed, ObservedState, TrustMaterial, WriterLost, check_client_ca,
-    check_compute_internal,
+    check_compute_internal, drain_setting,
 };
 use krishiv_platform_backend_common::tree::remove_tree;
 
@@ -1186,6 +1186,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
             ),
             format!("{}={}", events::MAX_BYTES_KEY, events::MAX_BYTES),
             format!("{}={}", events::MAX_FILES_KEY, events::MAX_FILES),
+            drain_setting(),
         ] {
             args.push("--conf".to_owned());
             args.push(setting);
@@ -1218,6 +1219,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
                     events::PATH_KEY,
                     events::MAX_BYTES_KEY,
                     events::MAX_FILES_KEY,
+                    DRAIN_KEY,
                 ]
                 .contains(&key)
         };
