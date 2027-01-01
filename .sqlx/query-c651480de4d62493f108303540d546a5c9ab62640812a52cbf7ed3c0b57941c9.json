@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "SELECT compute_id, state, accepts_new, engine_version, client_endpoints::text AS client_endpoints, groups_version, (extract(epoch FROM ready_at) * 1000000)::bigint AS ready_us, (extract(epoch FROM idle_since) * 1000000)::bigint AS idle_us FROM compute_members WHERE org_id = $1 AND workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND compute_id = ANY($2::uuid[]) AND state NOT IN ('stopped', 'failed') ORDER BY compute_id, id",
+  "query": "SELECT m.compute_id, m.state, m.accepts_new, m.engine_version, m.client_endpoints::text AS client_endpoints, m.groups_version, (extract(epoch FROM m.ready_at) * 1000000)::bigint AS ready_us, (extract(epoch FROM m.idle_since) * 1000000)::bigint AS idle_us, coalesce(m.state_reason = $4 AND m.local_uid IS NULL, false) AS \"user_freeing!\", CASE WHEN e.reason = $3 THEN e.message END AS waits_for, CASE WHEN e.reason = $3 THEN (extract(epoch FROM e.at) * 1000000)::bigint END AS waits_us FROM compute_members m LEFT JOIN LATERAL ( SELECT reason, message, at FROM compute_events WHERE m.state = 'pending' AND org_id = m.org_id AND workspace_id = m.workspace_id AND compute_id = m.compute_id AND member_id = m.id ORDER BY seq DESC LIMIT 1) e ON true WHERE m.org_id = $1 AND m.workspace_id = nullif(current_setting('krishiv.workspace_id', true), '')::uuid AND m.compute_id = ANY($2::uuid[]) AND m.state NOT IN ('stopped', 'failed') ORDER BY m.compute_id, m.id",
   "describe": {
     "columns": [
       {
@@ -75,12 +75,32 @@
         "name": "idle_us",
         "type_info": "Int8",
         "origin": "Expression"
+      },
+      {
+        "ordinal": 8,
+        "name": "user_freeing!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 9,
+        "name": "waits_for",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 10,
+        "name": "waits_us",
+        "type_info": "Int8",
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
         "Uuid",
-        "UuidArray"
+        "UuidArray",
+        "Text",
+        "Text"
       ]
     },
     "nullable": [
@@ -91,8 +111,11 @@
       null,
       true,
       null,
+      null,
+      null,
+      null,
       null
     ]
   },
-  "hash": "e11c11cf106a23e5cfe69468ccd6db51b118fc6dd56c7793aa4caec81ed34713"
+  "hash": "c651480de4d62493f108303540d546a5c9ab62640812a52cbf7ed3c0b57941c9"
 }

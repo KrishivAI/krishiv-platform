@@ -21,6 +21,7 @@
       q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : false,
   }));
   const runs = $derived(list.data?.pages.flatMap((p) => p.items) ?? []);
+  const times = $derived(runs.map((r) => r.queued_at));
 </script>
 
 <nav class="k-links jb-side" aria-label={m.runsLabel()}>
@@ -32,7 +33,7 @@
           href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job, run: r.id })}
           aria-current={r.id === current ? "page" : undefined}
         >
-          <span class="jb-side-name">{nameText(r.queued_at, now, locale()) || r.id}</span>
+          <span class="jb-side-name">{nameText(r.queued_at, now, locale(), times) || r.id}</span>
           {#if v.tone === "err"}<span class="jb-dot"></span>{/if}
           {#if v.tone !== "ok"}<span class="sr-only">, {v.word}</span>{/if}
         </a>

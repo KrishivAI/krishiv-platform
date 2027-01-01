@@ -98,6 +98,7 @@ export const colWho = (): string => msg("computes", "colWho", "Who");
 export const settingsEdit = (): string => msg("computes", "settingsEdit", "Edit settings");
 export const size = (): string => msg("computes", "size", "Size");
 export const engineChannel = (): string => msg("computes", "engineChannel", "Engine");
+export const engineFallback = (values: { setting: string | number; version: string | number }): string => msg("computes", "engineFallback", "Set to {setting}, runs {version}: this release has no {setting}", values);
 export const notFoundTitle = (): string => msg("computes", "notFoundTitle", "Compute not found");
 export const notFoundBody = (): string => msg("computes", "notFoundBody", "It does not exist, or it is not shared with you.");
 export const backToList = (): string => msg("computes", "backToList", "All computes");

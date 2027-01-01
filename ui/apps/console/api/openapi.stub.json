@@ -33256,6 +33256,26 @@
             "required": ["reason", "message", "at"],
             "description": "Why the compute last failed, while its state is `failed` or `failed_restarting`; null otherwise and for a `registered` compute."
           },
+          "start_waiting": {
+            "type": ["object", "null"],
+            "properties": {
+              "reason": {
+                "type": "string",
+                "description": "A stable word: `local_user_freeing` (a member that ended still holds the user the new one needs) or `backend_unavailable` (an open list)."
+              },
+              "message": {
+                "type": "string",
+                "description": "What the backend answered."
+              },
+              "since": {
+                "type": "string",
+                "format": "date-time",
+                "description": "Since when it waits for this (RFC 3339)."
+              }
+            },
+            "required": ["reason", "message", "since"],
+            "description": "What the start of a member waits for, while the platform tries it again until its start timeout; null otherwise and for a `registered` compute."
+          },
           "start_refusal": {
             "oneOf": [
               {
@@ -33277,6 +33297,10 @@
           "engine_setting": {
             "type": "string",
             "description": "stable, lts, preview, a minor line (0.4) or an exact version."
+          },
+          "engine_fallback": {
+            "type": ["string", "null"],
+            "description": "The version a start runs because this release has none that engine_setting names; null when it has one."
           },
           "engine_version": {
             "type": ["string", "null"],

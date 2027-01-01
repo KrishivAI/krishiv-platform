@@ -29,6 +29,7 @@ export function jobForm(job: Job): JobFormValues {
       backoff: t.retry_backoff_seconds == null ? "" : String(t.retry_backoff_seconds),
       timeoutMin: minutes(t.timeout_seconds),
       saved: {
+        key: t.key,
         run_if: t.run_if,
         capture_result: t.capture_result,
         ingest: t.ingest,

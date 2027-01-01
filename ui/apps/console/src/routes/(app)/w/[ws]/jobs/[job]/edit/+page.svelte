@@ -105,9 +105,11 @@
           askOpen = true;
         }
         if (error instanceof ApiError && error.status === 412) {
+          const { rebase } = await import("#lib/jobs/rebase.ts");
           const fresh = await client.fetchQuery({ ...jobQuery(ws, before.id), staleTime: 0 });
           if (!fresh || base?.id !== fresh.id) throw error;
-          // The next Save sends this person's form against the version now current.
+          // The next Save sends what this person changed against the version now current.
+          if (values) values = rebase($state.snapshot(values), before, fresh);
           base = fresh;
           conflict = fresh.current_version;
         }

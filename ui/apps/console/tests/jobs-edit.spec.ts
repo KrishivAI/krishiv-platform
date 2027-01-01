@@ -640,7 +640,12 @@ test("someone saved in between: what was typed stays, and the next save goes on 
       json: { error: { code: "precondition_failed", message: "The job changed.", support_id: "stub-412" } },
     },
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
-      json: { ...DAILY, current_version: 4, version: 8 },
+      json: {
+        ...DAILY,
+        current_version: 4,
+        version: 8,
+        definition: { ...DAILY.definition, pause_after_failures: 5 },
+      },
     },
   };
   // stubApi reads this object on each call, so a later answer is set by changing it.
@@ -662,6 +667,8 @@ test("someone saved in between: what was typed stays, and the next save goes on 
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
   const patches = stubs.sent.filter((s) => s.method === "PATCH");
   expect(patches.map((s) => s.request.headers()["if-match"])).toEqual(['"7"', '"8"']);
+  // What they changed is not taken back.
+  expect(patches[1]?.request.postDataJSON()).toMatchObject({ definition: { pause_after_failures: 5 } });
 });
 
 test("a job that runs as someone else: Save asks, then sends the change as the caller", async ({ page }) => {

@@ -83,6 +83,12 @@ not.
 A start can be refused, for example because the install has no room for one more compute, or because the engine failed
 several times in a row. The console gives the reason.
 
+A start that waits, for example because the backend cannot be reached, is tried again until its time is up. The
+compute's events and the field `start_waiting` of the API say what it waits for.
+
+After an upgrade a compute can be set to an engine version that the new release does not have. It starts on the release's
+engine, and its page says so: "Set to 0.4, runs 0.5.1: this release has no 0.4".
+
 The **Connect** panel on a compute's page has the settings for PySpark, JDBC, Flight SQL and MCP. On an install on one
 machine, drivers cannot reach a compute yet; see [What an install starts](../reference/install.md).
 

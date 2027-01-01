@@ -52,6 +52,7 @@
     }),
   );
   const cells = $derived(new Map(read.map((r) => [r.run.id, r.cells])));
+  const times = $derived(read.map((r) => r.run.queued_at));
   const href = (run: string) => resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job, run });
 </script>
 
@@ -67,7 +68,7 @@
     <RunGrid
       runs={read.map(({ run }) => ({
         id: run.id,
-        title: run.queued_at ? nameText(run.queued_at, now, locale()) : run.id,
+        title: run.queued_at ? nameText(run.queued_at, now, locale(), times) : run.id,
         state: runStateView(run.state),
         href: href(run.id),
       }))}
