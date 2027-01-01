@@ -114,12 +114,24 @@ pub(crate) struct Started {
     /// sampled it, so a deadline from it does not pass the timeout, and after the transaction's other reads, so their
     /// time is not taken off the statements' share.
     pub(crate) asked: Duration,
+    /// The same clock just after that answer came: never earlier than the sample, so what is added to `running_for`
+    /// from here on is never more than the attempt ran.
+    pub(crate) answered: Duration,
     /// The query ids of the statements started so far, in their order.
     pub(crate) query_ids: Vec<String>,
     /// The engine's side of the session, stored before the first statement.
     pub(crate) engine: Option<EngineSession>,
     /// How many statements have a recorded outcome; all of them succeeded, or the attempt would be over.
     pub(crate) ended: usize,
+}
+
+/// How long an attempt ran when the database looked, which it did between `sent` and `answered`, times of
+/// [`crate::held::now`].
+#[derive(Debug)]
+pub(crate) struct Asked {
+    pub(crate) running_for: Duration,
+    pub(crate) sent: Duration,
+    pub(crate) answered: Duration,
 }
 
 impl Executor<'_> {
@@ -288,6 +300,7 @@ impl Executor<'_> {
         .bind(claim.holder.workspace_id)
         .fetch_one(&mut *tx)
         .await?;
+        let answered = crate::held::now();
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
@@ -330,9 +343,37 @@ impl Executor<'_> {
             )
             .map_err(decode)?,
             asked,
+            answered,
             query_ids: row.try_get("query_ids")?,
             engine: engine_session(&row)?,
             ended: usize::try_from(ended).map_err(decode)?,
+        })
+    }
+
+    /// How long the attempt of `claim` runs, in a read that does nothing else, so its answer comes soon.
+    pub(crate) async fn running_for(&self, claim: &Claim) -> Result<Asked, StoreError> {
+        let key = &claim.attempt;
+        let mut tx = self.begin(claim).await?;
+        let sent = crate::held::now();
+        let running_for: Option<f64> = sqlx::query_scalar(
+            "SELECT greatest(extract(epoch FROM clock_timestamp() - started_at), 0)::float8 FROM task_attempts \
+             WHERE org_id = $1 AND workspace_id = $2 AND run_id = $3 AND task_key = $4 AND repair_pass = $5 \
+               AND attempt = $6",
+        )
+        .bind(claim.holder.org_id)
+        .bind(claim.holder.workspace_id)
+        .bind(key.run_id)
+        .bind(&key.task_key)
+        .bind(stored(key.repair_pass))
+        .bind(stored(key.attempt))
+        .fetch_one(&mut *tx)
+        .await?;
+        let answered = crate::held::now();
+        tx.rollback().await?;
+        Ok(Asked {
+            running_for: Duration::try_from_secs_f64(running_for.unwrap_or(0.0)).map_err(decode)?,
+            sent,
+            answered,
         })
     }
 
