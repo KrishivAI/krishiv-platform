@@ -37,7 +37,6 @@
   import * as m from "#lib/i18n/gen/system.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { madeText, scheduleText } from "#lib/org/backup-words.ts";
-  import BackupRefusal from "#lib/org/BackupRefusal.svelte";
   import { backupsQuery, failureText, scheduleQuery, standingOf, stateText } from "#lib/org/backups.ts";
   import { workspacesQuery } from "#lib/session.ts";
   import { computesLine } from "#lib/settings/computes-line.ts";
@@ -109,6 +108,9 @@
       ),
   );
 
+  // Loaded once the page is up, not when it is needed: what it says may be that the network is gone.
+  const refusalBox = () => import("#lib/org/BackupRefusal.svelte");
+  onMount(() => void refusalBox().catch(() => undefined));
   let refusal = $state<{ text: string; hint?: string } | undefined>();
   let asked = $state(false);
   const key = retryKey();
@@ -178,7 +180,10 @@
     bar={failed !== undefined}
   />
 
-  {#if refusal}<BackupRefusal text={refusal.text} hint={refusal.hint} />{/if}
+  {#if refusal}
+    {@const { text, hint } = refusal}
+    <Lazy load={refusalBox}>{#snippet children(Refusal)}<Refusal {text} {hint} />{/snippet}</Lazy>
+  {/if}
   {#if asked}
     <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{b.nowDone()}</div>
   {/if}
