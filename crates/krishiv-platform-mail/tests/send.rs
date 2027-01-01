@@ -92,10 +92,21 @@ impl Stand {
         self.seen().iter().any(|(_, line)| line.contains(text))
     }
 
+    /// Whether the client said goodbye: a `QUIT` after the dot that ends the message, not one in the mail's text.
+    fn left(&self) -> bool {
+        let seen = self.seen();
+        let end = seen.iter().position(|(_, line)| line.trim_end() == ".");
+        end.is_some_and(|end| {
+            seen[end..]
+                .iter()
+                .any(|(_, line)| line.trim_end() == "QUIT")
+        })
+    }
+
     /// Waits for the goodbye, which is said after the sender has answered.
     async fn goodbye(&self) -> TestResult {
         tokio::time::timeout(Duration::from_secs(20), async {
-            while !self.saw("QUIT") {
+            while !self.left() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
