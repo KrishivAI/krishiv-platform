@@ -582,6 +582,9 @@ describe("rebase: a save after someone else's", () => {
     const drop = (v: JobFormValues) => removeTask(v, 3);
     const renamed = changed((t) => t.splice(3, 1, sql("more", { statements: ["SELECT 'other'"] })));
     expect(asked(WAS, renamed, drop)).toBe("step other");
+    // By the name of a step they removed: to the form that one only changed.
+    const reused = changed((t) => t.splice(2, 2, sql("load", { ...on("ok"), statements: ["SELECT 'other'"] })));
+    expect(asked(WAS, reused, drop)).toBe("step other");
     const gone = changed((t) => t.pop());
     expect(merged(WAS, gone, drop).tasks.map((t) => t.key)).toEqual(["up", "ok", "load"]);
   });
@@ -590,6 +593,13 @@ describe("rebase: a save after someone else's", () => {
     const was = of({ a: "1", b: "2" });
     expect(asked(was, of({ a: "1", c: "2" }), (v) => v.parameters.splice(1, 1))).toBe("parameter b");
     expect(asked(was, of({ a: "1" }), (v) => (v.parameters[1]!.name = "c"))).toBe("parameter b");
+    expect(asked(was, of({ a: "2" }), (v) => v.parameters.splice(1, 1))).toBe("parameter b");
+    expect(asked(was, of({ a: "1" }), (v) => (v.parameters = [{ ...v.parameters[1]!, name: "a" }]))).toBe(
+      "parameter b",
+    );
+    // Both gave it the same name.
+    const alike = merged(was, of({ a: "1", c: "2" }), (v) => (v.parameters[1]!.name = "c"));
+    expect(alike.parameters).toMatchObject({ a: "1", c: "2" });
   });
   it("asks about one name that both gave to a step", () => {
     const now = changed((t) => t.push(sql("new", on("ok"))));
