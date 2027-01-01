@@ -2,8 +2,9 @@
 # Copyright 2026 Krishiv AI
 """The bridge's entry point: `python3 -I -m krishiv_kernel_bridge`, the user code `krishiv-sandboxd` starts.
 
-It listens on `$PORT` on loopback, where the sandbox's exposed port is forwarded, so from outside only the kernel relay reaches it (code in the
-sandbox, the kernel's included, can open it too).
+It listens on `$PORT` on loopback. From outside the sandbox only the kernel relay reaches it, through the agent's data
+channel; code in the sandbox, the kernel's included, can open it too.
+Whether a cell runs goes to the agent over the bridge's standard input (`busy`).
 `/channels` is a connection that may be named the storing one; `/state` never is (it asks `krishiv_cell_state`).
 `KRISHIV_KERNEL_NO` is the kernel's number in its notebook session. Because of `-I`, the image installs this
 package into the bridge's own environment.
@@ -19,6 +20,7 @@ from websockets.asyncio.server import serve
 from websockets.exceptions import ConnectionClosed
 
 from .bridge import KERNEL_GONE, Bridge
+from .busy import reporter
 from .kernel import Client, make_connection_file, spawner
 from .supervisor import Supervisor
 from .transport import (
@@ -53,8 +55,9 @@ class Socket:
         await self._ws.close(code, "KRISHIV_KERNEL_GONE" if code == KERNEL_GONE else "")
 
 
-async def run(port, kernel_no, kernel_python, stop, ready=None):
-    """Runs one kernel and its bridge until `stop` is set; `ready` is called with the bound port.
+async def run(port, kernel_no, kernel_python, stop, ready=None, report_busy=None):
+    """Runs one kernel and its bridge until `stop` is set; `ready` is called with the bound port, and `report_busy`
+    with each change of whether a cell runs.
 
     Returns `False` when it ended on its own: the kernel process exited, or a task of the bridge ended.
     """
@@ -62,7 +65,7 @@ async def run(port, kernel_no, kernel_python, stop, ready=None):
         connection_file = make_connection_file(directory)
         client = Client(connection_file)
         send, sender = to_kernel(client)
-        bridge = Bridge(kernel_no, send, session=None)
+        bridge = Bridge(kernel_no, send, session=None, report_busy=report_busy)
         bridge.supervisor = Supervisor(bridge, spawner(kernel_python, connection_file))
         bridge.supervisor.start()
         watcher = asyncio.ensure_future(watch_kernel(bridge))
@@ -100,6 +103,8 @@ async def run(port, kernel_no, kernel_python, stop, ready=None):
 
 
 async def main():
+    # First of all: what starts later must not inherit the pipe.
+    report_busy = reporter()
     stop = asyncio.Event()
     asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, stop.set)
     ended_well = await run(
@@ -107,6 +112,7 @@ async def main():
         int(os.environ["KRISHIV_KERNEL_NO"]),
         os.environ.get("KRISHIV_KERNEL_PYTHON", "python3"),
         stop,
+        report_busy=report_busy,
     )
     if not ended_well:
         # A non-zero exit is how the sandbox learns of the crash. No content in the line.
