@@ -69,3 +69,47 @@ it("another failure keeps what was read", async () => {
   await client.fetchQuery({ ...pipelineQuery(WS, "pl_1"), staleTime: 0 }).catch(() => undefined);
   expect(client.getQueryData(pipelineQuery(WS, "pl_1").queryKey)).toEqual(ONE);
 });
+
+it.each([403, 404])(
+  "a first read on its way is sent anew after a %i, and a list's first one takes away what shows",
+  async (status) => {
+    const sent: { url: string; answer: (ok: boolean) => void }[] = [];
+    vi.spyOn(api, "GET").mockImplementation(
+      ((url: string) =>
+        new Promise((done, fail) =>
+          sent.push({
+            url,
+            answer: (ok) =>
+              ok
+                ? done({ data: ONE, response: new Response() })
+                : fail(new ApiError(status, { code: "x", message: "x", support_id: "s" })),
+          }),
+        )) as never,
+    );
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(pipelineQuery(WS, "pl_2").queryKey, ONE);
+    const stop = [
+      new QueryObserver(client, pipelineQuery(WS, "pl_1")).subscribe(() => undefined),
+      new QueryObserver(client, { ...pipelineQuery(WS, "pl_2"), staleTime: Infinity }).subscribe(() => undefined),
+    ];
+    const list = client.fetchInfiniteQuery(pipelinesQuery(WS, ALL)).catch(() => undefined);
+    await settled();
+    expect(sent).toHaveLength(2);
+    sent[1]?.answer(false);
+    await list;
+    await settled();
+    expect(client.getQueryData(pipelineQuery(WS, "pl_2").queryKey)).toBeUndefined();
+    expect(sent).toHaveLength(4);
+    sent[0]?.answer(true);
+    await settled();
+    expect(client.getQueryData(pipelineQuery(WS, "pl_1").queryKey)).toBeUndefined();
+    sent[2]?.answer(false);
+    await settled();
+    // The other one's read was still on its way: once more, and then none.
+    sent.at(-1)?.answer(false);
+    await settled();
+    expect(sent).toHaveLength(5);
+    expect(client.isFetching()).toBe(0);
+    for (const end of stop) end();
+  },
+);

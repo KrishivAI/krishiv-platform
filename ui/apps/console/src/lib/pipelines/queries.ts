@@ -12,6 +12,29 @@ type Schemas = components["schemas"];
 
 export const pipelinesKey = (ws: string) => ["w", ws, "pipelines"] as const;
 
+/** When all that was read of a workspace's pipelines was last forgotten. */
+const forgot = new WeakMap<QueryClient, Map<string, number>>();
+const AGAIN_MS = 30_000;
+
+/** Forgets what was read of the pipelines, also by a read on its way, which may be from before. What a page still shows
+ *  is asked for again. `had`: the refused read had an answer before. One that had none can be asked each time what may
+ *  still be read is shown, so that is then hidden only once in a while, else it would be asked for without end: in
+ *  between it is asked for again where it stands. */
+function forgetAll(client: QueryClient, ws: string, had: boolean): void {
+  const read = { queryKey: pipelinesKey(ws), predicate: (q: Query) => q.state.data !== undefined };
+  const last = forgot.get(client) ?? new Map<string, number>();
+  const hide = had || !(Math.abs(Date.now() - (last.get(ws) ?? -Infinity)) < AGAIN_MS);
+  void client.resetQueries({
+    queryKey: read.queryKey,
+    predicate: (q) => (read.predicate(q) ? hide : q.state.fetchStatus !== "idle"),
+  });
+  if (hide) forgot.set(client, last.set(ws, Date.now()));
+  else {
+    client.removeQueries({ ...read, type: "inactive" });
+    void client.invalidateQueries(read);
+  }
+}
+
 /** A read of pipelines. A 403 or 404 to it takes away what was read of them before: the person may not read it any more,
  *  and it must not come back when a later read fails in another way. */
 const readOf =
@@ -22,20 +45,15 @@ const readOf =
     signal: AbortSignal;
     pageParam?: unknown;
   }): Promise<T> => {
-    // Once this read has ended: it would else be cancelled, and who waits for it not hear why.
-    const forget = (first: boolean) =>
-      setTimeout(() => {
-        const read = { queryKey: pipelinesKey(ws), predicate: (q: Query) => q.state.data !== undefined };
-        // What a page still shows is asked for again, but only the first time: it would else ask without end.
-        if (first) void of.client.resetQueries(read);
-        else of.client.removeQueries({ ...read, type: "inactive" });
-      });
     try {
       return await read(of.pageParam as string | undefined);
     } catch (error) {
       // `signal` is looked at only here: a read that has looked at it stops when its page is left.
-      if (error instanceof ApiError && [403, 404].includes(error.status) && !of.signal.aborted)
-        forget(of.client.getQueryData(of.queryKey) !== undefined);
+      if (error instanceof ApiError && [403, 404].includes(error.status) && !of.signal.aborted) {
+        const had = of.client.getQueryData(of.queryKey) !== undefined;
+        // Once this read has ended: it would else be cancelled, and who waits for it not hear why.
+        setTimeout(() => forgetAll(of.client, ws, had));
+      }
       throw error;
     }
   };
