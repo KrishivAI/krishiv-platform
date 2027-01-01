@@ -69,8 +69,9 @@ use jiff::Timestamp;
 use krishiv_platform_backend_common::tree::remove_tree;
 use krishiv_platform_compute_backend::{
     BackendCaps, BackendError, BackendRef, CLIENT_CA_PATH, COMPUTE_INTERNAL_URL, ClientEndpoints,
-    ComputeBackend, EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec,
+    ComputeBackend, DRAIN_KEY, EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec,
     MemberToken, Observed, ObservedState, TrustMaterial, check_client_ca, check_compute_internal,
+    drain_setting,
 };
 use serde_json::{Map, Value};
 use uuid::Uuid;
@@ -793,6 +794,8 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
             cmd.push("--conf".to_owned());
             cmd.push(format!("{key}={IDENTITY_DIR}/{file}"));
         }
+        cmd.push("--conf".to_owned());
+        cmd.push(drain_setting());
         // The spec cannot name another file than the one the member was given.
         let own_groups = spec.resource_groups.is_some();
         if own_groups {
@@ -802,7 +805,9 @@ impl<E: Engine, P: ReadyProbe> DockerBackend<E, P> {
         let client_ca = format!("{IDENTITY_DIR}/{CLIENT_CA_FILE}");
         let token = format!("{IDENTITY_DIR}/{TOKEN_FILE}");
         for (key, value) in &spec.engine_config {
-            if key == TLS_CERT_KEY || key == TLS_KEY_KEY || (own_groups && key == GROUPS_FILE_KEY) {
+            if [TLS_CERT_KEY, TLS_KEY_KEY, DRAIN_KEY].contains(&key.as_str())
+                || (own_groups && key == GROUPS_FILE_KEY)
+            {
                 continue;
             }
             let mut value = value

@@ -16,7 +16,7 @@
   const { c, now }: { c: Comparison; now: number } = $props();
   const loc = $derived(locale());
   const busy = (r: Run) => runStateView(r.state).busy;
-  const time = (iso: string) => nameText(iso, now, loc);
+  const time = (iso: string) => nameText(iso, now, loc, [c.a.queued_at, c.b.queued_at]);
   const tookText = (ms: number | null | undefined) => (ms == null ? m.noValue() : durationText(ms, loc));
 
   const FACTS = ["job", "outcome", "version", "definition", "parameters"] as const;
