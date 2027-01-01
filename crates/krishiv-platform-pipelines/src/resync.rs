@@ -30,7 +30,7 @@ use crate::pipelines::{Pipelines, Row, Which, denied};
 use crate::record::By;
 use crate::runs::time;
 use crate::seams::Subject;
-use crate::slot_plan::in_the_way;
+use crate::slot_plan::{PlannedSlot, SlotAction, resync_changes, told};
 use crate::slot_seams::SlotStanding;
 use crate::stream_pages::{IngestStream, stream_by_id, stream_id};
 use crate::stream_routes::{CONFIRM_RESYNC, DETACH, RESYNC};
@@ -95,6 +95,8 @@ pub(crate) struct ResyncRequest {
     pub state: String,
     /// What it is expected to cost.
     pub estimate: ResyncEstimate,
+    /// What it does with the replication slot on the source. Confirming the request is the yes to it.
+    pub slots: Vec<PlannedSlot>,
     /// What to tell a person before the confirmation.
     pub warnings: Vec<String>,
     /// When it was asked for.
@@ -109,13 +111,18 @@ pub(crate) struct ResyncRequest {
     pub last_error_class: Option<String>,
 }
 
-const REQUEST_SELECT: &str = "SELECT r.id, r.stream_id, r.estimate, r.update_id, r.last_error_class, \
+const REQUEST_SELECT: &str = "SELECT r.id, r.stream_id, r.estimate, r.slots, r.update_id, r.last_error_class, \
      CASE WHEN r.state = 'estimated' AND r.expires_at <= now() THEN 'expired' ELSE r.state END AS state, \
      (extract(epoch FROM r.created_at) * 1000000)::bigint AS created_us, \
      (extract(epoch FROM r.expires_at) * 1000000)::bigint AS expires_us, \
      (extract(epoch FROM r.confirmed_at) * 1000000)::bigint AS confirmed_us FROM resync_requests r WHERE r.id = $1";
 
-fn shown(row: &PgRow, slot_lost: bool) -> Result<ResyncRequest, ApiError> {
+/// The slot changes that a request was stored with.
+pub(crate) fn slots_in(stored: serde_json::Value) -> Result<Vec<PlannedSlot>, ApiError> {
+    serde_json::from_value(stored).map_err(|_| internal("the slots of a sync have another form"))
+}
+
+fn shown(row: &PgRow) -> Result<ResyncRequest, ApiError> {
     let at = |column: &str| -> Result<String, ApiError> {
         row.try_get(column).map_err(sql_error).and_then(time_text)
     };
@@ -125,11 +132,13 @@ fn shown(row: &PgRow, slot_lost: bool) -> Result<ResyncRequest, ApiError> {
     let estimate: serde_json::Value = row.try_get("estimate").map_err(sql_error)?;
     let estimate: ResyncEstimate = serde_json::from_value(estimate)
         .map_err(|_| internal("the estimate of a sync has another form"))?;
+    let slots = slots_in(row.try_get("slots").map_err(sql_error)?)?;
     Ok(ResyncRequest {
         id: ResyncRequestId::from_uuid(id).to_string(),
         stream_id: IngestStreamId::from_uuid(stream).to_string(),
         state: row.try_get("state").map_err(sql_error)?,
-        warnings: warnings(&estimate, slot_lost),
+        warnings: warnings(&estimate, &slots),
+        slots,
         estimate,
         created_at: at("created_us")?,
         expires_at: at("expires_us")?,
@@ -139,16 +148,19 @@ fn shown(row: &PgRow, slot_lost: bool) -> Result<ResyncRequest, ApiError> {
     })
 }
 
-fn warnings(estimate: &ResyncEstimate, slot_lost: bool) -> Vec<String> {
+fn warnings(estimate: &ResyncEstimate, slots: &[PlannedSlot]) -> Vec<String> {
     let mut said = Vec::new();
     if !estimate.keeps_history {
         said.push("Change history is lost and starts again.".to_owned());
     }
     said.push("Until the copy is done, readers can see an empty or part-filled table.".to_owned());
-    if slot_lost {
+    let does = |action| slots.iter().any(|slot| slot.action == action);
+    if does(SlotAction::Drop) {
         said.push(
             "The replication slot on the source is lost. It is dropped and made again.".to_owned(),
         );
+    } else if does(SlotAction::Create) {
+        said.push("The replication slot on the source is gone. It is made again.".to_owned());
     }
     said
 }
@@ -301,20 +313,17 @@ impl Pipelines {
         Ok((subject, stream))
     }
 
-    /// Whether the source dropped the log that the slot of `stream` needs.
-    async fn slot_lost(
+    /// What syncing `stream` again does now with the slot on its source.
+    async fn slot_changes(
         &self,
         tx: &mut TenantTx,
         subject: &Subject,
         stream: &Stream,
-    ) -> Result<bool, ApiError> {
-        let Some(slots) = &self.slots else {
-            return Ok(false);
-        };
-        let held = slots.of_pipeline(tx, subject).await?;
-        Ok(held.iter().any(|slot| {
-            slot.connection_id == stream.connection && slot.standing == SlotStanding::Lost
-        }))
+    ) -> Result<Vec<PlannedSlot>, ApiError> {
+        match &self.slots {
+            Some(slots) => resync_changes(slots.as_ref(), tx, subject, stream.connection).await,
+            None => Ok(Vec::new()),
+        }
     }
 
     /// Takes one table out of the streams of its pipeline. The others go on, and the target table stays.
@@ -447,10 +456,13 @@ impl Pipelines {
         no_open_request(tx, id).await?;
         let estimate = serde_json::to_value(estimate(tx, id).await?)
             .map_err(|_| internal("an estimate does not serialize"))?;
+        let slots = serde_json::to_value(self.slot_changes(tx, &subject, &stream).await?)
+            .map_err(|_| internal("the slots of a sync do not serialize"))?;
         let request = Uuid::now_v7();
         sqlx::query(
-            "INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, requested_by, \
-             expires_at) VALUES ($1, $2, $3, $4, 'estimated', $5, $6, $7, now() + make_interval(hours => $8))",
+            "INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, slots, \
+             requested_by, expires_at) \
+             VALUES ($1, $2, $3, $4, 'estimated', $5, $6, $7, $8, now() + make_interval(hours => $9))",
         )
         .bind(subject.org_id)
         .bind(ws)
@@ -458,6 +470,7 @@ impl Pipelines {
         .bind(id)
         .bind(reason)
         .bind(estimate)
+        .bind(slots)
         .bind(by.caller.principal_id)
         .bind(ESTIMATE_HOURS)
         .execute(&mut **tx)
@@ -468,29 +481,13 @@ impl Pipelines {
         let details = [("request_id", text.as_str()), ("reason", reason)];
         self.noted(tx, by, &RESYNC, "ingest_stream", object, &details)
             .await?;
-        let shown = self.request_in(tx, &subject, &stream, request).await?;
+        let shown = request_in(tx, request).await?;
         let answer = stored(StatusCode::CREATED, &shown)?.location(format!(
             "/api/v1/w/{}/resync-requests/{text}",
             WorkspaceId::from_uuid(ws)
         ));
         idempotency::store_answer(tx, reservation, &answer).await?;
         Ok(answer)
-    }
-
-    async fn request_in(
-        &self,
-        tx: &mut TenantTx,
-        subject: &Subject,
-        stream: &Stream,
-        request: Uuid,
-    ) -> Result<ResyncRequest, ApiError> {
-        let lost = self.slot_lost(tx, subject, stream).await?;
-        let row = sqlx::query(REQUEST_SELECT)
-            .bind(request)
-            .fetch_one(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-        shown(&row, lost)
     }
 
     /// A request to sync a table again, and how far it is.
@@ -507,11 +504,15 @@ impl Pipelines {
             .await
             .map_err(store_error)?;
         let stream = stream_of_request(&mut tx, id).await?;
-        let need = "Seeing this request needs the right to manage the pipeline.";
-        let (subject, stream) = self
-            .managed_stream(&mut tx, caller, ws, stream, need)
+        let row = self
+            .stream_of(&mut tx, caller, ws, stream, Which::Live)
             .await?;
-        let shown = self.request_in(&mut tx, &subject, &stream, id).await?;
+        if !self.may(caller, "manage", ws, row.owner).await? {
+            return Err(denied(
+                "Seeing this request needs the right to manage the pipeline.",
+            ));
+        }
+        let shown = request_in(&mut tx, id).await?;
         tx.rollback().await.map_err(store_error)?;
         Ok(shown)
     }
@@ -562,8 +563,8 @@ impl Pipelines {
                 "is not the target table of this stream",
             ));
         }
-        let (state, late): (String, bool) = sqlx::query_as(
-            "SELECT state, expires_at <= now() FROM resync_requests WHERE id = $1 FOR UPDATE",
+        let (state, late, said): (String, bool, serde_json::Value) = sqlx::query_as(
+            "SELECT state, expires_at <= now(), slots FROM resync_requests WHERE id = $1 FOR UPDATE",
         )
         .bind(id)
         .fetch_one(&mut **tx)
@@ -587,18 +588,13 @@ impl Pipelines {
             return Err(gone());
         }
         no_open_request(tx, stream.id).await?;
+        let changes = self.slot_changes(tx, &subject, &stream).await?;
+        told(&changes, &slots_in(said)?)?;
         // A lost slot is of no use to any table, so the person who confirms this drops it.
         if let Some(slots) = &self.slots {
             for slot in slots.of_pipeline(tx, &subject).await? {
-                if slot.connection_id != stream.connection {
-                    continue;
-                }
-                match slot.standing {
-                    SlotStanding::Orphaned => in_the_way(&slot)?,
-                    SlotStanding::Lost => {
-                        slots.begin_drop(tx, &subject, slot.id, person).await?;
-                    }
-                    SlotStanding::Usable | SlotStanding::Dropping => {}
+                if slot.connection_id == stream.connection && slot.standing == SlotStanding::Lost {
+                    slots.begin_drop(tx, &subject, slot.id, person).await?;
                 }
             }
         }
@@ -626,11 +622,20 @@ impl Pipelines {
         let details = [("stream_id", text.as_str()), ("target", &stream.target)];
         self.noted(tx, by, &CONFIRM_RESYNC, "resync_request", object, &details)
             .await?;
-        let shown = self.request_in(tx, &subject, &stream, id).await?;
+        let shown = request_in(tx, id).await?;
         let answer = stored(StatusCode::ACCEPTED, &shown)?;
         idempotency::store_answer(tx, reservation, &answer).await?;
         Ok(answer)
     }
+}
+
+async fn request_in(tx: &mut TenantTx, request: Uuid) -> Result<ResyncRequest, ApiError> {
+    let row = sqlx::query(REQUEST_SELECT)
+        .bind(request)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+    shown(&row)
 }
 
 /// Refuses while a sync of `stream` is confirmed and not over. The caller holds the pipeline's row.
@@ -654,6 +659,7 @@ async fn no_open_request(tx: &mut TenantTx, stream: Uuid) -> Result<(), ApiError
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::slot_plan::PublicationMode;
 
     #[test]
     fn a_reason_says_something_and_has_a_limit() {
@@ -675,19 +681,29 @@ mod tests {
             seconds: None,
             keeps_history: false,
         };
-        let said = warnings(&estimate, false);
+        let said = warnings(&estimate, &[]);
         assert_eq!(said.len(), 2, "{said:?}");
-        let said = warnings(&estimate, true);
-        assert!(
-            said.iter().any(|text| text.contains("made again")),
-            "{said:?}"
-        );
+        let change = |action| PlannedSlot {
+            action,
+            connection_id: "con".to_owned(),
+            slot_name: "krishiv_a".to_owned(),
+            publication: "krishiv_a".to_owned(),
+            publication_mode: PublicationMode::Managed,
+            database: "shop".to_owned(),
+            tables: Vec::new(),
+            wal_limit_bytes: None,
+        };
+        let create = change(SlotAction::Create);
+        let said = warnings(&estimate, &[change(SlotAction::Drop), create.clone()]);
+        assert!(said[2].contains("dropped and made again"), "{said:?}");
+        let said = warnings(&estimate, &[create]);
+        assert!(said[2].contains("gone"), "{said:?}");
         let kept = ResyncEstimate {
             keeps_history: true,
             ..estimate
         };
         assert!(
-            !warnings(&kept, false)
+            !warnings(&kept, &[])
                 .iter()
                 .any(|text| text.contains("history"))
         );

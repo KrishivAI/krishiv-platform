@@ -229,6 +229,13 @@ fn already_read(reader: Uuid) -> ApiError {
         .with_hint("Add the tables to that pipeline: one slot on a source serves them all.")
 }
 
+/// Whether `row` is the record of the objects that `new` asks for.
+fn is_of(row: &LifeRow, new: &NewSlot) -> bool {
+    row.publication.as_deref() == Some(new.publication.as_str())
+        && (row.publication_mode.as_deref() == Some("managed")) == new.managed_publication
+        && row.database_name.as_deref() == Some(new.database.as_str())
+}
+
 /// Records the slot that a deploy makes, or takes the new list of tables of the one it has. Answers its id.
 ///
 /// # Errors
@@ -244,9 +251,20 @@ pub async fn reserve(tx: &mut TenantTx, by: Author, new: &NewSlot) -> Result<Uui
     store::lock_source(tx, new.connection_id)
         .await
         .map_err(db_failed)?;
-    let found = store::lock_named(tx, at, new.connection_id, &new.slot_name)
+    let mut found = store::lock_named(tx, at, new.connection_id, &new.slot_name)
         .await
         .map_err(db_failed)?;
+    // A deploy that came to nothing left the record of a slot that nothing made, perhaps with another publication.
+    if let Some(row) = found.as_ref()
+        && row.pipeline_id == Some(new.pipeline_id)
+        && row.origin == "managed"
+        && row.state == "creating"
+        && !row.begun()
+        && !is_of(row, new)
+    {
+        store::delete(tx, at, row.id).await.map_err(db_failed)?;
+        found = None;
+    }
     let Some(row) = found else {
         let reader = store::other_reader(tx, at, new.connection_id, new.pipeline_id)
             .await
@@ -421,8 +439,7 @@ pub async fn begin_drop(
         return Ok(Dropping::Forgotten);
     };
     if row.state == "creating" {
-        let nothing_made = !row.started || (row.refused && !row.tried_again);
-        if nothing_made && !row.creation_unsure {
+        if !row.begun() {
             store::delete(tx, at, id).await.map_err(db_failed)?;
             return Ok(Dropping::Forgotten);
         }

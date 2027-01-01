@@ -77,6 +77,7 @@ fn yes(action: SlotAction) -> SlotConfirmation {
         connection_id: ConnectionId::from_uuid(CONNECTION).to_string(),
         slot_name: "krishiv_a".to_owned(),
         publication: "krishiv_a".to_owned(),
+        database: "shop".to_owned(),
     }
 }
 
@@ -89,6 +90,7 @@ fn held(standing: SlotStanding) -> HeldSlot {
         managed: true,
         database: "shop".to_owned(),
         standing,
+        begun: true,
         retained_wal_bytes: Some(10),
         safe_wal_size: Some(600),
         wal_rate: Some(10),
@@ -187,7 +189,36 @@ fn each_change_of_a_slot_needs_its_own_yes() {
         ..yes(SlotAction::Create)
     };
     assert!(confirmed(&plan, &[other]).is_err());
+    let elsewhere = SlotConfirmation {
+        database: "billing".to_owned(),
+        ..yes(SlotAction::Create)
+    };
+    assert!(confirmed(&plan, &[elsewhere]).is_err());
     assert!(confirmed(&[], &[yes(SlotAction::Create)]).is_err());
+}
+
+#[test]
+fn a_sync_does_nothing_to_the_slot_that_was_not_told() {
+    let (drop, create) = (planned(SlotAction::Drop), planned(SlotAction::Create));
+    let both = [drop.clone(), create.clone()];
+    assert!(told(&[], &[]).is_ok());
+    assert!(told(&[], &both).is_ok(), "less than was told");
+    assert!(told(&both[1..], &both).is_ok(), "the drop is under way");
+    let more = PlannedSlot {
+        tables: Vec::new(),
+        wal_limit_bytes: Some(1),
+        ..create.clone()
+    };
+    assert!(told(&[more], &both).is_ok());
+
+    let unsaid = told(&both, &[]).unwrap_err();
+    assert_eq!(unsaid.class(), Some(CONFIRMATION_REQUIRED));
+    assert!(told(&both, &both[1..]).is_err());
+    let elsewhere = PlannedSlot {
+        database: "billing".to_owned(),
+        ..create
+    };
+    assert!(told(&[elsewhere], &both).is_err());
 }
 
 #[test]
@@ -204,11 +235,14 @@ fn a_slot_on_its_way_out_stops_a_deploy() {
 #[test]
 fn the_name_of_the_slot_is_typed_to_let_it_go() {
     let slot = held(SlotStanding::Usable);
-    assert!(named(&[], None, "text").is_ok());
-    assert!(named(&[&slot], Some("krishiv_a"), "text").is_ok());
-    let missing = named(&[&slot], None, "text").unwrap_err();
+    let named = |held: &[&HeldSlot], given| named("krishiv_a", held, given, "text");
+    assert!(named(&[], None).is_ok());
+    assert!(named(&[], Some("krishiv_a")).is_ok());
+    assert!(named(&[], Some("krishiv_b")).is_err(), "another pipeline's");
+    assert!(named(&[&slot], Some("krishiv_a")).is_ok());
+    let missing = named(&[&slot], None).unwrap_err();
     assert_eq!(missing.class(), Some(CONFIRMATION_REQUIRED));
-    let wrong = named(&[&slot], Some("krishiv_b"), "text").unwrap_err();
+    let wrong = named(&[&slot], Some("krishiv_b")).unwrap_err();
     assert_ne!(wrong.class(), Some(CONFIRMATION_REQUIRED));
 }
 

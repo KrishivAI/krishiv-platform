@@ -23,7 +23,6 @@ struct Kept {
     pipeline: Uuid,
     slot: HeldSlot,
     made: bool,
-    begun: bool,
 }
 
 /// The record of slots, in memory: it does not go back with a transaction.
@@ -56,9 +55,10 @@ impl Record {
         }
     }
 
-    /// The source has dropped every slot, and the record of it is gone.
+    /// The source has dropped the slots that were on their way out, and the record of them is gone.
     fn dropped(&self) {
-        self.book().kept.clear();
+        let stays = |kept: &Kept| kept.slot.standing != SlotStanding::Dropping;
+        self.book().kept.retain(stays);
     }
 }
 
@@ -130,12 +130,12 @@ impl Slots for Record {
                     managed: wanted.managed,
                     database: wanted.database.clone(),
                     standing: SlotStanding::Usable,
+                    begun: false,
                     retained_wal_bytes: Some(4096),
                     safe_wal_size: Some(1 << 20),
                     wal_rate: Some(1024),
                 },
                 made: false,
-                begun: false,
             });
             Ok(id)
         })
@@ -153,6 +153,10 @@ impl Slots for Record {
             let Some(kept) = book.kept.iter_mut().find(|kept| kept.slot.id == id) else {
                 return Err(ApiError::not_found());
             };
+            if kept.slot.standing == SlotStanding::Usable && !kept.slot.begun {
+                book.kept.retain(|kept| kept.slot.id != id);
+                return Ok(());
+            }
             if kept.slot.standing != SlotStanding::Dropping {
                 kept.slot.standing = SlotStanding::Dropping;
                 book.drops.push(by);
@@ -172,7 +176,7 @@ impl Slots for Record {
             let Some(kept) = book.kept.iter_mut().find(|kept| kept.slot.id == id) else {
                 return Err(ApiError::not_found());
             };
-            let begun = std::mem::replace(&mut kept.begun, true);
+            let begun = std::mem::replace(&mut kept.slot.begun, true);
             Ok(match (kept.made, begun) {
                 (true, _) => SlotPermission::Existing,
                 (false, true) => SlotPermission::ResumeCreation,
@@ -313,6 +317,7 @@ impl Cdc {
                 json!({
                     "action": slot["action"], "connection_id": slot["connection_id"],
                     "slot_name": slot["slot_name"], "publication": slot["publication"],
+                    "database": slot["database"],
                 })
             })
             .collect();
@@ -584,12 +589,12 @@ async fn a_source_has_one_reader() -> Fallible {
             managed: true,
             database: "crm".to_owned(),
             standing: SlotStanding::Usable,
+            begun: true,
             retained_wal_bytes: None,
             safe_wal_size: None,
             wal_rate: None,
         },
         made: true,
-        begun: true,
     });
     let answer = cdc.it.case.deploy(&json!({})).await?;
     assert_eq!(answer.class(), SOURCE_ALREADY_READ, "{}", answer.body);
@@ -1158,8 +1163,11 @@ async fn a_lost_slot_fails_its_streams_and_a_confirmed_sync_makes_it_again() -> 
     assert!(cdc.record.book().drops.is_empty(), "nobody confirmed it");
 
     let request = cdc.asked_resync(ORDERS).await?;
-    let warnings = cdc.request(&request).await?["warnings"].clone();
+    let shown = cdc.request(&request).await?;
+    let warnings = &shown["warnings"];
     assert_eq!(warnings.as_array().map(Vec::len), Some(3), "{warnings}");
+    assert_eq!(actions(&shown["slots"]), ["drop", "create"]);
+    assert_eq!(shown["slots"][0]["slot_name"], cdc.slot_name()?);
     let yes = cdc.confirm(&request).await?;
     assert_eq!(yes.status, StatusCode::ACCEPTED, "{}", yes.body);
     assert_eq!(
@@ -1201,6 +1209,12 @@ async fn an_orphaned_slot_fails_its_streams_and_stands_in_the_way_of_a_sync() ->
     cdc.record.stands(SlotStanding::Orphaned);
     let answer = cdc.confirm(&request).await?;
     assert_eq!(answer.class(), SLOT_ORPHANED, "{}", answer.body);
+    let id = cdc.id_of(ORDERS).await?;
+    let body = json!({ "reason": "x" });
+    let asked = cdc
+        .post(&format!("/ingest/streams/{id}:resync"), &body)
+        .await?;
+    assert_eq!(asked.class(), SLOT_ORPHANED, "{}", asked.body);
     cdc.it.started().await?;
     assert!(cdc.told(0)?.is_empty());
     assert_eq!(
@@ -1210,6 +1224,152 @@ async fn an_orphaned_slot_fails_its_streams_and_stands_in_the_way_of_a_sync() ->
             format!("public.orders failed {SLOT_ORPHANED}")
         ]
     );
+    Ok(())
+}
+
+/// What is done to the slots, in order.
+fn actions(slots: &Value) -> Vec<&str> {
+    let slots = slots.as_array().into_iter().flatten();
+    slots.filter_map(|slot| slot["action"].as_str()).collect()
+}
+
+#[tokio::test]
+async fn a_slot_that_is_lost_before_the_yes_needs_a_new_request() -> Fallible {
+    let (cdc, job_run) = Cdc::streaming().await?;
+    cdc.ends(0, job_run).await?;
+    let request = cdc.asked_resync(ORDERS).await?;
+    assert_eq!(cdc.request(&request).await?["slots"], json!([]));
+
+    cdc.record.stands(SlotStanding::Lost);
+    let answer = cdc.confirm(&request).await?;
+    assert_eq!(answer.class(), CONFIRMATION_REQUIRED, "{}", answer.body);
+    assert_eq!(actions(facts(&answer, "slots")), ["drop", "create"]);
+    assert!(cdc.record.book().drops.is_empty(), "nobody was told of it");
+    assert_eq!(cdc.request(&request).await?["state"], "estimated");
+
+    cdc.confirmed_resync(ORDERS).await?;
+    assert_eq!(cdc.record.book().drops.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slot_that_is_lost_after_the_yes_is_not_dropped_by_it() -> Fallible {
+    let (cdc, job_run) = Cdc::streaming().await?;
+    let request = cdc.confirmed_resync(ORDERS).await?;
+    cdc.ends(0, job_run).await?;
+    cdc.record.stands(SlotStanding::Lost);
+
+    cdc.it.started().await?;
+    assert!(cdc.told(1)?.is_empty());
+    assert!(cdc.record.book().drops.is_empty(), "nobody was told of it");
+    assert_eq!(
+        cdc.states().await?,
+        [
+            format!("public.items failed {SLOT_LOST}"),
+            format!("public.orders failed {SLOT_LOST}")
+        ]
+    );
+    let shown = cdc.request(&request).await?;
+    assert_eq!(shown["state"], "failed");
+    assert_eq!(shown["last_error_class"], SLOT_LOST);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_slot_that_is_gone_after_the_yes_is_not_made_again_by_it() -> Fallible {
+    let (cdc, job_run) = Cdc::streaming().await?;
+    cdc.confirmed_resync(ORDERS).await?;
+    cdc.ends(0, job_run).await?;
+    cdc.record.stands(SlotStanding::Dropping);
+    cdc.record.dropped();
+    let reserved = cdc.record.book().reserved.len();
+
+    cdc.it.started().await?;
+    assert!(cdc.told(1)?.is_empty());
+    assert_eq!(cdc.record.book().reserved.len(), reserved);
+    let orders = format!("public.orders failed {SLOT_LOST}");
+    assert!(cdc.states().await?.contains(&orders));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_that_waits_for_one_slot_gives_no_permission_for_another() -> Fallible {
+    let cdc = Cdc::planned(vec![read("crm", ORDERS), read("erp", "public.stock")]).await?;
+    cdc.deploy_confirmed().await?;
+    for kept in &mut cdc.record.book().kept {
+        if kept.slot.connection_id == cdc.connection {
+            kept.slot.standing = SlotStanding::Lost;
+        }
+    }
+    cdc.confirmed_resync(ORDERS).await?;
+    let job_run = cdc.it.queued().await?;
+    cdc.it.step(job_run).await?;
+    assert_eq!(
+        cdc.it.step(job_run).await?,
+        Progress::Waiting("slot_dropping")
+    );
+    let waits = |kept: &Kept| kept.slot.connection_id != cdc.connection && !kept.slot.begun;
+    assert!(cdc.record.book().kept.iter().any(waits));
+
+    cdc.record.dropped();
+    assert_eq!(cdc.it.step(job_run).await?, Progress::Running);
+    let told = cdc.told(0)?;
+    assert_eq!(told.len(), 2);
+    assert!(
+        told.iter()
+            .all(|start| start.permission == SlotPermission::CreateConfirmed)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_source_whose_rights_changed_since_is_not_read_by_a_run_that_starts() -> Fallible {
+    let cdc = Cdc::deployed().await?;
+    let job_run = cdc.it.queued().await?;
+    cdc.it.step(job_run).await?;
+    cdc.it.case.fake.world().filtered_later = true;
+    assert_ne!(cdc.it.step(job_run).await?, Progress::Running);
+    assert!(cdc.it.work.shop().asks.is_empty(), "the engine hears of it");
+    assert!(
+        cdc.record.book().kept.iter().all(|kept| !kept.slot.begun),
+        "the slot has no permission"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_deploy_that_came_to_nothing_is_no_yes_for_the_next() -> Fallible {
+    let cdc = Cdc::planned(vec![read("crm", ORDERS)]).await?;
+    let name = cdc.slot_name()?;
+    let erp = cdc.it.case.fake.world().connections["erp"];
+    for connection_id in [cdc.connection, erp] {
+        cdc.record.book().kept.push(Kept {
+            pipeline: cdc.it.case.id.parse::<PipelineId>()?.as_uuid(),
+            slot: HeldSlot {
+                id: Uuid::now_v7(),
+                connection_id,
+                slot_name: name.clone(),
+                publication: name.clone(),
+                managed: true,
+                database: "crm".to_owned(),
+                standing: SlotStanding::Usable,
+                begun: false,
+                retained_wal_bytes: None,
+                safe_wal_size: None,
+                wal_rate: None,
+            },
+            made: false,
+        });
+    }
+    let plan = cdc.plan().await?;
+    assert_eq!(actions(&plan.body["slots"]), ["create"], "{}", plan.body);
+    let refused = cdc.it.case.deploy(&json!({})).await?;
+    assert_eq!(refused.class(), CONFIRMATION_REQUIRED, "{}", refused.body);
+    cdc.deploy_confirmed().await?;
+    let book = cdc.record.book();
+    assert!(book.drops.is_empty(), "nothing of it is on the source");
+    let left: Vec<Uuid> = book.kept.iter().map(|k| k.slot.connection_id).collect();
+    assert_eq!(left, [cdc.connection]);
     Ok(())
 }
 

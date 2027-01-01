@@ -342,8 +342,8 @@ async fn fill(f: &Fixture, ws: Uuid, table: bool) -> TestResult {
          't', 'cdc', 'streaming')), \
          e AS (INSERT INTO ingest_events (org_id, workspace_id, stream_id, seq, kind) \
          VALUES ($1, $2, $3, 1, 'state')) \
-         INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, requested_by, \
-         expires_at) VALUES ($1, $2, gen_random_uuid(), $3, 'estimated', 'r', '{}', $4, now())",
+         INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, slots, \
+         requested_by, expires_at) VALUES ($1, $2, gen_random_uuid(), $3, 'estimated', 'r', '{}', '[]', $4, now())",
     )
     .bind(f.org)
     .bind(ws)

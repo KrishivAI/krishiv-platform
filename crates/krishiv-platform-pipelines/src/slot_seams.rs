@@ -83,6 +83,8 @@ pub struct HeldSlot {
     pub database: String,
     /// Where it is in its life.
     pub standing: SlotStanding,
+    /// Whether a run may have made a part of it. Otherwise nothing of it is on the source.
+    pub begun: bool,
     /// The log that the source keeps for it, in bytes, when it was last read.
     pub retained_wal_bytes: Option<i64>,
     /// The log that the source can still write before the slot is lost, in bytes.

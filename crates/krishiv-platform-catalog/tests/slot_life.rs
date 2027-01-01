@@ -662,6 +662,26 @@ async fn an_orphan_that_nothing_tries_again_is_told_again() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_record_that_nothing_used_takes_what_the_next_deploy_asks_for() -> TestResult {
+    let w = World::new().await?;
+    let first = w.reserve(&w.slot_of(w.pipeline)).await??;
+    let mut other = w.slot_of(w.pipeline);
+    other.publication = "orders_changes".into();
+    other.managed_publication = false;
+    let second = w.reserve(&other).await??;
+    assert_ne!(second, first);
+    assert!(w.seen(first).await?.is_none());
+    let publication = "SELECT count(*) FROM cdc_slots WHERE publication = $1";
+    assert_eq!(w.count(publication, "orders_changes").await?, 1);
+
+    // An update may have made this one, so the record stays what it was made with.
+    w.start(second).await??;
+    assert_eq!(w.reserve(&w.slot_of(w.pipeline)).await??, second);
+    assert_eq!(w.count(publication, "orders_changes").await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_slot_is_not_recorded_for_a_database_that_the_connection_left() -> TestResult {
     let w = World::new().await?;
     let mut new = w.slot_of(w.pipeline);

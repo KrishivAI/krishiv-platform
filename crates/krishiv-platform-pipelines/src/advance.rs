@@ -859,6 +859,19 @@ impl Pipelines {
         Ok(Progress::Running)
     }
 
+    /// What the run is told about the slots, once its sources are sure to be what they were when it was resolved: that
+    /// may be long ago, and the rights on a source may have changed since.
+    async fn may_start(
+        &self,
+        tx: &mut TenantTx,
+        subject: &Subject,
+        run: &Run,
+    ) -> Result<Ready, ApiError> {
+        let sources = &self.deploys()?.sources;
+        sources.hold(tx, subject, &run.sources).await?;
+        stream_start::ready(self.slots.as_ref(), tx, subject, run.id).await
+    }
+
     /// Has the engine start the run: stores the ask, sends it once and writes the answer down. An ask without an answer
     /// is looked for and never sent again.
     async fn launch(&self, run: Run, subject: &Subject) -> Result<Progress, ApiError> {
@@ -933,8 +946,7 @@ impl Pipelines {
             compute_id: place.compute_id,
             number,
         };
-        let starts = match stream_start::ready(self.slots.as_ref(), &mut tx, subject, now.id).await
-        {
+        let starts = match self.may_start(&mut tx, subject, &now).await {
             Ok(Ready::Go(starts)) => starts,
             Ok(Ready::Wait(reason)) => return waits(tx, &now, reason).await,
             Err(e) if refused(&e) => {

@@ -4,8 +4,10 @@
 //! them, and which it takes out of them.
 //!
 //! It is worked out under the pipeline's lock and committed before the engine hears of it. A slot that cannot be used
-//! fails its streams and not the run, so the other sources go on. Everything here can be done again: a start that the
-//! engine refused is worked out anew and gives the same answer.
+//! fails its streams and not the run, so the other sources go on.
+//!
+//! A start that the engine refused is worked out anew. It may give another answer, for the slot and the streams can
+//! have changed, and a slot that had its permission once may be there by now: the next permission says so.
 
 use std::sync::Arc;
 
@@ -17,9 +19,10 @@ use uuid::Uuid;
 use crate::checks::sql_error;
 use crate::deploy::refused;
 use crate::plan::Planned;
+use crate::resync::slots_in;
 use crate::runs::live_plan;
 use crate::seams::Subject;
-use crate::slot_plan::{Reads, SLOT_LOST, SLOT_ORPHANED, reads_of, wanted};
+use crate::slot_plan::{PlannedSlot, Reads, SLOT_LOST, SLOT_ORPHANED, reads_of, wanted};
 use crate::slot_seams::{HeldSlot, ResyncStart, SlotStanding, SlotStart, Slots, StreamStart};
 use crate::streams::{
     self, Cause, FAILED, REMOVED, RESYNC_PENDING, RESYNCING, Stream, bring, current, fail, found,
@@ -42,6 +45,8 @@ pub(crate) enum Ready {
 struct Request {
     id: Uuid,
     by: Uuid,
+    /// What the person was told that it does with the slot.
+    slots: Vec<PlannedSlot>,
 }
 
 fn tag_of(request: Uuid) -> String {
@@ -63,7 +68,7 @@ fn wants_resync(stream: &Stream) -> bool {
 
 async fn request_of(tx: &mut TenantTx, stream: Uuid) -> Result<Option<Request>, ApiError> {
     sqlx::query(
-        "SELECT id, coalesce(confirmed_by, requested_by) AS by FROM resync_requests \
+        "SELECT id, slots, coalesce(confirmed_by, requested_by) AS by FROM resync_requests \
          WHERE stream_id = $1 AND state IN ('confirmed', 'running') FOR UPDATE",
     )
     .bind(stream)
@@ -72,12 +77,12 @@ async fn request_of(tx: &mut TenantTx, stream: Uuid) -> Result<Option<Request>, 
     .map_err(sql_error)?
     .map(|row| {
         Ok(Request {
-            id: row.try_get("id")?,
-            by: row.try_get("by")?,
+            id: row.try_get("id").map_err(sql_error)?,
+            by: row.try_get("by").map_err(sql_error)?,
+            slots: slots_in(row.try_get("slots").map_err(sql_error)?)?,
         })
     })
     .transpose()
-    .map_err(sql_error)
 }
 
 /// Works out and records what the run `run` of `subject` starts with.
@@ -123,27 +128,54 @@ impl Starting<'_> {
         }
         let held = self.slots.of_pipeline(tx, self.subject).await?;
         let all = current(tx, self.subject).await?;
-        let (mut starts, mut waits) = (Vec::new(), false);
-        for (connection, reads) in &reads {
-            let slot = held.iter().find(|slot| slot.connection_id == *connection);
-            let (removed, live): (Vec<&Stream>, Vec<&Stream>) = all
-                .iter()
-                .filter(|stream| stream.connection == *connection)
-                .partition(|stream| stream.state == REMOVED);
-            match self
-                .part(tx, (*connection, reads), slot, &live, &removed)
-                .await?
-            {
-                Part::Start(start) => starts.push(start),
-                Part::Nothing => {}
-                Part::Wait => waits = true,
+        let mut starts = Vec::new();
+        // The slots that the run may have to wait for come first. A slot gets its permission only in a start that
+        // happens: one that waits would leave the mark that a run may have made it.
+        for first in [true, false] {
+            let mut waits = false;
+            for (connection, reads) in &reads {
+                let slot = held.iter().find(|slot| slot.connection_id == *connection);
+                let leaving = slot.is_some_and(|slot| {
+                    matches!(slot.standing, SlotStanding::Lost | SlotStanding::Dropping)
+                });
+                if leaving != first {
+                    continue;
+                }
+                let (removed, live): (Vec<&Stream>, Vec<&Stream>) = all
+                    .iter()
+                    .filter(|stream| stream.connection == *connection)
+                    .partition(|stream| stream.state == REMOVED);
+                match self
+                    .part(tx, (*connection, reads), slot, &live, &removed)
+                    .await?
+                {
+                    Part::Start(start) => starts.push(start),
+                    Part::Nothing => {}
+                    Part::Wait => waits = true,
+                }
+            }
+            if waits {
+                return Ok(Ready::Wait(SLOT_DROPPING));
             }
         }
-        Ok(if waits {
-            Ready::Wait(SLOT_DROPPING)
-        } else {
-            Ready::Go(starts)
-        })
+        Ok(Ready::Go(starts))
+    }
+
+    /// Who said yes to `change`: the person who confirmed one of the syncs asked for in `live` that has it.
+    async fn yes_to(
+        &self,
+        tx: &mut TenantTx,
+        live: &[&Stream],
+        change: &PlannedSlot,
+    ) -> Result<Option<Uuid>, ApiError> {
+        for stream in live.iter().filter(|stream| wants_resync(stream)) {
+            if let Some(request) = request_of(tx, stream.id).await?
+                && change.is_in(&request.slots)
+            {
+                return Ok(Some(request.by));
+            }
+        }
+        Ok(None)
     }
 
     async fn part(
@@ -154,7 +186,7 @@ impl Starting<'_> {
         live: &[&Stream],
         removed: &[&Stream],
     ) -> Result<Part, ApiError> {
-        let asked = live.iter().copied().find(|stream| wants_resync(stream));
+        let asked = live.iter().any(|stream| wants_resync(stream));
         let others = |stream: &&&Stream| !wants_resync(stream);
         match slot.map(|slot| (slot, slot.standing)) {
             Some((slot, SlotStanding::Usable)) => {
@@ -171,13 +203,15 @@ impl Starting<'_> {
             Some((slot, standing)) => {
                 self.fail_all(tx, live.iter().filter(others), SLOT_LOST)
                     .await?;
-                let Some(asked) = asked else {
+                if !asked {
                     return Ok(Part::Nothing);
-                };
+                }
                 if standing == SlotStanding::Lost {
-                    let by = request_of(tx, asked.id)
-                        .await?
-                        .map_or(self.subject.owner, |request| request.by);
+                    let Some(by) = self.yes_to(tx, live, &PlannedSlot::drop_of(slot)).await? else {
+                        // It was lost after the yes, which was to a sync through the slot as it was.
+                        self.fail_all(tx, live.iter(), SLOT_LOST).await?;
+                        return Ok(Part::Nothing);
+                    };
                     self.slots.begin_drop(tx, self.subject, slot.id, by).await?;
                 }
                 Ok(Part::Wait)
@@ -187,10 +221,10 @@ impl Starting<'_> {
                     .await?;
                 // The slot and its publication went as a whole.
                 slot_gone(tx, self.subject, connection).await?;
-                let Some(asked) = asked else {
+                if !asked {
                     return Ok(Part::Nothing);
-                };
-                self.anew(tx, (connection, reads), asked, live).await
+                }
+                self.anew(tx, (connection, reads), live).await
             }
         }
     }
@@ -200,18 +234,21 @@ impl Starting<'_> {
         &self,
         tx: &mut TenantTx,
         (connection, reads): (Uuid, &Reads),
-        asked: &Stream,
         live: &[&Stream],
     ) -> Result<Part, ApiError> {
-        let by = request_of(tx, asked.id)
-            .await?
-            .map_or(self.subject.owner, |request| request.by);
         let made = match wanted(self.slots, tx, self.subject, connection, reads).await {
-            Ok(wanted) => self
-                .slots
-                .reserve(tx, self.subject, &wanted, by)
-                .await
-                .map(|id| (id, wanted.slot_name, wanted.publication, wanted.managed)),
+            Ok(wanted) => {
+                let create = PlannedSlot::create(&wanted);
+                let Some(by) = self.yes_to(tx, live, &create).await? else {
+                    let asked = live.iter().filter(|stream| wants_resync(stream));
+                    self.fail_all(tx, asked, SLOT_LOST).await?;
+                    return Ok(Part::Nothing);
+                };
+                self.slots
+                    .reserve(tx, self.subject, &wanted, by)
+                    .await
+                    .map(|id| (id, wanted.slot_name, wanted.publication, wanted.managed))
+            }
             Err(e) => Err(e),
         };
         match made {

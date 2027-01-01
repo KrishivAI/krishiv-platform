@@ -86,7 +86,8 @@ tables and the limit on the log. Send each one back with the deploy, with the pl
       "action": "create",
       "connection_id": "con_…",
       "slot_name": "krishiv_…",
-      "publication": "krishiv_orders"
+      "publication": "krishiv_orders",
+      "database": "shop"
     }
   ]
 }

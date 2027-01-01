@@ -10,6 +10,7 @@ use axum::body::{Body, to_bytes};
 use axum::http::Request;
 use krishiv_platform_catalog::connections::RightsFuture;
 use krishiv_platform_catalog::context::store::Tenant;
+use krishiv_platform_catalog::slots::life;
 use krishiv_platform_catalog::slots::tasks::{DropTask, ReadTask, SetupTask, SourceTasks};
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::{CdcSlotId, PlatformId as _, WorkspaceId};
@@ -236,6 +237,45 @@ async fn an_orphaned_slot_is_dropped_again_as_it_was_recorded() -> TestResult {
     let open =
         "SELECT count(*) FROM operations WHERE kind = $1 AND state IN ('pending', 'running')";
     assert_eq!(c.w.count(open, "cdc_slot.drop").await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_drop_that_a_worker_has_taken_ends_before_the_record_goes() -> TestResult {
+    let c = Cdc::new().await?;
+    let id = c.orphan("unreachable", Some(SERVER)).await?;
+    let asked = c.act(c.w.maker, id, "drop", SLOT).await?;
+    assert_eq!(asked.status, 202, "{}", asked.body);
+    let task = c.asked.drops()?.pop().ok_or("no drop")?;
+    let at = Tenant {
+        org_id: c.w.org,
+        workspace_id: c.w.ws,
+    };
+    let mut tx = c.w.db.store.workspace(c.w.org, c.w.ws).await?;
+    let taken = life::hand_out_drop(&mut tx, at, id, task.task_id).await?;
+    tx.commit().await?;
+    assert!(taken.is_some());
+    let early = c.act(c.w.maker, id, "mark-handled", SLOT).await?;
+    assert_eq!(code(&early), (409, "conflict"), "{}", early.body);
+    assert_eq!(c.slots().await?, 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connection_with_slots_keeps_its_address() -> TestResult {
+    let c = Cdc::new().await?;
+    c.orphan("unreachable", Some(SERVER)).await?;
+    for options in [
+        json!({"host": "db2.example.com"}),
+        json!({"database": "crm"}),
+    ] {
+        let body = json!({ "options": options });
+        let moved = c.w.patch(c.w.maker, &c.path, body).await?;
+        assert_eq!(code(&moved), (409, "conflict"), "{}", moved.body);
+    }
+    let name = json!({"name": "store"});
+    let renamed = c.w.patch(c.w.maker, &c.path, name).await?;
+    assert_eq!(renamed.status, 200, "{}", renamed.body);
     Ok(())
 }
 

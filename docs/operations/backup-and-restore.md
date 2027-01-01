@@ -162,6 +162,23 @@ other pipelines start all the same.
 
 Each start is in the audit log of the pipeline's workspace as `pipeline.confirm_stopped`.
 
+## Look for replication slots
+
+This matters only if pipelines follow the changes of a PostgreSQL database. The backup does not know of a slot that was
+made after it, and nothing drops that slot any more: the source keeps its log until the disk is full. On each such
+source, list the slots that Krishiv made:
+
+```sql
+SELECT slot_name, active, restart_lsn FROM pg_replication_slots WHERE slot_name LIKE 'krishiv\_%';
+```
+
+Compare them with `GET /api/v1/w/{ws}/cdc/slots` of the workspaces of the install. Another install can read the same
+source, and its slots have such names too, so ask before you drop one that is not in your list:
+`SELECT pg_drop_replication_slot('krishiv_…');`.
+
+A slot whose drop was under way in the backup is `orphaned` after the restore, and Krishiv does not try that drop again
+by itself. See [Replication slots](../console/load-data.md#replication-slots).
+
 ## On a new machine
 
 1. Install the same minor version of Krishiv and start it. Do not set it up.

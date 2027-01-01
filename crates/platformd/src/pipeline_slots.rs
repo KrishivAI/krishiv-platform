@@ -39,6 +39,7 @@ const fn place(subject: &Subject) -> Tenant {
 fn held(row: LifeRow) -> HeldSlot {
     HeldSlot {
         id: row.id,
+        begun: row.state != "creating" || row.begun(),
         connection_id: row.connection_id,
         standing: match row.state.as_str() {
             "lost" => SlotStanding::Lost,

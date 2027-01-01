@@ -124,6 +124,8 @@ CREATE TABLE resync_requests (
     state text NOT NULL,
     reason text NOT NULL,
     estimate jsonb NOT NULL,
+    -- What the sync does with the slot on the source, as the person was told.
+    slots jsonb NOT NULL,
     tag_name text,
     requested_by uuid NOT NULL,
     confirmed_by uuid,

@@ -680,8 +680,8 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
          ie AS (INSERT INTO ingest_events (org_id, workspace_id, stream_id, seq, kind) \
                SELECT {org}, {ws}, pipeline, 1, 'state' FROM n), \
          rsr AS (INSERT INTO resync_requests (org_id, workspace_id, id, stream_id, state, reason, estimate, \
-                                              requested_by, expires_at) \
-               SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'estimated', 'r', '{}', {p}, now() FROM n), \
+                                              slots, requested_by, expires_at) \
+               SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'estimated', 'r', '{}', '[]', {p}, now() FROM n), \
          c AS (INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at) \
                SELECT {org}, {ws}, pipeline, gen_random_uuid(), {p}, now() FROM n) \
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \

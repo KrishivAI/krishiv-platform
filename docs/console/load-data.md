@@ -442,7 +442,9 @@ People with `MANAGE` on the connection can act on an orphaned slot. Both calls n
   `not_ours` and for a slot whose server was never recorded.
 - `POST /api/v1/w/{ws}/cdc/slots/{slot}:mark-handled` removes it from the list. Use it once you dropped the slot
   yourself, or the source is gone for good. **It changes nothing on the source**: a slot that is still there keeps the
-  log until the disk is full.
+  log until the disk is full. While a drop is at work on the source the answer is `409`; try again when it has ended.
+
+A connection keeps its host, port and database while a pipeline has a slot there: a change of them is refused with `409`.
 
 ### Streams
 
@@ -482,9 +484,14 @@ A stream whose table no longer matches the source can be copied again from the s
 `MANAGE` on the pipeline:
 
 1. `POST .../ingest/streams/{stream}:resync` with `{"reason": "…"}` changes nothing. It answers with an estimate of the
-   rows, bytes and time, and with warnings. It holds for one hour.
+   rows, bytes and time, and with warnings. `slots` says what the sync does to the replication slot on the source: a lost
+   slot is dropped and made again. The list is empty when the slot stays. The request holds for one hour.
 2. `POST /api/v1/w/{ws}/resync-requests/{resync}:confirm` with `{"table_name": "…"}`, the name of the target table,
-   starts it in the pipeline's next run. `GET /api/v1/w/{ws}/resync-requests/{resync}` says how far it is.
+   starts it in the pipeline's next run, and is the yes to what `slots` lists. If the slot was lost since you asked, the
+   answer is `409` with the class `KRISHIV_CDC_CONFIRMATION_REQUIRED`, and nothing starts: ask again and confirm the new
+   request. `GET /api/v1/w/{ws}/resync-requests/{resync}` says how far it is.
+
+If the slot is lost between your yes and the run, the sync fails with `KRISHIV_CDC_SLOT_LOST`. Ask for it again.
 
 A stream without a first copy (`changes`) cannot be synced again: `KRISHIV_INGEST_RESYNC_CANNOT_REPLAY`.
 

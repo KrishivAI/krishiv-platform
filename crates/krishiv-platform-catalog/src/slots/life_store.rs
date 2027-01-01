@@ -83,6 +83,15 @@ pub struct LifeRow {
     pub version: i64,
 }
 
+impl LifeRow {
+    /// Whether an update may have made a part of the slot, so that something of it can be on the source. Otherwise the
+    /// record of one that is `creating` stands for nothing.
+    #[must_use]
+    pub fn begun(&self) -> bool {
+        self.creation_unsure || (self.started && (!self.refused || self.tried_again))
+    }
+}
+
 pub(super) async fn lock(
     conn: &mut PgConnection,
     at: Tenant,
