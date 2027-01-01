@@ -7,7 +7,7 @@
 //!
 //! **Files.** This job deletes no table's or volume's files itself. It ends the time in the trash of every object that
 //! has files, live and dropped alike, and the catalog's trash purge deletes each object's own folder and then its row,
-//! with that purge's safety stop. The rows that locate files ([`TREE`]) go only when no such object is left. Just
+//! with that purge's safety stop. The rows that locate files (`TREE`) go only when no such object is left. Just
 //! before them go the folders of the workspace that belong to no object ([`WorkspaceFolders`]). Every step can be
 //! repeated, so a run that stops half-way is taken up by the next one, and what cannot be deleted keeps its rows.
 

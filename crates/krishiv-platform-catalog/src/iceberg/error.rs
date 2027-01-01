@@ -304,7 +304,10 @@ impl IcebergError {
             | Self::MetricViewTooLarge(_)
             | Self::BranchRefReserved(_)
             | Self::Hook(
-                HookRefusal::SnapshotPinnedByBranch { .. } | HookRefusal::BranchBaseNotRead { .. },
+                HookRefusal::SnapshotPinnedByBranch { .. }
+                | HookRefusal::BranchBaseNotRead { .. }
+                | HookRefusal::SnapshotPinnedByStream { .. }
+                | HookRefusal::SnapshotPinnedByView { .. },
             ) => "BadRequestException",
             Self::Branch(BranchCommitError::Stale { .. }) => "CommitFailedException",
             Self::Branch(_) => "BadRequestException",
@@ -408,6 +411,16 @@ impl IcebergError {
             ]),
             Self::Hook(HookRefusal::BranchBaseNotRead { branch }) => {
                 BTreeMap::from([("branch".to_owned(), branch.clone())])
+            }
+            Self::Hook(HookRefusal::SnapshotPinnedByStream {
+                snapshot_id,
+                stream,
+            }) => BTreeMap::from([
+                ("snapshot_id".to_owned(), snapshot_id.to_string()),
+                ("stream".to_owned(), stream.clone()),
+            ]),
+            Self::Hook(HookRefusal::SnapshotPinnedByView { snapshot_id }) => {
+                BTreeMap::from([("snapshot_id".to_owned(), snapshot_id.to_string())])
             }
             Self::BranchRefReserved(name) => BTreeMap::from([("ref".to_owned(), name.clone())]),
             _ => BTreeMap::new(),

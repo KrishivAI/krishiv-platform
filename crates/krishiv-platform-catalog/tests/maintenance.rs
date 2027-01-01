@@ -6,6 +6,7 @@ use std::error::Error;
 use std::sync::Arc;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_catalog::maintenance::expiry::LOOK_AGAIN;
 use krishiv_platform_catalog::maintenance::planner::maintenance_work;
 use krishiv_platform_catalog::maintenance::runs::{self, Kind, Outcome};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
@@ -213,6 +214,25 @@ async fn a_table_is_queued_until_a_run_covers_its_newest_commit() -> TestResult 
         .map(|r| r.0)
         .collect();
     assert_eq!(queued, [table], "not {old}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_that_asks_to_look_again_covers_nothing() -> TestResult {
+    let w = world().await?;
+    let table = w.table("old", 30).await?;
+    for (look_again, state) in [(true, "queued"), (false, "skipped")] {
+        w.plan().await?;
+        w.due().await?;
+        let run = w.claim().await?.ok_or("a run")?;
+        let result = serde_json::json!({ LOOK_AGAIN: look_again });
+        let outcome = Outcome::Skipped(result.as_object().cloned().unwrap_or_default());
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        assert!(runs::finish(&mut tx, &run, &outcome).await?);
+        tx.commit().await?;
+        w.plan().await?;
+        assert_eq!(w.runs().await?.last(), Some(&row(table, state)));
+    }
     Ok(())
 }
 

@@ -786,6 +786,32 @@ async fn a_branch_cut_before_the_swap_refuses_the_commit_that_removes_its_base()
     Ok(())
 }
 
+/// A commit passed hook (i) when the workspace had no view; one is made before its swap.
+#[tokio::test]
+async fn a_view_made_before_the_swap_refuses_the_commit_that_removes_a_snapshot() -> TestResult {
+    let w = Ws::new().await?;
+    let t = w.table("t", false).await?;
+    let answers = Answers::default();
+    w.run(&answers, &w.commit(vec![w.swap(t, "m1")]))
+        .await
+        .map_err(|r| r.error)?;
+    let commit = w.commit(vec![w.expiring(t, ("m1", 7), ("m2", 8))?]);
+    w.exec(
+        "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                              created_by) \
+         SELECT org_id, workspace_id, gen_random_uuid(), schema_id, 'materialized_view', 'relation', 'mv', 'mv', \
+                owner_id, created_by FROM objects WHERE id = $1",
+        t,
+    )
+    .await?;
+    let error = w
+        .refuses(&answers, &commit, "KRISHIV_SNAPSHOT_PINNED_BY_VIEW")
+        .await?;
+    assert_eq!(error.status(), 400);
+    assert_eq!(w.pointer(t).await?.0.as_deref(), Some("m1"));
+    Ok(())
+}
+
 /// The other order: the swap holds the table's row when the create comes, so the create waits and cuts the new file.
 #[tokio::test]
 async fn a_cut_waits_for_a_swap_in_flight_and_takes_its_file() -> TestResult {

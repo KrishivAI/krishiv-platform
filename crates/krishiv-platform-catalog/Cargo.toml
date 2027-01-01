@@ -39,6 +39,7 @@ divan = { workspace = true }
 http-body = { workspace = true }
 krishiv-platform-ext-tests = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
+proptest = { workspace = true }
 tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }

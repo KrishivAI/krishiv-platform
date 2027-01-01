@@ -63,6 +63,7 @@ use crate::iceberg::routes::{
 use crate::iceberg::store::{self, SchemaRow, StagedTable, TableRow};
 use crate::iceberg::trace::{Act, Subject, table_name};
 use crate::iceberg::wire::{CommitTableRequest, CommitTableResponse};
+use crate::maintenance::pins::view_reads;
 
 /// Steps 3 to 5 read the store for at most this long.
 pub const CHECK_WITHIN: Duration = Duration::from_secs(60);
@@ -660,14 +661,14 @@ pub(crate) async fn prepare(
     admitted(state, &mut scope.tx, place, by, (table, full_name), stage).await
 }
 
-/// [`prepare`] for the platform's work `name`, which removes the ref of branch `branch_id` from a live table: no
+/// [`prepare`] for the platform's work `name` on a live table, for the branch `branch_id` if it is for one: no
 /// access check, since nobody asked; the freezes and the hooks are a caller's. `None` when the table, its schema or its
 /// catalog is gone or in the trash, or the workspace takes no commit.
 pub(crate) async fn prepare_work(
     state: &IcebergState,
     tx: &mut TenantTx,
     place: (Uuid, Uuid),
-    (name, branch_id): (&'static str, Uuid),
+    (name, branch_id): (&'static str, Option<Uuid>),
     table_id: Uuid,
 ) -> Result<Option<Step1>, IcebergError> {
     let Some((table, [catalog, schema])) = store::committable(tx, table_id).await? else {
@@ -676,7 +677,7 @@ pub(crate) async fn prepare_work(
     let full_name = dotted(&[catalog, schema, table.name.clone()]);
     let by = (Committer::Work(name), Sent::default());
     let mut step = admitted(state, tx, place, by, (table, full_name), None).await?;
-    step.branch_id = Some(branch_id);
+    step.branch_id = branch_id;
     // Whatever owns the table, the platform's maintenance commits to it (hooks (c), (d) and (f)).
     step.facts.writer = Writer::Maintenance;
     // Nobody asked for it, so no quota refuses it; its file still counts in the schema's byte total.
@@ -749,6 +750,11 @@ impl Step1 {
         self.base.as_deref()
     }
 
+    /// The facts the hooks go by.
+    pub(crate) fn table_facts(&self) -> &TableFacts {
+        &self.facts.facts
+    }
+
     /// The stored metadata, read for the committer.
     pub(crate) async fn metadata(
         &self,
@@ -791,6 +797,8 @@ async fn admitted(
     let mut facts = state.commits.facts(tx, &by, &table).await?;
     // Hook (g)'s fact is the catalog's own.
     facts.facts.branches = branches::store::pins(tx, table.id).await?;
+    // And so is hook (i)'s.
+    facts.facts.view_reads = view_reads(tx).await?;
     let base = match (&stage, &table.metadata_location) {
         (Some(_), _) => None,
         (None, Some(base)) => Some(base.clone()),

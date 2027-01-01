@@ -92,7 +92,7 @@ impl BranchCleanup {
             &self.state,
             &mut tx,
             place,
-            (NAME, held.branch_id),
+            (NAME, Some(held.branch_id)),
             held.table_id,
         )
         .await;
@@ -264,7 +264,7 @@ pub(super) fn failure(
 }
 
 /// A new support id for one commit, as a request has one (a v7 UUID's bytes are never all zero).
-fn support_id() -> String {
+pub(crate) fn support_id() -> String {
     SupportId::from_bytes(Uuid::now_v7().into_bytes())
         .map_or_else(|_| NAME.to_owned(), |id| id.to_string())
 }

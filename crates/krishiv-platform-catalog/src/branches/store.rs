@@ -44,12 +44,32 @@ macro_rules! takes_commits {
 /// # Errors
 /// The store failed.
 pub async fn pins(conn: &mut PgConnection, table_id: Uuid) -> Result<Vec<BranchPin>, sqlx::Error> {
+    pins_of(conn, table_id, false).await
+}
+
+/// [`pins`], with the branches that are being discarded: snapshot expiry waits until their rows are gone.
+///
+/// # Errors
+/// The store failed.
+pub async fn all_pins(
+    conn: &mut PgConnection,
+    table_id: Uuid,
+) -> Result<Vec<BranchPin>, sqlx::Error> {
+    pins_of(conn, table_id, true).await
+}
+
+async fn pins_of(
+    conn: &mut PgConnection,
+    table_id: Uuid,
+    discarding: bool,
+) -> Result<Vec<BranchPin>, sqlx::Error> {
     let rows: Vec<(Uuid, String, bool, Option<i64>)> = sqlx::query_as(
         "SELECT b.id, b.name, t.base_resolved, t.base_snapshot_id FROM branch_tables t \
          JOIN branches b ON b.org_id = t.org_id AND b.workspace_id = t.workspace_id AND b.id = t.branch_id \
-         WHERE t.table_id = $1 AND b.state = 'live' ORDER BY b.id",
+         WHERE t.table_id = $1 AND (b.state = 'live' OR $2) ORDER BY b.id",
     )
     .bind(table_id)
+    .bind(discarding)
     .fetch_all(conn)
     .await?;
     Ok(rows

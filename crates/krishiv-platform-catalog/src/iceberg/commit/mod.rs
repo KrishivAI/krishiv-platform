@@ -15,6 +15,7 @@ pub mod metadata;
 pub mod requirements;
 pub mod route;
 pub mod stats;
+pub mod streams;
 pub mod swap;
 pub mod transaction;
 pub mod updates;

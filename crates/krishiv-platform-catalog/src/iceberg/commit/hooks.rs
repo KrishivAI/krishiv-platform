@@ -17,7 +17,11 @@
 //! - (g) no snapshot a zero-copy branch stands on is removed (`crate::branches`): the head of every platform branch's
 //!   ref and the base of a live branch that has not written the table. It runs on every plan and for every writer,
 //!   maintenance included: expiry takes the same pins as input. Ancestors of a head may go, as Iceberg allows. Step 7
-//!   runs it again ([`RemovedSnapshots`]) on the branches it reads once it holds the table's row.
+//!   runs it again ([`RemovedSnapshots`]) on the branches it reads once it holds the table's row;
+//! - (h) no snapshot a stream needs to find its position is removed (`super::streams`): a stream that starts again
+//!   looks for its newest mark from the head of the branch it writes, parent by parent;
+//! - (i) no snapshot is removed in a workspace with a materialized view or a pipeline: which snapshot of a source each
+//!   read last is not stored, so any of them may be that one. Step 7 reads this again too.
 //!
 //! The caller (part 2's route) supplies the facts: the bytes come from the manifests step 5 reads, the owners and
 //! policy columns from the store. Nothing here reads the store or the object store.
@@ -30,6 +34,7 @@ use uuid::Uuid;
 use crate::branches::view::is_branch_ref;
 use crate::branches::{BranchBase, ref_name};
 use crate::iceberg::commit::metadata::TableMetadata;
+use crate::iceberg::commit::streams;
 
 /// The table property that marks a table the tracking service manages.
 pub const MANAGED_BY: &str = "krishiv.managed_by";
@@ -99,6 +104,8 @@ pub struct TableFacts {
     pub policy_columns: BTreeSet<i64>,
     /// The live branches that hold the table.
     pub branches: Vec<BranchPin>,
+    /// Whether the workspace has a materialized view or a pipeline, which read snapshots nobody has on record.
+    pub view_reads: bool,
 }
 
 /// The commit as the hooks see it.
@@ -188,6 +195,27 @@ pub enum HookRefusal {
         /// The branch's name.
         branch: String,
     },
+    /// (h) The commit removes a snapshot between the head of a branch and the newest mark of a stream that writes it.
+    /// `400`: a retry cannot pass until the stream has written again.
+    #[error(
+        "the commit expires snapshot {snapshot_id}, which the stream `{stream}` needs to find its position when it \
+         starts again; the platform's own snapshot expiry (the table's maintenance settings) keeps such snapshots"
+    )]
+    SnapshotPinnedByStream {
+        /// The snapshot.
+        snapshot_id: i64,
+        /// The stream, as its marks name it.
+        stream: String,
+    },
+    /// (i) The commit removes a snapshot in a workspace with a materialized view or a pipeline.
+    #[error(
+        "the commit expires snapshot {snapshot_id}, and a materialized view or a pipeline of the workspace may still \
+         read it; the platform's own snapshot expiry (the table's maintenance settings) waits for the same reason"
+    )]
+    SnapshotPinnedByView {
+        /// The snapshot.
+        snapshot_id: i64,
+    },
 }
 
 fn join(ids: &[i64]) -> String {
@@ -202,7 +230,10 @@ impl HookRefusal {
     #[must_use]
     pub fn status(&self) -> u16 {
         match self {
-            Self::SnapshotPinnedByBranch { .. } | Self::BranchBaseNotRead { .. } => 400,
+            Self::SnapshotPinnedByBranch { .. }
+            | Self::BranchBaseNotRead { .. }
+            | Self::SnapshotPinnedByStream { .. }
+            | Self::SnapshotPinnedByView { .. } => 400,
             _ => 403,
         }
     }
@@ -221,18 +252,20 @@ impl HookRefusal {
             Self::SnapshotPinnedByBranch { .. } | Self::BranchBaseNotRead { .. } => {
                 "KRISHIV_SNAPSHOT_PINNED_BY_BRANCH"
             }
+            Self::SnapshotPinnedByStream { .. } => "KRISHIV_SNAPSHOT_PINNED_BY_STREAM",
+            Self::SnapshotPinnedByView { .. } => "KRISHIV_SNAPSHOT_PINNED_BY_VIEW",
         }
     }
 }
 
-/// Runs hooks (a) to (f) in order, (g) right after (b); the first refusal wins.
+/// Runs hooks (a) to (f) in order, (g), (h) and (i) right after (b); the first refusal wins.
 ///
 /// # Errors
 /// The first hook that refuses.
 pub fn run(input: &HookInput<'_>) -> Result<Passed, HookRefusal> {
     quota(input)?;
     expiry_floor(input)?;
-    branch_pins(input)?;
+    pins(input)?;
     sync_owner(input)?;
     pipeline_owner(input)?;
     policy_columns(input)?;
@@ -318,7 +351,7 @@ fn expiry_floor(input: &HookInput<'_>) -> Result<(), HookRefusal> {
 
 /// The snapshots `main` pointed at at some time after `floor`: the current one, every entry of the snapshot log
 /// after `floor` and the last entry at or before it, which was current when the period began.
-fn current_since(meta: &TableMetadata, floor: i64) -> BTreeSet<i64> {
+pub(crate) fn current_since(meta: &TableMetadata, floor: i64) -> BTreeSet<i64> {
     let mut needed: BTreeSet<i64> = meta.current_snapshot_id().into_iter().collect();
     let log = meta.as_map().get("snapshot-log").and_then(Value::as_array);
     for entry in log.into_iter().flatten().rev() {
@@ -334,12 +367,29 @@ fn current_since(meta: &TableMetadata, floor: i64) -> BTreeSet<i64> {
     needed
 }
 
-fn branch_pins(input: &HookInput<'_>) -> Result<(), HookRefusal> {
-    RemovedSnapshots::new(input.old, input.new).check(&input.facts.branches)
+/// Hooks (g), (h) and (i).
+fn pins(input: &HookInput<'_>) -> Result<(), HookRefusal> {
+    let removed = RemovedSnapshots::new(input.old, input.new);
+    if removed.is_empty() {
+        return Ok(());
+    }
+    removed.check(&input.facts.branches)?;
+    // The marks are in the metadata the commit was built on, and the swap holds only while the table still points at
+    // it: this one needs no second look.
+    if let Some((snapshot_id, stream)) = streams::pins(input.old)
+        .into_iter()
+        .find(|(id, _)| removed.removed.contains(id))
+    {
+        return Err(HookRefusal::SnapshotPinnedByStream {
+            snapshot_id,
+            stream,
+        });
+    }
+    removed.check_views(input.facts.view_reads)
 }
 
-/// What hook (g) needs of a commit's two metadata files: the snapshots it removes and the heads of the platform
-/// branches' refs. The swap carries it to run the hook again on the branches it reads under the table's lock.
+/// What hooks (g) and (i) need of a commit's two metadata files: the snapshots it removes and the heads of the platform
+/// branches' refs. The swap carries it to run the hooks again on what it reads under the table's lock.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemovedSnapshots {
     removed: BTreeSet<i64>,
@@ -370,6 +420,19 @@ impl RemovedSnapshots {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.removed.is_empty()
+    }
+
+    /// Hook (i): whether the workspace has a materialized view or a pipeline.
+    ///
+    /// # Errors
+    /// [`HookRefusal::SnapshotPinnedByView`] when it has one and the commit removes a snapshot.
+    pub fn check_views(&self, view_reads: bool) -> Result<(), HookRefusal> {
+        match self.removed.first() {
+            Some(&snapshot_id) if view_reads => {
+                Err(HookRefusal::SnapshotPinnedByView { snapshot_id })
+            }
+            _ => Ok(()),
+        }
     }
 
     /// Hook (g) against the live branches that hold the table.
@@ -464,14 +527,15 @@ fn tracking(input: &HookInput<'_>) -> Result<Passed, HookRefusal> {
     }
 }
 
-fn property<'a>(meta: &'a TableMetadata, key: &str) -> Option<&'a str> {
+pub(crate) fn property<'a>(meta: &'a TableMetadata, key: &str) -> Option<&'a str> {
     meta.as_map()
         .get("properties")
         .and_then(|p| p.get(key))
         .and_then(Value::as_str)
 }
 
-fn snapshots(meta: &TableMetadata) -> impl Iterator<Item = (i64, i64)> + '_ {
+/// Every snapshot with its time; one without a time counts as the newest.
+pub(crate) fn snapshots(meta: &TableMetadata) -> impl Iterator<Item = (i64, i64)> + '_ {
     meta.as_map()
         .get("snapshots")
         .and_then(Value::as_array)
@@ -598,6 +662,69 @@ mod tests {
         // A user's own ref is not a pin of the platform's.
         let users = json!({"t1": {"snapshot-id": 3, "type": "tag"}});
         assert_eq!(remove(&users, &[4], &gone), None);
+    }
+
+    #[test]
+    fn a_stream_keeps_its_mark_and_what_is_newer_for_every_writer() {
+        let table = |ids: &[i64]| {
+            let list: Vec<Value> = ids
+                .iter()
+                .map(|id| {
+                    let mark = (*id == 2).then_some("ingest/v1/a/7");
+                    json!({"snapshot-id": id, "parent-snapshot-id": id - 1, "timestamp-ms": id,
+                           "summary": {"operation": "append", "krishiv.idempotency-key": mark}})
+                })
+                .collect();
+            md(json!({"snapshots": list, "current-snapshot-id": 4}))
+        };
+        let remove = |kept: &[i64], writer| {
+            let facts = TableFacts::default();
+            let (old, new) = (table(&[1, 2, 3, 4]), table(kept));
+            check(&old, &new, writer, CommitBytes::default(), &facts).err()
+        };
+        for writer in [Writer::Client, Writer::Sql, Writer::Maintenance] {
+            assert_eq!(remove(&[2, 3, 4], writer), None);
+            for (kept, snapshot_id) in [(&[1, 3, 4], 2), (&[1, 2, 4], 3)] {
+                let refused = remove(kept, writer).expect("refused");
+                assert_eq!(
+                    (refused.status(), refused.error_class()),
+                    (400, "KRISHIV_SNAPSHOT_PINNED_BY_STREAM")
+                );
+                let stream = "ingest/v1/a".to_owned();
+                assert_eq!(
+                    refused,
+                    HookRefusal::SnapshotPinnedByStream {
+                        snapshot_id,
+                        stream
+                    }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_workspace_with_a_view_keeps_every_snapshot() {
+        let table = |ids: &[i64]| {
+            let list: Vec<Value> = ids
+                .iter()
+                .map(|id| json!({"snapshot-id": id, "timestamp-ms": id}))
+                .collect();
+            md(json!({"snapshots": list, "current-snapshot-id": 2}))
+        };
+        let facts = TableFacts {
+            view_reads: true,
+            ..TableFacts::default()
+        };
+        let (old, new) = (table(&[1, 2]), table(&[2]));
+        for writer in [Writer::Client, Writer::Maintenance] {
+            let refused = check(&old, &new, writer, CommitBytes::default(), &facts).err();
+            assert_eq!(
+                refused,
+                Some(HookRefusal::SnapshotPinnedByView { snapshot_id: 1 })
+            );
+            // Every other commit passes.
+            assert!(check(&old, &old, writer, CommitBytes::default(), &facts).is_ok());
+        }
     }
 
     #[test]

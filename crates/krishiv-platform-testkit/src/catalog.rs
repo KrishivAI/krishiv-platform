@@ -861,6 +861,7 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "workspace_id",
             "rule_id",
             "subject_kind",
+            "fired_at",
             "resolved_at",
         ],
     ),

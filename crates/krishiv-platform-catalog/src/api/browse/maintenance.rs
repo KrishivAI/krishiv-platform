@@ -7,7 +7,7 @@
 //! all of one level's settings: a key left out, or `null`, is inherited again. The row stays when it holds nothing
 //! any more, so a version is never used twice; without a row the version is 0.
 //!
-//! Here are only the settings. Nothing in this module deletes a snapshot or a file.
+//! Here are only the settings. `crate::maintenance::expiry` removes snapshots by them; nothing deletes an orphan file yet.
 
 use axum::extract::Path;
 use krishiv_platform_api::audited::{Changed, Recorder};
@@ -28,7 +28,7 @@ use super::{
     BrowseRoutes, Level, Row, Stop, Who, apart, id_of, seen, signed_in, tagged, workspace_of,
 };
 use crate::iceberg::store::table_by_id;
-use crate::maintenance::DEFAULT_KEEP_DAYS;
+use crate::maintenance::{DEFAULT_EXPIRY_ENABLED, DEFAULT_KEEP_DAYS, DEFAULT_KEEP_LAST};
 
 /// A number's default and bounds.
 struct Bounds {
@@ -44,7 +44,7 @@ const KEEP_DAYS: Bounds = Bounds {
     ceiling: MAX_DAYS,
 };
 const KEEP_LAST: Bounds = Bounds {
-    default: 1,
+    default: DEFAULT_KEEP_LAST,
     floor: 1,
     ceiling: 10_000,
 };
@@ -55,7 +55,7 @@ const OLDER_THAN_DAYS: Bounds = Bounds {
     floor: 7,
     ceiling: MAX_DAYS,
 };
-const EXPIRY_ENABLED: bool = true;
+const EXPIRY_ENABLED: bool = DEFAULT_EXPIRY_ENABLED;
 /// Off until somebody turns it on: a self-hosted store may keep no older versions, and then a deleted file is gone.
 const ORPHANS_ENABLED: bool = false;
 

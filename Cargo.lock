@@ -2682,6 +2682,7 @@ dependencies = [
  "krishiv-platform-telemetry",
  "krishiv-platform-testkit",
  "krishiv-platform-types",
+ "proptest",
  "serde",
  "serde_json",
  "sha2",

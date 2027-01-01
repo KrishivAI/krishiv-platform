@@ -129,7 +129,15 @@ of the engine it was made with.
 `platform-signer.json` gets a new version. An older `platformd` does not start with it, which is one reason why going
 back means restoring the backup.
 
-Workspaces that were deleted and are past their grace period are purged once the new version runs.
+Workspaces that were deleted and are past their grace period are purged once the new version runs. That now includes
+the files of their managed tables and volumes, also of workspaces an earlier version purged and whose files it left. Files
+that were deleted this way cannot be brought back, so make the backup first if you still need one of them. More than 50
+tables and volumes at once wait for
+[your release](retention-and-deletion.md#deleting-a-workspace).
+
+Old snapshots of managed tables are now removed by the settings under **Automatic cleanup**, which are on by default and
+keep 7 days. To keep more, change the settings of the workspace or the table, if you can before the upgrade. See
+[automatic cleanup](../console/catalog.md#automatic-cleanup).
 
 ## Going back
 

@@ -12,12 +12,14 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS, due_at, release, stopped};
 use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
 use krishiv_platform_ext::storage::{
     HttpResponse, Prefix, S3Store, S3Transport, StaticBackend, StorageBackend as _, VendedKey,
 };
 use krishiv_platform_ext_tests::{http::TcpTransport, minio::Minio};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
+use krishiv_platform_tenancy::purge::{Kinds, WorkspacePurge};
 use krishiv_platform_testkit::TestDb;
 use platformd::folder_purge::{FolderPurges, TemporaryFiles};
 use platformd::managed::StorageRoot;
@@ -185,7 +187,11 @@ impl World {
 
     /// Runs the purge until its run is done: the steps it took.
     async fn purge(&self, work: &dyn Work) -> Result<usize, Box<dyn Error>> {
-        let now = Timestamp::now();
+        self.purge_at(work, Timestamp::now()).await
+    }
+
+    /// As [`Self::purge`], at `now`.
+    async fn purge_at(&self, work: &dyn Work, now: Timestamp) -> Result<usize, Box<dyn Error>> {
         work.begin();
         for steps in 1..50 {
             let mut tx = self.db.store.cross_organization().await?;
@@ -740,5 +746,402 @@ async fn the_sweep_removes_old_temporary_files() -> TestResult {
     );
     let folder = folder(&root)?.join(path);
     assert!(!folder.join(".krishiv-copy-1-2-3").exists() && folder.join("a.parquet").exists());
+    Ok(())
+}
+
+/// Deleted workspaces.
+impl World {
+    /// Takes the object out of the trash.
+    async fn live(&self, id: Uuid) -> TestResult {
+        self.run_sql(
+            "UPDATE objects SET deleted_at = NULL, deleted_by = NULL, purge_after = NULL WHERE id = $1",
+            id,
+        )
+        .await
+    }
+
+    async fn run_sql(&self, sql: &'static str, id: Uuid) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(sql).bind(id).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Deletes the workspace; its grace period ends in `hours`.
+    async fn delete_workspace(&self, hours: i32) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "UPDATE workspaces SET state = 'deleting', deleted_at = now() - interval '8 days', \
+             purge_after = now() + $2 * interval '1 hour' WHERE id = $1",
+        )
+        .bind(self.ws)
+        .bind(hours)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Runs the workspace purge and then, past the trash purge's margin, the trash purge.
+    async fn purge_workspaces<B>(&self, purges: &Arc<FolderPurges<B>>) -> TestResult
+    where
+        B: krishiv_platform_ext::storage::StorageBackend + 'static,
+    {
+        self.purge(&workspace_purge(purges)).await?;
+        let later = Timestamp::now() + SignedDuration::from_mins(61);
+        self.purge_at(&trash_purge(Some(Arc::clone(purges) as _), |_| {}), later)
+            .await?;
+        Ok(())
+    }
+
+    /// The number of catalogs of the workspace.
+    async fn catalogs(&self) -> Result<i64, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        Ok(sqlx::query_scalar("SELECT count(*) FROM catalogs")
+            .fetch_one(&mut *tx)
+            .await?)
+    }
+
+    /// The folder of the workspace's pipelines.
+    fn pipelines(&self) -> String {
+        format!("o/{}/w/{}/_pipelines/", self.org, self.ws)
+    }
+}
+
+fn workspace_purge<B>(purges: &Arc<FolderPurges<B>>) -> WorkspacePurge
+where
+    B: krishiv_platform_ext::storage::StorageBackend + 'static,
+{
+    WorkspacePurge::new(
+        Kinds {
+            rows_only: &ROWS_ONLY_KINDS,
+            hard: &HARD_KINDS,
+        },
+        216 * 3_600_000_000,
+        Arc::new(|_: &str| {}),
+    )
+    .with_folders(Some(Arc::clone(purges) as _))
+}
+
+/// Everything the platform wrote for the workspace goes: live and dropped tables and volumes, a volume in no schema,
+/// one person's volume and the pipelines' folder. What is the customer's, another workspace's or known to no row stays.
+#[tokio::test]
+async fn a_deleted_workspace_leaves_no_files() -> TestResult {
+    let w = world().await?;
+    let dir = tempfile::tempdir()?;
+    let root = root_in(dir.path())?;
+    let files = folder(&root)?;
+    let url = |path: &str| format!("{}{}", root.url(), path.trim_end_matches('/'));
+    let [live, dropped, volume, hidden, external, external_volume] =
+        [(); 6].map(|()| Uuid::new_v4());
+    let other = Uuid::new_v4();
+
+    for id in [live, dropped] {
+        write(
+            files,
+            &w.path('t', id),
+            &["metadata/v1.json", "data/a.parquet"],
+        )?;
+        w.dropped("table", id, true, &url(&w.path('t', id))).await?;
+    }
+    write(files, &w.path('v', volume), &["deep/b.csv"])?;
+    w.dropped("volume", volume, true, &w.path('v', volume))
+        .await?;
+    let hidden_path = format!("o/{}/w/{}/v/{hidden}/", w.org, w.ws);
+    write(files, &hidden_path, &["output.json"])?;
+    w.dropped("volume", hidden, true, &hidden_path).await?;
+    write(files, &w.path('t', external), &["a.parquet"])?;
+    w.dropped("table", external, false, &url(&w.path('t', external)))
+        .await?;
+    write(files, &w.path('v', external_volume), &["a.csv"])?;
+    w.dropped(
+        "volume",
+        external_volume,
+        false,
+        &w.path('v', external_volume),
+    )
+    .await?;
+    for id in [live, volume, hidden, external, external_volume] {
+        w.live(id).await?;
+    }
+    // Weeks left in the trash.
+    w.run_sql(
+        "UPDATE objects SET purge_after = now() + interval '20 days' WHERE id = $1",
+        dropped,
+    )
+    .await?;
+    write(files, &w.pipelines(), &["p1/state/1", "p2/state/1"])?;
+    let neighbour = format!("o/{}/w/{other}/", w.org);
+    write(files, &neighbour, &["_pipelines/p/1", "c/s/t/x/a.parquet"])?;
+    let unknown = format!("o/{}/w/{}/", w.org, w.ws);
+    write(files, &unknown, &["_pipelines-2/a", "notes.txt"])?;
+
+    let purges = Arc::new(w.purges(Some(&root), None)?);
+    let everything = [
+        w.path('t', live),
+        w.path('t', dropped),
+        w.path('v', volume),
+        hidden_path,
+        w.pipelines(),
+    ];
+    let there = || {
+        everything
+            .iter()
+            .filter(|path| files.join(path).exists())
+            .count()
+    };
+
+    // A live workspace, and a deleted one that can still be restored.
+    w.purge_workspaces(&purges).await?;
+    assert_eq!(there(), 5, "live");
+    w.delete_workspace(2).await?;
+    w.purge_workspaces(&purges).await?;
+    assert_eq!(there(), 5, "in its grace period");
+    assert_eq!(
+        w.left(&[live, dropped, volume, hidden, external, external_volume])
+            .await?,
+        [true; 6]
+    );
+
+    w.delete_workspace(-2).await?;
+    // The first run only marks; files go in the trash purge, an hour after the mark.
+    w.purge(&workspace_purge(&purges)).await?;
+    w.purge(&trash_purge(Some(Arc::clone(&purges) as _), |_| {}))
+        .await?;
+    assert_eq!(there(), 5, "before the trash purge's margin");
+    w.purge_workspaces(&purges).await?;
+    assert!(
+        files.join(w.pipelines()).exists(),
+        "goes with the last rows"
+    );
+    assert_eq!(there(), 1);
+    assert_eq!(w.catalogs().await?, 1);
+    w.purge_workspaces(&purges).await?;
+    assert_eq!(there(), 0);
+    assert_eq!(w.catalogs().await?, 0);
+    for kept in [
+        format!("{neighbour}_pipelines/p/1"),
+        format!("{neighbour}c/s/t/x/a.parquet"),
+        format!("{unknown}_pipelines-2/a"),
+        format!("{unknown}notes.txt"),
+        format!("{}a.parquet", w.path('t', external)),
+        format!("{}a.csv", w.path('v', external_volume)),
+    ] {
+        assert!(files.join(&kept).exists(), "{kept}");
+    }
+    assert_eq!(w.logged()?, Vec::<String>::new());
+    Ok(())
+}
+
+/// A hold placed before the first run, and one placed after the objects were marked, keep every file.
+#[tokio::test]
+async fn a_legal_hold_keeps_the_files_of_a_deleted_workspace() -> TestResult {
+    const LIFT: &str =
+        "UPDATE legal_holds SET lifted_at = now() WHERE org_id = $1 AND lifted_at IS NULL";
+    const HOLD: &str = "INSERT INTO legal_holds (org_id, id, reason, set_by) VALUES ($1, gen_random_uuid(), 'case', 'op')";
+    for marked in [false, true] {
+        let w = world().await?;
+        let dir = tempfile::tempdir()?;
+        let root = root_in(dir.path())?;
+        let table = Uuid::new_v4();
+        let path = w.path('t', table);
+        write(folder(&root)?, &path, &["a.parquet"])?;
+        w.dropped("table", table, true, &format!("{}{path}", root.url()))
+            .await?;
+        w.live(table).await?;
+        w.delete_workspace(-2).await?;
+        let purges = Arc::new(w.purges(Some(&root), None)?);
+        if marked {
+            w.purge(&workspace_purge(&purges)).await?;
+        }
+        let mut tx = w.db.store.organization(w.org).await?;
+        sqlx::query(HOLD).bind(w.org).execute(&mut *tx).await?;
+        tx.commit().await?;
+        for _ in 0..2 {
+            w.purge_workspaces(&purges).await?;
+        }
+        assert!(folder(&root)?.join(&path).join("a.parquet").exists());
+        assert_eq!(w.left(&[table]).await?, [true], "{marked}");
+
+        let mut tx = w.db.store.organization(w.org).await?;
+        sqlx::query(LIFT).bind(w.org).execute(&mut *tx).await?;
+        tx.commit().await?;
+        w.purge_workspaces(&purges).await?;
+        assert!(!folder(&root)?.join(&path).exists());
+        assert_eq!(w.left(&[table]).await?, [false], "{marked}");
+    }
+    Ok(())
+}
+
+/// More objects than the safety stop allows wait for a release, and one given before they were marked is not for them.
+#[tokio::test]
+async fn the_safety_stop_covers_a_deleted_workspace() -> TestResult {
+    let w = world().await?;
+    let dir = tempfile::tempdir()?;
+    let root = root_in(dir.path())?;
+    let mut ids = Vec::new();
+    for _ in 0..51 {
+        let id = Uuid::new_v4();
+        write(folder(&root)?, &w.path('t', id), &["a.parquet"])?;
+        w.dropped(
+            "table",
+            id,
+            true,
+            &format!("{}{}", root.url(), w.path('t', id)),
+        )
+        .await?;
+        w.live(id).await?;
+        ids.push(id);
+    }
+    let release_now = async |at: Timestamp| -> TestResult {
+        let mut tx = w.db.store.cross_organization().await?;
+        release(&mut tx, at).await?;
+        tx.commit().await?;
+        Ok(())
+    };
+    release_now(Timestamp::now()).await?;
+    w.delete_workspace(-2).await?;
+    let purges = Arc::new(w.purges(Some(&root), None)?);
+    for _ in 0..2 {
+        w.purge_workspaces(&purges).await?;
+    }
+    assert_eq!(w.left(&ids).await?, vec![true; 51]);
+    assert!(
+        ids.iter()
+            .all(|id| folder(&root).is_ok_and(|f| f.join(w.path('t', *id)).exists()))
+    );
+    let later = Timestamp::now() + SignedDuration::from_mins(61);
+    let mut tx = w.db.store.cross_organization().await?;
+    assert!(stopped(&mut tx, due_at(later)?).await?.is_some());
+    drop(tx);
+
+    release_now(Timestamp::now()).await?;
+    w.purge_workspaces(&purges).await?;
+    assert_eq!(w.left(&ids).await?, vec![false; 51]);
+    w.purge_workspaces(&purges).await?;
+    assert_eq!(w.catalogs().await?, 0);
+    Ok(())
+}
+
+/// A step whose transaction is lost after the files went is done again; a file that is gone is no error.
+#[tokio::test]
+async fn a_run_that_stops_half_way_is_taken_up_again() -> TestResult {
+    let w = world().await?;
+    let dir = tempfile::tempdir()?;
+    let root = root_in(dir.path())?;
+    let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
+    for id in [first, second] {
+        write(folder(&root)?, &w.path('t', id), &["a.parquet"])?;
+        w.dropped(
+            "table",
+            id,
+            true,
+            &format!("{}{}", root.url(), w.path('t', id)),
+        )
+        .await?;
+        w.live(id).await?;
+    }
+    write(folder(&root)?, &w.pipelines(), &["p/1"])?;
+    w.delete_workspace(-2).await?;
+    let purges = Arc::new(w.purges(Some(&root), None)?);
+    // Marked, and lost.
+    let marks = workspace_purge(&purges);
+    let mut tx = w.db.store.cross_organization().await?;
+    marks.run(&mut tx, Timestamp::now()).await?;
+    drop(tx);
+    w.purge(&marks).await?;
+    // Files deleted, and the rows' deletion lost.
+    let later = Timestamp::now() + SignedDuration::from_mins(61);
+    let trash = trash_purge(Some(Arc::clone(&purges) as _), |_| {});
+    trash.begin();
+    let mut tx = w.db.store.cross_organization().await?;
+    trash.run(&mut tx, later).await?;
+    drop(tx);
+    assert!(!folder(&root)?.join(w.path('t', first)).exists());
+    assert_eq!(w.left(&[first, second]).await?, [true, true]);
+    w.purge_at(&trash, later).await?;
+    assert_eq!(w.left(&[first, second]).await?, [false, false]);
+    // The pipelines' folder deleted, and the last rows' deletion lost.
+    marks.begin();
+    for _ in 0..50 {
+        if !folder(&root)?.join(w.pipelines()).exists() {
+            break;
+        }
+        let mut tx = w.db.store.cross_organization().await?;
+        marks.run(&mut tx, Timestamp::now()).await?;
+        drop(tx);
+    }
+    assert!(!folder(&root)?.join(w.pipelines()).exists());
+    assert_eq!(w.catalogs().await?, 1);
+    w.purge(&marks).await?;
+    assert_eq!(w.catalogs().await?, 0);
+    Ok(())
+}
+
+/// A storage root that is not the one this process started with keeps the workspace's last rows, told once.
+#[tokio::test]
+async fn a_replaced_storage_root_holds_the_folder_of_the_pipelines() -> TestResult {
+    let w = world().await?;
+    let dir = tempfile::tempdir()?;
+    let root = root_in(dir.path())?;
+    write(folder(&root)?, &w.pipelines(), &["p/1"])?;
+    w.delete_workspace(-2).await?;
+    let purges = Arc::new(w.purges(Some(&root), None)?);
+    let away = dir.path().join("away");
+    fs::rename(folder(&root)?, &away)?;
+    fs::create_dir(folder(&root)?)?;
+    fs::set_permissions(folder(&root)?, fs::Permissions::from_mode(0o700))?;
+    for _ in 0..2 {
+        w.purge_workspaces(&purges).await?;
+    }
+    assert_eq!(w.catalogs().await?, 1);
+    assert_eq!(
+        w.logged()?,
+        [format!(
+            "the files of the pipelines of deleted workspace {} cannot be deleted: the managed storage root is not \
+             the folder this process started with",
+            w.ws
+        )]
+    );
+    fs::remove_dir(folder(&root)?)?;
+    fs::rename(&away, folder(&root)?)?;
+    w.purge_workspaces(&purges).await?;
+    assert_eq!(w.catalogs().await?, 0);
+    assert!(!folder(&root)?.join(w.pipelines()).exists());
+    Ok(())
+}
+
+/// Below a root in a bucket, and held without the object store to reach it with. An install without a storage root has
+/// no such folder.
+#[tokio::test]
+async fn the_pipelines_folder_goes_from_a_bucket() -> TestResult {
+    let w = world().await?;
+    let root = StorageRoot::parse("s3://bucket/lake/")?;
+    let keys = Keys::default();
+    let kept = [
+        format!("{}p/1", w.pipelines()),
+        format!("lake/o/{}/w/{}/_pipelines/p/1", w.org, Uuid::new_v4()),
+    ];
+    keys.add(kept.clone())?;
+    keys.add((0..1_200).map(|n| format!("lake/{}p/{n:04}", w.pipelines())))?;
+    w.delete_workspace(-2).await?;
+    w.purge_workspaces(&Arc::new(w.purges(Some(&root), None)?))
+        .await?;
+    assert_eq!(w.catalogs().await?, 1);
+    assert!(
+        matches!(&w.logged()?[..], [line] if line.contains("the managed storage root cannot be used")),
+    );
+
+    w.purge_workspaces(&Arc::new(keys.purges(&w, &root)?))
+        .await?;
+    assert_eq!(w.catalogs().await?, 0);
+    let mut expected = kept.to_vec();
+    expected.sort();
+    assert_eq!(keys.left()?, expected);
+
+    let w = world().await?;
+    w.delete_workspace(-2).await?;
+    w.purge_workspaces(&Arc::new(w.purges(None, None)?)).await?;
+    assert_eq!(w.catalogs().await?, 0);
     Ok(())
 }

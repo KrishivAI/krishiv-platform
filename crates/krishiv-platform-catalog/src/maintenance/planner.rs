@@ -6,7 +6,8 @@
 //! A live managed Iceberg table gets a run when a commit is not yet covered by one: a run at `R` covers the commits
 //! up to `R` less the days a snapshot is kept, so a table that stops changing gets one last run after its newest
 //! snapshot is old enough. A run waits for the table's own slot in the week, which spreads the tables over it. A
-//! failed run covers nothing: its table is queued again, for its next slot.
+//! failed run covers nothing: its table is queued again, for its next slot. Neither does a run that left snapshots for
+//! a reason that can go away without a commit to the table ([`super::expiry::LOOK_AGAIN`]).
 
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -58,6 +59,7 @@ macro_rules! due_tables {
                  AND r.workspace_id = t.workspace_id AND r.table_id = t.object_id AND r.kind = 'expiry' \
                  AND (r.state IN ('queued', 'held', 'running') \
                       OR (r.state IN ('succeeded', 'skipped') AND NOT r.dry_run \
+                          AND NOT COALESCE((r.result->>'look_again')::boolean, false) \
                           AND newest.at <= r.not_before - make_interval(days => \
                                   COALESCE(own.expiry_keep_days, shared.expiry_keep_days, $1)) \
                           AND r.not_before >= COALESCE(GREATEST(own.updated_at, shared.updated_at), \

@@ -106,12 +106,18 @@ empty list there.
 *(design)*. The name was free while the workspace was deleted. If another workspace took it, restore answers
 `409 conflict`. Send the request again with a `name` that passes the naming rules.
 
-**Purge.** When the grace period ends the workspace can no longer be restored, and the platform removes most of
-its rows. The job runs every hour.
+**Purge.** When the grace period ends the workspace can no longer be restored, and the platform removes its files and
+most of its rows. The job runs every hour, and a large workspace takes several runs.
 
 - A legal hold keeps the whole workspace until it is lifted. A compute or sandbox that still runs keeps it until
   that stops, and then until its hours of usage are final, which takes up to two days.
-- The removal of the files of a deleted workspace is not built yet. Tables, volumes and other objects with files
-  are kept, together with their schemas and catalogs. So are the records of saved notebook outputs.
+- The files of its managed tables and volumes go the way of the trash: their time in the trash ends with the grace
+  period of the workspace, also for an object that was dropped before, and the trash's purge deletes the files and then
+  the object. That purge has a [safety stop](../../operations/retention-and-deletion.md#deleting-a-workspace). Saved
+  notebook outputs and the folder where the workspace's pipelines keep their state go too.
+- The files of external tables and volumes are yours and stay. So does a file in the managed storage that belongs to
+  no object the platform knows.
+- An object whose files cannot be deleted, for example because the storage does not answer, stays with its schema and
+  catalog, and is tried again at the next run.
 - Audit and usage records are kept, and so is the workspace's own entry, which only an organization admin can
   see. In the open edition audit records are kept for 90 days by default.

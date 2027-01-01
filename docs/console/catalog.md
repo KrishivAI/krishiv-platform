@@ -178,8 +178,8 @@ The grade only reports: it changes nothing in the table. You need `READ` on the 
 
 #### Automatic cleanup
 
-Below the grade, the **Health** tab shows what Krishiv may remove from the table. The settings are saved, but no
-cleanup runs yet: it comes with a later release.
+Below the grade, the **Health** tab shows what Krishiv may remove from the table. Krishiv removes old snapshots by these
+settings. It does not delete orphan files yet: that setting is saved and comes into use with a later release.
 
 | Setting | Default | Allowed |
 |---|---|---|
@@ -193,6 +193,21 @@ A workspace admin sets the values for the whole workspace under **Settings**. A 
 workspace unless it has its own, and each setting says where its value comes from. To go back to the inherited value,
 empty the field, or choose the first item of the list. A table's number may be lower or higher than its workspace's, as
 long as it is in the allowed range.
+
+Krishiv looks for old snapshots regularly and removes them in one commit, which the table's history shows. A query "as
+of" a removed snapshot no longer works. Whatever its age, a snapshot stays while:
+
+- the edition's time travel or the table's own Iceberg properties (`history.expire.*`) keep it longer than the setting,
+- it was the current one when the period began, or a tag or a branch points at it,
+- a branch that was made from it exists,
+- a streaming load or query finds its place in the table by it, also when the stream is paused,
+- the workspace has a materialized view or a pipeline: then no snapshot of its tables is removed.
+
+With the table property `gc.enabled` set to `false` Krishiv removes nothing. A commit of yours that removes snapshots
+follows the last three rules too, and is refused if it would break one.
+
+The data files that only removed snapshots used stay on disk for now, so the table's folder does not get smaller. A
+statement that is sent again with its idempotency key after the snapshot it wrote was removed is written again.
 
 Orphan files are files in the table's folder that no snapshot names. Before you turn on their deletion, the console
 asks: deleted files cannot be brought back.

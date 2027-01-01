@@ -40,11 +40,23 @@ While an organization has a legal hold, none of its records are deleted, however
 that holds organizations' records is dropped either, for any organization, until the hold is lifted. Rows of
 organizations without a hold are still deleted.
 
+A legal hold also keeps a deleted workspace of the organization: its rows, and the files of its tables and volumes,
+stay until the hold is lifted.
+
 A drop and a hold take turns: a hold placed while a day is being dropped waits for the drop to finish, and a day
 is not dropped while a hold is being placed.
 
 ## Deleting a workspace
 
-A deleted workspace can be restored for a grace period. What happens when it ends, and what a purge does not
-remove, is listed under
+A deleted workspace can be restored for a grace period. When it ends, the workspace's files and rows are deleted and
+cannot be brought back. What exactly goes, and what a purge does not remove, is listed under
 [creating, deleting and restoring a workspace](../reference/tenancy/index.md#creating-deleting-and-restoring-a-workspace).
+
+The files go through the purge of the trash, which has a safety stop for the whole install: when more than 50 tables and
+volumes, or more than 5 TB, would be deleted at once, it deletes none of them and waits. A deleted workspace with more
+than that reaches it. See what waits, check that it should go, and release it with the time the first command prints:
+
+```bash
+platformd purge held
+platformd purge release <time>
+```

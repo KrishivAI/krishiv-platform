@@ -8,10 +8,13 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use jiff::Timestamp;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
-use krishiv_platform_store::queue::housekeeping::{Step, Work};
-use krishiv_platform_tenancy::purge::{KEPT, Kinds, WITH_FILES, WorkspacePurge, statements};
+use krishiv_platform_store::StoreError;
+use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
+use krishiv_platform_tenancy::purge::{
+    Emptied, KEPT, Kinds, WorkspaceFolders, WorkspacePurge, statements,
+};
 use krishiv_platform_testkit::TestDb;
-use sqlx::AssertSqlSafe;
+use sqlx::{AssertSqlSafe, PgConnection};
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -33,7 +36,6 @@ async fn every_workspace_table_is_purged_or_kept_in_an_order_the_keys_allow() ->
     let listed: BTreeSet<String> = purged
         .iter()
         .chain(&KEPT)
-        .chain(&WITH_FILES)
         // The organization's consents and notices for one workspace.
         .filter(|t| !matches!(**t, "oauth_consents" | "notices"))
         .map(|t| (*t).to_owned())
@@ -443,18 +445,154 @@ async fn a_due_workspace_loses_its_rows_and_one_in_grace_does_not() -> TestResul
     Ok(())
 }
 
+/// The objects with files of `ws`, as the trash purge does when it has deleted their folders.
+async fn files_deleted(f: &Fixture, ws: Uuid) -> TestResult {
+    let mut tx = f.db.store.workspace(f.org, ws).await?;
+    sqlx::query("DELETE FROM objects WHERE deleted_at IS NOT NULL AND purge_after <= now()")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// Live, dropped with weeks left and dropped with a purge requested: all three are due now, and only now, so an earlier
+/// release of the safety stop does not cover them. Objects of the workspace in its grace period are not touched.
 #[tokio::test]
-async fn an_object_with_files_stays_with_its_schema_and_catalog() -> TestResult {
+async fn objects_with_files_go_to_the_trash_purge_and_keep_their_rows() -> TestResult {
     let f = Fixture::new().await?;
-    let ws = f.workspace("files", "-1 day").await?;
-    fill(&f, ws, true).await?;
+    let due = f.workspace("files", "-1 day").await?;
+    let young = f.workspace("young", "1 day").await?;
+    for ws in [due, young] {
+        fill(&f, ws, true).await?;
+        let mut tx = f.db.store.workspace(f.org, ws).await?;
+        sqlx::query(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+             created_by, deleted_at, purge_after, purge_requested_at) \
+             SELECT org_id, workspace_id, gen_random_uuid(), schema_id, 'volume', 'volume', n, n, owner_id, \
+                    created_by, now() - interval '3 days', now() + after, asked \
+             FROM objects, (VALUES ('later', interval '20 days', NULL), \
+                                   ('asked', interval '-2 days', now() - interval '2 days')) v (n, after, asked) \
+             WHERE kind = 'table'",
+        )
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+    }
+    let before = Timestamp::now();
     let (job, held) = job();
     f.run(&job).await?;
-    assert_eq!(f.count(ws, "saved_queries").await?, 0);
-    for table in ["objects", "schemas", "catalogs"] {
-        assert_eq!(f.count(ws, table).await?, 1, "{table}");
+    assert_eq!(f.count(due, "saved_queries").await?, 0);
+    for (table, left) in [("objects", 3), ("schemas", 1), ("catalogs", 1)] {
+        assert_eq!(f.count(due, table).await?, left, "{table}");
     }
-    assert!(said(&held)[0].contains("deletes no files yet"));
+    let mut tx = f.db.store.workspace(f.org, due).await?;
+    let stamped: bool = sqlx::query_scalar(
+        "SELECT bool_and(deleted_at IS NOT NULL AND purge_requested_at IS NULL AND purge_after <= now() \
+                         AND purge_after >= timestamptz 'epoch' + $1::bigint * interval '1 microsecond') FROM objects",
+    )
+    .bind(before.as_microsecond())
+    .fetch_one(&mut *tx)
+    .await?;
+    drop(tx);
+    assert!(stamped);
+    assert_eq!(
+        said(&held),
+        [format!(
+            "workspace {due} of {} waits for the trash purge to delete the files of 3 objects",
+            f.org
+        )]
+    );
+    let mut tx = f.db.store.workspace(f.org, young).await?;
+    let untouched: bool = sqlx::query_scalar(
+        "SELECT bool_or(deleted_at IS NULL AND kind = 'table') \
+                AND bool_or(purge_after > now() + interval '19 days') AND bool_or(purge_requested_at IS NOT NULL) \
+         FROM objects",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    drop(tx);
+    assert!(untouched);
+
+    // A second run does not move the times, or the trash purge would never see them due.
+    let times = "SELECT array_agg(purge_after::text ORDER BY id) FROM objects";
+    let mut tx = f.db.store.workspace(f.org, due).await?;
+    let first: Vec<String> = sqlx::query_scalar(times).fetch_one(&mut *tx).await?;
+    drop(tx);
+    f.run(&job).await?;
+    let mut tx = f.db.store.workspace(f.org, due).await?;
+    let second: Vec<String> = sqlx::query_scalar(times).fetch_one(&mut *tx).await?;
+    drop(tx);
+    assert_eq!(first, second);
+
+    files_deleted(&f, due).await?;
+    f.run(&job).await?;
+    for table in ["objects", "schemas", "catalogs"] {
+        assert_eq!(f.count(due, table).await?, 0, "{table}");
+    }
+    Ok(())
+}
+
+/// Answers with the next of its answers and then with its last one, and keeps the workspaces it was asked for.
+struct Folders(Mutex<Vec<Emptied>>, Mutex<Vec<Uuid>>);
+
+impl WorkspaceFolders for Folders {
+    fn empty<'a>(
+        &'a self,
+        _: &'a mut PgConnection,
+        _: Uuid,
+        workspace_id: Uuid,
+    ) -> BoxFuture<'a, Result<Emptied, StoreError>> {
+        self.1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(workspace_id);
+        let mut answers = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let next = if answers.len() > 1 {
+            answers.pop()
+        } else {
+            answers.first().copied()
+        };
+        drop(answers);
+        Box::pin(async move { Ok(next.unwrap_or(Emptied::Held)) })
+    }
+}
+
+/// The folders go after the last object with files and before the rows, and nobody asks for them once the rows are gone.
+#[tokio::test]
+async fn the_workspaces_own_folders_go_just_before_its_last_rows() -> TestResult {
+    let f = Fixture::new().await?;
+    let ws = f.workspace("folders", "-1 day").await?;
+    let young = f.workspace("young", "1 day").await?;
+    fill(&f, ws, true).await?;
+    fill(&f, young, false).await?;
+    // From the last to the first.
+    let folders = Arc::new(Folders(
+        Mutex::new(vec![Emptied::Done, Emptied::More, Emptied::Held]),
+        Mutex::default(),
+    ));
+    let asked = || {
+        folders
+            .1
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    };
+    let (job, _) = job();
+    let job = job.with_folders(Some(Arc::clone(&folders) as _));
+    f.run(&job).await?;
+    assert_eq!(asked(), Vec::<Uuid>::new(), "its table has files");
+
+    files_deleted(&f, ws).await?;
+    f.run(&job).await?;
+    assert_eq!(asked(), [ws]);
+    assert_eq!(f.count(ws, "catalogs").await?, 1, "held");
+
+    f.run(&job).await?;
+    assert_eq!(f.count(ws, "catalogs").await?, 0);
+    let all = asked();
+    assert!(all.len() >= 3 && !all.contains(&young), "{all:?}");
+    f.run(&job).await?;
+    assert_eq!(asked(), all);
     Ok(())
 }
 
@@ -486,10 +624,10 @@ async fn a_legal_hold_holds_the_whole_workspace_until_it_is_lifted() -> TestResu
 }
 
 #[tokio::test]
-async fn a_notebook_snapshot_stays_since_it_names_a_file() -> TestResult {
+async fn a_notebook_snapshot_stays_as_long_as_a_file_it_may_name() -> TestResult {
     let f = Fixture::new().await?;
     let ws = f.workspace("snapshot", "-1 day").await?;
-    fill(&f, ws, false).await?;
+    fill(&f, ws, true).await?;
     let mut tx = f.db.store.workspace(f.org, ws).await?;
     sqlx::query(
         "INSERT INTO notebook_snapshots (org_id, workspace_id, file_id, object, file_version, written_by) \
@@ -501,11 +639,13 @@ async fn a_notebook_snapshot_stays_since_it_names_a_file() -> TestResult {
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
-    let (job, held) = job();
+    let (job, _) = job();
     f.run(&job).await?;
     assert_eq!(f.count(ws, "saved_queries").await?, 0);
     assert_eq!(f.count(ws, "notebook_snapshots").await?, 1);
-    assert!(said(&held)[0].contains("notebook snapshots"));
+    files_deleted(&f, ws).await?;
+    f.run(&job).await?;
+    assert_eq!(f.count(ws, "notebook_snapshots").await?, 0);
     Ok(())
 }
 

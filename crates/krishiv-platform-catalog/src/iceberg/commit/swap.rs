@@ -36,6 +36,7 @@ use crate::iceberg::commit::requirements::CommitFailed;
 use crate::iceberg::commit::stats::{CommitStats, Moved};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::trace::{self, Act, Subject};
+use crate::maintenance::pins::view_reads;
 use crate::quality;
 use crate::quota::{ByteSource, add_bytes, lock_holders, of_schema};
 
@@ -576,6 +577,12 @@ async fn swap_one(tx: &mut TenantTx, table: &TableSwap) -> Result<Swapped, Stop>
         if !table.removed.is_empty() {
             let branches = pins(tx, table.table_id).await?;
             table.removed.check(&branches).map_err(IcebergError::from)?;
+            // Hook (i) again: a view made since step 6 is seen.
+            let views = view_reads(tx).await?;
+            table
+                .removed
+                .check_views(views)
+                .map_err(IcebergError::from)?;
         }
         if table.reshaped {
             sqlx::query(

@@ -594,4 +594,34 @@ pub const XORG_GRANTS: &[XorgGrant] = &[
         privilege: "UPDATE (feed_lost_before)",
         why: "the outbox removal's hold: files removed before the trigger read them",
     },
+    XorgGrant {
+        table: "objects",
+        privilege: "UPDATE (deleted_at)",
+        why: "the workspace purge: an object with files goes to the trash's purge (tenancy.md section 6 Delete)",
+    },
+    XorgGrant {
+        table: "objects",
+        privilege: "UPDATE (purge_after)",
+        why: "the workspace purge: an object with files goes to the trash's purge (tenancy.md section 6 Delete)",
+    },
+    XorgGrant {
+        table: "objects",
+        privilege: "UPDATE (purge_requested_at)",
+        why: "the workspace purge: an object with files goes to the trash's purge (tenancy.md section 6 Delete)",
+    },
+    XorgGrant {
+        table: "table_quality_state",
+        privilege: "UPDATE (late_after_at)",
+        why: "the same write's trigger objects_table_quality_trashed",
+    },
+    XorgGrant {
+        table: "table_quality_state",
+        privilege: "UPDATE (load_closes_at)",
+        why: "the same write's trigger objects_table_quality_trashed",
+    },
+    XorgGrant {
+        table: "alert_events",
+        privilege: "UPDATE (resolved_at)",
+        why: "the same write's trigger objects_table_quality_trashed",
+    },
 ];
