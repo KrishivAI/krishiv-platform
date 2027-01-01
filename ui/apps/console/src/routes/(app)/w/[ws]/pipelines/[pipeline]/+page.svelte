@@ -18,11 +18,11 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as flow from "#lib/i18n/gen/pipelines-flow.ts";
-  import * as changes from "#lib/i18n/gen/livechanges.ts";
   import * as l from "#lib/i18n/gen/pipelines-list.ts";
   import * as streamText from "#lib/i18n/gen/pipelines-streams.ts";
   import * as runText from "#lib/i18n/gen/pipelines-runs.ts";
   import * as m from "#lib/i18n/gen/pipelines.ts";
+  import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { managedBy } from "#lib/pipelines/model.ts";
   import {
@@ -110,7 +110,7 @@
   const views = $derived([
     ...(deployed ? [{ id: "graph" as const, label: flow.tabGraph() }] : []),
     { id: "runs" as const, label: runText.tabRuns() },
-    ...(reads ? [{ id: "streams" as const, label: changes.tab() }] : []),
+    ...(reads ? [{ id: "streams" as const, label: share.liveChanges() }] : []),
     { id: "versions" as const, label: m.tabVersions() },
     { id: "schedule" as const, label: flow.tabSchedule() },
     { id: "settings" as const, label: m.tabSettings() },

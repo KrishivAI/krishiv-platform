@@ -7,5 +7,6 @@ import { msg, plural, register } from "../runtime.svelte";
 register("share-tab", { "en-XA": () => import("./share-tab.en-XA.json") });
 
 export const access = (): string => msg("share-tab", "access", "Access");
+export const liveChanges = (): string => msg("share-tab", "liveChanges", "Live changes");
 export const overview = (): string => msg("share-tab", "overview", "Overview");
 export const tabsLabel = (): string => msg("share-tab", "tabsLabel", "Object pages");

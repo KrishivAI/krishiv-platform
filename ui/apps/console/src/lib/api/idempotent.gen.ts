@@ -76,6 +76,7 @@ w/{ws}/connections
 w/{ws}/connections/{con}/slots
 w/{ws}/connections/{con}:cdc-check
 w/{ws}/connections/{con}:cdc-script
+w/{ws}/connections/{con}:test
 w/{ws}/context
 w/{ws}/dashboards
 w/{ws}/dashboards/{dashboard}:restore

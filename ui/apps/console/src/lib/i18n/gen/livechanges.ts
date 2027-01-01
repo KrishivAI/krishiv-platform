@@ -6,7 +6,6 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("livechanges", { "en-XA": () => import("./livechanges.en-XA.json") });
 
-export const tab = (): string => msg("livechanges", "tab", "Live changes");
 export const slots = (): string => msg("livechanges", "slots", "Replication slots");
 export const slotsHelp = (): string => msg("livechanges", "slotsHelp", "PostgreSQL keeps its log until every slot has read it. A slot that nobody reads can fill the server's disk, or lose changes when the server has a limit.");
 export const none = (): string => msg("livechanges", "none", "No slots here. Slots that you watch are listed with the log they hold back.");

@@ -1,0 +1,17 @@
+{
+  "tables": "[Tábléš ·]",
+  "addData": "[Ådd dátá ··]",
+  "noneTitle": "[Ñö tábléš ýét ····]",
+  "noneBody": "[Ådd á fîlé fröm thîš çömpütér áñd ît béçöméš á táblé. ····················]",
+  "noneBodyPhone": "[Ådd á fîlé fröm thîš phöñé áñd ît béçöméš á táblé. ··················]",
+  "noneBodyRead": "[Thé tábléš ýöü máý réád šhöw héré. ············]",
+  "noneSoFar": "[Ñö tábléš föüñd šö fár. ········]",
+  "moreSchemas": "[Löök îñ möré šçhémáš ······]",
+  "moreCatalogs": "[Löök îñ möré çátálögš ·······]",
+  "moreTables": "[Šhöw möré tábléš îñ {name} ·········]",
+  "databases": "[Çöññéçtéd dátábášéš ······]",
+  "databaseLine": "[Réád whéré ît îš, ñöthîñg îš çöpîéd ············]",
+  "moreConnections": "[Šhöw möré çöññéçtîöñš ·······]",
+  "myFiles": "[Mý fîléš ··]",
+  "treeLabel": "[Dátá ·]"
+}

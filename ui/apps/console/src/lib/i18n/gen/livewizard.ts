@@ -48,4 +48,3 @@ export const making = (): string => msg("livewizard", "making", "Making the pipe
 export const start = (): string => msg("livewizard", "start", "Copy live changes");
 export const startBody = (): string => msg("livewizard", "startBody", "A pipeline copies tables of this database and then keeps them up to date.");
 export const startDo = (): string => msg("livewizard", "startDo", "Choose tables");
-export const startTopic = (): string => msg("livewizard", "startTopic", "Copy a topic");

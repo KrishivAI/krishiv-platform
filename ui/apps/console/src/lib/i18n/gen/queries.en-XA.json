@@ -1,19 +1,7 @@
 {
   "title": "[Qüérîéš ·]",
-  "rules": "[Yöü šéé ýöür öwñ qüérîéš, áñd évérýöñé'š öñ çömpütéš ýöü çáñ möñîtör. ··························]",
-  "filtersLabel": "[Fîltér qüérîéš ····]",
   "filterPerson": "[Péršöñ ·]",
-  "personMe": "[Mé ·]",
-  "personEveryone": "[Évérýöñé ··]",
-  "filterStatus": "[Štátüš ·]",
-  "filterCompute": "[Çömpüté ·]",
-  "filterSource": "[Šöürçé ·]",
-  "filterTime": "[Tîmé ·]",
-  "filterReported": "[Réçördéd bý ···]",
-  "byPlatform": "[Thé plátförm ···]",
-  "byCompute": "[Thé çömpüté îtšélf ······]",
   "reportedMark": "[Répörtéd bý thé çömpüté ········]",
-  "any": "[Åñý ·]",
   "timeHour": "[Lášt höür ··]",
   "timeDay": "[Lášt 24 höürš ····]",
   "timeWeek": "[Lášt 7 dáýš ···]",
@@ -33,7 +21,5 @@
   "sourceNamed": "[{source} {name} ····]",
   "runAgainNoText": "[Îtš réçörd höldš ñö téxt. ········]",
   "againMasked": "[Thé téxt áš thé qüérý'š réçörd kéépš ît: îtš válüéš áré máškéd. Çhéçk thém béföré ýöü rüñ ît. ····································]",
-  "noValue": "[— ·]",
-  "rulesOwn": "[Yöü šéé ýöür öwñ qüérîéš. ········]",
-  "columnsHelp": "[Dátá réád îš whát á qüérý réád fröm štörágé. Röwš réád çöüñtš thé röwš öf îtš tábléš, ñöt öf îtš réšült. ········································]"
+  "noValue": "[— ·]"
 }

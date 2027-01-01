@@ -40,6 +40,5 @@
   "making": "Making the pipeline",
   "start": "Copy live changes",
   "startBody": "A pipeline copies tables of this database and then keeps them up to date.",
-  "startDo": "Choose tables",
-  "startTopic": "Copy a topic"
+  "startDo": "Choose tables"
 }

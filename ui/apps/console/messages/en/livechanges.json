@@ -1,5 +1,4 @@
 {
-  "tab": "Live changes",
   "slots": "Replication slots",
   "slotsHelp": "PostgreSQL keeps its log until every slot has read it. A slot that nobody reads can fill the server's disk, or lose changes when the server has a limit.",
   "none": "No slots here. Slots that you watch are listed with the log they hold back.",
