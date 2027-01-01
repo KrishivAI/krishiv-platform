@@ -13,8 +13,8 @@
   import type { SavedQuerySummary } from "./edit-queries.ts";
   import { savedQueryQuery, sqlOf } from "./saved.ts";
   import { filledIn, showable, vizAs, type Form, type PanelPatch, type Raw } from "./edit.ts";
-  import { panelRowsQuery, panelStatementQuery } from "./queries.ts";
-  import { MAX_SERIES, MOST, type Rows } from "./rows.ts";
+  import { keptRows, panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import { MAX_SERIES, MOST } from "./rows.ts";
 
   let {
     ws,
@@ -57,18 +57,11 @@
   const statement = createQuery(() => panelStatementQuery(ws, id));
   const done = $derived(statement.data?.state === "succeeded");
   const most = $derived(MOST[panel.viz.type]);
-  const sourceKey = (s: Source) => (s.type === "saved_query" ? `query ${s.name}` : s.type);
-  /** What each statement read here was run for: a saved query by its name, or the SQL of the panel. */
-  const ranOf: Record<string, string> = {};
-  const rows = createQuery(() => {
-    const now = sourceKey(panel.source);
-    if (id) ranOf[id] = now;
-    return {
-      ...panelRowsQuery(ws, id, most, done && most > 0),
-      placeholderData: (before: Rows | undefined, last?: { queryKey: readonly unknown[] }) =>
-        ranOf[String(last?.queryKey.at(-2))] === now ? before : undefined,
-    };
-  });
+  const kept = keptRows();
+  const rows = createQuery(() => ({
+    ...panelRowsQuery(ws, id, most, done && most > 0),
+    placeholderData: kept.of(id, panel.source),
+  }));
   /** While the SQL is edited the columns of its last run stay to choose from; those of another query do not. */
   const columns = $derived(rows.data && showable(rows.data.columns));
   const numbers = $derived(columns?.filter((c) => isNumeric(c.type)).map((c) => c.name) ?? []);
@@ -122,7 +115,7 @@
     const ran = id;
     patch({ source: { type, sql } });
     // Its text is the SQL now, so its columns stay to choose from.
-    if (ran && sql !== "") ranOf[ran] = sourceKey({ type, sql });
+    if (ran && sql !== "") kept.becomes(ran, { type, sql });
   }
 
   const listed = (names: readonly string[], now: string) =>

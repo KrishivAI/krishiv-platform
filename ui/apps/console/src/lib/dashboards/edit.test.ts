@@ -246,6 +246,34 @@ describe("merge", () => {
     expect(vars(merge(three, theirs, three).doc)).toEqual(["filter_3", "filter_1", "filter_2"]);
   });
 
+  it("keeps the place at which one of us put a new filter, and names the filters when both moved them", () => {
+    const named = (...names: string[]): Raw => ({
+      ...base,
+      variables: names.map((name) => ({ name, label: name, kind: { type: "text" }, default: null })),
+    });
+    const merged = (mine: Raw, theirs: Raw) => {
+      const { doc: d, clashes } = merge(named("a", "b"), mine, theirs);
+      return [
+        variablesOf(d)
+          .map((v) => v.name)
+          .join(" "),
+        clashes.map((c) => c.name).join(" "),
+      ];
+    };
+    const mine = patchPanel(named("a", "b"), "a", { title: "Mine" });
+    expect(merged(mine, named("x", "a", "b"))).toEqual(["x a b", ""]);
+    expect(merged(mine, named("a", "x", "y", "b"))).toEqual(["a x y b", ""]);
+    expect(merged(named("x", "a", "y", "b"), named("a", "b"))).toEqual(["x a y b", ""]);
+    expect(merged(named("a", "b", "m"), named("x", "a", "b", "t"))).toEqual(["x a b t m", ""]);
+    // My order with theirs in it, before what it stood before.
+    expect(merged(named("b", "a"), named("a", "x", "b"))).toEqual(["x b a", ""]);
+    expect(merged(named("b", "a"), named("b", "a"))).toEqual(["b a", ""]);
+    const three = named("a", "b", "c");
+    const both = merge(three, named("b", "a", "c"), named("c", "a", "b"));
+    expect(variablesOf(both.doc).map((v) => v.name)).toEqual(["b", "a", "c"]);
+    expect(both.clashes).toEqual([{ kind: "setting", name: "Filters" }]);
+  });
+
   it("keeps my filter and names a clash when both added one under one name, which panel SQL refers to", () => {
     const add = (label: string) => patchVariable(addVariable(base), 0, { label });
     const { doc: d, clashes } = merge(base, add("Mine"), add("Theirs"));

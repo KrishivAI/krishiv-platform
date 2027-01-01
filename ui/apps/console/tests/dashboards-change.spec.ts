@@ -859,6 +859,27 @@ test("which number a new chart shows is asked when its query has several", async
   expect(sent[0]?.document.panels.at(-1)).toMatchObject({ viz: { type: "bar", x: "customer", y: ["order_id"] } });
 });
 
+test("the preview of another query does not show the rows of the one before while it runs", async ({ page }) => {
+  const overrides = editPage();
+  await open(page, overrides);
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Show as").selectOption({ label: "Table" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByText("Lindqvist AB")).toBeVisible();
+  const shops = { version: 1, title: "Shops", sql: "SELECT shop FROM shops" };
+  const id = "sqry_01jf0sh0ps0000000000000000";
+  overrides[`GET ${WS}/saved-queries/${id}`] = { json: { ...held(1, shops), id } };
+  const next = { id: "st-slow", compute: "bi", submitted_at: NOW };
+  overrides[`POST ${WS}/statements`] = { json: { ...next, state: "queued" } };
+  overrides[`GET ${WS}/statements/st-slow`] = { json: { ...next, state: "running" } };
+  await dialog.getByLabel("Query").selectOption("shops");
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByText("Loading Shops")).toBeAttached();
+  await expect(dialog.getByText("Lindqvist AB")).toHaveCount(0);
+});
+
 test("a number that the query no longer has is not kept for the new chart", async ({ page }) => {
   const overrides = editPage();
   const { sent } = await open(page, overrides);

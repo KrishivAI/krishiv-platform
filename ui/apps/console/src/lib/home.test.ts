@@ -207,6 +207,11 @@ describe("continueRows", () => {
     );
     expect(rows.map((r) => r.id)).toEqual(["nb_1", "stmt_1", "stmt_3"]);
   });
+  it("leaves out what an alert or a table load ran in the person's name", () => {
+    const alerts = [1, 2, 3, 4].map((n) => query(n, `SELECT ${n}`, AT, { source: "other" }));
+    const mine = query(5, "SELECT 5", "2026-11-28T07:00:00Z", { source: "sql_editor" });
+    expect(continueRows([], [...alerts, mine], none).map((r) => r.id)).toEqual(["stmt_5"]);
+  });
   it("has an earlier query that was not sent as a statement, with its page", () => {
     const direct = query(6, "SELECT 6", AT, { statement_id: undefined, id: "c/s/q6", query_id: "q6" });
     expect(continueRows([], [direct], none)).toMatchObject([
