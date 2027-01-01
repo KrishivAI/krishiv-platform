@@ -61,7 +61,9 @@
       <div class="actions">
         <!-- eslint-disable svelte/no-navigation-without-resolve -- consolePath() resolves it -->
         {#if mayLoad}
-          <a class="k-btn" href={consolePath(`/w/${encodeURIComponent(ws)}/catalog/__new-table`)}>{home.homeLoadData()}</a>
+          <a class="k-btn" href={consolePath(`/w/${encodeURIComponent(ws)}/catalog/__new-table`)}>
+            {home.homeLoadData()}
+          </a>
         {/if}
         {#if mayQuery}
           <a class="k-btn k-btn--primary" href={consolePath(`/w/${encodeURIComponent(ws)}/sql`)}>
