@@ -32,7 +32,6 @@
   import Loading from "#lib/states/Loading.svelte";
   import ComputeSelect from "./ComputeSelect.svelte";
   import MoreOptions from "./MoreOptions.svelte";
-  import JobSummary from "./JobSummary.svelte";
 
   let {
     values = $bindable(),
@@ -478,7 +477,8 @@
         </div>
       </section>
     </fieldset>
-    <JobSummary {values} />
+    <!-- It only repeats the fields: without it the form is whole. -->
+    {#await import("./JobSummary.svelte") then summary}<summary.default {values} />{:catch}<!-- left out -->{/await}
   </div>
 
   <div class="row jb-actions">

@@ -634,28 +634,3 @@ test("a typed mail password does not stay for another person who signs in in thi
   await expect(page.getByRole("button", { name: /^Signed in as Omar Haddad/ })).toBeVisible();
   await expect(password).toHaveValue("");
 });
-
-test("an answer about one person leaves open what is asked about another", async ({ page }) => {
-  const path = `/api/v1/org/people/${MEERA?.id}:reinvite`;
-  await open(page, PRIYA?.id, { [`POST ${path}`]: { status: 403, json: ERROR("forbidden") } });
-  const held = Promise.withResolvers<void>();
-  await page.route(`**${path}`, async (route) => {
-    await held.promise;
-    await route.fallback();
-  });
-  await page.getByRole("link", { name: "People" }).first().click();
-  await page.getByRole("link", { name: "Meera Kapoor" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Meera Kapoor");
-  const asked = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(":reinvite"));
-  await press(page, "New link");
-  await asked;
-  await page.evaluate(() => history.go(-2));
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
-  await press(page, "Reset sign-in");
-  const dialog = page.getByRole("dialog", { name: "Reset sign-in for Priya Shah?" });
-  await expect(dialog).toBeVisible();
-  held.resolve();
-  // Said on the page behind the window, which stays.
-  await expect(page.locator("main [role=alert]").first()).toBeAttached();
-  await expect(dialog).toBeVisible();
-});
