@@ -223,7 +223,8 @@ servedTest("Give access gives what was asked for, once, and the details keep the
     await route.fulfill({ json: { items: open } });
   });
   let side = await openRequest(page, ASKS_RUN);
-  await expect(side).toContainText("Run fleet-health");
+  // With its kind: a table and a schema may have one name.
+  await expect(side).toContainText(/Run fleet-health\s*notebook/i);
   await expect(side).toContainText("I am on call this week");
   await side.getByRole("button", { name: "Give access" }).dblclick();
   await expect(side.getByRole("status")).toContainText("Access given");

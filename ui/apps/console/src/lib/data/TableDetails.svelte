@@ -6,6 +6,7 @@
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createInfiniteQuery, createMutation, createQuery } from "@tanstack/svelte-query";
+  import { readsQuery } from "#lib/access/manages.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { addressOf } from "#lib/catalog/address.ts";
   import { kindWord } from "#lib/catalog/kinds.ts";
@@ -32,8 +33,9 @@
     $props();
 
   const table = createQuery(() => ({ ...objectQuery(ws, id), retry: false }));
-  const o = $derived(table.data);
+  // It may be read no longer: then what was read before is not shown either.
   const gone = $derived(table.error instanceof ApiError && [400, 404].includes(table.error.status));
+  const o = $derived(gone ? undefined : table.data);
   const names = $derived(o ? nameParts(o.full_name) : []);
   $effect(() => {
     dataPage.opened = o ? names : undefined;
@@ -59,15 +61,18 @@
     if (o.comment) rows.push([m.factAbout(), o.comment]);
     if (now.rows !== undefined) rows.push([m.factRows(), amountText(now.rows, locale())]);
     if (when) rows.push([m.factUpdated(), capital(when, locale())]);
-    if (uses.length > 0) rows.push([m.factUsedBy(), namesText(uses)]);
+    if (uses.length > 0) rows.push([m.factUsedBy(), namesText(uses, 5, usedBy.hasNextPage)]);
     if (grants.data) rows.push([m.factCanRead(), namesText(readers(grants.data))]);
     return rows;
   });
 
   const caps = createQuery(() => ({ ...capabilitiesQuery(ws), retryOnMount: false }));
-  const mayQuery = $derived(
+  const asksSql = $derived(
     o !== undefined && o.kind !== "metric_view" && names.length === 3 && (caps.data?.menu.includes("sql") ?? false),
   );
+  const reads = createQuery(() => ({ ...readsQuery(ws, o && asksSql ? `${o.kind}/${o.id}` : ""), retry: false }));
+  // Only a clear no hides Query: when the question itself fails, the SQL page says what is wrong.
+  const mayQuery = $derived(asksSql && !reads.isPending && reads.data !== false);
   const query = createMutation(() => ({
     mutationFn: (of: { ws: string; names: readonly string[] }) =>
       openText(of.ws, `SELECT * FROM ${qualified(...of.names)} LIMIT 100;\n`),
