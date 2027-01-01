@@ -50,7 +50,7 @@ export function rebase(typed: JobFormValues, before: Job, fresh: Job): { values:
     JobFormValues,
   ];
   const to = renames(v.tasks, was.tasks, now.tasks);
-  const { tasks, twins, added } = steps(taken(v.tasks, to), renamed(was.tasks, to), now.tasks);
+  const { tasks, twins, added, free } = steps(taken(v.tasks, to), renamed(was.tasks, to), now.tasks);
   return {
     values: {
       ...follow(v, was, now),
@@ -62,6 +62,7 @@ export function rebase(typed: JobFormValues, before: Job, fresh: Job): { values:
       m.conflict({ current: fresh.current_version }),
       ...twins.map((t) => m.twins(t)),
       ...added.map((t) => m.added(t)),
+      ...free.map((t) => m.free(t)),
     ].join(" "),
   };
 }
@@ -105,8 +106,8 @@ const renamed = (all: TaskValues[], to: Names): TaskValues[] =>
   });
 
 /** The steps the other person gave a new name, by their old one. A name is all that tells a step, so one that is gone
- *  and a new one are the same when they do the same after the same steps, or when no others do the same. One that was given the same new name here, and does
- *  the same by now, is the same too, whatever both changed. */
+ *  and a new one are the same when they do the same after the same steps, or when no others do the same. One that was
+ *  given the same new name here, and does the same by now, is the same too, whatever both changed. */
 function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
   const to = new Map<string, string>();
   for (const a of was) {
@@ -161,7 +162,8 @@ function taken(v: TaskValues[], to: Names): TaskValues[] {
 
 /** The steps, and those (`twins`) that the other person took out and that stay for what was changed here, each with
  *  their new ones of its kind: it may be one of them, renamed and changed. A step that both added alike, by one name, is
- *  one step; `added` are theirs that got another name, as a step here has it. */
+ *  one step; `added` are theirs that got another name, as a step here has it. `free` are those that ran on one branch
+ *  of a step that is no condition any more. */
 function steps(
   typed: TaskValues[],
   was: TaskValues[],
@@ -170,13 +172,16 @@ function steps(
   tasks: TaskValues[];
   twins: { step: string; others: string }[];
   added: { step: string; other: string }[];
+  free: { step: string; up: string }[];
 } {
   const first = new Map(typed.flatMap((t) => (t.saved ? [[t.saved.key, t.known]] : [])));
   const v = typed.map((t, i) => {
     const key = t.key.trim();
     const b = t.saved || saved(was, key) ? undefined : saved(now, key);
     const once = typed.findIndex((o) => o.key.trim() === key) === i;
-    return b && once && same(does(t), does({ ...b, ...linked(b, first) })) ? { ...t, saved: b.saved } : t;
+    if (!b || !once) return t;
+    const theirs = { ...b, ...linked(b, first) };
+    return same([does(t), t.when], [does(theirs), theirs.when]) ? { ...t, saved: b.saved } : t;
   });
   // The names the steps have here, by the key each was saved with.
   const names = new Map(v.flatMap((t) => (t.saved ? [[t.saved.key, t.known]] : [])));
@@ -190,15 +195,18 @@ function steps(
   });
   const savedAs = (b: TaskValues) => sourced(b.saved, (up) => here(up) || up);
   /** What `t` follows: as they have it, without what was taken out here and with what was put in here. The form shows no
-   *  branch, so each is theirs. */
+   *  branch, so each is theirs, but for one that a step kept from before the last conflict (`kept`) has. */
   const follows = (t: TaskValues, a: TaskValues, b: TaskValues) => {
     const theirs = b.after.filter((up) => !a.after.includes(up) || t.after.includes(here(up))).map(here);
     const mine = t.after.filter((up) => !a.after.some((k) => here(k) === up));
     const all = b.after.map(here);
-    const when = {
-      ...Object.fromEntries(Object.entries(t.when ?? {}).filter(([up]) => mine.includes(up) && !all.includes(up))),
-      ...branches(b.when),
-    };
+    const [on, by] = [branches(a.when), branches(b.when)];
+    const when: Record<string, boolean> = {};
+    for (const up of Object.keys({ ...by, ...t.when })) {
+      const ours = t.after.includes(up) && (!all.includes(up) || t.when?.[up] !== on[up]);
+      const is = (ours ? t.when : by)?.[up];
+      if (is !== undefined) when[up] = is;
+    }
     return { after: [...new Set([...theirs, ...mine])], ...(Object.keys(when).length > 0 ? { when } : {}) };
   };
 
@@ -255,8 +263,10 @@ function steps(
     if (kept(t, a, b)) return { t, gone: false };
     const out = follow(t, { ...a, ...reads(a) }, { ...b, ...reads(b) }, ["key", "known"]);
     delete out.when;
-    // The form changes nothing of what is saved with a step but the name of the one a loop's list comes from.
-    return { t: { ...out, saved: savedAs(b), ...follows(t, a, b) }, gone: false };
+    // The form changes nothing of what is saved with a step but the name of the one a loop's list comes from. What else
+    // differs is of a step kept at the last conflict (`kept`), and stays with it.
+    const held = t.saved && follow(t.saved, savedAs(a)!, savedAs(b)!);
+    return { t: { ...out, saved: held, ...follows(t, a, b) }, gone: false };
   });
   // One they removed stays while a step here follows it.
   for (let again = true; again;) {
@@ -286,7 +296,18 @@ function steps(
   const added = [...more].flatMap((t) =>
     saved(was, t.key) || here(t.key) === t.key ? [] : [{ step: t.key, other: here(t.key) }],
   );
-  return { tasks: out, twins, added };
+  // The server takes a branch only of a condition, and the form does not show it: without this it could not be saved.
+  const free: { step: string; up: string }[] = [];
+  const tasks = out.map((t) => {
+    const plain = (up: string) => out.some((o) => o.known === up && o.kind !== "condition");
+    const [off, on] = [true, false].map((is) => Object.entries(t.when ?? {}).filter(([up]) => plain(up) === is));
+    if (!off?.length) return t;
+    free.push(...off.filter(([up]) => t.after.includes(up)).map(([up]) => ({ step: t.key, up })));
+    const rest = { ...t };
+    delete rest.when;
+    return on?.length ? { ...rest, when: Object.fromEntries(on) } : rest;
+  });
+  return { tasks, twins, added, free };
 }
 
 /** A schedule has no name, so nothing says which one a new one was before: none of theirs is left out, also where this
