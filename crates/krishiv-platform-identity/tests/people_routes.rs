@@ -2122,6 +2122,55 @@ async fn a_second_step_reset_keeps_the_password_and_the_tokens() -> TestResult {
     Ok(())
 }
 
+/// A second-step code asks for the password, so it opens nothing where nobody signs in with one; the code of a full
+/// reset still does.
+#[tokio::test]
+async fn a_second_step_code_opens_nothing_without_the_password() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let bo = bo_with_password_and_app(&w, &write).await?;
+    let person = PersonId::from_uuid(bo);
+    let path = format!("{BASE}/{person}:reset-second-step");
+    let reset = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    let code = text(&reset.body, "/code")?.to_owned();
+
+    // Set beside the route, which uses the code up: the code is still live here.
+    for methods in ["\"passkey_only\"", "\"oidc_only\""] {
+        let mut tx = w.db.store.organization(w.org).await?;
+        sqlx::query(
+            "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.methods', $2) \
+             ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(w.org)
+        .bind(methods)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        assert_eq!(read(&w, &code).await?.status, StatusCode::NOT_FOUND);
+        for body in [json!({}), json!({"password": NEW_PASSWORD})] {
+            let refused = accept(&w, &code, body).await?;
+            assert_eq!(refused.status, StatusCode::NOT_FOUND, "{methods}");
+        }
+        assert_eq!(w.count(None, SESSIONS, bo).await?, 0, "{methods}");
+    }
+
+    w.exec(
+        None,
+        "UPDATE org_settings SET value = '\"passkey_only\"' WHERE org_id = $1 AND key = 'sign_in.methods'",
+        &[w.org],
+    )
+    .await?;
+    let path = format!("{BASE}/{person}:reset-credentials");
+    let full = w.call(&write, "POST", &path, None, None).await?;
+    assert!(full.status.is_success(), "{}", full.body);
+    let code = text(&full.body, "/code")?.to_owned();
+    assert_eq!(read(&w, &code).await?.status, StatusCode::OK);
+    let done = accept(&w, &code, json!({})).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_second_step_reset_refuses_the_caller_others_and_a_person_without_a_password()
 -> TestResult {

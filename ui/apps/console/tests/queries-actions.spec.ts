@@ -208,12 +208,9 @@ test("a text asked for by one person is not put in the editor of the next one", 
   );
   await page.goto("/w/acme/queries");
   await stubs.settled();
-  const me = page.waitForResponse(
-    async (r) => new URL(r.url()).pathname === "/api/v1/me" && (await r.text()).includes("usr_ben"),
-  );
+  const anew = page.waitForEvent("load"); // the page is loaded anew for the other person
   await page.getByRole("button", { name: /^Run again: open the query SELECT \* FROM samples\.orders_10gb/ }).click();
-  await me;
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+  await anew;
   await followLink(page, "/w/acme/sql");
   await expect(page.getByRole("textbox", { name: /SQL/ })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /SQL/ })).not.toContainText("DELETE");

@@ -1237,7 +1237,10 @@ for (const who of ["the same person", "another person"])
     if (who === "another person") answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
     await page.getByLabel("Email").fill("someone@example.test");
     await page.getByLabel("Password", { exact: true }).fill("a long pass phrase");
+    // For another person the page is loaded anew.
+    const anew = who === "another person" ? page.waitForEvent("load") : undefined;
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await anew;
     await expect(page).toHaveURL(/\/w\/acme\/alerts/);
     await followLink(page, `/w/acme/sql/query:${NAME}`);
     await expect(least).toHaveValue(who === "the same person" ? "5" : "");
@@ -1817,9 +1820,9 @@ test("no job is made for the person who signed in in another tab during the look
   await dialog.getByRole("button", { name: "Schedule" }).click();
   await expect.poll(() => count.asked).toBeGreaterThan(0);
   answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
-  const me = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/me");
+  const anew = page.waitForEvent("load"); // the page is loaded anew for the other person
   answer();
-  await me;
+  await anew;
   await settle(page);
   expect(stubs.sent.filter((s) => s.path === `${WS}/jobs` && s.method === "POST")).toEqual([]);
 });

@@ -104,9 +104,11 @@ test("History stays when a later read of who is signed in fails", async ({ page 
   });
   await page.clock.fastForward(31_000);
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-  // The read and its two more tries.
-  await expect.poll(() => failed, { timeout: 10_000 }).toBe(3);
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+  // The page's read and the cover's, each with its two more tries.
+  await expect.poll(() => failed, { timeout: 15_000 }).toBe(6);
+  over["GET /api/v1/me"] = { json: ME };
+  await page.getByRole("dialog", { name: "Loading" }).getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("dialog", { name: "Loading" })).toHaveCount(0);
   await expect(past.getByRole("alert")).toHaveCount(0);
   await expect(past.getByRole("button", { name: LAST_TEXT })).toBeVisible();
 });

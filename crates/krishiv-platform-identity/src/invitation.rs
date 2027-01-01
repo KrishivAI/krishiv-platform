@@ -28,7 +28,7 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::{ApiJson, HttpError};
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::{Store, StoreError, ways_in};
 use krishiv_platform_types::{ApiError, Secret};
 use sha2::Digest as _;
 use sqlx::PgConnection;
@@ -140,6 +140,28 @@ pub(crate) async fn void(
     Ok(())
 }
 
+/// Marks the live codes of every reset of only a second step used: the `reset` codes of people who still have their
+/// password, which such a code asks for. For a change to sign-in methods without passwords; in `conn`'s organization
+/// transaction.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn void_second_step(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE invitations i SET used_at = clock_timestamp() \
+         WHERE i.org_id = $1 AND i.kind = 'reset' AND i.used_at IS NULL \
+           AND EXISTS (SELECT 1 FROM credentials c WHERE c.org_id = i.org_id \
+                       AND c.principal_id = i.principal_id AND c.kind = 'password')",
+    )
+    .bind(org_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// `a***@example.com`: the address's first character and its domain; `***` for text with no `@`.
 #[must_use]
 pub fn mask(email: &str) -> String {
@@ -195,7 +217,12 @@ pub async fn find(
         && crate::accept::password_of(&mut tx, org_id, person)
             .await?
             .is_some();
+    let passwords = ways_in::methods(&mut tx, org_id).await? == ways_in::DEFAULT_METHODS;
     tx.rollback().await?;
+    // Nobody can give that password where no password signs in: `accept` refuses the code too.
+    if keeps_password && !passwords {
+        return Ok(None);
+    }
     let purpose = if kind == "reset" {
         InvitationPurpose::Reset
     } else {

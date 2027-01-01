@@ -749,6 +749,8 @@
     clearInterval(renewTimer);
     py?.dispose();
     const s = saver;
+    // What the one before typed is not written in the next person's name.
+    if (leavesSession(null)) return s?.dispose();
     const editing = right === "edit";
     void (s ? s.flush() : Promise.resolve()).finally(() => {
       s?.dispose();

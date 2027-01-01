@@ -404,6 +404,11 @@ async fn put(
             }
         }
         let (version, set_at) = written.ok_or_else(|| HttpError(ApiError::stale_version()))?;
+        if key == SIGN_IN_METHODS && body.value.as_str() != Some(ways_in::DEFAULT_METHODS) {
+            crate::invitation::void_second_step(tx, org_id)
+                .await
+                .map_err(db)?;
+        }
         let version_text = version.to_string();
         context
             .record(

@@ -92,7 +92,7 @@
   import type { Snippet } from "svelte";
   import { loadPart } from "#lib/nav.ts";
   import { keys } from "#lib/query.ts";
-  import { leavesSession } from "#lib/session-over.ts";
+  import { leavesSession, mayNotHold } from "#lib/session-over.ts";
   import {
     canRun,
     costText,
@@ -758,7 +758,7 @@
     passTo = undefined;
     // To the sign-in page, as the session ended: a write would be refused, and send the page there once more.
     const ended = leavesSession(to);
-    if (passing || replay || !holds(a) || here || !to) {
+    if (passing || replay || !holds(a) || here || !to || mayNotHold(to)) {
       if (!ended) void a?.flush();
       return;
     }

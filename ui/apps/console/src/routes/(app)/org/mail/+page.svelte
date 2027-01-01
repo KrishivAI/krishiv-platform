@@ -60,9 +60,6 @@
     };
   });
   const forbidden = $derived(mail.error instanceof ApiError && mail.error.status === 403);
-  $effect(() => {
-    if (mail.isSuccess) return getLive()?.watch(MAIL_EVENTS);
-  });
 
   // The server the form was filled from. A later read never changes it by itself: a password would be typed for the
   // host the person saw, and go to another.
@@ -70,6 +67,10 @@
   // The newest version the form was filled from or that was removed here; a removed server's stays behind, and no later one has it again.
   let seen = $state(0);
   const ready = $derived(base !== undefined);
+  // For as long as the form shows, also when a later read fails.
+  $effect(() => {
+    if (ready) return getLive()?.watch(MAIL_EVENTS);
+  });
   $effect.pre(() => {
     // What an earlier page read may be old: the form waits for the read that is on its way.
     if (base === undefined && mail.data !== undefined && !mail.isFetching) hold(mail.data);

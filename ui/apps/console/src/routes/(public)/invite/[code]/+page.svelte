@@ -22,6 +22,7 @@
   import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
   import { stageOf, type SignIn, type Stage } from "#lib/auth/flow.ts";
+  import { tellTabs } from "#lib/person.ts";
   import { forgetSetupRedirects } from "#lib/prefs.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -88,13 +89,18 @@
   function signedIn() {
     forgetSetupRedirects(); // someone else may have used this browser: their first run is not this person's
     queryClient.clear();
+    tellTabs(null);
     void goto(resolve("/"), { replaceState: true });
   }
 
   function onStep(step: SignIn) {
     const s = stageOf(step);
     if (s.kind === "signed_in") signedIn();
-    else stage = s;
+    else {
+      // A restricted session began: the other tabs have it too.
+      if (s.kind === "enrol") tellTabs(null);
+      stage = s;
+    }
   }
 
   async function run(work: () => Promise<void>) {

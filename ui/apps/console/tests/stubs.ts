@@ -2481,6 +2481,7 @@ const WORKSPACE_READS = ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilitie
 
 /** Follows a link inside the open page, as a link on the page would: the router moves, the page is not reloaded. */
 export async function followLink(page: Page, href: string): Promise<void> {
+  await page.locator(".k-main").waitFor({ state: "attached" }); // a page that is being loaded anew has none yet
   await page.evaluate((to) => {
     const link = document.createElement("a");
     link.href = to;

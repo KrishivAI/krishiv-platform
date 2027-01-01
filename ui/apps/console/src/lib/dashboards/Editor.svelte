@@ -4,7 +4,7 @@
      dashboard or of the chosen panel beside them. Nothing is sent until "Save"; a save that meets a newer version
      takes the other person's changes in and asks for one more look. -->
 <script lang="ts">
-  import { leavesSession } from "#lib/session-over.ts";
+  import { mayNotHold } from "#lib/session-over.ts";
   import { tick, untrack } from "svelte";
   import { beforeNavigate, goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -319,7 +319,7 @@
   let passing = false;
   beforeNavigate(({ willUnload, cancel, to }) => {
     // After a sign-out the browser must not ask either: the page would stay for whoever is next.
-    if (passing || !dirty || leavesSession(null)) return;
+    if (passing || !dirty || mayNotHold(to)) return;
     cancel();
     if (willUnload || !to) return;
     target = to.url;

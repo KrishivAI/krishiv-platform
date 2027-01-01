@@ -40,6 +40,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import { sessionEndedHref } from "#lib/nav.ts";
+  import { tellTabs } from "#lib/person.ts";
   import { forgetSetupRedirects } from "#lib/prefs.ts";
   import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
@@ -187,6 +188,7 @@
         password = "";
         sent = undefined;
         stage = stageOf(done);
+        tellTabs(null); // a session began
         if (stage.kind === "signed_in") home();
       } catch (e) {
         error = e;
@@ -209,6 +211,7 @@
   function home() {
     forgetSetupRedirects(); // a reinstall at the same address: the browser may remember the old install's first run
     queryClient.clear();
+    tellTabs(null);
     void goto(resolve("/"), { replaceState: true }); // `/` opens the new workspace
   }
 

@@ -70,7 +70,11 @@
   function onStep(step: SignIn) {
     const s = stageOf(step);
     if (s.kind === "signed_in") void signedIn();
-    else stage = s;
+    else {
+      // A restricted session began: the other tabs have it too.
+      if (s.kind === "enrol") tellTabs(null);
+      stage = s;
+    }
   }
 
   async function run(credential: Credential, work: () => Promise<void>) {

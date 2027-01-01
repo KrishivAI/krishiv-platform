@@ -552,6 +552,90 @@ fn console() -> Presented {
     Presented::Session(SessionId::from_uuid(Uuid::new_v4()))
 }
 
+impl World {
+    /// A person with a live code of `kind`, and a password or none. Their id.
+    async fn coded(&self, name: &str, kind: &str, password: bool) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        let state = if kind == "invite" {
+            "pending"
+        } else {
+            "active"
+        };
+        let mut admin = self.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key, state) \
+             VALUES ($1, $2, 'person', $3, $3, $3 || '@a.example.com', $3 || '@a.example.com', $4)",
+        )
+        .bind(self.a.id)
+        .bind(id)
+        .bind(name)
+        .bind(state)
+        .execute(&mut admin)
+        .await?;
+        if password {
+            sqlx::query(
+                "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+                 VALUES ($1, $2, $3, 'password', '\\x00')",
+            )
+            .bind(self.a.id)
+            .bind(Uuid::new_v4())
+            .bind(id)
+            .execute(&mut admin)
+            .await?;
+        }
+        sqlx::query(
+            "INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
+             VALUES ($1, sha256(uuid_send($2)), $3, $2, $4, now() + interval '7 days')",
+        )
+        .bind(self.a.id)
+        .bind(id)
+        .bind(kind)
+        .bind(self.a.asha)
+        .execute(&mut admin)
+        .await?;
+        Ok(id)
+    }
+
+    /// Whose codes are live.
+    async fn live_codes(&self) -> Result<Vec<Uuid>, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        Ok(sqlx::query_scalar(
+            "SELECT i.principal_id FROM invitations i JOIN principals p ON p.id = i.principal_id \
+             WHERE i.org_id = $1 AND i.used_at IS NULL ORDER BY p.name",
+        )
+        .bind(self.a.id)
+        .fetch_all(&mut admin)
+        .await?)
+    }
+}
+
+/// A second-step code asks for the password. A change to methods without passwords uses it up, for good; an
+/// invitation and the code of a full reset stay.
+#[tokio::test]
+async fn a_change_to_methods_without_passwords_uses_up_the_second_step_codes() -> TestResult {
+    let world = World::new().await?;
+    let token = world.token(&world.a, TokenScope::Write).await?;
+    world.code_and_passkey(&world.a).await?;
+    let full = world.coded("full", "reset", false).await?;
+    let invited = world.coded("invited", "invite", false).await?;
+    let second = world.coded("second", "reset", true).await?;
+    let set = async |value: &str| {
+        let value = Some(json!({"value": value}));
+        let set = world
+            .call(&token, "PUT", "sign_in.methods", None, value)
+            .await?;
+        assert_eq!(set.status, StatusCode::OK, "{}", set.body);
+        world.live_codes().await
+    };
+    assert_eq!(
+        set("password_and_second_step").await?,
+        [full, invited, second]
+    );
+    assert_eq!(set("passkey_only").await?, [full, invited]);
+    assert_eq!(set("password_and_second_step").await?, [full, invited]);
+    Ok(())
+}
+
 /// The delete of an admin's only passkey is not committed yet when `passkey_only` is asked for: the change waits
 /// for it, sees the passkey gone and is refused.
 #[tokio::test]
