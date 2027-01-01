@@ -33,12 +33,12 @@
 //! ([`krishiv_platform_api::forwarded`]), with [`PUBLIC_TRUSTED_NETWORKS`] required beside it (the networks the
 //! proxies connect from); off by default, and the listener is not served behind a proxy without it.
 //!
-//! **Connections:** one replica opens up to 16 application, 8 + 8 cross-organization and position
+//! **Connections:** one replica opens up to 16 application, 16 + 16 cross-organization and position
 //! connections (the `LISTEN`s of the operations, the housekeeping, the outbox relay, the compute
-//! loop and the volumes' copy worker and, with a router domain, the router table hold up to 6 of
-//! the cross-organization 8), and one housekeeping connection (the records partitions, at start
-//! and in the hourly `records.partitions` work): 33. Size `max_connections` for that times the
-//! replicas.
+//! loop, the volumes' copy worker, the job scheduler's two loops and, with a router domain, the
+//! router table hold up to 8 of the cross-organization 16), and one housekeeping connection (the
+//! records partitions, at start and in the hourly `records.partitions` work): 49. Size
+//! `max_connections` for that times the replicas.
 //!
 //! **Sign-in and access:** the public router authenticates every request with identity's layer
 //! ([`krishiv_platform_identity::authn::authenticate`]: a session cookie or a bearer token gives the
@@ -93,10 +93,15 @@ use krishiv_platform_computes::statement_api::StatementEngine;
 use krishiv_platform_computes::wake_route::WakeApi;
 use krishiv_platform_identity::agent_sweep::SuspendedSessions;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
+use krishiv_platform_identity::org_mail::{OrgMailer, PasswordSealer};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
+use krishiv_platform_jobs::task_log::LogStore;
+use krishiv_platform_mail::Sender;
+use krishiv_platform_outbound::Rules;
 use krishiv_platform_records::queries::Queries;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
+use krishiv_platform_sandboxes::seams::Results;
 use krishiv_platform_store::migrate::Release;
 use krishiv_platform_store::queue::housekeeping::Work;
 use krishiv_platform_store::{Store, StoreError};
@@ -114,13 +119,14 @@ use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
 use crate::job_container::SandboxSlot;
 use crate::job_loops::JobLoops;
+use crate::mail_sealer::RootMailPasswords;
 use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::pipeline_checks::ComputeChecks;
 use crate::program_engine::{Assertions, ProgramEngine};
 use crate::result_shares::StatementShares;
 use crate::root_key::RootKeys;
-use crate::sandbox_loop::SandboxSettings;
+use crate::sandbox_loop::{SandboxSettings, Setup};
 use crate::seed_sealer::RootSeeds;
 use crate::table_loads;
 use crate::task_logs::VolumeLogs;
@@ -182,9 +188,10 @@ pub use started::Started;
 
 /// Connections of the application pool.
 const APP_CONNECTIONS: u32 = 16;
-/// Connections of each cross-organization pool: the housekeeping loop's, the outbox relay's and the operations'
-/// `LISTEN` hold one each for the life of the process; the jobs loops, once started here, hold two more.
-const XORG_CONNECTIONS: u32 = 8;
+/// Connections of each cross-organization pool. With every loop on, eight `LISTEN`s hold one each for the life of the
+/// process (the module documentation names them). The rest must be enough for the loops' transactions: a pool that
+/// the listeners fill lets no loop work again. A new listener raises this number with it.
+pub const XORG_CONNECTIONS: u32 = 16;
 /// How long a call waits for a pool's connection.
 pub(crate) const ACQUIRE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The limit on each database step of [`start`] (a connect has none of its own: a host that does not answer would
@@ -284,6 +291,8 @@ struct Routed {
     ingest: IngestService,
     /// The job loops' sandbox runner slot, filled when the sandbox manager starts.
     sandbox_slot: SandboxSlot,
+    /// Where the sandbox manager keeps the files of tasks.
+    task_results: Option<Arc<dyn Results>>,
 }
 
 /// Builds the start in three stages. Each has its own stack frame: as one function, the locals held while the routes
@@ -406,6 +415,17 @@ async fn prepare(
         Some(root_keys) => auth.with_seed_sealer(Arc::new(RootSeeds(Arc::clone(root_keys)))),
         None => auth,
     };
+    // An organization's emails go to its own mail server, under the same address policy as the OIDC client's calls.
+    let auth = auth.with_mailer(OrgMailer::new(
+        Sender::new(Rules {
+            egress: config.egress.clone(),
+            allow_http: false,
+        }),
+        root_keys.as_ref().map(|root_keys| {
+            Arc::new(RootMailPasswords(Arc::clone(root_keys))) as Arc<dyn PasswordSealer>
+        }),
+        config.mail.daily_limit,
+    ));
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
@@ -523,6 +543,8 @@ fn routes(
         None => pipelines,
     };
     let sandbox_slot = SandboxSlot::default();
+    let task_results = task_logs.clone().map(|logs| logs as Arc<dyn Results>);
+    let task_logs = task_logs.map(|logs| logs as Arc<dyn LogStore>);
     let job_loops = job_loops(
         store,
         engine_authority,
@@ -556,6 +578,7 @@ fn routes(
         alert_work,
         ingest,
         sandbox_slot,
+        task_results,
     }))
 }
 
@@ -608,6 +631,7 @@ async fn finish(
         alert_work,
         ingest,
         sandbox_slot,
+        task_results,
     } = *routed;
     end_stopped_installs(&store).await?;
     let samples = Samples::new(iceberg_state.clone(), bundle);
@@ -738,7 +762,11 @@ async fn finish(
             .and_then(|r| r.folder().map(std::path::Path::to_owned)),
         purge_files,
         signer,
-        sandbox_manager,
+        sandbox_manager: sandbox_manager.map(|(settings, clock)| Setup {
+            settings,
+            clock,
+            results: task_results,
+        }),
         ingest,
         admission: config.admission,
         sizes,

@@ -495,6 +495,16 @@
   .part > :global(.k-empty) {
     padding-top: 0;
   }
+  /* The sample-data button stands beside the main one, and what it says takes the row below. */
+  .part :global(.brief) {
+    display: contents;
+  }
+  .part :global(.brief > :not(.go)) {
+    flex: 1 0 100%;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0;
+  }
   .after {
     margin-top: 32px;
   }
@@ -506,10 +516,6 @@
   .after :global(.line) {
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  /* The words of these buttons end on the list's edge. */
-  .needs :global(.end) {
-    margin-right: -12px;
   }
   .grid :global(.db-panel-head h2 a) {
     color: inherit;

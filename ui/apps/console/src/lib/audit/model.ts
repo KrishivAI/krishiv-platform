@@ -5,6 +5,7 @@
 import type { components, operations } from "#lib/api/schema.gen.ts";
 import { type AuditFilters, type AuditTime, TEXT } from "#lib/audit/search.ts";
 import * as m from "#lib/i18n/gen/audit.ts";
+import { timeZone } from "#lib/i18n/runtime.svelte.ts";
 
 export * from "#lib/audit/search.ts";
 
@@ -16,7 +17,7 @@ export type AuditPage = { items: AuditEntry[]; next_page_token?: string | null }
 export const OUTCOMES = ["allowed", "denied", "failed"] as const;
 
 const HOUR = 3_600_000;
-const SPAN: Record<Exclude<AuditTime, "dates">, number> = {
+const SPAN: Record<Exclude<AuditTime, "dates" | "today">, number> = {
   "1h": HOUR,
   "24h": 24 * HOUR,
   "7d": 7 * 24 * HOUR,
@@ -25,14 +26,37 @@ const SPAN: Record<Exclude<AuditTime, "dates">, number> = {
 /** The most days one search may cover: calendar days, as 31 days last an hour longer when summer time ends. */
 const MAX_DAYS = 31;
 
+/** What the reader's clock shows at `at`, as if it were UTC. */
+function wall(at: number): number {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: timeZone(),
+    hourCycle: "h23",
+    year: "numeric",
+    month: "numeric",
+    day: "numeric",
+    hour: "numeric",
+    minute: "numeric",
+    second: "numeric",
+  }).formatToParts(at);
+  const n = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  return Date.UTC(n("year"), n("month") - 1, n("day"), n("hour"), n("minute"), n("second"));
+}
+
+/** The reader's calendar day of an instant: `2026-12-01`. */
+export const dayKey = (at: number): string => new Date(wall(at)).toISOString().slice(0, 10);
+
 /** The start of a day in the reader's zone, `plus` days later; NaN for a text that is no day. */
 function dayStart(day: string, plus = 0): number {
   const d = /^(\d{4})-(\d\d)-(\d\d)$/.exec(day);
   if (!d) return NaN;
-  return new Date(Number(d[1]), Number(d[2]) - 1, Number(d[3]) + plus).getTime();
+  const start = Date.UTC(Number(d[1]), Number(d[2]) - 1, Number(d[3]) + plus);
+  // The zone's distance from UTC may be another one at the day's start than at this first guess.
+  const guess = start - (wall(start) - start);
+  return start - (wall(guess) - guess);
 }
 
 function range(f: AuditFilters, asOf: number): { from: number; to: number } {
+  if (f.time === "today") return { from: dayStart(dayKey(asOf)), to: asOf };
   if (f.time !== "dates") return { from: asOf - SPAN[f.time], to: asOf };
   return { from: dayStart(f.from), to: Math.min(dayStart(f.to, 1), asOf) };
 }
@@ -57,30 +81,11 @@ export function paramsOf(f: AuditFilters, asOf: number) {
   };
 }
 
-/** The names the action field suggests: each action, and each start that covers more than one of them. */
-export function suggestions(actions: readonly { action: string }[]): string[] {
-  const starts = new Map<string, number>();
-  for (const { action } of actions) {
-    for (let i = action.indexOf("."); i >= 0; i = action.indexOf(".", i + 1)) {
-      const s = action.slice(0, i + 1);
-      starts.set(s, (starts.get(s) ?? 0) + 1);
-    }
-  }
-  const many = [...starts].filter(([, n]) => n > 1).map(([s]) => s);
-  return [...many, ...actions.map((a) => a.action)].sort();
-}
-
 export const partyName = (p: AuditParty): string => p.name || p.id;
 
 /** The name of what was acted on: the record's own, else today's name of a person or team, which records keep by id. */
 export const objectName = (e: AuditEntry, names: ReadonlyMap<string, string>): string =>
   e.object?.name || names.get(e.object?.id ?? "") || "";
-
-/** Who acted: the person, else what the platform or the engine did itself; a refused sign-in has nobody. */
-export function whoText(e: AuditEntry): string {
-  if (e.principal) return partyName(e.principal);
-  return e.outcome === "allowed" ? m.platform() : m.nobody();
-}
 
 export function outcomeText(outcome: string): string {
   if (outcome === "allowed") return m.outcomeAllowed();
@@ -88,23 +93,42 @@ export function outcomeText(outcome: string): string {
   return outcome === "failed" ? m.outcomeFailed() : outcome;
 }
 
-export function outcomeTone(outcome: string): string {
-  if (outcome === "allowed") return "k-badge--ok";
-  return outcome === "denied" ? "k-badge--warn" : outcome === "failed" ? "k-badge--err" : "";
-}
-
 export function timeText(iso: string, locale?: string, zone = false): string {
   const t = Date.parse(iso);
   if (!Number.isFinite(t)) return iso;
   return new Intl.DateTimeFormat(locale, {
+    timeZone: timeZone(),
     year: "numeric",
     month: "short",
     day: "numeric",
-    hour: "2-digit",
+    hour: "numeric",
     minute: "2-digit",
     second: "2-digit",
     ...(zone ? { timeZoneName: "short" } : {}),
   }).format(t);
+}
+
+const PROGRAMS = [
+  [/Edg\//, "Edge"],
+  [/OPR\//, "Opera"],
+  [/Firefox\//, "Firefox"],
+  [/Chrome\//, "Chrome"],
+  [/Safari\//, "Safari"],
+] as const;
+const SYSTEMS = [
+  [/iPhone|iPad/, "iOS"],
+  [/Android/, "Android"],
+  [/Windows/, "Windows"],
+  [/Mac OS X/, "macOS"],
+  [/Linux/, "Linux"],
+] as const;
+
+/** "Firefox on Linux" for a browser, the first word ("krishiv-cli/0.2.0") for another program. */
+export function programText(agent: string): string {
+  const program = PROGRAMS.find(([is]) => is.test(agent))?.[1];
+  if (!program) return agent.split(" ", 1)[0] ?? "";
+  const system = SYSTEMS.find(([is]) => is.test(agent))?.[1];
+  return system ? m.onSystem({ program, system }) : program;
 }
 
 /** Free JSON as text; "" when there is nothing in it. */

@@ -42,13 +42,14 @@ test("the first person sets up, signs in again and runs a query", async ({ page,
   await expect(page.getByRole("heading", { level: 1 })).toHaveText(HOME);
 
   await page.goto(`${home}/sql`);
-  await expect(
-    page.getByRole("toolbar", { name: "Query actions" }).getByRole("button", { name: /default/ }),
-  ).toBeVisible();
+  // The page names the compute that the query will use: a link while there is one, a picker while there are more.
+  await expect(page.getByRole("main").getByLabel(/^Compute: default, /)).toBeVisible();
   await page.getByRole("textbox", { name: "SQL statement" }).click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.insertText("SELECT id, id * 2 AS twice FROM range(3) ORDER BY id");
+  const sent = page.waitForRequest((r) => r.method() === "POST" && new URL(r.url()).pathname.endsWith("/statements"));
   await page.keyboard.press("ControlOrMeta+Enter");
+  expect((await sent).postDataJSON()).toMatchObject({ compute: "default" });
   const grid = page.getByRole("region", { name: "Result rows" });
   await expect(grid.getByRole("row")).toHaveCount(4, { timeout: 180_000 });
   await expect(grid.getByRole("row").nth(3).getByRole("cell").filter({ hasText: /^4$/ })).toHaveCount(1);

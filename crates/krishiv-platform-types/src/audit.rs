@@ -617,6 +617,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("operation.cancel", &["cancel_operation"], STATE),
     each("org_grant.create", &["add_org_grants"]),
     each("org_grant.delete", &["remove_org_grants"]),
+    action("org_mail.delete", &["delete_org_mail"]),
+    action("org_mail.set", &["set_org_mail"]),
+    action("org_mail.test", &["test_org_mail"]),
     changing("org_operation.cancel", &["cancel_org_operation"], STATE),
     action("org_role_binding.set", &["set_org_role_binding"]),
     action("org_setting.set", &["set_org_setting"]),
@@ -636,6 +639,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reset_credentials", &["reset_person_credentials"]),
     action("person.reset_second_step", &["reset_person_second_step"]),
     action("person.update", &["update_person"]),
+    action("pipeline.confirm_stopped", &[]),
     action("pipeline.create", &["create_pipeline"]),
     action("pipeline.delete", &["delete_pipeline"]),
     action(

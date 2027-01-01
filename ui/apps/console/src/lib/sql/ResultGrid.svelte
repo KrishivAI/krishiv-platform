@@ -10,7 +10,7 @@
   import { untrack } from "svelte";
   import * as m from "#lib/i18n/gen/sql.ts";
   import { px } from "./cssom.ts";
-  import { cellText, columnWidth, isNumeric, type Cell, type ResultColumn } from "./model.ts";
+  import { cellText, columnWidth, isNumeric, numberText, type Cell, type ResultColumn } from "./model.ts";
 
   let {
     columns,
@@ -27,8 +27,7 @@
     rowCount?: number;
   } = $props();
 
-  const ROW_H = 33; // --row-h-compact plus the bottom border, fixed by .sqlx-grid td
-  const RN_W = 64;
+  const ROW_H = 40; // fixed by .sqlx-grid td
 
   let scroller = $state<HTMLDivElement>();
   const widths = $derived(columns.map(columnWidth));
@@ -69,7 +68,7 @@
   const padBottom = $derived($rowV.getTotalSize() - (vRows.at(-1)?.end ?? 0));
   const padLeft = $derived(vCols[0]?.start ?? 0);
   const padRight = $derived($colV.getTotalSize() - (vCols.at(-1)?.end ?? 0));
-  const tableWidth = $derived(RN_W + $colV.getTotalSize());
+  const tableWidth = $derived($colV.getTotalSize());
 
   $effect(() => {
     const last = vRows.at(-1)?.index;
@@ -84,24 +83,22 @@
     class="k-grid sqlx-grid"
     {@attach px("width", tableWidth)}
     aria-rowcount={rowCount === -1 ? -1 : (rowCount ?? rows.length) + 1}
-    aria-colcount={columns.length + 1}
+    aria-colcount={columns.length}
   >
     <thead>
       <tr aria-rowindex={1}>
-        <th class="rn" scope="col" {@attach px("width", RN_W)} aria-colindex={1}>{m.rowNumber()}</th>
         {#if padLeft > 0}<th class="pad" {@attach px("width", padLeft)} aria-hidden="true"></th>{/if}
         {#each vCols as c (c.key)}
           {@const col = columns[c.index]}
           {#if col}
             <th
-              class="has-ty"
               class:num={isNumeric(col.type)}
               scope="col"
               {@attach px("width", c.size)}
-              aria-colindex={c.index + 2}
-              title={col.name}
+              aria-colindex={c.index + 1}
+              title={`${col.name} ${col.type}`}
             >
-              <span class="nm">{col.name}</span><span class="ty">{col.type}</span>
+              <span class="nm">{col.name}</span>
             </th>
           {/if}
         {/each}
@@ -113,13 +110,14 @@
       {#each vRows as r (r.key)}
         {@const row = rows[r.index]}
         <tr aria-rowindex={r.index + 2}>
-          <td class="rn" aria-colindex={1}>{r.index + 1}</td>
           {#if padLeft > 0}<td class="pad" aria-hidden="true"></td>{/if}
           {#each vCols as c (c.key)}
             {@const col = columns[c.index]}
             {@const text = cellText(row?.[c.index])}
-            <td class:num={col ? isNumeric(col.type) : false} aria-colindex={c.index + 2}>
-              {#if text === null}<span class="nul">{m.nullValue()}</span>{:else}{text}{/if}
+            <td class:num={col ? isNumeric(col.type) : false} aria-colindex={c.index + 1}>
+              {#if text === null}<span class="nul">
+                  {m.nullValue()}
+                </span>{:else if col && isNumeric(col.type)}{numberText(text, col.name)}{:else}{text}{/if}
             </td>
           {/each}
           {#if padRight > 0}<td class="pad" aria-hidden="true"></td>{/if}

@@ -31,10 +31,12 @@ use axum::response::{IntoResponse, Response};
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
 
 use crate::audited::Recorder;
-use crate::caller::{Caller, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
+use crate::caller::{Caller, CallerSession, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
 use crate::denials::Denials;
 use crate::respond::{HttpError, answered_error};
-use crate::route::{Audit, Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, Stage};
+use crate::route::{
+    Audit, Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, SESSION_REQUIRED, Stage,
+};
 
 /// The future an [`AccessCheck`] answers with.
 pub type CheckFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send + 'a>>;
@@ -215,6 +217,10 @@ pub(crate) async fn gate(
     if let Err(refused) = decided {
         return refuse(denials, &recorder, recorded, &params, refused).await;
     }
+    // Here and not only in the handler: a stored answer under an `Idempotency-Key` is sent without the handler.
+    if gate.entry.session_only && request.extensions().get::<CallerSession>().is_none() {
+        return refuse(denials, &recorder, recorded, &params, session_required()).await;
+    }
     let response = next.run(request).await;
     let recorded_by_handler =
         |e: &ApiError| e.code() == ErrorCode::PermissionDenied && gate.entry.records_own_denials;
@@ -229,6 +235,16 @@ pub(crate) async fn gate(
         Ok(()) => response,
         Err(unrecorded) => HttpError(unrecorded).into_response(),
     }
+}
+
+/// The refusal of a token where only a console session is served.
+#[must_use]
+pub fn session_required() -> ApiError {
+    ApiError::new(
+        ErrorCode::PermissionDenied,
+        "Do this in Krishiv in your browser; a token cannot.",
+    )
+    .with_class(SESSION_REQUIRED, None)
 }
 
 /// Why `cap` does not cover `entry` (its `verb` on `resource_kind`, the path's `params`); `None` when it does. The gate

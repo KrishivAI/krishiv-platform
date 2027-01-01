@@ -43,19 +43,32 @@ export const RANGES = { idle: [15, 43_200], token: [1, LIFETIME_CEILING] } as co
 /** The idle times offered, in minutes: 1, 8 and 12 hours, 1 and 7 days. A session ends after 7 days whatever is set. */
 export const IDLE_CHOICES = [60, 480, 720, 1440, 10_080] as const;
 
-/** The idle times to choose from, in order: those offered and the one set, which an API call may have put between. */
-export function idleChoices(set: string): number[] {
-  const parsed = parse("idle", set);
-  const all = new Set<number>(IDLE_CHOICES);
+/** The longest lifetimes of a token offered, in days. */
+export const TOKEN_CHOICES = [30, 90, 365] as const;
+
+/** What a field offers, in order: its choices and the one set, which an API call may have put between. */
+function choices(field: "idle" | "token", offered: readonly number[], set: string): number[] {
+  const parsed = parse(field, set);
+  const all = new Set<number>(offered);
   if (parsed.ok) all.add(Number(parsed.value));
   return [...all].sort((a, b) => a - b);
 }
+export const idleChoices = (set: string) => choices("idle", IDLE_CHOICES, set);
+export const tokenChoices = (set: string) => choices("token", TOKEN_CHOICES, set);
 
-/** A number of minutes in the largest unit that says it whole. */
+/** A number of minutes without use, in the largest unit that says it whole; one day as its hours. */
 export function idleWord(minutes: number): string {
-  if (minutes % 1440 === 0) return m.days({ count: minutes / 1440 });
-  if (minutes % 60 === 0) return m.hours({ count: minutes / 60 });
-  return m.minutes({ count: minutes });
+  let time = m.minutes({ count: minutes });
+  if (minutes % 60 === 0) time = m.hours({ count: minutes / 60 });
+  if (minutes > 1440 && minutes % 1440 === 0) time = m.days({ count: minutes / 1440 });
+  return m.without({ time });
+}
+
+/** What a password asks for next, as the line under that way: the steps people may use, recovery codes apart. */
+export function secondStepLine(steps: readonly string[]): string {
+  const passkey = steps.includes("passkey");
+  if (steps.includes("totp")) return passkey ? m.lineBoth() : m.lineApp();
+  return passkey ? m.linePasskeyStep() : "";
 }
 
 /** A setting's value as its field shows it. */

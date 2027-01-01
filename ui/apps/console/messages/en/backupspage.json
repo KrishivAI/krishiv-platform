@@ -1,0 +1,16 @@
+{
+  "title": "Backups",
+  "help": "A backup is an encrypted copy of this install's database. It does not hold the files of tables and volumes (turn on versioning at the object store, or copy it), the recovery kit, the computes' local disks or the database roles' passwords. A managed PostgreSQL may need its provider's own backups.",
+  "views": "Backups and restore",
+  "restoreTab": "Restore",
+  "systemHealth": "System",
+  "more": "Show more backups",
+  "enabled": "Make backups on a schedule",
+  "keep": "Backups to keep",
+  "target": "Where backups are kept",
+  "failed": "The schedule was not saved: {reason}",
+  "stale": "Someone else changed the schedule after you opened it. It is now: {theirs}. Save again to replace theirs.",
+  "listLabel": "Backups, newest first",
+  "tested": "test restore {time}",
+  "took": "took {time}"
+}

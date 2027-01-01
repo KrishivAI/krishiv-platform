@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Teams of the organization (wireframes teams.html and team.html): the list's search, the workspace roles a
-// team holds, a member's kind, who may still be added, and the reads.
+// Teams of the organization : the list's search, a member's kind, who may still be added, and the reads.
 import type { components } from "#lib/api/schema.gen.ts";
 import { api, ApiError, body } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/teams.ts";
-import { roleWord } from "#lib/people/state.ts";
 import type { Person } from "#lib/people/state.ts";
 import { keys } from "#lib/query.ts";
 
@@ -16,18 +14,6 @@ export type Member = components["schemas"]["Member"];
 export function filterTeams(teams: readonly Team[], search: string): Team[] {
   const q = search.trim().toLocaleLowerCase();
   return q === "" ? [...teams] : teams.filter((t) => t.name.toLocaleLowerCase().includes(q));
-}
-
-/** The team's workspaces, one `workspace: role` each (direct memberships, the strongest role bound to the team),
- * by workspace name; the role alone where workspaces are not `named`. The id is the workspace's: two can have the
- * same text. */
-export function workspaceRoles(t: Team, named = true): { id: string; text: string }[] {
-  return [...t.workspaces]
-    .sort((a, b) => a.name.localeCompare(b.name))
-    .map((w) => ({
-      id: w.id,
-      text: named ? m.workspaceRole({ workspace: w.name, role: roleWord(w.role) }) : roleWord(w.role),
-    }));
 }
 
 /** A member's kind as the page says it; a kind the console does not know yet as the server wrote it. */
@@ -48,9 +34,13 @@ export function addable(people: readonly Person[], members: readonly Member[]): 
     .sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/** The server's rule for a name (`resource_name_key`), without the names it keeps for itself. */
+const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,62}$/;
+
 /** A team name: trimmed; the reason it cannot be sent, or `undefined`. */
 export function nameProblem(name: string): string | undefined {
   if (name.trim() === "") return m.nameRequired();
+  if (!NAME.test(name.trim())) return m.nameInvalid();
   return undefined;
 }
 

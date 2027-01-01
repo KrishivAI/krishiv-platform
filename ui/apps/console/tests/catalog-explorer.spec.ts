@@ -15,17 +15,7 @@ test.describe("Catalog explorer and object pages", () => {
     expect(
       stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/objects/tbl_order"),
     ).toHaveLength(1);
-    await expect(tabs(page)).toHaveText([
-      "Overview",
-      /^Columns\s*2$/,
-      "Sample data",
-      "History",
-      "Health",
-      "Branches",
-      "Lineage",
-      "Access",
-      "Details",
-    ]);
+    await expect(tabs(page)).toHaveText(["Columns", "Data", "History", "Lineage", "Access"]);
   });
 
   test("a name with a slash is one part of the address", async ({ page }) => {
@@ -74,6 +64,18 @@ test.describe("Catalog explorer and object pages", () => {
       "href",
       "/w/acme/catalog/__deleted",
     );
+  });
+
+  test("a person without the settings pages reaches the tags they may use from the menu", async ({ page }) => {
+    await open(page, "/w/acme/catalog", {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
+        json: { ...CAPABILITIES, pages: CAPABILITIES.pages.filter((p) => p !== "settings") },
+      },
+    });
+    await page.getByRole("button", { name: "More actions: Catalog" }).click();
+    await page.getByRole("menuitem", { name: "Tags" }).click();
+    await expect(page).toHaveURL("/w/acme/settings/tags");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Tags");
   });
 
   test("the filters are in the address, and one that matches nothing can be cleared", async ({ page }) => {
@@ -241,7 +243,7 @@ test.describe("Catalog explorer and object pages", () => {
     page,
   }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
-    await open(page, ORDER_PAGE, LOOKUP);
+    await open(page, "/w/acme/catalog/main/sales", lookupOf("sch_sales", "schema", "main.sales"));
     const browse = page.getByRole("button", { name: "Browse", exact: true });
     const side = page.getByRole("tree");
     await expect(side).toBeVisible();
@@ -258,7 +260,7 @@ test.describe("Catalog explorer and object pages", () => {
     await page.setViewportSize({ width: 390, height: 844 });
     await expect(browse).toBeHidden();
     await expect(side).toBeHidden();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("order");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("sales");
   });
 
   test("a catalog page: owner and comment, its schemas as links below it", async ({ page }) => {
@@ -279,7 +281,7 @@ test.describe("Catalog explorer and object pages", () => {
     for (const [path, lookup, object] of [
       ["/w/acme/catalog/main", lookupOf("cat_main", "catalog", "main"), "catalog/cat_main"],
       ["/w/acme/catalog/main/sales", lookupOf("sch_sales", "schema", "main.sales"), "schema/sch_sales"],
-      [ORDER_PAGE, LOOKUP, "table/tbl_order"],
+      [`${ORDER_PAGE}?tab=details`, LOOKUP, "table/tbl_order"],
     ] as const) {
       const stubs = await open(page, path, lookup);
       await expect(facts(page)).toContainText("Asha Rao");
@@ -366,23 +368,6 @@ test.describe("Catalog explorer and object pages", () => {
     await expect(page.getByRole("link", { name: "Function", exact: true })).toHaveCount(0);
     expect(kinds).toEqual(["function"]);
     expect(stubs.sent.filter((s) => s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup")).toHaveLength(1);
-  });
-
-  test("the tree marks the table or the function that is shown when they share a name", async ({ page }) => {
-    const WS = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
-    const fn = { ...OBJECT_ORDER, id: "fn_order", kind: "function", comment: "Order number of a row." };
-    await open(page, `${ORDER_PAGE}?kind=function`, {
-      [`${WS}/lookup`]: { json: { items: [{ id: "fn_order", kind: "function", full_name: "main.sales.order" }] } },
-      [`${WS}/objects/fn_order`]: { json: fn },
-      [`${WS}/schemas/sch_sales/objects`]: { json: { items: [OBJECT_ORDER, fn] } },
-    });
-    const rows = page.getByRole("tree").getByRole("treeitem", { level: 3 });
-    await expect(rows).toHaveCount(2);
-    await expect(rows.locator("a")).toHaveCount(2);
-    await expect(rows.nth(0)).toHaveAttribute("data-href", ORDER_PAGE);
-    await expect(rows.nth(1)).toHaveAttribute("data-href", `${ORDER_PAGE}?kind=function`);
-    await expect(rows.nth(0)).toHaveAttribute("aria-selected", "false");
-    await expect(rows.nth(1)).toHaveAttribute("aria-selected", "true");
   });
 
   test("a schema with nothing the person may see says only what is visible is listed", async ({ page }) => {

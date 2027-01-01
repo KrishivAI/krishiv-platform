@@ -73,6 +73,7 @@ export const keys = {
   reads: (ws: string, object: string) => ["w", ws, "grant", object, "~read"] as const,
   // `workspace_setting` and `workspace`: the subject types of `workspace_setting.set` and
   // `workspace.renamed`, for the settings page.
+  agentSettings: (ws: string) => ["w", ws, "agent_settings"] as const,
   settings: (ws: string) => ["w", ws, "workspace_setting", "list"] as const,
   workspaceOne: (ws: string) => ["w", ws, "workspace", "one"] as const,
   health: (ws: string) => ["w", ws, "health"] as const,

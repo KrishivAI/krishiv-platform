@@ -8,12 +8,16 @@ import { keys } from "#lib/query.ts";
 import type { ResultPage, Statement } from "./model.ts";
 import { isTerminal } from "./statement.ts";
 
+/** The value of a `:name`; `null` is SQL's NULL of that type. */
+type Value = { value: string | number | boolean | null; type: string };
+
 /** Read a running statement's state this often. */
 export const POLL_MS = 2_000;
 
 /**
  * Runs `text`. `key`, when given, is the Idempotency-Key: a retry of the same statement passes its first one. `tag`,
- * when not blank, is the query's tag. `readOnly`: the server refuses it when it would change anything.
+ * when not blank, is the query's tag. `parameters` are the values of its `:name`s. `readOnly`: the server refuses it
+ * when it would change anything.
  */
 export async function runStatement(
   ws: string,
@@ -24,7 +28,7 @@ export async function runStatement(
     tag,
     parameters,
     readOnly = false,
-  }: { key?: string; tag?: string | undefined; parameters?: Record<string, unknown>; readOnly?: boolean } = {},
+  }: { key?: string; tag?: string | undefined; parameters?: Record<string, Value>; readOnly?: boolean } = {},
 ): Promise<Statement> {
   const query_tag = tag?.trim();
   const named = parameters && Object.keys(parameters).length > 0;

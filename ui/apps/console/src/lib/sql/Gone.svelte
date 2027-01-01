@@ -35,6 +35,7 @@
         : m.cancelledBody()}
     </span>
   </p>
+  {#if actions}<div class="sqlx-strip">{@render actions()}</div>{/if}
 {:else if what === "next" || what === "unread"}
   <p class="sqlx-note" role="alert">
     {what === "next" ? m.pageGone() : m.pageFailed()}

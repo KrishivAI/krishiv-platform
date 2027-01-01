@@ -26,7 +26,7 @@
     editor: string;
     /** The page has a main button of its own. */
     quiet?: boolean;
-    /** Among other buttons, in a row that wraps. */
+    /** Among Home's other buttons, in a row that wraps: Home has the styles. */
     brief?: boolean;
   } = $props();
 
@@ -86,15 +86,3 @@
     <p><a href={editor}>{m.queryEditor()}</a></p>
   {/if}
 </section>
-
-<style>
-  .brief {
-    display: contents;
-  }
-  .brief > :global(:not(.go)) {
-    flex: 1 0 100%;
-    min-width: 0;
-    max-width: 100%;
-    margin: 0;
-  }
-</style>
