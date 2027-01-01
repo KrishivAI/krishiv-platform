@@ -65,9 +65,14 @@
     if (job.error instanceof ApiError && job.error.status === 404) ongone();
   });
   const client = useQueryClient();
+  /** That page's address has the workspace's name, or its id when the link was followed before the first read. */
+  const readLast = () =>
+    [ws, own ?? ws]
+      .map((at) => client.getQueryState<Job | null>(jobKeys.job(at, id)))
+      .reduce((a, b) => ((b?.dataUpdatedAt ?? 0) > (a?.dataUpdatedAt ?? 0) ? b : a))?.data;
   const text = $derived.by(() => {
     // Until it is read, and when it cannot be: what the job's page read last.
-    const now = job.data === undefined ? client.getQueryData<Job | null>(jobKeys.job(ws, id)) : job.data;
+    const now = job.data === undefined ? readLast() : job.data;
     if (!now) return repeatText(made.expression, locale());
     if (now.paused) return m.jobPaused();
     const expression = now.definition.triggers?.[0]?.expression;
