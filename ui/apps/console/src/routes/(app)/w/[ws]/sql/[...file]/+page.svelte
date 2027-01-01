@@ -119,6 +119,8 @@
     draftAsked,
     draftTurn,
     changeJobsMade,
+    forgetJobOfQuery,
+    jobOfQuery,
     draftValues,
     endDraft,
     givenValues,
@@ -307,10 +309,15 @@
   // The jobs made here, by the path of the query they were made from.
   let jobs = $derived(jobsMade(person, ws));
   $effect(() => onJobsMade(() => (jobs = jobsMade(person, ws))));
-  const made = $derived(jobs[file]);
+  const idOf = (w: string, path: string): string | undefined => ids[`${w}\n${path}`];
+  // A saved query has its job also where its workspace got another name since.
+  const made = $derived(jobs[file] ?? jobOfQuery(person, idOf(ws, file)));
+  function jobGone(gone: Made): void {
+    changeJobs(ws, (held) => withoutJob(held, file));
+    if (gone.query) forgetJobOfQuery(person, gone.query);
+  }
   const changeJobs = (w: string, change: (held: Jobs) => Jobs): void => changeJobsMade(person, w, change);
 
-  const idOf = (w: string, path: string): string | undefined => ids[`${w}\n${path}`];
   /** What a query's values are kept under in `givenValues`: a file has no id. */
   const valuesKey = (w: string, path: string): string => idOf(w, path) ?? `${w}\n${path}`;
 
@@ -614,6 +621,8 @@
     ids[`${w}\n${path}`] = found.id;
     // The job of a query that had this name before runs that one's text.
     if ((jobsMade(person, w)[path]?.query ?? found.id) !== found.id) changeJobs(w, (held) => withoutJob(held, path));
+    // By its id the query has one from before its workspace got this name.
+    else if (w === ws) jobs = jobsMade(person, w);
     const { parameters } = readText(found.document);
     let values: QueryValues | undefined;
     if (parameters.length > 0) {
@@ -1186,7 +1195,7 @@
 {#snippet job(made: Made)}
   <Lazy load={() => import("#lib/sql/ScheduledJob.svelte")}>
     {#snippet children(ScheduledJob)}
-      <ScheduledJob {ws} {made} ongone={() => changeJobs(ws, (held) => withoutJob(held, file))} />
+      <ScheduledJob {ws} {made} ongone={() => jobGone(made)} />
     {/snippet}
   </Lazy>
 {/snippet}

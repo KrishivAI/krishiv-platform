@@ -5,6 +5,8 @@ import { personIs } from "#lib/person.ts";
 import {
   addToDraft,
   changeJobsMade,
+  forgetJobOfQuery,
+  jobOfQuery,
   draftJobs,
   drafts,
   draftTurn,
@@ -147,6 +149,15 @@ it("jobs the browser's storage does not take are known while the console is open
   expect(jobsMade("asha", "kappa")).toEqual({ "query:one": one, [DRAFT]: two });
   expect(jobsMade("asha", "other")).toEqual({});
   expect(heard).toBe(2);
+  // By the query's id it is known in whatever workspace's name the query shows.
+  expect(jobOfQuery("asha", "q1")).toEqual(one);
+  expect(jobOfQuery("asha", "q2")).toBeUndefined();
+  expect(jobOfQuery("asha", undefined)).toBeUndefined();
+  changeJobsMade("asha", "mu", (held) => withJob(held, "query:three", { ...one, job: "job_3", query: "q3" }));
+  forgetJobOfQuery("asha", "q3");
+  changeJobsMade("asha", "mu", (held) => held);
+  expect(jobOfQuery("asha", "q3")).toBeUndefined();
+  expect(jobOfQuery("ben", "q1")).toBeUndefined();
   // The new query ended: its job is not of the next one.
   endDraft("kappa");
   expect(jobsMade("asha", "kappa")).toEqual({ "query:one": one });
