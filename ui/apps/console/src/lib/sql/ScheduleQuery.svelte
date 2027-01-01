@@ -11,7 +11,7 @@
   import { nameParts, lookupQuery } from "#lib/catalog/objects.ts";
   import { qualified } from "#lib/catalog/names.ts";
   import { REST_MS, searchQuery } from "#lib/catalog/namesearch.ts";
-  import { savingTo } from "#lib/computes/saving.ts";
+  import { NotKnown, pinnedTo } from "#lib/computes/saving.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import ComputeSelect from "#lib/jobs/ComputeSelect.svelte";
   import {
@@ -57,15 +57,13 @@
   const id = $props.id();
   const client = useQueryClient();
   // The workspace the window was opened in: the job goes there, also when another one has the name by the save.
-  const idIn = savingTo();
   let pinned = $state<string>();
-  // The save asks again when this fails.
-  $effect(
-    () =>
-      void idIn(ws)
-        .then((id) => (pinned = id))
-        .catch(() => undefined),
-  );
+  // svelte-ignore state_referenced_locally
+  const idIn = pinnedTo(ws);
+  // svelte-ignore state_referenced_locally
+  void idIn(ws)
+    .then((id) => (pinned = id))
+    .catch(() => undefined);
   /** Where the lists are read from: what they offer must be there when the job runs. */
   const from = $derived(pinned ?? ws);
   const here = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
@@ -180,6 +178,7 @@
     const other = Object.entries(problems).find(([at]) => !SHOWN.has(at));
     if (other) return other[1];
     if (!create.isError || create.error instanceof NoSuchTable || Object.keys(server).length > 0) return "";
+    if (create.error instanceof NotKnown) return m.scheduleWhere();
     return error?.status === 403 ? m.scheduleRefused() : (error?.body?.message ?? m.scheduleFailed());
   });
 

@@ -382,6 +382,28 @@ servedTest("a request changed after an answer that was refused gives only what i
   expect((await approve).postDataJSON()).toEqual({ verbs: ["READ"] });
 });
 
+servedTest("once a request was seen changed, the one answered before does not come back", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: { status: 409, json: ERROR("KRISHIV_CONFLICT") },
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  pages[`GET ${REQUESTS}`] = { json: { items: [], truncated: true } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(side.getByRole("alert")).toContainText("The answer was not sent");
+  const now = { ...asked("arq_1", "notebook/nb_health", "fleet-health", ["READ"]), version: 2 };
+  pages[`GET ${REQUESTS}`] = { json: { items: [now] } };
+  await back();
+  await expect(side).not.toContainText("Run fleet-health");
+  // The next read does not reach it.
+  pages[`GET ${REQUESTS}`] = { json: { items: [], truncated: true } };
+  await back();
+  await expect(row(page, "Ravi Shah asks to read fleet-health")).toHaveCount(0);
+  await expect(side).not.toContainText("Run fleet-health");
+  await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
+});
+
 servedTest(
   "a refusal of a request that is still open keeps both answers, with what the server says",
   async ({ page }) => {

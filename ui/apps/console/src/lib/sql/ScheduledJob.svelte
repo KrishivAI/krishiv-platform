@@ -21,10 +21,24 @@
       // Under the page's own name for the workspace, so what the job's pages change is read again here.
       queryKey: [...jobKeys.job(ws, made.job), at],
       queryFn: async (of: Parameters<ReturnType<typeof jobQuery>["queryFn"]>[0]) => {
-        const read = await jobQuery(at, made.job).queryFn(of);
         // The address says the name as long as it is this workspace's.
-        const now = await workspaceIds.idOf(ws).catch(() => undefined);
-        return read && { ...read, at: made.ws === undefined || now === made.ws ? ws : made.ws };
+        const named = async () => (await workspaceIds.idOf(ws).catch(() => undefined)) === made.ws;
+        const read = await jobQuery(at, made.job)
+          .queryFn(of)
+          .catch(async (e: unknown) => {
+            // What may no longer be read was read by that name too, on the job's own pages.
+            if (at !== ws && e instanceof ApiError && [403, 404].includes(e.status) && (await named())) {
+              const { client, queryKey } = of;
+              const gone = await import("#lib/jobs/unlist.ts");
+              // Once this read has ended, as `orGone` does.
+              setTimeout(() => {
+                if (e.status === 403) gone.forgetAll(client, ws, true, queryKey);
+                else void gone.unlist(client, ws, made.job, made.job);
+              });
+            }
+            throw e;
+          });
+        return read && { ...read, at: made.ws === undefined || (await named()) ? ws : made.ws };
       },
       retry: false,
       // The job's own page changes what it read under its own key, not this: it is read each time the query shows.

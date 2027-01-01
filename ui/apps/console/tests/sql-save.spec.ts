@@ -786,6 +786,87 @@ for (const when of ["made before", "answered after"]) {
   });
 }
 
+for (const what of ["Save", "Schedule"] as const) {
+  test(`${what} sends nothing when it could not be learnt whose the workspace's name is`, async ({ page }) => {
+    const stubs = await stubApi(page, { ...SCHEDULING });
+    await page.clock.setFixedTime(new Date(NOW));
+    await statements(page, {});
+    await savedQueries(page, {});
+    await page.goto("/w/acme/sql");
+    await typeSql(page, SQL);
+    // A name is looked up anew after a 404, and that look-up fails.
+    const gone = (url: URL) => url.pathname === `${WS}/statements`;
+    await page.route(gone, (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
+    );
+    let fails = true;
+    let asked = 0;
+    await page.route(
+      (url) => url.pathname === "/api/v1/org/workspaces",
+      (route) => {
+        asked++;
+        return fails
+          ? route.fulfill({ status: 400, json: { error: { code: "internal", message: "no" } } })
+          : route.fallback();
+      },
+    );
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    const refused = page.waitForResponse((r) => gone(new URL(r.url())) && r.status() === 404);
+    await actions(page).getByRole("button", { name: "Run", exact: true }).click();
+    await refused;
+    const open = actions(page).getByRole("button", { name: what, exact: true });
+    await open.click();
+    const dialog = page.getByRole("dialog");
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+    if (what === "Schedule") await dialog.getByRole("radio", { name: "Only check" }).check();
+    const go = dialog.locator("footer .k-btn--primary");
+    const posts = () => stubs.sent.filter((s) => s.method === "POST" && /\/(jobs|saved-queries)$/.test(s.path)).length;
+    await go.click();
+    await expect(dialog.getByRole("alert")).toContainText("the console could not check where");
+    // By now the name can be another workspace's: this window does not ask again.
+    fails = false;
+    await go.click();
+    await expect(dialog.getByRole("alert")).toContainText("the console could not check where");
+    await settle(page);
+    expect(posts()).toBe(0);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await open.click();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+  });
+}
+
+test("a job that is gone leaves the list of jobs read before too", async ({ page }) => {
+  const JOBS = `GET ${WS}/jobs`;
+  const job = (SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: object }).json;
+  const answers: Overrides = { ...SCHEDULING, [JOBS]: { json: { items: [job] } } };
+  await stubApi(page, answers);
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await expect(page.getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+  await followLink(page, "/w/acme/jobs");
+  const listed = page.locator("main").getByText(NAME).first();
+  await expect(listed).toBeVisible();
+  answers[`GET ${WS}/jobs/job_1`] = {
+    status: 404,
+    json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } },
+  };
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect(actions(page).getByRole("button", { name: "Schedule" })).toBeVisible();
+  // The list cannot be read again: what was read before is all there is.
+  const list = await hold(page, "GET", `${WS}/jobs`);
+  await followLink(page, "/w/acme/jobs");
+  await settle(page);
+  await expect(listed).toHaveCount(0);
+  list.answer();
+});
+
 test("a schedule is not made when no workspace has the name of the page", async ({ page }) => {
   const stubs = await stubApi(page, { ...SCHEDULING });
   await page.clock.setFixedTime(new Date(NOW));
