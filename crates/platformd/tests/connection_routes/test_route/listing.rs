@@ -135,6 +135,8 @@ async fn one_read_of_the_database_answers_everyone_with_what_they_may_see() -> T
     let some = w.get(w.other, &tables).await?;
     assert_eq!(names(&some), ["orders"]);
     assert_eq!(some.body["items"][0]["id"], "orders");
+    // That tables were left out is for whoever sees them all.
+    assert_eq!(some.body["truncated"], false);
     for (schema, seen) in [("a_b", &["t"][..]), ("axb", &[]), ("x%2Fy%252Fz", &[])] {
         let some = w
             .get(w.other, &format!("{schemas}/{schema}/tables"))
@@ -262,6 +264,65 @@ async fn a_failure_is_told_in_words_and_a_refresh_reads_again() -> TestResult {
     // A managed catalog has no tables by name.
     let tables = format!("catalogs/{}/schemas/sales/tables", b.w.catalog);
     assert_eq!(b.w.get(b.w.boss, &tables).await?.status, 400);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_connection_and_a_workspace_have_so_many_listings() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let (id, schemas) = (catalog_id(&path)?, format!("{path}/schemas"));
+    let (read, served) = tokio::join!(b.w.get(b.w.maker, &schemas), b.serve(database()));
+    served?;
+    assert_eq!(read?.status, 200);
+
+    // Four that wait over the connection, each of a generation of its own.
+    let mut admin = b.w.db.connect_admin().await?;
+    let more = "INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, \
+                secret_id, secret_version, connection_version, state, deadline, ended_at, created_by, \
+                catalog_id, generation) \
+                SELECT t.org_id, t.workspace_id, gen_random_uuid(), t.connection_id, t.kind, t.options, t.slot, \
+                t.secret_id, t.secret_version, t.connection_version, $2, now() + interval '10 seconds', \
+                CASE WHEN $2 = 'done' THEN now() END, t.created_by, t.catalog_id, 100 + n \
+                FROM connection_tasks t, generate_series(1, $3) n WHERE t.catalog_id = $1 AND t.generation = 1";
+    for (state, count) in [("queued", 4), ("done", 15)] {
+        sqlx::query(more)
+            .bind(id)
+            .bind(state)
+            .bind(count)
+            .execute(&mut admin)
+            .await?;
+    }
+    // What is kept is answered still.
+    assert_eq!(b.w.get(b.w.maker, &schemas).await?.status, 200);
+    b.edit(
+        "UPDATE catalogs SET generation = generation + 1 WHERE id = $1",
+        id,
+    )
+    .await?;
+    for (ended, words) in [(false, "waiting"), (true, "within a minute")] {
+        if ended {
+            b.edit(
+                "UPDATE connection_tasks SET state = 'done', ended_at = now() \
+                 WHERE catalog_id = $1 AND state = 'queued'",
+                id,
+            )
+            .await?;
+        }
+        let refused = b.w.get(b.w.maker, &schemas).await?;
+        assert_eq!(code(&refused), (429, "rate_limited"));
+        assert!(refused.body.to_string().contains(words), "{}", refused.body);
+    }
+    assert_eq!(b.listings().await?, 20);
+
+    b.edit(
+        "UPDATE connection_tasks SET created_at = created_at - interval '2 minutes' WHERE catalog_id = $1",
+        id,
+    )
+    .await?;
+    let (read, served) = tokio::join!(b.w.get(b.w.maker, &schemas), b.serve(database()));
+    served?;
+    assert_eq!(read?.status, 200);
     Ok(())
 }
 

@@ -109,6 +109,13 @@ impl Database {
             .may_foreign(need, &self.catalog, &schema.name, Some(&table.name))
     }
 
+    /// Whether what the caller holds shows every table of the schema, by its name or not. No grant can name a table
+    /// whose name is empty, so only what is granted on the schema or above it shows that one.
+    fn shows_all(&self, schema: &ListedSchema) -> bool {
+        self.rights
+            .may_foreign(Need::See, &self.catalog, &schema.name, Some(""))
+    }
+
     fn schema(&self, name: &str) -> Result<&ListedSchema, ApiError> {
         self.listing
             .schema(name)
@@ -267,7 +274,7 @@ where
                 Ok::<_, HttpError>(axum::Json(ForeignTableList {
                     items: items.into_iter().map(table_item).collect(),
                     next_page_token: request.token(&tables, next),
-                    truncated: schema.truncated,
+                    truncated: schema.truncated && database.shows_all(schema),
                 }))
             },
         )?

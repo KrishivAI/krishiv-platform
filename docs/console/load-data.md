@@ -439,7 +439,8 @@ With the API, this is the body of `POST /api/v1/w/{ws}/catalogs`:
 
 `schemas` left out shows all of them. `settings` holds `read.` options of the connection that this catalog makes
 stricter; a value that is looser than the connection's is refused. `PATCH /api/v1/w/{ws}/catalogs/{cat}` changes the
-comment, `schemas` and `settings`, and needs `MANAGE` on the catalog. The connection and the database cannot change.
+comment, `schemas` and `settings`, and needs `MANAGE` on the catalog. To show a schema that the catalog does not show
+yet, you also need `CREATE FOREIGN CATALOG` on the connection. The connection and the database cannot change.
 
 ### Browse it
 
@@ -455,8 +456,11 @@ With the API, a schema and a table are named in the path, percent-encoded, becau
 - `GET /api/v1/w/{ws}/catalogs/{cat}/schemas/{schema}/tables/{table}`
 
 The lists are kept in memory for five minutes. **Read the lists again**, or `POST /api/v1/w/{ws}/catalogs/{cat}:refresh`,
-asks the database again, at most once in 10 seconds. A database with a very large number of tables is not listed
-whole; the answer then has `truncated` set to `true`.
+asks the database again, at most once in 10 seconds. A workspace may begin to read 20 databases a minute, and four
+catalogs of one connection may wait at once; past that the API answers `429`, and `Retry-After` says when to try again.
+
+A database with a very large number of tables is not listed whole. For someone who sees every table of the schema, the
+answer then has `truncated` set to `true`.
 
 ### Who sees what
 

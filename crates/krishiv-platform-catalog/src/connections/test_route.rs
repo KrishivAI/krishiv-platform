@@ -115,7 +115,7 @@ fn asked_changes(body: &Bytes) -> Result<TestConnection, ApiError> {
     })
 }
 
-fn too_many(seconds: u32, text: &str) -> ApiError {
+pub(super) fn too_many(seconds: u32, text: &str) -> ApiError {
     ApiError::new(ErrorCode::RateLimited, text).with_retry_after(seconds)
 }
 
@@ -230,8 +230,10 @@ impl Connections {
                 "The connection's secret is gone. Give the connection another one.",
             ));
         };
-        tasks::count_alone(tx, tenant).await.map_err(db_failed)?;
-        if let Some(seconds) = tasks::full_queue(tx, tenant, id, WAITING)
+        tasks::count_alone(tx, tenant, Kind::TEST)
+            .await
+            .map_err(db_failed)?;
+        if let Some(seconds) = tasks::full_queue(tx, tenant, id, Kind::TEST, WAITING)
             .await
             .map_err(db_failed)?
         {
@@ -240,7 +242,7 @@ impl Connections {
                 "Two tests of this connection are waiting already.",
             ));
         }
-        if let Some(seconds) = tasks::full_minute(tx, tenant, PER_MINUTE)
+        if let Some(seconds) = tasks::full_minute(tx, tenant, Kind::TEST, PER_MINUTE)
             .await
             .map_err(db_failed)?
         {

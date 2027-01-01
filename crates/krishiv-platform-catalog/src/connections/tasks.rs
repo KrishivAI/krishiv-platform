@@ -154,56 +154,64 @@ pub(super) async fn insert(
     Ok(())
 }
 
-/// Holds off every other new test of the workspace until the transaction ends, so that the counts stay true.
+/// Holds off every other new task of this kind in the workspace until the transaction ends, so that the counts stay
+/// true.
 pub(super) async fn count_alone(
     conn: &mut PgConnection,
     tenant: Tenant,
+    kind: &str,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "SELECT pg_advisory_xact_lock(hashtextextended('connection_tests:' || $1::uuid::text, 0))",
+        "SELECT pg_advisory_xact_lock(hashtextextended('connection_' || $2 || 's:' || $1::uuid::text, 0))",
     )
     .bind(tenant.workspace_id)
+    .bind(kind)
     .execute(&mut *conn)
     .await?;
     Ok(())
 }
 
-/// After how many seconds the connection may have another waiting test; `None` when it may have one now.
+/// After how many seconds the connection may have another waiting task of this kind; `None` when it may have one
+/// now.
 pub(super) async fn full_queue(
     conn: &mut PgConnection,
     tenant: Tenant,
     connection: Uuid,
+    kind: &str,
     most: i64,
 ) -> Result<Option<u32>, sqlx::Error> {
     let after: Option<i64> = sqlx::query_scalar(
         "SELECT greatest(1, ceil(extract(epoch FROM min(deadline) - clock_timestamp())))::bigint \
          FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND connection_id = $3 \
-         AND kind = 'test' AND state = 'queued' AND deadline > clock_timestamp() HAVING count(*) >= $4",
+         AND kind = $5 AND state = 'queued' AND deadline > clock_timestamp() HAVING count(*) >= $4",
     )
     .bind(tenant.org_id)
     .bind(tenant.workspace_id)
     .bind(connection)
     .bind(most)
+    .bind(kind)
     .fetch_optional(&mut *conn)
     .await?;
     Ok(after.map(|s| u32::try_from(s).unwrap_or(1)))
 }
 
-/// After how many seconds the workspace may begin another test; `None` when it may now.
+/// After how many seconds the workspace may begin another task of this kind; `None` when it may now.
 pub(super) async fn full_minute(
     conn: &mut PgConnection,
     tenant: Tenant,
+    kind: &str,
     most: i64,
 ) -> Result<Option<u32>, sqlx::Error> {
-    // The test that has to leave the minute is the oldest of the last `most`.
+    // The one that has to leave the minute is the oldest of the last `most`.
     let after: Option<i64> = sqlx::query_scalar(
         "SELECT greatest(1, ceil(extract(epoch FROM created_at + interval '1 minute' - clock_timestamp())))::bigint \
-         FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND kind = 'test' \
+         FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND kind = $4 \
          AND created_at > clock_timestamp() - interval '1 minute' ORDER BY created_at DESC OFFSET $3 LIMIT 1",
     )
     .bind(tenant.org_id)
     .bind(tenant.workspace_id)
     .bind(most.saturating_sub(1))
+    .bind(kind)
     .fetch_optional(&mut *conn)
     .await?;
     Ok(after.map(|s| u32::try_from(s).unwrap_or(1)))

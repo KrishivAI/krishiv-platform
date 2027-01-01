@@ -319,7 +319,7 @@ pub struct ForeignTableList {
     #[schema(nullable = false)]
     pub next_page_token: Option<PageToken>,
     /// The schema holds more than the platform lists, and some tables are left out of every page. A grant and a query
-    /// still take their names.
+    /// still take their names. Told only to a caller who sees every table of the schema.
     pub truncated: bool,
 }
 
