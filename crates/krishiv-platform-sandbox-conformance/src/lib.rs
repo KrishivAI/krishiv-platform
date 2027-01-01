@@ -592,10 +592,8 @@ async fn output_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforma
     drop(backend);
 
     let step = "let the task go on";
-    let home = agent.output(step, "pwd").await?;
-    let reply = agent
-        .put(step, &format!("{}/go-on", home.trim_end()), b"")
-        .await?;
+    // The manager may only move files of the home, and a name without `/` in front is one.
+    let reply = agent.put(step, "go-on", b"").await?;
     check(step, matches!(reply, DataReply::Done), || {
         format!("the agent answered {reply:?}")
     })?;
