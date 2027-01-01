@@ -270,6 +270,23 @@ servedTest("a request somebody else answered says so, and the list is read again
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
 });
 
+servedTest("a list that was not read to its end does not say that somebody else answered", async ({ page }) => {
+  await open(page, LIST, {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: {
+      status: 409,
+      json: { error: { ...ERROR("KRISHIV_CONFLICT").error, message: "Ravi Shah is suspended." } },
+    },
+  });
+  const side = await openRequest(page, ASKS_RUN);
+  await page.route(`**${REQUESTS}`, (route) => route.fulfill({ json: { items: [], truncated: true } }));
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(side.getByRole("alert")).toContainText("Ravi Shah is suspended.");
+  await expect(row(page, "fleet-health")).toHaveCount(0);
+  await expect(side).not.toContainText("Somebody else has answered it.");
+  await expect(side.getByRole("button", { name: "Decline" })).toBeVisible();
+});
+
 servedTest(
   "a refusal of a request that is still open keeps both answers, with what the server says",
   async ({ page }) => {

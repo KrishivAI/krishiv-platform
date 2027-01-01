@@ -73,7 +73,7 @@
 
   /** Set at once: `isPending` turns true a moment later, and a double click would answer twice. */
   let busy = false;
-  /** Whether the request is still open; not known when the list cannot be read. */
+  /** Whether the request is still open; not known when the list cannot be read, or not to its end. */
   async function openNow(request: string): Promise<boolean | undefined> {
     let read = await requests.refetch();
     for (;;) {
@@ -81,7 +81,8 @@
       const { pages } = read.data;
       const now = pages.flatMap((p) => p.items).find((x) => x.id === request);
       if (now) return now.state === "open";
-      if (!pages.at(-1)?.next_page_token) return false;
+      const last = pages.at(-1);
+      if (!last?.next_page_token) return last?.truncated ? undefined : false;
       read = await requests.fetchNextPage();
     }
   }

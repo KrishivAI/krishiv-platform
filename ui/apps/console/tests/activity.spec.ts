@@ -167,7 +167,7 @@ test("a query that may no longer be read shows no text, though the list beside s
   });
   await row(page, "'secret'").getByRole("button").click();
   const side = page.getByRole("complementary", { name: "Query" });
-  await expect(side).toBeVisible();
+  await expect(side).toContainText("It is not here any more");
   await expect(side.getByRole("link", { name: "All details" })).toHaveCount(0);
   await expect(side).not.toContainText("secret");
 });
@@ -193,6 +193,23 @@ test("an alert whose query changed since offers no rows: the name may be another
   const side = page.getByRole("complementary", { name: "Alert" });
   await expect(side).toContainText("Tell me when");
   await expect(side.getByRole("button", { name: "See the rows" })).toHaveCount(0);
+});
+
+test("an alert whose query changed after it was opened opens no text", async ({ page }) => {
+  await wide(page);
+  const answers: Overrides = { ...alertPages(), ...may("alerts", "sql") };
+  const stubs = await open(page, "/w/acme/alerts", answers);
+  await row(page, "Late orders").getByRole("button").click();
+  const side = page.getByRole("complementary", { name: "Alert" });
+  const rows = side.getByRole("button", { name: "See the rows" });
+  await expect(rows).toBeVisible();
+  // The query got another name, and a second one has the old name now.
+  Object.assign(answers, alertPages({ query_changed: true }));
+  await rows.click();
+  await expect(side.getByRole("alert")).toContainText("The alert or its query was changed a moment ago.");
+  await expect(rows).toHaveCount(0);
+  await expect(page).toHaveURL(/\/w\/acme\/alerts/);
+  expect(stubs.sent.filter((s) => s.path.includes("/versions/"))).toEqual([]);
 });
 
 test("only a statement of the person's own can be stopped, and what a compute reported says so", async ({ page }) => {
