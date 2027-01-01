@@ -76,6 +76,7 @@ use crate::record::By;
 use crate::runs::{CANCEL_RUN, actor, holder};
 use crate::scheduler::{ACTIVE, DATABASE_NOW};
 
+mod briefs;
 pub(crate) mod checks;
 mod mount;
 mod row;

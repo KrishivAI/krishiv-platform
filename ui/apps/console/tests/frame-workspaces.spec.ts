@@ -20,7 +20,7 @@ test("/ opens the workspace used last", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("krishiv.lastWorkspace", "beta"));
   await page.goto("/");
   await expect(page).toHaveURL(/\/w\/beta$/);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
   await expect
     .poll(() => stubs.sent.map((s) => s.path))
     .toContain("/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37c/me/capabilities");
