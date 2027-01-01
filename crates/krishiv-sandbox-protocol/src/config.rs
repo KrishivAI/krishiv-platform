@@ -123,8 +123,18 @@ pub struct SandboxCommand {
     /// The program and its arguments.
     pub argv: Vec<String>,
     /// Whether it is the work itself, such as a task: the sandbox is busy for as long as it runs. A server that waits
-    /// for work is not, and then only the operations of the data channel make the sandbox busy.
+    /// for work is not, and then only the operations of the data channel and what the server reports make the sandbox
+    /// busy.
     pub is_work: bool,
+    /// The port of a server, on the sandbox's loopback address: the command finds it in `PORT`, and
+    /// [`DataRequest::Connect`](crate::DataRequest::Connect) reaches it and no other. Only a command that is not the
+    /// work itself has one, and it needs [`SandboxLimits::inet`].
+    ///
+    /// The server's standard input is then the writing end of a pipe, where it reports whether it is working: one byte
+    /// at each change, [`SERVER_BUSY`](crate::SERVER_BUSY) or [`SERVER_IDLE`](crate::SERVER_IDLE). One that reports
+    /// nothing is idle.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<u16>,
 }
 
 /// What the user code may use of the machine.
@@ -174,6 +184,9 @@ pub enum ConfigError {
     /// Two fields that exclude each other are both there.
     #[error("{0} and {1} exclude each other")]
     Both(&'static str, &'static str),
+    /// A field is there without another one that it needs.
+    #[error("{0} needs {1}")]
+    Without(&'static str, &'static str),
     /// The agent would listen on every address, or has two ways to choose one.
     #[error("endpoint.address and endpoint.toward do not name one address together")]
     Address,
@@ -257,6 +270,16 @@ impl AgentConfig {
         }
         if let Some(command) = &self.command {
             check_argv("command.argv", &command.argv)?;
+            if command.port == Some(0) {
+                return Err(ConfigError::Empty("command.port"));
+            }
+            if command.is_work && command.port.is_some() {
+                return Err(ConfigError::Both("command.is_work", "command.port"));
+            }
+            // It could not listen at all.
+            if command.port.is_some() && !self.limits.inet {
+                return Err(ConfigError::Without("command.port", "limits.inet"));
+            }
         }
         check_env("env", &self.env)
     }
@@ -322,6 +345,7 @@ impl fmt::Debug for SandboxCommand {
         f.debug_struct("SandboxCommand")
             .field("arguments", &self.argv.len())
             .field("is_work", &self.is_work)
+            .field("port", &self.port)
             .finish()
     }
 }
@@ -351,6 +375,7 @@ mod tests {
             command: Some(SandboxCommand {
                 argv: vec!["python3".into(), "secret-arg".into()],
                 is_work: true,
+                port: None,
             }),
             env: BTreeMap::from([("A".into(), "secret-value".into())]),
             deadline_ms: 1,
@@ -497,9 +522,32 @@ mod tests {
         assert_eq!(
             check(|c| c.command = Some(SandboxCommand {
                 argv: vec![],
-                is_work: false
+                is_work: false,
+                port: None,
             })),
             ConfigError::Empty("command.argv")
+        );
+        let server = |is_work, port| {
+            Some(SandboxCommand {
+                argv: vec!["server".into()],
+                is_work,
+                port: Some(port),
+            })
+        };
+        let mut c = config();
+        c.command = server(false, 8000);
+        assert_eq!(
+            c.check(),
+            Err(ConfigError::Without("command.port", "limits.inet"))
+        );
+        c.limits.inet = true;
+        assert_eq!(c.check(), Ok(()));
+        c.command = server(false, 0);
+        assert_eq!(c.check(), Err(ConfigError::Empty("command.port")));
+        c.command = server(true, 8000);
+        assert_eq!(
+            c.check(),
+            Err(ConfigError::Both("command.is_work", "command.port"))
         );
         assert_eq!(
             check(|c| c.end_file = Some("end".into())),

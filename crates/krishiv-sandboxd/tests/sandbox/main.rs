@@ -12,5 +12,6 @@ mod confinement;
 mod dial;
 mod files;
 mod lifecycle;
+mod server;
 mod support;
 mod tls;

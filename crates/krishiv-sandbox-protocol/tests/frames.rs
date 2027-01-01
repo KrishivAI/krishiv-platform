@@ -106,6 +106,7 @@ fn data_requests() -> Vec<DataRequest> {
         DataRequest::Chunk(Bytes(vec![0, 255, 10])),
         DataRequest::Chunk(Bytes(Vec::new())),
         DataRequest::End,
+        DataRequest::Connect,
     ]
 }
 
@@ -126,6 +127,7 @@ fn data_replies() -> Vec<DataReply> {
             message: "the file helper ended".into(),
         }),
         DataReply::Done,
+        DataReply::Connected,
     ]
 }
 
@@ -251,6 +253,8 @@ fn the_wire_form_is_pinned() -> Result<(), Failure> {
         r#"{"exited":3}"#
     );
     assert_eq!(encode(&DataRequest::End)?, [0, 0, 0, 1, 0x46]);
+    assert_eq!(encode(&DataRequest::Connect)?, [0, 0, 0, 1, 0x47]);
+    assert_eq!(encode(&DataReply::Connected)?, [0, 0, 0, 1, 0x68]);
     assert_eq!(encode(&ControlRequest::Values)?, [0, 0, 0, 1, 0x06]);
     assert_eq!(
         encode(&ControlReply::Values(Bytes(b"{}".to_vec())))?,

@@ -8,8 +8,9 @@
 //!   sandbox's content: the values a task leaves behind ([`ControlReply::Values`]), at most [`MAX_VALUES`] bytes and
 //!   only when asked for. Whoever asks treats them as untrusted input.
 //! - The **data channel** belongs to the data-plane role that uses the sandbox: a command with its input and output,
-//!   and files ([`DataRequest`], [`DataReply`]). One connection carries one operation. A task has no such role. There
-//!   the sandbox manager may be let in, for the files the command starts with and those it leaves.
+//!   files, and connections to the sandbox's server ([`DataRequest`], [`DataReply`]). One connection carries one
+//!   operation. A task has no such role. There the sandbox manager may be let in, for the files the command starts
+//!   with and those it leaves.
 //!
 //! The two sets of frames share no kind byte, so a content operation sent on the control channel (or the reverse)
 //! does not decode: it is [`FrameError::WrongChannel`], whatever the credential was.
@@ -39,7 +40,8 @@ pub use frame::{ChannelFrame, FrameError, HEADER_LEN, decode, encode};
 pub use message::{
     Bytes, ControlReply, ControlRequest, Credential, DataReply, DataRequest, End, Entry, EntryKind,
     Exec, FileName, FileNameError, GetFile, IdentityFile, ListFiles, Open, OpenData, Opened,
-    PutFile, PutIdentity, Refusal, RefusalCode, Sensitive, SetDeadline, Status, Stop, UserState,
+    PutFile, PutIdentity, Refusal, RefusalCode, SERVER_BUSY, SERVER_IDLE, Sensitive, SetDeadline,
+    Status, Stop, UserState,
 };
 
 /// The protocol's version, sent in the first frame of every connection ([`Open`], [`OpenData`]) and answered in

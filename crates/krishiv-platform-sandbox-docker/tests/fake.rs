@@ -857,6 +857,41 @@ async fn only_a_task_with_files_lets_the_manager_at_its_data_channel() {
     }
 }
 
+/// A session's command is its server: it has a port, is not the work, and leaves no values.
+#[tokio::test]
+async fn a_sessions_command_is_a_server() {
+    let fake = engine();
+    let config = config();
+    let backend = open(&fake, &config).await;
+    let mut server = spec(&config);
+    server.profile = Profile::Session;
+    server.command = Some(vec!["serve".to_owned()]);
+    server.ingress_from = Some(IngressRole::KernelRelay);
+    server.egress = Egress::OpenMinus(vec![IpRange {
+        network: Ipv4Addr::new(10, 0, 0, 0).into(),
+        prefix: 8,
+    }]);
+    let mut task = spec(&config);
+    task.profile = Profile::Task;
+    task.command = Some(vec!["work".to_owned()]);
+    task.ingress_from = None;
+    for (spec, expected, values) in [
+        (
+            server,
+            r#""command":{"argv":["serve"],"is_work":false,"port":17424}"#,
+            false,
+        ),
+        (task, r#""command":{"argv":["work"],"is_work":true}"#, true),
+    ] {
+        backend.create(&spec).await.expect("a sandbox");
+        let name = format!("krishiv-sbx-{}", spec.id.as_uuid().simple());
+        let files = fake.state().uploads.get(&name).cloned().expect("an upload");
+        let files = String::from_utf8_lossy(&files).into_owned();
+        assert!(files.contains(expected), "{files}");
+        assert_eq!(!files.contains(r#""values_file":null"#), values, "{files}");
+    }
+}
+
 /// The agent tells callers apart by name, so an ingress with the manager's name would control the session.
 #[tokio::test]
 async fn a_session_whose_ingress_has_the_managers_name_is_refused() {

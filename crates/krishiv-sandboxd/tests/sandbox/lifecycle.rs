@@ -39,6 +39,7 @@ fn the_command_starts_with_the_first_identity() {
         c.command = Some(SandboxCommand {
             argv: sh("cp \"$IDENTITY/token\" copy; exit 7"),
             is_work: true,
+            port: None,
         });
         let dir = c.identity_dir.to_str().unwrap().to_owned();
         c.env.insert("IDENTITY".to_owned(), dir);
@@ -133,6 +134,7 @@ fn values_behind_a_link_are_refused() {
         c.command = Some(SandboxCommand {
             argv: sh("ln -s \"$SECRET\" \"$KRISHIV_TASK_VALUES_FILE\""),
             is_work: true,
+            port: None,
         });
         let secret = c.home.with_file_name("outside").join("secret");
         c.env
@@ -283,6 +285,7 @@ fn the_record_goes_to_a_file_of_the_agents_folder() {
         c.command = Some(SandboxCommand {
             argv: sh("exit 7"),
             is_work: true,
+            port: None,
         });
     });
     let file = sandbox.path("end");
@@ -340,6 +343,7 @@ fn deadline_with_a_pipe(program: &str, reader_stays: bool) {
         c.command = Some(SandboxCommand {
             argv: python(program),
             is_work: true,
+            port: None,
         });
     });
     let mut control = sandbox.first_control();
@@ -393,6 +397,7 @@ fn chain(step: &str) -> (Sandbox, Connection, String) {
         c.command = Some(SandboxCommand {
             argv,
             is_work: true,
+            port: None,
         });
     });
     let mut control = sandbox.first_control();

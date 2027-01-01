@@ -17,6 +17,18 @@ directly: the feature that needs one does, and the platform ends it.
 | `session` | A notebook's kernel. | After the idle limit (1 hour by default, `sandbox.idle_limits`), or when stopped. |
 | `task` | One attempt of a job task. | When its command ends. |
 
+## The server of a session
+
+A `session` sandbox can run one server, such as the program that holds a notebook's kernel. Nothing starts one yet.
+
+- It finds its port in the variable `PORT` and listens on the sandbox's loopback address.
+- It is reached over the sandbox's data channel, which opens that port and no other. Only the caller whose certificate
+  the data channel takes has it; the sandbox manager does not. At most 64 connections are open at once.
+- It can say whether it works by writing `1` or `0` to its standard input. While it works, the sandbox is not idle. An
+  open connection alone does not count as work.
+- Code in the sandbox can give a false report. That holds off neither a stop nor the sandbox's time limit.
+- When the server ends, the sandbox ends.
+
 ## Files of a task
 
 What asks for a `task` sandbox can hand it files and name files to keep. No job task type does either yet.
@@ -52,7 +64,8 @@ Kubernetes backends are not built.
 Use it only when one person uses the install: nothing keeps one person's sandbox from another's. The kernel's
 Landlock and a system call filter are applied as far as the kernel has them, which is not a promise. A sandbox can
 see the names and command lines of the person's other programs, and two processes started by separate commands in
-one sandbox cannot signal each other.
+one sandbox cannot signal each other. A session's server listens on the machine's own loopback address, where every
+program of the machine can open it.
 
 Set these on `platformd`. Once `…_AGENT` is set, the next five are required too.
 
