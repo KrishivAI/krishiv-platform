@@ -131,7 +131,8 @@ impl Bench {
             acquire_timeout: Duration::from_secs(30),
         });
         let secrets = RootConnectionSecrets::new(Some(Arc::clone(&self.keys)));
-        self.external = External::new(store, Arc::new(secrets)).with_wait(Duration::ZERO);
+        self.external =
+            External::new(store, Arc::new(secrets), Arc::new(Named)).with_wait(Duration::ZERO);
         Ok(())
     }
 
