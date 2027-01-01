@@ -384,7 +384,8 @@ pub struct SandboxView {
     pub finished_at: Option<Timestamp>,
     /// The names of its [`CreateSandbox::results`] that are kept; complete and final once it is
     /// [`SandboxState::Destroyed`]. **A name that is not here is no result**, also when a file of that name is beside
-    /// the task's log: a write that the manager gave up on can land there later.
+    /// the task's log: a write that the manager gave up on can land there later. A sandbox that names any can be read
+    /// as long as the logs of its run are there.
     pub results: Vec<FileName>,
 }
 

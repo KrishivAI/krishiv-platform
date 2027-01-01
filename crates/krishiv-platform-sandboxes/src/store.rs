@@ -16,7 +16,7 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::record_operation_end;
 use krishiv_platform_api::operation::{self, Outcome, Scope};
 use krishiv_platform_api::sandboxes::{
-    CreateSandbox, SandboxKey, SandboxOwner, SandboxProblem, StopReason,
+    CreateSandbox, RequestedBy, SandboxKey, SandboxOwner, SandboxProblem, StopReason,
 };
 use krishiv_platform_sandbox_backend::{Profile, SandboxRef};
 use krishiv_platform_store::records::audit::{
@@ -728,14 +728,22 @@ impl Fenced {
             return Ok(());
         }
         let key = self.row.key;
+        let run = match row::parse_requested_by(&self.row.requested_by)? {
+            RequestedBy::Run { run, .. } => Some(run),
+            RequestedBy::Route { attempt, .. } | RequestedBy::Ingest { attempt, .. } => {
+                Some(attempt.run)
+            }
+            RequestedBy::Notebook(_) | RequestedBy::GitOperation { .. } => None,
+        };
         let words: Vec<String> = names.iter().map(|n| n.as_str().to_owned()).collect();
         sqlx::query!(
-            "UPDATE sandboxes SET results_kept = results_kept || $4::text[]
+            "UPDATE sandboxes SET results_kept = results_kept || $4::text[], results_run = $5
              WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
             key.org.as_uuid(),
             key.workspace.as_uuid(),
             key.id.as_uuid(),
             &words,
+            run.map(|run| run.as_uuid()),
         )
         .execute(&mut *self.tx)
         .await?;
@@ -946,7 +954,9 @@ pub async fn active(store: &Store) -> Result<Vec<(Profile, String, u64)>, StoreE
 }
 
 /// Deletes up to `limit` rows that were over before `before`, and answers how many it deleted. A row that still holds
-/// a local user stays. The metered intervals stay. Nothing is deleted while the install is held after a restore.
+/// a local user stays, and so does one that names kept results, until the logs of its run are deleted: the results are
+/// beside them, and only the row tells them from a write that came too late. The metered intervals stay. Nothing is deleted while the
+/// install is held after a restore.
 ///
 /// # Errors
 /// [`StoreError`]; the rows deleted before it stay deleted.
@@ -957,9 +967,14 @@ pub async fn delete_old(store: &Store, before: Timestamp, limit: i64) -> Result<
         return Ok(0);
     }
     let old = sqlx::query!(
-        "SELECT org_id, workspace_id, id FROM sandboxes
+        "SELECT org_id, workspace_id, id FROM sandboxes s
          WHERE state IN ('destroyed', 'refused') AND local_uid IS NULL
              AND state_since < to_timestamp($1::bigint / 1000000.0)
+             AND (results_run IS NULL OR NOT EXISTS (
+                 SELECT FROM runs r
+                 WHERE r.org_id = s.org_id AND r.workspace_id = s.workspace_id
+                     AND r.id = s.results_run
+                     AND r.logs_removed_at IS NULL))
          ORDER BY state_since LIMIT $2",
         before.as_microsecond(),
         limit,
