@@ -112,8 +112,25 @@ impl World {
         )
     }
 
-    /// A table or volume dropped two days ago with a day in the trash.
+    /// A table or volume dropped two days ago with a day in the trash. An external table has no trash: it is gone.
     async fn dropped(&self, kind: &str, id: Uuid, managed: bool, location: &str) -> TestResult {
+        self.made(kind, id, managed, location).await?;
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        trash()
+            .drop_object(
+                &mut tx,
+                id,
+                self.owner,
+                Timestamp::now() - SignedDuration::from_hours(48),
+                SignedDuration::from_hours(24),
+            )
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// A live table or volume.
+    async fn made(&self, kind: &str, id: Uuid, managed: bool, location: &str) -> TestResult {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         sqlx::query(
             "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
@@ -144,15 +161,6 @@ impl World {
             .bind(location)
             .bind(self.owner)
             .execute(&mut *tx)
-            .await?;
-        trash()
-            .drop_object(
-                &mut tx,
-                id,
-                self.owner,
-                Timestamp::now() - SignedDuration::from_hours(48),
-                SignedDuration::from_hours(24),
-            )
             .await?;
         tx.commit().await?;
         Ok(())
@@ -851,17 +859,17 @@ async fn a_deleted_workspace_leaves_no_files() -> TestResult {
     write(files, &hidden_path, &["output.json"])?;
     w.dropped("volume", hidden, true, &hidden_path).await?;
     write(files, &w.path('t', external), &["a.parquet"])?;
-    w.dropped("table", external, false, &url(&w.path('t', external)))
+    w.made("table", external, false, &url(&w.path('t', external)))
         .await?;
     write(files, &w.path('v', external_volume), &["a.csv"])?;
-    w.dropped(
+    w.made(
         "volume",
         external_volume,
         false,
         &w.path('v', external_volume),
     )
     .await?;
-    for id in [live, volume, hidden, external, external_volume] {
+    for id in [live, volume, hidden] {
         w.live(id).await?;
     }
     // Weeks left in the trash.
@@ -1023,7 +1031,8 @@ async fn the_safety_stop_covers_a_deleted_workspace() -> TestResult {
     Ok(())
 }
 
-/// A step whose transaction is lost after the files went is done again; a file that is gone is no error.
+/// A step whose transaction is lost after the files went is done again; a file that is gone is no error. The workspace
+/// purge passes over a workspace whose step was lost, for those behind it, and comes back to it in the run after.
 #[tokio::test]
 async fn a_run_that_stops_half_way_is_taken_up_again() -> TestResult {
     let w = world().await?;
@@ -1049,7 +1058,9 @@ async fn a_run_that_stops_half_way_is_taken_up_again() -> TestResult {
     let mut tx = w.db.store.cross_organization().await?;
     marks.run(&mut tx, Timestamp::now()).await?;
     drop(tx);
-    w.purge(&marks).await?;
+    for _ in 0..2 {
+        w.purge(&marks).await?;
+    }
     // Files deleted, and the rows' deletion lost.
     let later = Timestamp::now() + SignedDuration::from_mins(61);
     let trash = trash_purge(Some(Arc::clone(&purges) as _), |_| {});
@@ -1062,7 +1073,6 @@ async fn a_run_that_stops_half_way_is_taken_up_again() -> TestResult {
     w.purge_at(&trash, later).await?;
     assert_eq!(w.left(&[first, second]).await?, [false, false]);
     // The pipelines' folder deleted, and the last rows' deletion lost.
-    marks.begin();
     for _ in 0..50 {
         if !folder(&root)?.join(w.pipelines()).exists() {
             break;
@@ -1073,7 +1083,9 @@ async fn a_run_that_stops_half_way_is_taken_up_again() -> TestResult {
     }
     assert!(!folder(&root)?.join(w.pipelines()).exists());
     assert_eq!(w.catalogs().await?, 1);
-    w.purge(&marks).await?;
+    for _ in 0..2 {
+        w.purge(&marks).await?;
+    }
     assert_eq!(w.catalogs().await?, 0);
     Ok(())
 }

@@ -9,7 +9,7 @@
 //! has files, live and dropped alike, and the catalog's trash purge deletes each object's own folder and then its row,
 //! with that purge's safety stop. The rows that locate files (`TREE`) go only when no such object is left. Just
 //! before them go the folders of the workspace that belong to no object ([`WorkspaceFolders`]). Every step can be
-//! repeated, so a run that stops half-way is taken up by the next one, and what cannot be deleted keeps its rows.
+//! repeated, so what a run left half-way a later one takes up, and what cannot be deleted keeps its rows.
 
 use std::sync::{Arc, Mutex, PoisonError};
 
