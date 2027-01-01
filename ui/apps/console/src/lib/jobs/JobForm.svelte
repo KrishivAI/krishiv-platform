@@ -15,17 +15,8 @@
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { computeText } from "#lib/jobs/compute-choice.ts";
-  import {
-    check,
-    emptyTask,
-    removeTask,
-    serverProblems,
-    unclaimed,
-    type JobFormValues,
-    type Problems,
-  } from "#lib/jobs/form.ts";
+  import { check, emptyTask, serverProblems, unclaimed, type JobFormValues, type Problems } from "#lib/jobs/form.ts";
   import { KIND_ICON, KIND_LABEL } from "#lib/jobs/kinds.ts";
-  import LeaveGuard from "#lib/jobs/LeaveGuard.svelte";
   import { partOf, partToFix, type Ask, type Part } from "#lib/jobs/part.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
   import { loadPart } from "#lib/nav.ts";
@@ -47,9 +38,7 @@
     cancel,
     start,
     unchosen,
-    changed,
     busy,
-    saved = false,
     readonly = false,
     error,
     notes,
@@ -69,11 +58,7 @@
     start?: { step: string | null; statement: number };
     /** Where a new job runs while nobody chose a compute, once that is known. */
     unchosen?: string | undefined;
-    /** Something is typed that is not saved: leaving asks first. */
-    changed: boolean;
     busy: boolean;
-    /** The save is done, and the page moves on: that asks nothing. */
-    saved?: boolean;
     /** It is shown, not changed: a project deploys it. */
     readonly?: boolean;
     error: unknown;
@@ -154,8 +139,9 @@
         heading?.setAttribute("tabindex", "-1");
         if (!ask) heading?.focus({ preventScroll: true });
       } else {
-        const at = typeof chosen === "number" ? list?.querySelectorAll<HTMLElement>("button.name")[chosen] : undefined;
         if (ask) return;
+        // None for the settings.
+        const at = list?.querySelectorAll<HTMLElement>("button.name")[Number(chosen)];
         if (at) at.focus();
         else focusAdd();
       }
@@ -184,7 +170,7 @@
   // An error that names no field is shown above the steps; one that does sits at its field, or in the callout when the
   // form has no such field.
   const unplaced = $derived(unclaimed(problems, values));
-  const general = $derived(error !== null && error !== undefined && Object.keys(server).length === 0);
+  const general = $derived(Boolean(error) && Object.keys(server).length === 0);
 
   function toProblem(of: Problems) {
     const part = partToFix(of, values, shown);
@@ -219,7 +205,8 @@
     values.tasks.push(task);
     open(values.tasks.length - 1, { at: "name" });
   }
-  function remove() {
+  /** `removeTask` comes with the fields, whose button this is. */
+  function remove(removeTask: (v: JobFormValues, i: number) => void) {
     if (typeof chosen !== "number") return;
     // On a phone this also leaves the step's page. Asked before the step is gone: without it, it has no page.
     if (alone) history.back();
@@ -395,5 +382,3 @@
     {/if}
   {/if}
 </div>
-
-<LeaveGuard {changed} {saved} />

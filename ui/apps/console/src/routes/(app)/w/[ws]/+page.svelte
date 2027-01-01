@@ -8,6 +8,7 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/frame.ts";
+  import * as home from "#lib/i18n/gen/home.ts";
   import { ONBOARDING_SERVED } from "#lib/onboarding-served.ts";
   import { type Onboarding, onboardingKey, onboardingQuery, wantsSetupPage } from "#lib/onboarding.ts";
   import { takeSetupRedirect } from "#lib/prefs.ts";
@@ -33,10 +34,10 @@
       10,
     );
     return hour >= 5 && hour < 12
-      ? m.homeMorning({ name })
+      ? home.homeMorning({ name })
       : hour >= 12 && hour < 18
-        ? m.homeAfternoon({ name })
-        : m.homeEvening({ name });
+        ? home.homeAfternoon({ name })
+        : home.homeEvening({ name });
   });
 
   // No retry and no message: a server without the route, or a failed read, leaves the person on Home.
@@ -60,12 +61,14 @@
       <div class="actions">
         <!-- eslint-disable svelte/no-navigation-without-resolve -- consolePath() resolves it -->
         {#if mayLoad}
-          <a class="k-btn" href={consolePath(`/w/${encodeURIComponent(ws)}/catalog/__new-table`)}>{m.homeLoadData()}</a>
+          <a class="k-btn" href={consolePath(`/w/${encodeURIComponent(ws)}/catalog/__new-table`)}>
+            {home.homeLoadData()}
+          </a>
         {/if}
         {#if mayQuery}
           <a class="k-btn k-btn--primary" href={consolePath(`/w/${encodeURIComponent(ws)}/sql`)}>
             <Icon name="code" small />
-            {m.homeNewQuery()}
+            {home.homeNewQuery()}
           </a>
         {/if}
         <!-- eslint-enable svelte/no-navigation-without-resolve -->

@@ -522,7 +522,10 @@ async fn insert_install(
 }
 
 /// [`write_record`]'s checks and insert, on a connection whose settings name the organization (and workspace).
-async fn write(conn: &mut PgConnection, record: &AuditRecord<'_>) -> Result<Recorded, StoreError> {
+pub(crate) async fn write(
+    conn: &mut PgConnection,
+    record: &AuditRecord<'_>,
+) -> Result<Recorded, StoreError> {
     check(record)?;
     let c = Columns::of(record);
     let principal = record.principal;

@@ -32,6 +32,21 @@ describe("a workspace's id", () => {
     expect(await ids.idOf("ws_team")).toBe(BETA.id);
   });
 
+  it("is known from the last list without asking, and since when", async () => {
+    const { ids, read, later } = over([ACME, BETA], [{ ...ACME, name: "acme-old" }, { ...BETA, name: "acme" }, BETA]);
+    expect(ids.held("acme")).toBeUndefined();
+    expect(ids.held(ACME.id)).toEqual({ id: ACME.id, since: 0 });
+    later(10);
+    await ids.idOf("acme");
+    ids.forget();
+    later(10);
+    expect(ids.held("acme")).toEqual({ id: ACME.id, since: 10 });
+    await ids.idOf("acme");
+    expect(ids.held("acme")).toEqual({ id: BETA.id, since: 20 });
+    expect(ids.held("beta")).toEqual({ id: BETA.id, since: 10 });
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
   it("is read again for a name the held list does not have, once for those that miss together", async () => {
     const { ids, read } = over([ACME], [ACME, BETA]);
     await ids.idOf("acme");

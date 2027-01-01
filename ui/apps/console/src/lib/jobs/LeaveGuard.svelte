@@ -15,9 +15,11 @@
   const leave = () => import("./Leave.svelte");
   let asking = $state(false);
   let target = $state.raw<BeforeNavigate>();
+  /** One move was agreed to: the page can stay for another job, and then the next one asks again. */
   let passing = false;
   beforeNavigate((move) => {
-    if (passing || saved || !changed || move.to?.url.pathname === page.url.pathname || leavesSession(move.to)) return;
+    if (passing) return void (passing = false);
+    if (saved || !changed || move.to?.url.pathname === page.url.pathname || leavesSession(move.to)) return;
     move.cancel();
     if (move.willUnload || !move.to) return;
     target = move;

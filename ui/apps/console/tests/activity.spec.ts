@@ -5,6 +5,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { alertPages, LATE, QUERY } from "./alerts-stubs";
 import {
+  ACCESS_REQUESTS_PAGE,
   followLink,
   CAPABILITIES,
   fullRun,
@@ -552,6 +553,174 @@ test("every job's runs: a row opens the run, and a link's filters can be taken o
   await expect(page.locator("li.k-item").filter({ hasText: "Failed after" })).toHaveCount(1);
   await page.locator("li.k-item").filter({ hasText: "Failed after" }).getByRole("link").click();
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/[^/]+\/runs\/run_212$/);
+});
+
+test("runs: one queued long ago is under what runs now, and once it ended where it was queued", async ({ page }) => {
+  const at = (day: number, hour: number) => `2026-11-${day}T${String(hour).padStart(2, "0")}:00:00Z`;
+  const first = [28, 27].map((day, i) =>
+    fullRun(300 + i, "succeeded", { job_name: `short_${day}`, queued_at: at(day, 9), started_at: at(day, 9) }),
+  );
+  const going = fullRun(200, "running", {
+    job_name: "still_going",
+    queued_at: at(20, 9),
+    started_at: at(20, 9),
+    ended_at: null,
+  });
+  // Queued before the last run of the first page, and ended after it.
+  const late = fullRun(201, "failed", {
+    job_name: "ended_late",
+    queued_at: at(26, 9),
+    started_at: at(26, 9),
+    ended_at: at(28, 17),
+  });
+  const stubs = await open(page, "/w/acme/runs", {
+    [RUNS]: {
+      json: (params: URLSearchParams) => {
+        const state = params.get("state");
+        if (state) return { items: [going].filter((r) => r.state === state) };
+        return params.get("page_token") ? { items: [late, going] } : { items: first, next_page_token: "older" };
+      },
+    },
+  });
+  await expect(region(page, "Running now").locator("li.k-item")).toHaveText(/still_going/);
+  await expect(row(page, "short_27")).toBeVisible();
+  await expect(row(page, "ended_late")).toHaveCount(0);
+  await page.getByRole("button", { name: "Show more" }).click();
+  // The newest first by when each was queued: nothing comes in above the rows that were there.
+  await expect(page.locator("li.k-item")).toHaveText([/still_going/, /short_28/, /short_27/, /ended_late/]);
+  await expect(row(page, "ended_late")).toContainText("Failed after 56 hours");
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  const states = stubs.sent.map((s) => new URL(s.request.url()).searchParams.get("state")).filter(Boolean);
+  expect(new Set(states)).toEqual(new Set(["queued", "waiting", "running", "cancelling"]));
+});
+
+test("runs: one queued after the pages were read stays in the list when it fails", async ({ page }) => {
+  const old = [1, 2].map((i) => fullRun(300 + i, "succeeded", { job_name: `short_${i}` }));
+  const at = { job_name: "just_queued", queued_at: "2026-11-28T17:40:00Z", started_at: "2026-11-28T17:40:00Z" };
+  let fresh: ReturnType<typeof fullRun> | undefined;
+  await open(page, "/w/acme/runs", {
+    [RUNS]: {
+      json: (params: URLSearchParams) => {
+        const state = params.get("state");
+        const items = [...(fresh ? [fresh] : []), ...old];
+        return state ? { items: items.filter((r) => r.state === state) } : { items, next_page_token: "older" };
+      },
+    },
+  });
+  await expect(row(page, "short_1")).toBeVisible();
+  fresh = fullRun(400, "running", { ...at, ended_at: null });
+  await expect(region(page, "Running now").locator("li.k-item")).toHaveText(/just_queued/, { timeout: 15_000 });
+  fresh = fullRun(400, "failed", { ...at, ended_at: "2026-11-28T17:40:30Z" });
+  await expect(row(page, "just_queued")).toContainText("Failed after", { timeout: 15_000 });
+});
+
+test("runs: every run that goes on is listed, however many answers it takes", async ({ page }) => {
+  const going = Array.from({ length: 7 }, (_, i) =>
+    fullRun(500 + i, "running", { job_name: `going_${i}`, ended_at: null }),
+  );
+  await open(page, "/w/acme/runs", {
+    [RUNS]: {
+      json: (params: URLSearchParams) => {
+        const state = params.get("state");
+        if (!state) return { items: [fullRun(300, "succeeded")], next_page_token: "older" };
+        if (state !== "running") return { items: [] };
+        const i = Number(params.get("page_token") ?? 0);
+        return { items: [going[i]], ...(i < 6 ? { next_page_token: String(i + 1) } : {}) };
+      },
+    },
+  });
+  await expect(region(page, "Running now").locator("li.k-item")).toHaveCount(7);
+});
+
+test("runs: one that ends while the last page is read takes nothing from the list", async ({ page }) => {
+  const at = { job_name: "just_queued", queued_at: "2026-11-28T17:40:00Z", started_at: "2026-11-28T17:40:00Z" };
+  const ending = { ...at, job_name: "ends_soon" };
+  const first = fullRun(302, "succeeded", { job_name: "first_page" });
+  const older = fullRun(301, "succeeded", { job_name: "last_page" });
+  let going: ReturnType<typeof fullRun>[] = [];
+  let done: ReturnType<typeof fullRun>[] = [];
+  let asked = 0;
+  await open(page, "/w/acme/runs", {
+    [RUNS]: {
+      json: (params: URLSearchParams) => {
+        const state = params.get("state");
+        if (state === "running") asked++;
+        if (state) return { items: going.filter((r) => r.state === state) };
+        if (params.get("page_token")) return { items: [older] };
+        return { items: [...going, ...done, first], next_page_token: "older" };
+      },
+    },
+  });
+  await expect(row(page, "first_page")).toBeVisible();
+  going = [fullRun(401, "running", { ...ending, ended_at: null }), fullRun(400, "running", { ...at, ended_at: null })];
+  await expect(region(page, "Running now").locator("li.k-item")).toHaveCount(2, { timeout: 15_000 });
+
+  // One ends while the next page is on its way: that page still comes.
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(/\/runs\?.*page_token=older/, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await page.getByRole("button", { name: "Show more" }).click();
+  done = [fullRun(401, "failed", { ...ending, ended_at: "2026-11-28T17:40:30Z" })];
+  going = going.slice(1);
+  const before = asked;
+  await expect.poll(() => asked, { timeout: 15_000 }).toBeGreaterThan(before + 1);
+  release();
+  await expect(row(page, "last_page")).toBeVisible();
+  await expect(row(page, "ends_soon")).toContainText("Failed after", { timeout: 15_000 });
+
+  // Every page is read now, and the one that goes on stays, also when it ends.
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  await expect(region(page, "Running now").locator("li.k-item")).toHaveText(/just_queued/);
+  done = [...done, fullRun(400, "failed", { ...at, ended_at: "2026-11-28T17:40:40Z" })];
+  going = [];
+  await expect(row(page, "just_queued")).toContainText("Failed after", { timeout: 15_000 });
+});
+
+test("runs: one queued after the last page was read shows, and stays when it ends", async ({ page }) => {
+  const at = { job_name: "just_queued", queued_at: "2026-11-28T17:40:00Z", started_at: "2026-11-28T17:40:00Z" };
+  let fresh: ReturnType<typeof fullRun> | undefined;
+  await open(page, "/w/acme/runs", {
+    [RUNS]: {
+      json: (params: URLSearchParams) => {
+        const state = params.get("state");
+        const top = fresh ? [fresh] : [];
+        if (state) return { items: top.filter((r) => r.state === state) };
+        if (params.get("page_token")) return { items: [fullRun(301, "succeeded", { job_name: "last_page" })] };
+        return { items: [...top, fullRun(302, "succeeded", { job_name: "first_page" })], next_page_token: "older" };
+      },
+    },
+  });
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(row(page, "last_page")).toBeVisible();
+  fresh = fullRun(400, "running", { ...at, ended_at: null });
+  await expect(region(page, "Running now").locator("li.k-item")).toHaveText(/just_queued/, { timeout: 15_000 });
+  fresh = fullRun(400, "failed", { ...at, ended_at: "2026-11-28T17:40:30Z" });
+  await expect(row(page, "just_queued")).toContainText("Failed after", { timeout: 15_000 });
+});
+
+test("a kind whose next page fails keeps no row of the others back", async ({ page }) => {
+  const answer = ACCESS_REQUESTS_PAGE[`GET ${WS}/access-requests`] as { json: { items: object[] } };
+  const [waiting] = answer.json.items;
+  const overrides: Overrides = {
+    [`GET ${WS}/access-requests`]: {
+      json: { items: [{ ...waiting, created_at: "2026-11-28T17:41:30Z" }], next_page_token: "older" },
+    },
+    ...may("queries"),
+  };
+  await open(page, "/w/acme/activity", overrides);
+  await expect(page.getByRole("button", { name: "Show more" })).toBeVisible();
+  await expect(row(page, "Which devices reported late yesterday?")).toHaveCount(0);
+  overrides[`GET ${WS}/access-requests`] = {
+    status: 500,
+    json: { error: { code: "internal", message: "down" } },
+  };
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(page.getByText("The requests could not be read")).toBeVisible({ timeout: 15_000 });
+  await expect(row(page, "Which devices reported late yesterday?")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
 });
 
 test("runs: a state the server does not know is not asked for", async ({ page }) => {

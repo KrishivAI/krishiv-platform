@@ -507,6 +507,28 @@ test("a new link that answers after its page went to another person is shown wit
   expect(sentTo(stubs, "POST", path)).toHaveLength(1);
 });
 
+test("an action that fails after its page went to another person names the person it was for", async ({ page }) => {
+  const path = `/api/v1/org/people/${MEERA?.id}:reinvite`;
+  await open(page, PRIYA?.id, { [`POST ${path}`]: { status: 403, json: ERROR("forbidden") } });
+  const held = Promise.withResolvers<void>();
+  await page.route(`**${path}`, async (route) => {
+    await held.promise;
+    await route.fallback();
+  });
+  await page.getByRole("link", { name: "People" }).first().click();
+  await page.getByRole("link", { name: "Meera Kapoor" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Meera Kapoor");
+  const asked = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith(":reinvite"));
+  await press(page, "New link");
+  await asked;
+  await page.evaluate(() => history.go(-2));
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
+  held.resolve();
+  const alert = page.getByRole("main").getByRole("alert");
+  await expect(alert).toContainText("Meera Kapoor");
+  await expect(alert).not.toContainText("Priya Shah");
+});
+
 test("a rename that answers after its page went to another person leaves that person's page and form alone", async ({
   page,
 }) => {

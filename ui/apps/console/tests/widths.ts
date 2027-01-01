@@ -35,7 +35,7 @@ function partProblems(part: Locator): Promise<string[]> {
       const head = el.closest(".actions--bar");
       if (head && getComputedStyle(head).position === "fixed")
         return wide.scrollHeight - wide.scrollTop > wide.clientHeight + 1;
-      const bar = el.closest(".k-formpage-actions, .jb-actions");
+      const bar = el.closest(".k-formpage-actions");
       const form = bar?.closest("form");
       return !!bar && !!form && form.getBoundingClientRect().bottom > bar.getBoundingClientRect().bottom + 1;
     };
