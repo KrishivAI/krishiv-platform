@@ -51,7 +51,7 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PersonId, PlatformId as _, WorkspaceId};
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
-use platformd::settings_file::JobSettings;
+use platformd::settings_file::{JobSettings, MailSettings};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -207,6 +207,7 @@ impl World {
             },
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
+            mail: MailSettings::default(),
             compute: Default::default(),
             storage_root: None,
             samples_dir: None,

@@ -93,8 +93,11 @@ use krishiv_platform_computes::statement_api::StatementEngine;
 use krishiv_platform_computes::wake_route::WakeApi;
 use krishiv_platform_identity::agent_sweep::SuspendedSessions;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
+use krishiv_platform_identity::org_mail::{OrgMailer, PasswordSealer};
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
+use krishiv_platform_mail::Sender;
+use krishiv_platform_outbound::Rules;
 use krishiv_platform_records::queries::Queries;
 use krishiv_platform_records::serve::{IngestCounters, IngestService};
 use krishiv_platform_store::migrate::Release;
@@ -114,6 +117,7 @@ use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
 use crate::job_container::SandboxSlot;
 use crate::job_loops::JobLoops;
+use crate::mail_sealer::RootMailPasswords;
 use crate::member_admin::InstallMembers;
 use crate::mounts::{self, PublicState};
 use crate::pipeline_checks::ComputeChecks;
@@ -407,6 +411,17 @@ async fn prepare(
         Some(root_keys) => auth.with_seed_sealer(Arc::new(RootSeeds(Arc::clone(root_keys)))),
         None => auth,
     };
+    // An organization's emails go to its own mail server, under the same address policy as the OIDC client's calls.
+    let auth = auth.with_mailer(OrgMailer::new(
+        Sender::new(Rules {
+            egress: config.egress.clone(),
+            allow_http: false,
+        }),
+        root_keys.as_ref().map(|root_keys| {
+            Arc::new(RootMailPasswords(Arc::clone(root_keys))) as Arc<dyn PasswordSealer>
+        }),
+        config.mail.daily_limit,
+    ));
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
