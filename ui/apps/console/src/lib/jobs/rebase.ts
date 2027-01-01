@@ -63,7 +63,9 @@ function steps(v: JobFormValues, before: JobFormValues, fresh: JobFormValues): {
     const b = byName(now, key);
     const t = a && mine.find((s) => old(s) === a);
     const from = whose(t?.sent, a?.sent, b?.sent);
-    if (!from) ask.add(t?.sent.key ?? key);
+    // One removed here and gone there is removed, unless a step they added may be it by another name.
+    const moved = !t && !b && now.some((s) => !byName(was, s.sent.key));
+    if (!from || moved) ask.add(t?.sent.key ?? key);
     const out = from === "mine" ? t : b;
     const changed = (of: (s: Step | undefined) => unknown): Side[] => {
       const [x, y, z] = [of(t), of(a), of(b)];
@@ -132,7 +134,12 @@ export function rebase(
   // A schedule has no name, so the list is one part.
   const triggers = take((d) => d.triggers, v.triggers, now.triggers, m.partSchedules);
   const called = (all: JobFormValues, of: string) => all.parameters.filter((p) => p.name.trim() === of);
-  const parameters = [...new Set([...now.parameters, ...v.parameters].map((p) => p.name.trim()))].flatMap((of) => {
+  const names = (all: JobFormValues) => all.parameters.map((p) => p.name.trim());
+  // As with a step: one that is gone here and there may have another name on either side.
+  const other = [...names(now), ...names(v)].some((of) => of && !names(was).includes(of));
+  for (const of of new Set(names(was)))
+    if (other && !names(now).includes(of) && !names(v).includes(of)) ask.push(m.partParameter({ name: of }));
+  const parameters = [...new Set([...names(now), ...names(v)])].flatMap((of) => {
     const [p, a, b] = [called(v, of), called(was, of), called(now, of)];
     const text = (all: typeof p) => all.map((one) => one.value);
     const from = whose(text(p), text(a), text(b));
