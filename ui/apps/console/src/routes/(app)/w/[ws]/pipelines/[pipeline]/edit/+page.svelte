@@ -80,8 +80,9 @@
   $effect(() => {
     if (refused) start = undefined;
     else if (!pipeline.data) return;
-    // The name may be another one's since it was read: the answer on its way says whose text this is.
-    else if (start?.at !== at && (pipeline.isFetching || unsure)) return;
+    // The name may be another one's since it was read: the answer on its way says whose text this is, also when the
+    // read waits for the network.
+    else if (start?.at !== at && (pipeline.fetchStatus !== "idle" || unsure)) return;
     else if (withheld) {
       if (start?.at !== at || start.files) begin(pipeline.data, undefined);
     } else if (ready && current.data && (start?.at !== at || !start.files)) begin(pipeline.data, current.data.files);

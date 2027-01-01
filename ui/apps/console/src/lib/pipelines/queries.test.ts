@@ -359,11 +359,12 @@ describe("versions whose answers come in another order than the server gave them
   const files = [{ path: "a.sql", content: "SELECT 1" }];
   /** Every read waits until the test answers it, with the files or without. */
   function held() {
-    const sent: ((withFiles: boolean) => Promise<unknown>)[] = [];
+    const sent: ((withFiles: boolean | 503) => Promise<unknown>)[] = [];
     vi.spyOn(api, "GET").mockImplementation(
       ((_: string, { params }: { params: { path: { number: string } } }) =>
-        new Promise((done) =>
+        new Promise((done, fail) =>
           sent.push((withFiles) => {
+            if (withFiles === 503) fail(new ApiError(503, undefined));
             const data = { number: Number(params.path.number), ...(withFiles ? { files } : {}) };
             done({ data, response: new Response() });
             return settled();
@@ -398,6 +399,17 @@ describe("versions whose answers come in another order than the server gave them
     expect(await late).toEqual({ number: 3, files });
     expect(at(4)).toEqual({ number: 4, files });
     expect(sent).toHaveLength(3);
+  });
+
+  it("a late answer without files counts when the one asked for in its place fails", async () => {
+    const { sent, client, at } = held();
+    const late = client.fetchQuery(versionQuery(WS, "pl_1", 3)).catch(() => "failed");
+    void client.fetchQuery(versionQuery(WS, "pl_1", 4));
+    await sent[1]?.(true);
+    await sent[0]?.(false);
+    await sent[2]?.(503);
+    expect(await late).toBe("failed");
+    expect(at(4)).toEqual({ number: 4, files: undefined });
   });
 
   it("one asked for after the other was answered counts at once", async () => {

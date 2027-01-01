@@ -35,10 +35,17 @@ describe("a job as a row", () => {
     expect(isFailing(job("running"))).toBe(false);
   });
   it("goes by the run that ended last, not by the one queued last", () => {
-    const late: Job = { ...job("succeeded", "failed"), last_ended_run: run("failed") };
+    // Queued before the others and ended after them.
+    const later = (state: string) =>
+      ({
+        ...run(state, 9),
+        queued_at: "2026-11-27T07:00:00Z",
+        ended_at: "2026-11-27T09:00:00Z",
+      }) as Job["last_ended_run"];
+    const late: Job = { ...job("succeeded", "failed"), last_ended_run: later("failed") };
     expect(isFailing(late)).toBe(true);
     expect(jobLine(late, NOW, "en")).toMatch(/ · The last finished run failed$/);
-    const good: Job = { ...job("failed", "succeeded"), last_ended_run: run("succeeded") };
+    const good: Job = { ...job("failed", "succeeded"), last_ended_run: later("succeeded") };
     expect(isFailing(good)).toBe(false);
     expect(jobIcon(good)).toEqual({ icon: "check" });
   });

@@ -669,6 +669,37 @@ test.describe("the editor", () => {
     await expect(files(page).getByText("other.sql")).toBeVisible();
   });
 
+  test("opened again by a name whose lookup waits for the network, no text is opened either", async ({
+    page,
+    context,
+  }) => {
+    const other = { ...ORDERS, id: "pl_other", name: "orders_daily", current_version: 1 };
+    const overrides: Overrides = {
+      [`GET ${PIPELINES}/orders_daily`]: { json: ORDERS },
+      [`GET ${PIPELINES}/pl_other`]: { json: other },
+      [`GET ${PIPELINES}/pl_other/versions/1`]: {
+        json: { ...version(1, "saved"), files: [{ path: "sql/other.sql", content: "SELECT 'the other'" }] },
+      },
+    };
+    const stubs = await open(page, `${LIST}/orders_daily/edit`, overrides);
+    await expect(files(page).getByText("orders.sql")).toBeVisible();
+    await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Jobs", exact: true }).click();
+    await expect(files(page)).toHaveCount(0);
+    await stubs.settled();
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    overrides[`GET ${PIPELINES}/orders_daily`] = refusal(503, "KRISHIV_UNAVAILABLE", "Not now.");
+    const first = page.waitForResponse((r) => new URL(r.url()).pathname === `${PIPELINES}/orders_daily`);
+    await page.goBack();
+    await first;
+    // Before the second try: that one waits until there is a connection.
+    await context.setOffline(true);
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 3_000)));
+    await expect(files(page)).toHaveCount(0);
+    overrides[`GET ${PIPELINES}/orders_daily`] = { json: other };
+    await context.setOffline(false);
+    await expect(files(page).getByText("other.sql")).toBeVisible();
+  });
+
   test("files read by its id before do not come back once its name says that they may not be read", async ({
     page,
   }) => {
