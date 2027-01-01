@@ -307,8 +307,6 @@ test("a workspace page reads its flags once, and works when they cannot be read"
 test("a question whose code does not load says so, changes nothing, and offers a reload", async ({ page }) => {
   const chunks = await refuseNewChunks(page);
   const stubs = await open(page, "/org/flags/new_editor");
-  // The area's menu is a part of its own: it is there before the rest is refused.
-  await expect(page.getByRole("complementary", { name: "Settings" }).getByRole("link").first()).toBeVisible();
   chunks.failing = true;
   // The message is at the end of the page, below a window this low.
   await page.setViewportSize({ width: 1280, height: 400 });

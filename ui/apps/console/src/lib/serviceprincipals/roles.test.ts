@@ -2,10 +2,10 @@
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api } from "#lib/api/client.ts";
-import { servicePrincipalRolesQuery } from "./roles";
+import { servicePrincipalPlacesQuery, servicePrincipalRolesQuery } from "./roles";
 
 const NAMES = Array.from({ length: 8 }, (_, i) => `ws-${i}`);
-type Init = { params: { path?: { ws: string }; query: { page_token?: string } } };
+type Init = { params: { path?: { ws: string }; query: { page_token?: string; include?: string; kind?: string } } };
 
 /** A server with eight workspaces, listed five at a time; `roles` is what each one binds. */
 function serve(roles: (ws: string) => { id: string; roles: string[] }[]) {
@@ -60,5 +60,44 @@ describe("where a service principal holds a role", () => {
       return [];
     });
     await expect(servicePrincipalRolesQuery("sp_ci").queryFn()).rejects.toThrow("offline");
+  });
+});
+
+describe("where a service principal can use something", () => {
+  /** Three workspaces: `bound` and `listed` name those that bind it a role and those that list it as a member, which
+   * is on the second page of members. */
+  function places(bound: string[], listed: string[], refused?: string) {
+    const asked: unknown[] = [];
+    const get = async (path: string, { params }: Init) => {
+      const response = new Response();
+      const ws = params.path?.ws ?? "";
+      if (path === "/api/v1/org/workspaces")
+        return { data: { items: ["a", "b", "c"].map((name) => ({ name })) }, response };
+      if (path === "/api/v1/w/{ws}/role-bindings")
+        return { data: { items: bound.includes(ws) ? [{ id: "sp_ci", roles: ["viewer"] }] : [] }, response };
+      if (ws === refused) throw new Error("offline");
+      const { page_token, include, kind } = params.query;
+      asked.push([ws, include, kind]);
+      const second = listed.includes(ws) ? [{ principal: { id: "sp_ci" } }] : [];
+      const data = page_token ? { items: second } : { items: [{ principal: { id: "sp_x" } }], next_page_token: "p2" };
+      return { data, response };
+    };
+    vi.spyOn(api, "GET").mockImplementation(get as unknown as typeof api.GET);
+    return asked;
+  }
+
+  it("is where it has a role or is a member, also through a team, and says which of them list it", async () => {
+    const asked = places(["a"], ["c"]);
+    const found = await servicePrincipalPlacesQuery("sp_ci").queryFn();
+    expect(found).toEqual([
+      { workspace: { name: "a" }, member: false },
+      { workspace: { name: "c" }, member: true },
+    ]);
+    expect(asked).toContainEqual(["c", "team_members", "service_principal"]);
+  });
+
+  it("fails when one workspace's members cannot be read, so that none is left out unsaid", async () => {
+    places([], [], "b");
+    await expect(servicePrincipalPlacesQuery("sp_ci").queryFn()).rejects.toThrow("offline");
   });
 });
