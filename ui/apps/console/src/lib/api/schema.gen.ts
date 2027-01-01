@@ -3301,25 +3301,8 @@ export interface paths {
     };
     get?: never;
     put?: never;
-    /** Tests it from a compute; a second call answers the test already running. Draft shapes of the external Postgres API: not yet in openapi.json. */
+    /** Tests whether the connection reaches its database, signs in and may read, from the platform's data plane. It needs `USE` on the connection, and the caller must be in the workspace. A body tests changes that are not saved, which needs `MANAGE`, and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 tests a minute. */
     post: operations["test_connection"];
-    delete?: never;
-    options?: never;
-    head?: never;
-    patch?: never;
-    trace?: never;
-  };
-  "/api/v1/w/{ws}/connections/{con}/capabilities": {
-    parameters: {
-      query?: never;
-      header?: never;
-      path?: never;
-      cookie?: never;
-    };
-    /** What the last test found; 404 before the first one. Draft shapes of the external Postgres API: not yet in openapi.json. */
-    get: operations["get_connection_capabilities"];
-    put?: never;
-    post?: never;
     delete?: never;
     options?: never;
     head?: never;
@@ -5168,27 +5151,6 @@ export interface components {
       secret_refs: {
         [key: string]: string;
       };
-    };
-    /** @description One answer of the connection test, with the fix when it is no. */
-    Capability: {
-      ok: boolean;
-      reason?: string | null;
-      fix?: string | null;
-    };
-    /** @description What the last test found; no column value is in it. */
-    ConnectionCapabilities: {
-      checked_at: string;
-      checked_on_compute?: string | null;
-      server_version?: string | null;
-      /** @description rds, aurora, neon, ...; open value. */
-      service?: string | null;
-      is_replica?: boolean;
-      can_query: components["schemas"]["Capability"];
-      can_replicate: components["schemas"]["Capability"];
-      can_fresh_read: components["schemas"]["Capability"];
-      can_sync: components["schemas"]["Capability"];
-      warnings: string[];
-      identity_by_address?: boolean;
     };
     /** @description Sessions one compute holds on the database now. */
     ConnectionSession: {
@@ -11868,6 +11830,17 @@ export interface components {
      * @enum {string}
      */
     ParameterType: "string" | "long" | "double" | "boolean" | "date" | "timestamp";
+    /** @description What to test in place of what is saved. Nothing of it is saved. */
+    TestConnection: {
+      options?: components["schemas"]["ConnectionOptions"] | null;
+      /**
+       * @description The secrets to test with in place of the saved ones: the full name of a secret, on which the caller needs
+       *     `READ`. This needs `MANAGE` on the connection.
+       */
+      secret_refs?: {
+        [key: string]: string | null;
+      } | null;
+    };
   };
   responses: never;
   parameters: never;
@@ -21934,63 +21907,79 @@ export interface operations {
   test_connection: {
     parameters: {
       query?: never;
-      header?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
       path: {
+        /** @description The workspace's id, not its name. */
         ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
         con: string;
       };
       cookie?: never;
     };
-    requestBody?: never;
+    requestBody?: {
+      content: {
+        "application/json": components["schemas"]["TestConnection"];
+      };
+    };
     responses: {
-      /** @description OK */
+      /** @description The test's operation. */
       202: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
           "application/json": components["schemas"]["Operation"];
         };
       };
-      /** @description The error object (TA4.6). */
+      /** @description This kind of connection has no test yet, or a change cannot be used. */
+      400: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description The connection has no secret to sign in with, or its secret is gone. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description Too many tests; `Retry-After` says when the next one may begin. */
+      429: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
       default: {
         headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {
-          "application/json": components["schemas"]["ErrorBody"];
-        };
-      };
-    };
-  };
-  get_connection_capabilities: {
-    parameters: {
-      query?: never;
-      header?: never;
-      path: {
-        ws: string;
-        con: string;
-      };
-      cookie?: never;
-    };
-    requestBody?: never;
-    responses: {
-      /** @description OK */
-      200: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ConnectionCapabilities"];
-        };
-      };
-      /** @description The error object (TA4.6). */
-      default: {
-        headers: {
-          [name: string]: unknown;
-        };
-        content: {
-          "application/json": components["schemas"]["ErrorBody"];
+          "application/json": components["schemas"]["ErrorEnvelope"];
         };
       };
     };

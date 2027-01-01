@@ -11,7 +11,6 @@ import { PAGE_PREFIX } from "./address.ts";
 
 type Schemas = components["schemas"];
 export type Connection = Schemas["Connection"];
-export type Capabilities = Schemas["ConnectionCapabilities"];
 export type Operation = Schemas["Operation"];
 export type ForeignTable = Schemas["ForeignTable"];
 
@@ -22,19 +21,6 @@ const paged = (page_token: string | undefined) => ({ page_size: "100", page_toke
 export const connectionQuery = (ws: string, con: string) => ({
   queryKey: keys.connection(ws, con),
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/connections/{con}", { params: { path: { ws, con } } })),
-});
-
-/** What the last test found; null before the first one (the server's `404`). */
-export const capabilitiesQuery = (ws: string, con: string) => ({
-  queryKey: keys.connectionCapabilities(ws, con),
-  queryFn: async (): Promise<Capabilities | null> => {
-    try {
-      return body(await api.GET("/api/v1/w/{ws}/connections/{con}/capabilities", { params: { path: { ws, con } } }));
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 404) return null;
-      throw e;
-    }
-  },
 });
 
 export const connectionSessionsQuery = (ws: string, con: string) => ({
@@ -50,7 +36,7 @@ export const connectionSessionsQuery = (ws: string, con: string) => ({
 });
 
 const ENDED: readonly string[] = ["succeeded", "failed", "cancelled"];
-/** A test has two minutes on the compute; six waits of 25 seconds cover it and the way there. */
+/** A test runs for 30 seconds at most, and may wait for two others; six waits of 25 seconds cover that. */
 const WAITS = 6;
 
 /**

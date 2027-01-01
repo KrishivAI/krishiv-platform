@@ -81,7 +81,11 @@
   <div class="stack k-measure">
     <p><strong>{connection.data.name}</strong></p>
     {#if CONNECTION_TEST_SERVED}{#key chosen}<Lazy load={check}>
-          {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} id={chosen} />{/snippet}
+          {#snippet children(ConnectionCheck)}<ConnectionCheck
+              {ws}
+              id={chosen}
+              version={connection.data.version}
+            />{/snippet}
         </Lazy>{/key}{/if}
     <form class="stack" novalidate onsubmit={second} bind:this={element} aria-label={m.registerDatabase()}>
       <fieldset class="stack" disabled={register.isPending}>

@@ -26,28 +26,26 @@ const CONNECTION = {
   created_at: NOW,
   version: 1,
 };
-const FOUND = {
-  checked_at: NOW,
-  server_version: "16.4",
-  can_query: { ok: true },
-  can_replicate: {
-    ok: false,
-    reason: "Logical decoding is off.",
-    fix: "Set wal_level to logical and restart the database.",
-  },
-  can_fresh_read: { ok: false },
-  can_sync: { ok: false },
-  warnings: ["This user can write to every table."],
-  identity_by_address: false,
-};
-const operation = (state: string, error?: object) => ({
+const passed = (...names: string[]) => names.map((name) => ({ name, result: "passed" }));
+const operation = (state: string, checks: object[], error?: object) => ({
   id: "op_01jde6x3rgf8xsrbaebxn7q34x",
   kind: "connection.test",
   state,
   target: { type: "connection", id: "con_crm" },
   created_at: NOW,
+  progress: { checked_from: "dataplane", checks },
   ...(error ? { error } : {}),
 });
+const WORKS = operation("succeeded", [
+  ...passed("reach", "tls", "login", "database", "read_tables"),
+  {
+    name: "cdc_setup",
+    result: "failed",
+    reason: "wal_level_not_logical",
+    message: "Logical decoding is off.",
+    fix: "Set `wal_level` to `logical` and restart the database.",
+  },
+]);
 const refusal = (status: number, code: string) => ({
   status,
   json: { error: { code, message: code, support_id: `stub-${status}` } },
@@ -78,8 +76,7 @@ test.describe("register an external Postgres and browse it", () => {
       [`GET ${W}/connections`]: { json: { items: [] } },
       [`POST ${W}/connections`]: { status: 201, json: CONNECTION },
       [`GET ${W}/connections/con_crm`]: { json: CONNECTION },
-      [`GET ${W}/connections/con_crm/capabilities`]: { json: FOUND },
-      [`POST ${W}/connections/con_crm:test`]: { status: 202, json: operation("succeeded") },
+      [`POST ${W}/connections/con_crm:test`]: { status: 202, json: WORKS },
       [`POST ${W}/catalogs`]: { status: 201, json: FOREIGN },
     });
     await page.getByRole("link", { name: "Postgres" }).click();
@@ -120,11 +117,9 @@ test.describe("register an external Postgres and browse it", () => {
     if (!FOREIGN_CATALOGS_SERVED) await page.goto("/w/acme/catalog/__connect?connection=con_crm");
     if (CONNECTION_TEST_SERVED) {
       await page.getByRole("button", { name: "Test the connection" }).click();
-      const answers = page.getByRole("list", { name: "What this connection can do" }).getByRole("listitem");
-      await expect(answers).toHaveCount(4);
-      await expect(answers.first()).toContainText("Yes");
-      await expect(answers.nth(1)).toContainText("Set wal_level to logical and restart the database.");
-      await expect(page.getByText("This user can write to every table.")).toBeVisible();
+      await expect(page.getByText("The connection works")).toBeVisible();
+      await expect(page.getByText("Live changes cannot be followed yet")).toBeVisible();
+      await expect(page.getByText("Set wal_level to logical and restart the database.")).toBeVisible();
     }
 
     await expect(field(page, "Database")).toHaveValue("app");
@@ -153,7 +148,7 @@ test.describe("register an external Postgres and browse it", () => {
     await page.goto("/w/acme/catalog/__connect?connection=con_crm");
     await expect(page.getByText("Step 2 of 2: choose the name")).toBeVisible();
     await expect(page.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
-    expect(stubs.sent.filter((s) => /\/connections\/con_crm(:test|\/capabilities)$/.test(s.path))).toEqual([]);
+    expect(stubs.sent.filter((s) => /\/connections\/con_crm:test$/.test(s.path))).toEqual([]);
   });
 
   test("without the sessions' route, a connection's page has no sessions and asks for none", async ({ page }) => {
@@ -218,30 +213,88 @@ test.describe("register an external Postgres and browse it", () => {
     test.skip(!CONNECTION_TEST_SERVED, "the connection's test is not served yet");
     await open(page, "/w/acme/catalog/__connections/con_crm", {
       ...ONE,
-      [`GET ${W}/connections/con_crm/capabilities`]: refusal(404, "not_found"),
       [`GET ${W}/connections/con_crm/sessions`]: refusal(403, "permission_denied"),
       [`POST ${W}/connections/con_crm:test`]: {
         status: 202,
-        json: operation("failed", {
-          code: "unavailable",
-          message: "The database asked for a cleartext password.",
-          support_id: "s1",
-        }),
+        json: operation(
+          "failed",
+          [
+            ...passed("reach", "tls"),
+            {
+              name: "login",
+              result: "failed",
+              reason: "auth_failed",
+              message: "The database refused the user or the password.",
+              fix: "Check both, then run `ALTER ROLE reader LOGIN`.",
+              sqlstate: "28P01",
+            },
+            { name: "database", result: "not_run" },
+          ],
+          {
+            code: "not_ready",
+            class: "KRISHIV_CONNECTION_TEST_FAILED",
+            message: "The database refused the user or the password.",
+            support_id: "s1",
+          },
+        ),
       },
     });
-    await expect(page.getByText("This connection has not been tested yet.")).toBeVisible();
+    await expect(page.getByText("Not tested yet")).toBeVisible();
     await expect(page.getByText("300 seconds")).toBeVisible();
     if (CONNECTION_SESSIONS_SERVED)
       await expect(page.getByText("People who manage this connection see who holds sessions.")).toBeVisible();
     await page.getByRole("button", { name: "Test the connection" }).click();
-    await expect(page.getByRole("alert")).toContainText("The database asked for a cleartext password.");
-    await expect(page.getByRole("button", { name: "Test the connection" })).toBeEnabled();
+    const alert = page.getByRole("alert");
+    await expect(alert).toContainText("The database refused the user or the password.");
+    await expect(alert).toContainText("The server answered, so the host and the port are right.");
+    await expect(alert.getByText("ALTER ROLE reader LOGIN")).toHaveJSProperty("tagName", "CODE");
+    await expect(alert.getByText("28P01")).toBeHidden();
+    await alert.getByText("Details for support").click();
+    await expect(alert.getByText("login · auth_failed · 28P01 · s1")).toBeVisible();
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    // Kept while the page's other tab is open.
+    await page.getByRole("link", { name: "Access", exact: true }).click();
+    await expect(alert).toHaveCount(0);
+    await page.getByRole("link", { name: "Overview", exact: true }).click();
+    await expect(alert).toContainText("The database refused the user or the password.");
+    await expect(page.getByRole("button", { name: "Test again" })).toBeEnabled();
+  });
+
+  test("a test that nothing could run does not blame the database", async ({ page }) => {
+    test.skip(!CONNECTION_TEST_SERVED, "the connection's test is not served yet");
+    await open(page, "/w/acme/catalog/__connections/con_crm", {
+      ...ONE,
+      [`GET ${W}/connections/con_crm/sessions`]: refusal(403, "permission_denied"),
+      [`POST ${W}/connections/con_crm:test`]: {
+        status: 202,
+        json: operation("failed", [], {
+          code: "not_ready",
+          class: "KRISHIV_CONNECTION_NO_WORKER",
+          message: "No data plane answered.",
+          support_id: "s2",
+        }),
+      },
+    });
+    await page.getByRole("button", { name: "Test the connection" }).click();
+    await expect(page.getByRole("alert")).toContainText("The connection could not be tested");
+    await expect(page.getByRole("alert")).toContainText("This says nothing about your database.");
+  });
+
+  test("a Kafka connection has no test to run", async ({ page }) => {
+    test.skip(!CONNECTION_TEST_SERVED, "the connection's test is not served yet");
+    await open(page, "/w/acme/catalog/__connections/con_crm", {
+      [`GET ${W}/connections/con_crm`]: {
+        json: { ...CONNECTION, kind: "kafka", options: { bootstrap_servers: "k1:9092" } },
+      },
+      [`GET ${W}/connections/con_crm/sessions`]: refusal(403, "permission_denied"),
+    });
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("crm_pg");
+    await expect(page.getByRole("button", { name: "Test the connection" })).toHaveCount(0);
   });
 
   test("a name already in use keeps what was typed", async ({ page }) => {
     await open(page, "/w/acme/catalog/__connect?connection=con_crm", {
       ...ONE,
-      [`GET ${W}/connections/con_crm/capabilities`]: { json: FOUND },
       [`POST ${W}/catalogs`]: refusal(409, "conflict"),
     });
     await field(page, "Catalog name").fill("main");
@@ -253,7 +306,6 @@ test.describe("register an external Postgres and browse it", () => {
   test("registering without a usable name or a database says so and sends nothing", async ({ page }) => {
     const stubs = await open(page, "/w/acme/catalog/__connect?connection=con_crm", {
       ...ONE,
-      [`GET ${W}/connections/con_crm/capabilities`]: { json: FOUND },
     });
     await field(page, "Catalog name").fill("__crm");
     await field(page, "Database").fill(" ");

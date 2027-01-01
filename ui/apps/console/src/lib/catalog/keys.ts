@@ -33,7 +33,8 @@ export const catalogKeys = {
   /** The kinds of connection the server knows, and what each one asks for. */
   connectors: (ws: string) => ["w", ws, "connector", "list"] as const,
   connectorManifest: (ws: string, kind: string) => ["w", ws, "connector", "one", kind] as const,
-  connectionCapabilities: (ws: string, con: string) => ["w", ws, "connection", "one", con, "capabilities"] as const,
+  connectionTest: (ws: string, con: string, version: number) =>
+    ["w", ws, "connection", "one", con, "test", version] as const,
   connectionSessions: (ws: string, con: string) => ["w", ws, "connection", "one", con, "sessions"] as const,
   foreign: (ws: string, cat: string, ...parts: string[]) => ["w", ws, "catalog", "foreign", cat, ...parts] as const,
   // `branch` is the subject type of `branch.created` and `branch.discarded`. A table's list is under the same root.

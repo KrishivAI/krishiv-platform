@@ -1829,17 +1829,6 @@ export const EXTERNAL: Overrides = {
       version: 1,
     },
   },
-  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm/capabilities": {
-    json: {
-      checked_at: NOW,
-      server_version: "16.4",
-      can_query: { ok: true },
-      can_replicate: { ok: false, reason: "Logical decoding is off.", fix: "Set wal_level to logical." },
-      can_fresh_read: { ok: false },
-      can_sync: { ok: false },
-      warnings: ["This user can write to every table."],
-    },
-  },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm/sessions": {
     json: { items: [{ compute: "etl-m", kind: "read", slots: 2, granted_at: NOW }] },
   },

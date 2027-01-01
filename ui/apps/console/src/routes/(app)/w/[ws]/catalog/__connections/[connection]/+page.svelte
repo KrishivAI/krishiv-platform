@@ -156,8 +156,8 @@
       </Lazy>
     {:else}
       <div class="stack">
-        {#if CONNECTION_TEST_SERVED}{#key id}<Lazy load={check}>
-              {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} {id} />{/snippet}
+        {#if CONNECTION_TEST_SERVED && of.kind === "postgres"}{#key id}<Lazy load={check}>
+              {#snippet children(ConnectionCheck)}<ConnectionCheck {ws} {id} version={of.version} />{/snippet}
             </Lazy>{/key}{/if}
         {#if manages}{#key id}<Lazy load={secrets} loading={Loading}>
               {#snippet children(ConnectionSecrets)}<ConnectionSecrets {ws} connection={of} />{/snippet}

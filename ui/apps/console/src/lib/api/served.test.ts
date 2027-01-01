@@ -48,7 +48,6 @@ const WAITING: Record<string, readonly string[]> = {
   "DI1-b1b": ["POST /w/{}/tickets"],
   // What a connection's test found, its sessions, and the foreign catalogs of outside databases.
   "PG-1 piece 12": [
-    "GET /w/{}/connections/{}/capabilities",
     "GET /w/{}/connections/{}/sessions",
     "POST /w/{}/connections/{}:test",
     "GET /w/{}/catalogs/{}/schemas/{}/tables",

@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // Which parts of the catalog's pages this release's server answers. A connection itself is served by CR1-6; its test and
-// its sessions have no route yet, and their 404 cannot be told from "not tested yet" or from a failure, so the pages
-// leave those parts out and ask nothing. Registering a database needs a catalog that names a connection, which the
-// server does not take yet, so no page leads to that step. Set each to `true` in the change that mounts its routes, and
-// take the routes out of `WAITING` in `src/lib/api/served.test.ts`.
+// its sessions have no route yet, so the pages leave those parts out and ask nothing. Registering a database needs a
+// catalog that names a connection, which the server does not take yet, so no page leads to that step. Set each to `true`
+// in the change that mounts its routes, and take the routes out of `WAITING` in `src/lib/api/served.test.ts`.
 
-/** `POST /api/v1/w/{ws}/connections/{con}:test` and `GET /api/v1/w/{ws}/connections/{con}/capabilities`. */
+/** `POST /api/v1/w/{ws}/connections/{con}:test`. */
 export const CONNECTION_TEST_SERVED: boolean = false;
 /** `GET /api/v1/w/{ws}/connections/{con}/sessions`. */
 export const CONNECTION_SESSIONS_SERVED: boolean = false;
