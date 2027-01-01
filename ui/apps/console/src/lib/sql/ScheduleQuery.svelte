@@ -11,6 +11,7 @@
   import { nameParts, lookupQuery } from "#lib/catalog/objects.ts";
   import { qualified } from "#lib/catalog/names.ts";
   import { REST_MS, searchQuery } from "#lib/catalog/namesearch.ts";
+  import { savingTo } from "#lib/computes/saving.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import ComputeSelect from "#lib/jobs/ComputeSelect.svelte";
   import {
@@ -22,6 +23,8 @@
     type ParameterValues,
     type Problems,
   } from "#lib/jobs/form.ts";
+  import { newJobCompute } from "#lib/computes/only.ts";
+  import { usableComputesNow } from "#lib/computes/at-save.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import ScheduleFields from "#lib/jobs/ScheduleFields.svelte";
   import { whileOpen } from "./closed.ts";
@@ -52,6 +55,9 @@
   const AT = "/definition/triggers/0";
   const id = $props.id();
   const client = useQueryClient();
+  // The workspace the window was opened in: the job goes there, also when another one has the name by the save.
+  const idIn = savingTo();
+  $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
   const here = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const zones = zoneChoices(Intl.supportedValuesOf("timeZone"), [here]);
 
@@ -101,6 +107,7 @@
     return {
       ws,
       table: needsTable ? name : undefined,
+      compute: now.compute,
       job: { name: now.name.trim(), definition: definitionOf({ ...now, tasks: [task] }) },
       expression: now.triggers[0]?.expression ?? "",
       onscheduled,
@@ -111,13 +118,22 @@
   const create = createMutation(() => ({
     mutationFn: async (sent: Sent) => {
       const mine = whileOpen(() => open);
+      const id = await idIn(sent.ws);
       if (sent.table !== undefined) {
-        await client.fetchQuery({ ...lookupQuery(sent.ws, sent.table, "table"), retry: false }).catch((e: unknown) => {
+        await client.fetchQuery({ ...lookupQuery(id, sent.table, "table"), retry: false }).catch((e: unknown) => {
           throw e instanceof ApiError && e.status === 404 ? new NoSuchTable() : e;
         });
       }
+      const { definition } = sent.job;
+      // Nobody chose: the only compute there is now, as the window shows it.
+      const compute = sent.compute || newJobCompute(await usableComputesNow(client, sent.ws, id));
       await mine();
-      return body(await api.POST("/api/v1/w/{ws}/jobs", { params: { path: { ws: sent.ws } }, body: sent.job }));
+      return body(
+        await api.POST("/api/v1/w/{ws}/jobs", {
+          params: { path: { ws: id } },
+          body: { ...sent.job, definition: { ...definition, compute } },
+        }),
+      );
     },
     onSuccess: (job: { id: string; name: string }, sent: Sent) => {
       void client.invalidateQueries({ queryKey: jobKeys.jobs(sent.ws) });
@@ -227,6 +243,7 @@
   {/if}
   <ComputeSelect
     {ws}
+    {idIn}
     id="{id}-compute"
     value={values.compute}
     problem={problems["/definition/compute"]}

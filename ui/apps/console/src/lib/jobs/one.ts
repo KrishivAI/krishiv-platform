@@ -26,7 +26,12 @@ const orGone =
           .then((m) =>
             error.status === 403 ? m.forgetAll(client, ws, before !== null) : m.unlist(client, ws, at, before?.id),
           )
-          .catch(() => client.resetQueries({ queryKey: ["w", ws, "run"], predicate: (q) => q.state.data != null }));
+          .catch(() =>
+            client.resetQueries({
+              queryKey: ["w", ws, "run"],
+              predicate: ({ state }) => (state.data === undefined ? state.fetchStatus !== "idle" : state.data !== null),
+            }),
+          );
       }
       throw error;
     }

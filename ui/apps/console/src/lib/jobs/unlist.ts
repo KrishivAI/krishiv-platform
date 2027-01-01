@@ -16,12 +16,14 @@ type Kept = Listed[] | { pages: { items: Listed[] }[] } | { fires: Listed[] };
 
 /** Takes a job or run that is gone, and a job's runs and fires, out of the lists read before, which are due to be read
  *  again: its name does not come back when that fails. `at` is its address, `id` what was read there. The same job
- *  read by its other address, its id or a name, is not shown from before either. */
+ *  read by its other address, its id or a name, is not shown from before either; one on its way for the first time may
+ *  be that job, so it is sent anew. */
 export async function unlist(client: QueryClient, ws: string, at: string, id: string | undefined): Promise<void> {
   void client.resetQueries({
     queryKey: jobKeys.eachJob(ws),
     predicate: (q) => {
       const job = q.state.data as Job | null | undefined;
+      if (job === undefined) return q.state.fetchStatus !== "idle";
       return !!job && (job.id === at || job.id === id || nameKey(job.name) === nameKey(at));
     },
   });

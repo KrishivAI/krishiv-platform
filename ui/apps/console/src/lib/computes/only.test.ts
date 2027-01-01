@@ -67,6 +67,13 @@ describe("a new job", () => {
   ])("with engine %s, set to %s, is %s: SQL tasks need 0.4.0", (engine_version, engine_setting, runsOn) => {
     expect(newJobCompute([{ ...compute("etl"), engine_version, engine_setting }])).toBe(runsOn);
   });
+  it.each([
+    ["0.4.0", "0.3", "shared:etl"],
+    ["0.3.9", "stable", "auto"],
+  ])("with no engine yet, and %s to start with in place of %s, is %s", (engine_fallback, engine_setting, runsOn) => {
+    const stopped = { ...compute("etl"), engine_version: null, engine_fallback, engine_setting };
+    expect(newJobCompute([stopped])).toBe(runsOn);
+  });
   it("is automatic when the only compute is a registered server", () => {
     expect(newJobCompute([{ ...compute("etl"), backend: "registered" }])).toBe("auto");
   });

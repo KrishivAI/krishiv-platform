@@ -8,3 +8,5 @@
 - Changed: Monitoring is called Health and opens from the menu on Activity.
 - Fixed: `lineage/used-by` answers 404 to a key in another spelling than the stored one, instead of "nothing uses it",
   and its notice speaks of uses you cannot see.
+- Fixed: a query, alert, table or request that you may no longer see does not come back in its details when a later read
+  fails, and an answered request does not stay for the next person who signs in.

@@ -435,6 +435,18 @@ test.describe("Add data", () => {
     expect(tokens).toEqual([null]);
   });
 
+  test("the query after the load names a table with a space or a dot in its name", async ({ page }) => {
+    await openPage(page);
+    await table(page).fill("daily orders.v2");
+    await toLoad(page, EMPTY);
+    await load(page).click();
+    await heading(page, "File loaded");
+    await expect(page.getByRole("link", { name: "Query the table" })).toHaveAttribute(
+      "href",
+      `/w/acme/sql?from=${encodeURIComponent("main.raw.`daily orders.v2`")}`,
+    );
+  });
+
   test("a new table: the page says what the request asks, sent with an Idempotency-Key, and what to do next", async ({
     page,
   }) => {

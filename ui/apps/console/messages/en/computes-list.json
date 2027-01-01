@@ -45,6 +45,7 @@
   "whyQueue": "It waited too long for a free place.",
   "whyCertificate": "This server has no valid certificate for it. Ask an admin.",
   "whyOther": "The details for support say more.",
+  "replaced": "This compute was deleted, and another one has its name now. Nothing was changed.",
   "gone": "This compute is not here",
   "goneBody": "It was deleted, or you may not use it.",
   "newTitle": "New compute",

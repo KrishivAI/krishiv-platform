@@ -37,6 +37,11 @@ const here = (page: Page) => tabs(page).locator("[aria-current=page]");
 
 const region = (page: Page, name: string) => page.getByRole("region", { name, exact: true });
 const row = (page: Page, text: string | RegExp) => page.locator("li.k-item").filter({ hasText: text });
+/** The person returns to the page after a while: it reads again what it shows. */
+async function comeBack(page: Page) {
+  await nextPoll(page);
+  await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+}
 const wide = (page: Page) => page.setViewportSize({ width: 1440, height: 900 });
 
 test("one heading and the tabs a person may see; the tab is the address and Back returns", async ({ page }) => {
@@ -230,7 +235,79 @@ test("an alert that may no longer be read shows nothing of what was read before"
   await nextPoll(page);
   await expect(side).toContainText("It is not here any more");
   await expect(side.getByRole("button", { name: "See the rows" })).toHaveCount(0);
-  await expect(side).not.toContainText("Late orders by customer");
+  await expect(side).not.toContainText("Late orders");
+  // A later read that fails in another way says nothing of who may see it.
+  pages[`GET ${WS}/alerts/${LATE}`] = { status: 500, json: { error: { code: "internal", message: "It broke." } } };
+  await comeBack(page);
+  await expect(side.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(side.getByRole("button", { name: "See the rows" })).toHaveCount(0);
+  await expect(side).not.toContainText("Late orders");
+});
+
+test("a query's text that the server refused stays away when a later read fails", async ({ page }) => {
+  await wide(page);
+  await runningClock(page);
+  const one = queryRow({ query_id: "q_1", state: "finished", statement_text: "SELECT 'secret'" });
+  const pages: Overrides = {
+    [`GET ${WS}/queries`]: { json: { items: [one] } },
+    [`GET ${WS}/queries/q_1`]: { json: one },
+  };
+  const stubs = await stubApi(page, pages);
+  await page.goto("/w/acme/queries");
+  await stubs.settled();
+  await row(page, "'secret'").getByRole("button").click();
+  const side = page.getByRole("complementary", { name: "Query" });
+  await expect(side).toContainText("SELECT 'secret'");
+  pages[`GET ${WS}/queries/q_1`] = { status: 404, json: { error: { code: "not_found", message: "No such query." } } };
+  await comeBack(page);
+  await expect(side).toContainText("It is not here any more");
+  pages[`GET ${WS}/queries/q_1`] = { status: 500, json: { error: { code: "internal", message: "It broke." } } };
+  await comeBack(page);
+  await expect(side.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(side).not.toContainText("secret");
+});
+
+test("a query's own page shows nothing of a text that was refused when it was to be opened", async ({ page }) => {
+  await runningClock(page);
+  const one = queryRow({ query_id: "q_1", state: "finished", statement_text: "SELECT 'secret'" });
+  const pages: Overrides = { ...may("queries", "sql"), [`GET ${WS}/queries/q_1`]: { json: one } };
+  const stubs = await stubApi(page, pages);
+  await page.goto("/w/acme/queries/q_1");
+  await stubs.settled();
+  const main = page.getByRole("main");
+  await expect(main).toContainText("SELECT 'secret'");
+  pages[`GET ${WS}/queries/q_1`] = { status: 404, json: { error: { code: "not_found", message: "No such query." } } };
+  await main.getByRole("button", { name: "Open in the SQL editor" }).click();
+  await expect(main).toContainText("No such query");
+  // A later read that fails in another way says nothing of who may see it.
+  pages[`GET ${WS}/queries/q_1`] = { status: 500, json: { error: { code: "internal", message: "It broke." } } };
+  await comeBack(page);
+  await expect(main.getByRole("button", { name: "Try again" })).toBeVisible({ timeout: 10_000 });
+  await expect(main).not.toContainText("secret");
+});
+
+test("a query's own page opens the text it shows, also when a newer query has the engine's id", async ({ page }) => {
+  const twin = (compute_id: string, statement_text: string) =>
+    queryRow({ query_id: "q_1", state: "finished", compute_id, statement_text });
+  const [shown, newer] = [twin("cmp-1", "SELECT 'shown'"), twin("cmp-2", "SELECT 'newer'")];
+  await open(page, "/w/acme/queries", may("queries", "sql"));
+  const asked: string[] = [];
+  await page.route(
+    (url) => url.pathname === `${WS}/queries/q_1`,
+    (route) => {
+      const compute = new URL(route.request().url()).searchParams.get("compute");
+      asked.push(compute ?? "none");
+      // The id alone finds the newest.
+      return route.fulfill({ json: asked.length === 1 || compute === "cmp-1" ? shown : newer });
+    },
+  );
+  await page.goto("/w/acme/queries/q_1");
+  const main = page.getByRole("main");
+  await expect(main).toContainText("SELECT 'shown'");
+  await main.getByRole("button", { name: "Open in the SQL editor" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/sql/);
+  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText("SELECT 'shown'");
+  expect(asked).toEqual(["none", "cmp-1"]);
 });
 
 test("a query that may no longer be read shows no text, though the list beside still has it", async ({ page }) => {
@@ -284,6 +361,34 @@ test("an alert whose query changed after it was opened opens no text", async ({ 
   await expect(side.getByRole("alert")).toContainText("The alert or its query was changed a moment ago.");
   await expect(rows).toHaveCount(0);
   await expect(page).toHaveURL(/\/w\/acme\/alerts/);
+  expect(stubs.sent.filter((s) => s.path.includes("/versions/"))).toEqual([]);
+});
+
+test("See the rows does not take a read of the alert that began before its query was looked up", async ({ page }) => {
+  await wide(page);
+  await runningClock(page);
+  const answers: Overrides = { ...alertPages(), ...may("alerts", "sql") };
+  const stubs = await stubApi(page, answers);
+  await page.goto("/w/acme/alerts");
+  await stubs.settled();
+  await row(page, "Late orders").getByRole("button").click();
+  const side = page.getByRole("complementary", { name: "Alert" });
+  const rows = side.getByRole("button", { name: "See the rows" });
+  await expect(rows).toBeVisible();
+  // The next read of the alert hangs; the ones after it say that its query changed.
+  let reads = 0;
+  await page.route(
+    (url) => url.pathname === `${WS}/alerts/${LATE}`,
+    (route) => (++reads === 1 ? undefined : route.fallback()),
+  );
+  await nextPoll(page);
+  await nextPoll(page);
+  await expect.poll(() => reads).toBe(1);
+  Object.assign(answers, alertPages({ query_changed: true }));
+  await rows.click();
+  await expect(side.getByRole("alert")).toContainText("The alert or its query was changed a moment ago.");
+  await expect(page).toHaveURL(/\/w\/acme\/alerts/);
+  expect(reads).toBe(2);
   expect(stubs.sent.filter((s) => s.path.includes("/versions/"))).toEqual([]);
 });
 

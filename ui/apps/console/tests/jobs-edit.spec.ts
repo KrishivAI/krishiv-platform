@@ -12,6 +12,7 @@ import {
   job,
   followLink,
   JOBS,
+  ME,
   NOW,
   stubApi,
   WORKSPACES,
@@ -644,7 +645,11 @@ test("someone saved in between: what was typed stays, and the next save goes on 
         ...DAILY,
         current_version: 4,
         version: 8,
-        definition: { ...DAILY.definition, pause_after_failures: 5 },
+        definition: {
+          ...DAILY.definition,
+          pause_after_failures: 5,
+          tasks: [{ key: "first", kind: "condition", expression: "1 = 1" }, ...DAILY.definition.tasks],
+        },
       },
     },
   };
@@ -659,6 +664,9 @@ test("someone saved in between: what was typed stays, and the next save goes on 
   await expect(page.getByRole("alert")).toContainText("Someone saved this job while you were editing.");
   await expect(page.getByRole("alert")).toContainText("version 4");
   await expect(page.getByLabel("Retries")).toHaveValue("3");
+  // The step they put before it is there, and the chosen one is still the one that was open.
+  await expect(card(page, "first")).toBeVisible();
+  await expect(fields(page, "extract").getByLabel("Name", { exact: true })).toHaveValue("extract");
 
   overrides["PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats"] = {
     json: { ...DAILY, current_version: 5, version: 9 },
@@ -669,6 +677,44 @@ test("someone saved in between: what was typed stays, and the next save goes on 
   expect(patches.map((s) => s.request.headers()["if-match"])).toEqual(['"7"', '"8"']);
   // What they changed is not taken back.
   expect(patches[1]?.request.postDataJSON()).toMatchObject({ definition: { pause_after_failures: 5 } });
+  expect(patches[1]?.request.postDataJSON().definition.tasks[0]).toMatchObject({ key: "first", kind: "condition" });
+});
+
+test("someone renamed and changed the step that was changed here: both are named, as both would run", async ({
+  page,
+}) => {
+  const overrides: Overrides = {
+    ...EDIT,
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      status: 412,
+      json: { error: { code: "precondition_failed", message: "The job changed.", support_id: "stub-412" } },
+    },
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats": {
+      json: {
+        ...DAILY,
+        current_version: 4,
+        version: 8,
+        definition: {
+          ...DAILY.definition,
+          tasks: DAILY.definition.tasks.map((t) => ({
+            ...t,
+            ...(t.key === "extract" ? { key: "load", retries: 7 } : {}),
+            after: ((t as { after?: string[] }).after ?? []).map((up) => (up === "extract" ? "load" : up)),
+          })),
+        },
+      },
+    },
+  };
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/jobs/daily_device_stats/edit");
+  await stubs.settled();
+  await card(page, "extract").click();
+  await tries(page, "3");
+  await save(page).click();
+  await expect(page.getByRole("alert")).toContainText("no step extract any more, but it has a new one: load.");
+  await expect(card(page, "extract")).toBeVisible();
+  await expect(card(page, "load")).toBeVisible();
 });
 
 test("a job that runs as someone else: Save asks, then sends the change as the caller", async ({ page }) => {
@@ -708,6 +754,30 @@ test("a job that runs as someone else: Save asks, then sends the change as the c
   expect(patches).toHaveLength(2);
   expect(patches[0]).not.toHaveProperty("run_as");
   expect(patches[1]).toMatchObject({ run_as: "m-1", definition: { tasks: [{ retries: 2 }, { retries: 1 }] } });
+});
+
+test("Save and run as me sends nothing once another person is signed in", async ({ page }) => {
+  const at = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs";
+  const overrides: Overrides = {
+    ...EDIT,
+    [`GET ${at}/daily_device_stats`]: {
+      json: { ...DAILY, run_as: { kind: "person", id: "usr_priya", name: "Priya Shah" } },
+    },
+    [`PATCH ${at}/job_daily_device_stats`]: { status: 403, json: ERROR("KRISHIV_JOB_RUN_AS_NOT_ALLOWED") },
+  };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", overrides);
+  await card(page, "extract").click();
+  await tries(page, "2");
+  await save(page).click();
+  const mine = page.getByRole("dialog", { name: "Run this job as you?" }).getByRole("button", {
+    name: "Save and run as me",
+  });
+  await expect(mine).toBeVisible();
+  const asked = await other(page);
+  await mine.click();
+  await expect.poll(asked).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  expect(stubs.sent.filter((s) => s.method === "PATCH")).toHaveLength(1);
 });
 
 test("a schedule is picked without cron, and a problem in a closed part opens it", async ({ page }) => {
@@ -1472,6 +1542,34 @@ for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
     await expect(page).toHaveURL(/\/w\/beta$/);
     const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"));
     expect(posts.map((s) => s.path)).toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs"]);
+  });
+
+/** From now on somebody else is signed in, as after a sign-in in another tab. Returns how often that was asked. */
+async function other(page: Page): Promise<() => number> {
+  let asked = 0;
+  await page.route(
+    (url) => url.pathname === "/api/v1/me",
+    (route) => {
+      asked++;
+      return route.fulfill({ json: { ...ME, id: "usr_ben", name: "Ben Ito" } });
+    },
+  );
+  return () => asked;
+}
+
+for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
+  test(`a job saved at ${from} is not made once another person is signed in`, async ({ page }) => {
+    const list = only("etl-m");
+    const stubs = await open(page, from, { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+    await fill(page, from);
+    const free = await holdComputes(page, list);
+    await (from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true })).click();
+    await expect.poll(() => free.length).toBe(1);
+    const asked = await other(page);
+    free[0]!();
+    await expect.poll(asked).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toEqual([]);
   });
 
 for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])

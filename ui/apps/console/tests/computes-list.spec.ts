@@ -310,7 +310,7 @@ test.describe("Change", () => {
     const patch = { status: 412, json: ERROR("conflict") as unknown };
     const { stubs, dialog } = await change(page, {
       [`PATCH ${AT}`]: patch,
-      [`GET ${AT}`]: { json: { ...ETL, idle_timeout: 3600, generation: 9 } },
+      [`GET ${AT}`]: [{ json: ETL }, { json: { ...ETL, idle_timeout: 3600, generation: 9 } }],
     });
     await dialog.getByLabel("Stops when idle for").selectOption({ label: "Never" });
     await dialog.getByRole("button", { name: "Save" }).click();
@@ -363,6 +363,48 @@ test.describe("Change", () => {
     await expect(dialog).toHaveCount(0);
     expect(changes().map((s) => `${s.method} ${s.path.slice(AT.length)}`)).toEqual(["POST :resize"]);
     expect(changes()[0]?.request.postDataJSON()).toEqual({ size: "S" });
+  });
+
+  test("another compute that has the name by now gets nothing", async ({ page }) => {
+    const { stubs, dialog } = await change(page, {
+      [`GET ${AT}`]: { json: { ...ETL, id: "cmp_another" } },
+      [`PATCH ${AT}`]: { json: { ...ETL, id: "cmp_another", idle_timeout: null } },
+    });
+    await dialog.getByLabel("Stops when idle for").selectOption({ label: "Never" });
+    await dialog.getByRole("radio", { name: /^S\b/ }).check();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("another one has its name now");
+    expect(stubs.sent.filter((s) => s.path.startsWith(AT) && s.method !== "GET")).toEqual([]);
+  });
+
+  test("another compute that takes the name while the idle stop is saved is not resized", async ({ page }) => {
+    const { stubs, dialog } = await change(page, {
+      [`GET ${AT}`]: { json: ETL },
+      [`PATCH ${AT}`]: { json: { ...ETL, id: "cmp_another", idle_timeout: null } },
+    });
+    await dialog.getByLabel("Stops when idle for").selectOption({ label: "Never" });
+    await dialog.getByRole("radio", { name: /^S\b/ }).check();
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByRole("alert")).toContainText("another one has its name now");
+    expect(stubs.sent.filter((s) => s.path.endsWith(":resize"))).toEqual([]);
+  });
+
+  test("nothing can be picked while the save runs", async ({ page }) => {
+    const { stubs, dialog } = await change(page, { [`GET ${AT}`]: { json: ETL } });
+    let go = () => {};
+    const held = new Promise<void>((r) => (go = r));
+    await page.route(`**${AT}`, async (route) => {
+      if (route.request().method() !== "PATCH") return route.fallback();
+      await held;
+      return route.fulfill({ json: { ...ETL, idle_timeout: null, generation: 8 } });
+    });
+    await dialog.getByLabel("Stops when idle for").selectOption({ label: "Never" });
+    await dialog.getByRole("button", { name: "Save" }).click();
+    await expect(dialog.getByRole("radio", { name: /^S\b/ })).toBeDisabled();
+    await expect(dialog.getByLabel("Stops when idle for")).toBeDisabled();
+    go();
+    await expect(dialog).toHaveCount(0);
+    expect(stubs.sent.filter((s) => s.path.endsWith(":resize"))).toEqual([]);
   });
 
   test("a size that is no longer offered stays for the compute that has it", async ({ page }) => {

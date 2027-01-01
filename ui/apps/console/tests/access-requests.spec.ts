@@ -6,7 +6,18 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { ACCESS_REQUESTS_SERVED } from "../src/lib/requests/served";
 import { ERROR } from "./auth-helpers";
-import { ACCESS_REQUESTS_PAGE, CAPABILITIES, FILES_PAGE, NB_FILE, NOW, stubApi, type Overrides } from "./stubs";
+import {
+  ACCESS_REQUESTS_PAGE,
+  CAPABILITIES,
+  FILES_PAGE,
+  ME,
+  NB_FILE,
+  nextPoll,
+  NOW,
+  runningClock,
+  stubApi,
+  type Overrides,
+} from "./stubs";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const LIST = "/w/acme/access?tab=requests";
@@ -242,6 +253,50 @@ servedTest("Give access gives what was asked for, once, and the details keep the
   ]);
 });
 
+/** The list with a clock that runs, and what the page reads when the person comes back to it after a while. */
+async function watched(page: Page, pages: Overrides) {
+  await runningClock(page);
+  const stubs = await stubApi(page, pages);
+  await page.goto(LIST);
+  await stubs.settled();
+  return async () => {
+    await nextPoll(page);
+    await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+  };
+}
+
+servedTest("a request that left the list without an answer given here is not shown any more", async ({ page }) => {
+  const pages: Overrides = { ...ACCESS_REQUESTS_PAGE };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  await expect(side).toContainText("I am on call this week");
+  pages[`GET ${REQUESTS}`] = { json: { items: [] } };
+  await back();
+  await expect(side).toContainText("It is not here any more");
+  await expect(side).not.toContainText("I am on call this week");
+  await expect(side).not.toContainText("Ravi Shah");
+  await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
+});
+
+servedTest("a request answered here stays for the person who answered it, and for nobody else", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: answered("arq_1", "approved"),
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  pages[`GET ${REQUESTS}`] = { json: { items: [] } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(row(page, "fleet-health")).toHaveCount(0);
+  await back();
+  await expect(side.getByRole("status")).toContainText("Access given");
+  // Another tab of the browser has signed in somebody else.
+  pages["GET /api/v1/me"] = { json: { ...ME, id: "m-2", name: "Bea Lindqvist" } };
+  await back();
+  await expect(side).toContainText("It is not here any more");
+  await expect(side).not.toContainText("fleet-health");
+});
+
 servedTest("another level than the one asked for is in the menu", async ({ page }) => {
   const { posts } = await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,
@@ -286,6 +341,28 @@ servedTest("a list that was not read to its end does not say that somebody else 
   await expect(row(page, "fleet-health")).toHaveCount(0);
   await expect(side).not.toContainText("Somebody else has answered it.");
   await expect(side.getByRole("button", { name: "Decline" })).toBeVisible();
+});
+
+servedTest("a request changed after an answer that was refused gives only what it asks for now", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: { status: 409, json: ERROR("KRISHIV_CONFLICT") },
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  // What became of the request is not known: the list was not read to its end.
+  pages[`GET ${REQUESTS}`] = { json: { items: [], truncated: true } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(side.getByRole("alert")).toContainText("The answer was not sent");
+  // The person who asked wants less now, under the same id.
+  const now = { ...asked("arq_1", "notebook/nb_health", "fleet-health", ["READ"]), version: 2 };
+  pages[`GET ${REQUESTS}`] = { json: { items: [now] } };
+  await back();
+  await expect(row(page, "Ravi Shah asks to read fleet-health")).toBeVisible();
+  await expect(side).not.toContainText("Run fleet-health");
+  const approve = page.waitForRequest((r) => r.method() === "POST" && r.url().endsWith("/arq_1:approve"));
+  await side.getByRole("button", { name: "Give access" }).click();
+  expect((await approve).postDataJSON()).toEqual({ verbs: ["READ"] });
 });
 
 servedTest(

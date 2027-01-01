@@ -11,7 +11,8 @@
     value = $bindable(),
     other,
     error,
-  }: { value: number | null; other?: number | null; error?: string | undefined } = $props();
+    disabled = false,
+  }: { value: number | null; other?: number | null; error?: string | undefined; disabled?: boolean } = $props();
 
   const choices = $derived(
     other === undefined || IDLE_CHOICES.includes(other) ? IDLE_CHOICES : [other, ...IDLE_CHOICES],
@@ -21,7 +22,7 @@
 <Field label={m.stopsWhenIdle()} {...error ? { error } : {}}>
   {#snippet control(at)}
     <span class="k-select-wrap">
-      <select class="k-select" {...at} bind:value>
+      <select class="k-select" {...at} {disabled} bind:value>
         {#each choices as c (c)}<option value={c}>{idleText(c)}</option>{/each}
       </select>
     </span>

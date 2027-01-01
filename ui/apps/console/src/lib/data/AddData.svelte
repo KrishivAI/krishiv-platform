@@ -16,7 +16,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
-  import { addressOf } from "#lib/catalog/address.ts";
+  import { addressName, addressOf } from "#lib/catalog/address.ts";
   import {
     currentVersion,
     ended,
@@ -876,7 +876,7 @@
         <ListRow
           icon="code"
           name={m.queryTable()}
-          href={`${resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}?from=${encodeURIComponent(targetName)}`}
+          href={`${resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}?from=${encodeURIComponent(addressName(target ?? []) ?? targetName)}`}
         />
         <ListRow icon="users" name={m.giveAccess()} href={`${tableHref}?tab=grants`} />
         <ListRow icon="file" name={m.loadAnother()} onselect={another} />

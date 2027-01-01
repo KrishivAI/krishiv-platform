@@ -45,7 +45,7 @@ default. A run uses the values in the fields. A schedule keeps the values it was
 
 ### Schedule a query
 
-A schedule is a job, so **Schedule** shows only when the server has Jobs open.
+A schedule is a job, so **Schedule** shows only when the server has Jobs open and you may create a job in the workspace.
 
 **Schedule** makes a job that runs the text you see. Give it a name, choose when it runs, and the window shows the next
 times before you confirm. Later changes to the text do not change the job.

@@ -13,6 +13,7 @@
   import { everyText } from "#lib/alerts/text.ts";
   import { ApiError } from "#lib/api/client.ts";
   import { savedQueryQuery } from "#lib/dashboards/edit-queries.ts";
+  import { forget } from "#lib/forget.ts";
   import { capital } from "#lib/format.ts";
   import { title } from "#lib/i18n/gen/activity.ts";
   import * as m from "#lib/i18n/gen/activity-details.ts";
@@ -39,6 +40,9 @@
   const alert = createQuery(() => ({ ...liveAlertQuery(ws, id), retry: false }));
   // It may be read no longer: then what was read before is not shown either.
   const gone = $derived(alert.error instanceof ApiError && alert.error.status === 404);
+  $effect(() => {
+    if (gone) forget(client, alertQuery(ws, id).queryKey);
+  });
   const a = $derived(gone ? undefined : alert.data);
   const doc = $derived(a && readAlert(a.document));
   /** The alert has the query's name only. After a change of the query, the name may be another query's. */
@@ -65,7 +69,10 @@
       // The alert names its query; the server reads a version by the query's id.
       const { id: query } = await client.fetchQuery({ ...savedQueryQuery(ws, o.query), staleTime: 0 });
       // Asked after the name was looked up: a change before that lookup shows here, so the id is the alert's query.
-      const now = await client.fetchQuery({ ...alertQuery(ws, id), staleTime: 0 });
+      // A read already under way may have begun before it, and would be taken for this one.
+      const { queryKey, queryFn } = alertQuery(ws, id);
+      await client.cancelQueries({ queryKey, exact: true });
+      const now = await client.fetchQuery({ queryKey, queryFn, staleTime: 0 });
       const same = now.saved_query_version === o.version && readAlert(now.document).query === o.query;
       if (now.query_changed || !same) throw new Changed();
       const version = await client.fetchQuery(queryVersionQuery(ws, query, o.version));
