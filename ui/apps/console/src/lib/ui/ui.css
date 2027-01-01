@@ -248,9 +248,12 @@ code {
   white-space: nowrap;
   line-height: 22px;
 }
+/* The top bar stays where it is, so a long list of workspaces scrolls in itself. */
 .k-brand .k-dd-menu {
   right: auto;
   left: 0;
+  max-height: calc(100dvh - var(--topbar-h) - var(--bar-b) - 8px);
+  overflow-y: auto;
 }
 .k-mark {
   width: 26px;
@@ -947,11 +950,6 @@ code {
   opacity: 0.55;
   cursor: not-allowed;
 }
-.k-btn .kb {
-  font-family: var(--font-mono);
-  font-weight: 500;
-  font-size: 12px;
-}
 .k-spin {
   width: 16px;
   height: 16px;
@@ -1329,7 +1327,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   .k-filters-more {
     flex-basis: 100%;
   }
-  .k-filters-more:not(.open) {
+  .k-filters-more:not(.open),
+  .k-filters--set > :is(.k-filters-btn, .k-filters-more) {
     display: none;
   }
   .k-filter {
@@ -1655,9 +1654,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   font: 400 11px/14px var(--font-mono);
   color: var(--muted);
 }
-.k-grid thead th.has-ty {
-  height: 46px;
-}
 .k-grid tbody tr:hover td {
   background: var(--row-hover);
 }
@@ -1776,9 +1772,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     max-width: none;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .k-grid--cards td.rn {
-    display: none;
   }
 }
 /* A list as a table: the row's "…" menu is its last cell, `td.acts`. On a phone each row is two lines: the name
@@ -2297,11 +2290,27 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   text-decoration: none;
   overflow-wrap: anywhere;
 }
+.k-item button.name {
+  justify-self: start;
+  padding: 0;
+  border: 0;
+  background: none;
+  text-align: start;
+  cursor: pointer;
+}
 /* The whole row leads to the thing; what stands at its right is over it. */
 .k-item--link .name::after {
   content: "";
   position: absolute;
   inset: 0;
+}
+.k-item--link .name:focus-visible {
+  outline: none;
+}
+.k-item--link .name:focus-visible::after {
+  outline: 2px solid var(--focus);
+  outline-offset: 3px;
+  border-radius: 4px;
 }
 .k-item--link:hover .name {
   text-decoration: underline;
@@ -2325,6 +2334,20 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 }
 .k-item div.end {
   position: relative;
+}
+/* On a phone the line takes the lines it needs: there is no window to make wider. */
+@media (max-width: 767px) {
+  .k-item .line {
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+}
+/* A list in a dialog goes by the dialog's width, not by the page's. */
+dialog .k-list {
+  container-type: inline-size;
+}
+dialog .sub + .k-list {
+  margin-top: var(--space-3);
 }
 /* The words of a button without a border end where the row ends. */
 .k-item div.end > .k-btn--ghost:last-child {
@@ -2876,63 +2899,7 @@ progress.k-heat::-webkit-progress-value {
   line-height: 1.25;
 }
 
-/* An object page's head (icon, title, meta line, actions), two columns of panels, and a key-value list: the
-   compute and person pages. */
-.obj-head {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-  margin-bottom: var(--space-4);
-}
-.obj-head .ic {
-  width: 40px;
-  height: 40px;
-  border-radius: 10px;
-  display: grid;
-  place-items: center;
-  background: var(--surface-2);
-  color: var(--text);
-  flex: none;
-}
-.obj-head h1 {
-  font: var(--t-page-title);
-  letter-spacing: var(--t-page-title-track);
-  overflow-wrap: anywhere;
-}
-.obj-head .meta {
-  display: flex;
-  gap: 6px 16px;
-  flex-wrap: wrap;
-  align-items: center;
-  color: var(--muted);
-  margin-top: 4px;
-  font-size: 13px;
-}
-.obj-head .actions {
-  margin-left: auto;
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-@media (max-width: 767px) {
-  .obj-head .actions {
-    margin-left: 0;
-    width: 100%;
-  }
-}
-
-.cols2 {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-  align-items: start;
-}
-@media (max-width: 1023px) {
-  .cols2 {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
+/* A key-value list: the compute and person pages. */
 .kv {
   display: grid;
   grid-template-columns: auto 1fr;

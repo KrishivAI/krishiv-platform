@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The Jobs pages' reads: the job list a page at a time.
+// The Jobs pages' reads: the lists a page at a time. One job or run on its own is in `one.ts`.
 import { api, body, ifMatch } from "#lib/api/client.ts";
-import { jobKeys } from "#lib/jobs/keys.ts";
+import { jobKeys, moves } from "#lib/jobs/keys.ts";
+import { orRefused, type PageOf } from "#lib/jobs/refused.ts";
 import type { LogOf } from "./log.ts";
 import type { Attempt, Job, JobFilters, JobFire, JobVersion, Run } from "./model.ts";
 
@@ -11,26 +12,30 @@ const PAGE_SIZE = 50;
 export type JobPage = { items: Job[]; next_page_token?: string | null };
 
 /** The job list, a page at a time: names that start with `q`, only the failing jobs (the last run failed or timed out),
- *  or only the jobs set to run on exactly `compute`. */
+ *  only the jobs set to run on exactly `compute`, or only the person's own. A page that shows the last runs reads it again with
+ *  `whileMoving`. */
 export const jobsQuery = (
   ws: string,
-  { q, failing, compute }: JobFilters = { q: "", failing: false, compute: "" },
+  { q, failing, compute, mine }: JobFilters = { q: "", failing: false, compute: "", mine: false },
 ) => ({
-  queryKey: [...jobKeys.jobs(ws), { q, failing, compute }] as const,
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<JobPage> =>
-    body(
-      await api.GET("/api/v1/w/{ws}/jobs", {
-        params: {
-          path: { ws },
-          query: {
-            page_size: PAGE_SIZE,
-            ...(q ? { q } : {}),
-            ...(failing ? { failing: true } : {}),
-            ...(compute ? { compute } : {}),
-            ...(pageParam ? { page_token: pageParam } : {}),
+  queryKey: [...jobKeys.jobs(ws), { q, failing, compute, mine }] as const,
+  queryFn: ({ pageParam, ...of }: PageOf): Promise<JobPage> =>
+    orRefused(of, ws, async () =>
+      body(
+        await api.GET("/api/v1/w/{ws}/jobs", {
+          params: {
+            path: { ws },
+            query: {
+              page_size: PAGE_SIZE,
+              ...(q ? { q } : {}),
+              ...(failing ? { failing: true } : {}),
+              ...(compute ? { compute } : {}),
+              ...(mine ? { owner: "me" } : {}),
+              ...(pageParam ? { page_token: pageParam } : {}),
+            },
           },
-        },
-      }),
+        }),
+      ),
     ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: JobPage) => last.next_page_token ?? undefined,
@@ -39,24 +44,19 @@ export const jobsQuery = (
 export type VersionPage = { items: JobVersion[]; next_page_token?: string | null };
 export type RunPage = { items: Run[]; next_page_token?: string | null };
 
-export const jobQuery = (ws: string, job: string) => ({
-  queryKey: jobKeys.job(ws, job),
-  queryFn: async (): Promise<Job> =>
-    body(await api.GET("/api/v1/w/{ws}/jobs/{job}", { params: { path: { ws, job } } })),
-  retry: false,
-});
-
 /** A job's runs (`job` is its id: the server takes no name here), newest first, a page at a time; read again while one of them still moves. */
 export const jobRunsQuery = (ws: string, job: string) => ({
   queryKey: jobKeys.jobRuns(ws, job),
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<RunPage> =>
-    body(
-      await api.GET("/api/v1/w/{ws}/runs", {
-        params: {
-          path: { ws },
-          query: { job, page_size: PAGE_SIZE, ...(pageParam ? { page_token: pageParam } : {}) },
-        },
-      }),
+  queryFn: ({ pageParam, ...of }: PageOf): Promise<RunPage> =>
+    orRefused(of, ws, async () =>
+      body(
+        await api.GET("/api/v1/w/{ws}/runs", {
+          params: {
+            path: { ws },
+            query: { job, page_size: PAGE_SIZE, ...(pageParam ? { page_token: pageParam } : {}) },
+          },
+        }),
+      ),
     ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: RunPage) => last.next_page_token ?? undefined,
@@ -78,16 +78,13 @@ export const jobVersionsQuery = (ws: string, job: string, enabled: boolean) => (
   enabled,
 });
 
-export const runQuery = (ws: string, run: string) => ({
-  queryKey: jobKeys.run(ws, run),
-  queryFn: async (): Promise<Run> =>
-    body(await api.GET("/api/v1/w/{ws}/runs/{run}", { params: { path: { ws, run } } })),
-  retry: false,
-});
-
-/** All of a run's attempts: the newest repair pass comes last, so a cut list would miss what failed now. */
-export const runTasksQuery = (ws: string, run: string) => ({
-  queryKey: jobKeys.runTasks(ws, run),
+/** All of a run's attempts: the newest repair pass comes last, so a cut list would miss what failed now. The run and its
+ *  attempts are read apart, so they are read anew when the run, as `of` says, has ended or is repaired: under a key of
+ *  its own, as a read that began before that may still be on its way. Until then those read before it stay. */
+export const runTasksQuery = (ws: string, run: string, of: Pick<Run, "state" | "repair_pass"> | undefined) => ({
+  queryKey: [...jobKeys.runTasks(ws, run), of && `${of.repair_pass} ${moves(of.state) ? "busy" : "ended"}`],
+  placeholderData: (before: Attempt[] | undefined, query: { queryKey: readonly unknown[] } | undefined) =>
+    query?.queryKey[4] === run ? before : undefined,
   queryFn: async (): Promise<Attempt[]> => {
     const all: Attempt[] = [];
     let token: string | null | undefined;
@@ -125,9 +122,10 @@ export const FIRES_DAYS = 31;
 /**
  * The coming fires from now to 31 days on (`GET …/jobs/fires`): the first 1,000 of all the jobs' for the list,
  * or one job's first. `complete` says the answer had no next page, so a job with none has no fire in the range.
+ * One job's are those of the `version` read of it: another one may have another schedule.
  */
-export const jobFiresQuery = (ws: string, job?: string) => ({
-  queryKey: jobKeys.jobFires(ws, job),
+export const jobFiresQuery = (ws: string, job?: string, version?: number) => ({
+  queryKey: [...jobKeys.jobFires(ws, job), version],
   queryFn: async (): Promise<{ fires: JobFire[]; complete: boolean }> => {
     const from = new Date();
     const to = new Date(from.getTime() + FIRES_DAYS * 86_400_000);

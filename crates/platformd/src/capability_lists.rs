@@ -33,11 +33,9 @@ pub(crate) const PAGES: &[Page] = &[
         "alerts",
         Some(&krishiv_platform_dashboards::alert_api::LIST_ALERTS),
     ),
-    // `serve` mounts the job routes and the page is written, but the pinned engine (`engine-version.toml`) cannot run
-    // a job's SQL task. CN-E1, which moves the pin, opens this entry and adds `job` to `CREATES`.
-    ("jobs", None),
-    // The routes and the pages are there, but the pinned engine cannot check or deploy a pipeline. The change that moves
-    // the pin opens this entry and adds `pipeline` to `CREATES`.
+    ("jobs", Some(&krishiv_platform_jobs::jobs::LIST_JOBS)),
+    // The routes and the pages are there, but `serve` connects no engine to deploy to (`Pipelines::with_deploy`). The
+    // change that does opens this entry and adds `pipeline` to `CREATES`.
     ("pipelines", None),
     (
         "computes",
@@ -86,12 +84,7 @@ pub(crate) const CREATES: &[Create] = &[
         "alert",
         &krishiv_platform_dashboards::alert_api::CREATE_ALERT,
     ),
-    // The sample install's route and not `POST .../catalogs`: both need `CREATE CATALOG` on the workspace, but the
-    // latter asks for it in its handler, so its gate admits a caller who may not.
-    (
-        "catalog",
-        &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
-    ),
+    ("job", &krishiv_platform_jobs::jobs::CREATE_JOB),
     // Edit and delete of a budget stand on the same right, so the console's Budgets page reads all three from this.
     ("budget", &krishiv_platform_cost::budgets::CREATE),
     // `POST /catalogs` admits every member and its handler decides `CREATE CATALOG`; the install of the sample catalog
@@ -109,7 +102,7 @@ mod tests {
     use super::{ADMIN, PAGES};
 
     /// What the routes of a page closed by phase begin with, below `/api/v1/w/{ws}`.
-    const CLOSED_ROUTES: &[(&str, &str)] = &[("jobs", "/jobs"), ("pipelines", "/pipelines")];
+    const CLOSED_ROUTES: &[(&str, &str)] = &[("pipelines", "/pipelines")];
 
     /// Whether `path` is `/api/v1/w/{ws}` + `under`, or lies below it.
     fn is_under(path: &str, under: &str) -> bool {
@@ -166,9 +159,9 @@ mod tests {
         for (page, under) in CLOSED_ROUTES {
             let mounted = served.iter().any(|e| is_under(e.path, under));
             let written = console.join(page).join("+page.svelte").is_file();
-            // Jobs and pipelines have both and wait for the engine pin (CN-E1), which removes these exceptions.
+            // Pipelines has both and waits for a deploy engine; the change that connects one removes this exception.
             assert!(
-                matches!(*page, "jobs" | "pipelines") || !(mounted && written),
+                *page == "pipelines" || !(mounted && written),
                 "the routes and the console page of `{page}` are both there: name its list route in PAGES"
             );
         }

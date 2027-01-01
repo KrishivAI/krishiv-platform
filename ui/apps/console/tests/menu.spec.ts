@@ -44,6 +44,7 @@ test("the menu holds its entries, and says how many requests wait", async ({ pag
     "Home",
     "Data",
     "SQL",
+    "Jobs",
     "Dashboards",
     "Activity 2",
     "Settings",

@@ -4,7 +4,7 @@
 // query, a text, one saved version at Done, and a save that is refused, late or left out.
 import { expect, test, type Page } from "@playwright/test";
 import { ALL_RIGHTS, DOCUMENT, editPage, LATE, MEERA, panelState, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
-import { COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
+import { SIZES, COMPUTES, NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ONE = `${WS}/dashboards/${SALES}`;
@@ -1185,4 +1185,64 @@ test("a phone arranges with the buttons, without a sideways scroll", async ({ pa
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   await button(page, "Done").click();
   await expect.poll(() => sent.length).toBe(1);
+});
+
+const compute = (page: Page) => page.getByRole("combobox", { name: "Compute", exact: true });
+/** The cloud: every size has a price. */
+const withPrices = (): Overrides => ({
+  ...editPage({ compute: null }),
+  [`GET ${WS}/compute-sizes`]: { json: { items: SIZES.items.map((s, i) => ({ ...s, credits_per_hour: i + 1 })) } },
+});
+
+test("the compute is chosen by its size, state and price, and saved with Done", async ({ page }) => {
+  const { sent } = await open(page, withPrices());
+  await expect(compute(page)).toHaveValue("");
+  await expect(compute(page).getByRole("option")).toHaveText([
+    "The default compute, XS, Running, 1 credit an hour",
+    "etl-m, M, Running, 3 credits an hour",
+    "bi, S, Stopped, 2 credits an hour",
+  ]);
+  await compute(page).selectOption("bi");
+  await expect(button(page, "Reset")).toBeEnabled();
+  await button(page, "Reset").click();
+  await expect(compute(page)).toHaveValue("");
+  await compute(page).selectOption("bi");
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect(sent.map((s) => s.document)).toMatchObject([{ compute: "bi" }]);
+});
+
+test("the default compute is stored as none, and a saved one that is gone stays until another is chosen", async ({
+  page,
+}) => {
+  const { sent } = await open(page, editPage({ compute: "gone" }));
+  await expect(compute(page)).toHaveValue("gone");
+  await compute(page).selectOption("");
+  await button(page, "Done").click();
+  await expect(page).toHaveURL(SALES_PAGE);
+  expect((sent[0]?.document as { compute?: unknown }).compute ?? null).toBeNull();
+});
+
+test("with one compute the change page does not ask for it", async ({ page }) => {
+  await open(page, { ...editPage(), [`GET ${WS}/computes`]: { json: { items: COMPUTES.items.slice(1, 2) } } });
+  await expect(button(page, "New chart from a query")).toBeVisible();
+  await expect(compute(page)).toHaveCount(0);
+});
+
+test("a new chart runs again on the compute that is chosen after it was added", async ({ page }) => {
+  const { stubs } = await open(page, editPage({ compute: null }));
+  await button(page, "New chart from a query").click();
+  const dialog = page.getByRole("dialog", { name: "New chart" });
+  await dialog.getByLabel("Query").selectOption({ label: "Late orders by customer" });
+  await dialog.getByRole("button", { name: "Run" }).click();
+  await expect(dialog.getByRole("group", { name: /bar chart, 3 bars/ })).toBeVisible();
+  await dialog.getByRole("button", { name: "Add" }).click();
+  await expect(dialog).toHaveCount(0);
+  const ran = () =>
+    stubs.sent
+      .filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST")
+      .map((s) => (s.request.postDataJSON() as { compute: string }).compute);
+  expect(ran()).toEqual(["default"]);
+  await compute(page).selectOption("etl-m");
+  await expect.poll(ran).toEqual(["default", "etl-m"]);
 });

@@ -36,12 +36,7 @@
     type ComputeSession,
     type DetailTab,
   } from "#lib/computes/model.ts";
-  import {
-    computeCapabilitiesQuery,
-    computeEventsQuery,
-    computeQuery,
-    computeSessionsQuery,
-  } from "#lib/computes/queries.ts";
+  import { computeCapabilitiesQuery, computeQuery, computeSessionsQuery } from "#lib/computes/queries.ts";
   import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { SERVED } from "#lib/computes/served.ts";
   import { clients, needsRoots, ROOTS_FILE, snippet, type Client } from "#lib/computes/snippets.ts";
@@ -67,6 +62,7 @@
   const shareActions = () => import("#lib/share/ShareActions.svelte");
   const accessTab = () => import("#lib/share/AccessTab.svelte");
   const reportsPanel = () => import("#lib/computes/ReportsPanel.svelte");
+  const eventsPanel = () => import("#lib/computes/EventsPanel.svelte");
   const computeQueries = () => import("#lib/queries/ComputeQueries.svelte");
   const confirm = () => import("#lib/computes/Confirm.svelte");
   const workloadPanel = () => import("#lib/computes/WorkloadPanel.svelte");
@@ -117,7 +113,6 @@
     SERVED.sessions && running && !registered && sessionsServed && (tab === "overview" || tab === "sessions"),
   );
   const sessions = createQuery(() => computeSessionsQuery(ws, name, compute.isSuccess && sessionsOn));
-  const events = createQuery(() => computeEventsQuery(ws, name, compute.isSuccess && tab === "events"));
 
   let now = $state(Date.now());
   $effect(() => {
@@ -126,10 +121,6 @@
   });
   const time = (iso: string) =>
     new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), timeStyle: "short" }).format(new Date(iso));
-  const dateTime = (iso: string) =>
-    new Intl.DateTimeFormat(locale(), { timeZone: timeZone(), dateStyle: "medium", timeStyle: "short" }).format(
-      new Date(iso),
-    );
 
   // Connect
   const available = $derived(clients(c?.endpoints));
@@ -522,34 +513,9 @@
       {/if}
 
       {#if tab === "events"}
-        <section class="k-panel k-panel--flush" aria-labelledby="events-h">
-          <div class="k-panel-head"><h2 id="events-h">{m.eventsLabel()}</h2></div>
-          {#if events.isPending}
-            <div class="k-panel-body k-panel-body--text"><Loading lines={3} /></div>
-          {:else if events.isError}
-            <div class="k-panel-body k-panel-body--text">
-              <ErrorState read error={events.error} onRetry={() => events.refetch()} />
-            </div>
-          {:else if events.data.items.length === 0}
-            <Empty title={m.eventsEmptyTitle()} body={m.eventsEmptyBody()} icon="hist" />
-          {:else}
-            <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-            <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.eventsLabel()}>
-              <table class="k-grid k-grid--cards c-list">
-                <thead><tr><th>{m.colWhen()}</th><th>{m.colWhat()}</th><th class="c-opt">{m.colWho()}</th></tr></thead>
-                <tbody>
-                  {#each events.data.items as e (e.seq)}
-                    <tr>
-                      <td class="lead" data-label={m.colWhen()}><time datetime={e.at}>{dateTime(e.at)}</time></td>
-                      <td data-label={m.colWhat()}><code>{e.reason}</code> {e.message}</td>
-                      <td class="c-opt" data-label={m.colWho()}>{e.actor?.name ?? "—"}</td>
-                    </tr>
-                  {/each}
-                </tbody>
-              </table>
-            </div>
-          {/if}
-        </section>
+        <Lazy load={eventsPanel} loading={Loading}>
+          {#snippet children(EventsPanel)}<EventsPanel {ws} compute={name} />{/snippet}
+        </Lazy>
       {/if}
 
       {#if tab === "settings" && registered && rights(c).manage}
@@ -621,7 +587,9 @@
               typedLabel={m.deleteConfirmLabel()}
               onconfirm={() => lifecycle.mutate("delete")}
             >
-              <p>{m.deleteBody()}</p>
+              <p>{registered ? m.deleteBodyRegistered() : m.deleteBody()}</p>
+              <!-- The server keeps `default` for the compute setup makes, also after that one is gone. -->
+              <p>{c.name === "default" ? m.deleteNameDefault() : m.deleteNameFree()}</p>
             </Confirm>
           {/if}
         {/snippet}

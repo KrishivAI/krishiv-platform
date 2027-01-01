@@ -12,19 +12,24 @@
   import Confirm from "#lib/computes/Confirm.svelte";
   import { isNotServed } from "#lib/frame/absence.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
+  import * as rm from "#lib/i18n/gen/jobs-rerun.ts";
   import { jobKeys } from "./keys.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { attemptStateView, firstFailure, runStateView, type Attempt, type Run } from "./model.ts";
-  import { jobQuery } from "./queries.ts";
-  import { jobVersionQuery, repairTasks, replaySplit } from "./rerun.ts";
+  import ListRow from "#lib/ui/ListRow.svelte";
+  import { firstFailure, runStateView, type Attempt, type Run, type TaskDef } from "./model.ts";
+  import { keepAnswer } from "./answer.ts";
+  import { jobQuery } from "./one.ts";
+  import { jobVersionQuery, repairTasks, replaySplit, type RepairTask } from "./rerun.ts";
   import { REPLAY_SERVED } from "./served.ts";
 
   let {
     ws,
     run,
     attempts,
+    asked = $bindable(false),
+    repairable = $bindable(false),
     onrepaired,
     onreplayed,
   }: {
@@ -32,6 +37,10 @@
     run: Run;
     /** The run's attempts; `undefined` until they are read. */
     attempts: readonly Attempt[] | undefined;
+    /** The page's Repair button was pressed. */
+    asked?: boolean;
+    /** Says whether the page has something to repair, so that it shows the button. */
+    repairable?: boolean;
     onrepaired: (run: Run) => void;
     onreplayed: (run: Run) => void;
   } = $props();
@@ -44,7 +53,7 @@
     ...jobQuery(ws, run.job_id),
     enabled: open !== undefined || ended === "succeeded",
   }));
-  const current = $derived(job.data);
+  const current = $derived(job.data ?? undefined);
   // A repair with another version changes the run's version; `original` still runs the one it started with.
   const first = $derived(run.first_job_version ?? run.job_version);
   const choice = $derived(current !== undefined && current.current_version !== first);
@@ -54,10 +63,34 @@
   const original = createQuery(() => jobVersionQuery(ws, run.job_id, first ?? 0, wantsOriginal));
   const repairDefinition = $derived(wantsOriginal ? original.data?.definition : current?.definition);
   const repairs = $derived(repairDefinition && attempts ? repairTasks(repairDefinition.tasks, attempts) : undefined);
-  const repairable = $derived.by(() => {
+  const plan = $derived(repairDefinition && repairs ? repairPlan(repairDefinition.tasks, repairs) : []);
+  /** What each step does in the repair, the ones that run first. */
+  function repairPlan(tasks: readonly TaskDef[], runs: readonly RepairTask[]) {
+    const again = new Set(runs.map((t) => t.key));
+    const line = (t: RepairTask) =>
+      (tasks.find((d) => d.key === t.key)?.after ?? []).some((k) => again.has(k))
+        ? rm.repairAfter()
+        : t.state
+          ? rm.repairRuns()
+          : rm.repairNeverRan();
+    return [
+      ...runs.map((t) => ({ key: t.key, runs: true, line: line(t) })),
+      ...tasks.filter((t) => !again.has(t.key)).map((t) => ({ key: t.key, runs: false, line: rm.repairKeeps() })),
+    ];
+  }
+  const canRepair = $derived.by(() => {
     if (ended === "skipped") return false;
     if (ended !== "succeeded") return true;
     return choice && !!current && !!attempts && repairTasks(current.definition.tasks, attempts).length > 0;
+  });
+
+  $effect(() => {
+    repairable = canRepair;
+  });
+  $effect(() => {
+    if (!asked) return;
+    asked = false;
+    show("repair");
   });
 
   let picked = $state<string>();
@@ -97,7 +130,7 @@
       ),
     onSuccess: (done: Run, s: SentRepair) => {
       repairKey.done();
-      client.setQueryData(jobKeys.run(s.ws, s.run), done);
+      void keepAnswer(client, jobKeys.run(s.ws, s.run), done);
       stale(done, s);
       if (!here(s)) return;
       open = undefined;
@@ -138,19 +171,16 @@
   }
 </script>
 
-{#if repairable}
-  <button class="k-btn k-btn--primary" onclick={() => show("repair")}>{m.repairRun()}</button>
-{/if}
 {#if REPLAY_SERVED}
-  <button class="k-btn" onclick={() => show("replay")}>{m.replayRun()}</button>
+  <button class="k-btn" onclick={() => show("replay")}>{rm.replayRun()}</button>
 {/if}
 
 <!-- A closed dialog keeps its children, so each one draws its own only while open: a hidden skeleton would count its
      seconds from the page load. -->
 <Confirm
   bind:open={() => open === "repair", (on) => (open = on ? "repair" : undefined)}
-  title={m.repairTitle({ run: run.id })}
-  action={repairs && repairs.length > 0 ? m.repairAction({ count: repairs.length }) : m.repairRun()}
+  title={rm.repairTitle()}
+  action={m.repairRun()}
   busy={repair.isPending || job.isError || (wantsOriginal && original.isError) || !repairs || repairs.length === 0}
   onconfirm={() =>
     repair.mutate({
@@ -159,9 +189,8 @@
     })}
 >
   {#if open === "repair"}
-    <p>{m.repairBody()}</p>
     {#if isNotServed(job.error)}
-      <p>{m.rerunJobDeleted()}</p>
+      <p>{rm.rerunJobDeleted()}</p>
     {:else if job.isError}
       <ErrorState error={job.error} onRetry={() => job.refetch()} />
     {:else if !current || !attempts}
@@ -169,15 +198,15 @@
     {:else}
       {#if choice}
         <fieldset class="k-field jb-rerun-from">
-          <legend class="k-label">{m.repairVersionLegend()}</legend>
-          <div class="c-radios">
+          <legend class="k-label">{rm.repairVersionLegend()}</legend>
+          <div class="k-radios">
             <label class="k-check">
               <input type="radio" name="{id}-version" value="current" bind:group={version} />
-              {m.repairVersionCurrent({ n: current.current_version })}
+              {rm.repairVersionCurrent({ n: current.current_version })}
             </label>
             <label class="k-check">
               <input type="radio" name="{id}-version" value="original" bind:group={version} />
-              {m.repairVersionOriginal({ n: first ?? 0 })}
+              {rm.repairVersionOriginal({ n: first ?? 0 })}
             </label>
           </div>
         </fieldset>
@@ -185,53 +214,47 @@
       {#if wantsOriginal && original.isError}
         <ErrorState error={original.error} onRetry={() => original.refetch()} />
       {:else if wantsOriginal && original.data === null}
-        <p>{m.repairVersionGone({ n: first ?? 0 })}</p>
+        <p>{rm.repairVersionGone({ n: first ?? 0 })}</p>
       {:else if !repairs}
         <Loading lines={2} />
       {:else if repairs.length === 0}
-        <p>{m.repairNothing()}</p>
+        <p>{rm.repairNothing()}</p>
       {:else}
-        <div>
-          <p class="k-label" id="{id}-tasks">{m.repairTasksLabel()}</p>
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <div class="jb-rerun" tabindex="0" role="region" aria-labelledby="{id}-tasks">
-            <ul>
-              {#each repairs as t (t.key)}
-                <li>
-                  <code>{t.key}</code>
-                  <span class="jb-quiet">{t.state ? attemptStateView(t.state).word : m.repairNeverRan()}</span>
-                </li>
-              {/each}
-            </ul>
-          </div>
+        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+        <div class="jb-rerun" tabindex="0" role="region" aria-label={m.stepsTitle()}>
+          <ul class="k-list">
+            {#each plan as one (one.key)}
+              <ListRow icon={one.runs ? "refresh" : "check"} name={one.key} line={one.line} />
+            {/each}
+          </ul>
         </div>
       {/if}
     {/if}
-    {#if repair.isError}<ErrorState error={repair.error} title={m.repairFailed()} />{/if}
+    {#if repair.isError}<ErrorState error={repair.error} title={rm.repairFailed()} />{/if}
     {#if unfinished}
-      <label class="k-check"><input type="checkbox" bind:checked={accept} /> {m.repairAccept()}</label>
+      <label class="k-check"><input type="checkbox" bind:checked={accept} /> {rm.repairAccept()}</label>
     {/if}
   {/if}
 </Confirm>
 
 <Confirm
   bind:open={() => open === "replay", (on) => (open = on ? "replay" : undefined)}
-  title={m.replayTitle({ run: run.id })}
-  action={m.replayAction()}
-  busy={replay.isPending || job.isError || !current || split.runs.length === 0}
+  title={rm.replayTitle({ run: run.id })}
+  action={rm.replayAction()}
+  busy={replay.isPending || job.isError || !current || !attempts || split.runs.length === 0}
   onconfirm={() => replay.mutate(sent({ from_task: from }))}
 >
   {#if open === "replay"}
     {#if isNotServed(job.error)}
-      <p>{m.rerunJobDeleted()}</p>
+      <p>{rm.rerunJobDeleted()}</p>
     {:else if job.isError}
       <ErrorState error={job.error} onRetry={() => job.refetch()} />
     {:else if !current || !attempts}
       <Loading lines={3} />
     {:else}
-      <p>{m.replayBody({ n: current.current_version })}</p>
+      <p>{rm.replayBody({ n: current.current_version })}</p>
       <div class="k-field">
-        <label for="{id}-from">{m.replayFrom()}</label>
+        <label for="{id}-from">{rm.replayFrom()}</label>
         <span class="k-select-wrap">
           <select id="{id}-from" class="k-select" bind:value={() => from, (key) => (picked = key)}>
             {#each tasks as t (t.key)}<option value={t.key}>{t.key}</option>{/each}
@@ -240,7 +263,7 @@
         </span>
       </div>
       <dl class="jb-params" aria-live="polite">
-        {#each [[m.replayRuns(), split.runs], [m.replayKeeps(), split.keeps], [m.replayRest(), split.rest]] as const as [word, list] (word)}
+        {#each [[rm.replayRuns(), split.runs], [rm.replayKeeps(), split.keeps], [rm.replayRest(), split.rest]] as const as [word, list] (word)}
           {#if list.length > 0}
             <dt>{word}</dt>
             <dd>
@@ -250,6 +273,6 @@
         {/each}
       </dl>
     {/if}
-    {#if replay.isError}<ErrorState error={replay.error} title={m.replayFailed()} />{/if}
+    {#if replay.isError}<ErrorState error={replay.error} title={rm.replayFailed()} />{/if}
   {/if}
 </Confirm>

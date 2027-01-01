@@ -62,7 +62,7 @@ pagePictures([
     part: ".cm-content",
   },
   { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
-  { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
+  { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Yesterday, 02:00", at: NOW },
   {
     name: "job-compare",
     path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
@@ -71,14 +71,46 @@ pagePictures([
     part: ".jc-pick",
     overrides: COMPARE_PAGE,
   },
-  { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
+  {
+    name: "jobs-new",
+    path: "/w/acme/jobs?new=job",
+    ready: "Jobs",
+    at: NOW,
+    part: "dialog .k-list",
+    overrides: CAN_CREATE,
+  },
+  {
+    name: "jobs-new-query",
+    path: "/w/acme/jobs?new=query",
+    ready: "Jobs",
+    at: NOW,
+    part: "dialog .jb-window",
+    overrides: CAN_CREATE,
+    reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
+  },
+  {
+    name: "job-new",
+    path: "/w/acme/jobs/new",
+    ready: "New job",
+    at: NOW,
+    part: ".jb-fields",
+    reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
+  },
+  {
+    name: "job-edit-step",
+    path: "/w/acme/jobs/daily_device_stats/edit?step=extract",
+    ready: /^(daily_device_stats|extract)$/,
+    at: NOW,
+    part: ".jb-fields",
+  },
   { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
   {
     name: "job-edit",
     path: "/w/acme/jobs/daily_device_stats/edit",
-    ready: "Edit daily_device_stats",
+    ready: "daily_device_stats",
     at: NOW,
-    // The schedule's next five runs are asked for a moment after the form shows.
+    part: ".jb-fields",
+    // The schedule's next run is asked for a moment after the form shows.
     reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
   },
 ]);

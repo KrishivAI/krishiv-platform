@@ -4,6 +4,7 @@
 // stream refreshes them all.
 import { ApiError, api, body } from "#lib/api/client.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
+import { toChoose } from "./choose.ts";
 
 /** The sessions tab polls every 10 s while the page is visible. */
 export const SESSIONS_POLL_MS = 10_000;
@@ -39,7 +40,7 @@ async function allPages<T>(
 
 /** Every page of a workspace's computes (500 job computes at once), so the
  * count, the name filter and the picker see each one. */
-const allComputes = (ws: string, usable: boolean) =>
+export const allComputes = (ws: string, usable: boolean) =>
   allPages(async (page) =>
     body(
       await api.GET("/api/v1/w/{ws}/computes", {
@@ -53,10 +54,19 @@ export const computesQuery = (ws: string) => ({
   queryFn: () => allComputes(ws, false),
 });
 
-/** The frame's compute picker: the computes the person may `USE`. */
-export const usableComputesQuery = (ws: string) => ({
-  queryKey: keys.usableComputes(ws),
-  queryFn: () => allComputes(ws, true),
+/** The workspace a draft is saved in, by the name it had when the draft was begun (`savingTo`). */
+export interface IdIn {
+  (name: string): Promise<string>;
+  readonly draft: number;
+}
+
+/**
+ * What a person can choose: the computes they may `USE`, without those made for a run or a pipeline. With `idIn` those
+ * of the workspace the draft is saved in, also when another one has the name by now.
+ */
+export const usableComputesQuery = (ws: string, idIn?: IdIn) => ({
+  queryKey: idIn ? [...keys.usableComputes(ws), idIn.draft] : keys.usableComputes(ws),
+  queryFn: async () => ({ items: (await allComputes(idIn ? await idIn(ws) : ws, true)).items.filter(toChoose) }),
 });
 
 /**

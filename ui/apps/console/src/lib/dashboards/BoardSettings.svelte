@@ -4,7 +4,9 @@
 <script lang="ts">
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import type { Compute } from "#lib/computes/model.ts";
   import Icon from "#lib/ui/Icon.svelte";
+  import BoardCompute from "./BoardCompute.svelte";
   import { PRESETS } from "./choices.ts";
   import { variablePlaces, type Dashboard, type Refresh, type Variable } from "./document.ts";
   import type { SavedQuerySummary } from "./edit-queries.ts";
@@ -12,6 +14,7 @@
   import { rangeText } from "./text.ts";
 
   let {
+    ws,
     doc,
     d,
     computes,
@@ -20,11 +23,12 @@
     addPanel,
     addText,
   }: {
+    ws: string;
     doc: Raw;
     /** The same document, read. */
     d: Dashboard;
-    /** Names of the computes that this person can use. */
-    computes: readonly string[];
+    /** The computes this person can use for a dashboard. */
+    computes: readonly Compute[];
     queries: readonly SavedQuerySummary[] | undefined;
     /** Changes with the same key in a row are undone together. */
     change: (next: Raw, key?: string) => void;
@@ -92,13 +96,7 @@
       oninput={(event) => change({ ...doc, title: event.currentTarget.value }, "title")}
     />
   </div>
-  {@render choice(
-    e.computeLabel(),
-    "compute",
-    d.compute ?? "",
-    [["", e.computeDefault()], ...withNow(computes, d.compute).map((name) => [name, name] as const)],
-    (name) => change({ ...doc, compute: name || null }),
-  )}
+  <BoardCompute {ws} stored={d.compute} {computes} set={(compute) => change({ ...doc, compute })} />
   {@render choice(
     e.rangeLabel(),
     "range",

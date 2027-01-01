@@ -10,7 +10,7 @@ use uuid::Uuid;
 use crate::api::{RunBrief, run_state_text};
 use crate::errors::internal;
 
-/// A run of [`super::Row::recent_runs`] or [`super::Row::last_ended_run`], as [`super::ROW_SELECT`] writes it.
+/// A run of [`super::row::Row::recent_runs`] or [`super::row::Row::last_ended_run`], as [`super::row::ROW_SELECT`] writes it.
 #[derive(Deserialize)]
 struct StoredBrief {
     id: Uuid,
@@ -19,14 +19,14 @@ struct StoredBrief {
     ended_us: Option<i64>,
 }
 
-/// [`super::Row::recent_runs`] in the API's form.
+/// [`super::row::Row::recent_runs`] in the API's form.
 pub(super) fn briefs(text: &str) -> Result<Vec<RunBrief>, ApiError> {
     let stored: Vec<StoredBrief> =
         serde_json::from_str(text).map_err(|_| internal("a job's recent runs do not parse"))?;
     stored.into_iter().map(brief).collect()
 }
 
-/// [`super::Row::last_ended_run`] in the API's form.
+/// [`super::row::Row::last_ended_run`] in the API's form.
 pub(super) fn last_ended(text: &str) -> Result<RunBrief, ApiError> {
     let stored = serde_json::from_str(text)
         .map_err(|_| internal("a job's last ended run does not parse"))?;

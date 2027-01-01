@@ -1,6 +1,7 @@
 {
   "title": "[Çömpütéš ··]",
   "newCompute": "[Ñéw çömpüté ···]",
+  "secondCompute": "[Üšé á šéçöñd çömpüté tö kéép jöbš áwáý fröm péöplé'š qüérîéš. ·······················]",
   "filterName": "[Fîltér bý ñámé ····]",
   "filterNameLabel": "[Fîltér çömpütéš bý ñámé ········]",
   "filterState": "[Štáté ·]",
@@ -41,13 +42,16 @@
   "stoppedRunTitle": "[Thé qüérý dîd ñöt rüñ: {name} îš štöppéd ··············]",
   "startAndRun": "[Štárt {name} áñd rüñ ágáîñ ·········]",
   "stopTitle": "[Štöp {name}? ···]",
-  "stopBody": "[Rüññîñg qüérîéš fîñîšh fîršt. Ñéw qüérîéš štárt ît ágáîñ öñlý îf ît štöppéd bý îtšélf; áftér Štöp, ît štártš ágáîñ öñlý wîth Štárt. ···················································]",
+  "stopBody": "[Rüññîñg qüérîéš gét á šhört tîmé tö fîñîšh áñd áré théñ éñdéd. Öpéñ réšültš áré löšt. Ît štáýš štöppéd üñtîl šöméöñé préššéš Štárt. ···················································]",
   "stopRunning": {
-    "one": "[{count} rüññîñg qüérý fîñîšhéš fîršt. ·············]",
-    "other": "[{count} rüññîñg qüérîéš fîñîšh fîršt. ·············]"
+    "one": "[{count} qüérý îš rüññîñg ñöw. ··········]",
+    "other": "[{count} qüérîéš áré rüññîñg ñöw. ···········]"
   },
   "deleteTitle": "[Délété {name}? ····]",
-  "deleteBody": "[Rüññîñg qüérîéš fîñîšh fîršt, théñ ît îš göñé. Îtš ñámé îš fréé ágáîñ át öñçé. Týpé thé ñámé tö çöñfîrm. ········································]",
+  "deleteBody": "[Rüññîñg qüérîéš gét á šhört tîmé tö fîñîšh áñd áré théñ éñdéd. Öpéñ réšültš áré löšt. ································]",
+  "deleteBodyRegistered": "[Öñlý îtš éñtrý héré göéš áwáý. Thé šérvér îtšélf áñd thé qüérîéš öñ ît gö öñ. ·····························]",
+  "deleteNameFree": "[Îtš ñámé îš fréé ágáîñ át öñçé. Týpé thé ñámé tö çöñfîrm. ·····················]",
+  "deleteNameDefault": "[Thé ñámé défáült çáññöt bé üšéd ágáîñ. Týpé thé ñámé tö çöñfîrm. ························]",
   "deleteConfirmLabel": "[Ñámé öf thé çömpüté ······]",
   "factPrice": "[Prîçé ·]",
   "factEngine": "[Éñgîñé ·]",

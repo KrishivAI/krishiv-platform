@@ -5,9 +5,14 @@
   import { untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
+  import { page } from "$app/state";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
+  import { addressOf, usableComputesNow } from "#lib/computes/at-save.ts";
+  import { boardCompute, onlyCompute, runsSql } from "#lib/computes/only.ts";
+  import { savingTo } from "#lib/computes/saving.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
+  import { samePerson } from "#lib/person.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import { createNamed, type Try } from "./edit-queries.ts";
@@ -25,15 +30,24 @@
   let opened = 0;
   /** The tries without an answer: they outlive the window, which may be closed and opened again. */
   const held = new Map<string, Try>();
+  let idIn = savingTo();
+  let same = samePerson();
   const create = createMutation(() => ({
-    mutationFn: (o: { title: string; opened: number }) => createNamed(ws, o.title, held),
-    onSuccess: async (made, o) => {
-      client.setQueryData(dashboardQuery(ws, made.id).queryKey, made);
-      void client.invalidateQueries({ queryKey: dashboardsKey(ws), refetchType: "none" });
-      if (o.opened !== opened) return;
+    // `to` is the workspace of the click: another one may be open once the computes are read.
+    mutationFn: async (o: { to: string; title: string; opened: number; idIn: typeof idIn; same: typeof same }) => {
+      // Without a compute the server runs a dashboard on the one named `default`, which may not be the one there is.
+      const id = await o.idIn(o.to);
+      const only = onlyCompute((await usableComputesNow(client, o.to, id)).filter(runsSql));
+      const made = await createNamed(id, o.title, held, only ? boardCompute(only.name) : null, o.same);
+      return { made, at: await addressOf(o.to, id) };
+    },
+    onSuccess: async ({ made, at }, o) => {
+      client.setQueryData(dashboardQuery(at, made.id).queryKey, made);
+      void client.invalidateQueries({ queryKey: dashboardsKey(o.to), refetchType: "none" });
+      if (o.to !== page.params.ws || o.opened !== opened) return;
       open = false;
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, with the page's own parameter
-      await goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: made.id }) + "?change=1");
+      await goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws: at, dashboard: made.id }) + "?change=1");
     },
   }));
 
@@ -45,6 +59,9 @@
       title = "";
       sent = false;
       create.reset();
+      idIn = savingTo();
+      same = samePerson();
+      void idIn(ws).catch(() => undefined); // The save asks again.
     });
   });
 </script>
@@ -56,7 +73,7 @@
   busy={create.isPending}
   onsubmit={() => {
     sent = true;
-    if (title.trim()) create.mutate({ title: title.trim(), opened });
+    if (title.trim()) create.mutate({ to: ws, title: title.trim(), opened, idIn, same });
   }}
 >
   <div class="k-field" class:k-field--error={missing}>

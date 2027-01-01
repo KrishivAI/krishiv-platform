@@ -41,18 +41,28 @@ export type Try = { n: number; key: string };
  * so counting on would end somewhere. `held` keeps the last try of each title until it is answered: when no answer
  * came, the dashboard may have been made, and the same try again then gets that one and not a second. The names before
  * it are not tried again: one that is free by then would make a second. */
-export async function createNamed(ws: string, title: string, held: Map<string, Try>): Promise<DashboardObject> {
+export async function createNamed(
+  ws: string,
+  title: string,
+  held: Map<string, Try>,
+  /** The compute it is saved with; null leaves it to the server. */
+  compute: string | null = null,
+  /** Asked before each try; what it throws ends the creation. */
+  same: () => Promise<void> = () => Promise.resolve(),
+): Promise<DashboardObject> {
   const base = nameOf(title) || "dashboard";
-  const of = JSON.stringify([ws, title]);
+  const of = JSON.stringify([ws, title, compute]);
+  const doc = { ...blankDocument(title), ...(compute === null ? {} : { compute }) };
   let last = held.get(of) ?? { n: 1, key: crypto.randomUUID() };
   for (;;) {
+    await same();
     held.set(of, last);
     const { n, key } = last;
     // The end is taken from the key, so the same try has the same name.
     const end = n === 1 ? "" : `_${n <= NUMBERED ? n : key.slice(0, 8)}`;
     const name = base.slice(0, MAX_NAME - end.length).replace(/_+$/, "") + end;
     try {
-      const made = await createDashboard(ws, name, blankDocument(title), key);
+      const made = await createDashboard(ws, name, doc, key);
       held.delete(of);
       return made;
     } catch (error) {

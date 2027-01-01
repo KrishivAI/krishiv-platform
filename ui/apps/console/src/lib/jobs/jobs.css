@@ -1,6 +1,110 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* The Jobs pages' layout: the strip of recent runs, one mark a run, newest on the left. */
+/* The Jobs pages' layout. */
+/* A job's last runs in its row, the newest at the right. Rows have their bars and their ends in one line. */
+.jb-bars {
+  display: flex;
+  flex: none;
+  align-items: end;
+  justify-content: end;
+  gap: 3px;
+  width: clamp(150px, 20cqi, 300px);
+  height: 28px;
+}
+.jb-bar {
+  flex: 0 1 calc((100% - 27px) / 10);
+  height: 100%;
+  border-radius: 3px 3px 0 0;
+  background: var(--muted);
+}
+.jb-bar--err {
+  height: 40%;
+  background: var(--err);
+}
+.jb-bar--busy {
+  background: var(--border-strong);
+}
+.jb-list .end {
+  min-width: 140px;
+  text-align: end;
+}
+.jb-more {
+  margin-top: var(--space-4);
+}
+@media (max-width: 767px) {
+  .jb-bars {
+    display: none;
+  }
+  .jb-list .end {
+    min-width: 0;
+  }
+}
+/* A job's page: its parts, and how long its last runs took. */
+.jb-part {
+  margin-top: var(--space-6);
+}
+.jb-part.jb-part > h2 {
+  margin-top: 0;
+  margin-bottom: var(--space-3);
+  font: 600 16px/22px var(--font-text);
+}
+.jb-broke {
+  overflow-wrap: anywhere;
+}
+.jb-took {
+  max-width: 480px;
+}
+.jb-took-bars {
+  display: flex;
+  align-items: end;
+  /* The oldest and the newest stand above their dates. */
+  justify-content: space-between;
+  gap: clamp(3px, 1cqi, 12px);
+  height: 68px;
+  border-bottom: 1px solid var(--border);
+}
+.jb-took-bar {
+  flex: 0 1 24px;
+  border-radius: 3px 3px 0 0;
+  background: var(--muted);
+}
+.jb-took-bar.jb-bar--err {
+  background: var(--err);
+}
+.jb-took-bar.jb-bar--busy {
+  background: var(--border-strong);
+}
+.jb-took-days {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--space-2) 0 var(--space-3);
+  color: var(--text-2);
+  font-size: 13px;
+}
+/* The sections beside it. */
+.jb-side a {
+  gap: var(--space-2);
+}
+.jb-side-name {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.jb-set {
+  margin: 0 0 var(--space-3);
+}
+.jb-set > div {
+  padding: var(--space-3) 0;
+  border-bottom: 1px solid var(--border);
+}
+.jb-set dt {
+  color: var(--text-2);
+}
+.jb-set dd {
+  margin: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
 /* The filter's label is its touch target (U6: 44 px). */
 .jb-check {
   min-height: 44px;
@@ -15,38 +119,6 @@
 .jb-name {
   font-weight: 600;
   margin-right: 8px;
-}
-.jb-strip {
-  display: inline-flex;
-  gap: 3px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  vertical-align: middle;
-}
-.jb-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  background: var(--muted);
-}
-.jb-dot--ok {
-  background: var(--ok);
-}
-.jb-dot--info {
-  background: var(--info);
-}
-.jb-dot--warn {
-  background: var(--warn);
-}
-/* A failed run is a square as well as red, so the strip does not lean on colour alone. */
-.jb-dot--err {
-  background: var(--err);
-  border-radius: 1px;
-}
-.jb-triggers {
-  margin: 0;
-  padding-left: 18px;
 }
 .jb-code-actions {
   display: flex;
@@ -63,76 +135,46 @@
   overflow: auto;
   padding: var(--space-2);
 }
-.jb-failure {
-  border: 1px solid var(--err);
-  border-radius: 8px;
-  padding: 12px 16px;
-  margin-bottom: var(--space-4);
-}
-.jb-failure p {
-  margin: 4px 0;
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-}
 /* An error class is one long word: it breaks where it must, so its table fits a 768 px tablet. */
-.k-grid td.jb-error {
+:is(.k-grid td, .jb-detail code).jb-error {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-/* A run's tasks: their order and the log on the left, the chosen task on the right from 1024 px; else one below the
-   other, the chosen task before its log. */
-.jb-run {
-  display: grid;
-  gap: var(--space-4);
-  align-items: start;
-}
-.jb-run > * {
-  min-width: 0;
-}
-.jb-run-order {
+/* A run's steps, the chosen one's attempts and log under them. */
+.jb-steps {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: var(--space-4);
 }
-@media (min-width: 1024px) {
-  .jb-run {
-    grid-template-columns: minmax(0, 1fr) 320px;
-    grid-template-rows: auto 1fr;
-  }
-  .jb-run > .jb-detail {
-    grid-column: 2;
-    grid-row: 1 / span 2;
-  }
-  .jb-run > .jb-run-log {
-    grid-column: 1;
-    grid-row: 2;
-  }
+/* What support asks for, and the picture of a run: closed until asked for. */
+.jb-support,
+.jb-order {
+  margin-top: var(--space-2);
 }
-@media (min-width: 1600px) {
-  .jb-run {
-    grid-template-columns: minmax(0, 1fr) var(--w-side);
-  }
+:is(.jb-support, .jb-order) > summary {
+  display: list-item;
+  width: fit-content;
+  padding: var(--space-3) 0;
+  color: var(--text-2);
+  cursor: pointer;
 }
-/* What broke the run. */
-.jb-failure h2 {
+.jb-support dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-4);
   margin: 0;
-  font-size: 16px;
-  color: var(--text);
 }
-.jb-failure p {
-  margin: 4px 0 0;
+.jb-support dt {
+  color: var(--text-2);
 }
-.jb-failure-text {
-  color: var(--text);
+.jb-support dd {
+  margin: 0;
   overflow-wrap: anywhere;
-  white-space: pre-wrap;
 }
-.jb-failure-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
+.jb-set .jb-set-note {
+  color: var(--text-2);
+  font-size: 13px;
+  font-weight: 400;
 }
 /* An attempt's log. */
 .jb-log + .jb-log {
@@ -206,32 +248,8 @@
     flex-basis: 100%;
   }
 }
-.jb-open {
-  border: 0;
-  padding: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  overflow-wrap: anywhere;
-  cursor: pointer;
-}
-.jb-open:hover {
-  text-decoration: underline;
-}
-.jb-chosen td:first-child {
-  box-shadow: inset 3px 0 0 var(--accent);
-}
-.jb-chosen .jb-open {
-  font-weight: 600;
-}
-.jb-detail {
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 12px 16px;
-}
 .jb-detail h3 {
-  margin: 0;
+  margin: 0 0 var(--space-2);
   overflow-wrap: anywhere;
 }
 .jb-detail ol {
@@ -245,19 +263,12 @@
 .jb-detail li + li {
   border-top: 1px solid var(--border);
 }
-.jb-detail li.jb-detail-err {
-  border-left: 3px solid var(--err);
-  padding-left: 12px;
-}
 .jb-detail p {
   margin: 4px 0;
   display: flex;
   gap: 4px 8px;
   align-items: center;
   flex-wrap: wrap;
-}
-.jb-detail code {
-  overflow-wrap: anywhere;
 }
 .jb-facts {
   list-style: none;
@@ -270,28 +281,8 @@
 }
 
 /* A run's time wraps as one piece, under its state. */
-.jb-wide {
-  display: inline-block;
-}
-.jb-schedule {
-  display: block;
-}
 .jb-lately {
   margin-bottom: var(--space-6);
-}
-
-@media (max-width: 767px) {
-  .jb-wide,
-  .k-grid--rows td.jb-recent {
-    display: none;
-  }
-  /* A row is one card here: the bar goes on its edge, clear of the text. */
-  .jb-chosen {
-    box-shadow: inset 3px 0 0 var(--accent);
-  }
-  .jb-chosen td:first-child {
-    box-shadow: none;
-  }
 }
 
 /* ---------- Schedule ---------- */
@@ -379,62 +370,100 @@
 }
 
 /* ---------- Job editor (JobForm.svelte) ---------- */
-/* What the form holds so far, in view beside it from 1280 px; below that the form itself is all there is room for. */
-.jb-summary {
-  display: none;
-}
-@media (min-width: 1280px) {
-  .jb-summary {
-    display: block;
-    position: sticky;
-    top: var(--space-4);
-  }
-}
-.jb-summary dl {
-  margin: 0;
-  display: grid;
-  gap: var(--space-3);
-}
-.jb-summary dt {
-  color: var(--muted);
-  font-size: 13px;
-}
-.jb-summary dd {
-  margin: 2px 0 0;
-  overflow-wrap: anywhere;
-}
-/* Cancel and Save stay in view on a long form; a field that takes focus scrolls clear of them. */
-.jb-actions {
-  position: sticky;
-  bottom: 0;
-  z-index: var(--z-sticky);
-  padding-block: var(--space-3);
-  background: var(--bg);
-  border-top: 1px solid var(--border);
-}
 .jb-form :is(input, select, textarea, button, summary) {
-  scroll-margin-bottom: 88px;
+  scroll-margin-bottom: calc(24px + var(--bar-b));
 }
 /* Only the inline margin: a block margin here would outrank `.stack > * + *` and close the gap above a nested
    fieldset (Runs after, Parameters, the next task). */
-.jb-form fieldset {
+.jb-form fieldset,
+.jb-rerun-from {
   border: 0;
   margin-inline: 0;
   padding: 0;
   min-width: 0;
 }
-.jb-form legend {
+.jb-form legend,
+.jb-rerun-from legend {
   padding: 0;
 }
-/* Around the whole form: a job that a project deploys is shown, not changed. */
-.jb-readonly {
+.jb-add {
+  align-self: start;
+  justify-self: start;
+}
+.jb-window {
   border: 0;
   margin: 0;
   padding: 0;
   min-width: 0;
 }
-.jb-add {
-  justify-self: start;
+/* What a job does with the rows of a query, here and in the SQL page's Schedule. */
+.sch-rows {
+  display: grid;
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
+}
+.sch-rows legend {
+  padding: 0 0 var(--space-2);
+}
+.sch-rows label {
+  display: grid;
+  grid-template-columns: 18px 1fr;
+  gap: 0 var(--space-3);
+  padding: 10px 0;
+  border-top: 1px solid var(--border);
+  cursor: pointer;
+}
+.sch-rows label:last-child {
+  border-bottom: 1px solid var(--border);
+}
+.sch-rows input {
+  width: 18px;
+  height: 18px;
+  margin: 1px 0 0;
+  accent-color: var(--gold);
+}
+.sch-rows .help {
+  grid-column: 2;
+  margin: 0;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 18px;
+}
+.jb-window .jb-preview {
+  margin-top: var(--space-2);
+}
+.jb-add-step {
+  margin-top: var(--space-4);
+}
+/* The first step stands where the steps will. */
+.jb-editor > .k-empty {
+  padding: var(--space-2) 0 0;
+}
+.jb-settings-row {
+  margin-top: var(--space-6);
+}
+/* Beside the steps there is room for one field in a row, and for a time with its zone. */
+.jb-fields .jb-grid,
+.jb-when .jb-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+:is(.jb-fields, .jb-when) .jb-grid > .k-field:not(:has(> input[type="time"]), :has(> input[type="time"]) + .k-field) {
+  grid-column: 1 / -1;
+}
+.jb-fields .jb-param {
+  grid-template-columns: minmax(0, 1fr);
+}
+.jb-fields h3,
+.jb-task-head h3 {
+  margin: 0;
+  font: 600 15px/22px var(--font-text);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .jb-remove {
+    width: 100%;
+  }
 }
 .jb-form .jb-form-task {
   padding: var(--space-3) 0;
@@ -443,6 +472,9 @@
 .jb-form .jb-form-task:last-of-type {
   border-bottom: 0;
 }
+.jb-fields .jb-form-task:first-of-type {
+  padding-top: 0;
+}
 .jb-task-head {
   display: flex;
   flex-wrap: wrap;
@@ -450,21 +482,15 @@
   align-items: center;
   justify-content: space-between;
 }
-.jb-task-head h3 {
-  margin: 0;
-  font: 600 15px/22px var(--font-text);
-  overflow-wrap: anywhere;
-}
 .jb-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: var(--space-3);
 }
-.jb-grid--3 {
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-}
-.jb-num {
-  max-width: 160px;
+/* Opened at one step, it stands under the top bar and not behind it. */
+.jb-form-task,
+.jb-statement {
+  scroll-margin-top: calc(var(--topbar-h) + var(--space-4));
 }
 .jb-statement {
   display: grid;
@@ -515,39 +541,14 @@
 }
 
 /* ---------- Repair and Replay (Rerun.svelte) ---------- */
-.jb-rerun-from {
-  border: 0;
-  margin-inline: 0;
-  padding: 0;
-  min-width: 0;
-}
-.jb-rerun-from legend {
-  padding: 0;
-}
-.jb-rerun-from .c-radios {
+.jb-rerun-from .k-radios {
   display: grid;
 }
-/* Fifty tasks scroll inside the dialog, so its buttons stay in sight. */
+/* Fifty steps scroll inside the window, so its buttons stay in sight. */
 .jb-rerun {
   margin-top: var(--space-1);
   max-height: 240px;
   overflow: auto;
-}
-.jb-rerun ul {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.jb-rerun li {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0 12px;
-  justify-content: space-between;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border);
-}
-.jb-rerun code {
-  overflow-wrap: anywhere;
 }
 .jb-said {
   display: flex;

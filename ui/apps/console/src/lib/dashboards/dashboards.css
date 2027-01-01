@@ -605,6 +605,8 @@
 .db-add > a {
   display: block;
   width: fit-content;
+}
+.db-add > :is(a, .k-field) {
   margin-top: 16px;
 }
 .db-pair {

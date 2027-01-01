@@ -8,6 +8,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { sameSession } from "#lib/person.ts";
   import * as m from "#lib/i18n/gen/access.ts";
   import { keys } from "#lib/query.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -85,9 +86,13 @@
     // ended while the dialog was open, is not given back. A removal or end between that read and the write can still
     // be undone: closing it needs a conditional write in the API (a known limit). `undefined`: nothing was written.
     mutationFn: async ({ filter, ...c }: Ending & { filter: string }) => {
+      const same = sameSession();
       const there = await client.fetchQuery({ ...grantsQuery(c.ws, c.object, filter), staleTime: 0 });
+      await same();
+      // Looked at last: the grant may end while the questions above are answered.
       const row = directRow(there, c);
-      return row && !ended(row.expires_at, Date.now()) ? writeGrant(c) : undefined;
+      if (!row || ended(row.expires_at, Date.now())) return undefined;
+      return writeGrant(c);
     },
     onMutate: unsay,
     onSuccess: (there: ObjectGrants | undefined, c: Ending & { filter: string }) => {

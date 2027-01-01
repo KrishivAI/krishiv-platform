@@ -63,7 +63,7 @@ function reads(sql: string, name: string): number[] {
     });
 }
 
-export type Bound = Record<string, { value: string | number | boolean; type: string }>;
+export type Bound = Record<string, { value: string | number | boolean | null; type: string }>;
 
 export class QueryValues {
   readonly parameters: readonly QueryParameter[];

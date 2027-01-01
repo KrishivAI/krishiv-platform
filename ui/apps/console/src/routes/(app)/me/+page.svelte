@@ -20,6 +20,7 @@
   import { backTo } from "#lib/frame/back-to.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as user from "#lib/i18n/gen/usermenu.ts";
   import * as m from "#lib/i18n/gen/profile.ts";
   import { locale, setTimeZone, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { resolve } from "$app/paths";
@@ -241,9 +242,9 @@
     if (me.data && next !== theme) saveTheme.mutate(next);
   }
   function themeLabel(t: Theme): string {
-    if (t === "light") return frame.themeLight();
-    if (t === "dark") return frame.themeDark();
-    return frame.themeSystem();
+    if (t === "light") return user.themeLight();
+    if (t === "dark") return user.themeDark();
+    return user.themeSystem();
   }
 
   // Name and time zone: a merge patch of one field on the version read (`If-Match`); the frame reads `me` too.

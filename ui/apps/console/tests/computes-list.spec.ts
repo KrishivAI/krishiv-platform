@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The list of computes: its filters, Start and Stop, and its pages.
 import { expect, test } from "@playwright/test";
-import { COMPUTES, NOW, stubApi } from "./stubs";
+import { CAPABILITIES_CREATE_COMPUTE, COMPUTES, NOW, stubApi } from "./stubs";
 import { fitsEverywhere } from "./widths";
 import { open, tabOf } from "./computes-page";
 
@@ -86,12 +86,14 @@ test("a viewer sees no Stop and no Start (hidden means absent)", async ({ page }
   await expect(page.getByRole("link", { name: "Edit settings" })).toHaveCount(0);
 });
 
-test("stop a running compute: the confirm says queries finish first, then :stop", async ({ page }) => {
+test("stop a running compute: the confirm says what happens to queries and results, then :stop", async ({ page }) => {
   const stubs = await open(page, "/w/acme/computes");
   await page.getByRole("button", { name: "Stop etl-m" }).click();
   const dialog = page.getByRole("dialog", { name: "Stop etl-m?" });
   await fitsEverywhere(page, dialog, { modal: true });
-  await expect(dialog).toContainText("1 running query finishes first.");
+  await expect(dialog).toContainText("1 query is running now.");
+  await expect(dialog).toContainText("a short time to finish and are then ended. Open results are lost.");
+  await expect(dialog).toContainText("It stays stopped until someone presses Start.");
   await dialog.getByRole("button", { name: "Stop" }).click();
   await expect(dialog).toBeHidden();
   await expect
@@ -144,3 +146,23 @@ test("a list of two pages shows every compute: the list, the filter and the pick
 });
 
 /** Answers `tab`'s list on etl-m page by page: `pages` maps the token sent ("" for none) to the answers in turn. */
+
+test("with one compute the page says what a second one is for, to those who may add it", async ({ page }) => {
+  const line = page.getByText("Use a second compute to keep jobs away from people's queries.");
+  const one = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes": { json: { items: COMPUTES.items.slice(0, 1) } },
+  };
+  const maker = {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
+  };
+  await open(page, "/w/acme/computes", { ...one, ...maker });
+  await expect(line).toBeVisible();
+  await expect(page.getByRole("link", { name: "New compute" })).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
+  await open(page, "/w/acme/computes", one);
+  await expect(page.getByRole("link", { name: "etl-m" })).toBeVisible();
+  await expect(line).toHaveCount(0);
+  await open(page, "/w/acme/computes", maker);
+  await expect(page.getByRole("link", { name: "etl-m" })).toBeVisible();
+  await expect(line).toHaveCount(0);
+});

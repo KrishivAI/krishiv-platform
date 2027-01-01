@@ -1,0 +1,21 @@
+{
+  "title": "New job",
+  "ask": "What should run?",
+  "query": "A query",
+  "queryLine": "Fills a table, or checks one",
+  "steps": "Several steps",
+  "stepsLine": "SQL steps, one after the other",
+  "pipeline": "A pipeline",
+  "pipelineLine": "Keeps tables up to date from files or other tables",
+  "queryField": "Query",
+  "startFrom": "Start from",
+  "ownText": "A new query",
+  "savedCopy": "The job keeps this text. Later changes to the saved query do not change the job.",
+  "problemReading": "The query is still being read. Try again in a moment.",
+  "problemUnread": "The query could not be read. Try again, or choose another one.",
+  "problemEmpty": "This query has no text yet. Write it in SQL first, or choose another one.",
+  "problemValues": "This query asks for values ({names}). Make a job of several steps, where you can give them.",
+  "problemQuery": "Type the query to run.",
+  "create": "Create",
+  "creating": "Creating…"
+}

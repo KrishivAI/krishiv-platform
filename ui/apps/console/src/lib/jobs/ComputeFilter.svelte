@@ -3,6 +3,7 @@
 <!-- The jobs list's compute filter: any, automatic, a shared compute, or a job compute size. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
+  import { forJobs } from "#lib/computes/only.ts";
   import { usableComputesQuery } from "#lib/computes/queries.ts";
   import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
@@ -13,7 +14,7 @@
 
   const computes = createQuery(() => usableComputesQuery(ws));
   const sizes = createQuery(() => computeSizesQuery(ws));
-  const choices = $derived(computeChoices(computes.data?.items ?? [], sizes.data?.items ?? [], value || "auto"));
+  const choices = $derived(computeChoices(forJobs(computes.data?.items), sizes.data?.items ?? [], value || "auto"));
 </script>
 
 <label class="k-filter">

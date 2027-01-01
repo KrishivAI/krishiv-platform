@@ -9,7 +9,7 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { firePreviewQuery } from "#lib/jobs/preview-query.ts";
-  import * as em from "#lib/i18n/gen/jobs-edit.ts";
+  import * as m from "#lib/i18n/gen/jobs-preview.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
 
   let { ws, expression, zone }: { ws: string; expression: string; zone: string } = $props();
@@ -34,7 +34,14 @@
 
   /** An instant in a zone; a zone this browser does not know (the server's database may be newer) reads in UTC. */
   function when(at: string, timeZone: string): string {
-    const options = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } as const;
+    const options = {
+      weekday: "short",
+      day: "numeric",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    } as const;
     try {
       return new Intl.DateTimeFormat(locale(), { ...options, timeZone }).format(new Date(at));
     } catch {
@@ -45,24 +52,24 @@
 
 <div class="jb-preview" aria-live="polite">
   {#if asked.expression === ""}
-    <p class="help">{em.previewNone()}</p>
+    <p class="help">{m.none()}</p>
   {:else if fires.isPending}
-    <p class="help">{em.previewLoading()}</p>
+    <p class="help">{m.loading()}</p>
   {:else if problem}
     <p class="k-field-msg">{problem}</p>
   {:else if fires.isError}
-    <p class="help">{em.previewLater()}</p>
+    <p class="help">{m.later()}</p>
   {:else if !next}
-    <p>{em.previewNever()}</p>
+    <p>{m.never()}</p>
   {:else}
     <p>
-      {em.previewNext({ time: when(next.fire_time, asked.zone) })}
-      {#if asked.zone !== "UTC"}<span class="muted">{em.previewUtc({ time: when(next.fire_time, "UTC") })}</span>{/if}
+      {m.next({ time: when(next.fire_time, asked.zone) })}
+      {#if asked.zone !== "UTC"}<span class="muted">{m.utc({ time: when(next.fire_time, "UTC") })}</span>{/if}
     </p>
     {#if moved?.asked_local_time}
       <p>
         {when(moved.fire_time, asked.zone)}
-        <span class="muted">{em.previewGap({ time: moved.asked_local_time.slice(11, 16) })}</span>
+        <span class="muted">{m.gap({ time: moved.asked_local_time.slice(11, 16) })}</span>
       </p>
     {/if}
   {/if}

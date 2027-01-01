@@ -7,35 +7,36 @@
   import * as t from "#lib/i18n/gen/jobs-run.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { attemptStateView, runStateView, type Attempt, type Run } from "#lib/jobs/model.ts";
+  import { attemptStateView, runStateView, type Attempt, type Job, type Run } from "#lib/jobs/model.ts";
   import { runTasksQuery } from "#lib/jobs/queries.ts";
-  import { gridCells, gridTasks, runViewSearch } from "#lib/jobs/run-view.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
+  import { GRID_RUNS, gridCells, gridTasks, runViewSearch } from "#lib/jobs/run-view.ts";
+  import { runNames } from "#lib/jobs/when.ts";
+  import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import RunGrid from "#lib/ui/flow/RunGrid.svelte";
 
   let {
     ws,
-    job,
-    tasks,
-    runs,
+    job: of,
+    all,
     now,
   }: {
     ws: string;
-    /** The job's id. */
-    job: string;
-    /** The tasks of the job's version now, in its order. */
-    tasks: readonly string[];
+    job: Job;
     /** Newest first. */
-    runs: readonly Run[];
+    all: readonly Run[];
     now: number;
   } = $props();
+  const job = $derived(of.id);
+  // Of the job's version now, in its order.
+  const tasks = $derived(of.definition.tasks.map((task) => task.key));
+  const runs = $derived(all.slice(0, GRID_RUNS));
 
   // Read again while the run goes on, and after its end until no attempt is left open in what was read.
   const reads = createQueries(() => ({
     queries: runs.map((r) => ({
-      ...runTasksQuery(ws, r.id),
+      ...runTasksQuery(ws, r.id, r),
       refetchInterval: (query: { state: { data?: Attempt[] | undefined } }) =>
         runStateView(r.state).busy || query.state.data?.some((a) => attemptStateView(a.state).busy)
           ? LIVE_POLL_MS
@@ -51,6 +52,13 @@
     }),
   );
   const cells = $derived(new Map(read.map((r) => [r.run.id, r.cells])));
+  const names = $derived(
+    runNames(
+      read.map((r) => r.run),
+      now,
+      locale(),
+    ),
+  );
   const href = (run: string) => resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job, run });
 </script>
 
@@ -66,7 +74,7 @@
     <RunGrid
       runs={read.map(({ run }) => ({
         id: run.id,
-        title: run.queued_at ? startedText(run.queued_at, now, locale()) : run.id,
+        title: names.get(run.id) ?? run.id,
         state: runStateView(run.state),
         href: href(run.id),
       }))}
@@ -79,7 +87,7 @@
         return state && { state, href: href(run.id) + runViewSearch({ task: task.id }) };
       }}
       label={t.gridLabel()}
-      taskHead={m.colTask()}
+      runHead={m.colRun()}
     />
   {/if}
 </section>

@@ -2,7 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A dashboard being arranged: panels are dragged or moved one place, made wider at their right edge, removed and
      added. Nothing is sent until Done, which saves one version; a save that meets a newer one takes the other
-     person's changes in and asks for one more look. Filters, SQL and the compute are on the page behind the link. -->
+     person's changes in and asks for one more look. Filters and SQL are on the page behind the link. -->
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { beforeNavigate, goto } from "$app/navigation";
@@ -11,6 +11,7 @@
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { runsSql } from "#lib/computes/only.ts";
   import { usableComputesQuery } from "#lib/computes/queries.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
@@ -24,6 +25,7 @@
   import { isTerminal } from "#lib/sql/statement.ts";
   import { complete, needsPeriod, ownPeriod, refusesPeriod, withValues } from "./bind.ts";
   import { problems } from "./check.ts";
+  import BoardCompute from "./BoardCompute.svelte";
   import type { Choices } from "./choices.ts";
   import {
     computeOf,
@@ -117,7 +119,13 @@
 
   // ---- The rows of a panel that is not saved yet ----
   const usable = createQuery(() => usableComputesQuery(ws));
-  const compute = $derived(computeOf(d, usable.data?.items.map((c) => c.name) ?? []));
+  const computes = $derived(usable.data?.items.filter(runsSql) ?? []);
+  const compute = $derived(
+    computeOf(
+      d,
+      computes.map((c) => c.name),
+    ),
+  );
   /** The period a dashboard starts with, once a chart that reads one is added to it. */
   const FIRST_PERIOD = "last_7d";
   /** The dashboard's period once it has a panel of this query: the preview runs with what is then saved. */
@@ -697,6 +705,10 @@
       {@render row(e.textRow(), e.textRowBody(), () => (adding = "text"))}
     </ul>
     <button type="button" class="k-btn" id="{uid}-new" onclick={() => (adding = "chart")}>{e.newFromQuery()}</button>
+    <!-- With one compute it is not asked: the settings behind the link show it. -->
+    {#if computes.length > 1}
+      <BoardCompute {ws} stored={d.compute} {computes} set={(compute) => change({ ...doc, compute })} />
+    {/if}
     <a href={resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws, dashboard: id })}>{e.moreSettings()}</a>
   </aside>
 </div>

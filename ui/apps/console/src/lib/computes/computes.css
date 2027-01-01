@@ -1,17 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
 /* The computes pages' layout (wireframes computes.html, compute.html, compute-edit.html; their pages.css names). */
-.q-filters {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-  flex-wrap: wrap;
-  margin-bottom: var(--space-4);
-}
-.q-filters .k-input-icon {
-  flex: 1 1 280px;
-  max-width: 420px;
-}
 .c-filter {
   display: inline-flex;
   align-items: center;
@@ -55,11 +44,6 @@
   white-space: pre;
 }
 
-.c-radios {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 16px;
-}
 .c-num {
   max-width: 160px;
 }
@@ -94,12 +78,6 @@ dialog.k-confirm::backdrop {
 .c-list td {
   white-space: normal;
 }
-/* A radio's target is its label: 44 px tall, so a finger can press it (U6 touch targets). */
-.c-radios .k-check {
-  min-height: 44px;
-  display: inline-flex;
-  align-items: center;
-}
 /* The Connect panel's client switch wraps, and on a phone each choice is a full touch target. */
 .c-seg {
   flex-wrap: wrap;
@@ -108,12 +86,6 @@ dialog.k-confirm::backdrop {
   .c-seg button {
     height: auto;
     min-height: 44px;
-  }
-}
-/* Four tabs fit a phone in English; longer words wrap to a second row instead of scrolling out of sight. */
-@media (max-width: 767px) {
-  .c-tabs {
-    flex-wrap: wrap;
   }
 }
 

@@ -8,7 +8,9 @@ import { gate, statement, statements, typeSql, WS, type Json } from "./sql-page"
 import {
   CAPABILITIES,
   CAPABILITIES_CREATE_JOB,
+  COMPUTES,
   followLink,
+  job,
   MAY_CREATE_JOB,
   ME,
   NOW,
@@ -567,6 +569,48 @@ for (const width of [390, 1440])
     await expect(open).toBeVisible();
   });
 
+for (const early of [false, true]) {
+  const how = early ? ", opened before its first read" : "";
+  test(`what the job's page${how} changed is said at the query, also when the job cannot be read again`, async ({
+    page,
+  }) => {
+    // As the server answers it: its page shows all of it.
+    const triggers = [{ kind: "cron", expression: "30 6 * * 1-5", time_zone: "UTC" }];
+    const tasks = [{ key: "load", kind: "sql", statements: [SQL] }];
+    const whole = { ...job(NAME, []), id: "job_1", definition: { tasks, triggers } };
+    const answers: Overrides = {
+      ...SCHEDULING,
+      [`GET ${WS}/jobs/job_1`]: { json: whole },
+      [`POST ${WS}/jobs/job_1:pause`]: { json: { ...whole, paused: true } },
+    };
+    await stubApi(page, answers);
+    await statements(page, {});
+    await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+    await page.goto(`/w/acme/sql/query:${NAME}`);
+    await actions(page).getByRole("button", { name: "Schedule", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+    const first = early ? await hold(page, "GET", `${WS}/jobs/job_1`) : undefined;
+    await dialog.getByRole("button", { name: "Schedule" }).click();
+    const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
+    // Until the first read its address has the workspace's id.
+    await expect(link).toHaveAttribute("href", `/w/${early ? WS.slice("/api/v1/w/".length) : "acme"}/jobs/job_1`);
+    await link.click();
+    await expect(page).toHaveURL(/\/jobs\/job_1$/);
+    first?.answer();
+    await page.getByRole("button", { name: `More actions: ${NAME}` }).click();
+    await page.getByRole("menuitem", { name: "Pause" }).click();
+    await expect(page.getByText("Paused: the schedule starts no runs")).toBeVisible();
+    answers[`GET ${WS}/jobs/job_1`] = { status: 503, json: { error: { code: "unavailable", message: "not now" } } };
+    const failed = page.waitForResponse((r) => new URL(r.url()).pathname === `${WS}/jobs/job_1` && r.status() === 503);
+    await page.goBack();
+    await expect(heading(page)).toHaveText(TITLE);
+    await failed;
+    await settle(page);
+    await expect(state(page).getByRole("link", { name: /paused/i })).toBeVisible();
+  });
+}
+
 test("a copy made after a conflict does not take the job of the query along", async ({ page }) => {
   await stubApi(page, { ...SCHEDULING });
   await statements(page, {});
@@ -865,6 +909,267 @@ test("a job made again by the workspace's id stays when the one made by its name
   await expect(schedule).toHaveCount(0);
 });
 
+for (const what of ["Save", "Schedule"] as const) {
+  test(`${what} sends nothing when it could not be learnt whose the workspace's name is`, async ({ page }) => {
+    const stubs = await stubApi(page, { ...SCHEDULING });
+    await page.clock.setFixedTime(new Date(NOW));
+    await statements(page, {});
+    const writes = await savedQueries(page, {});
+    await page.goto("/w/acme/sql");
+    await typeSql(page, SQL);
+    // A read of the page still on its way would be the one that asks, and Run would then send nothing.
+    await stubs.idle();
+    // A name is looked up anew after a 404, and that look-up fails.
+    const gone = (url: URL) => url.pathname === `${WS}/statements`;
+    await page.route(gone, (route) =>
+      route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
+    );
+    let fails = true;
+    let asked = 0;
+    await page.route(
+      (url) => url.pathname === "/api/v1/org/workspaces",
+      (route) => {
+        asked++;
+        return fails
+          ? route.fulfill({ status: 400, json: { error: { code: "internal", message: "no" } } })
+          : route.fallback();
+      },
+    );
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    const refused = page.waitForResponse((r) => gone(new URL(r.url())) && r.status() === 404);
+    await actions(page).getByRole("button", { name: "Run", exact: true }).click();
+    await refused;
+    const open = actions(page).getByRole("button", { name: what, exact: true });
+    await open.click();
+    const dialog = page.getByRole("dialog");
+    await expect.poll(() => asked).toBeGreaterThan(0);
+    await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+    if (what === "Schedule") await dialog.getByRole("radio", { name: "Only check" }).check();
+    const go = dialog.locator("footer .k-btn--primary");
+    await go.click();
+    await expect(dialog.getByRole("alert")).toContainText("the console could not check where");
+    // By now the name can be another workspace's: this window does not ask again.
+    fails = false;
+    await go.click();
+    await expect(dialog.getByRole("alert")).toContainText("the console could not check where");
+    await settle(page);
+    expect(writes).toHaveLength(0);
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toHaveLength(0);
+    await page.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await open.click();
+    await expect(dialog.getByRole("alert")).toHaveCount(0);
+  });
+}
+
+const ID = WS.slice("/api/v1/w/".length);
+// `jobs`: the address the jobs' pages were read under, the workspace's name or its id.
+for (const [at, jobs, moved, how] of [
+  ["acme", "acme", false, ""],
+  ["acme", "acme", true, ", also once the workspace is not found by its name"],
+  [ID, ID, false, ", also by its id"],
+  [ID, "acme", false, ", also where the jobs were read by the workspace's name"],
+  ["acme", ID, false, ", also where the jobs were read by the workspace's id"],
+] as const) {
+  test(`no job read before stays listed once the query's own job is gone${how}`, async ({ page }) => {
+    const JOBS = `GET ${WS}/jobs`;
+    const one = (SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: { definition: object } }).json;
+    // The list shows more of a job than the query's page does.
+    const who = { id: "usr_1", kind: "user", name: "Priya Shah" };
+    const job = {
+      ...one,
+      definition: { ...one.definition, tasks: [{ key: "query", kind: "sql", statements: [SQL] }] },
+      owner: who,
+      run_as: who,
+      managed_by: "ui",
+      created_at: NOW,
+      updated_at: NOW,
+      current_version: 1,
+      version: 1,
+    };
+    const other = { ...job, id: "job_2", name: "another-job" };
+    const answers: Overrides = { ...SCHEDULING, [JOBS]: { json: { items: [job, other] } } };
+    await stubApi(page, answers);
+    await page.clock.setFixedTime(new Date(NOW));
+    await statements(page, {});
+    await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+    await page.goto(`/w/${at}/sql/query:${NAME}`);
+    await actions(page).getByRole("button", { name: "Schedule" }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+    await dialog.getByRole("button", { name: "Schedule" }).click();
+    await expect(page.getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+    await followLink(page, `/w/${jobs}/jobs`);
+    const listed = page.locator("main").getByText(NAME).first();
+    const beside = page.locator("main").getByText("another-job").first();
+    await expect(listed).toBeVisible();
+    await expect(beside).toBeVisible();
+    answers[JOBS] = { json: { items: [other] } };
+    answers[`GET ${WS}/jobs/job_1`] = {
+      status: 404,
+      json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } },
+    };
+    if (moved) {
+      // The job's 404 has the name looked up anew, and the person is no longer in the workspace.
+      await page.route(
+        (url) => url.pathname === "/api/v1/org/workspaces",
+        (route) => route.fulfill({ json: { items: [] } }),
+      );
+      await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    }
+    await followLink(page, `/w/${at}/sql/query:${NAME}`);
+    await expect(actions(page).getByRole("button", { name: "Schedule" })).toBeVisible();
+    // The list cannot be read again: what was read before is all there is.
+    const list = await hold(page, "GET", `${moved ? "/api/v1/w/acme" : WS}/jobs`);
+    await followLink(page, `/w/${jobs}/jobs`);
+    await settle(page);
+    await expect(listed).toHaveCount(0);
+    await expect(beside).toHaveCount(0);
+    list.answer();
+    // What the person may still read is back with the next answer.
+    if (!moved) await expect(beside).toBeVisible();
+    await expect(listed).toHaveCount(0);
+  });
+}
+
+/** A job as its own page reads it. */
+const fullJob = (id: string, name: string) => {
+  const one = (SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: { definition: object } }).json;
+  const who = { id: "usr_1", kind: "user", name: "Priya Shah" };
+  return {
+    ...one,
+    id,
+    name,
+    definition: {
+      ...one.definition,
+      parameters: { day: "today" },
+      tasks: [{ key: "query", kind: "sql", statements: [SQL] }],
+    },
+    owner: who,
+    run_as: who,
+    managed_by: "ui",
+    created_at: NOW,
+    updated_at: NOW,
+    current_version: 1,
+    version: 1,
+  };
+};
+const GONE = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } };
+
+/** The query's job is asked for when the query is opened at `at` again, and its 404 comes only with `answer`. */
+async function lateGone(page: Page, answers: Overrides, at: string, jobs = at) {
+  const stubs = await stubApi(page, answers);
+  await page.clock.setFixedTime(new Date(NOW));
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/${at}/sql/query:${NAME}`);
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await expect(page.getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+  await followLink(page, `/w/${jobs}/jobs`);
+  answers[`GET ${WS}/jobs/job_1`] = GONE;
+  const late = await hold(page, "GET", `${WS}/jobs/job_1`);
+  await followLink(page, `/w/${at}/sql/query:${NAME}`);
+  await expect.poll(() => late.count.asked).toBeGreaterThan(0);
+  const answer = async () => {
+    const gone = page.waitForResponse((r) => new URL(r.url()).pathname === `${WS}/jobs/job_1`);
+    late.answer();
+    await gone;
+  };
+  return { stubs, answer, asked: () => late.count.asked };
+}
+
+test("a query whose job is gone can be scheduled again while the names of the workspaces cannot be read", async ({
+  page,
+}) => {
+  const { stubs, answer, asked } = await lateGone(page, { ...SCHEDULING }, ID, "acme");
+  await stubs.idle();
+  const before = asked();
+  // The 404 has the names looked up anew, and that answer does not come.
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await hold(page, "GET", "/api/v1/org/workspaces");
+  await answer();
+  await expect(actions(page).getByRole("button", { name: "Schedule" })).toBeVisible();
+  expect(asked()).toBe(before);
+});
+
+const BETA_JOB = {
+  [`GET /api/v1/w/${WORKSPACES.items[1]?.id ?? ""}/jobs/job_9`]: { json: fullJob("job_9", "beta-job") },
+};
+
+test("a late answer that the query's job is gone keeps what is typed on another workspace's job", async ({ page }) => {
+  const { stubs, answer } = await lateGone(page, { ...SCHEDULING, ...BETA_JOB }, "acme");
+  await followLink(page, "/w/beta/jobs/job_9");
+  await page.getByRole("button", { name: "Run now" }).click();
+  const day = page.getByRole("form", { name: "Parameters of this run" }).getByLabel("day");
+  await day.fill("2026-11-27");
+  await stubs.idle();
+  const asked = stubs.sent.length;
+  await answer();
+  await stubs.idle();
+  await expect(day).toHaveValue("2026-11-27");
+  // Nothing of it is read again: each read of a run's output is in the audit log.
+  expect(stubs.sent.slice(asked).filter((s) => s.path.includes(`/w/${WORKSPACES.items[1]?.id ?? ""}/`))).toEqual([]);
+});
+
+test("a late answer that the query's job is gone hides the job in the editor when another workspace has the name by now, and keeps what is typed", async ({
+  page,
+}) => {
+  const [acme, beta] = WORKSPACES.items;
+  const { stubs, answer } = await lateGone(page, { ...SCHEDULING, ...BETA_JOB }, "acme");
+  const items = [
+    { ...acme, name: "acme-old" },
+    { ...beta, name: "acme" },
+  ];
+  await page.route(
+    (url) => url.pathname === "/api/v1/org/workspaces",
+    (route) => route.fulfill({ json: { items } }),
+  );
+  // A 404 has the names looked up anew.
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  const missed = page.waitForResponse((r) => new URL(r.url()).pathname === `${WS}/jobs/job_8`);
+  await followLink(page, "/w/acme/jobs/job_8");
+  await missed;
+  await followLink(page, "/w/acme/jobs/job_9/edit?step=query");
+  const sql = page.getByLabel("Statement 1");
+  await sql.fill("SELECT 7");
+  await stubs.idle();
+  // What shows can have been asked of the workspace that had the name before. It cannot be read again yet.
+  const again = await hold(page, "GET", `/api/v1/w/${beta?.id ?? ""}/jobs/job_9`);
+  await answer();
+  await expect.poll(() => again.count.asked).toBeGreaterThan(0);
+  await expect(sql).toHaveCount(0);
+  again.answer();
+  await expect(sql).toHaveValue("SELECT 7");
+});
+
+for (const [at, shown] of [
+  [ID, "acme"],
+  ["acme", ID],
+] as const) {
+  test(`a late answer that the query's job is gone hides a job that is open at ${shown}`, async ({ page }) => {
+    const { stubs, answer } = await lateGone(
+      page,
+      { ...SCHEDULING, [`GET ${WS}/jobs/job_2`]: { json: fullJob("job_2", "another-job") } },
+      at,
+    );
+    await followLink(page, `/w/${shown}/jobs/job_2`);
+    const job = page.getByRole("button", { name: "More actions: another-job" });
+    await expect(job).toBeVisible();
+    await stubs.idle();
+    // It cannot be read again: what was read before is all there is.
+    const again = await hold(page, "GET", `${WS}/jobs/job_2`);
+    await answer();
+    await expect.poll(() => again.count.asked).toBeGreaterThan(0);
+    await expect(job).toHaveCount(0);
+    again.answer();
+    // The person may still read it.
+    await expect(job).toBeVisible();
+  });
+}
+
 test("a schedule is not made when no workspace has the name of the page", async ({ page }) => {
   const stubs = await stubApi(page, { ...SCHEDULING });
   await page.clock.setFixedTime(new Date(NOW));
@@ -977,6 +1282,31 @@ test("a query whose job was deleted can be scheduled again", async ({ page }) =>
   await expect(dialog).toHaveCount(0);
   await expect(open).toBeVisible();
   await expect(state(page).getByRole("link")).toHaveCount(0);
+});
+
+test("a query whose job was deleted a moment after it was read can be scheduled again when it is opened", async ({
+  page,
+}) => {
+  const answers: Overrides = { ...SCHEDULING };
+  await stubApi(page, answers);
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  const open = actions(page).getByRole("button", { name: "Schedule" });
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Only check" }).check();
+  // The link's words are known before the job is read: the read itself is what a later visit could go by.
+  const read = page.waitForResponse((r) => r.request().method() === "GET" && r.url().endsWith(`${WS}/jobs/job_1`));
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await (await read).finished();
+  const link = state(page).getByRole("link", { name: "Monday to Friday, 06:30" });
+  await expect(link).toBeVisible();
+  await followLink(page, "/w/acme/computes");
+  answers[`GET ${WS}/jobs/job_1`] = { status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } };
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect(open).toBeVisible();
+  await expect(link).toHaveCount(0);
 });
 
 test("a new query that is not saved is scheduled: the page says when it runs", async ({ page }) => {
@@ -1497,6 +1827,43 @@ test("a save or a schedule cancelled while the console asks who is signed in sen
   expect(jobs.count.asked).toBe(0);
 });
 
+for (const who of ["the same person", "another person"])
+  test(`a schedule sent before the computes are known, with ${who} signed in`, async ({ page }) => {
+    const items = COMPUTES.items.filter((c) => c.name === "etl-m").map((c) => ({ ...c, start_refusal: null }));
+    const overrides: Overrides = { [`GET ${WS}/computes`]: { json: { items } } };
+    await stubApi(page, overrides);
+    await statements(page, {});
+    await savedQueries(page, {});
+    await page.goto("/w/acme/sql");
+    await typeSql(page, "SELECT 1");
+    const computes = await hold(page, "GET", `${WS}/computes`);
+    const jobs: unknown[] = [];
+    await page.route(
+      (url) => url.pathname === `${WS}/jobs`,
+      (route) => {
+        if (route.request().method() !== "POST") return route.fallback();
+        jobs.push(route.request().postDataJSON());
+        return route.fulfill({ status: 201, json: { id: "job_1", name: NAME } });
+      },
+    );
+    await actions(page).getByRole("button", { name: "Schedule", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
+    await dialog.getByRole("radio", { name: "Only check" }).check();
+    await dialog.getByRole("button", { name: "Schedule", exact: true }).click();
+    await expect.poll(() => computes.count.asked).toBeGreaterThan(0);
+    await settle(page);
+    expect(jobs).toEqual([]);
+    const me = await hold(page, "GET", "/api/v1/me");
+    me.answer();
+    if (who === "another person") overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben", name: "Ben Ito" } };
+    computes.answer();
+    await expect.poll(() => me.count.asked).toBeGreaterThan(0);
+    await settle(page);
+    if (who === "another person") expect(jobs).toEqual([]);
+    else expect(jobs).toMatchObject([{ name: NAME, definition: { compute: "shared:etl-m" } }]);
+  });
+
 for (const how of ["Cancel", "Escape"]) {
   for (const what of ["Save", "Schedule"]) {
     test(`${what}: ${how} holds at once, before the browser says the window is closed`, async ({ page }) => {
@@ -1687,23 +2054,27 @@ test("a save is not made for the person who signed in while its workspace was lo
   await typeSql(page, SQL);
   // After a 404 the name is looked up anew, as the window opens.
   const gone = (url: URL) => url.pathname === `${WS}/statements`;
-  await page.route(gone, (route) =>
-    route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
-  );
+  let lost = false;
+  await page.route(gone, (route) => {
+    lost = true;
+    return route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } });
+  });
   const { held, open: answer } = gate();
   let asked = 0;
   await page.route(
     (url) => url.pathname === "/api/v1/org/workspaces",
     async (route) => {
+      // One that was due before is not held: the run waits for it.
+      if (!lost) return route.fallback();
       asked++;
       await held;
       return route.fallback();
     },
   );
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
-  const refused = page.waitForResponse((r) => gone(new URL(r.url())) && r.status() === 404);
   await actions(page).getByRole("button", { name: "Run", exact: true }).click();
-  await refused;
+  // Once the page shows it: until then the name is still known.
+  await expect(page.getByRole("alert")).toContainText("gone");
   await actions(page).getByRole("button", { name: "Save", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);

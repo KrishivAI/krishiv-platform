@@ -74,9 +74,6 @@
   gap: 12px;
   align-items: center;
 }
-.qy-panel {
-  padding-top: var(--space-3);
-}
 .qy-body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 260px;
