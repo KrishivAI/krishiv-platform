@@ -33,6 +33,7 @@ use super::store::{SchemaRow, find_schema, find_table, no_nul, resolve_catalog};
 use super::trace::{self, Act, Subject};
 use super::views::{admitted, store::find_view};
 use crate::api::browse::MAX_COMMENT;
+use crate::{Name, NameLevel};
 
 /// Most sources one metric view may name.
 const MAX_SOURCES: usize = 100;
@@ -371,23 +372,9 @@ async fn write(
         {
             return Ok(answer(json!({"id": held.id, "version": held.version})));
         }
-        // `if_not_exists` over a taken name writes nothing, but only answers once the request has passed the checks a
-        // write of it would.
+        // A taken name writes nothing, and is only told once the request has passed every check a write of it would.
         let taken = held.is_some() && replaced.is_none();
-        if let Some(held) = &held
-            && taken
-            && !request.if_not_exists
-        {
-            let existing_kind = visible.then_some(match held.kind.as_str() {
-                "table" => "table",
-                "view" => "view",
-                _ => "metric_view",
-            });
-            return Err(IcebergError::NameTaken {
-                name: format!("{}.{name}", schema.name),
-                existing_kind,
-            });
-        }
+        Name::new(NameLevel::Object, &name)?;
         if scope.catalog.read_only() {
             return Err(IcebergError::ReadOnlyCatalog);
         }
@@ -397,7 +384,8 @@ async fn write(
             ));
         }
         admitted(&state, &caller, &mut scope, &schema).await?;
-        if held.is_none() && request.if_version.is_some() {
+        // What the caller does not see has no version for them.
+        if !visible && request.if_version.is_some() {
             return Err(IcebergError::VersionMoved(format!(
                 "{}.{name}",
                 schema.name
@@ -420,9 +408,6 @@ async fn write(
             ));
         }
         let source_ids = source_ids(&mut scope, &request.sources).await?;
-        if taken {
-            return Ok(answer(json!({"created": false})));
-        }
         let definition = Definition {
             yaml: request.yaml,
             spec_version: request.spec_version,
@@ -437,6 +422,23 @@ async fn write(
             comment: request.comment,
             statement_id: request.statement_id,
         };
+        if let Some(held) = &held
+            && taken
+        {
+            store::fits(&mut scope.tx, &definition).await?;
+            if request.if_not_exists {
+                return Ok(answer(json!({"created": false})));
+            }
+            let existing_kind = visible.then_some(match held.kind.as_str() {
+                "table" => "table",
+                "view" => "view",
+                _ => "metric_view",
+            });
+            return Err(IcebergError::NameTaken {
+                name: format!("{}.{name}", schema.name),
+                existing_kind,
+            });
+        }
         let mut facts = vec![
             ("dimensions", Value::from(dimensions)),
             ("measures", Value::from(measures)),
@@ -468,7 +470,8 @@ async fn write(
 }
 
 /// The metric view the address names, when the caller may `verb` it. A hidden
-/// one answers as a missing one; a refusal on a visible one is recorded.
+/// one answers as a missing one; its refusal is recorded, as that on a visible
+/// one is. Only a caller that changes the metric view locks it.
 async fn existing(
     want: &Want<'_>,
     caught: Caught,
@@ -478,11 +481,17 @@ async fn existing(
 ) -> Result<(Scope, SchemaRow, Holder), IcebergError> {
     let (_, mut scope, schema, name) = open_schema(want, caught, segment, query).await?;
     let absent = IcebergError::NoSuchView(format!("{}.{name}", schema.name));
-    let Some(held) = store::holder(&mut scope.tx, scope.writer, schema.id, &name).await? else {
-        return Err(absent);
+    let held = if want.verb == Verb::Read {
+        store::find(&mut scope.tx, scope.writer, schema.id, &name).await?
+    } else {
+        store::holder(&mut scope.tx, scope.writer, schema.id, &name).await?
     };
-    if held.kind != "metric_view" || !sees(&mut scope, &schema, &held).await? {
-        return Err(absent);
+    let Some(held) = held.filter(|held| held.kind == "metric_view") else {
+        return Err(scope.missing(want, None, absent).await);
+    };
+    if !sees(&mut scope, &schema, &held).await? {
+        let hidden = Subject::metric_view(&scope.catalog, &schema, held.id, &held.name);
+        return Err(scope.missing(want, Some(hidden), absent).await);
     }
     let object = metric_view(&scope.catalog, &schema, &held);
     if let Err(no) = scope.require(want.verb, object, what) {

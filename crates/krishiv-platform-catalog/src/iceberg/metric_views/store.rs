@@ -59,10 +59,12 @@ async fn relation(
     };
     let query = if lock {
         "SELECT id, kind, name, owner_id, version FROM objects WHERE org_id = $3 AND workspace_id = $4 AND schema_id = $1 \
-         AND name_key = $2 AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live' FOR UPDATE"
+         AND name_key = $2 AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live' \
+         AND NOT starts_with(name_key, '__') FOR UPDATE"
     } else {
         "SELECT id, kind, name, owner_id, version FROM objects WHERE org_id = $3 AND workspace_id = $4 AND schema_id = $1 \
-         AND name_key = $2 AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live'"
+         AND name_key = $2 AND ns_class = 'relation' AND deleted_at IS NULL AND state = 'live' \
+         AND NOT starts_with(name_key, '__')"
     };
     let row = sqlx::query(query)
         .bind(schema_id)
@@ -206,6 +208,31 @@ pub(crate) async fn replace(
     .fetch_one(&mut *conn)
     .await?;
     Ok(version)
+}
+
+/// Refuses a definition whose stored text is over a size the `metric_views`
+/// table holds, for a write that stores nothing.
+pub(crate) async fn fits(
+    conn: &mut PgConnection,
+    definition: &Definition,
+) -> Result<(), IcebergError> {
+    let fits: bool = sqlx::query_scalar(
+        "SELECT octet_length($1::jsonb::text) <= 16384 AND octet_length($2::jsonb::text) <= 16384 \
+         AND octet_length($3::jsonb::text) <= 262144 AND octet_length($4::jsonb::text) <= 262144 \
+         AND octet_length($5::jsonb::text) <= 65536",
+    )
+    .bind(&definition.resolved_in)
+    .bind(&definition.parse_options)
+    .bind(&definition.fields)
+    .bind(&definition.schema_json)
+    .bind(&definition.properties)
+    .fetch_one(conn)
+    .await?;
+    if fits {
+        Ok(())
+    } else {
+        Err(IcebergError::MetricViewTooLarge("stored size"))
+    }
 }
 
 /// The column sizes are of the stored text, which may be longer than what was
