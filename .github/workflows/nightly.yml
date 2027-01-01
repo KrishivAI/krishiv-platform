@@ -130,7 +130,8 @@ jobs:
 
   catalog-conformance:
     # tests/catalog-conformance against the catalog, with PyIceberg and plain REST calls as the clients. A listed
-    # operation (`expected/krishiv.txt`) that no passing test exercises fails the run.
+    # operation (`expected/krishiv.txt`) that no passing test exercises fails the run. Then the data plane's reader of a
+    # customer's Iceberg REST catalog, against our catalog and against Apache Iceberg's own test server.
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -148,15 +149,30 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/setup
         with:
-          tools: uv
+          tools: nextest uv
       - name: Postgres and MinIO
         uses: ./.github/actions/test-services
       - name: The conformance suite
+        env:
+          CONFORMANCE_READER: "1"
         run: tests/catalog-conformance/run.sh
+      - name: start Apache Iceberg's test server 1.10.1
+        run: >-
+          docker run -d --name iceberg-rest -p 127.0.0.1:8181:8181
+          apache/iceberg-rest-fixture@sha256:f7d679d30ac9c640bdeb2c015dff533cd3c8f1c7d491ebcb5d436f9a42db1d6f
+      - name: the reader of outside catalogs (the test waits until the server answers)
+        env:
+          CATALOG_URI: http://127.0.0.1:8181
+        run: >-
+          cargo nextest run -p krishiv-dataplane --locked --no-tests=fail
+          --run-ignored only -E 'test(a_real_server_is_tested_listed_and_read)'
+      - name: the test server's log
+        if: failure()
+        run: docker logs --tail 200 iceberg-rest || true
       - name: Remove the service containers
         if: always()
         run: |
-          for c in "${PG_CONTAINER:-}" "${MINIO_CONTAINER:-}"; do
+          for c in "${PG_CONTAINER:-}" "${MINIO_CONTAINER:-}" iceberg-rest; do
             if [ -n "$c" ]; then docker rm -f "$c" >/dev/null 2>&1 || true; fi
           done
 

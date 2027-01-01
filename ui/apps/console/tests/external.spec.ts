@@ -344,14 +344,14 @@ test.describe("register an external Postgres and browse it", () => {
     await field(page, "Connection name").fill("lake_rest");
     await field(page, "Catalog address").fill("https://u:pw@lake.example.com/catalog");
     await expect(field(page, "Client ID")).toHaveCount(0);
-    await page.getByLabel("Sign-in method").selectOption("With a client ID and its secret (OAuth 2)");
+    await page.getByRole("radio", { name: "With a client ID and its secret (OAuth 2)" }).check();
     await field(page, "Scope").fill("all");
     await page.getByRole("button", { name: /^Create/ }).click();
     await expect(page.getByText("Enter an address that starts with https://")).toBeVisible();
     await expect(page.getByText("Fill in this field.")).toHaveCount(1);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
     // Back to a token: what was typed for a client is not sent.
-    await page.getByLabel("Sign-in method").selectOption("With a token");
+    await page.getByRole("radio", { name: "With a token" }).check();
     await field(page, "Catalog address").fill(LAKE.options.uri);
     await field(page, "Warehouse").fill("shop");
     await field(page, "Secret with the token or the client's secret").fill("main.app.lake_token");

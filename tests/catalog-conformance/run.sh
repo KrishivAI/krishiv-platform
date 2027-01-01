@@ -47,4 +47,12 @@ export S3_ENDPOINT="${S3_ENDPOINT:-http://127.0.0.1:9}"
 # The operations our catalog serves must pass, not skip (expected/krishiv.txt). Unset takes that file; set it
 # empty (`CONFORMANCE_EXPECTED= ./run.sh -k ...`) to switch the gate off for a subset run.
 export CONFORMANCE_EXPECTED="${CONFORMANCE_EXPECTED-$here/expected/krishiv.txt}"
-CATALOG_URI="http://$addr/iceberg" CATALOG_WAREHOUSE="${CATALOG_WAREHOUSE:-Acme/Acme}" uv run pytest "$@"
+export CATALOG_URI="http://$addr/iceberg" CATALOG_WAREHOUSE="${CATALOG_WAREHOUSE:-Acme/Acme}"
+uv run pytest "$@"
+
+# The data plane's reader of a customer's Iceberg REST catalog, with our own catalog as the customer's. Nightly asks
+# for it: it builds the data plane.
+if [[ -n "${CONFORMANCE_READER:-}" ]]; then
+    cargo nextest run --manifest-path "$root/Cargo.toml" -p krishiv-dataplane --locked --no-tests=fail \
+        --run-ignored only -E 'test(a_real_server_is_tested_listed_and_read)'
+fi

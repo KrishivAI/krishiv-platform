@@ -11,6 +11,7 @@ use http_body_util::{BodyExt as _, Full};
 use hyper::service::service_fn;
 use hyper_util::rt::TokioIo;
 use serde_json::json;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 
 use super::*;
@@ -817,4 +818,179 @@ fn every_type_has_the_name_that_spark_has() {
     ] {
         assert_eq!(type_name(&of), name);
     }
+}
+
+/// The address of an Iceberg REST server over plain HTTP, such as `http://127.0.0.1:8181`, as the conformance suite
+/// takes it (`tests/catalog-conformance`, with `CATALOG_WAREHOUSE` and `CATALOG_TOKEN`).
+const SERVER_VAR: &str = "CATALOG_URI";
+
+/// The status and the body of the answer to one request, sent by hand: the code under test only reads.
+async fn asked(
+    at: SocketAddr,
+    method: &str,
+    path: &str,
+    token: &str,
+    body: Option<&Value>,
+) -> io::Result<(u16, Value)> {
+    let body = body.map(Value::to_string).unwrap_or_default();
+    // Version 1.0: the server closes the connection, and sends the body in one piece.
+    let head = format!(
+        "{method} {path} HTTP/1.0\r\nhost: catalog.test\r\nauthorization: Bearer {token}\r\n\
+         content-type: application/json\r\ncontent-length: {}\r\n\r\n",
+        body.len()
+    );
+    let mut tcp = TcpStream::connect(at).await?;
+    tcp.write_all(head.as_bytes()).await?;
+    tcp.write_all(body.as_bytes()).await?;
+    let mut read = String::new();
+    tcp.read_to_string(&mut read).await?;
+    let (head, body) = read.split_once("\r\n\r\n").unwrap_or_default();
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|status| status.parse().ok());
+    let status = status.ok_or_else(|| io::Error::other("no status"))?;
+    Ok((status, serde_json::from_str(body).unwrap_or_default()))
+}
+
+/// What the tests above take from the protocol's text, a real server does: a namespace with a table and a view is
+/// made on it, listed and read.
+#[tokio::test]
+#[ignore = "needs an Iceberg REST server (CATALOG_URI)"]
+async fn a_real_server_is_tested_listed_and_read() {
+    let uri = std::env::var(SERVER_VAR).expect("CATALOG_URI");
+    let uri = Url::parse(&uri).expect("an address");
+    let at = uri.socket_addrs(|| None).expect("a host and a port")[0];
+    let base = uri.path().trim_end_matches('/');
+    let set = |name: &str| std::env::var(name).ok().filter(|value| !value.is_empty());
+    let warehouse = set("CATALOG_WAREHOUSE");
+    let token = set("CATALOG_TOKEN").unwrap_or_else(|| TOKEN.to_owned());
+
+    // A server that was just started does not listen at once.
+    let config = warehouse.as_ref().map_or_else(
+        || format!("{base}/v1/config"),
+        |warehouse| format!("{base}/v1/config?warehouse={}", escaped(warehouse)),
+    );
+    let since = Instant::now();
+    let config = loop {
+        let answer = asked(at, "GET", &config, &token, None).await;
+        if let Ok((200, config)) = answer {
+            break config;
+        }
+        assert!(since.elapsed() < Duration::from_secs(60), "{answer:?}");
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    };
+    let prefix = config["overrides"]["prefix"].as_str();
+    let prefix = prefix.or_else(|| config["defaults"]["prefix"].as_str());
+    let root = prefix.map_or_else(
+        || format!("{base}/v1"),
+        |prefix| format!("{base}/v1/{prefix}"),
+    );
+    let make = async |path: &str, body: Value| {
+        let path = format!("{root}/namespaces{path}");
+        let answer = asked(at, "POST", &path, &token, Some(&body)).await;
+        answer.expect("an answer")
+    };
+
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+    let sales = format!("sales_{}", now.expect("the time").as_millis());
+    let made = make("", json!({"namespace": [sales], "properties": {}})).await;
+    assert_eq!(made.0, 200, "{made:?}");
+    // A server may have one level only, as our own has.
+    let nested = make("", json!({"namespace": [sales, "eu"], "properties": {}})).await;
+    let nested = nested.0 == 200;
+    let mut note = field(2, "note", false, &json!("string"));
+    note["doc"] = json!("what was said");
+    let tags =
+        json!({"type": "list", "element-id": 4, "element": "string", "element-required": false});
+    let schema = json!({
+        "type": "struct", "schema-id": 0, "identifier-field-ids": [1],
+        "fields": [field(1, "id", true, &json!("long")), note, field(3, "tags", false, &tags)],
+    });
+    let orders = json!({"name": "orders", "schema": schema, "stage-create": false});
+    let made = make(&format!("/{sales}/tables"), orders.clone()).await;
+    assert_eq!(made.0, 200, "{made:?}");
+    if nested {
+        let made = make(&format!("/{sales}%1Feu/tables"), orders).await;
+        assert_eq!(made.0, 200, "{made:?}");
+    }
+    let totals = json!({
+        "name": "totals",
+        "schema": {"type": "struct", "schema-id": 0, "fields": [field(1, "n", false, &json!("long"))]},
+        "view-version": {
+            "version-id": 1, "timestamp-ms": 1_700_000_000_000_i64, "schema-id": 0, "summary": {},
+            "representations": [{"type": "sql", "sql": "SELECT 1 AS n", "dialect": "spark"}],
+            "default-namespace": [sales],
+        },
+        "properties": {},
+    });
+    let made = make(&format!("/{sales}/views"), totals).await;
+    assert_eq!(made.0, 200, "{made:?}");
+
+    // The address of this machine is refused, so the name is a public one and the dialer goes to the server.
+    let net = Net {
+        resolver: Arc::new(Names([("catalog.test", PUBLIC)].into())),
+        dial: Arc::new(Local(at)),
+        allow_http: true,
+    };
+    let target = || CatalogTarget {
+        uri: format!("http://catalog.test{base}"),
+        warehouse: warehouse.clone(),
+        credential: Zeroizing::new(token.clone()),
+        ..target()
+    };
+    assert_eq!(tested(&target(), &rules(), &net).await, PASSED);
+
+    let names = listed(&target(), &net, PATIENCE).await.expect("names");
+    let mut expected = vec![format!("{sales}: orders, totals (view)")];
+    if nested {
+        expected.push(format!("{sales}.eu: orders"));
+    }
+    let of_this = |line: &String| line.starts_with(&sales);
+    let all: Vec<_> = shown(&names).into_iter().filter(of_this).collect();
+    assert_eq!(all, expected);
+    assert!(!names.truncated);
+    let only = CatalogTarget {
+        schemas: Some(vec![sales.clone(), "gone".to_owned()]),
+        ..target()
+    };
+    let names = listed(&only, &net, PATIENCE).await.expect("names");
+    assert_eq!(shown(&names), expected[..1]);
+
+    let read = async |name: &str, view: bool| {
+        let (schema, name) = (sales.clone(), name.to_owned());
+        let at = TableName { schema, name, view };
+        let mut found = Found::of(NAMES);
+        let read = table(&target(), &at, &rules(), &net, &mut found).await;
+        read.ok_or_else(|| found.failure().expect("a reason").0)
+    };
+    let columns = |schema: &Schema| -> Vec<(String, String, bool, Option<String>)> {
+        let all = schema.tables[0].columns.iter();
+        all.map(|c| {
+            (
+                c.name.clone(),
+                c.data_type.clone(),
+                c.nullable,
+                c.comment.clone(),
+            )
+        })
+        .collect()
+    };
+    let column = |name: &str, of: &str, nullable: bool, comment: Option<&str>| {
+        let comment = comment.map(str::to_owned);
+        (name.to_owned(), of.to_owned(), nullable, comment)
+    };
+    let orders = read("orders", false).await.expect("a table");
+    assert_eq!(orders.tables[0].primary_key, ["id"]);
+    assert_eq!(
+        columns(&orders),
+        [
+            column("id", "bigint", false, None),
+            column("note", "string", true, Some("what was said")),
+            column("tags", "array<string>", true, None),
+        ]
+    );
+    let totals = read("totals", true).await.expect("a view");
+    assert_eq!(columns(&totals), [column("n", "bigint", true, None)]);
+    assert_eq!(read("none", false).await.err(), Some("table_missing"));
 }

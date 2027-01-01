@@ -31,6 +31,17 @@ CATALOG_URI=http://127.0.0.1:8181/catalog CATALOG_WAREHOUSE=<warehouse> S3_ENDPO
 
 `CATALOG_TOKEN` adds a bearer token.
 
+The same three variables point the data plane's reader of outside Iceberg REST catalogs at a server over plain HTTP. Its
+test makes a namespace, a table and a view there, then tests, lists and reads them:
+
+```sh
+CATALOG_URI=http://127.0.0.1:8181 cargo nextest run -p krishiv-dataplane --run-ignored only \
+  -E 'test(a_real_server_is_tested_listed_and_read)'
+```
+
+`CONFORMANCE_READER=1 ./run.sh` runs it against the platform catalog after the suite. Nightly does so, and runs it
+against Apache Iceberg's own test server as well.
+
 ## Status
 
 This is catalog row **CT-T10a**: the suite and its runner, with PyIceberg and raw REST as clients.
