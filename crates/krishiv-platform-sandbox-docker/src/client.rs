@@ -21,9 +21,9 @@ use bollard::models::{
 use bollard::query_parameters::{
     ContainerArchiveInfoOptionsBuilder, CreateContainerOptionsBuilder,
     DownloadFromContainerOptionsBuilder, InspectContainerOptions, InspectImageOptions,
-    InspectNetworkOptions, ListContainersOptionsBuilder, ListNetworksOptionsBuilder,
-    LogsOptionsBuilder, RemoveContainerOptionsBuilder, StartContainerOptions,
-    UploadToContainerOptionsBuilder,
+    InspectNetworkOptions, KillContainerOptionsBuilder, ListContainersOptionsBuilder,
+    ListNetworksOptionsBuilder, LogsOptionsBuilder, RemoveContainerOptionsBuilder,
+    StartContainerOptions, UploadToContainerOptionsBuilder,
 };
 use jiff::Timestamp;
 use tokio_stream::{Stream, StreamExt as _};
@@ -355,6 +355,15 @@ impl Engine for BollardEngine {
                 addresses: BTreeMap::new(),
             })
             .collect())
+    }
+
+    async fn kill_container(&self, name: &str) -> Result<(), EngineError> {
+        let options = KillContainerOptionsBuilder::new().signal("SIGKILL").build();
+        match done_when_missing(self.docker.kill_container(name, Some(options)).await) {
+            // It does not run.
+            Err(EngineError::Conflict(_)) => Ok(()),
+            done => done,
+        }
     }
 
     async fn remove_container(&self, name: &str) -> Result<(), EngineError> {

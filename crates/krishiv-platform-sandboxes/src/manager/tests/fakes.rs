@@ -63,6 +63,8 @@ pub(super) struct State {
     pub printed_last: Vec<&'static str>,
     /// The sandboxes whose agent was told to stop: their output is complete.
     pub gone: BTreeSet<SandboxId>,
+    /// The next calls to halt a sandbox that fail.
+    pub halt_fails: u32,
     /// The backend does not read the output.
     pub output_fails: bool,
     /// The backend does not answer for the output while this is set.
@@ -133,6 +135,7 @@ impl World {
             printed: Vec::new(),
             printed_last: Vec::new(),
             gone: BTreeSet::new(),
+            halt_fails: 0,
             output_fails: false,
             output_hangs: false,
             log: Vec::new(),
@@ -259,6 +262,20 @@ impl SandboxBackend for FakeBackend {
 
     async fn expose(&self, _: &SandboxRef, _: u16) -> Result<Endpoint, SandboxError> {
         Err(SandboxError::NotFound)
+    }
+
+    async fn halt(&self, r: &SandboxRef) -> Result<(), SandboxError> {
+        let id = id_of(r)?;
+        let mut state = self.0.state();
+        if state.halt_fails > 0 {
+            state.halt_fails -= 1;
+            return Err(SandboxError::Unavailable {
+                reason: "no answer".to_owned(),
+            });
+        }
+        state.said.push("halt".to_owned());
+        state.gone.insert(id);
+        Ok(())
     }
 
     async fn destroy(&self, r: &SandboxRef) -> Result<(), SandboxError> {

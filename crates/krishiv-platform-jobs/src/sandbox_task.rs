@@ -404,6 +404,9 @@ impl Attempt<'_> {
                 self.held.deadline = Some(deadline.max(now() + self.task.timing.close));
                 let view = self.look(key).await?;
                 self.held.deadline = Some(deadline);
+                if view.as_ref().is_some_and(|view| ended_late(view, self.due)) {
+                    return Err(timed_out().into());
+                }
                 view
             }
             None => None,
@@ -741,6 +744,13 @@ fn failed(class: &str, message: &str) -> End {
     })
 }
 
+fn timed_out() -> End {
+    End::TimedOut(Failure {
+        class: TASK_TIMEOUT.to_owned(),
+        message: "the task ran longer than its timeout".to_owned(),
+    })
+}
+
 fn signed(duration: Duration) -> SignedDuration {
     SignedDuration::try_from(duration).unwrap_or(SignedDuration::MAX)
 }
@@ -758,15 +768,17 @@ fn ended_in_time(view: &SandboxView, due: Option<SignedDuration>) -> bool {
     itself && Timestamp::now().duration_since(finished) >= over
 }
 
+/// Whether the code ran on past `due`, while nobody held the attempt. An end at an unknown time counts as late; how code
+/// ended that nobody knows the end of stays unknown.
+fn ended_late(view: &SandboxView, due: Option<SignedDuration>) -> bool {
+    due.is_some_and(|due| signed(now()) > due)
+        && view.end.is_some_and(|end| end != ProcessEnd::Unknown)
+        && !ended_in_time(view, due)
+}
+
 /// How the attempt whose timeout passes at `due` ended, when the sandbox says it.
 fn outcome(view: &SandboxView, due: Option<SignedDuration>) -> Option<End> {
     let problem = view.problem.as_ref().map(|p| p.message.as_str());
-    let timed_out = || {
-        End::TimedOut(Failure {
-            class: TASK_TIMEOUT.to_owned(),
-            message: "the task ran longer than its timeout".to_owned(),
-        })
-    };
     if view.state == SandboxState::Refused {
         return Some(failed(
             SANDBOX_REFUSED,

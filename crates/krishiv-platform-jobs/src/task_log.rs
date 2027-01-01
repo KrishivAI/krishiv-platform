@@ -18,7 +18,7 @@ use std::pin::{Pin, pin};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use krishiv_platform_sandbox_backend::OUTPUT_PIECES;
+use futures_util::{StreamExt as _, TryStreamExt as _, stream};
 use krishiv_sandbox_protocol::FileName;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
@@ -33,6 +33,8 @@ pub const CHUNK_BYTES: usize = 1 << 20;
 pub const FLUSH_EVERY: Duration = Duration::from_secs(5);
 /// The most bytes the log of one attempt holds, without the line that says that it was cut.
 pub const LOG_BYTES: u64 = 1 << 30;
+/// How many chunks the search for a closing line reads at once.
+const READ_AHEAD: usize = 8;
 /// How long the last lines of an attempt may take.
 pub const CLOSE_WITHIN: Duration = Duration::from_secs(5);
 /// What the log says where it was cut.
@@ -272,7 +274,8 @@ impl<'a> TaskLog<'a> {
     /// line is the one that counts.
     ///
     /// The output of a sandbox can come behind the line of the earlier runner. With `again`, for a runner that took the
-    /// attempt over, the newest closing line counts then, as far back as one read of the output reaches.
+    /// attempt over, the newest closing line counts then, however much output is behind it. A search that takes more than half of the time
+    /// ends without one, and the line is written again.
     pub(crate) async fn close(&self, end: &End, again: bool, within: Duration) {
         let (level, message, class) = match end {
             End::Succeeded => ("info", "the task succeeded", None),
@@ -328,8 +331,11 @@ impl<'a> TaskLog<'a> {
             return Ok(false);
         }
         let chunks = store.chunks(&self.key).await?;
-        for chunk in chunks.iter().rev().take(OUTPUT_PIECES + 1) {
-            let body = store.read(&self.key, chunk.start).await?;
+        let starts: Vec<u64> = chunks.iter().rev().map(|chunk| chunk.start).collect();
+        let bodies = starts.into_iter().map(|start| store.read(&self.key, start));
+        // In the order of the chunks, the newest first.
+        let mut bodies = stream::iter(bodies).buffered(READ_AHEAD);
+        while let Some(body) = bodies.try_next().await? {
             let mut lines = body.rsplit(|byte| *byte == b'\n');
             let closing = lines.find_map(|stored| {
                 let stored = serde_json::from_slice::<LastLine>(stored).ok()?;

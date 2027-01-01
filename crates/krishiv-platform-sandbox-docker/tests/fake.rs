@@ -380,6 +380,10 @@ impl Engine for Fake {
         Ok(found.map(copy_container).collect())
     }
 
+    async fn kill_container(&self, name: &str) -> Result<(), EngineError> {
+        self.change(name, |info| info.status = ContainerStatus::Exited)
+    }
+
     async fn remove_container(&self, name: &str) -> Result<(), EngineError> {
         if self.state().stuck {
             std::future::pending::<()>().await;
@@ -1088,7 +1092,7 @@ async fn the_output_goes_on_behind_its_place_and_is_complete_once_the_container_
     let place = first.pieces.last().map(|piece| piece.next.clone());
 
     print(3, "three");
-    fake.only(|info| info.status = ContainerStatus::Exited);
+    backend.halt(&made).await.expect("halted");
     let rest = backend.output(&made, place.as_ref()).await.expect("output");
     assert_eq!(texts(&rest), ["three"]);
     assert!(rest.complete && rest.pieces.iter().all(|piece| !piece.lost));
@@ -1099,6 +1103,7 @@ async fn the_output_goes_on_behind_its_place_and_is_complete_once_the_container_
     backend.destroy(&made).await.expect("destroyed");
     let gone = backend.output(&made, None).await;
     assert!(matches!(gone, Err(SandboxError::NotFound)), "{gone:?}");
+    backend.halt(&made).await.expect("nothing is there");
 }
 
 #[tokio::test]
@@ -1127,6 +1132,7 @@ async fn a_container_of_another_install_is_not_touched() {
     let spec = spec(&config);
     let made = backend.create(&spec).await.expect("a sandbox");
     for got in [
+        other.halt(&made).await,
         other.destroy(&made).await,
         other.destroy_id(spec.id).await,
         other.observe(&made).await.map(drop),

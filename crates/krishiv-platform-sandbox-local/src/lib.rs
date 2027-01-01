@@ -196,6 +196,12 @@ impl SandboxBackend for LocalSandboxes {
         self.blocking(move |inner| inner.expose(&r, port)).await
     }
 
+    async fn halt(&self, r: &SandboxRef) -> Result<(), SandboxError> {
+        let r = r.clone();
+        self.blocking(move |inner| inner.halt(inner.id_of(&r)?))
+            .await
+    }
+
     async fn destroy(&self, r: &SandboxRef) -> Result<(), SandboxError> {
         let r = r.clone();
         self.blocking(move |inner| inner.destroy(inner.id_of(&r)?))
@@ -303,6 +309,16 @@ impl Inner {
         Ok(Endpoint::Tcp(SocketAddr::from((Ipv4Addr::LOCALHOST, port))))
     }
 
+    /// The log writer goes on until it has written what is left.
+    fn halt(&self, id: SandboxId) -> Result<(), SandboxError> {
+        let turn = self.turn(id);
+        let _turn = lock(&turn);
+        if let Err(foreign @ SandboxError::ForeignRef { .. }) = self.record(&self.place(id)) {
+            return Err(foreign);
+        }
+        self.end_code(id)
+    }
+
     fn destroy(&self, id: SandboxId) -> Result<(), SandboxError> {
         let turn = self.turn(id);
         let _turn = lock(&turn);
@@ -399,6 +415,18 @@ impl Inner {
     /// sandbox's turn. It reads no record, so that a sandbox with a broken one can still be removed; whose it is, the caller checked.
     fn clear(&self, id: SandboxId) -> Result<(), SandboxError> {
         let place = self.place(id);
+        self.end_code(id)?;
+        self.end_writer(id, DRAIN_LIMIT)?;
+        if let Some(cgroups) = &self.cgroups {
+            cgroups.remove(id.as_uuid()).map_err(shared)?;
+            cgroups.writers().remove(id.as_uuid()).map_err(shared)?;
+        }
+        tree::remove_tree(place.dir()).map_err(|e| start::at(place.dir(), &e))
+    }
+
+    /// Ends the agent and then all it has started.
+    fn end_code(&self, id: SandboxId) -> Result<(), SandboxError> {
+        let place = self.place(id);
         let agents = self.find(OsStr::new(start::RUN_ARG), &place.agent_config())?;
         if self.cgroups.is_none() {
             // Nothing holds the user code together as well as the agent does, so the agent gets the time to end it.
@@ -411,13 +439,7 @@ impl Inner {
                 "the sandbox's agent did not end in time".to_owned(),
             ));
         }
-        self.kill_group(id)?;
-        self.end_writer(id, DRAIN_LIMIT)?;
-        if let Some(cgroups) = &self.cgroups {
-            cgroups.remove(id.as_uuid()).map_err(shared)?;
-            cgroups.writers().remove(id.as_uuid()).map_err(shared)?;
-        }
-        tree::remove_tree(place.dir()).map_err(|e| start::at(place.dir(), &e))
+        self.kill_group(id)
     }
 
     /// Ends the user code that the agent left: every process in the sandbox's cgroup or, without one, every process

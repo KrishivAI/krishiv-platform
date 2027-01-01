@@ -144,23 +144,71 @@ async fn output_that_hangs_holds_up_no_end() -> TestResult {
     Ok(())
 }
 
-/// Code that nobody could stop may print on and on: its sandbox goes at once.
+/// Code that its agent does not stop is halted, and its output kept. Code that nobody could stop may print on and on:
+/// its sandbox goes at once.
 #[tokio::test]
-async fn code_that_may_still_run_is_destroyed_and_not_waited_for() -> TestResult {
-    let bench = Bench::new().await?;
-    let manager = bench.manager();
-    let key = bench.start(&manager, bench.task()).await?;
-    {
-        let mut state = bench.world.state();
-        state.printed = vec!["1"];
-        state.agent_down = true;
+async fn code_that_its_agent_does_not_stop_is_halted_or_destroyed_at_once() -> TestResult {
+    for fails in [false, true] {
+        let bench = Bench::new().await?;
+        let manager = bench.manager();
+        let key = bench.start(&manager, bench.task()).await?;
+        {
+            let mut state = bench.world.state();
+            state.printed = vec!["1"];
+            state.printed_last = vec!["2"];
+            state.agent_down = true;
+            state.halt_fails = u32::from(fails);
+        }
+        manager.stop(key, StopReason::Owner).await?;
+        pass(&manager).await?;
+        assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+        let state = bench.world.state();
+        assert!(state.objects.is_empty());
+        if fails {
+            assert!(state.log.is_empty() && state.log_asked == 0);
+        } else {
+            assert_eq!(state.log, ["1", "2"]);
+        }
     }
-    manager.stop(key, StopReason::Owner).await?;
-    pass(&manager).await?;
-    assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
-    let state = bench.world.state();
-    assert!(state.objects.is_empty());
-    assert!(state.log.is_empty() && state.log_asked == 0);
+    Ok(())
+}
+
+/// The task has ended, and its agent is lost with the output still open: it is not destroyed before it was halted, for
+/// as long as that may still work.
+#[tokio::test]
+async fn an_ended_task_whose_agent_is_lost_keeps_its_last_line() -> TestResult {
+    for always in [false, true] {
+        let bench = Bench::new().await?;
+        let manager = bench.manager();
+        let key = bench.start(&manager, bench.task()).await?;
+        bench.advance(10);
+        {
+            let ended = bench.now();
+            let mut state = bench.world.state();
+            state.printed = vec!["1"];
+            state.printed_last = vec!["2"];
+            state.agent_down = true;
+            state.halt_fails = if always { u32::MAX } else { 1 };
+            let object = state.objects.get_mut(&key.id).ok_or("not made")?;
+            object.observed.state = ObservedState::Ended;
+            object.observed.end = Some(End::Exited(0));
+            object.observed.finished_at = Some(ended);
+        }
+        pass(&manager).await?;
+        assert_ne!(manager.get(key).await?.state, SandboxState::Destroyed);
+        assert!(bench.world.state().log.is_empty());
+
+        bench.advance(10);
+        pass(&manager).await?;
+        let state = manager.get(key).await?.state;
+        assert_eq!(state == SandboxState::Destroyed, !always);
+
+        bench.advance(11);
+        pass(&manager).await?;
+        assert_eq!(manager.get(key).await?.state, SandboxState::Destroyed);
+        let kept: &[&str] = if always { &["1"] } else { &["1", "2"] };
+        assert_eq!(bench.world.state().log, kept);
+    }
     Ok(())
 }
 
