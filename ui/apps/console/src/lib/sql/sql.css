@@ -308,6 +308,7 @@
 }
 .sqlx-res > .k-empty,
 .sqlx-res > .k-error,
+.sqlx-panel .k-error,
 .sqlx-failed {
   margin: 16px;
 }

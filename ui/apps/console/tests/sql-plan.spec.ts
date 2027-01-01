@@ -61,7 +61,9 @@ test("the plan reads the query record when it opens; Messages lists the steps; R
   await expect(rows).toBeVisible();
 });
 
-test("a plan that cannot be read says why in its title; the platform's own refusal keeps its words", async ({ page }) => {
+test("a plan that cannot be read says why in its title; the platform's own refusal keeps its words", async ({
+  page,
+}) => {
   await open(page, {
     state: () => statement("succeeded", { row_count: 3, started_at: NOW, finished_at: NOW, query_id: "q-77" }),
   });
@@ -87,9 +89,12 @@ test("a plan that cannot be read says why in its title; the platform's own refus
   await fitsEverywhere(page, alert);
 
   error = { code: "conflict", class: "conflict", message: "The record is being written. Ask again.", support_id: "s" };
-  await alert.getByRole("button", { name: "Retry" }).click();
+  await alert.getByRole("button", { name: "Try again" }).click();
   await expect(alert).toContainText("The record is being written. Ask again.");
   await expect(alert.getByRole("heading")).not.toContainText("The record is being written");
+  // On a phone it stands clear of the edges of the screen.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect.poll(async () => (await alert.boundingBox())?.x).toBe(16);
 });
 
 test("the chart draws the rows read, keeps the columns chosen and fits every screen", async ({ page }) => {

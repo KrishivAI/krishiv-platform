@@ -126,7 +126,8 @@ audit log.
 **Chart** draws the rows, **Plan** shows the physical plan once the query's record is written, and **Messages** the
 statement's steps with their times and figures. **Rows** leads back to the result.
 
-A failed statement says what went wrong. When the engine names the place, the line is marked in the editor and a button
+A failed statement has the engine's reason as its title, and below it the line, the rest of the message and the names it
+may have meant. When the engine names the place, the line is marked in the editor and a button
 goes to it. For a division by zero the button is **Use try_divide**: it rewrites that division as `try_divide(a, b)`,
 which gives an empty value where the divisor is zero. Run the statement again to use it; `Ctrl Z` takes the change
 back. **Details for support** holds the error class and the support id.

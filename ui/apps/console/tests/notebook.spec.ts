@@ -1001,7 +1001,9 @@ test("a notebook does not move to its failed cell once the person uses it, nor o
   await expect(cells(page).nth(0)).toHaveAttribute("aria-current", "true");
 });
 
-test("a failed SQL cell has the reason as its title, then the line and the names that may be meant", async ({ page }) => {
+test("a failed SQL cell has the reason as its title, then the line and the names that may be meant", async ({
+  page,
+}) => {
   await open(page);
   await page.route(
     (url) => /\/statements(\/[^/]+)?$/.test(url.pathname),

@@ -66,7 +66,7 @@ test("the server's own hint replaces the class hint, and a class without advice 
       error: { code: "KRISHIV_STATEMENT_FAILED", class: "SOMETHING_NEW", message: "Something else went wrong." },
     });
   await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(alert).toContainText("Something else went wrong.");
+  await expect(alert).toContainText("Something else went wrong");
   await expect(alert.locator("p.muted")).toHaveCount(0);
 });
 

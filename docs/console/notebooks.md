@@ -66,6 +66,7 @@ workspace.
 
 - A SQL cell shows its rows. When a column holds numbers, **Show as a chart** in the cell's **…** draws them; the
   choice is saved with the notebook. **Profile** there opens the query's profile.
+- A SQL cell that failed shows the engine's reason as a title, then the line of the cell and the names it may have meant.
 - Output that uses HTML or JavaScript is not run on this page. Open the notebook in JupyterLab to see it.
 - A file can carry outputs that whoever wrote it saved into it. They are hidden until you choose **Show them**,
   because you see them through your access to the file, whatever your access to the tables. The next save by the page
