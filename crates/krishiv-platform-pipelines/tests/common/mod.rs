@@ -30,8 +30,8 @@ use uuid::Uuid;
 
 pub(crate) type Fallible<T = ()> = Result<T, Box<dyn Error>>;
 
-/// Every verb on a pipeline.
-pub(crate) const ALL: &[&str] = &["read", "write", "manage", WORKSPACE];
+/// Every verb on a pipeline, and the management of the workspace and of its computes.
+pub(crate) const ALL: &[&str] = &["read", "write", "manage", WORKSPACE, COMPUTE];
 
 struct Allow;
 
@@ -50,6 +50,12 @@ impl AccessCheck for Allow {
 
 /// The right to manage the workspace, without any on its pipelines.
 pub(crate) const WORKSPACE: &str = "manage the workspace";
+
+/// The right to manage every compute of the workspace.
+pub(crate) const COMPUTE: &str = "manage the compute";
+
+/// The right to use every compute of the workspace.
+pub(crate) const USE_COMPUTE: &str = "use the compute";
 
 /// Says that a question came, and holds its answer until the test lets it go.
 pub(crate) type Asked = Arc<(Semaphore, Semaphore)>;
@@ -71,6 +77,9 @@ impl HoldsCheck for Holds {
         let held = in_workspace
             && match resource_kind {
                 "pipeline" => self.0.contains(&verb),
+                "compute" => {
+                    self.0.contains(&COMPUTE) || (verb == "use" && self.0.contains(&USE_COMPUTE))
+                }
                 "workspace" => verb == "manage" && self.0.contains(&WORKSPACE),
                 _ => false,
             };

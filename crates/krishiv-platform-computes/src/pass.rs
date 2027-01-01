@@ -51,6 +51,9 @@ mod starting;
 /// holds a member's token ([`Specs::member_token`]).
 pub const ACTIVITY_BOUND: Duration = Duration::from_secs(5);
 
+/// How long a switch to a new member waits for [`Specs::before_switch`]. The old member serves meanwhile.
+pub const BEFORE_SWITCH_BOUND: Duration = Duration::from_secs(120);
+
 /// What the pass needs from outside the compute manager's tables.
 pub trait Specs: Send + Sync {
     /// The member's spec for the backend: the size's resources, the engine version resolved from the compute's
@@ -191,6 +194,19 @@ pub trait Specs: Send + Sync {
     ) -> impl Future<Output = Result<(), BackendError>> + Send {
         let _ = (key, compute, member);
         async { Ok(()) }
+    }
+
+    /// Called once `member`, started beside the serving one, passed its test and before it takes sessions: what the
+    /// platform wants to ask the new engine first, such as whether the compute's pipelines still fit. It cannot stop
+    /// the switch, and it is dropped after [`BEFORE_SWITCH_BOUND`]. It may be called again for the same member. The
+    /// default does nothing.
+    fn before_switch(
+        &self,
+        key: &ComputeKey,
+        member: &MemberRow,
+    ) -> impl Future<Output = ()> + Send {
+        let _ = (key, member);
+        async {}
     }
 }
 

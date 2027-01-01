@@ -91,6 +91,9 @@ pub const RULES: &[TableRule] = &[
     table("pipeline_checks", Rule::Delete).restore(&[
         "DELETE FROM pipeline_checks",
     ]),
+    table("pipeline_engine_checks", Rule::Delete).restore(&[
+        "DELETE FROM pipeline_engine_checks",
+    ]),
     table("compute_start_queue", Rule::Delete).restore(&[
         "DELETE FROM compute_start_queue",
     ]),

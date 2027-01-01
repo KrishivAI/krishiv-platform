@@ -24,6 +24,7 @@ pub(crate) const AREA: Area = Area {
 
 /// See [`Area::answers`].
 const ANSWERS: &[(&str, [u16; 4])] = &[
+    ("check_compute_pipelines", [404, 404, 404, 404]),
     // 400: this installation has no storage of its own, so a pipeline must name its folder.
     ("create_pipeline", [403, 403, 404, 400]),
     ("delete_pipeline", [404, 404, 404, 404]),
@@ -58,6 +59,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
 
 /// Makes what the paths of this area name.
 pub(crate) async fn fill(w: &mut World) -> TestResult {
+    w.name("compute", "missing");
     w.name("pipeline", PipelineId::from_uuid(Uuid::new_v4()));
     w.name("update", PipelineUpdateId::from_uuid(Uuid::new_v4()));
     w.name("full_name", "main.sales.missing");

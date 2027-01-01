@@ -16,6 +16,8 @@ mod common;
     reason = "tests/deploy.rs uses the helpers this file does not"
 )]
 mod deployed;
+#[path = "runs/engine_check.rs"]
+mod engine_check;
 #[path = "runs/supervisor.rs"]
 mod supervisor;
 #[path = "runs/transfer.rs"]
@@ -72,6 +74,8 @@ struct Shop {
     not_yet: bool,
     /// The compute has no started generation.
     no_place: bool,
+    /// The engine version of the compute, where it is known.
+    engine_version: Option<String>,
     /// How often the compute was started again.
     started_again: i64,
     /// The epoch of the attempt that holds the job's task.
@@ -186,6 +190,7 @@ impl Runs for Work {
             Ok(Place {
                 compute_id: Uuid::from_u128(7),
                 number: (!shop.no_place).then_some(1 + shop.started_again),
+                engine_version: shop.engine_version.clone(),
             })
         })
     }

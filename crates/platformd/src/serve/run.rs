@@ -375,6 +375,7 @@ impl Started {
             let sizes = self.sizes;
             let ingest = self.ingest;
             let metrics = Arc::clone(&self.ready.metrics);
+            let pipelines = self.pipelines.clone();
             let setup = match (self.computes, self.authority.clone()) {
                 (Some(computes), Some(authority)) => Some((computes, authority)),
                 (Some(_), None) => {
@@ -404,6 +405,7 @@ impl Started {
                         metrics,
                         ingest,
                         listener_names,
+                        pipelines,
                         stop,
                     )
                     .await;

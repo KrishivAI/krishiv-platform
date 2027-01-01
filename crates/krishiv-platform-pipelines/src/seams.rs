@@ -247,6 +247,15 @@ pub struct DeployAsk {
     pub decisions: BTreeMap<String, Decision>,
 }
 
+/// The engine of one member of a compute.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EngineOn {
+    /// The member.
+    pub member_id: Uuid,
+    /// The version of its engine.
+    pub version: String,
+}
+
 /// The engine that runs the pipelines.
 pub trait Engine: Send + Sync + 'static {
     /// The live version of `subject`, or `None` where the engine has no record of it.
@@ -259,6 +268,23 @@ pub trait Engine: Send + Sync + 'static {
     fn dry_run<'a>(
         &'a self,
         caller: &'a Caller,
+        subject: &'a Subject,
+        files: &'a Files,
+    ) -> SeamFuture<'a, DryRun>;
+
+    /// The newest engine that runs on `compute`, also one that takes no sessions yet; `None` while none runs or none
+    /// has told its version.
+    fn engine_of<'a>(
+        &'a self,
+        org: Uuid,
+        workspace: Uuid,
+        compute: Uuid,
+    ) -> SeamFuture<'a, Option<EngineOn>>;
+
+    /// [`Self::dry_run`] on the engine `on` and no other, as the owner of `subject`.
+    fn dry_run_on<'a>(
+        &'a self,
+        on: &'a EngineOn,
         subject: &'a Subject,
         files: &'a Files,
     ) -> SeamFuture<'a, DryRun>;
@@ -454,12 +480,14 @@ pub struct DatasetRun {
 }
 
 /// Where a run of a pipeline goes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Place {
     /// The compute.
     pub compute_id: Uuid,
     /// Its generation that takes runs now; nothing while none does.
     pub number: Option<i64>,
+    /// The engine version of that generation, as far as it is known.
+    pub engine_version: Option<String>,
 }
 
 /// An ask that was stored, and perhaps sent.

@@ -24,8 +24,8 @@ use krishiv_platform_api::{Caller, HttpError, IfMatch, store_error, time_text};
 use krishiv_platform_store::records::audit::{Change, Object};
 use krishiv_platform_store::{SessionLock, Store, TenantTx};
 use krishiv_platform_types::{
-    ApiError, ErrorCode, Page, PageSize, PageToken, PipelineId, PipelineVersionId, PlatformId as _,
-    WorkspaceId,
+    ApiError, ComputeId, ErrorCode, Page, PageSize, PageToken, PipelineId, PipelineVersionId,
+    PlatformId as _, WorkspaceId,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -295,6 +295,24 @@ impl Pipelines {
         self.holds
             .holds(caller, "manage", "workspace", &params)
             .await
+    }
+
+    /// Whether `caller` may `verb` the compute `compute`.
+    pub(crate) async fn holds_compute(
+        &self,
+        caller: &Caller,
+        verb: &'static str,
+        ws: Uuid,
+        compute: Uuid,
+    ) -> Result<bool, ApiError> {
+        let params = [
+            ("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string()),
+            (
+                "compute".to_owned(),
+                ComputeId::from_uuid(compute).to_string(),
+            ),
+        ];
+        self.holds.holds(caller, verb, "compute", &params).await
     }
 
     /// Whether `caller` may `verb` a pipeline of `owner`: its owner may, anyone else as [`Self::holds`].

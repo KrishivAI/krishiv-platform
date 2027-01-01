@@ -216,6 +216,28 @@ A check that is `not_measured` says why in `reason`:
 Deleting a pipeline leaves its tables and their data in place, but nothing keeps them up to date any more. You can
 restore it from the list of deleted pipelines.
 
+## When the engine of its compute changes
+
+A new version of the engine can read a pipeline's definition in another way. Then the data that a table already has may
+not fit, and somebody has to decide what happens to it.
+
+- When a compute moves to another engine version beside the one that serves, its deployed pipelines are checked on the
+  new engine first. The check changes nothing and does not stop the move.
+- A pipeline with a dataset that needs a decision starts no run on the new version. Its runs fail with the class
+  `KRISHIV_PIPELINE_STATE_DECISION_REQUIRED` until you deploy it again and choose, as under [Deploy it](#deploy-it).
+- A compute that stops and starts on another version is not checked by itself. Ask for the check with `POST
+  /api/v1/w/{ws}/computes/{compute}:check-pipelines`. It needs `MANAGE` on the compute and lists the pipelines that you
+  may see.
+
+| Outcome | Meaning |
+|---|---|
+| `unchanged` | It runs as before |
+| `needs_decision` | Deploy it again and choose. The answer names the datasets that you may see |
+| `refused` | The engine does not accept the definition |
+| `not_checked` | Nothing is known, and the answer says why. It is not a pass. What an earlier check found stays |
+
+A check asks with the rights of the pipeline's owner. A pipeline that waits for its new owner is not checked.
+
 ## Who may do what
 
 The owner of a pipeline may do all of this. Anyone else needs a privilege on it:
@@ -227,6 +249,7 @@ The owner of a pipeline may do all of this. Anyone else needs a privilege on it:
 | Change its files, rename it | `WRITE` |
 | Run it, stop its runs, pause and resume it, change its schedule | `WRITE` |
 | Deploy, delete or restore it | `MANAGE` |
+| Check the pipelines of a compute on its engine | `MANAGE` on the compute |
 
 Its owner cannot give it to somebody else by that alone: a transfer (`POST
 /api/v1/w/{ws}/pipelines/{pipeline}:transfer`) needs `MANAGE` on the workspace, and a pipeline that you can see. After a

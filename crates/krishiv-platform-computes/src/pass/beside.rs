@@ -8,7 +8,7 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::StoreError;
 use uuid::Uuid;
 
-use super::{ACTIVITY_BOUND, Executor, Specs, Step};
+use super::{ACTIVITY_BOUND, BEFORE_SWITCH_BOUND, Executor, Specs, Step};
 use crate::backend::ComputeBackend;
 use crate::claims::{ComputeClaim, MemberRow, NewMember, Snapshot, StartCause, Switch};
 use crate::member::MemberEvent;
@@ -94,6 +94,14 @@ where
         };
         if let Some(why) = failure {
             return self.abandon(claim, snap, new, &why).await;
+        }
+        let asked = tokio::time::timeout(
+            BEFORE_SWITCH_BOUND,
+            self.specs.before_switch(&claim.key, new),
+        );
+        // Whatever it found, and also when its time ran out, the switch goes on.
+        if self.guarded(claim, asked).await?.is_none() {
+            return Ok(Step::Lost);
         }
         let Some(mut f) = self.fence(claim).await? else {
             return Ok(Step::Lost);

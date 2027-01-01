@@ -284,6 +284,8 @@ struct FixedSpecs {
     groups_writes: AtomicI64,
     statement: AtomicBool,
     statement_specs: AtomicI64,
+    /// The calls of [`Specs::before_switch`].
+    before_switch: AtomicI64,
     /// What [`Specs::admin_trust`] answers: 0 for none, 1 for `Both`, else `Manager`.
     admin_trust: AtomicI64,
 }
@@ -309,6 +311,7 @@ impl FixedSpecs {
             groups_writes: AtomicI64::new(0),
             statement: AtomicBool::new(false),
             statement_specs: AtomicI64::new(0),
+            before_switch: AtomicI64::new(0),
             admin_trust: AtomicI64::new(0),
         }
     }
@@ -328,6 +331,10 @@ impl FixedSpecs {
 static BUSY: FixedSpecs = FixedSpecs::busy();
 
 impl Specs for FixedSpecs {
+    async fn before_switch(&self, _key: &ComputeKey, _member: &MemberRow) {
+        self.before_switch.fetch_add(1, Ordering::SeqCst);
+    }
+
     async fn member_spec(
         &self,
         key: &ComputeKey,
@@ -2655,7 +2662,8 @@ async fn a_resize_with_the_router_on_starts_beside_tests_and_switches() -> TestR
         router_on: true,
         ..Policy::default()
     };
-    let exec = executor(&db, &fake, &clock, policy);
+    let specs = FixedSpecs::busy();
+    let exec = executor_with(&db, &fake, &clock, policy, &specs);
     pass(&exec, &clock, key, 1).await?;
     pass(&exec, &clock, key, 2).await?;
     let old = one(&members(&db, key).await?)?.0;
@@ -2684,6 +2692,11 @@ async fn a_resize_with_the_router_on_starts_beside_tests_and_switches() -> TestR
     assert_eq!(rows.len(), 2, "{rows:?}");
     assert_eq!(rows[0].1, "running", "the old member serves on: {rows:?}");
     assert_eq!(rows[1].3, "upgrade");
+    assert_eq!(
+        specs.before_switch.load(Ordering::SeqCst),
+        0,
+        "not tested yet"
+    );
     // The test passes, the switch drains the old member; the new one then serves.
     for _ in 0..6 {
         clock.advance(15);
@@ -2694,6 +2707,11 @@ async fn a_resize_with_the_router_on_starts_beside_tests_and_switches() -> TestR
             }
         }
     }
+    assert_eq!(
+        specs.before_switch.load(Ordering::SeqCst),
+        1,
+        "the platform was asked once, between the test and the switch"
+    );
     let rows = members(&db, key).await?;
     assert_eq!(
         rows[0].1, "stopped",

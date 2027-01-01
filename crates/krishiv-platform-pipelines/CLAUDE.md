@@ -18,6 +18,7 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `src/storage.rs`: a storage address in one written form, and which folders overlap.
 - `src/plan.rs`: the check of a version (dry run), what the platform refuses of it, and the decisions it needs.
 - `src/deploy.rs`: the five steps of a deploy and `:resume-deploy`.
+- `src/engine_check.rs`: whether the deployed pipelines of a compute still fit its engine, or the one it is about to run.
 - `src/settle.rs`: what became of an open deploy, from the engine's live version.
 - `src/sweeper.rs`: ends the deploys whose process is gone.
 - `src/runs.rs`: ask for a run, stop it, and read what the runs did. A run is a job run of the pipeline's hidden job.
@@ -44,7 +45,7 @@ its form only; what the SQL and Python files mean is the engine's to say when th
 - `tests/pipelines.rs`: the API over a real Postgres; `tests/common/mod.rs` is its set-up.
 - `tests/deploy.rs`: deploys and the sweeper, with a fake engine and catalog.
 - `tests/runs.rs`: runs over a real Postgres, with a scripted engine, job queue and lineage.
-  `tests/runs/asks.rs`: the stored starts; `tests/runs/supervisor.rs`: continuous pipelines.
+  `tests/runs/engine_check.rs`: the check of a compute's pipelines on its engine; `tests/runs/asks.rs`: the stored starts; `tests/runs/supervisor.rs`: continuous pipelines.
 - `tests/stream_engine.rs`: the fake engine of continuous runs (`tests/common/stream_engine.rs`): lost answers, late starts, refusals, writer tokens, and whether two runs could have committed.
 - `tests/dataset_pages.rs`: the dataset routes, their rights and the daily count.
 

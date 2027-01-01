@@ -204,6 +204,52 @@ pub struct ChangedDataset {
     pub name: String,
 }
 
+/// What the check of a compute's pipelines on its engine found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct ComputePipelineChecks {
+    /// The version of the engine that was asked; absent while the compute runs none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub engine_version: Option<String>,
+    /// The deployed pipelines of the compute that the caller may see.
+    pub pipelines: Vec<CheckedPipeline>,
+}
+
+/// Whether a deployed pipeline fits an engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum CheckOutcome {
+    /// It runs as before.
+    Unchanged,
+    /// It starts no run on this engine until it is deployed again with a decision for its changed datasets.
+    NeedsDecision,
+    /// The engine refuses its graph.
+    Refused,
+    /// Nothing is known: `message` says why.
+    NotChecked,
+}
+
+/// A deployed pipeline that was checked on an engine.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct CheckedPipeline {
+    /// Its id.
+    pub id: String,
+    /// Its name.
+    pub name: String,
+    /// What the check found.
+    pub outcome: CheckOutcome,
+    /// The datasets that need a decision, as far as the caller may see them.
+    pub datasets: Vec<ChangedDataset>,
+    /// The class of the refusal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub class: Option<String>,
+    /// Why it was refused, for a caller who may change the pipeline, or why it was not checked.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub message: Option<String>,
+}
+
 /// How a job run ended, for a trigger that waits for one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "snake_case")]

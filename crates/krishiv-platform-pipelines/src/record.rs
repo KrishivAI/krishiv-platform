@@ -13,7 +13,7 @@ use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{Caller, HttpError, RouteEntry};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
-use krishiv_platform_types::{ApiError, PipelineId, PlatformId as _};
+use krishiv_platform_types::{ApiError, ComputeId, PipelineId, PlatformId as _};
 use uuid::Uuid;
 
 use crate::checks::signed_in;
@@ -52,6 +52,33 @@ impl By {
             table: RecordTable::Workspace,
             object,
             changes,
+            details,
+            compute_id: None,
+        };
+        self.recorder
+            .record(tx, entry, &changed)
+            .await
+            .map_err(|HttpError(e)| e)
+    }
+
+    /// Writes `entry`'s record of a call on the compute `id`, which is named `name`.
+    pub(crate) async fn compute(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        (id, name): (Uuid, &str),
+        details: &[(&str, &str)],
+    ) -> Result<(), ApiError> {
+        let text = ComputeId::from_uuid(id).to_string();
+        let object = Object {
+            kind: "compute",
+            id: Some(&text),
+            name: Some(name),
+        };
+        let changed = Changed {
+            table: RecordTable::Workspace,
+            object,
+            changes: &[],
             details,
             compute_id: None,
         };

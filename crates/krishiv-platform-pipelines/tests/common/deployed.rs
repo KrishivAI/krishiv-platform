@@ -11,10 +11,11 @@ use axum::http::StatusCode;
 use krishiv_platform_api::Caller;
 use krishiv_platform_pipelines::project::Files;
 use krishiv_platform_pipelines::seams::{
-    DatasetClass, DatasetColumn, DatasetKind, DeployAsk, Deployed, DryRun, Engine, GraphProblem,
-    Member, SeamFuture, Source, Sources, Subject, TableRights, Tables, UsedName, graph_refused,
+    DatasetClass, DatasetColumn, DatasetKind, DeployAsk, Deployed, DryRun, Engine, EngineOn,
+    GraphProblem, Member, SeamFuture, Source, Sources, Subject, TableRights, Tables, UsedName,
+    graph_refused,
 };
-use krishiv_platform_pipelines::{Swept, TARGET_EXISTS};
+use krishiv_platform_pipelines::{DEPLOY_UNAVAILABLE, Swept, TARGET_EXISTS};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{ApiError, ErrorCode};
@@ -80,6 +81,10 @@ pub(crate) struct World {
     pub(crate) connection: Option<Uuid>,
     /// The class that a graph is refused with because the installation does not run it.
     pub(crate) not_run: Option<&'static str>,
+    /// The newest engine of every compute.
+    pub(crate) engine: Option<EngineOn>,
+    /// Whose rights each check on a named engine was made with, and on which engine.
+    pub(crate) checked: Vec<(Uuid, EngineOn)>,
 }
 
 /// Holds a dry run, or a table that was just made, until the test lets it go.
@@ -230,6 +235,40 @@ impl Engine for Fake {
                 world.live = Some(moved);
             }
             Ok(run)
+        })
+    }
+
+    fn engine_of<'a>(
+        &'a self,
+        _org: Uuid,
+        _workspace: Uuid,
+        _compute: Uuid,
+    ) -> SeamFuture<'a, Option<EngineOn>> {
+        Box::pin(async { Ok(self.world().engine.clone()) })
+    }
+
+    fn dry_run_on<'a>(
+        &'a self,
+        on: &'a EngineOn,
+        subject: &'a Subject,
+        _files: &'a Files,
+    ) -> SeamFuture<'a, DryRun> {
+        Box::pin(async {
+            let mut world = self.world();
+            world.checked.push((subject.owner, on.clone()));
+            if world.unaskable.contains(&subject.pipeline_id) {
+                return Err(ApiError::new(ErrorCode::Conflict, "No engine answers.")
+                    .with_class(DEPLOY_UNAVAILABLE, None));
+            }
+            if !world.problems.is_empty() {
+                return Err(graph_refused(&world.problems));
+            }
+            Ok(DryRun {
+                graph: format!("graph-{}", world.fingerprint),
+                fingerprint: world.fingerprint.clone(),
+                compared_with: world.live.as_ref().map(|live| live.version),
+                members: world.members.clone(),
+            })
         })
     }
 

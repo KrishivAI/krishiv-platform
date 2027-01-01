@@ -85,24 +85,56 @@ enum Stop {
 impl ConnectSessions {
     /// Checks the graph in a new session, which it closes. `session` is not open yet, and its id was never used.
     pub async fn check_graph(&self, session: &TaskSession, graph: GraphText<'_>) -> GraphAnswer {
-        let opened = match self.open_inner(session).await {
-            OpenAnswer::Open(engine) => TaskSession {
-                engine: Some(engine),
-                ..session.clone()
-            },
-            other => {
-                // An open whose answer was lost may have left a session.
-                self.close_inner(session).await;
-                return match other {
-                    OpenAnswer::Failed { class, message } => GraphAnswer::Refused {
-                        class,
-                        message,
-                        file: None,
-                    },
-                    OpenAnswer::Gone => GraphAnswer::Gone,
-                    OpenAnswer::Open(_) | OpenAnswer::NoAnswer => GraphAnswer::NoAnswer,
+        let opened = self.open_inner(session).await;
+        if !matches!(opened, OpenAnswer::Open(_)) {
+            // An open whose answer was lost may have left a session.
+            self.close_inner(session).await;
+        }
+        self.check_opened(session, opened, graph).await
+    }
+
+    /// The same on the member `member_id` of the session's compute, which need not take sessions yet: the one that an
+    /// upgrade started beside the serving member. No other member is asked in its place.
+    pub async fn check_graph_on(
+        &self,
+        session: &TaskSession,
+        member_id: Uuid,
+        graph: GraphText<'_>,
+    ) -> GraphAnswer {
+        let address = match self.place(session, member_id).await {
+            Place::At(address) => address,
+            Place::Ended => return GraphAnswer::Gone,
+            Place::Unknown => return GraphAnswer::NoAnswer,
+        };
+        let opened = self.open_at(session, member_id, &address).await;
+        if !matches!(opened, OpenAnswer::Open(_)) {
+            self.free(session, member_id, &address).await;
+        }
+        self.check_opened(session, opened, graph).await
+    }
+
+    /// The check in the session that `opened` is the answer for. It closes the session when it is open.
+    async fn check_opened(
+        &self,
+        session: &TaskSession,
+        opened: OpenAnswer,
+        graph: GraphText<'_>,
+    ) -> GraphAnswer {
+        let engine = match opened {
+            OpenAnswer::Open(engine) => engine,
+            OpenAnswer::Failed { class, message } => {
+                return GraphAnswer::Refused {
+                    class,
+                    message,
+                    file: None,
                 };
             }
+            OpenAnswer::Gone => return GraphAnswer::Gone,
+            OpenAnswer::NoAnswer => return GraphAnswer::NoAnswer,
+        };
+        let opened = TaskSession {
+            engine: Some(engine),
+            ..session.clone()
         };
         let answer = match self.record(&opened).await {
             Ok(()) => {

@@ -15,6 +15,7 @@ mod dataset_state;
 mod dataset_use;
 mod datasets;
 mod deploy;
+mod engine_check;
 mod events;
 mod expectations;
 mod feed;
@@ -48,6 +49,7 @@ pub use advance::{
 pub use checks::NOT_FOUND;
 pub use dataset_use::Rolled;
 pub use deploy::{DEPLOY_RUNNING, DEPLOY_UNAVAILABLE, NO_OPEN_DEPLOY, VERSION_DIVERGED};
+pub use engine_check::EngineChecks;
 pub use expectations::Check;
 pub use left::Left;
 pub use pause::{AWAITING_OWNER, PAUSED};

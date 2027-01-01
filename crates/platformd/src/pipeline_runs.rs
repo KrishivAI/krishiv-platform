@@ -230,6 +230,8 @@ struct Live {
     generation: Generation,
     /// It takes new runs.
     takes_new: bool,
+    /// The version of its engine.
+    engine_version: Option<String>,
 }
 
 impl EngineRuns {
@@ -250,7 +252,7 @@ impl EngineRuns {
     async fn live(&self, subject: &Subject, compute: Uuid) -> Result<Vec<Live>, ApiError> {
         let mut tx = self.tx(subject).await?;
         let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-            "SELECT id, address, backend_ref, admin_trust, {MADE_US} AS made, \
+            "SELECT id, address, backend_ref, admin_trust, engine_version, {MADE_US} AS made, \
                (accepts_new AND state = 'running') AS takes_new FROM compute_members \
              WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND state IN ('running', 'draining') \
              ORDER BY accepts_new DESC, id DESC"
@@ -275,6 +277,7 @@ impl EngineRuns {
                         number: row.try_get("made")?,
                     },
                     takes_new: row.try_get("takes_new")?,
+                    engine_version: row.try_get("engine_version")?,
                 })
             })
             .collect::<Result<_, sqlx::Error>>()
@@ -315,12 +318,11 @@ impl EngineRuns {
         drop(tx);
         let compute_id = compute.flatten().ok_or_else(no_engine)?;
         let live = self.live(subject, compute_id).await?;
+        let taking = live.into_iter().find(|one| one.takes_new);
         Ok(Place {
             compute_id,
-            number: live
-                .iter()
-                .find(|one| one.takes_new)
-                .map(|one| one.generation.number),
+            number: taking.as_ref().map(|one| one.generation.number),
+            engine_version: taking.and_then(|one| one.engine_version),
         })
     }
 

@@ -3,8 +3,8 @@
 //! The engine of a pipeline's compute, as the pipelines module asks it about a deployment.
 //!
 //! - **It asks the pipeline's own compute.** A pipeline without one is refused before any engine is asked.
-//! - **It asks as a principal.** The live version is read as the owner, a check is made as its caller, and the engine
-//!   decides with that principal's grants. No session here is without the engine's limit on paths.
+//! - **It asks as a principal.** The live version is read as the owner, a check is made as its caller, the
+//!   check of a deployed version on another engine as the owner, and the engine decides with that principal's grants. No session here is without the engine's limit on paths.
 //! - **It adds nothing to what the engine says.** A plan that leaves out a fact a deploy depends on is refused with
 //!   that fact's name, and a version is never counted here.
 //! - **It lets no user code through that a compute may not run.** [`customer_code`] decides, and in 0.2 it allows none.
@@ -28,7 +28,7 @@ use krishiv_platform_computes::statement_api::{
 };
 use krishiv_platform_pipelines::project::{self, Files};
 use krishiv_platform_pipelines::seams::{
-    DatasetClass, DeployAsk, Deployed, DryRun, Engine, GraphProblem, SeamFuture, Subject,
+    DatasetClass, DeployAsk, Deployed, DryRun, Engine, EngineOn, GraphProblem, SeamFuture, Subject,
     graph_refused,
 };
 use krishiv_platform_pipelines::{DEPLOY_UNAVAILABLE, USER_CODE_UNSUPPORTED};
@@ -193,14 +193,46 @@ impl PipelineEngine {
         answer
     }
 
+    /// The newest running member of `compute`, also one that an upgrade started beside the serving one.
+    async fn newest(
+        &self,
+        org: Uuid,
+        workspace: Uuid,
+        compute: Uuid,
+    ) -> Result<Option<EngineOn>, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(org, workspace)
+            .await
+            .map_err(store_error)?;
+        let member: Option<(Uuid, Option<String>)> = sqlx::query_as(
+            "SELECT id, engine_version FROM compute_members \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND state = 'running' \
+               AND address IS NOT NULL \
+             ORDER BY id DESC LIMIT 1",
+        )
+        .bind(org)
+        .bind(workspace)
+        .bind(compute)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        tx.rollback().await.map_err(store_error)?;
+        Ok(member.and_then(|(member_id, version)| {
+            version.map(|version| EngineOn { member_id, version })
+        }))
+    }
+
+    /// The check of `files` as `run_as`: on the member `on`, or without one on the member that takes sessions.
     async fn check(
         &self,
-        caller: &Caller,
+        run_as: Uuid,
+        on: Option<&EngineOn>,
         subject: &Subject,
         files: &Files,
     ) -> Result<DryRun, ApiError> {
         let definition = project::definition(files)?;
-        let session = self.session(subject, caller.principal_id).await?;
+        let session = self.session(subject, run_as).await?;
         let graph = GraphText {
             catalog: definition.catalog.as_deref(),
             schema: definition.schema.as_deref(),
@@ -209,7 +241,11 @@ impl PipelineEngine {
             files: &definition.files,
         };
         let sessions = self.sessions().await?;
-        let run = dry_run_of(sessions.check_graph(&session, graph).await)?;
+        let answer = match on {
+            Some(on) => sessions.check_graph_on(&session, on.member_id, graph).await,
+            None => sessions.check_graph(&session, graph).await,
+        };
+        let run = dry_run_of(answer)?;
         self.may_run(&run)?;
         Ok(run)
     }
@@ -226,7 +262,25 @@ impl Engine for PipelineEngine {
         subject: &'a Subject,
         files: &'a Files,
     ) -> SeamFuture<'a, DryRun> {
-        Box::pin(self.check(caller, subject, files))
+        Box::pin(self.check(caller.principal_id, None, subject, files))
+    }
+
+    fn engine_of<'a>(
+        &'a self,
+        org: Uuid,
+        workspace: Uuid,
+        compute: Uuid,
+    ) -> SeamFuture<'a, Option<EngineOn>> {
+        Box::pin(self.newest(org, workspace, compute))
+    }
+
+    fn dry_run_on<'a>(
+        &'a self,
+        on: &'a EngineOn,
+        subject: &'a Subject,
+        files: &'a Files,
+    ) -> SeamFuture<'a, DryRun> {
+        Box::pin(self.check(subject.owner, Some(on), subject, files))
     }
 
     fn may_run(&self, run: &DryRun) -> Result<(), ApiError> {

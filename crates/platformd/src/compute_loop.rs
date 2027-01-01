@@ -54,6 +54,7 @@ use krishiv_platform_identity::authority::ListenerNames;
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_pipelines::Pipelines;
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -521,6 +522,7 @@ pub(crate) async fn run(
     metrics: Arc<Metrics>,
     ingest: IngestService,
     listener_names: ListenerNames,
+    pipelines: Pipelines,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
@@ -567,7 +569,8 @@ pub(crate) async fn run(
         Arc::new(SignerCredentials(readers.slot.clone())),
         listener_names,
     )
-    .with_groups(store.clone());
+    .with_groups(store.clone())
+    .with_pipelines(pipelines);
     let specs = match catalog_wiring(engine_catalogs, compute_internal.as_deref(), storage_folder) {
         Some(wiring) => {
             log(

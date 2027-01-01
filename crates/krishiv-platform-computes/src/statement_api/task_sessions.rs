@@ -511,7 +511,12 @@ impl ConnectSessions {
             Ok((_, Place::Ended)) => return OpenAnswer::Gone,
             Ok((_, Place::Unknown)) | Err(_) => return OpenAnswer::NoAnswer,
         };
-        let Ok(client) = self.engine.client_of(member_id, &address) else {
+        self.open_at(session, member_id, &address).await
+    }
+
+    /// Opens the session on the member `member_id` at `address`, also one that takes no session by itself yet.
+    async fn open_at(&self, session: &TaskSession, member_id: Uuid, address: &str) -> OpenAnswer {
+        let Ok(client) = self.engine.client_of(member_id, address) else {
             return OpenAnswer::NoAnswer;
         };
         let caller = Caller {
@@ -584,14 +589,20 @@ impl ConnectSessions {
         }
     }
 
+    /// Frees what an open on the member `member_id` at `address` may have left when its answer was lost.
+    async fn free(&self, session: &TaskSession, member_id: Uuid, address: &str) {
+        let (id, run_as) = (session.session_id.to_string(), session.run_as.to_string());
+        if let Ok(client) = self.engine.client_of(member_id, address) {
+            let _ = timeout(CALL, client.release_session(ids(&id, &id, &run_as, None))).await;
+        }
+    }
+
     async fn close_inner(&self, session: &TaskSession) -> bool {
         let (id, run_as) = (session.session_id.to_string(), session.run_as.to_string());
         let Some(engine) = &session.engine else {
             // No statement was sent. An open whose answer was lost may have left a session: free it when it is reached.
-            if let Ok((member_id, Place::At(address))) = self.serving(session).await
-                && let Ok(client) = self.engine.client_of(member_id, &address)
-            {
-                let _ = timeout(CALL, client.release_session(ids(&id, &id, &run_as, None))).await;
+            if let Ok((member_id, Place::At(address))) = self.serving(session).await {
+                self.free(session, member_id, &address).await;
             }
             return true;
         };

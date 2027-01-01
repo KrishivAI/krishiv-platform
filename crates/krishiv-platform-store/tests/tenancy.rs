@@ -673,6 +673,8 @@ const PIPELINES_WORKSPACE_ROWS: &str = "\
                SELECT {org}, {ws}, gen_random_uuid(), pipeline, 'target_lag', '{}', {p} FROM n), \
          e AS (INSERT INTO pipeline_events (org_id, workspace_id, update_id, seq, kind, source) \
                SELECT {org}, {ws}, pipeline, 1, 'update.state', 'platform' FROM n), \
+         ec AS (INSERT INTO pipeline_engine_checks (org_id, workspace_id, pipeline_id, version_id, engine_version, outcome) \
+               SELECT {org}, {ws}, pipeline, pipeline, 'v', 'unchanged' FROM n), \
          c AS (INSERT INTO pipeline_checks (org_id, workspace_id, id, member_id, principal, expires_at) \
                SELECT {org}, {ws}, pipeline, gen_random_uuid(), {p}, now() FROM n) \
     INSERT INTO pipeline_storage_claims (org_id, storage_uri, pipeline_workspace_id, pipeline_id) \
@@ -826,6 +828,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     ("pipelines", "org_id", "version = 2"),
     ("pipeline_versions", "org_id", "source = 'renamed'"),
     ("pipeline_checks", "org_id", "expires_at = now()"),
+    ("pipeline_engine_checks", "org_id", "outcome = 'refused'"),
     ("pipeline_files", "org_id", "stored_at = now()"),
     ("dataset_sources", "org_id", "source_name = 'renamed'"),
     ("updates", "org_id", "reason = 'renamed'"),

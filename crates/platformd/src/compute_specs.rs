@@ -51,6 +51,8 @@ use krishiv_platform_http::internal::Program;
 use krishiv_platform_identity::authority::{
     AdminTrust, Authority, Issued, ListenerNames, ROLE_STATEMENTS, StatementsCertificate,
 };
+use krishiv_platform_pipelines::seams::EngineOn;
+use krishiv_platform_pipelines::{EngineChecks, Pipelines};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{ComputeId, PlatformId as _, ServicePrincipalId, WorkspaceId};
 use serde_json::Value;
@@ -58,7 +60,7 @@ use sqlx::Row as _;
 
 use crate::access_check::{ACCESS_CHECK, confirmed_program};
 use crate::install_authority::ProgramCertificates;
-use crate::log_text::error_text;
+use crate::log_text::{error_text, log_error};
 
 /// A member certificate is issued again when this much of it is left.
 pub const RENEW_LEFT: Duration = Duration::from_secs(14 * 24 * 3600);
@@ -163,6 +165,8 @@ pub struct PlatformSpecs {
     /// With [`PlatformSpecs::with_groups`]: the store a compute's limits and its workspace's agents are read from, for
     /// the members' resource groups. `None`: the pass sets no group on a member.
     groups: Option<Store>,
+    /// With [`PlatformSpecs::with_pipelines`]: the pipelines that are checked on a new engine before it serves.
+    pipelines: Option<Pipelines>,
 }
 
 impl std::fmt::Debug for PlatformSpecs {
@@ -207,6 +211,7 @@ impl PlatformSpecs {
             catalogs: None,
             listener_names,
             groups: None,
+            pipelines: None,
         }
     }
 
@@ -215,6 +220,14 @@ impl PlatformSpecs {
     #[must_use]
     pub fn with_groups(mut self, store: Store) -> Self {
         self.groups = Some(store);
+        self
+    }
+
+    /// The deployed pipelines of a compute are checked on a member with another engine before it takes their runs
+    /// ([`Specs::before_switch`]).
+    #[must_use]
+    pub fn with_pipelines(mut self, pipelines: Pipelines) -> Self {
+        self.pipelines = Some(pipelines);
         self
     }
 
@@ -757,6 +770,31 @@ impl Specs for PlatformSpecs {
         member: &MemberRow,
     ) -> Result<(), BackendError> {
         self.activity(key, compute, member).await.map(|_| ())
+    }
+
+    async fn before_switch(&self, key: &ComputeKey, member: &MemberRow) {
+        let (Some(pipelines), Some(version)) = (&self.pipelines, &member.engine_version) else {
+            return;
+        };
+        let on = EngineOn {
+            member_id: member.id,
+            version: version.clone(),
+        };
+        let compute = ComputeId::from_uuid(key.compute_id);
+        match pipelines
+            .check_before_upgrade(key.org_id, key.workspace_id, key.compute_id, &on)
+            .await
+        {
+            Ok(found) if found == EngineChecks::default() => {}
+            Ok(found) => crate::serve::log(
+                "pipeline_engine_check",
+                &format!(
+                    "{compute} on engine {version}: {} unchanged, {} need a decision, {} refused, {} not checked",
+                    found.unchanged, found.needs_decision, found.refused, found.not_checked
+                ),
+            ),
+            Err(e) => log_error("pipeline_engine_check", Some(&compute.to_string()), &e),
+        }
     }
 
     async fn member_token(

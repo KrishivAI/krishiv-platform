@@ -158,7 +158,7 @@ pub(crate) fn decided(
 }
 
 /// Refuses what this release cannot run.
-fn supported(run: &DryRun) -> Result<(), ApiError> {
+pub(crate) fn supported(run: &DryRun) -> Result<(), ApiError> {
     for member in &run.members {
         if member.auto_cdc {
             return Err(ApiError::unprocessable(format!(

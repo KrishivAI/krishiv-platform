@@ -12,6 +12,7 @@ pub(crate) const AREA: Area = Area {
     operations: &OPERATIONS,
     // No engine is joined to this installation: the module's `tests/deploy.rs` has the allowed calls.
     without_allowed: &[
+        "check_compute_pipelines",
         "deploy_pipeline",
         "pause_pipeline",
         "resume_pipeline",
@@ -30,7 +31,8 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 13] = [
+const OPERATIONS: [&str; 14] = [
+    "check_compute_pipelines",
     "create_pipeline",
     "delete_pipeline",
     "deploy_pipeline",
@@ -80,6 +82,13 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
     run.fails_with(409, "run_pipeline", with(&id, json!({})))
         .await?;
     run.fails_with(409, "pause_pipeline", to(&id)).await?;
+    run.given(
+        "create_compute",
+        with("", json!({"name": "etl", "size": "XS"})),
+    )
+    .await?;
+    run.fails_with(409, "check_compute_pipelines", to("etl"))
+        .await?;
     run.fails_with(409, "resume_pipeline", to(&id)).await?;
     run.fails_with(409, "stop_pipeline", to(&id)).await?;
     let nia = PersonId::from_uuid(run.w.nia().await?.0).to_string();

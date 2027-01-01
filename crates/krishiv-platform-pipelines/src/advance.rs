@@ -27,9 +27,11 @@ use crate::{
     checks::{internal, principal, sql_error},
     datasets::{Seen, emptied, held_by_another, release_holds, saw, take_holds, write_datasets},
     deploy::{refused, subject_of, write_sources},
+    engine_check::undecided,
     lease,
     measure::{self, Limits},
     pipelines::{Pipelines, Row, by_id},
+    plan::DECISION_REQUIRED,
     run_state::{
         Asked, RunEnd, asked_whole, dataset_at_end, dataset_is_over, dataset_state, every, runs,
         select,
@@ -949,6 +951,13 @@ impl Pipelines {
         let Some(number) = place.number else {
             return waits(tx, &now, ENGINE_NOT_READY).await;
         };
+        if let Some(engine) = &place.engine_version
+            && undecided(&mut tx, now.pipeline, engine).await?
+        {
+            let why = "The compute's engine changed, and with it datasets of this pipeline. \
+                       Deploy it again and say what happens to their data.";
+            return over(tx, &now, &Ending::failed(DECISION_REQUIRED, why, true)).await;
+        }
         let generation = Generation {
             compute_id: place.compute_id,
             number,

@@ -21,9 +21,9 @@ use krishiv_platform_types::ApiError;
 use krishiv_platform_types::log::Cause;
 
 use crate::api::{
-    CreatePipeline, DeployPipeline, PatchPipeline, Pipeline, PipelineChanges, PipelineEvent,
-    PipelineGraph, PipelinePlan, PipelineRun, PipelineTriggers, PipelineVersion, RunPipeline,
-    SetPipelineTriggers, StoppedRuns, TransferPipeline,
+    ComputePipelineChecks, CreatePipeline, DeployPipeline, PatchPipeline, Pipeline,
+    PipelineChanges, PipelineEvent, PipelineGraph, PipelinePlan, PipelineRun, PipelineTriggers,
+    PipelineVersion, RunPipeline, SetPipelineTriggers, StoppedRuns, TransferPipeline,
 };
 use crate::checks::{internal, object_body, signed_in, workspace_of};
 use crate::dataset_pages::{DatasetRefreshEntry, DatasetState, DatasetUsage, UsageQuery};
@@ -516,6 +516,24 @@ pub(crate) static GRAPH: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The graph.", schema::<PipelineGraph>)],
 });
 
+pub(crate) static CHECK_ENGINE: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/computes/{compute}:check-pipelines",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.check_engine"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "check_compute_pipelines",
+    summary: "Check whether the deployed pipelines of a compute fit its engine",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "What the check found for each pipeline that the caller may see.",
+        schema::<ComputePipelineChecks>,
+    )],
+});
+
 /// The routes of this crate.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
@@ -547,6 +565,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &DATASET_USAGE,
         &EVENTS,
         &GRAPH,
+        &CHECK_ENGINE,
     ]
 }
 
@@ -593,7 +612,7 @@ where
         pipelines.clone(),
         pipelines.clone(),
     );
-    mount_datasets(router, pipelines)?
+    mount_check(mount_datasets(router, pipelines)?, pipelines)?
         .mount(
             &LIST,
             move |caller: Option<Extension<Caller>>,
@@ -909,6 +928,25 @@ where
                     .map_err(HttpError)
             },
         )
+}
+
+/// Mounts the check of a compute's pipelines.
+fn mount_check<S>(router: ApiRouter<S>, pipelines: &Pipelines) -> Result<ApiRouter<S>, MountError>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    let state = pipelines.clone();
+    router.mount(
+        &CHECK_ENGINE,
+        move |caller: Option<Extension<Caller>>,
+              recorder: Recorder,
+              Path((ws, compute)): Path<(String, String)>,
+              IdempotentRequest(reservation): IdempotentRequest| async move {
+            let by = By::of(caller, recorder).map_err(HttpError)?;
+            let ws = workspace_of(&ws).map_err(HttpError)?;
+            to_the_end(state.check_engine(by, ws, compute, reservation)).await
+        },
+    )
 }
 
 /// Mounts the routes of a dataset by its own name.

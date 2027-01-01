@@ -66,6 +66,7 @@ w/{ws}/computes/{compute}/report-tokens
 w/{ws}/computes/{compute}/sessions/{session}:close
 w/{ws}/computes/{compute}/statement-tokens
 w/{ws}/computes/{compute}/tokens
+w/{ws}/computes/{compute}:check-pipelines
 w/{ws}/computes/{compute}:resize
 w/{ws}/computes/{compute}:restart
 w/{ws}/computes/{compute}:start
