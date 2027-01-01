@@ -30,7 +30,7 @@ use krishiv_platform_types::{ApiError, CredentialId, ErrorCode};
 use crate::authn::Signed;
 use crate::credential::{self, CredentialError, DeleteRefused, RenameRefused};
 use crate::me::{self, CredentialKind};
-use crate::own::{Context, credential_failure, open, session_required, signed};
+use crate::own::{Context, credential_failure, open, session_ended, session_required, signed};
 use crate::password_change::{self, ChangeError};
 use crate::routes::{AuthApi, PASSWORD_SIGN_IN_OFF, commit, field, store_failure};
 
@@ -259,6 +259,7 @@ fn change_refusal(error: ChangeError) -> HttpError {
                 .with_class(WRONG_PASSWORD, None)
                 .with_hint("Type the password you sign in with now."),
         ),
+        ChangeError::SessionEnded => session_ended(),
         ChangeError::Credential(CredentialError::PasswordTooShort) => field(
             "new",
             format!(
@@ -366,6 +367,11 @@ mod tests {
                 ChangeError::WrongPassword,
                 ErrorCode::InvalidRequest,
                 "The current password is wrong.",
+            ),
+            (
+                ChangeError::SessionEnded,
+                ErrorCode::Unauthenticated,
+                "Sign in to continue.",
             ),
             (
                 ChangeError::Credential(CredentialError::PasswordTooShort),

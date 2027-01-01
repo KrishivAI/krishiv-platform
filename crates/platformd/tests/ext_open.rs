@@ -15,7 +15,7 @@ use krishiv_platform_testkit::TestDb;
 use platformd::Extensions;
 use platformd::ext::{OneWorkspace, tenancy_suite};
 use platformd::serve::ServeConfig;
-use platformd::settings_file::JobSettings;
+use platformd::settings_file::{JobSettings, MailSettings};
 
 fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
     let any: SocketAddr = "127.0.0.1:0".parse()?;
@@ -45,6 +45,7 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        mail: MailSettings::default(),
         compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),

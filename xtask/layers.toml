@@ -37,6 +37,8 @@ krishiv-platform-loads = 2
 krishiv-platform-http = 1
 # The one client for an address taken from data: the address rule, the checked resolution, the request.
 krishiv-platform-outbound = 1
+# The one mail sender: an organization's mail server, the message, the exchange. No store.
+krishiv-platform-mail = 1
 # The setup of a customer's Postgres for change data capture: the admin's script, the check's statement and its
 # verdict. No store, no driver, no credential.
 krishiv-platform-cdc-setup = 1

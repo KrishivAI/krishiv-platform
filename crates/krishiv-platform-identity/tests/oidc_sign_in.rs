@@ -1308,6 +1308,85 @@ async fn the_callback_is_tied_to_the_browser_and_checks_state_and_token() -> Tes
     Ok(())
 }
 
+/// A sign-in through the provider ends the person's open reset link and the `enrol` session it opened; a callback
+/// refused because the person is deactivated ends neither.
+#[tokio::test]
+async fn a_sign_in_of_a_bound_person_ends_an_open_reset_link() -> TestResult {
+    let world = World::new().await?;
+    let org = world.organization().await?;
+    let provider = world.provider(org, "Okta", ISSUER, true).await?.to_string();
+    let bo = world.pending(org, "Bo Lee", "bo@example.com").await?;
+    let sign_in = async || -> Result<Answer, Box<dyn Error>> {
+        let begun = world.begun(&provider, json!({})).await?;
+        world.answer(Ok(id_claims(
+            "sub-bo",
+            &begun.nonce,
+            Some("bo@example.com"),
+            Some(true),
+        )))?;
+        let query = format!("code=c&state={}", begun.state);
+        world.callback(&provider, &query, Some(&begun.cookie)).await
+    };
+    let stages = async || -> Result<Vec<String>, Box<dyn Error>> {
+        let mut tx = world.db.store.organization(org).await?;
+        let stages =
+            sqlx::query_scalar("SELECT stage FROM sessions WHERE principal_id = $1 ORDER BY stage")
+                .bind(bo)
+                .fetch_all(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        Ok(stages)
+    };
+    assert_eq!(sign_in().await?.location.as_deref(), Some("/"));
+
+    // An admin's reset: the sessions end and a code is live.
+    let text = krishiv_platform_types::OrgId::from_uuid(org).to_string();
+    let code = format!(
+        "kinv_{}_{}",
+        text.strip_prefix("org_").ok_or("no prefix")?,
+        "a".repeat(52)
+    );
+    let mut admin = world.db.connect_admin().await?;
+    sqlx::query("DELETE FROM sessions WHERE principal_id = $1")
+        .bind(bo)
+        .execute(&mut admin)
+        .await?;
+    sqlx::query(
+        "INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
+         VALUES ($1, $2, 'reset', $3, $3, now() + interval '7 days')",
+    )
+    .bind(org)
+    .bind(krishiv_platform_identity::invitation::hash(&code).as_slice())
+    .bind(bo)
+    .execute(&mut admin)
+    .await?;
+    // With passkeys only, the link opens an `enrol` session and stays live until the passkey is registered.
+    world.setting(org, "passkey_only").await?;
+    let page = format!("/api/v1/auth/invitations/{code}");
+    let accept = format!("{page}:accept");
+    let opened = world.call("POST", &accept, None).await?;
+    assert_eq!(opened.status, StatusCode::OK, "{}", opened.body);
+    assert_eq!(stages().await?, ["enrol"]);
+
+    world.set_state(org, bo, "deactivated").await?;
+    assert_eq!(
+        sign_in().await?.location.as_deref(),
+        Some("/login?error=not_added")
+    );
+    world.set_state(org, bo, "active").await?;
+    assert_eq!(world.call("GET", &page, None).await?.status, StatusCode::OK);
+    assert_eq!(stages().await?, ["enrol"]);
+
+    assert_eq!(sign_in().await?.location.as_deref(), Some("/"));
+    assert_eq!(stages().await?, ["full"]);
+    for (method, uri) in [("GET", &page), ("POST", &accept)] {
+        let gone = world.call(method, uri, None).await?;
+        assert_eq!(gone.status, StatusCode::NOT_FOUND, "{method} {}", gone.body);
+        assert!(gone.cookies.is_empty());
+    }
+    Ok(())
+}
+
 /// The same new subject in two callbacks at once (one person finishing the first sign-in in two browsers): the
 /// first binds; the second waits on the pending row's lock, finds the person no longer `pending` and, reading the
 /// subject again, signs the person in rather than answering `not_added`.
