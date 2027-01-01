@@ -231,7 +231,7 @@ test.describe("a pipeline", () => {
       for (const rest of all) overrides[`GET ${ONE}${rest}`] = no;
       overrides[`GET ${PIPELINES}`] = no;
       await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
-      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
       await expect(head).not.toHaveText("orders_daily");
       await expect(page.getByText("orders_daily")).toHaveCount(0);
       await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
@@ -240,8 +240,8 @@ test.describe("a pipeline", () => {
       for (const rest of all) overrides[`GET ${ONE}${rest}`] = down;
       overrides[`GET ${PIPELINES}`] = down;
       await page.clock.setFixedTime(new Date(Date.parse(NOW) + 120_000));
-      await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await stubs.settled();
+      await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+      await expect(page.getByRole("main").getByText("Not now.").first()).toBeVisible();
       await expect(page.getByText("orders_daily")).toHaveCount(0);
     });
 
