@@ -76,6 +76,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-pipelines/src/pipelines.rs",
         "AssertSqlSafe",
     ),
+    // The check before a pipeline starts again after a restore holds the constant condition `MEMBER_MAY_RUN`; the
+    // pipeline's id is a bound `$1`, never statement text.
+    (
+        "crates/krishiv-platform-store/src/restore/pipelines.rs",
+        "AssertSqlSafe",
+    ),
     // The deploy of a pipeline and its settling read a version through a constant column list or a constant `SELECT`;
     // the ids are bound `$n`, never statement text.
     (
@@ -453,6 +459,12 @@ const ALLOWED: &[(&str, &str)] = &[
     // limits wait for confirmation (T8 K2.1): ids, the name and the limits, read with no holder set and rolled back.
     (
         "crates/krishiv-platform-computes/src/stored_limits.rs",
+        ".cross_organization()",
+    ),
+    // The same command's list of the computes set to an engine version the release does not have: ids, the name and
+    // the setting, read with no holder set and rolled back.
+    (
+        "crates/krishiv-platform-computes/src/stored_engines.rs",
         ".cross_organization()",
     ),
     // The job computes not removed yet, of every organization: ids only, no content; each is then removed in its

@@ -15,6 +15,7 @@ pub(in crate::serve) fn mount(
     let router = krishiv_platform_identity::routes::mount(router)?;
     let router = krishiv_platform_identity::own::mount(router)?;
     let router = krishiv_platform_identity::oidc_provider_routes::mount(router)?;
+    let router = krishiv_platform_identity::org_mail_routes::mount(router)?;
     let router = krishiv_platform_identity::org_setting_routes::mount(router)?;
     let router = krishiv_platform_identity::service_principal_routes::mount(router)?;
     let router = krishiv_platform_identity::agent_routes::mount(router)?;
@@ -36,6 +37,7 @@ pub(in crate::serve) fn entries() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_identity::routes::entries());
     entries.extend(krishiv_platform_identity::own::entries());
     entries.extend(krishiv_platform_identity::oidc_provider_routes::entries());
+    entries.extend(krishiv_platform_identity::org_mail_routes::entries());
     entries.extend(krishiv_platform_identity::org_setting_routes::entries());
     entries.extend(krishiv_platform_identity::service_principal_routes::entries());
     entries.extend(krishiv_platform_identity::agent_routes::entries());

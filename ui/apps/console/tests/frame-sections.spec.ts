@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The section beside a page: its border dragged, moved with the arrow keys and double-clicked, the button that closes
-// and opens it, and the layout that is there again after a reload. The settings are the page that has one.
+// and opens it, and the layout that is there again after a reload. A person's own pages have one.
 import { expect, test, type Page } from "@playwright/test";
 import { stubApi } from "./stubs";
 
-const section = (page: Page) => page.getByRole("complementary", { name: "Settings" });
+const section = (page: Page) => page.getByRole("complementary", { name: "Your account" });
 const border = (page: Page) => page.getByRole("separator", { name: "Width of the left section" });
 const width = async (page: Page) => Math.round((await section(page).boundingBox())?.width ?? 0);
 async function open(page: Page) {
   const stubs = await stubApi(page);
-  await page.goto("/w/acme/access");
+  await page.goto("/me/tokens");
   await stubs.settled();
-  await expect(section(page).getByRole("link", { name: "Access" })).toBeVisible();
+  await expect(section(page).getByRole("link").first()).toBeVisible();
 }
 async function drag(page: Page, by: number) {
   const box = await border(page).boundingBox();
@@ -79,7 +79,7 @@ test("a window resized on a page without a section has its new width when a sect
 test("a page without a section has no border and no button for one", async ({ page }) => {
   await open(page);
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good /);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
   await expect(page.getByRole("separator")).toHaveCount(0);
   await expect(page.getByRole("banner").getByRole("button", { name: "Left section" })).toHaveCount(0);
 });

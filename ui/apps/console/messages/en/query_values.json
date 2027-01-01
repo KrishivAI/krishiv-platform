@@ -1,0 +1,9 @@
+{
+  "label": "Values",
+  "choose": "Choose",
+  "needed": "Give a value.",
+  "neededWhole": "Give a whole number.",
+  "neededNumber": "Give a number.",
+  "neededDate": "Give a date.",
+  "neededTime": "Give a time, such as 2026-11-28T06:30:00Z."
+}

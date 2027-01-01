@@ -1,53 +1,35 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Above a table's commits: when the data last changed, and the row count after each commit. How many rows and bytes
-     there are now is in the page's own facts. -->
+<!-- Under a table's commits: the row count after each of them. How many rows and bytes there are now, and when that
+     changed last, is in the page's head. -->
 <script lang="ts">
   import "#lib/dashboards/dashboards.css";
   import LineChart from "#lib/dashboards/LineChart.svelte";
   import * as m from "#lib/i18n/gen/tablestats.ts";
   import { timeZone } from "#lib/i18n/runtime.svelte.ts";
-  import Facts from "#lib/ui/Facts.svelte";
-  import { bringsData, rowsChart, type StatsItem } from "./tablestats.ts";
+  import { rowsChart, type StatsItem } from "./tablestats.ts";
 
   let {
     items,
-    more,
-    dateText,
   }: {
     /** Newest first; at least one. */
     items: StatsItem[];
-    /** Whether older commits have not been read yet. */
-    more: boolean;
-    dateText: (iso: string) => string;
   } = $props();
 
-  const lastData = $derived(items.find(bringsData));
   const data = $derived(rowsChart(items, m.rows(), timeZone()));
   const known = $derived(data.series[0]?.values.filter((v) => v !== null).length ?? 0);
 </script>
 
-<Facts
-  items={[
-    {
-      label: m.lastData(),
-      value: lastData ? dateText(lastData.committed_at) : more ? m.lastDataOlder() : m.lastDataNone(),
-    },
-  ]}
-/>
 {#if known > 0 && items.length > 1}
-  <section class="k-panel t-panel" aria-labelledby="t-chart">
-    <div class="k-panel-head"><h2 id="t-chart">{m.chart()}</h2></div>
-    <div class="k-panel-body">
-      <div class="t-chart"><LineChart {data} title={m.chart()} /></div>
-      {#if known < items.length}<p class="t-note">{m.chartGaps()}</p>{/if}
-    </div>
-  </section>
+  <h2>{m.chart()}</h2>
+  <div class="t-chart"><LineChart {data} title={m.chart()} /></div>
+  {#if known < items.length}<p class="t-note">{m.chartGaps()}</p>{/if}
 {/if}
 
 <style>
-  .t-panel {
-    margin-top: var(--space-4);
+  h2 {
+    margin: 0 0 var(--space-3);
+    font: var(--t-section);
   }
   .t-chart {
     display: flex;

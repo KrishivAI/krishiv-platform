@@ -119,7 +119,7 @@ pub use sizes::{ComputeSize, ComputeSizeList};
 pub use wire::{
     AutoBounds, Compute, ComputeLimits, ComputeList, ComputeMode, ComputePatch, ComputePrincipal,
     Effective, Endpoints, EndpointsNote, Enforcement, FloorReplace, LastFailure, LimitEnforcement,
-    PinnedField, Privilege, StatementsCapability, StatementsUnavailable, TlsRoot,
+    PinnedField, Privilege, StartWaiting, StatementsCapability, StatementsUnavailable, TlsRoot,
 };
 pub use workload::{ResourceGroup, ResourceGroupList};
 

@@ -16,20 +16,14 @@ test("a query runs on the picked compute and its rows show in the grid", async (
 
   const grid = page.getByRole("region", { name: "Result rows" });
   await expect(grid.getByRole("row")).toHaveCount(4);
-  await expect(grid.getByRole("columnheader")).toHaveText([
-    "#",
-    "device_idstring",
-    "regionstring",
-    "late_readingsbigint",
-  ]);
+  await expect(grid.getByRole("columnheader")).toHaveText(["device_id", "region", "late_readings"]);
   await expect(grid.getByRole("row").nth(3).getByRole("cell")).toHaveText([
-    "3",
     "dev-03302",
     "ap-south",
-    "9223372036854775807",
+    "9,223,372,036,854,775,807",
   ]);
-  await expect(grid.getByRole("row").nth(2).getByRole("cell").nth(2)).toHaveText("null");
-  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
+  await expect(grid.getByRole("row").nth(2).getByRole("cell").nth(1)).toHaveText("null");
+  await expect(page.getByText("3 rows in 1.4 s")).toBeVisible();
 
   const run = calls.find((c) => c.method === "POST");
   expect(run?.body).toEqual({ text: "SELECT * FROM samples.fleet.devices", compute: "default", wait_timeout: 0 });
@@ -69,7 +63,7 @@ test("Cancel reaches the API within 1 s and the run ends cancelled", async ({ pa
   const cancel = page.getByRole("button", { name: "Cancel" });
   const clicked = Date.now();
   await cancel.click();
-  await expect(page.getByText("The statement was cancelled before it finished.")).toBeVisible();
+  await expect(page.locator(".sqlx-strip").getByRole("status")).toHaveText("Cancelled");
   const sent = calls.find((c) => c.path.endsWith(":cancel"));
   expect(sent).toBeDefined();
   expect((sent?.at ?? Infinity) - clicked).toBeLessThan(1000);
@@ -90,11 +84,13 @@ test("Cancel while a run is being sent cancels that run once it has an id, not t
   };
   const calls = await open(page, script);
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Succeeded")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
   const g = gate();
   script.holdRun = g.held;
   script.state = () => statement("running", { id: "st-2" });
   await page.getByRole("button", { name: "Run", exact: true }).click();
+  // On its way: cancelled before that, it would not be sent at all.
+  await expect.poll(() => calls.filter((c) => c.path.endsWith("/statements") && c.method === "POST").length).toBe(2);
   const cancel = page.getByRole("button", { name: /^Cancel/ });
   await cancel.click();
   await expect(cancel).toBeDisabled(); // "Cancelling…" until the run's id arrives and its cancel answers
@@ -106,12 +102,44 @@ test("Cancel while a run is being sent cancels that run once it has an id, not t
     .toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements/st-2:cancel"]);
 });
 
+test("Cancel before a run was sent sends nothing", async ({ page }) => {
+  const calls = await open(page, {});
+  const g = gate();
+  let asked = 0;
+  await page.route(
+    (url) => url.pathname === "/api/v1/me",
+    async (route) => {
+      asked++;
+      await g.held;
+      return route.fallback();
+    },
+  );
+  const run = page.getByRole("button", { name: "Run", exact: true });
+  await run.click();
+  await expect.poll(() => asked).toBe(1);
+  await page.getByRole("button", { name: /^Cancel/ }).click();
+  g.open();
+  await expect(run).toBeEnabled();
+  expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  await run.click();
+  await expect(page.getByRole("region", { name: "Result rows" })).toBeVisible();
+});
+
 test("a statement without rows says it is done", async ({ page }) => {
   await open(page, {
     state: () => statement("succeeded", { statement_kind: "command", elapsed_ms: 220 }),
   });
   await page.getByRole("button", { name: "Run", exact: true }).click();
-  await expect(page.getByText("Statement done in 220 ms. This statement returns no rows.")).toBeVisible();
+  await expect(page.locator(".sqlx-strip").getByRole("status")).toHaveText("Done in 220 ms");
+  await expect(page.locator(".sqlx-strip")).not.toContainText("credit");
+});
+
+test("a statement without rows says what it cost", async ({ page }) => {
+  await open(page, {
+    state: () => statement("succeeded", { statement_kind: "command", elapsed_ms: 220, credits: 0.25 }),
+  });
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.locator(".sqlx-strip")).toContainText("0.25 credits");
 });
 
 test("without a compute the editor is read-only and there is no Run", async ({ page }) => {
@@ -121,14 +149,15 @@ test("without a compute the editor is read-only and there is no Run", async ({ p
   await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveAttribute("aria-readonly", "true");
 });
 
-test("a run goes to the compute chosen in the toolbar's picker", async ({ page }) => {
+test("the picked compute runs the query, and is still picked on the next visit", async ({ page }) => {
   const calls = await open(page);
   const bar = page.getByRole("toolbar", { name: "Query actions" });
   await bar.getByRole("button", { name: /default/ }).click();
   await page.getByRole("menuitemradio", { name: /etl-m/ }).click();
-  await expect(bar.getByRole("button", { name: /etl-m/ })).toBeVisible();
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect.poll(() => calls.find((c) => c.method === "POST")?.body?.compute).toBe("etl-m");
+  await page.reload();
+  await expect(bar.getByRole("button", { name: /etl-m/ })).toBeVisible();
   expect(COMPUTES.items.some((c) => c.name === "etl-m")).toBe(true);
 });
 
@@ -156,10 +185,12 @@ test("a query tag is sent with the run, and a blank one is not", async ({ page }
   const toolbar = page.getByRole("toolbar", { name: "Query actions" });
   const run = toolbar.getByRole("button", { name: /^Run/ });
   await typeSql(page, "SELECT 1");
+  await page.getByRole("button", { name: "More actions: New query" }).click();
+  await page.getByRole("menuitem", { name: "Query tag" }).click();
   await page.getByRole("textbox", { name: "Query tag" }).fill(" nightly ");
   await fitsEverywhere(page, toolbar);
   await run.click();
-  await expect(page.getByText("3 rows in 1.4 s.")).toBeVisible();
+  await expect(page.getByText("3 rows in 1.4 s")).toBeVisible();
   await page.getByRole("textbox", { name: "Query tag" }).fill("  ");
   await run.click();
   await expect.poll(() => calls.filter((c) => c.method === "POST").length).toBe(2);

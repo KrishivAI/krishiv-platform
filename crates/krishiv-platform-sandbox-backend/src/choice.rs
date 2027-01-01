@@ -71,6 +71,10 @@ pub struct Need<'a> {
     pub egress: &'a Egress,
     /// How long it may live at most.
     pub lifetime: Duration,
+    /// Whether the manager moves files of this task, over its data channel ([`SandboxSpec::manager_files`]).
+    ///
+    /// [`SandboxSpec::manager_files`]: crate::SandboxSpec::manager_files
+    pub manager_files: bool,
 }
 
 /// A configured backend and what it declared.
@@ -231,12 +235,13 @@ fn missing(policy: &Policy, need: &Need<'_>, caps: &SandboxCaps) -> Vec<Missing>
             limit: caps.isolation_limit.clone(),
         });
     }
-    // A session is used over its data channel and its kernel's port; a task is neither called nor reached.
+    // A session is used over its data channel and its kernel's port. Nobody reaches a task but the manager, over the data
+    // channel, when it has files.
     let reached = match need.profile {
         Profile::Session => true,
         Profile::Task => false,
     };
-    if reached && !caps.data_channel {
+    if (reached || need.manager_files) && !caps.data_channel {
         missing.push(Missing::DataChannel);
     }
     if reached && !caps.port {
@@ -321,6 +326,7 @@ mod tests {
             image: None,
             egress,
             lifetime: DAY,
+            manager_files: false,
         };
         choose(&policy, &need, &candidates)
     }
@@ -348,6 +354,7 @@ mod tests {
             image,
             egress: &Egress::DenyAll,
             lifetime: DAY,
+            manager_files: false,
         };
         assert_eq!(choose(&policy, &need(None), &both)?, 0);
         assert_eq!(choose(&policy, &need(Some(ImageKind::Host)), &both)?, 0);
@@ -505,6 +512,38 @@ mod tests {
             assert_eq!(task.is_err(), task_too, "{named}");
             let single = pick(one, Profile::Session, &hosts(), &backends);
             assert_eq!(single.is_err(), one_too, "{named}");
+        }
+    }
+
+    /// Without this a task whose files cannot be moved would start, or lose what it leaves.
+    #[test]
+    fn a_task_with_files_goes_past_a_backend_without_a_data_channel() {
+        let without = SandboxCaps {
+            data_channel: false,
+            port: false,
+            ..full(Isolation::Gvisor)
+        };
+        let with = SandboxCaps {
+            port: false,
+            ..full(Isolation::Gvisor)
+        };
+        let backends =
+            [("without", &without), ("with", &with)].map(|(kind, caps)| Candidate { kind, caps });
+        for install in [InstallKind::SinglePerson, InstallKind::MultiPerson] {
+            let policy = Policy::new(install, None);
+            let need = |manager_files| Need {
+                profile: Profile::Task,
+                image: None,
+                egress: &Egress::DenyAll,
+                lifetime: DAY,
+                manager_files,
+            };
+            assert_eq!(choose(&policy, &need(false), &backends), Ok(0));
+            assert_eq!(choose(&policy, &need(true), &backends), Ok(1));
+            let refused = choose(&policy, &need(true), &backends[..1]);
+            let missing =
+                refused.map_err(|e| e.rejected.into_iter().flat_map(|r| r.missing).collect());
+            assert_eq!(missing, Err(vec![Missing::DataChannel]));
         }
     }
 

@@ -91,6 +91,37 @@ export function parseKeep(text: string): number | undefined {
   return n >= 1 && n <= MOST_KEPT ? n : undefined;
 }
 
+/** How the backups stand, from the newest ones. */
+export interface Standing {
+  /** The newest complete one. */
+  last?: Backup;
+  /** The one asked for and not ended yet. */
+  open?: Backup;
+  /** The newest that ended, when it failed. */
+  failed?: Backup;
+  /** How many failed after `last`. */
+  failures: number;
+  /** When a restore was last tried with one of them. */
+  tried?: string;
+}
+export function standingOf(backups: readonly Backup[]): Standing {
+  const at = backups.findIndex((b) => b.state === "complete");
+  const last = backups[at];
+  const since = (last ? backups.slice(0, at) : backups).filter((b) => b.state === "failed");
+  const open = backups.find(isOpen);
+  const tried = backups
+    .flatMap((b) => b.verified_at ?? [])
+    .sort()
+    .at(-1);
+  return {
+    failures: since.length,
+    ...(last && { last }),
+    ...(open && { open }),
+    ...(since[0] && { failed: since[0] }),
+    ...(tried !== undefined && { tried }),
+  };
+}
+
 /** The schedule's fields as the form holds them. */
 export interface ScheduleEdit {
   enabled: boolean;

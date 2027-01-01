@@ -106,6 +106,7 @@ impl StatementApi {
             query_tag: None,
             only_reads: true,
             notebook_session: None,
+            only_running: false,
         };
         let row = begin(self, &compute, run).await.map_err(|e| e.0)?;
         let (owner, id) = (compute.owner, row.id);
@@ -213,6 +214,7 @@ impl StatementApi {
                 // gets an argument of its own, never this default.
                 only_reads: true,
                 notebook_session: None,
+                only_running: request.only_running,
             };
             match begin(self, &compute, run).await {
                 Ok(row) => started.push(Ok(StatementId::from_uuid(row.id))),

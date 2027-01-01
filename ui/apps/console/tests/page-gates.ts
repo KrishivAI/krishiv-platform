@@ -10,7 +10,7 @@
 // once); a new area gets a file of its own. This file holds no pages, so two features never edit the same list.
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
-import { NOW, stubApi, WORKSPACE, type Overrides } from "./stubs";
+import { NOW, ONE_WORKSPACE, stubApi, WORKSPACE, type Overrides } from "./stubs";
 
 // `longReady`: the heading under the pseudo-locale when it is data (a compute's name), not a message.
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading: its chunk is no stubbed call, so
@@ -41,7 +41,6 @@ const MIN_TARGET = 40; // U6: a control under 40 px fails (44 px goal)
 const PSEUDO = /^\[.*\]$/;
 // The name of the only workspace, as a word of its own.
 const NAME = new RegExp(`(?<![\\w/.@-])${WORKSPACE.name}(?![\\w/.@-])`);
-const ONE_WORKSPACE = { "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } } };
 
 async function open(
   page: Page,
@@ -52,7 +51,7 @@ async function open(
 ): Promise<string[]> {
   const problems: string[] = [];
   page.on("console", (m) => {
-    if (m.type() === "error") problems.push(`console: ${m.text()}`);
+    if (m.type() === "error") problems.push(`console: ${m.text()} ${m.location().url}`);
   });
   page.on("pageerror", (e) => problems.push(`pageerror: ${e.message}`));
   await page.addInitScript(() => {
@@ -216,6 +215,18 @@ async function violations(page: Page, found: Violation[]): Promise<string[]> {
   return out;
 }
 
+/** Resizes the window and waits until the page was told: `innerWidth` is new a frame or two before the `resize` event,
+ *  and until then no listener or observer of the page has seen the new size. */
+async function resize(page: Page, width: number, height: number): Promise<void> {
+  const now = page.viewportSize();
+  if (now?.width === width && now.height === height) return;
+  const told = await page.evaluateHandle(() => ({
+    resize: new Promise<void>((done) => addEventListener("resize", () => done(), { once: true })),
+  }));
+  await page.setViewportSize({ width, height });
+  await told.evaluate((t) => t.resize);
+}
+
 export function pageGates(pages: GatedPage[]): void {
   for (const { path, ready, longReady, controls, part, overrides } of pages) {
     for (const theme of THEMES) {
@@ -227,7 +238,7 @@ export function pageGates(pages: GatedPage[]): void {
           test("nothing off-screen, clipped or overlapping; the page fills its area", async ({ page }) => {
             const problems = await open(page, path, ready, overrides, part);
             for (const [width, height] of sizes) {
-              await page.setViewportSize({ width, height });
+              await resize(page, width, height);
               // Two frames: the resize's own layout, then what a resize listener changed.
               await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
               expect([...(await layoutProblems(page)), ...(await screenProblems(page))], `${width}x${height}`).toEqual(
@@ -315,6 +326,8 @@ export function pageGates(pages: GatedPage[]): void {
         return (
           els
             .filter((e) => (e.shadowRoot || e.tabIndex >= 0) && !e.hasAttribute("disabled") && e.checkVisibility())
+            // What is inert takes no focus (a dashboard's panels while it is being changed).
+            .filter((e) => !e.closest("[inert]"))
             // A radio group is one stop: its checked radio (arrow keys move inside it).
             .filter(
               (e) =>

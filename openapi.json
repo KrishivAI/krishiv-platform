@@ -4167,6 +4167,13 @@
             "$ref": "#/components/schemas/LimitEnforcement",
             "description": "How each limit in effect is enforced."
           },
+          "engine_fallback": {
+            "description": "The version a start runs because this release has none that `engine_setting` names; null when it has one, for\na registered compute and on an install without an engine of its own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "engine_setting": {
             "description": "`stable`, `lts`, `preview`, a minor line or an exact version.",
             "type": "string"
@@ -4317,6 +4324,17 @@
               "null"
             ]
           },
+          "start_waiting": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StartWaiting",
+                "description": "What the start of a member waits for, while the platform tries it again until its start timeout; null\notherwise and for a `registered` compute."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "state": {
             "description": "The page state as a word; a `registered` compute is `running` or `unreachable` only.",
             "type": "string"
@@ -4436,7 +4454,7 @@
             ]
           },
           "engine_setting": {
-            "description": "`stable` (the default), `lts`, `preview`, a minor line or an exact version.",
+            "description": "`stable`, `lts`, `preview`, a minor line or an exact version. Absent: the minor line of the engine this release\nships (its exact version when that is a pre-release); `stable` on an install made before 0.2.",
             "type": [
               "string",
               "null"
@@ -7930,6 +7948,91 @@
         },
         "type": "object"
       },
+      "EmailOutcome": {
+        "anyOf": [
+          {
+            "enum": [
+              "sent",
+              "failed",
+              "not_configured",
+              "not_requested"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What happened to an email.",
+        "x-krishiv-open": true
+      },
+      "EmailReason": {
+        "anyOf": [
+          {
+            "enum": [
+              "unresolved",
+              "address_refused",
+              "connect",
+              "tls",
+              "sign_in",
+              "sender_refused",
+              "recipient_refused",
+              "message_refused",
+              "timeout",
+              "daily_limit",
+              "settings_refused",
+              "settings_unreadable",
+              "protocol"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "Why an email was not sent.",
+        "x-krishiv-open": true
+      },
+      "EmailResult": {
+        "description": "The result of an email; it holds nothing the mail server said but its number.",
+        "properties": {
+          "outcome": {
+            "$ref": "#/components/schemas/EmailOutcome",
+            "description": "What happened."
+          },
+          "reason": {
+            "$ref": "#/components/schemas/EmailReason",
+            "description": "Why it was not sent; only with `failed`."
+          },
+          "smtp_code": {
+            "description": "The number of the mail server's reply, when it refused.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "outcome"
+        ],
+        "type": "object"
+      },
+      "Encryption": {
+        "anyOf": [
+          {
+            "enum": [
+              "tls",
+              "starttls",
+              "none"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How the connection is protected.",
+        "x-krishiv-open": true
+      },
       "Endpoints": {
         "description": "`endpoints`: where a client connects.",
         "properties": {
@@ -9903,6 +10006,17 @@
             "description": "`job_…`.",
             "type": "string"
           },
+          "last_ended_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief",
+                "description": "Its run that ended last, a skipped one apart: the one the filters `failing` and `last_result` judge it by. It may\nbe older than `recent_runs`; null before a run ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "managed_by": {
             "description": "`console`, or the project that manages it.",
             "type": "string"
@@ -11203,6 +11317,74 @@
         ],
         "type": "object"
       },
+      "MailServer": {
+        "description": "The organization's mail server; the password is never shown.",
+        "properties": {
+          "encryption": {
+            "$ref": "#/components/schemas/Encryption",
+            "description": "How the connection is protected."
+          },
+          "from_address": {
+            "description": "The address the emails come from.",
+            "type": "string"
+          },
+          "from_name": {
+            "description": "The name shown with it.",
+            "type": "string"
+          },
+          "has_password": {
+            "description": "Whether a password is stored.",
+            "type": "boolean"
+          },
+          "host": {
+            "description": "The host name or IP address.",
+            "type": "string"
+          },
+          "port": {
+            "anyOf": [
+              {
+                "enum": [
+                  25,
+                  465,
+                  587,
+                  2525
+                ],
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "description": "The port.",
+            "x-krishiv-open": true
+          },
+          "set_at": {
+            "description": "When it was set (RFC 3339).",
+            "format": "date-time",
+            "type": "string"
+          },
+          "username": {
+            "description": "The user name to sign in with.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The version, for `If-Match`.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "encryption",
+          "has_password",
+          "from_address",
+          "from_name",
+          "version",
+          "set_at"
+        ],
+        "type": "object"
+      },
       "Maintenance": {
         "description": "`GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply.",
         "properties": {
@@ -12414,6 +12596,60 @@
         ],
         "type": "object"
       },
+      "NewMailServer": {
+        "additionalProperties": false,
+        "description": "`PUT /api/v1/org/mail`.",
+        "properties": {
+          "encryption": {
+            "description": "How the connection is protected.",
+            "enum": [
+              "tls",
+              "starttls",
+              "none"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "from_address": {
+            "description": "The address the emails come from.",
+            "type": "string"
+          },
+          "from_name": {
+            "description": "The name shown with it.",
+            "type": "string"
+          },
+          "host": {
+            "description": "The host name or IP address, an IPv6 one in brackets.",
+            "type": "string"
+          },
+          "password": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The password. Absent with a user name: the stored one is kept, while host, port and user name stay the same."
+          },
+          "port": {
+            "description": "The port.",
+            "enum": [
+              25,
+              465,
+              587,
+              2525
+            ],
+            "type": "integer",
+            "x-krishiv-open": true
+          },
+          "username": {
+            "description": "The user name to sign in with; absent for a server that asks for none.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "encryption",
+          "from_address"
+        ],
+        "type": "object"
+      },
       "NewMember": {
         "additionalProperties": false,
         "description": "The body that adds a member.",
@@ -13594,6 +13830,10 @@
             "$ref": "#/components/schemas/Secret",
             "description": "The code, shown once."
           },
+          "email": {
+            "$ref": "#/components/schemas/EmailResult",
+            "description": "What happened to the email with the link."
+          },
           "expires_at": {
             "description": "When it ends (RFC 3339), 7 days on.",
             "format": "date-time",
@@ -13607,7 +13847,8 @@
         "required": [
           "code",
           "url",
-          "expires_at"
+          "expires_at",
+          "email"
         ],
         "type": "object"
       },
@@ -17101,6 +17342,17 @@
         ],
         "type": "object"
       },
+      "ResetSignIn": {
+        "additionalProperties": false,
+        "description": "`POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional.",
+        "properties": {
+          "email_to": {
+            "description": "Emails the link to this address, which must be the person's own. Whoever reads that mailbox can take over the\naccount, and the platform does not check whose it is: give it only when you know it is theirs. Absent: no\nemail, only the link of the answer.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
       "ResolveGitConflict": {
         "additionalProperties": false,
         "description": "The settling of one conflict.",
@@ -17889,8 +18141,15 @@
         "type": "object"
       },
       "RunBrief": {
-        "description": "A run in [`Job::recent_runs`].",
+        "description": "A run in [`Job::recent_runs`] and [`Job::last_ended_run`].",
         "properties": {
+          "ended_at": {
+            "description": "When it ended.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "`run_…`.",
             "type": "string"
@@ -17915,6 +18174,10 @@
         "additionalProperties": false,
         "description": "`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.",
         "properties": {
+          "only_running": {
+            "description": "Only while the compute runs: a stopped compute is not started, and each panel says that it did not run.",
+            "type": "boolean"
+          },
           "panels": {
             "description": "Only these panels, by `id`; every panel when absent.",
             "items": {
@@ -17941,6 +18204,15 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "version": {
+            "description": "Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one,\nwhichever it is, when absent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -18077,6 +18349,10 @@
               "string",
               "null"
             ]
+          },
+          "read_only": {
+            "description": "The statement may only read, whatever you may do: one that would change anything is refused and changes\nnothing.",
+            "type": "boolean"
           },
           "schema": {
             "description": "The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.",
@@ -19284,6 +19560,29 @@
         "required": [
           "start",
           "end"
+        ],
+        "type": "object"
+      },
+      "StartWaiting": {
+        "description": "`start_waiting`: why a member's start has not been accepted yet, as the compute's event says it.",
+        "properties": {
+          "message": {
+            "description": "What the backend answered.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "A stable word: `local_user_freeing` (a member that ended still holds the user the new one needs) or\n`backend_unavailable` (an open list).",
+            "type": "string"
+          },
+          "since": {
+            "description": "Since when it waits for this (RFC 3339).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "reason",
+          "message",
+          "since"
         ],
         "type": "object"
       },
@@ -27715,6 +28014,282 @@
         }
       }
     },
+    "/api/v1/org/mail": {
+      "delete": {
+        "operationId": "delete_org_mail",
+        "parameters": [
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Removes the organization's mail server and its password; invitations are links again. A console session only.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "get": {
+        "operationId": "get_org_mail",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailServer"
+                }
+              }
+            },
+            "description": "The mail server.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The organization's mail server, without its password; `404` when none is set.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      },
+      "put": {
+        "operationId": "set_org_mail",
+        "parameters": [
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewMailServer"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MailServer"
+                }
+              }
+            },
+            "description": "The mail server.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Sets the organization's mail server, which sends invitation and reset emails; a console session only.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/org/mail:test": {
+      "post": {
+        "operationId": "test_org_mail",
+        "parameters": [
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EmailResult"
+                }
+              }
+            },
+            "description": "What happened to the email.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Sends a test email to the caller's own address; a console session only. A retry with the same `Idempotency-Key` sends no second one: while the first is under way, or when its end was lost, it is answered `failed` with `timeout`.",
+        "x-krishiv-needs": {
+          "resource_kind": "organization",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/org/oidc-providers": {
       "get": {
         "operationId": "list_oidc_providers",
@@ -29159,7 +29734,7 @@
             }
           }
         },
-        "summary": "Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. A console session only: a token is `403 session_required`.",
+        "summary": "Makes a new invitation for a `pending` person and voids the earlier one; another state is `409 person_not_pending`. The link is emailed as an add's is, except to a person who was deactivated before: `email` is then `not_requested`, and the admin gives them the link. A retry with the same `Idempotency-Key` makes no second one: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -29201,6 +29776,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetSignIn"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -29241,7 +29826,7 @@
             }
           }
         },
-        "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. A console session only: a token is `403 session_required`.",
+        "summary": "Deletes a person's credentials, ends their sessions and tokens, and makes a reset code, shown once. The body is optional: with `email_to` the link is emailed too. A retry with the same `Idempotency-Key` resets nothing again: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
@@ -29283,6 +29868,16 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResetSignIn"
+              }
+            }
+          },
+          "required": false
+        },
         "responses": {
           "200": {
             "content": {
@@ -29323,7 +29918,7 @@
             }
           }
         },
-        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. A console session only: a token is `403 session_required`.",
+        "summary": "Deletes a person's passkeys, authenticator app and recovery codes, keeps their password, API tokens and MCP token ids, ends their sessions, and makes a reset code, shown once, that is redeemed together with the password. To cut off the tokens too, use `:reset-credentials`. The body is optional: with `email_to` the link is emailed too. A retry with the same `Idempotency-Key` resets nothing again: it is `409 answer_shown_once`. A console session only: a token is `403 session_required`.",
         "x-krishiv-needs": {
           "resource_kind": "organization",
           "verb": "manage"
