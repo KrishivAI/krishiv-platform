@@ -102,6 +102,8 @@ impl ContainerLaunch {
             env: BTreeMap::new(),
             mounts: Vec::new(),
             secret_files: BTreeMap::new(),
+            files: BTreeMap::new(),
+            results: Vec::new(),
         })
     }
 }

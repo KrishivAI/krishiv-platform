@@ -181,6 +181,7 @@ fn local_computes(
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),

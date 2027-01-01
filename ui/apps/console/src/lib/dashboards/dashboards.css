@@ -61,19 +61,18 @@
 }
 
 /* ---------- The choices ---------- */
-.k-page.db-page {
+.k-page--full.db-page {
   padding: var(--space-6);
 }
-.db-filters,
-.db-custom {
+.db-filters {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 8px 12px;
   margin-bottom: var(--space-4);
 }
-.db-ranges button {
-  white-space: nowrap;
+.db-filters[hidden] {
+  display: none;
 }
 .db-chip {
   display: inline-flex;
@@ -83,9 +82,6 @@
   max-width: 100%;
   color: var(--muted);
   font-size: 13px;
-}
-.db-chip.db-range-pick {
-  display: none;
 }
 .db-chip .k-select,
 .db-chip .k-input {
@@ -98,10 +94,6 @@
 }
 .db-mine input {
   margin: 0;
-}
-.db-bad {
-  margin: 0;
-  color: var(--err);
 }
 
 /* ---------- The grid ---------- */
@@ -240,7 +232,7 @@
   gap: 6px;
   min-width: 0;
 }
-.db-page .key {
+:is(.db-page, .db-flow) .key {
   flex: none;
   width: 12px;
   height: 3px;
@@ -349,14 +341,8 @@
   }
 }
 @media (max-width: 767px) {
-  .k-page.db-page {
+  .k-page--full.db-page {
     padding: var(--space-4);
-  }
-  .db-ranges {
-    display: none;
-  }
-  .db-chip.db-range-pick {
-    display: flex;
   }
   .db-panel-head {
     padding: 12px 8px 0 16px;
@@ -384,11 +370,379 @@
     flex: 1 1 auto;
   }
 }
+
+/* ---------- A page of widgets ----------
+   Home and a dashboard's page: the panels one after another, each as wide as its share of 12 columns and as high as
+   what it shows, with no box around it. The first series is the brand's gold. */
+.db-flow {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  align-items: start;
+  gap: 32px 24px;
+}
+.db-wide {
+  container-type: inline-size;
+}
+.db-flow .s1 {
+  --c: var(--series-1);
+}
+.db-flow .s2 {
+  --c: var(--series-2);
+}
+.db-flow .s3 {
+  --c: var(--series-3);
+}
+.db-flow .s4 {
+  --c: var(--series-4);
+}
+.db-flow .s5 {
+  --c: var(--series-5);
+}
+.db-flow .s6 {
+  --c: var(--series-6);
+}
+.db-flow .s7 {
+  --c: var(--chart-2);
+}
+.db-flow .s8 {
+  --c: var(--chart-6);
+}
+.db-flow .db-panel {
+  position: relative;
+  grid-area: auto / auto / auto / span var(--w);
+  max-height: none;
+  border: 0;
+  border-radius: 0;
+  background: none;
+}
+.db-flow .db-panel-head {
+  min-height: 36px;
+  padding: 0;
+}
+.db-flow .db-panel-head h2 {
+  font: var(--t-section);
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.db-flow .db-body {
+  flex: none;
+  padding: 0;
+  overflow: visible;
+}
+.db-flow .db-value {
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+  font: 600 24px/32px var(--font-display);
+}
+.db-flow .db-plot {
+  flex: none;
+  height: 200px;
+  min-height: 0;
+}
+.db-flow .db-plot--bars {
+  height: auto;
+  /* Ten rows and a half, so a chart with more rows is seen to go on. */
+  max-height: 462px;
+  border-top: 1px solid var(--border);
+  border-radius: 0;
+}
+.db-flow .db-plot--bars .value {
+  font: var(--t-data);
+}
+.db-flow .db-plot--columns {
+  border-bottom: 1px solid var(--border-strong);
+  border-radius: 0;
+}
+.db-flow .db-table {
+  max-height: 440px;
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+.db-flow .db-table :is(th, td) {
+  height: 44px;
+}
+.db-flow .db-table :is(th, td):first-child {
+  padding-left: 0;
+  /* A number too: the column that names the rows starts on the page's edge. */
+  text-align: left;
+}
+.db-flow .db-table :is(th, td):last-child {
+  padding-right: 0;
+}
+.db-plot .bar.on {
+  fill: color-mix(in srgb, var(--c) 78%, var(--text));
+}
+.db-flow .s1 .bar.on {
+  fill: var(--gold-bright);
+}
+.db-ends {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 20px;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 20px;
+}
+.db-ends .read {
+  overflow: hidden;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.db-about {
+  margin: var(--space-8) 0 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+/* The dots end on the page's edge, not their button. */
+.db-menu,
+.db-flow .db-panel-head > .k-dd {
+  margin-right: -12px;
+}
+.db-period .k-select {
+  width: auto;
+}
+@media (max-width: 767px) {
+  .db-page > .k-page-head .actions {
+    flex-wrap: nowrap;
+  }
+  .db-page .db-period {
+    min-width: 0;
+  }
+  .db-page .db-period .k-select {
+    max-width: 100%;
+    text-overflow: ellipsis;
+  }
+  .db-page .db-menu {
+    margin-left: auto;
+  }
+}
+/* ---------- The page while it is arranged ---------- */
+.db-arrange {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  gap: 40px;
+  align-items: start;
+}
+.db-flow--change {
+  gap: 24px;
+}
+.db-flow--change > .db-panel {
+  border-radius: 2px;
+  outline: 1px dashed var(--btn-border);
+  outline-offset: 8px;
+}
+.db-flow--change > .db-panel--chosen {
+  z-index: 1;
+  background: var(--bg);
+  outline: 2px solid var(--gold);
+}
+.db-flow--change .db-panel-head h2 {
+  flex: 1;
+}
+.db-flow--change .db-body {
+  opacity: 0.55;
+}
+.db-dots {
+  display: flex;
+  order: -1;
+  color: var(--muted);
+}
+.db-tools {
+  display: flex;
+}
+.db-width {
+  position: absolute;
+  top: 0;
+  right: -14px;
+  bottom: 0;
+  display: grid;
+  width: 12px;
+  cursor: ew-resize;
+  touch-action: none;
+  place-items: center;
+}
+.db-width::before {
+  width: 5px;
+  height: 28px;
+  border-radius: 3px;
+  background: var(--btn-border);
+  content: "";
+}
+.db-width:is(:hover, :focus-visible)::before {
+  background: var(--gold);
+}
+.db-add {
+  position: sticky;
+  top: 16px;
+  padding-left: 16px;
+  border-left: 1px solid var(--border);
+}
+.db-add h2 {
+  margin: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--border);
+  font: var(--t-section);
+}
+.db-add ul {
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+.db-add li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 66px;
+  border-bottom: 1px solid var(--border);
+}
+.db-add li span {
+  display: block;
+  color: var(--muted);
+}
+.db-add > a {
+  display: block;
+  width: fit-content;
+  margin-top: 16px;
+}
+.db-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.db-preview {
+  min-height: 180px;
+}
+.db-preview .db-panel-head {
+  display: none;
+}
+.db-preview .db-body {
+  max-height: 320px;
+  overflow: auto;
+}
+.db-preview .db-body > .k-btn {
+  flex: none;
+  align-self: flex-start;
+}
+.db-wrong {
+  margin: 0;
+}
+@media (min-width: 1100px) {
+  .db-flow--change .db-panel-head {
+    cursor: grab;
+    touch-action: none;
+  }
+  /* Where somebody placed them. */
+  .db-flow--placed > .db-panel {
+    grid-area: var(--from) / var(--x) / var(--to) / span var(--w);
+  }
+  /* The keyboard moves a panel with these; the pointer drags it. */
+  .db-step:not(:focus-visible) {
+    position: absolute;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+@media (min-width: 1800px) {
+  .db-flow .db-plot:not(.db-plot--bars) {
+    height: 240px;
+  }
+}
+@media (min-width: 2400px) {
+  .db-flow .db-plot:not(.db-plot--bars) {
+    height: 320px;
+  }
+}
+@container (min-width: 1900px) {
+  .db-flow--18 {
+    grid-template-columns: repeat(18, minmax(0, 1fr));
+  }
+}
+@media (max-width: 1099px) {
+  .db-flow > .db-panel {
+    grid-column-end: span 12;
+  }
+  .db-flow > .db-panel--number {
+    grid-column-end: span 6;
+  }
+  .db-arrange {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .db-flow--change > .db-panel {
+    grid-column-end: span 12;
+  }
+  .db-width,
+  .db-dots {
+    display: none;
+  }
+  .db-add {
+    position: static;
+    padding: 0;
+    border: 0;
+  }
+}
+@media (max-width: 767px) {
+  .db-flow {
+    gap: 24px 16px;
+  }
+  .db-flow .db-plot:not(.db-plot--bars) {
+    height: 120px;
+  }
+  /* The order is what a phone changes: the titles alone. */
+  .db-flow--change {
+    gap: 0;
+  }
+  .db-flow--change > .db-panel {
+    padding: 8px 0;
+    border-top: 1px solid var(--border);
+    outline: 0;
+  }
+  .db-flow--change .db-body {
+    display: none;
+  }
+  .db-add > button {
+    width: 100%;
+  }
+  .db-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
 @media (forced-colors: active) {
   .db-page .key,
   .db-plot .bar,
   .db-plot .dot,
   .db-plot .line {
     forced-color-adjust: none;
+  }
+}
+/* ---------- The list of dashboards ---------- */
+.db-find {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+.db-find > .k-input-icon {
+  flex: 1;
+  max-width: 360px;
+}
+.db-list {
+  container-type: inline-size;
+}
+.db-list > .k-btn {
+  margin-top: 16px;
+}
+@media (max-width: 767px) {
+  .db-find .k-check {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+  /* One short button has room beside the title. */
+  .k-page:has(> .db-find) > .k-page-head .actions {
+    width: auto;
+    margin-left: auto;
   }
 }

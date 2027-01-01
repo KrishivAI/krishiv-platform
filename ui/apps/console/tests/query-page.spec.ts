@@ -27,6 +27,13 @@ test.describe("the Query page", () => {
     await expect(page.getByRole("heading", { name: "Plan" })).toHaveCount(0);
   });
 
+  test("a link that names the compute and the session reads that query", async ({ page }) => {
+    const read = page.waitForRequest((r) => new URL(r.url()).pathname.endsWith("/queries/q_7f3a91"));
+    await open(page, "/w/acme/queries/q_7f3a91?compute=cmp-2&session=s-1");
+    expect(new URL((await read).url()).search).toBe("?compute=cmp-2&session=s-1");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Which devices reported late yesterday?");
+  });
+
   test("a job's query links the run it belongs to", async ({ page }) => {
     await open(page, "/w/acme/queries/q_7f3a91", {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_7f3a91": {

@@ -7,15 +7,18 @@
 //! standard output. User code can do all that it does, so nothing it answers is trusted by the agent.
 
 use std::ffi::{OsStr, OsString};
-use std::fs::{File, OpenOptions};
+use std::fs::File;
 use std::io::{self, Read, StdinLock, StdoutLock, Write as _};
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::PermissionsExt as _;
+use std::path::{Component, Path};
 
 use krishiv_sandbox_protocol::{
     Bytes, ChannelFrame, ControlReply, ControlRequest, DataReply, DataRequest, Entry, EntryKind,
     GetFile, ListFiles, PutFile, Refusal, RefusalCode, decode, encode,
 };
+use rustix::fs::{AtFlags, CWD, Mode, OFlags, mkdirat, openat, renameat, unlinkat};
+use rustix::io::Errno;
 use rustix::process::DumpableBehavior;
 
 use crate::channel::refusal;
@@ -99,6 +102,8 @@ fn failed(what: &str, e: &io::Error) -> Refusal {
         | io::ErrorKind::NotADirectory
         | io::ErrorKind::InvalidFilename
         | io::ErrorKind::ReadOnlyFilesystem => RefusalCode::Invalid,
+        // A link where none is followed; the standard library's name for it is not stable.
+        _ if Errno::from_io_error(e) == Some(Errno::LOOP) => RefusalCode::Invalid,
         _ => RefusalCode::Internal,
     };
     refusal(code, format!("{what}: {}", e.kind()))
@@ -116,40 +121,71 @@ fn files(channel: &mut Channel) -> Result<(), Refusal> {
     }
 }
 
+/// The folder that `path` names a file in, and the file's name there.
+///
+/// A relative path is one in the home, where this process started. User code may have put a link anywhere on it, so no
+/// link is followed: the path then leads to nothing but what is below the home. Each part is opened from the one before
+/// it, as not every kernel that runs this (gVisor's) has a call that does it at once. With `make`, the folders it lacks
+/// are made: the home is empty at first and the caller cannot make one.
+fn open_folder(path: &Path, make: bool) -> io::Result<(OwnedFd, &OsStr)> {
+    let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+        return Err(io::ErrorKind::InvalidFilename.into());
+    };
+    let flags = OFlags::PATH | OFlags::DIRECTORY | OFlags::CLOEXEC;
+    if path.is_absolute() {
+        return Ok((openat(CWD, folder, flags, Mode::empty())?, name));
+    }
+    let flags = flags | OFlags::NOFOLLOW;
+    let mut at = openat(CWD, ".", flags, Mode::empty())?;
+    for part in folder.components() {
+        // The agent refuses such a path before it starts this process.
+        let Component::Normal(part) = part else {
+            return Err(io::ErrorKind::InvalidFilename.into());
+        };
+        let mut next = openat(&at, part, flags, Mode::empty());
+        if make && next.as_ref().is_err_and(|e| *e == Errno::NOENT) {
+            match mkdirat(&at, part, Mode::from_raw_mode(0o777)) {
+                // Another put may have made it.
+                Ok(()) | Err(Errno::EXIST) => {}
+                Err(e) => return Err(e.into()),
+            }
+            next = openat(&at, part, flags, Mode::empty());
+        }
+        at = next?;
+    }
+    Ok((at, name))
+}
+
 /// A file that takes the place of another at once, or is removed when it is dropped before.
-struct Replacement {
+struct Replacement<'a> {
     file: File,
-    temporary: PathBuf,
-    target: PathBuf,
+    folder: OwnedFd,
+    temporary: String,
+    target: &'a OsStr,
     placed: bool,
 }
 
-impl Replacement {
-    fn new(target: &Path) -> io::Result<Self> {
-        let (Some(folder), Some(name)) = (target.parent(), target.file_name()) else {
-            return Err(io::ErrorKind::InvalidFilename.into());
-        };
+impl<'a> Replacement<'a> {
+    /// For the file that [`open_folder`] found.
+    fn new((folder, target): (OwnedFd, &'a OsStr)) -> io::Result<Self> {
+        let flags = OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::CLOEXEC;
         // Two puts to the same path run in two processes, so the id keeps them apart. The name stays short: the
         // target's own may already be as long as a name can be.
         let id = std::process::id();
         for n in 0..100 {
-            let temporary = folder.join(format!(".krishiv-put-{id}-{n}"));
-            let opened = OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(&temporary);
-            match opened {
+            let temporary = format!(".krishiv-put-{id}-{n}");
+            match openat(&folder, &temporary, flags, Mode::from_raw_mode(0o600)) {
                 Ok(file) => {
                     return Ok(Self {
-                        file,
+                        file: file.into(),
+                        folder,
                         temporary,
-                        target: folder.join(name),
+                        target,
                         placed: false,
                     });
                 }
-                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-                Err(e) => return Err(e),
+                Err(Errno::EXIST) => {}
+                Err(e) => return Err(e.into()),
             }
         }
         Err(io::ErrorKind::AlreadyExists.into())
@@ -159,23 +195,25 @@ impl Replacement {
     fn place(mut self, mode: u32) -> io::Result<()> {
         self.file
             .set_permissions(std::fs::Permissions::from_mode(mode & 0o777))?;
-        std::fs::rename(&self.temporary, &self.target)?;
+        renameat(&self.folder, &self.temporary, &self.folder, self.target)?;
         self.placed = true;
         Ok(())
     }
 }
 
-impl Drop for Replacement {
+impl Drop for Replacement<'_> {
     fn drop(&mut self) {
         if !self.placed {
-            let _ = std::fs::remove_file(&self.temporary);
+            let _ = unlinkat(&self.folder, &self.temporary, AtFlags::empty());
         }
     }
 }
 
 fn put(channel: &mut Channel, request: &PutFile) -> Result<(), Refusal> {
     let write = |e: io::Error| failed("the file cannot be written", &e);
-    let mut new = Replacement::new(Path::new(&request.path)).map_err(write)?;
+    let path = Path::new(&request.path);
+    let place = open_folder(path, path.is_relative()).map_err(write)?;
+    let mut new = Replacement::new(place).map_err(write)?;
     let mut left = request.size;
     loop {
         match channel.next::<DataRequest>()? {
@@ -201,12 +239,15 @@ fn get(channel: &mut Channel, request: &GetFile) -> Result<(), Refusal> {
     let read = |e: io::Error| failed("the file cannot be read", &e);
     let too_large = || refusal(RefusalCode::TooLarge, "the file is larger than asked for");
     // Without O_NONBLOCK, opening a named pipe would wait for a writer.
-    let nonblock = i32::try_from(rustix::fs::OFlags::NONBLOCK.bits()).unwrap_or_default();
-    let mut file = OpenOptions::new()
-        .read(true)
-        .custom_flags(nonblock)
-        .open(&request.path)
-        .map_err(read)?;
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let path = Path::new(&request.path);
+    let opened = if path.is_relative() {
+        let (folder, name) = open_folder(path, false).map_err(read)?;
+        openat(folder, name, flags | OFlags::NOFOLLOW, Mode::empty())
+    } else {
+        openat(CWD, path, flags, Mode::empty())
+    };
+    let mut file = File::from(opened.map_err(|e| read(e.into()))?);
     let metadata = file.metadata().map_err(read)?;
     if !metadata.is_file() {
         return Err(refusal(RefusalCode::Invalid, "this is not a regular file"));
@@ -287,7 +328,8 @@ fn identity(channel: &mut Channel, dir: &Path) -> Result<(), Refusal> {
         };
         for file in &put.files {
             let target = dir.join(OsStr::new(file.name.as_str()));
-            let mut new = Replacement::new(&target).map_err(write)?;
+            let place = open_folder(&target, false).map_err(write)?;
+            let mut new = Replacement::new(place).map_err(write)?;
             new.file
                 .write_all(file.content.expose().as_bytes())
                 .map_err(write)?;

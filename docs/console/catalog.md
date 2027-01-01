@@ -44,40 +44,43 @@ for example `main.sales.orders`.
   <img src="../assets/console/catalog/table-light.png" alt="The page of the table samples.tpch.customer on its Columns tab, with the name and type of eight columns. The other tabs are Sample, Details, History, Branches and Grants.">
 </picture>
 
-An object opens on these tabs. Each kind of object has only the tabs that apply to it.
+### The page of a table or a view
+
+A table or a view opens on its columns. Above them stand how many rows it has, when it last changed, and its comment.
+**Query** opens a new query with the object's name in it. The link above the name leads back to the schema.
 
 | Tab | For | What it shows |
 |---|---|---|
-| Files | volumes | The files and folders, see [Files in a volume](#files-in-a-volume) |
-| Overview | every object | The main facts, who certified it, its comment, and what it is connected to, see [Overview](#overview) |
-| Definition | metric views, views, functions | What the object is made of, see [Metric views](#metric-views) and [Views and functions](#views-and-functions) |
-| Columns | tables, views, metric views | Name, type, whether nulls are allowed, and the comment. "masked for you" marks a column whose values you do not see as stored. With 12 columns or more, **Find a column** searches names, types and comments |
-| Sample data | tables, views | A few rows. The sample runs on a compute you may use; if that compute is stopped, sampling starts it, and it is billed while it runs |
-| History | tables | Each commit, newest first: what was done, by whom, and the snapshot |
-| Health | tables | A grade for the state of the table's files, and the reasons for it, see [Table health](#table-health) |
-| Branches | managed Iceberg tables | The branches of this table, see [Branches](#branches) |
-| Lineage | tables, views, metric views | What the object is made from and what is made from it, see [Lineage](#lineage) |
-| Access | every object | Who has access, see [Give access](#give-access) |
-| Details | every object | What is recorded about the object |
+| Columns | tables, views | Name, type and comment, "not null" where nulls are not allowed, and "masked for you" where you do not see the values as stored. With 12 columns or more, **Find a column** searches names, types and comments |
+| Data | tables, views | The first 100 rows. A compute you may use reads them. If that compute is stopped, the tab asks before it starts it, because it is billed while it runs |
+| Definition | views | The SQL, see [Views and functions](#views-and-functions) |
+| History | tables | What changed, when and by whom, newest first; below it how the table grew |
+| Lineage | tables, views | What the object comes from and what uses it, see [Lineage](#lineage) |
+| Access | tables, views | Who has access, see [Give access](#give-access) |
 
-You can edit an object's comment if you own the object or have `MANAGE` on it. If someone else changed the object
-while you were typing, the console says "Changed since you opened it" and does not overwrite their change.
+The menu **…** beside the name has the rest:
 
-### Overview
+- **Share**, if you have `MANAGE`, **Copy link** and **Copy name**.
+- **Edit comment**, if you own the object or have `MANAGE` on it. If someone else changed the object while you were
+  typing, the console says "Changed since you opened it" and does not overwrite their change.
+- **Health**, for tables, see [Table health](#table-health), and **Branches**, for managed Iceberg tables, see
+  [Branches](#branches).
+- **Details**: rows, size, owner, whether you can read the data or only see that the object exists, the format and where
+  the files are. If the number of rows or the size is not known, it says "Unknown" and why.
+- **Rename** and **Drop**.
 
-An object opens on **Overview**; a volume opens on **Files**. It shows:
+### The pages of other objects
 
-- **Rows** and **Size** of a table, as its last commit recorded them. If one is not known, the page says "Unknown" and
-  why.
-- **Updated**: the later of the last change to the object and the last commit.
-- **Owner**, and under **You can** whether you can read the data or only see that the object exists.
-- The comment, and a few sample rows once you ask for them.
-- **Connected**: the schema, what a metric view reads from, the last change and who has access.
+A volume opens on **Files**, see [Files in a volume](#files-in-a-volume). A metric view, a function and the other kinds
+open on **Overview**, with the owner, the comment and what the object is connected to: its schema, what a metric view
+reads from, and who has access. **Definition** says what a metric view or a function is made of, see
+[Metric views](#metric-views) and [Views and functions](#views-and-functions). A metric view also has **Columns** and
+**Lineage**. **Access** and **Details** are tabs of their own.
 
 ### Certified and deprecated
 
 A table, view, materialized view or streaming table can carry a mark that tells people whether to rely on it. The mark
-is shown beside the name, and **Overview** says who set it, when and why.
+is shown beside the name, and the page says who set it, when and why.
 
 | Mark | Meaning |
 |---|---|
@@ -110,14 +113,15 @@ measures there are. To query the metric view, you also need access to read its s
 
 ### Lineage
 
-The **Lineage** tab shows the objects this one is made from and the objects made from it, as a graph and as a table
-with the same content. Choose **+** on a card to see one step more. On a phone only the table is shown.
+The **Lineage** tab has two lists: **Comes from**, the objects this one is made from, and **Used by**, the objects that
+use it. **Whole picture** opens a graph of three steps each way, and a table with the same content. Choose **+** on a card
+to see one step more. On a phone only the table is shown.
 
 - The tab names what is recorded, such as notebooks and SQL, and since when, and what is not recorded. An object with no
   lineage may still be in use by something that is not recorded.
-- You see only objects you may see. A connection that runs through others says "Through objects you cannot see".
-- **Used by** lists the views whose stored definition reads the object, with the time of the oldest analysis shown. It
-  comes from the definitions, not from what has run. It names the views that are not fully analysed, and what is not
+- You see only objects you may see. A connection that runs through others says "through objects you cannot see".
+- **Used by** lists the views whose stored definition reads the object, with the time of the oldest analysis shown, and
+  then the other objects that were seen to be made from it. It names the views that are not fully analysed, and what is not
   looked at: saved queries, dashboards, jobs, single queries, Python tasks and clients outside the platform.
 - **Check a change** lists what dropping or renaming the object, or dropping one of its columns, would affect. It
   changes nothing. Lineage is recorded for whole objects, so the list for a column has everything that depends on the
@@ -171,13 +175,13 @@ password itself is never shown.
 
 ### Go back to an earlier snapshot
 
-On **History**, choose **Restore…** next to a commit. The console gives you the statement to run in the SQL editor;
+On **History**, choose **Restore…** next to an earlier change. The console gives you the statement to run in the SQL editor;
 it does not run it. A restore is a new commit, so you can undo it the same way.
 
 ### Table health
 
-A table that is written often collects small files, delete files and old snapshots, and reads get slower. The
-**Health** tab shows how far that has gone:
+A table that is written often collects small files, delete files and old snapshots, and reads get slower. **Health**, in
+the table's menu, shows how far that has gone:
 
 - **Grade** and **Score**: A (very good) to F (very poor), from a score of 0 to 100. Each check with a warning takes 8
   off the score, and each critical one takes 20 off.
