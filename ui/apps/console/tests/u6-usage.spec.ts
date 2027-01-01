@@ -8,7 +8,7 @@ const overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_BUDGETS },
 };
 pageGates([
-  { path: "/w/acme/usage", ready: "Usage", controls: 24, part: 'a[href$="/budgets/bud_all"]', overrides },
+  { path: "/w/acme/usage", ready: "Usage", controls: 25, part: 'a[href$="/budgets/bud_all"]', overrides },
   {
     path: "/w/acme/usage/budgets/bud_nightly",
     ready: "Nightly project",
