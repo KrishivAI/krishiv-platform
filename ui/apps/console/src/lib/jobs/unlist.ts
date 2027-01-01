@@ -3,6 +3,7 @@
 // What a job or run that is gone leaves behind in the lists. Loaded only when a read says so (`orGone` in `one.ts`).
 import type { Query, QueryClient } from "@tanstack/svelte-query";
 import { jobKeys } from "#lib/jobs/keys.ts";
+import { againGone } from "./refused.ts";
 import type { Job } from "./model.ts";
 
 export { forgetAll } from "./refused.ts";
@@ -19,6 +20,7 @@ type Kept = Listed[] | { pages: { items: Listed[] }[] } | { fires: Listed[] };
  *  read by its other address, its id or a name, is not shown from before either; one on its way for the first time may
  *  be that job, so it is sent anew. */
 export async function unlist(client: QueryClient, ws: string, at: string, id: string | undefined): Promise<void> {
+  againGone(client, jobKeys.eachJob(ws));
   void client.resetQueries({
     queryKey: jobKeys.eachJob(ws),
     predicate: (q) => {

@@ -6,7 +6,8 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/tokens.ts";
-  import { MY_TOKENS, TOKEN_EVENTS } from "#lib/tokens/model.ts";
+  import { TOKEN_EVENTS } from "#lib/tokens/model.ts";
+  import { MY_TOKENS } from "#lib/tokens/sources.ts";
   import Tokens from "#lib/tokens/Tokens.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";

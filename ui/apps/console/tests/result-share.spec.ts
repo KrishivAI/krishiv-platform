@@ -294,7 +294,7 @@ const at = (value: boolean, version: number) => ({
 async function openSettings(page: Page, overrides: Overrides = {}) {
   await runningClock(page);
   const stubs = await stubApi(page, overrides);
-  await page.goto("/w/acme/settings");
+  await page.goto("/w/acme/settings/general");
   await stubs.settled();
   return { stubs, panel: page.getByRole("region", { name: "Result sharing" }) };
 }

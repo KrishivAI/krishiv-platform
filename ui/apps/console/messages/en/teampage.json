@@ -1,0 +1,20 @@
+{
+  "giveAccess": "Give access",
+  "about": "Role of the team",
+  "role": "Role",
+  "roleIn": "Role in {workspace}",
+  "change": "Change",
+  "changeRole": "Change role",
+  "changeRoleIn": "Change role in {workspace}",
+  "viewer": "Viewer: everyone in it reads what is shared with the team",
+  "operator": "Operator: everyone in it adds data and runs jobs",
+  "admin": "Admin: everyone in it manages people and settings",
+  "none": "No role yet",
+  "canUse": "Can use",
+  "canUseRow": "See what the team can use",
+  "canUseIn": "In {workspace}",
+  "canUseLine": "Tables, computes and dashboards, and why",
+  "given": "{name} can use {data} now.",
+  "roleSaved": "{name} has a new role: {role}.",
+  "roleSavedIn": "{name} has a new role in {workspace}: {role}."
+}

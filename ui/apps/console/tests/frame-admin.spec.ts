@@ -8,32 +8,19 @@ import { fitsEverywhere } from "./widths";
 test.describe("the organization's settings", () => {
   const NOT_ADMIN: Overrides = { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } };
 
-  test("/org is the Overview for an organization administrator, under the settings' menu", async ({ page }) => {
+  test("/org is the Overview for an organization administrator, with Settings marked", async ({ page }) => {
     await stubApi(page);
     await page.goto("/org");
     await expect(page).toHaveURL(/\/org$/);
     await expect(page).toHaveTitle("Overview · Settings · Krishiv Console");
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Overview");
-    const nav = page.getByRole("navigation", { name: "Settings" });
-    await expect(nav.getByRole("link")).toHaveText([
-      "Overview",
-      "People",
-      "Teams",
-      "Service principals",
-      "Agents",
-      "Sign-in",
-      "Quotas",
-      "Audit",
-      "System health",
-      "General",
-      "Workspaces",
-      "Feature flags",
-    ]);
-    await expect(nav.getByRole("link", { name: "Overview" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("navigation", { name: "Settings", exact: true })).toHaveCount(0);
+    const menu = page.getByRole("navigation", { name: "Workspace", exact: true });
+    await expect(menu.getByRole("link", { name: "Settings" })).toHaveAttribute("aria-current", "page");
     const header = page.getByRole("banner");
     await expect(header.getByText("Acme Data", { exact: true })).toBeVisible();
-    // No search and no workspace: the button of the menu's section and the user menu only.
-    await expect(header.getByRole("button")).toHaveCount(2);
+    // No search, no workspace and no section of its own: the user menu only.
+    await expect(header.getByRole("button")).toHaveCount(1);
     await expect(header.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" })).toBeVisible();
   });
 
@@ -112,7 +99,7 @@ test.describe("the organization's settings", () => {
     await page.goto("/w/acme");
     await stubs.settled();
     await userMenu.click();
-    await expect(entry).toHaveAttribute("href", "/org");
+    await expect(entry).toHaveAttribute("href", "/w/acme/settings");
     Object.assign(overrides, NOT_ADMIN);
     await page.reload();
     await userMenu.click();

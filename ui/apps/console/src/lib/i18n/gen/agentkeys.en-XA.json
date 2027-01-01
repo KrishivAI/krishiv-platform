@@ -1,0 +1,22 @@
+{
+  "creating": "[Çréátîñg… ··]",
+  "newCredential": "[Ñéw çrédéñtîál ····]",
+  "credentialLifetime": "[Éxpîréš áftér ····]",
+  "credentialCreate": "[Çréáté çrédéñtîál ·····]",
+  "credentialFailed": "[Thé çrédéñtîál wáš ñöt çréátéd. {reason} ··············]",
+  "credentialMax": {
+    "one": "[Yöür ádmîñ állöwš çrédéñtîálš öf üp tö {count} dáý. ···················]",
+    "other": "[Yöür ádmîñ állöwš çrédéñtîálš öf üp tö {count} dáýš. ···················]"
+  },
+  "credentialMade": "[Thé çrédéñtîál îš çréátéd. Çöpý thé šéçrét ñöw. Ît îš šhöwñ öñlý öñçé. ··························]",
+  "clientId": "[Çlîéñt ÎD ··]",
+  "clientSecret": "[Çlîéñt šéçrét ····]",
+  "done": "[Döñé ·]",
+  "credentialDelete": "[Délété ·]",
+  "credentialDeleteTitle": "[Délété thîš çrédéñtîál? ········]",
+  "credentialDeleteBody": "[{id} gétš ñö ñéw tökéñš. Å tökéñ ît álréádý îššüéd wörkš üñtîl ît éxpîréš, wîthîñ mîñütéš. Šüšpéñdîñg thé ágéñt éñdš thöšé tökéñš töö, büt á çömpüté máý štîll táké öñé ît álréádý höldš för á féw mîñütéš. ················································································]",
+  "credentialDeleted": "[Thé çrédéñtîál {id} îš délétéd. ···········]",
+  "credentialDeleteFailed": "[Thé çrédéñtîál wáš ñöt délétéd. {reason} ··············]",
+  "noCredentials": "[Çrédéñtîál ··]",
+  "noCredentialsBody": "[Ñöt mádé ýét ···]"
+}

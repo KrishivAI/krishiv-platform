@@ -1,0 +1,7 @@
+{
+  "you": "{name} (you)",
+  "signedIn": "signed in {when}",
+  "neverSignedIn": "has not signed in yet",
+  "needsReset": "needs a new sign-in",
+  "lead": "{email}, {seen}"
+}

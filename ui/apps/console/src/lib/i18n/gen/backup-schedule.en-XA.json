@@ -1,0 +1,15 @@
+{
+  "nextAt": "[Ñéxt báçküp: {time}. ······]",
+  "nextLate": "[Å báçküp wáš düé át {time}. Ît îš mádé whéñ thé báçküp wörkér rüñš ágáîñ. ····························]",
+  "off": "[Ñö báçküp îš mádé öñ á šçhédülé. “Báçk üp ñöw” štîll wörkš. ······················]",
+  "cronMissing": "[Wrîté whéñ báçküpš áré mádé, för éxámplé “0 2 * * *”. ····················]",
+  "zone": "[Tîmé zöñé ··]",
+  "keepHelp": "[Fröm 1 tö 90. Öldér báçküpš áré délétéd, büt ñöñé thát îš ýöüñgér tháñ šévéñ dáýš, áñd á löwér ñümbér tákéš éfféçt áftér šévéñ dáýš. Báçküpš mádé béföré áñ üpgrádé áré ñöt çöüñtéd. ······································································]",
+  "keepInvalid": "[Wrîté á whölé ñümbér fröm 1 tö 90. ············]",
+  "targetGone": "[{name} (ñö löñgér îñ thé höšt'š šéttîñgš) ···············]",
+  "targetHelp": "[Thîš îñštáll'š öbjéçt štöré prötéçtš ágáîñšt á mîštáké ör á bád üpgrádé, ñöt ágáîñšt löšîñg thé máçhîñé. Möré pláçéš áré áddéd öñ thé höšt, îñ “plátförmd.töml”. ······························································]",
+  "sameMachine": "[Löšt îf thîš máçhîñé îš löšt. ··········]",
+  "save": "[Šávé ·]",
+  "scheduleTitle": "[Çháñgé thé šçhédülé ······]",
+  "repeat": "[Höw öftéñ ··]"
+}

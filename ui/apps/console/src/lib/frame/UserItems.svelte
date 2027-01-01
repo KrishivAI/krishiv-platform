@@ -38,7 +38,9 @@
 <a role="menuitem" href={consolePath("/me")} onclick={close}>{m.myProfile()}</a>
 <a role="menuitem" href={consolePath("/me/tokens")} onclick={close}>{m.myTokens()}</a>
 {#if me.data?.organization_admin}
-  <a role="menuitem" href={consolePath("/org")} onclick={close}>{m.areaOrganization()}</a>
+  <a role="menuitem" href={ws === undefined ? consolePath("/org") : `${base}/settings`} onclick={close}>
+    {m.areaOrganization()}
+  </a>
 {/if}
 <hr />
 {#if ONBOARDING_SERVED && ws !== undefined}

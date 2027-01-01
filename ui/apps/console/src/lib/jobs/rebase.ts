@@ -2,12 +2,34 @@
 // Copyright 2026 Krishiv AI
 // An edit put on the version someone else saved meanwhile. Loaded only when a save was refused for it.
 import * as m from "#lib/i18n/gen/jobs-rebase.ts";
-import type { JobFormValues, TaskValues } from "./form.ts";
+import { definitionOf, emptyJobForm, listFrom, named, type JobFormValues, type TaskValues } from "./form.ts";
 import type { Job } from "./model";
 import { jobForm } from "./saved.ts";
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const among = (all: readonly unknown[], x: unknown) => all.some((o) => same(o, x));
+
+/** The form as a save sends it: blanks around a text and empty statement boxes do not count, so they are no change. */
+const asSent = (v: JobFormValues): JobFormValues => ({
+  ...v,
+  name: v.name.trim(),
+  tasks: v.tasks.map((t) => ({
+    ...t,
+    statements: t.statements
+      .map((s) => s.trim())
+      .filter((s, i, all) => s !== "" || (i === 0 && all.every((o) => o === ""))),
+    file: t.file.trim(),
+    expression: t.expression.trim(),
+    job: t.job.trim(),
+    retries: t.retries.trim(),
+    backoff: t.backoff.trim(),
+    timeoutMin: t.timeoutMin.trim(),
+  })),
+  triggers: v.triggers.map((t) => ({ ...t, expression: t.expression.trim() })),
+  parameters: v.parameters.map((p) => ({ ...p, name: p.name.trim() })),
+  timeoutMin: v.timeoutMin.trim(),
+  compute: v.compute.trim(),
+});
 
 /** `mine` with what is in it as in `was` taken from `now`. */
 function follow<T extends object>(mine: T, was: T, now: T, but: readonly (keyof T)[] = []): T {
@@ -21,11 +43,14 @@ function follow<T extends object>(mine: T, was: T, now: T, but: readonly (keyof 
  *  person changed is theirs, and the rest, also what the form does not show, is as that version has it. Of the steps,
  *  schedules and parameters, those the other person added come along and those they removed go, unless changed here.
  *  `said` is for the person: that someone saved meanwhile, and which steps may be one and the same. */
-export function rebase(v: JobFormValues, before: Job, fresh: Job): { values: JobFormValues; said: string } {
-  const was = jobForm(before);
-  const now = jobForm(fresh);
-  const to = renames(was.tasks, now.tasks);
-  const { tasks, twins } = steps(taken(v.tasks, to), renamed(was.tasks, to), now.tasks);
+export function rebase(typed: JobFormValues, before: Job, fresh: Job): { values: JobFormValues; said: string } {
+  const [v, was, now] = [typed, jobForm(before), jobForm(fresh)].map(asSent) as [
+    JobFormValues,
+    JobFormValues,
+    JobFormValues,
+  ];
+  const to = renames(v.tasks, was.tasks, now.tasks);
+  const { tasks, twins, added, free } = steps(taken(v.tasks, to), renamed(was.tasks, to), now.tasks);
   return {
     values: {
       ...follow(v, was, now),
@@ -33,12 +58,24 @@ export function rebase(v: JobFormValues, before: Job, fresh: Job): { values: Job
       triggers: schedules(v.triggers, was.triggers, now.triggers),
       parameters: parameters(v.parameters, was.parameters, now.parameters),
     },
-    said: [m.conflict({ current: fresh.current_version }), ...twins.map((t) => m.twins(t))].join(" "),
+    said: [
+      m.conflict({ current: fresh.current_version }),
+      ...twins.map((t) => m.twins(t)),
+      ...added.map((t) => m.added(t)),
+      ...free.map((t) => m.free(t)),
+    ].join(" "),
   };
 }
 
 const saved = (all: readonly TaskValues[], key: string | undefined) =>
   key === undefined ? undefined : all.find((t) => t.saved?.key === key);
+
+type Saved = TaskValues["saved"];
+/** `of` with the step a loop's list comes from by the name `name` gives it. */
+const sourced = <S extends Saved>(of: S, name: (up: string) => string): S => {
+  const from = listFrom(of);
+  return from ? { ...of, items: { ...from, task: name(from.task) } } : of;
+};
 /** A step without its name and without what it follows. */
 const own = (t: TaskValues) => ({
   ...t,
@@ -46,36 +83,53 @@ const own = (t: TaskValues) => ({
   known: "",
   after: [],
   when: undefined,
-  saved: { ...t.saved, key: "" },
+  saved: { ...sourced(t.saved, () => ""), key: "" },
 });
+/** What a step does and after which ends of those before it, as it is sent: also one typed here, which has nothing
+ *  saved. */
+const does = (t: TaskValues) => [
+  definitionOf({ ...emptyJobForm(), tasks: [{ ...t, key: "", after: [] }] }).tasks,
+  t.saved?.run_if ?? "all_succeeded",
+];
 
 type Names = ReadonlyMap<string, string>;
-/** What a step follows, by the names of `to`. */
-const linked = ({ after, when }: TaskValues, to: Names) => ({
+/** What a step follows and what its condition reads, by the names of `to`. */
+const linked = ({ after, when, expression }: TaskValues, to: Names) => ({
+  expression: named(expression, (up) => to.get(up) ?? up),
   after: after.map((up) => to.get(up) ?? up),
   ...(when ? { when: Object.fromEntries(Object.entries(when).map(([up, on]) => [to.get(up) ?? up, on])) } : {}),
 });
 const renamed = (all: TaskValues[], to: Names): TaskValues[] =>
   all.map((t) => {
     const key = to.get(t.key) ?? t.key;
-    return { ...t, ...linked(t, to), key, known: key, saved: { ...t.saved, key } };
+    return { ...t, ...linked(t, to), key, known: key, saved: { ...sourced(t.saved, (up) => to.get(up) ?? up), key } };
   });
 
 /** The steps the other person gave a new name, by their old one. A name is all that tells a step, so one that is gone
- *  and a new one are the same when they do the same after the same steps, or when no others do the same. */
-function renames(was: TaskValues[], now: TaskValues[]): Names {
+ *  and a new one are the same when they do the same after the same steps, or when no others do the same. One that was
+ *  given the same new name here, and does the same by now, is the same too, whatever both changed. */
+function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
   const to = new Map<string, string>();
+  for (const a of was) {
+    const t = saved(v, a.key);
+    const b = t && saved(now, t.key.trim());
+    if (b && !saved(now, a.key) && !saved(was, b.key) && ![...to.values()].includes(b.key) && same(does(t), does(b)))
+      to.set(a.key, b.key);
+  }
   const gone = () => was.filter((a) => !to.has(a.key) && !saved(now, a.key));
   const added = () => now.filter((b) => !saved(was, b.key) && ![...to.values()].includes(b.key));
   const find = (): [TaskValues, TaskValues] | undefined => {
     const pairs = gone().flatMap((a) =>
       added()
-        .filter((b) => same(own(a), own(b)))
+        .filter((b) => same(own({ ...a, ...linked(a, to) }), own(b)))
         .map((b): [TaskValues, TaskValues] => [a, b]),
     );
     return (
-      pairs.find(([a, b]) => same(linked(a, to), linked(b, new Map()))) ??
-      pairs.find(([a, b]) => pairs.every((p) => (p[0] === a) === (p[1] === b)))
+      pairs.find(
+        ([a, b]) =>
+          same(linked(a, to), linked(b, new Map())) &&
+          same(sourced(a.saved, (up) => to.get(up) ?? up)?.items, b.saved?.items),
+      ) ?? pairs.find(([a, b]) => pairs.every((p) => (p[0] === a) === (p[1] === b)))
     );
   };
   for (let pair = find(); pair; pair = find()) to.set(pair[0].key, pair[1].key);
@@ -100,36 +154,59 @@ function taken(v: TaskValues[], to: Names): TaskValues[] {
     ...t,
     ...linked(t, here),
     ...(here.has(t.known) ? { key: here.get(t.known) ?? "", known: here.get(t.known) ?? "" } : {}),
-    ...(t.saved ? { saved: { ...t.saved, key: to.get(t.saved.key) ?? t.saved.key } } : {}),
+    ...(t.saved
+      ? { saved: { ...sourced(t.saved, (up) => here.get(up) ?? up), key: to.get(t.saved.key) ?? t.saved.key } }
+      : {}),
   }));
 }
 
 /** The steps, and those (`twins`) that the other person took out and that stay for what was changed here, each with
- *  their new ones of its kind: it may be one of them, renamed and changed. */
+ *  their new ones of its kind: it may be one of them, renamed and changed. A step that both added alike, by one name, is
+ *  one step; `added` are theirs that got another name, as a step here has it. `free` are those that ran on one branch
+ *  of a step that is no condition any more. */
 function steps(
-  v: TaskValues[],
+  typed: TaskValues[],
   was: TaskValues[],
   now: TaskValues[],
-): { tasks: TaskValues[]; twins: { step: string; others: string }[] } {
+): {
+  tasks: TaskValues[];
+  twins: { step: string; others: string }[];
+  added: { step: string; other: string }[];
+  free: { step: string; up: string }[];
+} {
+  const first = new Map(typed.flatMap((t) => (t.saved ? [[t.saved.key, t.known]] : [])));
+  const v = typed.map((t, i) => {
+    const key = t.key.trim();
+    const b = t.saved || saved(was, key) ? undefined : saved(now, key);
+    const once = typed.findIndex((o) => o.key.trim() === key) === i;
+    if (!b || !once) return t;
+    const theirs = { ...b, ...linked(b, first) };
+    return same([does(t), t.when], [does(theirs), theirs.when]) ? { ...t, saved: b.saved } : t;
+  });
   // The names the steps have here, by the key each was saved with.
   const names = new Map(v.flatMap((t) => (t.saved ? [[t.saved.key, t.known]] : [])));
   const here = (key: string) => names.get(key) ?? "";
   const branches = (when: TaskValues["when"] = {}) =>
     Object.fromEntries(Object.entries(when).map(([up, on]) => [here(up), on]));
+  const reads = (t: TaskValues) => ({ expression: named(t.expression, (up) => here(up) || up) });
   const links = ({ after, when }: TaskValues) => ({
     after: after.map(here),
     ...(when ? { when: branches(when) } : {}),
   });
+  const savedAs = (b: TaskValues) => sourced(b.saved, (up) => here(up) || up);
   /** What `t` follows: as they have it, without what was taken out here and with what was put in here. The form shows no
-   *  branch, so each is theirs. */
+   *  branch, so each is theirs, but for one that a step kept from before the last conflict (`kept`) has. */
   const follows = (t: TaskValues, a: TaskValues, b: TaskValues) => {
     const theirs = b.after.filter((up) => !a.after.includes(up) || t.after.includes(here(up))).map(here);
     const mine = t.after.filter((up) => !a.after.some((k) => here(k) === up));
     const all = b.after.map(here);
-    const when = {
-      ...Object.fromEntries(Object.entries(t.when ?? {}).filter(([up]) => mine.includes(up) && !all.includes(up))),
-      ...branches(b.when),
-    };
+    const [on, by] = [branches(a.when), branches(b.when)];
+    const when: Record<string, boolean> = {};
+    for (const up of Object.keys({ ...by, ...t.when })) {
+      const ours = t.after.includes(up) && (!all.includes(up) || t.when?.[up] !== on[up]);
+      const is = (ours ? t.when : by)?.[up];
+      if (is !== undefined) when[up] = is;
+    }
     return { after: [...new Set([...theirs, ...mine])], ...(Object.keys(when).length > 0 ? { when } : {}) };
   };
 
@@ -140,7 +217,11 @@ function steps(
     more.add(t);
     const key = t.saved?.key ?? t.key;
     let name = key;
-    for (let n = 2; v.some((o) => o.known === name || o.key.trim() === name); n++) name = `${key.slice(0, 60)}_${n}`;
+    // Free here, and not the name of another one of theirs: that one may come after this one.
+    const used = () =>
+      v.some((o) => o.known === name || o.key.trim() === name) ||
+      (name !== key && (saved(now, name) !== undefined || [...names.values()].includes(name)));
+    for (let n = 2; used(); n++) name = `${key.slice(0, 60)}_${n}`;
     names.set(key, name);
     bring(t.after);
   };
@@ -150,25 +231,42 @@ function steps(
       if (other && !saved(v, up)) add(other);
     }
   };
-  for (const t of now) if (!saved(was, t.key)) add(t);
+  for (const t of now) if (!saved(was, t.key) && !saved(v, t.key)) add(t);
+  /** Of another kind by now and changed here: the step from here stays whole, also what it follows and on which branch,
+   *  since theirs was set for another step. */
+  const kept = (t: TaskValues, a: TaskValues, b: TaskValues) =>
+    a.kind !== b.kind && !same(own(t), own({ ...a, ...reads(a) }));
   for (const t of v) {
     const a = saved(was, t.saved?.key);
     const b = saved(now, t.saved?.key);
-    if (a && b) bring(b.after.filter((up) => !a.after.includes(up)));
+    if (b && !(a && kept(t, a, b))) bring(b.after.filter((up) => !a?.after.includes(up)));
   }
 
   const merged = v.map((t) => {
     const a = saved(was, t.saved?.key);
     const b = saved(now, t.saved?.key);
+    // Added by both alike: it follows what either put it behind.
+    if (!a && b) {
+      const theirs = links(b);
+      const when = { ...t.when, ...theirs.when };
+      const after = [...new Set([...t.after, ...theirs.after])];
+      return {
+        t: { ...t, saved: savedAs(b), after, ...(Object.keys(when).length > 0 ? { when } : {}) },
+        gone: false,
+      };
+    }
     if (!a || !b)
-      return { t, gone: !!a && t.key === a.key && same(own(t), own(a)) && same(t.after, a.after.map(here)) };
-    // Of another kind by now, its fields are not the ones that were changed.
-    const kept = a.kind !== b.kind && !same(own(t), own(a));
-    const out = kept
-      ? { ...t, saved: { ...t.saved, key: b.key, run_if: b.saved?.run_if } }
-      : follow(t, a, b, ["key", "known"]);
+      return {
+        t,
+        gone: !!a && t.key === a.key && same(own(t), own({ ...a, ...reads(a) })) && same(t.after, a.after.map(here)),
+      };
+    if (kept(t, a, b)) return { t, gone: false };
+    const out = follow(t, { ...a, ...reads(a) }, { ...b, ...reads(b) }, ["key", "known"]);
     delete out.when;
-    return { t: { ...out, ...follows(t, a, b) }, gone: false };
+    // The form changes nothing of what is saved with a step but the name of the one a loop's list comes from. What else
+    // differs is of a step kept at the last conflict (`kept`), and stays with it.
+    const held = t.saved && follow(t.saved, savedAs(a)!, savedAs(b)!);
+    return { t: { ...out, saved: held, ...follows(t, a, b) }, gone: false };
   });
   // One they removed stays while a step here follows it.
   for (let again = true; again;) {
@@ -188,26 +286,54 @@ function steps(
     const at = out.findLastIndex((o) => o.saved !== undefined && before.includes(o.saved.key));
     const name = here(t.key);
     // `links` has the branch, by the names here, whenever `t` has one.
-    out.splice(at + 1, 0, { ...t, ...links(t), key: name, known: name });
+    out.splice(at + 1, 0, { ...t, saved: savedAs(t), ...reads(t), ...links(t), key: name, known: name });
   });
   const twins = out.flatMap((t) => {
     if (!saved(was, t.saved?.key) || saved(now, t.saved?.key)) return [];
     const others = now.filter((b) => b.kind === t.kind && !saved(was, b.key)).map((b) => here(b.key));
     return others.length > 0 ? [{ step: t.key, others: others.join(", ") }] : [];
   });
-  return { tasks: out, twins };
+  const added = [...more].flatMap((t) =>
+    saved(was, t.key) || here(t.key) === t.key ? [] : [{ step: t.key, other: here(t.key) }],
+  );
+  // The server takes a branch only of a condition, and the form does not show it: without this it could not be saved.
+  const free: { step: string; up: string }[] = [];
+  const tasks = out.map((t) => {
+    const plain = (up: string) => out.some((o) => o.known === up && o.kind !== "condition");
+    const [off, on] = [true, false].map((is) => Object.entries(t.when ?? {}).filter(([up]) => plain(up) === is));
+    if (!off?.length) return t;
+    free.push(...off.filter(([up]) => t.after.includes(up)).map(([up]) => ({ step: t.key, up })));
+    const rest = { ...t };
+    delete rest.when;
+    return on?.length ? { ...rest, when: Object.fromEntries(on) } : rest;
+  });
+  return { tasks, twins, added, free };
 }
 
 /** A schedule has no name, so nothing says which one a new one was before: none of theirs is left out, also where this
- *  person changed or removed one that may have been the same. The form shows them all before the next Save. */
+ *  person changed or removed one that may have been the same. The form shows them all before the next Save. Their order
+ *  counts (the first one's time zone is a backfill's): it is theirs, unless it was changed here. */
 function schedules<T>(v: T[], was: T[], now: T[]): T[] {
-  const out = v.filter((t) => among(now, t) || !among(was, t));
+  // One changed here in its place is the one that was there, also where they moved it.
+  const old = v.map((t, i) => {
+    const o = was[i];
+    const changed = v.length === was.length && !among(was, t) && !among(v, o) && among(now, o);
+    return changed && was.findIndex((w) => same(w, o)) === i ? o : undefined;
+  });
+  const stands = v.map((t, i) => old[i] ?? t);
+  const shared = (all: T[]) => all.filter((t) => among(was, t) && among(now, t) && among(stands, t));
+  let out = stands.filter((t) => among(now, t) || !among(was, t));
+  if (same(shared(stands), shared(was))) {
+    const order = shared(now);
+    const last = out.findLastIndex((t) => among(was, t));
+    out = out.flatMap((t, i) => (among(was, t) ? order.splice(0, i === last ? order.length : 1) : [t]));
+  }
   // Each of theirs behind the one it stands behind there.
   now.forEach((t, i) => {
-    if (among(was, t) || among(out, t)) return;
+    if (among(was, t) || among(out, t) || among(v, t)) return;
     out.splice(out.findLastIndex((o) => among(now.slice(0, i), o)) + 1, 0, t);
   });
-  return out;
+  return out.map((t) => v[old.findIndex((o) => o !== undefined && same(o, t))] ?? t);
 }
 
 function parameters<T extends { name: string }>(v: T[], was: T[], now: T[]): T[] {

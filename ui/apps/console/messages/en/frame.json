@@ -16,8 +16,6 @@
   "newJob": "Job",
   "newDashboard": "Dashboard",
   "newAlert": "Alert",
-  "groupOperate": "Running",
-  "groupPeople": "Access",
   "workspaceChoose": "{ws}. Change workspace",
   "waiting": {
     "one": "{count} request waiting",
@@ -57,6 +55,7 @@
   "menuAudit": "Audit",
   "menuUsage": "Usage",
   "menuSettings": "Settings",
+  "menuGeneral": "General settings",
   "menuMore": "More",
   "helpAbout": "Help: {topic}",
   "learnMore": "Learn more",

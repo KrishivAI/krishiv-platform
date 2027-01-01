@@ -501,15 +501,6 @@ code {
   color: var(--text);
   font-weight: 600;
 }
-.k-links .grp {
-  margin-top: var(--space-4);
-  padding: var(--space-1) var(--space-2);
-  color: var(--muted);
-  font-size: 13px;
-}
-.k-links .grp:first-child {
-  margin-top: 0;
-}
 .k-main {
   grid-area: main;
   min-width: 0;
@@ -532,9 +523,27 @@ code {
 .k-part {
   margin-top: var(--space-8);
 }
-.k-part > h2 {
-  margin-bottom: var(--space-3);
+.k-part > h2,
+.k-part-head > h2 {
   font: var(--t-section);
+}
+.k-part > h2,
+.k-part-head {
+  margin-bottom: var(--space-3);
+}
+/* The heading with the part's one button at its right. The button does not make the line higher. */
+.k-part-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.k-part-head > .k-btn {
+  margin-block: -6px;
+}
+/* Its words end where the rows under it end. */
+.k-part-head > .k-btn--ghost:last-child {
+  margin-right: -13px;
 }
 /* Text lines stay readable however wide the page is; a callout is a box, as wide as its neighbours. */
 .k-main p:where(:not(.k-callout)) {
@@ -817,7 +826,9 @@ code {
   .k-page-head .actions:not(.actions--bar) > :last-child:has(> .k-btn--icon) {
     margin-right: -13px;
   }
-  .k-page-head .actions--bar {
+  :is(.k-page-head, form) .actions--bar {
+    display: flex;
+    gap: var(--space-2);
     position: fixed;
     inset: auto 0 var(--bar-b);
     z-index: var(--z-sticky);
@@ -826,7 +837,7 @@ code {
     border-top: 1px solid var(--border);
     background: var(--bg);
   }
-  .k-page-head .actions--bar > .k-btn {
+  :is(.k-page-head, form) .actions--bar > .k-btn {
     flex: 1;
     justify-content: center;
     min-height: 44px;
@@ -1051,12 +1062,42 @@ code {
   flex-wrap: wrap;
   gap: 4px 16px;
 }
+/* Choices with a line each: one below the other, the whole width of the form. */
+.k-radios--lines {
+  display: block;
+  border-top: 1px solid var(--border);
+}
+.k-radios--lines .k-check {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  padding: var(--space-2) 0;
+  border-bottom: 1px solid var(--border);
+}
+.k-radios--lines .k-check input {
+  flex: none;
+  margin-top: 1px;
+}
+.k-radios--lines b {
+  display: block;
+  font: var(--t-ui);
+  font-weight: 600;
+}
+.k-radios--lines .line {
+  display: block;
+  color: var(--muted);
+}
 /* On a touch screen each choice is a full target. */
 @media (pointer: coarse), (max-width: 767px) {
   .k-radios .k-check {
     min-height: 44px;
     display: inline-flex;
     align-items: center;
+  }
+  .k-radios--lines .k-check {
+    display: flex;
+    align-items: flex-start;
+    padding: var(--space-3) 0;
   }
 }
 /* The save bar of a page of settings (SaveBar.svelte). */
@@ -2216,6 +2257,11 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   border-top: 1px solid var(--border);
   list-style: none;
 }
+/* Right under a row of tabs, whose line is the list's upper one. */
+.k-list--tabs {
+  margin-top: calc(var(--space-4) * -1);
+  border-top: 0;
+}
 .k-item {
   position: relative;
   display: flex;
@@ -2235,6 +2281,9 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 }
 .k-item .ic.warn {
   color: var(--warn);
+}
+.k-item .k-avatar {
+  border-color: var(--border);
 }
 .k-item .txt {
   display: grid;
@@ -2281,6 +2330,12 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* Where a row's line is the answer, all of it is shown: it wraps where the window has no room. */
+.k-list--facts .line {
+  overflow: visible;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
 .k-item .end {
   flex: none;
   color: var(--text-2);
@@ -2302,6 +2357,15 @@ dialog .k-list {
 }
 dialog .sub + .k-list {
   margin-top: var(--space-3);
+}
+/* The words of a button without a border end where the row ends. */
+.k-item div.end > .k-btn--ghost:last-child {
+  margin-right: -13px;
+}
+.k-item--open {
+  margin-inline: calc(-1 * var(--space-3));
+  padding-inline: var(--space-3);
+  background: var(--surface-2);
 }
 /* In a wide window the line stands beside the name, so that the eye does not cross an empty middle. */
 @container (min-width: 1500px) {
@@ -2996,4 +3060,94 @@ progress.k-heat::-webkit-progress-value {
 }
 .sh-rows {
   margin-block: var(--space-4);
+}
+
+/* The window of a form (FormDialog.svelte with `look`): in the middle of the page; on a phone it is the page, and a
+   small one stands at the bottom, within reach of the thumb. */
+.k-window {
+  width: min(560px, calc(100% - 2 * var(--space-4)));
+  max-height: calc(100dvh - 2 * var(--space-4));
+  margin: auto;
+  padding: 0;
+  color: var(--text);
+  background: var(--bg);
+  border-color: var(--border);
+}
+.k-window[open],
+.k-window form {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.k-window form {
+  flex: 1;
+}
+.k-window::backdrop {
+  background: var(--scrim);
+}
+.k-window header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-4) var(--space-4) var(--space-2) var(--space-6);
+}
+.k-window header h2 {
+  min-width: 0;
+  font: 600 20px/28px var(--font-display);
+  overflow-wrap: anywhere;
+}
+.k-window .body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-2) var(--space-6) var(--space-4);
+  overflow-y: auto;
+}
+.k-window .notice {
+  padding: 0 var(--space-6) var(--space-3);
+}
+.k-window footer {
+  flex: none;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6) var(--space-4);
+}
+@media (max-width: 767px) {
+  .k-window {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+  .k-window header {
+    height: var(--topbar-h);
+    padding: 0 var(--space-2) 0 var(--space-4);
+    border-bottom: 1px solid var(--border);
+  }
+  .k-window header h2 {
+    font-size: 18px;
+  }
+  .k-window .body {
+    padding: var(--space-4);
+  }
+  .k-window .notice {
+    padding: 0 var(--space-4) var(--space-3);
+  }
+  .k-window footer {
+    padding: var(--space-3) var(--space-4);
+  }
+  .k-window footer .k-btn {
+    flex: 1;
+    justify-content: center;
+    min-height: var(--ctl-h-touch);
+  }
+  .k-window--small {
+    height: auto;
+    max-height: 100dvh;
+    margin: auto 0 0;
+    border-radius: var(--radius-lg) var(--radius-lg) 0 0;
+  }
 }
