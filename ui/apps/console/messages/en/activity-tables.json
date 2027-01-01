@@ -1,0 +1,11 @@
+{
+  "late": "No new data, usually every {time}",
+  "lateOnly": "No new data, later than usual",
+  "drop": "Went from {before} to {after} rows",
+  "dropOnly": "Lost more than half of its rows",
+  "small": "{rows} new rows, usually {usual}",
+  "smallOnly": "Far fewer new rows than usual",
+  "over": "{line}. Now fine",
+  "hidden": "A table you cannot see",
+  "unnamed": "A table"
+}

@@ -1,0 +1,11 @@
+{
+  "late": "[Ñö ñéw dátá, üšüállý évérý {time} ············]",
+  "lateOnly": "[Ñö ñéw dátá, látér tháñ üšüál ··········]",
+  "drop": "[Wéñt fröm {before} tö {after} röwš ············]",
+  "dropOnly": "[Löšt möré tháñ hálf öf îtš röwš ···········]",
+  "small": "[{rows} ñéw röwš, üšüállý {usual} ···········]",
+  "smallOnly": "[Fár féwér ñéw röwš tháñ üšüál ··········]",
+  "over": "[{line}. Ñöw fîñé ·····]",
+  "hidden": "[Å táblé ýöü çáññöt šéé ·······]",
+  "unnamed": "[Å táblé ·]"
+}

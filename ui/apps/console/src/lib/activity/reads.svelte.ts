@@ -2,9 +2,16 @@
 // Copyright 2026 Krishiv AI
 // The reads of Activity: one for each kind of row, each only where the open tab lists that kind. What goes on now is
 // read again every few seconds; requests and proposals when one changes.
-import { createInfiniteQuery, createQuery, keepPreviousData, useQueryClient } from "@tanstack/svelte-query";
+import {
+  createInfiniteQuery,
+  createQueries,
+  createQuery,
+  keepPreviousData,
+  useQueryClient,
+} from "@tanstack/svelte-query";
 import { getLive } from "#lib/api/live.svelte.ts";
 import { alertsQuery } from "#lib/alerts/queries.ts";
+import { objectQuery } from "#lib/catalog/queries.ts";
 import { PROPOSAL_EVENTS, proposalsQuery } from "#lib/approvals/queries.ts";
 import { computesQuery } from "#lib/computes/queries.ts";
 import { isNotServed } from "#lib/frame/absence.ts";
@@ -28,6 +35,7 @@ import { REQUEST_EVENTS, requestsQuery } from "#lib/requests/queries.ts";
 import { capabilitiesQuery, meQuery } from "#lib/session.ts";
 import { alertRow, horizon, proposalRow, queryRow, requestRow, rowKey, runRow, type Source } from "./rows.ts";
 import { runsQuery } from "./runs-query.ts";
+import { eventsQuery, ofTable, tableRow, tablesOf } from "./table-alerts.ts";
 import type { ActivityTab, Asked } from "./tabs.ts";
 
 /** Pages read without being asked where the ones before hold no row to show, or are in no order of time. */
@@ -76,6 +84,11 @@ export function activityReads(
       q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : false,
   }));
   const alerts = createInfiniteQuery(() => ({ ...alertsQuery(o.ws, o.asked.mine), enabled: has("alerts") }));
+  // Krishiv's own findings on tables are nobody's: "Only mine" leaves them out.
+  const findsTables = $derived(has("alerts") && !o.asked.mine);
+  const events = createInfiniteQuery(() => ({ ...eventsQuery(o.ws), enabled: findsTables }));
+  const found = $derived(findsTables ? (events.data?.pages ?? []).flatMap((p) => p.items).filter(ofTable) : []);
+  const tables = createQueries(() => ({ queries: tablesOf(found).map((id) => objectQuery(o.ws, id)) }));
   const requests = createInfiniteQuery(() => ({ ...requestsQuery(o.ws), enabled: known && has("requests") }));
   const asksChanges = $derived(has("requests") && (caps.data?.menu.includes("approvals") ?? isNotServed(caps.error)));
   const proposals = createInfiniteQuery(() => ({ ...proposalsQuery(o.ws), enabled: known && asksChanges }));
@@ -109,6 +122,10 @@ export function activityReads(
         .filter((r) => o.tab === "alerts" || !r.quiet),
       more: false,
     },
+    tables: {
+      rows: found.map((e) => tableRow(e, tables.find((t) => t.data?.id === e.subject_id)?.data, o.ws, locale())),
+      more: found.length > 0 && events.hasNextPage,
+    },
     requests: {
       rows: all(has("requests"), requests).map((r) => requestRow(r, me.data?.id)),
       more: has("requests") && requests.hasNextPage,
@@ -136,6 +153,7 @@ export function activityReads(
   };
   $effect(() => readOn(ready, finished, endedQueries.length === 0));
   $effect(() => readOn(has("alerts"), alerts, true));
+  $effect(() => readOn(findsTables, events, found.length === 0));
   $effect(() => readOn(asksChanges, proposals, sources.proposals?.rows.length === 0));
 
   // A query that ends on its own leaves the live answer; read the ended ones again so it shows there.
@@ -153,6 +171,7 @@ export function activityReads(
     { id: "queries", on: ready && showsFinished(filters), list: finished, title: m.queriesFailed },
     { id: "runs", on: has("runs"), list: runs, title: m.runsFailed },
     { id: "alerts", on: has("alerts"), list: alerts, title: m.alertsFailed },
+    { id: "tables", on: findsTables, list: events, title: m.tablesFailed },
     { id: "requests", on: known && has("requests"), list: requests, title: m.requestsFailed },
     { id: "proposals", on: known && asksChanges, list: proposals, title: m.proposalsFailed },
   ]);

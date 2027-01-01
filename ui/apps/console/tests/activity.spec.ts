@@ -98,6 +98,42 @@ test("All puts queries, runs, alerts and requests together: what runs now, then 
   expect(heads.indexOf("Running now")).toBeLessThan(heads.indexOf("Today"));
 });
 
+test("what Krishiv found on the tables stands with the alerts, and leads to the table", async ({ page }) => {
+  await wide(page);
+  await open(page, "/w/acme/alerts", { ...alertPages(), ...may("alerts", "catalog") });
+  const today = region(page, "Today");
+  await expect(today.locator("li.k-item")).toContainText([
+    "Late orders",
+    "No new data, usually every 1 hour",
+    "Went from 48,200 to 1,150 rows",
+  ]);
+  const before = region(page, "Yesterday");
+  // A table the person may not see has no name and leads nowhere; one that is over says so.
+  const unseen = before.locator("li.k-item").filter({ hasText: "A table you cannot see" });
+  await expect(unseen).toContainText("No new data, later than usual");
+  await expect(unseen.locator("a, button")).toHaveCount(0);
+  await expect(before).toContainText("12 new rows, usually 2,000. Now fine");
+  // The alert's own event is no row: the alert has one.
+  await expect(row(page, "Late orders")).toHaveCount(1);
+  await page.getByLabel("Only problems").check();
+  await expect(row(page, "usually 2,000")).toHaveCount(0);
+  await expect(row(page, "Went from")).toHaveCount(1);
+  await row(page, "Went from").getByRole("link", { name: "parcels" }).click();
+  await expect(page).toHaveURL("/w/acme/catalog/main/sales/parcels");
+});
+
+test("Only mine leaves out what was found on tables, and a failed read keeps the alerts", async ({ page }) => {
+  await open(page, "/w/acme/alerts?owner=me", { ...alertPages(), ...may("alerts") });
+  await expect(row(page, "Late orders")).toBeVisible();
+  await expect(row(page, "No new data")).toHaveCount(0);
+
+  const events = `GET ${WS}/alert-events`;
+  const broken = { status: 500, json: { error: { code: "internal", message: "It broke." } } };
+  await open(page, "/w/acme/alerts", { ...alertPages(), ...may("alerts"), [events]: broken });
+  await expect(page.getByRole("heading", { name: "What was found on the tables could not be read" })).toBeVisible();
+  await expect(row(page, "Late orders")).toBeVisible();
+});
+
 test("Find and Only problems keep the rows that fit, and Show all brings the rest back", async ({ page }) => {
   await wide(page);
   await open(page, "/w/acme/queries");
