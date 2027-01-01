@@ -412,6 +412,22 @@ describe("versions whose answers come in another order than the server gave them
     expect(at(4)).toEqual({ number: 4, files: undefined });
   });
 
+  it("a failed one takes no files away that were asked for after the answer without them", async () => {
+    const { sent, client, at } = held();
+    const late = client.fetchQuery(versionQuery(WS, "pl_1", 3)).catch(() => "failed");
+    void client.fetchQuery(versionQuery(WS, "pl_1", 4));
+    // On its way all the time: it comes last and says nothing newer.
+    void client.fetchQuery(versionQuery(WS, "pl_1", 6));
+    await sent[1]?.(true);
+    await sent[0]?.(false);
+    void client.fetchQuery(versionQuery(WS, "pl_1", 5));
+    await sent[4]?.(true);
+    await sent[2]?.(true);
+    await sent[3]?.(503);
+    expect(await late).toBe("failed");
+    for (const number of [4, 5, 6]) expect(at(number)).toEqual({ number, files });
+  });
+
   it("one asked for after the other was answered counts at once", async () => {
     const { sent, client, at } = held();
     void client.fetchQuery(versionQuery(WS, "pl_1", 4));

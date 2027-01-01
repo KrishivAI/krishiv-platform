@@ -669,10 +669,7 @@ test.describe("the editor", () => {
     await expect(files(page).getByText("other.sql")).toBeVisible();
   });
 
-  test("opened again by a name whose lookup waits for the network, no text is opened either", async ({
-    page,
-    context,
-  }) => {
+  test("opened again by a name whose lookup waits in a hidden window, no text is opened either", async ({ page }) => {
     const other = { ...ORDERS, id: "pl_other", name: "orders_daily", current_version: 1 };
     const overrides: Overrides = {
       [`GET ${PIPELINES}/orders_daily`]: { json: ORDERS },
@@ -691,12 +688,17 @@ test.describe("the editor", () => {
     const first = page.waitForResponse((r) => new URL(r.url()).pathname === `${PIPELINES}/orders_daily`);
     await page.goBack();
     await first;
-    // Before the second try: that one waits until there is a connection.
-    await context.setOffline(true);
-    await page.evaluate(() => new Promise((r) => setTimeout(r, 3_000)));
+    // Before the second try: that one waits until the window is seen again, as it does without a connection.
+    await page.evaluate(() =>
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => "hidden" }),
+    );
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 2_000)));
     await expect(files(page)).toHaveCount(0);
     overrides[`GET ${PIPELINES}/orders_daily`] = { json: other };
-    await context.setOffline(false);
+    await page.evaluate(() => {
+      Reflect.deleteProperty(document, "visibilityState");
+      window.dispatchEvent(new Event("visibilitychange"));
+    });
     await expect(files(page).getByText("other.sql")).toBeVisible();
   });
 

@@ -131,22 +131,25 @@ export const versionsQuery = (ws: string, pipeline: string) => ({
 });
 
 /** What the last answer about a version of each pipeline said: whether its files may be read. `at` counts the answers. */
-const said = new WeakMap<QueryClient, Map<string, { at: number; files: boolean }>>();
+const said = new WeakMap<QueryClient, Map<string, { at: number; files: boolean; begun: number }>>();
 let answers = 0;
 
 /** One version; with its files when the person may change the pipeline. One that comes without them says that the person
  *  may not read them any more: the files of its other versions, read before, go too, and those are read again. Answers
  *  can come in another order than the server gave them: one that another contradicted on its way is asked for anew. When
- *  that fails, an answer without files counts. */
+ *  that fails, an answer without files counts, unless one asked for after it came with them. */
 export const versionQuery = (ws: string, pipeline: string, number: number) => ({
   queryKey: [...pipelinesKey(ws), pipeline, "version", number] as const,
   queryFn: async (of: { client: QueryClient; queryKey: readonly unknown[]; signal: AbortSignal }) => {
-    const last = said.get(of.client) ?? new Map<string, { at: number; files: boolean }>();
+    const last = said.get(of.client) ?? new Map<string, { at: number; files: boolean; begun: number }>();
     said.set(of.client, last);
     const all = [...pipelinesKey(ws), pipeline, "version"];
     /** An answer that counts. */
-    const note = (files: boolean) => {
-      last.set(all.join("/"), { at: ++answers, files });
+    const note = (files: boolean, begun: number) => {
+      const before = last.get(all.join("/"));
+      // Of answers that agree, the one asked for last says since when it is so.
+      const since = before?.files === files ? Math.max(before.begun, begun) : begun;
+      last.set(all.join("/"), { at: ++answers, files, begun: since });
       if (files) return;
       const had = {
         queryKey: all,
@@ -164,24 +167,26 @@ export const versionQuery = (ws: string, pipeline: string, number: number) => ({
         }),
       ),
     );
-    let withheld = false;
+    /** When an answer without files came that another one contradicted. */
+    let withheld: number | undefined;
     for (;;) {
       const begun = answers;
       let read: PipelineVersion;
       try {
         read = await one(of);
       } catch (error) {
-        // Nothing says that the files may be read after all.
-        if (withheld) note(false);
+        // It counts unless an answer asked for after it came with the files.
+        const now = last.get(all.join("/"));
+        if (withheld !== undefined && !(now?.files && now.begun >= withheld)) note(false, withheld);
         throw error;
       }
       const files = !!read.files;
       const other = last.get(all.join("/"));
       if (other && other.at > begun && other.files !== files) {
-        withheld ||= !files;
+        if (!files) withheld = ++answers;
         continue;
       }
-      note(files);
+      note(files, begun);
       return read;
     }
   },
