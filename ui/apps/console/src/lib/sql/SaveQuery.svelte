@@ -48,15 +48,11 @@
   /** As it was when it was sent: the answer may come after this window has gone. */
   type Sent = { ws: string; name: string; sql: string; like?: Like; onsaved: typeof onsaved };
   const save = createMutation(() => ({
-    mutationFn: async (sent: Sent) =>
-      createSavedQuery(
-        await idIn(sent.ws),
-        sent.name,
-        sent.sql,
-        keys,
-        sent.like,
-        whileOpen(() => open),
-      ),
+    mutationFn: async (sent: Sent) => {
+      // Before the look-up: whoever signs in during it is not the one who pressed Save.
+      const mine = whileOpen(() => open);
+      return createSavedQuery(await idIn(sent.ws), sent.name, sent.sql, keys, sent.like, mine);
+    },
     onSuccess: async (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
       void client.invalidateQueries({ queryKey: ["w", sent.ws, "saved-query"] });
       const id = await idIn(sent.ws);

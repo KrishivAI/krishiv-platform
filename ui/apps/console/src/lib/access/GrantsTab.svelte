@@ -88,9 +88,10 @@
     mutationFn: async ({ filter, ...c }: Ending & { filter: string }) => {
       const same = sameSession();
       const there = await client.fetchQuery({ ...grantsQuery(c.ws, c.object, filter), staleTime: 0 });
+      await same();
+      // Last, as the grant may end while who is signed in is read.
       const row = directRow(there, c);
       if (!row || ended(row.expires_at, Date.now())) return undefined;
-      await same();
       return writeGrant(c);
     },
     onMutate: unsay,

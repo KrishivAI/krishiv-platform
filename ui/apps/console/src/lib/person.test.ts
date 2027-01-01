@@ -73,6 +73,21 @@ it("goes on when its own read is the first to say who is signed in", async () =>
   await same();
 });
 
+it("is for the first person known, also when another one signs in before its first call", async () => {
+  const same = person.samePerson();
+  person.personIs({ id: "asha" });
+  person.personIs({ id: "ben" });
+  await expect(same()).rejects.toThrow("Another person is signed in.");
+  person.personIs(null);
+  const unknown = person.samePerson();
+  person.personIs({ id: "asha" });
+  person.personIs({ id: "ben" });
+  await expect(unknown()).rejects.toThrow("Another person is signed in.");
+  // The first one is back.
+  person.personIs({ id: "asha" });
+  await Promise.all([same(), unknown()]);
+});
+
 it("does not call one that stopped", () => {
   let other = 0;
   person.onOtherPerson(() => other++)();

@@ -501,6 +501,32 @@ test("Stop while the connection is away: the page says so, and the cell is stopp
   expect(b.requests.filter((r) => r.header.msg_type === "execute_request")).toHaveLength(1);
 });
 
+test("Stop while the connection is away: a second run of the running cell is not sent, and the first is stopped", async ({
+  page,
+}) => {
+  const s = await open(page);
+  const b = s.bridge;
+  await runPython(page);
+  const req = await executed(s);
+  b.send(b.last, iopub(req, "execute_input", { execution_count: 1 }, { seq: 0 }));
+  await expect(cell(page, 3).getByText(/^Python, running/)).toBeVisible();
+  b.held = true;
+  await b.last?.close({ code: 4000, reason: "" });
+  await expect(page.getByText("The connection to Python was lost. Connecting again…")).toBeVisible();
+  await cell(page, 3).getByRole("textbox").click();
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await expect(cell(page, 3).getByText(/^Python, running/)).toHaveCount(0);
+  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  const later = page.getByText("Python is not connected. The cell is stopped as soon as the connection is back.");
+  await expect(later).toBeVisible();
+  await expect(cell(page, 3).getByText(/^Python, running/)).toBeVisible();
+
+  await expect.poll(() => b.replays.length, { timeout: 5_000 }).toBe(2);
+  b.send(b.last, reply("control", "krishiv_replay_reply", b.table));
+  await expect.poll(() => b.requests.filter((r) => r.header.msg_type === "interrupt_request").length).toBe(1);
+  expect(b.requests.filter((r) => r.header.msg_type === "execute_request")).toHaveLength(1);
+});
+
 test("on a phone a notebook opens at its failed Python cell, with the line and the name meant", async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 500 });
   await open(page, { ...KERNEL, state: "ready" }, async (s) => {

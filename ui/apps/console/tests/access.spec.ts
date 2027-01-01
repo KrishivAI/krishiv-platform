@@ -532,6 +532,23 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await expect(page.getByText("no longer has the grant")).toHaveCount(0);
 });
 
+test("an end is not set on a grant that ends while it is read who is signed in", async ({ page }) => {
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`);
+  await page.getByRole("button", { name: "Change end of write for data-eng" }).click();
+  await page.route(
+    (url) => url.pathname === "/api/v1/me",
+    async (route) => {
+      await page.clock.setFixedTime(new Date("2026-12-31T17:01:00Z"));
+      await route.fallback();
+    },
+  );
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Ends (optional)").fill("");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of write");
+  expect(sentTo(stubs, "POST", GRANTS_API)).toEqual([]);
+});
+
 test("Back to another object shows that object's name and grants", async ({ page }) => {
   await open(page, `?tab=reach&object=${OBJECT}`);
   const field = page.getByRole("textbox", { name: "On" });

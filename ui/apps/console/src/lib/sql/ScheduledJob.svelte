@@ -27,6 +27,8 @@
         return read && { ...read, at: made.ws === undefined || now === made.ws ? ws : made.ws };
       },
       retry: false,
+      // The job's own page changes what it read under its own key, not this: it is read each time the query shows.
+      gcTime: 0,
     };
   });
   $effect(() => {

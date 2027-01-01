@@ -326,6 +326,17 @@
     if (!shows || editor?.read().doc !== asked.sql) return;
     // Another workspace has the name of this page by now: the query opens where it was saved.
     if (at !== w) {
+      ids[`${at}\n${path}`] = query.id;
+      if (values) givenValues[query.id] = values;
+      // Its job goes with it, also one that is still being made.
+      const job = jobs[from];
+      if (job) {
+        changeJobs(w, (held) => withoutJob(held, from));
+        changeJobs(at, (held) => withJob(held, path, { ...job, query: query.id }));
+      }
+      for (const other of asks)
+        if (other.ws === w && other.from === from && (from !== DRAFT || other.turn === asked.turn))
+          Object.assign(other, { ws: at, from: path, query: query.id });
       if (from === DRAFT) {
         a?.drop();
         endDraft(w);

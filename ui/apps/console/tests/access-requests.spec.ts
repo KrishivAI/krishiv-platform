@@ -343,6 +343,23 @@ servedTest("a list that was not read to its end does not say that somebody else 
   await expect(side.getByRole("button", { name: "Decline" })).toBeVisible();
 });
 
+servedTest("a refused answer is no longer offered once the whole list does not have the request", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: { status: 409, json: ERROR("KRISHIV_CONFLICT") },
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  pages[`GET ${REQUESTS}`] = { json: { items: [], truncated: true } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(side.getByRole("alert")).toContainText("The answer was not sent");
+  await expect(side.getByRole("button", { name: "Decline" })).toBeVisible();
+  pages[`GET ${REQUESTS}`] = { json: { items: [] } };
+  await back();
+  await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
+  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+});
+
 servedTest("a request changed after an answer that was refused gives only what it asks for now", async ({ page }) => {
   const pages: Overrides = {
     ...ACCESS_REQUESTS_PAGE,
