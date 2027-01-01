@@ -428,11 +428,17 @@ pub async fn advance(
 
 /// Stops an `active` endpoint: `failing`, or `paused` with the reason `owner_gone`. `false` when it was no longer
 /// `active`, so its admins are told once, and when it was changed or its position moved since `endpoint` was read:
-/// what was judged then no longer holds.
+/// what was judged then no longer holds. For [`Halt::Failing`] the endpoint must also have been failing for `window` by
+/// now: a `2xx` that another sender recorded meanwhile ends the retry window without moving the position.
 ///
 /// # Errors
 /// The database.
-pub async fn halt(tx: &mut CrossOrgTx, endpoint: &Endpoint, why: Halt) -> Result<bool, StoreError> {
+pub async fn halt(
+    tx: &mut CrossOrgTx,
+    endpoint: &Endpoint,
+    why: Halt,
+    window: Duration,
+) -> Result<bool, StoreError> {
     let (state, reason) = match why {
         Halt::Failing => ("failing", "retries_exhausted"),
         Halt::OwnerGone => ("paused", "owner_gone"),
@@ -446,13 +452,16 @@ pub async fn halt(tx: &mut CrossOrgTx, endpoint: &Endpoint, why: Halt) -> Result
     let done = sqlx::query(
         "UPDATE webhook_endpoints SET state = $2, state_reason = $3, version = version + 1, \
              failing_since = NULL, updated_at = statement_timestamp() \
-         WHERE id = $1 AND state = 'active' AND version = $4 AND position = $5",
+         WHERE id = $1 AND state = 'active' AND version = $4 AND position = $5 \
+           AND (NOT $6 OR failing_since <= statement_timestamp() - $7 * interval '1 microsecond')",
     )
     .bind(endpoint.id)
     .bind(state)
     .bind(reason)
     .bind(endpoint.version)
     .bind(endpoint.position)
+    .bind(why == Halt::Failing)
+    .bind(i64::try_from(window.as_micros()).unwrap_or(i64::MAX))
     .execute(&mut **tx)
     .await?;
     hold(tx, "", "").await?;

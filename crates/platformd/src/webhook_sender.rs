@@ -440,7 +440,7 @@ impl Sender {
         report: &mut Report,
     ) -> Result<(), StoreError> {
         let mut tx = self.store.cross_organization().await?;
-        let halted = webhooks::halt(&mut tx, endpoint, why).await?;
+        let halted = webhooks::halt(&mut tx, endpoint, why, webhook::RETRY_WINDOW).await?;
         tx.commit().await?;
         if halted {
             report.halted.push((endpoint.id, why));

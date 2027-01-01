@@ -122,8 +122,8 @@ replaced or the compute is deleted.
 - **Setup takes a password and a second step**: a passkey, or an authenticator app where the install has a
   [root key](#the-root-key). A passkey needs `http://localhost:8470` (not `127.0.0.1`) and a browser that has them.
 - **After the password, sign-in takes** a passkey, a one-time code from the authenticator app or a recovery code
-  ([Passwords and the second step](identity/index.md#passwords-and-the-second-step)). Without any of them, a lost
-  passkey is replaced on the machine.
+  ([Passwords and the second step](identity/index.md#passwords-and-the-second-step)). With none of them
+  left, [a new admin account is made on the machine](#a-lost-passkey).
 
 ### A lost passkey
 

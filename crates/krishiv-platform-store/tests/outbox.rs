@@ -28,6 +28,7 @@ use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+const DAY: Duration = Duration::from_secs(24 * 60 * 60);
 const LEASE: SignedDuration = SignedDuration::from_secs(2);
 
 fn sqlstate<T>(result: Result<T, sqlx::Error>) -> Option<String> {
@@ -1264,10 +1265,12 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
     assert_eq!(now.failing_for, None);
     let recorded = webhooks::record(&mut tx, endpoint, &attempt(Some(500))).await?;
     assert_eq!((recorded.number, recorded.outcome), (5, Outcome::Waiting));
+    // Its retry window has only begun, whatever the sender read before.
+    assert!(!webhooks::halt(&mut tx, endpoint, Halt::Failing, DAY).await?);
     // One sender fails, another delivers, and then the first wants to stop the endpoint.
     let recorded = webhooks::record(&mut tx, endpoint, &attempt(Some(200))).await?;
     assert_eq!((recorded.number, recorded.outcome), (6, Outcome::Moved));
-    assert!(!webhooks::halt(&mut tx, endpoint, Halt::Failing).await?);
+    assert!(!webhooks::halt(&mut tx, endpoint, Halt::Failing, DAY).await?);
     let recorded = webhooks::record(&mut tx, endpoint, &attempt(None)).await?;
     assert_eq!((recorded.number, recorded.outcome), (7, Outcome::Unchanged));
     let now = webhooks::current(&mut tx, endpoint)
@@ -1284,9 +1287,9 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
         version: endpoint.version + 1,
         ..now.endpoint.clone()
     };
-    assert!(!webhooks::halt(&mut tx, &newer, Halt::OwnerGone).await?);
-    assert!(webhooks::halt(&mut tx, &now.endpoint, Halt::OwnerGone).await?);
-    assert!(!webhooks::halt(&mut tx, &now.endpoint, Halt::Failing).await?);
+    assert!(!webhooks::halt(&mut tx, &newer, Halt::OwnerGone, DAY).await?);
+    assert!(webhooks::halt(&mut tx, &now.endpoint, Halt::OwnerGone, DAY).await?);
+    assert!(!webhooks::halt(&mut tx, &now.endpoint, Halt::Failing, DAY).await?);
     // The holder is cleared after each write, so the role still writes nothing on its own.
     let stray = sqlx::query("UPDATE webhook_endpoints SET position = position + 1")
         .execute(&mut *tx)

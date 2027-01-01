@@ -856,6 +856,27 @@ async fn a_success_during_a_change_starts_a_new_window_and_a_failure_does_not() 
     Ok(())
 }
 
+/// The endpoint was changed before the last retry, and a delivery to it as it was ends during that retry.
+#[tokio::test]
+async fn a_success_during_the_last_retry_keeps_its_failure_from_stopping_the_endpoint() -> TestResult
+{
+    let mut w = World::new("admin", "active").await?;
+    w.receiver.answer(&[500, 500, 500]);
+    w.publish(1).await?;
+    assert_eq!(w.pass(true).await?.failed, 1);
+    w.age(24 * 60 * 60).await?;
+    w.during_the_next_request("UPDATE webhook_endpoints SET failing_since = NULL")
+        .await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.failed, report.halted), (1, vec![]));
+    assert_eq!(w.state().await?.0, "active");
+    // That failure began a window of its own, and the endpoint stops at its end.
+    assert_eq!(w.failing().await?, 1);
+    w.age(24 * 60 * 60).await?;
+    assert_eq!(w.pass(true).await?.halted, [(w.endpoint, Halt::Failing)]);
+    Ok(())
+}
+
 /// An endpoint as the sender reads it, with these sealed secrets.
 fn endpoint(
     org_id: Uuid,
