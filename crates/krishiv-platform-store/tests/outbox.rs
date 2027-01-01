@@ -19,7 +19,7 @@ use krishiv_platform_store::outbox::{
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Housekeeping, Work};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_store::webhooks::{
-    self, Attempt, DeliveriesRemoval, EndpointHold, Halt, KEEP_DELIVERIES,
+    self, Attempt, DeliveriesRemoval, EndpointHold, Halt, KEEP_DELIVERIES, Outcome,
 };
 use krishiv_platform_store::{CrossOrgTx, StoreError};
 use krishiv_platform_testkit::{ManualClock, TestDb};
@@ -1206,14 +1206,19 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
     assert_eq!(one.through, one.events[0].position);
 
     assert_eq!(webhooks::progress(&mut tx, endpoint, mine.id).await?, None);
+    let mine_at = all.events[0].position;
     for (number, status) in [(1, None), (2, Some(500))] {
         let attempt = Attempt {
             event_id: mine.id,
+            position: mine_at,
             status,
             duration_ms: 12,
         };
         let recorded = webhooks::record(&mut tx, endpoint, &attempt).await?;
-        assert_eq!((recorded.number, recorded.delivered), (number, false));
+        assert_eq!(
+            (recorded.number, recorded.outcome),
+            (number, Outcome::Waiting)
+        );
     }
     let progress = webhooks::progress(&mut tx, endpoint, mine.id)
         .await?
@@ -1233,10 +1238,40 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
         ..endpoint.clone()
     };
     assert!(!webhooks::advance(&mut tx, &changed, all.through).await?);
+    // A delivery to the endpoint as it was before a change says nothing about it as it is now.
+    let attempt = |status| Attempt {
+        event_id: mine.id,
+        position: mine_at,
+        status,
+        duration_ms: 12,
+    };
+    let recorded = webhooks::record(&mut tx, &changed, &attempt(Some(200))).await?;
+    assert_eq!((recorded.number, recorded.outcome), (3, Outcome::Unchanged));
+    let recorded = webhooks::record(&mut tx, endpoint, &attempt(Some(500))).await?;
+    assert_eq!((recorded.number, recorded.outcome), (4, Outcome::Waiting));
+    // One sender fails, another delivers, and then the first wants to stop the endpoint.
+    let recorded = webhooks::record(&mut tx, endpoint, &attempt(Some(200))).await?;
+    assert_eq!((recorded.number, recorded.outcome), (5, Outcome::Moved));
+    assert!(!webhooks::halt(&mut tx, endpoint, Halt::Failing).await?);
+    let recorded = webhooks::record(&mut tx, endpoint, &attempt(None)).await?;
+    assert_eq!((recorded.number, recorded.outcome), (6, Outcome::Unchanged));
+    let now = webhooks::current(&mut tx, endpoint)
+        .await?
+        .ok_or("active")?;
+    assert_eq!((now.endpoint.position, now.failing_for), (mine_at, None));
+
     assert!(webhooks::advance(&mut tx, endpoint, all.through).await?);
     assert!(!webhooks::advance(&mut tx, endpoint, all.through).await?);
-    assert!(webhooks::halt(&mut tx, endpoint, Halt::OwnerGone).await?);
-    assert!(!webhooks::halt(&mut tx, endpoint, Halt::Failing).await?);
+    let now = webhooks::current(&mut tx, endpoint)
+        .await?
+        .ok_or("active")?;
+    let newer = webhooks::Endpoint {
+        version: endpoint.version + 1,
+        ..now.endpoint.clone()
+    };
+    assert!(!webhooks::halt(&mut tx, &newer, Halt::OwnerGone).await?);
+    assert!(webhooks::halt(&mut tx, &now.endpoint, Halt::OwnerGone).await?);
+    assert!(!webhooks::halt(&mut tx, &now.endpoint, Halt::Failing).await?);
     // The holder is cleared after each write, so the role still writes nothing on its own.
     let stray = sqlx::query("UPDATE webhook_endpoints SET position = position + 1")
         .execute(&mut *tx)

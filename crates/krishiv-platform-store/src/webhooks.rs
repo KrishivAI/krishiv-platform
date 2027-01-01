@@ -109,6 +109,8 @@ pub struct Current {
 pub struct Attempt {
     /// The event.
     pub event_id: Uuid,
+    /// The event's position in the outbox.
+    pub position: i64,
     /// The receiver's status; `None` when it gave none.
     pub status: Option<u16>,
     /// How long it took.
@@ -120,8 +122,20 @@ pub struct Attempt {
 pub struct Recorded {
     /// The attempt's number, from 1.
     pub number: u32,
-    /// The receiver has taken the event: in this attempt or in another one.
-    pub delivered: bool,
+    /// What it means for the endpoint.
+    pub outcome: Outcome,
+}
+
+/// What an attempt did to its endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The receiver took the event, and the endpoint's position is now there.
+    Moved,
+    /// The attempt failed, and the event is to be tried again within the retry window.
+    Waiting,
+    /// Nothing: the endpoint is no longer `active`, was changed since the sender read it, or is past the event
+    /// already, because another sender delivered it.
+    Unchanged,
 }
 
 /// Why the sender stops an endpoint.
@@ -306,12 +320,13 @@ async fn hold(tx: &mut CrossOrgTx, org: &str, workspace: &str) -> Result<(), Sto
     Ok(())
 }
 
-/// Records one attempt under the event's next number, and starts or ends the endpoint's retry window with its
-/// outcome.
+/// Records one attempt under the event's next number. A `2xx` moves the endpoint's position to the event and ends
+/// its retry window; anything else starts the window, unless it runs already.
 ///
 /// The number is given here, with the endpoint's row locked, and not by the sender: a sender that lost its lock can
-/// end a delivery that another sender makes too. Both are recorded then, and a failure of an event that one of them
-/// delivered starts no window.
+/// end a delivery that another sender makes too. Both are recorded then. The position moves in the same transaction,
+/// so it alone tells whether the event was delivered to the endpoint as it is now: a `2xx` of an endpoint that was
+/// changed meanwhile, which can have another address, moves nothing.
 ///
 /// # Errors
 /// The database; [`StoreError::Refused`] for a stored number that does not fit.
@@ -348,34 +363,28 @@ pub async fn record(
     .fetch_one(&mut **tx)
     .await?;
     let accepted = attempt.status.is_some_and(|s| (200..300).contains(&s));
-    let delivered = accepted
-        || sqlx::query_scalar(
-            "SELECT EXISTS (SELECT 1 FROM webhook_deliveries \
-             WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4 \
-               AND status BETWEEN 200 AND 299)",
-        )
-        .bind(endpoint.org_id)
-        .bind(endpoint.workspace_id)
-        .bind(endpoint.id)
-        .bind(attempt.event_id)
-        .fetch_one(&mut **tx)
-        .await?;
-    if accepted || !delivered {
-        sqlx::query!(
-            "UPDATE webhook_endpoints SET failing_since = \
-                 CASE WHEN $2 THEN NULL ELSE coalesce(failing_since, statement_timestamp()) END \
-             WHERE id = $1 AND state = 'active'",
-            endpoint.id,
-            accepted,
-        )
-        .execute(&mut **tx)
-        .await?;
-    }
+    let changed = sqlx::query(
+        "UPDATE webhook_endpoints SET \
+             position = CASE WHEN $4 THEN $2 ELSE position END, \
+             failing_since = CASE WHEN $4 THEN NULL ELSE coalesce(failing_since, statement_timestamp()) END \
+         WHERE id = $1 AND state = 'active' AND position < $2 AND version = $3",
+    )
+    .bind(endpoint.id)
+    .bind(attempt.position)
+    .bind(endpoint.version)
+    .bind(accepted)
+    .execute(&mut **tx)
+    .await?;
+    let outcome = match (changed.rows_affected() == 1, accepted) {
+        (false, _) => Outcome::Unchanged,
+        (true, true) => Outcome::Moved,
+        (true, false) => Outcome::Waiting,
+    };
     hold(tx, "", "").await?;
     Ok(Recorded {
         number: u32::try_from(number)
             .map_err(|_| StoreError::Refused("webhooks: a negative attempt number".into()))?,
-        delivered,
+        outcome,
     })
 }
 
@@ -409,7 +418,8 @@ pub async fn advance(
 }
 
 /// Stops an `active` endpoint: `failing`, or `paused` with the reason `owner_gone`. `false` when it was no longer
-/// `active`, so its admins are told once.
+/// `active`, so its admins are told once, and when it was changed or its position moved since `endpoint` was read:
+/// what was judged then no longer holds.
 ///
 /// # Errors
 /// The database.
@@ -424,14 +434,16 @@ pub async fn halt(tx: &mut CrossOrgTx, endpoint: &Endpoint, why: Halt) -> Result
         &endpoint.workspace_id.to_string(),
     )
     .await?;
-    let done = sqlx::query!(
+    let done = sqlx::query(
         "UPDATE webhook_endpoints SET state = $2, state_reason = $3, version = version + 1, \
              failing_since = NULL, updated_at = statement_timestamp() \
-         WHERE id = $1 AND state = 'active'",
-        endpoint.id,
-        state,
-        reason,
+         WHERE id = $1 AND state = 'active' AND version = $4 AND position = $5",
     )
+    .bind(endpoint.id)
+    .bind(state)
+    .bind(reason)
+    .bind(endpoint.version)
+    .bind(endpoint.position)
     .execute(&mut **tx)
     .await?;
     hold(tx, "", "").await?;

@@ -738,10 +738,12 @@ const OTHER_FAILED: &str = "WITH sent AS (\
      SELECT e.org_id, e.workspace_id, e.id, o.id, 1, NULL, 5 FROM webhook_endpoints e \
      JOIN outbox o ON o.org_id = e.org_id AND o.workspace_id = e.workspace_id) \
      UPDATE webhook_endpoints SET failing_since = statement_timestamp()";
-const OTHER_DELIVERED: &str = "INSERT INTO webhook_deliveries \
-     (org_id, workspace_id, endpoint_id, event_id, attempt, status, duration_ms) \
+const OTHER_DELIVERED: &str = "WITH sent AS (\
+     INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, status, duration_ms) \
      SELECT e.org_id, e.workspace_id, e.id, o.id, 1, 200, 5 FROM webhook_endpoints e \
-     JOIN outbox o ON o.org_id = e.org_id AND o.workspace_id = e.workspace_id";
+     JOIN outbox o ON o.org_id = e.org_id AND o.workspace_id = e.workspace_id) \
+     UPDATE webhook_endpoints e SET position = o.position, failing_since = NULL FROM outbox o \
+     WHERE o.org_id = e.org_id AND o.workspace_id = e.workspace_id";
 
 #[tokio::test]
 async fn a_delivery_that_ends_after_another_senders_failure_is_recorded_and_not_sent_again()
@@ -772,6 +774,31 @@ async fn a_failure_that_ends_after_another_senders_delivery_starts_no_retry() ->
     w.age(60 * 60).await?;
     assert_eq!(w.pass(true).await?, Report::default());
     assert_eq!(w.receiver.requests().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delivery_to_the_address_before_a_change_does_not_stand_for_the_new_one() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.receiver.answer(&[200, 500, 200]);
+    w.publish(1).await?;
+    w.during_the_next_request(
+        "UPDATE webhook_endpoints SET url = url || '/new', version = version + 1",
+    )
+    .await?;
+    w.pass(true).await?;
+    // The new receiver fails: the event waits for its next attempt.
+    w.age(60 * 60).await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.delivered, report.failed), (0, 1));
+    assert!(!w.state().await?.2, "the position is past the event");
+    assert_eq!(w.failing().await?, 1);
+    w.age(60 * 60).await?;
+    assert_eq!(w.pass(true).await?.delivered, 1);
+    let requests = w.receiver.requests();
+    let new: Vec<_> = requests.iter().map(|r| r.contains("/new ")).collect();
+    assert_eq!(new, [false, true, true]);
+    assert_eq!(w.failing().await?, 0);
     Ok(())
 }
 

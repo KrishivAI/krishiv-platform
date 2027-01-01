@@ -33,7 +33,7 @@ use krishiv_platform_outbound::{Client, Request, webhook};
 use krishiv_platform_store::SessionLock;
 use krishiv_platform_store::listen::Wakes;
 use krishiv_platform_store::outbox::{Event, STAMPED};
-use krishiv_platform_store::webhooks::{self, Attempt, Endpoint, Halt};
+use krishiv_platform_store::webhooks::{self, Attempt, Endpoint, Halt, Outcome};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{
     AccessRequestId, OrgId, PlatformId as _, Secret, TableId, WorkspaceId,
@@ -356,6 +356,7 @@ impl Sender {
         };
         let attempt = Attempt {
             event_id: event.id,
+            position: event.position,
             status,
             duration_ms: i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX),
         };
@@ -364,14 +365,13 @@ impl Sender {
         tx.commit().await?;
         if status.is_some_and(|s| (200..300).contains(&s)) {
             report.delivered += 1;
-            return self.advance(endpoint, event.position).await;
+            // An event sent just before a change of the endpoint is sent again.
+            return Ok(recorded.outcome == Outcome::Moved);
         }
         report.failed += 1;
-        if recorded.delivered {
-            // Another sender delivered it meanwhile, so nothing is left to try again.
-            return self.advance(endpoint, event.position).await;
-        }
-        if webhook::retry_after(recorded.number, failing_for).is_none() {
+        if recorded.outcome == Outcome::Waiting
+            && webhook::retry_after(recorded.number, failing_for).is_none()
+        {
             self.halt(endpoint, Halt::Failing, report).await?;
         }
         Ok(false)
@@ -429,7 +429,6 @@ impl Sender {
     }
 
     /// `false` when the endpoint did not move: it is no longer `active`, it was changed, or another sender moved it.
-    /// An event sent just before a change is then sent again.
     async fn advance(&self, endpoint: &Endpoint, position: i64) -> Result<bool, StoreError> {
         let mut tx = self.store.cross_organization().await?;
         let moved = webhooks::advance(&mut tx, endpoint, position).await?;
