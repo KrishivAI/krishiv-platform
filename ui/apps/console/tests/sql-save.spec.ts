@@ -5,7 +5,23 @@
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { editPage, SALES_PAGE } from "./dashboards-stubs";
 import { gate, statement, statements, typeSql, WS, type Json } from "./sql-page";
-import { CAPABILITIES, COMPUTES, followLink, ME, NOW, queryRow, stubApi, type Overrides } from "./stubs";
+import {
+  CAPABILITIES,
+  CAPABILITIES_CREATE_JOB,
+  COMPUTES,
+  followLink,
+  MAY_CREATE_JOB,
+  ME,
+  NOW,
+  queryRow,
+  stubApi as stub,
+  WORKSPACES,
+  type Overrides,
+} from "./stubs";
+
+/** A person who may create jobs, where a test says nothing else. The object stays the test's own, to change later. */
+const stubApi = (page: Page, overrides: Overrides = {}) =>
+  stub(page, Object.assign(overrides, { ...MAY_CREATE_JOB, ...overrides }));
 
 const NAME = "volume_by_symbol";
 const TITLE = "Volume by symbol";
@@ -66,7 +82,7 @@ async function savedQueries(page: Page, held: Record<string, Json>, until?: Prom
 
 const TABLE = "main.sales.daily_volume";
 /** The server's side of a schedule: the table is there, any other name is not, and the job reads back as made. */
-const SCHEDULING: NonNullable<Parameters<typeof stubApi>[1]> = {
+const SCHEDULING: Overrides = {
   [`POST ${WS}/jobs`]: { status: 201, json: { id: "job_1", name: NAME } },
   [`GET ${WS}/jobs/job_1`]: {
     json: {
@@ -612,6 +628,75 @@ test("the job is what the window said when Schedule was pressed", async ({ page 
   expect(JSON.stringify(sent)).toContain("INSERT OVERWRITE");
 });
 
+test("a schedule goes to the workspace its window was opened in, when the name goes to another one", async ({
+  page,
+}) => {
+  const stubs = await stubApi(page, { ...SCHEDULING });
+  await page.clock.setFixedTime(new Date(NOW));
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Table" }).fill("main.sales.gone");
+  // Acme is the other one now. The first try's 404 makes the page look the names up anew.
+  let named = 0;
+  const [acme, beta] = WORKSPACES.items;
+  const items = [
+    { ...acme, name: "acme-old" },
+    { ...beta, name: "acme" },
+  ];
+  await page.route(
+    (url) => url.pathname === "/api/v1/org/workspaces",
+    (route) => {
+      named++;
+      return route.fulfill({ json: { items } });
+    },
+  );
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  const go = dialog.locator("footer .k-btn--primary");
+  await go.click();
+  await expect(dialog.getByRole("combobox", { name: "Table" })).toHaveAttribute("aria-invalid", "true");
+  await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+  // The names offered for what was typed are asked for by the workspace's name: the page knows the other one now.
+  await expect.poll(() => named).toBeGreaterThan(0);
+  await go.click();
+  await expect(dialog).toHaveCount(0);
+  const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"));
+  expect(posts.map((s) => s.path)).toEqual([`${WS}/jobs`]);
+  const looked = stubs.sent.filter((s) => s.path.endsWith("/lookup"));
+  expect(new Set(looked.map((s) => s.path))).toEqual(new Set([`${WS}/lookup`]));
+});
+
+test("a schedule is not made when no workspace has the name of the page", async ({ page }) => {
+  const stubs = await stubApi(page, { ...SCHEDULING });
+  await page.clock.setFixedTime(new Date(NOW));
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  const open = actions(page).getByRole("button", { name: "Schedule" });
+  await expect(open).toBeVisible();
+  await page.route(
+    (url) => url.pathname === "/api/v1/org/workspaces",
+    (route) => route.fulfill({ json: { items: [] } }),
+  );
+  // A name is looked up anew after a 404.
+  const gone = (url: URL) => url.pathname === `${WS}/statements`;
+  await page.route(gone, (route) =>
+    route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
+  );
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  const refused = page.waitForResponse((r) => gone(new URL(r.url())) && r.status() === 404);
+  await actions(page).getByRole("button", { name: "Run", exact: true }).click();
+  await refused;
+  await open.click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("radio", { name: "Only check" }).check();
+  await dialog.locator("footer .k-btn--primary").click();
+  await expect(dialog.getByText("Nothing was saved. The address of this page no longer works")).toBeVisible();
+  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toEqual([]);
+});
+
 test("the table changed while the job is being made does not let Schedule make a second one", async ({ page }) => {
   const { held, open: answer } = gate();
   const stubs = await stubApi(page, { ...SCHEDULING });
@@ -760,23 +845,29 @@ test("a schedule answered after its new query was saved under a name belongs to 
   await expect(link).toHaveCount(0);
 });
 
-test("a server that does not have Jobs open: no Schedule, on a wide screen or a phone", async ({ page }) => {
-  const pages = CAPABILITIES.pages.filter((p) => p !== "jobs");
-  await stubApi(page, { [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, pages } } });
-  await statements(page, {});
-  const answered = page.waitForResponse((r) => r.url().endsWith("/me/capabilities"));
-  await page.goto("/w/acme/sql");
-  await answered;
-  for (const size of [
-    { width: 1440, height: 900 },
-    { width: 390, height: 844 },
-  ]) {
-    await page.setViewportSize(size);
-    await expect(actions(page).getByRole("button", { name: "Run", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Schedule" })).toHaveCount(0);
-  }
-});
+for (const [who, json] of [
+  [
+    "a server that does not have Jobs open",
+    { ...CAPABILITIES_CREATE_JOB, pages: CAPABILITIES.pages.filter((p) => p !== "jobs") },
+  ],
+  ["a person who may see jobs and not create one", { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, job: [] } }],
+] as const)
+  test(`${who}: no Schedule, on a wide screen or a phone`, async ({ page }) => {
+    await stubApi(page, { [`GET ${WS}/me/capabilities`]: { json } });
+    await statements(page, {});
+    const answered = page.waitForResponse((r) => r.url().endsWith("/me/capabilities"));
+    await page.goto("/w/acme/sql");
+    await answered;
+    for (const size of [
+      { width: 1440, height: 900 },
+      { width: 390, height: 844 },
+    ]) {
+      await page.setViewportSize(size);
+      await expect(actions(page).getByRole("button", { name: "Run", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Schedule" })).toHaveCount(0);
+    }
+  });
 
 const RESULT = {
   columns: [

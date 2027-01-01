@@ -2048,6 +2048,11 @@ export const CAPABILITIES_CREATE_JOB = {
   verbs: { ...CAPABILITIES.verbs, job: ["CREATE"] },
 };
 
+/** For `stubApi`: the caller may create a job, so the SQL page offers "Schedule". */
+export const MAY_CREATE_JOB = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
+};
+
 /** An admin of the workspace: the right to create a budget is the one to change and to delete it. */
 export const CAPABILITIES_BUDGETS = {
   ...CAPABILITIES,
