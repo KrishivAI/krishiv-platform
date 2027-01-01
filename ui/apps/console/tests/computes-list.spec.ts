@@ -151,6 +151,26 @@ test("a start that the server refuses says why", async ({ page }) => {
   await expect(side(page, "bi").getByRole("alert")).toContainText("The install's budget of 32 vCPU is used.");
 });
 
+test("a compute that waits to start says what for, and keeps the server's words for support", async ({ page }) => {
+  const waiting = {
+    ...BI,
+    state: "starting",
+    start_refusal: null,
+    start_waiting: {
+      reason: "backend_unavailable",
+      message: "the backend is unavailable: port_range_exhausted",
+      since: "2026-11-28T17:30:00Z",
+    },
+  };
+  await open(page, "/w/acme/computes?open=bi", only(ETL, waiting));
+  await expect(rows(page).nth(1)).toContainText("This server already runs as many computes as it can.");
+  const details = side(page, "bi");
+  const words = details.getByText("port_range_exhausted");
+  await expect(words).toBeHidden();
+  await details.getByText("Details for support").click();
+  await expect(words).toBeVisible();
+});
+
 test("a compute that failed says what it means, and keeps the server's words for support", async ({ page }) => {
   const failed = {
     ...BI,

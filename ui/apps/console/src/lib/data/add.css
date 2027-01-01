@@ -1,0 +1,73 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* Add data: one narrow column in the middle of the page. */
+.ad-page {
+  max-width: 672px;
+  margin-inline: auto;
+}
+.ad-page > .k-page-head {
+  margin-bottom: var(--space-6);
+}
+/* A row goes by the column's width, not by the page's: name and line stay one above the other. */
+.ad-page .k-list {
+  container-type: inline-size;
+}
+.ad-stack {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-4);
+}
+.ad-stack--wide {
+  gap: var(--space-8);
+}
+.ad-page p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.ad-page .err {
+  color: var(--err);
+}
+.ad-page .muted {
+  color: var(--muted);
+}
+.ad-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  align-items: center;
+}
+.ad-beside {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-end;
+}
+.ad-beside > .k-field {
+  flex: 1;
+  min-width: 0;
+}
+.ad-page progress {
+  width: 100%;
+  accent-color: var(--gold);
+}
+.ad-page h1:focus {
+  outline: none;
+}
+@media (max-width: 767px) {
+  .ad-page .k-btn {
+    min-height: 44px;
+  }
+  /* The step's main button stays in reach, in a bar above the menu. */
+  .ad-foot {
+    position: fixed;
+    inset: auto 0 var(--bar-b);
+    z-index: var(--z-sticky);
+    display: flex;
+    padding: var(--space-3) var(--space-4);
+    border-top: 1px solid var(--border);
+    background: var(--bg);
+  }
+  .ad-foot > .k-btn {
+    flex: 1;
+    justify-content: center;
+  }
+}

@@ -32,7 +32,10 @@ export type FieldErrors = Partial<
 
 // computes: a DNS label that begins with a letter: 1 to 63 lower-case letters, digits and inner `-`.
 const NAME = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const VERSION = /^\d+\.\d+(?:\.\d+)?$/;
+// computes: `Version::parse`: a minor line, or an exact version with its pre-release (`0.4.0-rc.1`), which a compute of
+// a pre-release install is set to.
+const VERSION =
+  /^\d+\.\d+(?:\.\d+(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][\dA-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][\dA-Za-z-]*))*)?)?$/;
 const WHOLE = /^[1-9]\d{0,5}$/;
 const DECIMAL = /^\d{1,7}(?:\.\d{1,3})?$/;
 const GIB = 1024 ** 3;

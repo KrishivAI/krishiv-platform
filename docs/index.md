@@ -20,7 +20,7 @@ in review, or the design; its note says which, and values that are only design a
 - [Data and files](console/catalog.md): browse tables, give access, branches, bringing back what was dropped, and files in volumes.
 - [Metric views](console/metric-views.md): measures defined once, who may use them, and what does not work yet.
 - [Governed tags](console/governance.md): labels with fixed values, putting them on data, and access through a tag.
-- [Load data](console/load-data.md): make a table from a file or add its rows to one, connections to PostgreSQL databases outside the platform, and access to files in your own buckets.
+- [Add data](console/load-data.md): make a table from a file or add its rows to one, connections to PostgreSQL databases outside the platform, and access to files in your own buckets.
 - [Dashboards and alerts](console/dashboards-and-alerts.md): build a dashboard, run its panels, and try an alert by hand.
 - [Jobs](console/jobs.md): create a job, put it on a schedule, follow its runs, and repair a run that failed.
 - [Health](console/monitoring.md): whether a workspace is healthy, and why its queries failed, week by week.

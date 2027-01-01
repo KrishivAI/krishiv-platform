@@ -78,7 +78,7 @@
       const path = newPath(e, origin);
       return {
         id: `new:${e.create}`,
-        // "Load data" is an action already.
+        // "Add data" is an action already.
         label: NEW[e.create]?.() ?? newLabel(e.create),
         ...(object === undefined ? {} : { kind: startsFrom({ object }) }),
         run: () => go(base + path),

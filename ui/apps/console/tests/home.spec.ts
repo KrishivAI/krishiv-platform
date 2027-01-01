@@ -42,7 +42,7 @@ test("a first visit offers the sample data, a connection and an agent, and one m
   await expect(main.getByText("Done", { exact: true })).toHaveCount(0);
   await expect(main.locator(".k-btn--primary")).toHaveCount(1);
   await expect(main.getByRole("link", { name: "New query" })).toHaveAttribute("href", "/w/acme/sql");
-  await expect(main.getByRole("link", { name: "Load data" })).toHaveAttribute("href", "/w/acme/catalog/__new-table");
+  await expect(main.getByRole("link", { name: "Add data" })).toHaveAttribute("href", "/w/acme/catalog/__new-table");
   for (const name of ["Needs attention", "Continue", "Running now"]) {
     await expect(main.getByRole("heading", { name })).toHaveCount(0);
   }

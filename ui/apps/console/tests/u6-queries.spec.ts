@@ -4,11 +4,11 @@
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/queries", ready: "Activity", controls: 19 },
+  { path: "/w/acme/queries", ready: "Activity", controls: 21 },
   {
     path: "/w/acme/queries/q_7f3a91",
     ready: "Which devices reported late yesterday?",
     longReady: "Which devices reported late yesterday?",
-    controls: 17,
+    controls: 18,
   },
 ]);

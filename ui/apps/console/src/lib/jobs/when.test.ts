@@ -22,6 +22,12 @@ describe("a day and a clock in words", () => {
     expect(shortText(at(23), now, "en")).toBe("Dec 23 06:00");
     expect(shortText(at(38), now, "en")).toBe("Jan 7, 2027 06:00");
   });
+  it("has the seconds only beside another time in the same minute", () => {
+    const [first, second] = [at(30), new Date(2026, 11, 30, 6, 0, 30).toISOString()];
+    expect(nameText(first, now, "en", [second, first, at(29)])).toBe("Today, 06:00:00");
+    expect(nameText(second, now, "en", [second, first, at(29)])).toBe("Today, 06:00:30");
+    expect(nameText(at(29), now, "en", [second, first, at(29)])).toBe("Yesterday, 06:00");
+  });
   it("writes midnight as 00:00", () => expect(atText(at(30, 0), now, "en")).toBe("today at 00:00"));
   it("counts calendar days, not hours", () => {
     expect(daysFrom(now, Date.parse(at(31, 0)))).toBe(1);

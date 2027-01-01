@@ -49,7 +49,6 @@ export const youAskedRun = (values: { name: string | number }): string => msg("a
 export const youAskedUse = (values: { name: string | number }): string => msg("activity-rows", "youAskedUse", "You asked to use {name}", values);
 export const youAskedManage = (values: { name: string | number }): string => msg("activity-rows", "youAskedManage", "You asked to manage {name}", values);
 export const youAskedAccess = (values: { name: string | number }): string => msg("activity-rows", "youAskedAccess", "You asked for access to {name}", values);
-export const waitsForYou = (): string => msg("activity-rows", "waitsForYou", "Waits for you");
 export const waitsForAnswer = (): string => msg("activity-rows", "waitsForAnswer", "Waits for an answer");
 export const given = (): string => msg("activity-rows", "given", "Access given");
 export const givenBy = (values: { who: string | number }): string => msg("activity-rows", "givenBy", "Access given by {who}", values);

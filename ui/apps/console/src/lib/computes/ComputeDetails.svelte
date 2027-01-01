@@ -168,6 +168,12 @@
         {/if}
       </div>
     {/if}
+    {#if c.state === "starting" && c.start_waiting}
+      <details>
+        <summary>{m.support()}</summary>
+        <p><code>{c.start_waiting.reason}</code> {c.start_waiting.message}</p>
+      </details>
+    {/if}
     {#if lifecycle.isError}
       <ErrorState
         error={lifecycle.error}

@@ -2,8 +2,8 @@
   "newNotebook": "Notebook",
   "newFile": "File",
   "newPipeline": "Pipeline",
-  "newTable": "Load data",
-  "newIngest": "Load data",
+  "newTable": "Add data",
+  "newIngest": "Add data",
   "newCatalog": "Catalog",
   "newConnection": "Connection",
   "startsFrom": "Starts from {object}"

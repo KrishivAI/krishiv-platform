@@ -302,7 +302,7 @@ jobs:
 
   artifacts:
     # Trivy over the tree (vulnerabilities in every lock file, secrets, misconfiguration), each Dockerfile through
-    # hadolint, each chart through Trivy and kube-linter. The compose form's images are scanned by digest in
+    # hadolint, each chart through Trivy and kube-linter (chart-scan.sh). The compose form's images are scanned by digest in
     # release.yml's `images` job (the template here names placeholders, not images).
     # HIGH and CRITICAL with a fix fail; .trivyignore holds exceptions, each with its reason and review date.
     needs: targets
@@ -336,10 +336,7 @@ jobs:
         run: |
           trivy="$(.github/scripts/ci-tool.sh trivy)"
           kube_linter="$(.github/scripts/ci-tool.sh kube-linter)"
-          for c in $CHARTS; do
-            "$trivy" config "$c"
-            "$kube_linter" lint "$c"
-          done
+          TRIVY="$trivy" KUBE_LINTER="$kube_linter" .github/scripts/chart-scan.sh $CHARTS
 
   scorecard:
     # OpenSSF Scorecard reads the public repository's settings and history; it has nothing to read while private.

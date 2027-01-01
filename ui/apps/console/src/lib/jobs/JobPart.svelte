@@ -59,9 +59,9 @@
   const id = $props.id();
   /** The one text field of each step type that is not SQL: its name, label and help. */
   const ONE_FIELD = {
-    python: ["file", em.formFile, ep.formFileHelp],
-    condition: ["expression", em.formExpression, ep.formExpressionHelp],
-    run_job: ["job", em.formRunJob, ep.formRunJobHelp],
+    python: ["file", ep.formFile, ep.formFileHelp],
+    condition: ["expression", ep.formExpression, ep.formExpressionHelp],
+    run_job: ["job", ep.formRunJob, ep.formRunJobHelp],
   } as const;
 
   const task = $derived(part === "settings" ? undefined : values.tasks[part]);
@@ -113,13 +113,13 @@
   const overlapLabel = (i: number) => (values.triggers.length > 1 ? ep.formOverlapOf({ n: i + 1 }) : em.formOverlap());
   const jobSet = $derived([
     ...values.triggers.flatMap((t, i) =>
-      t.overlap === "skip" ? [] : [em.formSet({ label: overlapLabel(i), value: OVERLAP_LABELS[t.overlap]() })],
+      t.overlap === "skip" ? [] : [ep.formSet({ label: overlapLabel(i), value: OVERLAP_LABELS[t.overlap]() })],
     ),
     ...(values.timeoutMin.trim() !== ""
-      ? [em.formSet({ label: em.formJobTimeLimit(), value: values.timeoutMin.trim() })]
+      ? [ep.formSet({ label: ep.formJobTimeLimit(), value: values.timeoutMin.trim() })]
       : []),
     ...(values.parameters.length > 0
-      ? [em.formSet({ label: em.formParameters(), value: String(values.parameters.length) })]
+      ? [ep.formSet({ label: ep.formParameters(), value: String(values.parameters.length) })]
       : []),
   ]);
 
@@ -164,7 +164,7 @@
       aria-invalid={invalid(p)}
       aria-describedby={described(field, p, field === "backoff")}
     />
-    {#if field === "backoff"}<p class="help" id="{id}-{field}-h">{em.formBackoffHelp()}</p>{/if}
+    {#if field === "backoff"}<p class="help" id="{id}-{field}-h">{ep.formBackoffHelp()}</p>{/if}
     {#if invalid(p)}<p class="k-field-msg" id="{id}-{field}-e">{problems[p]}</p>{/if}
   </div>
 {/snippet}
@@ -177,7 +177,7 @@
       {@const choices = afterChoices(values, Number(part))}
       {@const ap = `${at}/after`}
       <div class="k-field" class:k-field--error={invalid(`${at}/key`)}>
-        <label for="{id}-key">{em.formKey()}</label>
+        <label for="{id}-key">{ep.formKey()}</label>
         <input
           id="{id}-key"
           class="k-input"
@@ -194,7 +194,7 @@
       {@const kinds = kindsOf(task)}
       {#if kinds.length > 1 || invalid(`${at}/kind`)}
         <div class="k-field" class:k-field--error={invalid(`${at}/kind`)}>
-          <label for="{id}-kind">{em.formKind()}</label>
+          <label for="{id}-kind">{ep.formKind()}</label>
           <select
             id="{id}-kind"
             class="k-select"
@@ -213,7 +213,7 @@
         <div class="k-field" class:k-field--error={invalid(sp)}>
           {#each task.statements.keys() as s (s)}
             <div class="jb-statement">
-              <label for="{id}-s{s}">{em.formStatement({ n: s + 1 })}</label>
+              <label for="{id}-s{s}">{ep.formStatement({ n: s + 1 })}</label>
               <textarea
                 id="{id}-s{s}"
                 class="k-textarea mono"
@@ -231,7 +231,7 @@
           {/each}
           {#if invalid(sp)}<p class="k-field-msg" id="{id}-st-e">{problemsUnder(problems, sp).join(" ")}</p>{/if}
           <button type="button" class="k-btn k-btn--sm jb-add" onclick={() => task.statements.push("")}>
-            {em.formAddStatement()}
+            {ep.formAddStatement()}
           </button>
         </div>
       {:else if task.kind === "ingest"}
@@ -260,7 +260,7 @@
       {/if}
       {#if choices.length > 0 || task.after.length > 0}
         <fieldset class="k-field" class:k-field--error={invalid(ap)} aria-describedby={described("after", ap)}>
-          <legend class="k-label">{em.formAfter()}</legend>
+          <legend class="k-label">{ep.formAfter()}</legend>
           <div class="jb-checks">
             {#each [...new Set([...choices, ...task.after])] as key, n (key)}
               <label class="k-check jb-check">
@@ -293,16 +293,16 @@
         </Choice>
         <Choice
           id="{id}-limit"
-          label={em.formStopAfter()}
+          label={ep.formStopAfter()}
           value={task.timeoutMin.trim()}
           options={limitOptions(locale(), task.kind)}
           problem={!!invalid(`${at}/timeout_seconds`)}
           onchoose={(v) => (task.timeoutMin = v)}
         >
-          {@render number(task, at, "timeoutMin", "timeout_seconds", em.formTimeLimit())}
+          {@render number(task, at, "timeoutMin", "timeout_seconds", ep.formTimeLimit())}
         </Choice>
       {/if}
-      <button type="button" class="k-btn k-btn--ghost jb-remove" onclick={onremove}>{em.formRemoveTask()}</button>
+      <button type="button" class="k-btn k-btn--ghost jb-remove" onclick={onremove}>{ep.formRemoveTask()}</button>
     {:else}
       <div class="k-field" class:k-field--error={invalid("/name")}>
         <label for="{id}-name">{em.colName()}</label>
@@ -324,8 +324,8 @@
       {#each values.triggers as trigger, i (trigger)}
         {@const at = `/definition/triggers/${i}`}
         {@const several = values.triggers.length > 1}
-        <fieldset class="jb-form-task stack" aria-label={em.formSchedule({ n: i + 1 })}>
-          {#if several}<h3>{em.formSchedule({ n: i + 1 })}</h3>{/if}
+        <fieldset class="jb-form-task stack" aria-label={ep.formSchedule({ n: i + 1 })}>
+          {#if several}<h3>{ep.formSchedule({ n: i + 1 })}</h3>{/if}
           {#if trigger.saved}
             <p>{startsText([trigger.saved], locale()).join("")}</p>
             <p class="help">{ep.formTriggerKept()}</p>
@@ -346,14 +346,14 @@
             class="k-btn k-btn--ghost k-btn--sm jb-add"
             onclick={() => values.triggers.splice(i, 1)}
           >
-            {several ? em.formRemoveSchedule({ n: i + 1 }) : em.formByHand()}
+            {several ? ep.formRemoveSchedule({ n: i + 1 }) : ep.formByHand()}
           </button>
         </fieldset>
       {:else}
         <p class="help">{ep.formManualOnly()}</p>
       {/each}
       <button type="button" class="k-btn k-btn--sm jb-add" onclick={() => values.triggers.push(emptyTrigger(here))}>
-        {em.formAddSchedule()}
+        {ep.formAddSchedule()}
       </button>
 
       <ComputeSelect
@@ -380,7 +380,7 @@
           {/if}
         {/each}
         <div class="k-field" class:k-field--error={invalid("/definition/timeout_seconds")}>
-          <label for="{id}-timeout">{em.formJobTimeLimit()}</label>
+          <label for="{id}-timeout">{ep.formJobTimeLimit()}</label>
           <input
             id="{id}-timeout"
             class="k-input"
@@ -389,13 +389,13 @@
             aria-invalid={invalid("/definition/timeout_seconds")}
             aria-describedby={described("timeout", "/definition/timeout_seconds", true)}
           />
-          <p class="help" id="{id}-timeout-h">{em.formTimeLimitHelp()}</p>
+          <p class="help" id="{id}-timeout-h">{ep.formTimeLimitHelp()}</p>
           {#if invalid("/definition/timeout_seconds")}
             <p class="k-field-msg" id="{id}-timeout-e">{problems["/definition/timeout_seconds"]}</p>
           {/if}
         </div>
         <fieldset class="k-field stack">
-          <legend class="k-label">{em.formParameters()}</legend>
+          <legend class="k-label">{ep.formParameters()}</legend>
           {#each values.parameters as param, i (i)}
             {@const p = `/definition/parameters/${i}`}
             <div class="jb-param" class:k-field--error={invalid(p)}>
@@ -430,7 +430,7 @@
             class="k-btn k-btn--sm jb-add"
             onclick={() => values.parameters.push({ name: "", value: "" })}
           >
-            {em.formAddParameter()}
+            {ep.formAddParameter()}
           </button>
         </fieldset>
       </MoreOptions>

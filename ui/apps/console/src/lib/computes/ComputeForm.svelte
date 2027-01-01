@@ -123,7 +123,10 @@
     <Radios
       label={m.engineChannel()}
       help={fm.engineHelp()}
-      options={[...CHANNELS, "pin" as const].map((c) => ({ value: c, label: channelLabel(c) }))}
+      options={[...CHANNELS, "pin" as const].map((c) => ({
+        value: c,
+        label: channelLabel(c),
+      }))}
       bind:value={values.channel}
     />
     {#if values.channel === "pin"}

@@ -97,7 +97,7 @@ export function placesOf(pages: readonly Places[], mine?: Pick<Place, "id" | "fu
   ];
 }
 
-const reader = (ws: string): Reader => {
+const reader = (ws: string, kind: "volume" | "table" = "volume"): Reader => {
   const page = (token?: string) => ({ page_size: String(LEVEL_PAGE), page_token: token });
   return {
     catalogs: async (token) =>
@@ -109,7 +109,7 @@ const reader = (ws: string): Reader => {
     volumes: async (sch, token) =>
       body(
         await api.GET("/api/v1/w/{ws}/schemas/{sch}/objects", {
-          params: { path: { ws, sch }, query: { ...page(token), kind: "volume" } },
+          params: { path: { ws, sch }, query: { ...page(token), kind } },
         }),
       ),
   };
@@ -124,8 +124,20 @@ export const placesQuery = (ws: string) => ({
   staleTime: 60_000,
 });
 
+/** The tables a person may read, found as the volumes are: a file's rows can go into one of them. */
+export const tablesQuery = (ws: string) => ({
+  queryKey: keys.tables(ws),
+  initialPageParam: undefined as Cursor | undefined,
+  getNextPageParam: (last: { next?: Cursor }) => last.next,
+  queryFn: async ({ pageParam }: { pageParam: Cursor | undefined }) => {
+    const { volumes, next } = await walk(reader(ws, "table"), pageParam);
+    return { tables: volumes.map((t) => t.full_name), ...(next ? { next } : {}) };
+  },
+  staleTime: 60_000,
+});
+
 /** A schema a volume can be made in, by the name a person knows it by. */
-export type Room = { id: string; name: string; personal: boolean };
+export type Room = { id: string; name: string; catalog: string; schema: string; personal: boolean };
 type RoomCursor = { catalogs: { id: string; name: string; token?: string }[]; more: string | undefined | null };
 
 /** The schemas of the platform's own catalogs, some reads at a time. */
@@ -143,7 +155,15 @@ export const roomsQuery = (ws: string) => ({
       const cat = catalogs.shift();
       if (cat) {
         const read = await orGone(reader(ws).schemas(cat.id, cat.token) as Promise<Page<SchemaSummary>>);
-        rooms.push(...read.items.map((s) => ({ id: s.id, name: `${cat.name}.${s.name}`, personal: !!s.personal_of })));
+        rooms.push(
+          ...read.items.map((s) => ({
+            id: s.id,
+            name: `${cat.name}.${s.name}`,
+            catalog: cat.name,
+            schema: s.name,
+            personal: !!s.personal_of,
+          })),
+        );
         if (read.next_page_token) catalogs.unshift({ ...cat, token: read.next_page_token });
       } else if (more === null) break;
       else {

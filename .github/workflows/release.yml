@@ -1,18 +1,22 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# A release's files (the 0.1 security CI row, owner approved 2026-11-28 06:05): on a pushed tag `v*`, the build on a GitHub-hosted runner (the vps2-release runner was shut down on 2026-12-15; decision B, when org billing stopped
-# GitHub-hosted jobs; tag push only, never a pull request; each job empties its workspace and temp folder before and after; the build runs in a pinned Rust container, not with the runner
-# user's toolchain or the runners' PR target folders, and so is the image's sample bundle (tpchgen-cli.github/scripts/sample-bundle.sh) (the tag check's `cargo metadata --no-deps` uses the
-# runner user's rustup, with its own CARGO_HOME); that runner takes no other job, RELEASING.md "The release runner"), a Syft SBOM (SPDX JSON) of the source tree and of each file, a keyless
-# cosign signature bundle of every file, and a GitHub build-provenance attestation. The result is a **draft** GitHub release: the owner publishes it (publishing is a hard stop, CLAUDE.md).
-# The compose form's platformd image is built by `images` (crane, from the release archives) with the engine its computes run inside: the engine's own image, resolved by digest and checked
-# against the engine's GHCR provenance, and the compute image is that engine image with the base's Debian security updates added (one layer per architecture); `render` writes compose.yml and
-# install.sh with every image by digest; `scans` runs the security scans with `require: true` (every target present, every job run and green; `live` installs that bundle, runs a query on its
-# default compute and scans it), and nothing is signed before they pass; `sign` signs the files, the platformd image and the compute image (cosign keyless) and attests them. The chart joins
-# with its row. Only people with write access push tags, and the `v*` tag ruleset (owner setting) lets only the owner create one;
-# `build` also refuses a commit not on main. The build runs without the OIDC token: `sign` gets it and runs no repository code beyond the pinned ci-tool.sh. cosign keyless writes each
-# file's digest and this repository/tag identity to the public Rekor log when the draft is made, before the owner publishes (harmless once the repository is public; `scorecard` keeps a
-# private run from getting here, security-scans.yml).
+# A release's files (the 0.1 security CI row, owner approved 2026-11-28 06:05). It runs on a pushed tag `v*` only, on
+# GitHub-hosted runners (decision B, 2026-12-15); each job empties its workspace and temp folder before and after.
+#   build    the console and the eight binaries, x86_64 and aarch64, in pinned containers (release-binaries.sh), and a
+#            Syft SBOM of the source tree. It refuses a commit that is not on main.
+#   images   the container images, pushed to GHCR: the engine's image, resolved by digest and accepted only with the
+#            engine's own provenance; compute (that image with the base's Debian security updates); platformd and the
+#            program images from the release archives; postgres. Then Trivy on all of them.
+#   render   compose.yml and install.sh, with every image by digest.
+#   scans    security-scans.yml with `require: true`: every target present, every job run and green. `live` installs
+#            this release's bundle, runs a query on its default compute and scans it. Nothing is signed before it passes.
+#   sign     an SBOM of each file, cosign keyless signatures and GitHub provenance of the files and the images. It gets the
+#            OIDC token (`build` and `images` do not) and runs no repository code beyond ci-tool.sh and artifact-digests.sh.
+#   draft    a **draft** GitHub release: the owner publishes it (publishing is a hard stop, CLAUDE.md).
+# Only people with write access push tags, and the `v*` tag ruleset (owner setting) lets only the owner create one.
+# cosign keyless writes each file's digest and this repository/tag identity to the public Rekor log when the draft is
+# made, before the owner publishes. The chart joins with its row.
+# release-rehearsal.yml runs `build` and `images` without a tag, weekly and on pull requests that change them.
 name: release
 on:
   push:
@@ -54,7 +58,7 @@ jobs:
       TAG: ${{ github.ref_name }}
     steps:
       - name: Harden the runner (audit egress)
-        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        # The agent runs on GitHub-hosted runners only.
         if: runner.environment == 'github-hosted'
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -89,75 +93,13 @@ jobs:
           export PATH="$HOME/.cargo/bin:$PATH" CARGO_HOME="$RUNNER_TEMP/cargo-home"
           version=$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "platformd") | .version')
           [ "v$version" = "$TAG" ] || { echo "::error::tag $TAG but platformd is $version"; exit 1; }
-      # In a pinned Node image, like platformd below: no setup action on the runner (the inert-release rule lists the
-      # actions a release may use). The image's Node is ui/.node-version (checked first); pnpm is ui/package.json's
-      # `packageManager`, installed with npm (Node 25+ ships no corepack), so a Node bump changes the image here too.
-      # The console's build lands in ui/apps/console/build for the container below, which mounts the workspace
-      # read-only. node_modules goes once the build is done, so nothing outside the repository's own files is left in
-      # the workspace that the source SBOM below (`syft scan dir:.`) would catalog.
-      - name: build the console (TA5.3 (a), compiled into platformd)
+      - name: build the console and the binaries (pinned containers, x86_64 and aarch64)
+        # One script, so release-rehearsal.yml builds them the same way without a tag.
         env:
           NODE_IMAGE: node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
-        run: |
-          docker run --rm --pull=missing -v "$GITHUB_WORKSPACE/ui:/ui" -w /ui/apps/console -e CI=true "$NODE_IMAGE" sh -euc '
-            trap '\''chown -R "$(stat -c %u:%g /ui)" /ui'\'' EXIT
-            [ "$(node --version)" = "v$(cat /ui/.node-version)" ] || { echo "::error::image Node $(node --version), ui/.node-version $(cat /ui/.node-version)"; exit 1; }
-            npm install --global --no-fund --no-audit --loglevel=error "$(node -p "require(\"/ui/package.json\").packageManager")"
-            pnpm install --frozen-lockfile
-            pnpm build'
-          find "$GITHUB_WORKSPACE/ui" -name node_modules -type d -prune -exec rm -rf {} +
-      - name: build platformd (pinned container, x86_64 and aarch64)
-        env:
-          # build.rs refuses a binary without the console's files.
-          KRISHIV_CONSOLE_REQUIRE: "1"
-          # Debian bookworm: glibc 2.36, the release floor (RELEASING.md "glibc floor"); the check below holds it.
+          # Debian bookworm: glibc 2.36, the release floor (RELEASING.md "glibc floor"); the script checks it.
           IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
-        # The workspace is mounted read-only; the trap gives /rel back to the runner user (`runner set-up`). CARGO_HOME
-        # and the target folder are in the job's temp folder: nothing from the runner user's cargo or a PR job's
-        # build, and nothing the source SBOM below would catalog. Both architectures in one container, as
-        # release-bundle.yml's matrix does them (install.sh and the platformd image need both): aarch64 with Debian's
-        # cross gcc and libc and the Rust target. Those packages come from Debian at run time (apt checks their
-        # signatures): the image digest alone does not pin them, so the aarch64 build is not reproducible from the
-        # digest.
-        run: |
-          mkdir -p "$RUNNER_TEMP/rel"
-          docker run --rm --pull=missing -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/rel:/rel" -w /src -e KRISHIV_CONSOLE_REQUIRE \
-            -e CARGO_HOME=/rel/cargo -e CARGO_TARGET_DIR=/rel/target "$IMAGE" bash -euo pipefail -c '
-              trap '\''chown -R "$(stat -c %u:%g /rel)" /rel'\'' EXIT
-              apt-get update -qq
-              DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-                gcc-aarch64-linux-gnu libc6-dev-arm64-cross > /dev/null
-              rustup target add aarch64-unknown-linux-gnu
-              export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc
-              export CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar
-              for arch in x86_64 aarch64; do
-                cargo build --release --locked -p platformd --features console --target "$arch-unknown-linux-gnu"
-                # The log writer of a local compute'"'"'s members (compose.yml KRISHIV_COMPUTES_LOCAL_LOG_WRITER).
-                cargo build --release --locked -p krishiv-platform-computes --bin krishiv-logwriter \
-                  --target "$arch-unknown-linux-gnu"
-                # The program of a Docker sandbox'"'"'s egress proxy container (deploy/images/program-image.sh).
-                cargo build --release --locked -p krishiv-platform-egress --bin krishiv-egress-proxy \
-                  --target "$arch-unknown-linux-gnu"
-                # The agent and file helper of the sandbox probe image.
-                cargo build --release --locked -p krishiv-sandboxd --bins --target "$arch-unknown-linux-gnu"
-                # The data plane of the dataplane image.
-                cargo build --release --locked -p krishiv-dataplane --target "$arch-unknown-linux-gnu"
-                # The program of the collector image.
-                cargo build --release --locked -p krishiv-platform-collector --bin krishiv-collector \
-                  --target "$arch-unknown-linux-gnu"
-                # The compute router of its image.
-                cargo build --release --locked -p krishiv-router --bins \
-                  --target "$arch-unknown-linux-gnu"
-                for bin in platformd krishiv-logwriter krishiv-egress-proxy krishiv-sandboxd krishiv-sandbox-files krishiv-dataplane krishiv-collector krishiv-router; do
-                  .github/scripts/glibc-floor.sh "/rel/target/$arch-unknown-linux-gnu/release/$bin" 2.36
-                done
-              done'
-          # x86_64 runs here; aarch64 cannot, so its ELF header names the machine (0xb7 = AArch64).
-          "$RUNNER_TEMP/rel/target/x86_64-unknown-linux-gnu/release/platformd"
-          for bin in platformd krishiv-logwriter krishiv-egress-proxy krishiv-sandboxd krishiv-sandbox-files krishiv-dataplane krishiv-collector krishiv-router; do
-            [ "$(od -An -tx1 -j18 -N1 "$RUNNER_TEMP/rel/target/aarch64-unknown-linux-gnu/release/$bin" | tr -d ' ')" = b7 ] \
-              || { echo "::error::the aarch64 $bin is not an AArch64 binary"; exit 1; }
-          done
+        run: .github/scripts/release-binaries.sh "$RUNNER_TEMP/rel"
       - name: package
         # install.sh unpacks an archive and runs `platformd` from its top level, so the files sit at the root.
         # `krishiv-logwriter` rides along for the platformd image, `krishiv-egress-proxy` for the egress proxy image,
@@ -247,7 +189,7 @@ jobs:
       known_issues: ${{ steps.third-party.outputs.known }}
     steps:
       - name: Harden the runner (audit egress)
-        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        # The agent runs on GitHub-hosted runners only.
         if: runner.environment == 'github-hosted'
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -381,18 +323,11 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - id: postgres
         name: the postgres image (linux/amd64 and linux/arm64)
-        # The official image cut down to the packages the server needs (deploy/images/postgres-image.sh: no container
-        # runs). crane prints the digest it pushed; it has to be the digest of the layout the script wrote.
+        # The official image cut down to the packages the server needs (deploy/images/postgres-image.sh); the pushed
+        # digest is compared with the one built.
         run: |
-          out="$RUNNER_TEMP/postgres"
-          digest=$(SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" deploy/images/postgres-image.sh \
-            "$out" krishiv-postgres:release "${TAG#v}" "$GITHUB_SHA")
-          config=$(jq -r '.manifests[0].digest | ltrimstr("sha256:")' "$out/index.json")
-          config=$(jq -r '.config.digest | ltrimstr("sha256:")' "$out/blobs/sha256/$config")
-          pg=$(jq -r '.config.Env[] | select(startswith("PG_VERSION=")) | ltrimstr("PG_VERSION=")' "$out/blobs/sha256/$config")
-          [[ "${pg%%-*}" =~ ^[0-9]+\.[0-9]+$ ]] || { echo "::error::the postgres image names version '$pg'"; exit 1; }
-          image=$("$CRANE" push "$out" "$POSTGRES_REPO:${pg%%-*}-${TAG#v}" --index)
-          [ "$image" = "$POSTGRES_REPO@$digest" ] || { echo "::error::crane pushed '$image', the layout is $digest"; exit 1; }
+          image=$(SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" .github/scripts/postgres-push.sh \
+            "$RUNNER_TEMP/postgres" "$POSTGRES_REPO" "${TAG#v}" "$GITHUB_SHA")
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Trivy on the images we build
         # platformd, the compute image, the egress proxy, the sandbox probe, the dataplane, the collector, the
@@ -441,7 +376,7 @@ jobs:
       IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
     steps:
       - name: Harden the runner (audit egress)
-        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        # The agent runs on GitHub-hosted runners only.
         if: runner.environment == 'github-hosted'
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -541,7 +476,7 @@ jobs:
       POSTGRES_REPO: ghcr.io/krishivai/postgres
     steps:
       - name: Harden the runner (audit egress)
-        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        # The agent runs on GitHub-hosted runners only.
         if: runner.environment == 'github-hosted'
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
@@ -728,7 +663,7 @@ jobs:
       KNOWN_ISSUES: ${{ needs.images.outputs.known_issues }}
     steps:
       - name: Harden the runner (audit egress)
-        # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
+        # The agent runs on GitHub-hosted runners only.
         if: runner.environment == 'github-hosted'
         uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:

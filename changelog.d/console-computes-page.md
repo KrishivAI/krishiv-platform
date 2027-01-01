@@ -3,3 +3,5 @@
 - Added: "Change" on a compute sets another size.
 - Changed: "New compute" is a window that asks for a name, a size and an idle stop. Engine and limits are on the page
   behind "Change". Whether a new compute runs as a process or in Docker is no longer asked in the console.
+- Added: a compute that is still starting says what it waits for, for example that the server runs as
+  many computes as it can.

@@ -1,12 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The pictures of the catalog pages: see `page-pictures.ts`.
-import {
-  CONNECTION_SESSIONS_SERVED,
-  FOREIGN_CATALOGS_SERVED,
-  LINEAGE_SERVED,
-  TABLE_LOADS_SERVED,
-} from "../src/lib/catalog/served";
+import { CONNECTION_SESSIONS_SERVED, FOREIGN_CATALOGS_SERVED, LINEAGE_SERVED } from "../src/lib/catalog/served";
 import {
   CAPABILITIES,
   DROPPED_PAGE,
@@ -126,9 +121,6 @@ pagePictures([
     at: NOW,
     overrides: DROPPED_PAGE,
   },
-  ...(TABLE_LOADS_SERVED
-    ? [{ name: "catalog-new-table", path: "/w/acme/catalog/__new-table", ready: "Load data", at: NOW }]
-    : []),
   {
     name: "catalog-connect-kinds",
     path: "/w/acme/catalog/__connect",

@@ -817,6 +817,10 @@ code {
   .k-page-head .actions:not(.actions--bar) > :last-child:has(> .k-btn--icon) {
     margin-right: -13px;
   }
+  /* Nor does it make the title's row higher: the tabs under it stand at one height on every tab. */
+  .k-page-head--tabs .actions:not(.actions--bar):not(:has(> .k-btn)) {
+    margin-block: -6px;
+  }
   .k-page-head .actions--bar {
     position: fixed;
     inset: auto 0 var(--bar-b);
