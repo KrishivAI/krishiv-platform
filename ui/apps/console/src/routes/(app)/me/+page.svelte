@@ -25,6 +25,7 @@
   import { resolve } from "$app/paths";
   import { loadPart } from "#lib/nav.ts";
   import { leaveSession } from "#lib/session-over.ts";
+  import { maySignOut } from "#lib/unsaved.ts";
   import {
     type Credential,
     credentialsQuery,
@@ -642,7 +643,7 @@
   action={m.signOutEverywhere()}
   danger
   busy={everywhere.isPending}
-  onconfirm={() => everywhere.mutate()}
+  onconfirm={() => maySignOut() && everywhere.mutate()}
 >
   <p>{m.everywhereBody()}</p>
 </Confirm>

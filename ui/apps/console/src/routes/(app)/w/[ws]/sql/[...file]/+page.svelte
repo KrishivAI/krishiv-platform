@@ -61,7 +61,7 @@
   });
   // On a server without files a new query's text is kept in this window only, also while another page shows.
   globalThis.addEventListener?.("beforeunload", (e) => {
-    if (Object.values(draftSaves).some((a) => a.unsaved)) e.preventDefault();
+    if (!leavesSession(null) && Object.values(draftSaves).some((a) => a.unsaved)) e.preventDefault();
   });
 </script>
 
@@ -92,6 +92,7 @@
   import type { Snippet } from "svelte";
   import { loadPart } from "#lib/nav.ts";
   import { keys } from "#lib/query.ts";
+  import { leavesSession } from "#lib/session-over.ts";
   import {
     canRun,
     costText,
@@ -721,7 +722,7 @@
     const { willUnload, cancel, to } = nav;
     if (willUnload) {
       // The new queries are asked for above, whatever page shows.
-      if (save?.unsaved) cancel();
+      if (save?.unsaved && !leavesSession(null)) cancel();
       return;
     }
     const a = save;

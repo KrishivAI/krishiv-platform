@@ -1001,21 +1001,31 @@ for (const [what, path, type] of [
     (page: Page) => page.getByRole("dialog", { name: "New job" }).getByLabel("Query").fill("SELECT 1"),
   ],
 ] as const) {
-  test(`signing out leads out of the ${what} without the browser's question`, async ({ page }) => {
-    let asked = false;
+  test(`signing out asks once about the ${what}'s unsaved work, and leads out of it`, async ({ page }) => {
+    const asked: string[] = [];
+    let answer = false;
     page.on("dialog", (dialog) => {
-      asked = true;
-      void dialog.dismiss();
+      asked.push(`${dialog.type()}: ${dialog.message()}`);
+      void (answer ? dialog.accept() : dialog.dismiss());
     });
     await open(page, path);
     await type(page);
-    // The window covers the menu: the palette's command, opened by its keys, works in both.
-    await page.keyboard.press("Control+k");
-    const palette = page.getByRole("dialog", { name: "Search and commands" });
-    await palette.getByRole("combobox").fill("sign out");
-    await palette.getByRole("option", { name: "Sign out", exact: true }).click();
+    const question = "confirm: Some of your work here is not saved, and signing out loses it. Sign out?";
+    const signOut = async () => {
+      // The window covers the menu: the palette's command, opened by its keys, works in both.
+      await page.keyboard.press("Control+k");
+      const palette = page.getByRole("dialog", { name: "Search and commands" });
+      await palette.getByRole("combobox").fill("sign out");
+      await palette.getByRole("option", { name: "Sign out", exact: true }).click();
+    };
+    const from = page.url();
+    await signOut();
+    await expect.poll(() => asked).toEqual([question]);
+    await expect(page).toHaveURL(from);
+    answer = true;
+    await signOut();
     await expect(page).toHaveURL(/\/login$/);
-    expect(asked).toBe(false);
+    expect(asked).toEqual([question, question]);
   });
 }
 
