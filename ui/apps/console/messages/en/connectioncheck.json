@@ -1,0 +1,15 @@
+{
+  "checkTitle": "What this connection can do",
+  "checkNever": "This connection has not been tested yet.",
+  "checkWhen": "Tested {when}",
+  "checkVersion": "Postgres {version}",
+  "checkRun": "Test the connection",
+  "checkRunning": "Testing the connection…",
+  "checkFailed": "The test did not finish",
+  "checkFailedBody": "Make sure a compute is running, then test again.",
+  "canQuery": "Query its tables",
+  "canReplicate": "Copy changes into the lake",
+  "canFreshRead": "Read the newest rows of a copied table",
+  "canSync": "Write lake tables back to it",
+  "checkByAddress": "The database does not say which one it is, so a second address of it looks like another database."
+}

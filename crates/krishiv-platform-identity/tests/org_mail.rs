@@ -1352,7 +1352,7 @@ async fn a_new_invitation_of_a_person_who_was_deactivated_is_not_emailed() -> Te
 
 /// The migration that adds `principals.was_deactivated`.
 const WAS_DEACTIVATED: &str = include_str!(
-    "../../krishiv-platform-store/migrations/20261230165010_principals_was_deactivated.sql"
+    "../../krishiv-platform-store/migrations/20261231110110_principals_was_deactivated.sql"
 );
 
 #[tokio::test]
