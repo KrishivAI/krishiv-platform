@@ -4,20 +4,23 @@
 import { api, body } from "#lib/api/client.ts";
 import { jobKeys } from "#lib/jobs/keys.ts";
 import type { JobFire } from "./model.ts";
+import { orRefused, type PageOf } from "./refused.ts";
 
 export type FirePage = { items: JobFire[]; next_page_token?: string | null };
 
 /** All the jobs' fires between two instants, 1,000 at a time: the Schedule page's week. A `from` in the past is now. */
 export const weekFiresQuery = (ws: string, from: string, to: string) => ({
   queryKey: [...jobKeys.jobFires(ws), from, to] as const,
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<FirePage> =>
-    body(
-      await api.GET("/api/v1/w/{ws}/jobs/fires", {
-        params: {
-          path: { ws },
-          query: { from, to, page_size: 1000, ...(pageParam ? { page_token: pageParam } : {}) },
-        },
-      }),
+  queryFn: ({ pageParam, ...of }: PageOf): Promise<FirePage> =>
+    orRefused(of, ws, async () =>
+      body(
+        await api.GET("/api/v1/w/{ws}/jobs/fires", {
+          params: {
+            path: { ws },
+            query: { from, to, page_size: 1000, ...(pageParam ? { page_token: pageParam } : {}) },
+          },
+        }),
+      ),
     ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: FirePage) => last.next_page_token ?? undefined,

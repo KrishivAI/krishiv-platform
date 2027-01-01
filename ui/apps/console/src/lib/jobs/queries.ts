@@ -3,6 +3,7 @@
 // The Jobs pages' reads: the lists a page at a time. One job or run on its own is in `one.ts`.
 import { api, body, ifMatch } from "#lib/api/client.ts";
 import { jobKeys, moves } from "#lib/jobs/keys.ts";
+import { orRefused, type PageOf } from "#lib/jobs/refused.ts";
 import type { LogOf } from "./log.ts";
 import type { Attempt, Job, JobFilters, JobFire, JobVersion, Run } from "./model.ts";
 
@@ -18,21 +19,23 @@ export const jobsQuery = (
   { q, failing, compute, mine }: JobFilters = { q: "", failing: false, compute: "", mine: false },
 ) => ({
   queryKey: [...jobKeys.jobs(ws), { q, failing, compute, mine }] as const,
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<JobPage> =>
-    body(
-      await api.GET("/api/v1/w/{ws}/jobs", {
-        params: {
-          path: { ws },
-          query: {
-            page_size: PAGE_SIZE,
-            ...(q ? { q } : {}),
-            ...(failing ? { failing: true } : {}),
-            ...(compute ? { compute } : {}),
-            ...(mine ? { owner: "me" } : {}),
-            ...(pageParam ? { page_token: pageParam } : {}),
+  queryFn: ({ pageParam, ...of }: PageOf): Promise<JobPage> =>
+    orRefused(of, ws, async () =>
+      body(
+        await api.GET("/api/v1/w/{ws}/jobs", {
+          params: {
+            path: { ws },
+            query: {
+              page_size: PAGE_SIZE,
+              ...(q ? { q } : {}),
+              ...(failing ? { failing: true } : {}),
+              ...(compute ? { compute } : {}),
+              ...(mine ? { owner: "me" } : {}),
+              ...(pageParam ? { page_token: pageParam } : {}),
+            },
           },
-        },
-      }),
+        }),
+      ),
     ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: JobPage) => last.next_page_token ?? undefined,
@@ -44,14 +47,16 @@ export type RunPage = { items: Run[]; next_page_token?: string | null };
 /** A job's runs (`job` is its id: the server takes no name here), newest first, a page at a time; read again while one of them still moves. */
 export const jobRunsQuery = (ws: string, job: string) => ({
   queryKey: jobKeys.jobRuns(ws, job),
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }): Promise<RunPage> =>
-    body(
-      await api.GET("/api/v1/w/{ws}/runs", {
-        params: {
-          path: { ws },
-          query: { job, page_size: PAGE_SIZE, ...(pageParam ? { page_token: pageParam } : {}) },
-        },
-      }),
+  queryFn: ({ pageParam, ...of }: PageOf): Promise<RunPage> =>
+    orRefused(of, ws, async () =>
+      body(
+        await api.GET("/api/v1/w/{ws}/runs", {
+          params: {
+            path: { ws },
+            query: { job, page_size: PAGE_SIZE, ...(pageParam ? { page_token: pageParam } : {}) },
+          },
+        }),
+      ),
     ),
   initialPageParam: undefined as string | undefined,
   getNextPageParam: (last: RunPage) => last.next_page_token ?? undefined,
