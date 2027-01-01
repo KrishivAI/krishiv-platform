@@ -117,6 +117,7 @@ impl Started {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         // The records work counts into it; the metrics registry (OB-T1) reads it when it lands.
         let counters = Arc::new(RecordsCounters::default());
+        let slots = crate::pipeline_slots::connections(self.store.clone());
         let relay = Relay::new(self.store.clone(), Arc::clone(&clock), Uuid::new_v4());
         let mut loop_ = Housekeeping::new(self.store.clone(), clock, Uuid::new_v4());
         // The diagnoses of failed and cancelled queries (OP-1 piece 6), with the size list the computes run at.
@@ -435,6 +436,10 @@ impl Started {
             self.pipelines,
             at(staged.clone(), 1),
         ));
+        let mut slot_sweep = tokio::spawn(crate::pipeline_slots::sweep_slots(
+            slots,
+            at(staged.clone(), 1),
+        ));
         self.ready.serving.store(true, Ordering::Release);
         log("serving", "ready");
 
@@ -525,6 +530,9 @@ impl Started {
         }
         if let Err(e) = (&mut pipeline_deploys).await {
             log("pipeline_deploys_ended", &e.to_string());
+        }
+        if let Err(e) = (&mut slot_sweep).await {
+            log("cdc_slot_sweep_ended", &e.to_string());
         }
         if let Err(e) = (&mut renewals).await {
             log("install_authority_renewal_failed", &e.to_string());

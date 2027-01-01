@@ -5,7 +5,6 @@
 use std::sync::Arc;
 
 use krishiv_platform_api::{ApiRouter, RouteEntry};
-use krishiv_platform_catalog::connections::Connections;
 use krishiv_platform_catalog::connections::routes::mount_connections;
 use krishiv_platform_catalog::location::Location;
 use krishiv_platform_catalog::storage::Storage;
@@ -13,7 +12,6 @@ use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
 use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_store::Store;
 
-use crate::connection_access::ConnectionGrants;
 use crate::mounts::PublicState;
 use crate::serve::{ServeConfig, ServeError};
 use crate::storage_access::StorageGrants;
@@ -32,7 +30,7 @@ pub(in crate::serve) fn mount(
     config: &ServeConfig,
     store: &Store,
 ) -> Result<ApiRouter<PublicState>, ServeError> {
-    let connections = Connections::new(store.clone(), Arc::new(ConnectionGrants));
+    let connections = crate::pipeline_slots::connections(store.clone());
     let router = mount_connections(router, &connections)?;
     // An external location never lies in the platform's own bucket. The storage folder needs no such check: a location
     // is on S3, and the folder is not.

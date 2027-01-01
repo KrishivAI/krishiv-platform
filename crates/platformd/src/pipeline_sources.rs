@@ -1,14 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! [`CatalogSources`]: what a pipeline's datasets read, resolved in the platform's catalog, with the rights and the
-//! row filters and column masks checked: a source has none, whoever they except. What cannot be checked is refused:
-//! a read that is neither a dataset of the pipeline nor a catalog table (a view, a path), and a connection.
+//! row filters and column masks checked: a source has none, whoever they except. A dataset may also read a `PostgreSQL`
+//! database or a Kafka cluster through a connection: whoever deploys, and the pipeline's owner, need `USE` on it, and
+//! the organization admin role gives none here. What cannot be checked is refused: a read that is neither a dataset of
+//! the pipeline nor a catalog table (a view, a path), and a sink that writes through a connection.
 //! `serve` gives it to the pipelines together with their `Engine` and `Tables`.
 
 use std::collections::BTreeSet;
 
 use krishiv_platform_access::policy::dependents::share_locations;
-use krishiv_platform_api::Caller;
+use krishiv_platform_api::{Caller, store_cause};
+use krishiv_platform_catalog::connections::store::{self as rows, ConnectionRow};
+use krishiv_platform_catalog::connections::{ConnectionRights as _, Right};
+use krishiv_platform_catalog::context::store::Tenant;
 use krishiv_platform_catalog::iceberg::error::IcebergError;
 use krishiv_platform_catalog::iceberg::gate::{Kind, Object, Verb, View};
 use krishiv_platform_catalog::iceberg::named::{
@@ -20,8 +25,12 @@ use krishiv_platform_pipelines::seams::{
     DatasetClass, DatasetKind, DryRun, Member, SeamFuture, Source, Sources, Subject, UsedName,
 };
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_types::log::Cause;
+use krishiv_platform_types::names::name_key;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
+
+use crate::connection_access::{ConnectionGrants, Readers};
 
 /// A source has a row filter or a column mask.
 const FILTERED: &str = "KRISHIV_PIPELINE_SOURCE_FILTERED";
@@ -48,22 +57,39 @@ impl CatalogSources {
     ) -> Result<Vec<Source>, ApiError> {
         let view = self.view(caller, subject).await?;
         let mut sources = BTreeSet::new();
+        let mut readers = None;
         // A removed dataset reads nothing any more.
         let kept = run
             .members
             .iter()
             .filter(|m| m.class != DatasetClass::Removed);
         for member in kept {
-            if !member.connections.is_empty() {
+            let through = connections_of(member);
+            if member.kind == DatasetKind::Sink && !through.is_empty() {
                 return Err(unsupported(format!(
-                    "`{}` uses a connection. A pipeline reads and writes catalog tables only.",
+                    "`{}` writes through a connection. A pipeline writes catalog tables only.",
                     member.name
                 )));
+            }
+            for name in &through {
+                let readers = match &mut readers {
+                    Some(readers) => readers,
+                    none => none.insert(reading(tx, caller, subject).await?),
+                };
+                let source = connected(tx, subject, readers, member, name).await?;
+                sources.insert(source);
             }
             if member.has_table() {
                 may_fill(tx, view.as_ref(), &member.name).await?;
             }
-            for read in member.reads.iter().filter(|r| !of_run(&run.members, r)) {
+            // A name with a dot is always checked as a table, so a connection named like one hides nothing.
+            let is_connection =
+                |read: &str| !read.contains('.') && through.iter().any(|name| *name == read);
+            let tables = member
+                .reads
+                .iter()
+                .filter(|read| !of_run(&run.members, read) && !is_connection(read));
+            for read in tables {
                 let (source, _) = self
                     .source(tx, subject, view.as_ref(), &member.name, read)
                     .await?;
@@ -152,10 +178,15 @@ impl CatalogSources {
         subject: &Subject,
         sources: &[Source],
     ) -> Result<(), ApiError> {
-        share_locations(tx).await?;
         let owner = owner(subject);
+        let (outside, tables): (Vec<&Source>, Vec<&Source>) = sources
+            .iter()
+            .partition(|source| source.connection_id.is_some());
+        // The grants before the policies, as the routes of the tags lock them.
+        hold_connections(tx, &owner, subject, outside).await?;
+        share_locations(tx).await?;
         let view = self.view(&owner, subject).await?;
-        let mut sources: Vec<&Source> = sources.iter().collect();
+        let mut sources = tables;
         sources.sort_by_key(|source| source.table_id);
         for source in sources {
             let Some(table_id) = source.table_id else {
@@ -176,6 +207,120 @@ impl CatalogSources {
         }
         Ok(())
     }
+}
+
+/// The connections that the flows of `member` name, each once.
+fn connections_of(member: &Member) -> BTreeSet<&str> {
+    let changes = member.changes.iter().map(|read| read.connection.as_str());
+    let named = member.connections.iter().map(String::as_str);
+    named.chain(changes).collect()
+}
+
+async fn reading(
+    tx: &mut TenantTx,
+    caller: &Caller,
+    subject: &Subject,
+) -> Result<Readers, ApiError> {
+    Readers::of(tx, caller, subject.workspace_id)
+        .await
+        .map_err(|e| failed(store_cause(&e)))
+}
+
+/// The source that `member` reads through the connection `name`.
+async fn connected(
+    tx: &mut TenantTx,
+    subject: &Subject,
+    readers: &Readers,
+    member: &Member,
+    name: &str,
+) -> Result<Source, ApiError> {
+    let row = usable(tx, subject, readers, name).await?;
+    let changes = member.changes.iter().any(|read| read.connection == name);
+    let possible = match row.kind.as_str() {
+        "postgres" => true,
+        "kafka" => !changes,
+        _ => false,
+    };
+    if !possible {
+        return Err(unsupported(format!(
+            "`{}` cannot read `{name}`, a connection of the kind `{}`, in this way.",
+            member.name, row.kind
+        )));
+    }
+    Ok(Source {
+        dataset: member.name.clone(),
+        table_id: None,
+        name: name.to_owned(),
+        path: None,
+        policy_version: 0,
+        connection_id: Some(row.id),
+    })
+}
+
+/// The connection `name`, if `readers` may read through it.
+async fn usable(
+    tx: &mut TenantTx,
+    subject: &Subject,
+    readers: &Readers,
+    name: &str,
+) -> Result<ConnectionRow, ApiError> {
+    let found = rows::named(&mut *tx, tenant(subject), &name_key(name))
+        .await
+        .map_err(|e| refusal(IcebergError::Store(e)))?;
+    let hidden = || {
+        ApiError::new(
+            ErrorCode::NotFound,
+            format!("The connection `{name}` was not found."),
+        )
+    };
+    let row = found.ok_or_else(hidden)?;
+    match readers.right(row.id, row.owner_id) {
+        Right::Allowed => Ok(row),
+        Right::Denied => Err(denied(format!("No right to use the connection `{name}`."))),
+        Right::Hidden => Err(hidden()),
+    }
+}
+
+/// Locks the connections that `sources` name with the grants on them, and checks them again with the rights of `owner`.
+async fn hold_connections(
+    tx: &mut TenantTx,
+    owner: &Caller,
+    subject: &Subject,
+    mut sources: Vec<&Source>,
+) -> Result<(), ApiError> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    ConnectionGrants
+        .hold(tx, owner, subject.workspace_id)
+        .await
+        .map_err(|e| failed(store_cause(&e)))?;
+    let readers = reading(tx, owner, subject).await?;
+    sources.sort_by_key(|source| source.connection_id);
+    for source in sources {
+        let Some(id) = source.connection_id else {
+            continue;
+        };
+        let held = rows::hold(&mut *tx, tenant(subject), id)
+            .await
+            .map_err(|e| refusal(IcebergError::Store(e)))?;
+        let now = usable(tx, subject, &readers, &source.name).await?;
+        if !held || now.id != id {
+            return Err(not_found(&source.name));
+        }
+    }
+    Ok(())
+}
+
+const fn tenant(subject: &Subject) -> Tenant {
+    Tenant {
+        org_id: subject.org_id,
+        workspace_id: subject.workspace_id,
+    }
+}
+
+fn failed(cause: Cause) -> ApiError {
+    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause)
 }
 
 /// Refuses a dataset whose table `view` may not write, or may not create when there is none.

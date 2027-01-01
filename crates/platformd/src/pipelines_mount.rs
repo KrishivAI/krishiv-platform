@@ -30,6 +30,7 @@ use crate::log_text::log_error;
 use crate::managed::StorageRoot;
 use crate::pipeline_engine::PipelineEngine;
 use crate::pipeline_runs::{EngineRuns, JobQueue};
+use crate::pipeline_slots::CatalogSlots;
 use crate::pipeline_sources::CatalogSources;
 use crate::pipeline_tables::CatalogTables;
 use crate::pipeline_watch::Followed;
@@ -190,6 +191,7 @@ pub(crate) fn pipelines(
         None => pipelines,
     }
     .with_calendar(Arc::new(JobCalendar))
+    .with_slots(Arc::new(CatalogSlots))
 }
 
 /// `pipelines` with the engines of the computes to check and deploy with, and the catalog of `state` for their sources

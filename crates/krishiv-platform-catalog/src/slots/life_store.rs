@@ -125,6 +125,57 @@ pub(super) async fn of_pipeline(
     .await
 }
 
+/// Lets one transaction at a time decide who reads the source behind a connection.
+pub(super) async fn lock_source(
+    conn: &mut PgConnection,
+    connection_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('cdc_source:' || $1::text, 0))")
+        .bind(connection_id)
+        .execute(&mut *conn)
+        .await
+        .map(drop)
+}
+
+/// Another pipeline than `pipeline_id` that has a slot on the connection. One whose slot is on its way out reads
+/// nothing any more.
+pub(super) async fn other_reader(
+    conn: &mut PgConnection,
+    at: Tenant,
+    connection_id: Uuid,
+    pipeline_id: Uuid,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT pipeline_id FROM cdc_slots WHERE org_id = $1 AND workspace_id = $2 AND connection_id = $3 \
+         AND origin = 'managed' AND pipeline_id <> $4 AND state NOT IN ('dropping', 'orphaned') \
+         ORDER BY id LIMIT 1",
+    )
+    .bind(at.org_id)
+    .bind(at.workspace_id)
+    .bind(connection_id)
+    .bind(pipeline_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+/// The bound on the log of a slot, as the newest reading of any slot on the connection has it.
+pub(super) async fn newest_bound(
+    conn: &mut PgConnection,
+    at: Tenant,
+    connection_id: Uuid,
+) -> Result<Option<i64>, sqlx::Error> {
+    let newest: Option<Option<i64>> = sqlx::query_scalar(
+        "SELECT wal_bound FROM cdc_slots WHERE org_id = $1 AND workspace_id = $2 AND connection_id = $3 \
+         AND checked_at IS NOT NULL AND last_check_error IS NULL ORDER BY checked_at DESC, id LIMIT 1",
+    )
+    .bind(at.org_id)
+    .bind(at.workspace_id)
+    .bind(connection_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(newest.flatten())
+}
+
 pub(super) async fn insert(
     conn: &mut PgConnection,
     by: Author,

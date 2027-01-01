@@ -68,14 +68,8 @@ impl ConnectionRights for ConnectionGrants {
         workspace_id: Uuid,
     ) -> RightsFuture<'a, Box<dyn RightsView>> {
         Box::pin(async move {
-            let full = read_workspace_in(tx, workspace_id, caller.principal_id).await?;
-            let mut data = full.clone();
-            data.subject.org_admin = false;
-            Ok(Box::new(View {
-                full,
-                data,
-                workspace_id,
-            }) as Box<dyn RightsView>)
+            let Readers(view) = Readers::of(tx, caller, workspace_id).await?;
+            Ok(Box::new(view) as Box<dyn RightsView>)
         })
     }
 
@@ -90,6 +84,33 @@ impl ConnectionRights for ConnectionGrants {
             purge_grants(conn, org_id, workspace_id, id).await?;
             Ok(())
         })
+    }
+}
+
+/// What a caller may read through the connections of a workspace. The organization admin role gives nothing here: it is
+/// for managing a connection, never for the data behind it.
+pub(crate) struct Readers(View);
+
+impl Readers {
+    /// The caller's rights, as `tx` reads them.
+    pub(crate) async fn of(
+        tx: &mut TenantTx,
+        caller: &Caller,
+        workspace_id: Uuid,
+    ) -> Result<Self, StoreError> {
+        let full = read_workspace_in(tx, workspace_id, caller.principal_id).await?;
+        let mut data = full.clone();
+        data.subject.org_admin = false;
+        Ok(Self(View {
+            full,
+            data,
+            workspace_id,
+        }))
+    }
+
+    /// The right to `USE` the connection for its data.
+    pub(crate) fn right(&self, id: Uuid, owner: Uuid) -> Right {
+        self.0.right(&self.0.data, [node(id, owner)], Verb::Use)
     }
 }
 

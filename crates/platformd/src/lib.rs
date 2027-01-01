@@ -57,6 +57,7 @@ mod pipeline_checks;
 mod pipeline_engine;
 mod pipeline_plan;
 mod pipeline_runs;
+mod pipeline_slots;
 mod pipeline_sources;
 mod pipeline_tables;
 mod pipeline_watch;

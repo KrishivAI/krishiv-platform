@@ -166,6 +166,44 @@ pub async fn lock(
     row.as_ref().map(connection).transpose()
 }
 
+/// The connection with this name's key.
+///
+/// # Errors
+/// The store failed.
+pub async fn named(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    name_key: &str,
+) -> Result<Option<ConnectionRow>, sqlx::Error> {
+    let row = sqlx::query(concat!(
+        "SELECT ",
+        columns!(),
+        " FROM connections WHERE name_key = $1 AND org_id = $2 AND workspace_id = $3"
+    ))
+    .bind(name_key)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    row.as_ref().map(connection).transpose()
+}
+
+/// Holds off every change of the connection, and its deletion, until the transaction ends. `false` when there is none.
+///
+/// # Errors
+/// The store failed.
+pub async fn hold(conn: &mut PgConnection, tenant: Tenant, id: Uuid) -> Result<bool, sqlx::Error> {
+    let found: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM connections WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE",
+    )
+    .bind(id)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    Ok(found.is_some())
+}
+
 /// The refs as the column holds them.
 fn refs(refs: &BTreeMap<String, Uuid>) -> Result<String, sqlx::Error> {
     serde_json::to_string(refs).map_err(|e| sqlx::Error::Encode(Box::new(e)))

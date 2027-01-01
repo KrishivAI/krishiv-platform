@@ -23,7 +23,7 @@ use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, CdcSlotId, ConnectionId, ErrorCode, OperationId, PlatformId,
+    ApiError, CdcSlotId, ConnectionId, ErrorCode, OperationId, PipelineId, PlatformId,
 };
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -39,6 +39,9 @@ use crate::context::store::{Author, Tenant};
 pub const SLOT_ORPHANED: &str = "KRISHIV_CDC_SLOT_ORPHANED";
 /// The class of the error of a pipeline whose slot was lost.
 pub const SLOT_LOST: &str = "KRISHIV_CDC_SLOT_LOST";
+
+/// The class of the refusal of a second pipeline on one source.
+pub const SOURCE_ALREADY_READ: &str = "KRISHIV_INGEST_SOURCE_ALREADY_READ";
 
 /// The kind of the operation that drops a slot, and the action of its audit record.
 pub const DROP_KIND: &str = "cdc_slot.drop";
@@ -164,11 +167,66 @@ async fn locked(
         .ok_or_else(|| gone(what))
 }
 
+/// What is known of a source before a slot is made on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceFacts {
+    /// The database of the connection.
+    pub database: String,
+    /// The log that the source may keep for a slot, when a reading of one on this connection said so.
+    pub wal_limit_bytes: Option<i64>,
+    /// Another pipeline that has a slot there.
+    pub read_by: Option<Uuid>,
+}
+
+/// What is known of the source behind `connection_id`, for the pipeline `pipeline_id`.
+///
+/// # Errors
+/// `404` when there is no such connection, `400` when it is not one to a database whose changes can be read.
+pub async fn source_facts(
+    tx: &mut TenantTx,
+    at: Tenant,
+    connection_id: Uuid,
+    pipeline_id: Uuid,
+) -> Result<SourceFacts, ApiError> {
+    let connection = connections_store::get(tx, at, connection_id)
+        .await
+        .map_err(db_failed)?
+        .ok_or_else(ApiError::not_found)?;
+    let database = connection.options.get("database").and_then(Value::as_str);
+    let (Some(database), "postgres") = (database, connection.kind.as_str()) else {
+        return Err(ApiError::new(
+            ErrorCode::InvalidRequest,
+            format!(
+                "`{}` is not a connection to a PostgreSQL database, so no changes can be read through it.",
+                connection.name
+            ),
+        ));
+    };
+    Ok(SourceFacts {
+        database: database.to_owned(),
+        wal_limit_bytes: store::newest_bound(tx, at, connection_id)
+            .await
+            .map_err(db_failed)?,
+        read_by: store::other_reader(tx, at, connection_id, pipeline_id)
+            .await
+            .map_err(db_failed)?,
+    })
+}
+
+/// The refusal of a second pipeline on a source that `reader` reads.
+fn already_read(reader: Uuid) -> ApiError {
+    let reader = PipelineId::from_uuid(reader).to_string();
+    let message = format!("The pipeline {reader} already reads the changes of this source.");
+    let facts = Map::from_iter([("pipeline_id".to_owned(), json!(reader))]);
+    conflict(SOURCE_ALREADY_READ, message, facts)
+        .with_hint("Add the tables to that pipeline: one slot on a source serves them all.")
+}
+
 /// Records the slot that a deploy makes, or takes the new list of tables of the one it has. Answers its id.
 ///
 /// # Errors
 /// `409` [`SLOT_ORPHANED`] while the name belongs to an older slot, whose drop is then due at once; `409` when another
-/// pipeline or a watched slot has the name.
+/// pipeline or a watched slot has the name, or another pipeline reads the source ([`SOURCE_ALREADY_READ`]).
 pub async fn reserve(tx: &mut TenantTx, by: Author, new: &NewSlot) -> Result<Uuid, ApiError> {
     let at = Tenant {
         org_id: by.org_id,
@@ -176,10 +234,19 @@ pub async fn reserve(tx: &mut TenantTx, by: Author, new: &NewSlot) -> Result<Uui
     };
     let tables = serde_json::to_string(&new.tables)
         .map_err(|_| internal("the tables of a slot are not JSON".into()))?;
+    store::lock_source(tx, new.connection_id)
+        .await
+        .map_err(db_failed)?;
     let found = store::lock_named(tx, at, new.connection_id, &new.slot_name)
         .await
         .map_err(db_failed)?;
     let Some(row) = found else {
+        let reader = store::other_reader(tx, at, new.connection_id, new.pipeline_id)
+            .await
+            .map_err(db_failed)?;
+        if let Some(reader) = reader {
+            return Err(already_read(reader));
+        }
         return store::insert(tx, by, new, &tables).await.map_err(db_failed);
     };
     if row.origin != "managed" || row.pipeline_id != Some(new.pipeline_id) {
