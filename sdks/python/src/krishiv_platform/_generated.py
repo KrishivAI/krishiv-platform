@@ -2204,6 +2204,7 @@ class Job(TypedDict):
     current_version: Required[int]
     definition: Required[dict[str, Any]]
     id: Required[str]
+    last_ended_run: NotRequired[Union["RunBrief", None]]
     managed_by: Required[str]
     name: Required[str]
     next_run_at: NotRequired[Union[str, None]]
@@ -4004,8 +4005,9 @@ class Run(TypedDict):
 
 
 class RunBrief(TypedDict):
-    """A run in [`Job::recent_runs`]."""
+    """A run in [`Job::recent_runs`] and [`Job::last_ended_run`]."""
 
+    ended_at: NotRequired[Union[str, None]]
     id: Required[str]
     queued_at: Required[str]
     state: Required[str]
@@ -4014,9 +4016,11 @@ class RunBrief(TypedDict):
 class RunDashboard(TypedDict):
     """`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller."""
 
+    only_running: NotRequired[bool]
     panels: NotRequired[Union[list[str], None]]
     time_range: NotRequired[Union[str, None]]
     variables: NotRequired[dict[str, str]]
+    version: NotRequired[Union[int, None]]
 
 
 class RunEvent(TypedDict):
@@ -4053,6 +4057,7 @@ class RunRequest(TypedDict):
     parameters: NotRequired[Union[dict[str, Any], None]]
     positional_parameters: NotRequired[Union[list[Any], None]]
     query_tag: NotRequired[Union[str, None]]
+    read_only: NotRequired[bool]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]

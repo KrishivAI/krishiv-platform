@@ -79,7 +79,7 @@ test("a window resized on a page without a section has its new width when a sect
 test("a page without a section has no border and no button for one", async ({ page }) => {
   await open(page);
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Home" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good /);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
   await expect(page.getByRole("separator")).toHaveCount(0);
   await expect(page.getByRole("banner").getByRole("button", { name: "Left section" })).toHaveCount(0);
 });
