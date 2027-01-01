@@ -10,7 +10,6 @@ import { computesQuery } from "#lib/computes/queries.ts";
 import { isNotServed } from "#lib/frame/absence.ts";
 import * as m from "#lib/i18n/gen/activity.ts";
 import { locale } from "#lib/i18n/runtime.svelte.ts";
-import { jobKeys } from "#lib/jobs/keys.ts";
 import { runStateView, type Run } from "#lib/jobs/model.ts";
 import { LIVE_POLL_MS } from "#lib/queries/live.ts";
 import {
@@ -91,8 +90,9 @@ export function activityReads(
     refetchInterval: (q: { state: { data?: { pages: { items: Run[] }[] } } }) =>
       q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : QUIET_POLL_MS,
   }));
-  // Needed only where the pages above do not hold every run.
-  const aside = $derived(has("runs") && !o.asked.run.state && runs.hasNextPage);
+  // Needed only where one page does not hold every run. It goes on once the last page is read: a run it found may be
+  // in none of them yet.
+  const aside = $derived(has("runs") && !o.asked.run.state && (runs.hasNextPage || (runs.data?.pages.length ?? 0) > 1));
   const goingRuns = createQuery(() => ({
     ...goingRunsQuery(o.ws, o.asked.run),
     enabled: aside,
@@ -186,6 +186,7 @@ export function activityReads(
 
   // The same for a run: the pages may have been read before it was queued, and then hold it in no state.
   let seenRuns: { key: string; rows: Set<string> } | undefined;
+  let stale = $state(false);
   $effect(() => {
     if (!aside || !goingRuns.data) return void (seenRuns = undefined);
     const key = JSON.stringify([o.ws, o.asked.run]);
@@ -193,8 +194,14 @@ export function activityReads(
     const rows = new Set(goingRuns.data.map((r) => r.id));
     const before = seenRuns?.key === key ? seenRuns.rows : undefined;
     seenRuns = { key, rows };
-    if (before && ended(before, rows))
-      void client.invalidateQueries({ queryKey: jobKeys.allRuns(o.ws, o.asked.run), exact: true });
+    if (before && ended(before, rows)) stale = true;
+  });
+  // After what is being read, never in its place: that would throw away the page "Show more" asked for, and with runs
+  // that end often a slow read would never be done.
+  $effect(() => {
+    if (!stale || runs.isFetching) return;
+    stale = false;
+    if (has("runs")) void runs.refetch({ cancelRefetch: false });
   });
 
   const lists = $derived([
@@ -270,8 +277,11 @@ export function activityReads(
           !list.isError &&
           !list.isFetchingNextPage &&
           (!own?.more || horizon([own]) >= from)
-        )
+        ) {
+          // The next page takes the place of a read of them all, which is then still to be done.
+          if (id === "runs" && list.isFetching) stale = true;
           void list.fetchNextPage();
+        }
       }
     },
   };
