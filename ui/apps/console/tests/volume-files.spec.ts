@@ -35,16 +35,16 @@ test.describe("data in", () => {
   }) => {
     const stubs = await openVolume(page);
     await expect(tabs(page)).toHaveText(["Files", "Overview", "Access", "Details"]);
-    const rows = page.getByRole("table", { name: "Files" }).getByRole("row");
-    await expect(rows).toHaveCount(3);
-    await expect(rows.nth(1)).toContainText("incoming/");
-    await expect(rows.nth(2)).toContainText("readme.txt");
-    await page.getByRole("button", { name: "incoming/" }).click();
+    const rows = page.getByRole("list", { name: "Files" }).getByRole("listitem");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText("incoming");
+    await expect(rows.nth(1)).toContainText("readme.txt");
+    await page.getByRole("button", { name: "incoming", exact: true }).click();
     await expect(page).toHaveURL(/\?prefix=incoming%2F$/);
-    await expect(rows).toHaveCount(3);
-    await expect(rows.nth(1)).toContainText("2026/");
-    await expect(rows.nth(2)).toContainText("a.csv");
-    await expect(rows.nth(2)).toContainText("2 KiB");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(0)).toContainText("2026");
+    await expect(rows.nth(1)).toContainText("a.csv");
+    await expect(rows.nth(1)).toContainText("2 KiB");
     await expect(
       page.getByRole("navigation", { name: "Folder" }).getByRole("button", { name: "incoming", exact: true }),
     ).toBeVisible();
@@ -75,23 +75,23 @@ test.describe("data in", () => {
     await page.reload();
     await stubs.settled();
     const find = page.getByRole("searchbox", { name: "Name starts with" });
-    const rows = page.getByRole("table", { name: "Files" }).getByRole("row");
-    await expect(rows).toHaveCount(14);
+    const rows = page.getByRole("list", { name: "Files" }).getByRole("listitem");
+    await expect(rows).toHaveCount(13);
     // Not on the page read so far: only the server knows it.
     await find.fill("z");
-    await expect(rows).toHaveCount(2);
-    await expect(rows.nth(1)).toContainText("zone.csv");
+    await expect(rows).toHaveCount(1);
+    await expect(rows.nth(0)).toContainText("zone.csv");
     await expect(page).toHaveURL(/\?starts=z$/);
     await expect(find).toBeFocused();
     await find.fill("Z");
     await expect(page.getByText("No name here starts with this")).toBeVisible();
     await page.getByRole("button", { name: "Clear filter" }).click();
-    await expect(rows).toHaveCount(14);
+    await expect(rows).toHaveCount(13);
     await find.fill("inc");
-    await expect(rows).toHaveCount(2);
-    await page.getByRole("button", { name: "incoming/" }).click();
+    await expect(rows).toHaveCount(1);
+    await page.getByRole("button", { name: "incoming", exact: true }).click();
     await expect(page).toHaveURL(/\?prefix=incoming%2F$/);
-    await expect(rows.nth(2)).toContainText("a.csv");
+    await expect(rows.nth(1)).toContainText("a.csv");
     await expect(find).toHaveCount(0);
   });
 
@@ -100,12 +100,12 @@ test.describe("data in", () => {
   }) => {
     const puts = await store(page, [200]);
     const stubs = await openVolume(page);
-    await page.getByRole("button", { name: "incoming/" }).click();
+    await page.getByRole("button", { name: "incoming", exact: true }).click();
     await page
-      .getByLabel("Upload files")
+      .getByLabel("Upload", { exact: true })
       .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
     const uploads = page.getByRole("list", { name: "Uploads" });
-    await expect(uploads.getByRole("status")).toHaveText("Uploaded");
+    await expect(uploads).toContainText("Uploaded");
     const [start] = sentTo(stubs, `${FILES_API}:upload`);
     expect(start?.postDataJSON()).toEqual({
       path: "incoming/abc.txt",
@@ -136,12 +136,14 @@ test.describe("data in", () => {
     });
     const stubs = await openVolume(page);
     const choose = (name: string) =>
-      page.getByLabel("Upload files").setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("abc") });
-    await page.getByRole("button", { name: "incoming/" }).click();
+      page
+        .getByLabel("Upload", { exact: true })
+        .setInputFiles({ name, mimeType: "text/plain", buffer: Buffer.from("abc") });
+    await page.getByRole("button", { name: "incoming", exact: true }).click();
     await choose("one.txt");
     await choose("two.txt");
     const uploads = page.getByRole("list", { name: "Uploads" }).getByRole("listitem");
-    await expect(uploads.filter({ hasText: "one.txt" })).toContainText("Uploading 0%");
+    await expect(uploads.filter({ hasText: "one.txt" })).toContainText("Uploading, 0 bytes of 3 bytes");
     await expect(uploads.filter({ hasText: "two.txt" })).toContainText("Waiting");
     expect(sentTo(stubs, `${FILES_API}:upload`)).toHaveLength(1);
     await page.getByRole("button", { name: "landing", exact: true }).click();
@@ -150,24 +152,59 @@ test.describe("data in", () => {
     release();
     await expect(uploads.filter({ hasText: "Uploaded" })).toHaveCount(2);
     expect(puts).toHaveLength(2);
-    await page.getByRole("button", { name: "incoming/" }).click();
+    await page.getByRole("button", { name: "incoming", exact: true }).click();
     await expect.poll(folder).toBeGreaterThan(before);
+  });
+
+  test("an upload is stopped while it is sent: its row goes, :abort is sent, and the next one starts", async ({
+    page,
+  }) => {
+    await page.route(`${STORE}/**`, () => new Promise(() => {}));
+    const stubs = await openVolume(page);
+    await page
+      .getByLabel("Upload", { exact: true })
+      .setInputFiles(
+        ["one.txt", "two.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from("abc") })),
+      );
+    const uploads = page.getByRole("list", { name: "Uploads" });
+    await expect(uploads).toContainText("Uploading, 0 bytes of 3 bytes");
+    await uploads.getByRole("button", { name: "Stop: one.txt" }).click();
+    await expect(uploads.getByRole("listitem")).toHaveCount(1);
+    await expect(uploads).not.toContainText("one.txt");
+    await expect.poll(() => sentTo(stubs, `${FILES_API}:abort`).length).toBe(1);
+    await expect.poll(() => sentTo(stubs, `${FILES_API}:upload`).length).toBe(2);
+    expect(sentTo(stubs, `${FILES_API}:complete`)).toHaveLength(0);
+  });
+
+  test("an uploaded file that the list shows has no second row", async ({ page }) => {
+    await store(page, [200]);
+    await openVolume(page);
+    await page.route(
+      (u) => u.pathname === FILES_API,
+      (route) => route.fulfill({ json: { files: [{ ...entry("abc.txt", 3), file_id: "fil_abc" }] } }),
+    );
+    await page
+      .getByLabel("Upload", { exact: true })
+      .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
+    await expect(page.getByRole("list", { name: "Files" })).toContainText("abc.txt");
+    await expect(page.getByRole("list", { name: "Uploads" })).toHaveCount(0);
+    await expect(page.getByText("abc.txt is uploaded")).toBeAttached();
   });
 
   test("a failed upload offers 'Upload again' and sends :abort", async ({ page }) => {
     const puts = await store(page, [503, 200]);
     const stubs = await openVolume(page);
     await page
-      .getByLabel("Upload files")
+      .getByLabel("Upload", { exact: true })
       .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
     const uploads = page.getByRole("list", { name: "Uploads" });
-    await expect(uploads.getByRole("alert")).toHaveText(
+    await expect(uploads).toContainText(
       "The upload stopped (status 503) before the file was stored. Nothing of it was kept.",
     );
     expect(sentTo(stubs, `${FILES_API}:abort`).map((r) => r.postDataJSON())).toEqual([{ handle: "fwh_1" }]);
     expect(sentTo(stubs, `${FILES_API}:complete`)).toHaveLength(0);
     await uploads.getByRole("button", { name: "Upload again" }).click();
-    await expect(uploads.getByRole("status")).toHaveText("Uploaded");
+    await expect(uploads).toContainText("Uploaded");
     expect(puts).toHaveLength(2);
     expect(sentTo(stubs, `${FILES_API}:upload`)).toHaveLength(2);
     expect(sentTo(stubs, `${FILES_API}:complete`)).toHaveLength(1);
@@ -198,10 +235,10 @@ test.describe("data in", () => {
     });
     const again = page.waitForRequest((r) => r.method() === "PUT" && r.url().includes("X-Amz-Signature=new"));
     await page
-      .getByLabel("Upload files")
+      .getByLabel("Upload", { exact: true })
       .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
     await again;
-    await expect(page.getByRole("list", { name: "Uploads" }).getByRole("status")).toHaveText("Uploaded");
+    await expect(page.getByRole("list", { name: "Uploads" })).toContainText("Uploaded");
     expect(puts.map((p) => p.body)).toEqual(["abc", "abc"]);
     expect(sentTo(stubs, `${FILES_API}:upload`)).toHaveLength(1);
     expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(0);
@@ -226,7 +263,7 @@ test.describe("data in", () => {
     });
     const again = page.waitForRequest((r) => r.url().includes("X-Amz-Signature=new"));
     await page
-      .getByLabel("Upload files")
+      .getByLabel("Upload", { exact: true })
       .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
     await again;
     await expect(page.getByRole("list", { name: "Uploads" }).getByRole("alert")).toBeVisible();
@@ -238,9 +275,9 @@ test.describe("data in", () => {
     const puts = await store(page, [200], { exposeEtag: false });
     const stubs = await openVolume(page);
     await page
-      .getByLabel("Upload files")
+      .getByLabel("Upload", { exact: true })
       .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
-    await expect(page.getByRole("list", { name: "Uploads" }).getByRole("alert")).toHaveText(
+    await expect(page.getByRole("list", { name: "Uploads" })).toContainText(
       "The storage did not say which part it stored, so the upload stopped and nothing of it was kept. An administrator needs the storage's CORS rules to expose the ETag header.",
     );
     expect(puts).toHaveLength(1);
@@ -264,19 +301,17 @@ test.describe("data in", () => {
       },
     });
     await page
-      .getByLabel("Upload files")
+      .getByLabel("Upload", { exact: true })
       .setInputFiles({ name: "abc.txt", mimeType: "text/plain", buffer: Buffer.from("abc") });
-    await expect(page.getByRole("list", { name: "Uploads" }).getByRole("alert")).toHaveText(
-      "The parts do not add up to the size.",
-    );
+    await expect(page.getByRole("list", { name: "Uploads" })).toContainText("The parts do not add up to the size.");
     expect(puts).toHaveLength(0);
     expect(sentTo(stubs, `${FILES_API}:abort`)).toHaveLength(0);
   });
 
-  test("a CSV file's row does not lead to Load data yet: the server cannot load a file", async ({ page }) => {
+  test("a CSV file's row does not lead to Add data yet: the server cannot load a file", async ({ page }) => {
     test.skip(TABLE_LOADS_SERVED, "the table load routes are served");
     await openVolume(page);
-    await page.getByRole("button", { name: "incoming/" }).click();
+    await page.getByRole("button", { name: "incoming", exact: true }).click();
     await page.getByRole("button", { name: "More actions: a.csv" }).click();
     await expect(page.getByRole("menuitem", { name: "Versions" })).toBeVisible();
     await expect(page.locator('main a[href*="__new-table"]')).toHaveCount(0);
@@ -312,9 +347,10 @@ test.describe("data in", () => {
     });
     await openVolume(page);
     const asked = await readFiles(page, [{ json: { file: entry("incoming/a.csv", 2048), url } }]);
-    await page.getByRole("button", { name: "incoming/" }).click();
+    await page.getByRole("button", { name: "incoming", exact: true }).click();
     const download = page.waitForEvent("download");
-    await page.getByRole("button", { name: "Download a.csv" }).click();
+    await page.getByRole("button", { name: "More actions: a.csv" }).click();
+    await page.getByRole("menuitem", { name: "Download" }).click();
     expect((await download).suggestedFilename()).toBe("a.csv");
     expect(asked).toEqual(["incoming%2Fa.csv"]);
     expect(downloads).toEqual([url]);
@@ -340,11 +376,13 @@ test.describe("data in", () => {
       },
       { json: { file: entry("readme.txt", 5), url: "javascript:alert(1)" } },
     ]);
-    await page.getByRole("button", { name: "Download readme.txt" }).click();
+    await page.getByRole("button", { name: "More actions: readme.txt" }).click();
+    await page.getByRole("menuitem", { name: "Download" }).click();
     await expect(page.getByRole("alert")).toHaveText(
       "This volume's storage gives out no download links. Copy the file with krishiv fs cp.",
     );
-    await page.getByRole("button", { name: "Download readme.txt" }).click();
+    await page.getByRole("button", { name: "More actions: readme.txt" }).click();
+    await page.getByRole("menuitem", { name: "Download" }).click();
     await expect(page.getByRole("alert")).toHaveText("The server gave a download address the console does not open.");
     await expect(page).toHaveURL(new RegExp(`${VOLUME_PAGE}$`));
   });

@@ -7,8 +7,6 @@ import {
   detailTabs,
   healthText,
   idleCell,
-  listFilters,
-  listSearch,
   minutesText,
   price,
   refusalText,
@@ -199,19 +197,5 @@ describe("the detail's tabs", () => {
       "access",
       "settings",
     ]);
-  });
-});
-
-describe("the list's filters in the address", () => {
-  it("come back from the address they were written to", () => {
-    const f = { name: "etl m", state: "stopped", kind: "job" } as const;
-    expect(listSearch(f)).toBe("?name=etl+m&state=stopped&kind=job");
-    expect(listFilters(new URLSearchParams(listSearch(f)))).toEqual(f);
-  });
-  it("leave the address bare when nothing is narrowed", () => {
-    expect(listSearch({ name: "  ", state: "", kind: "" })).toBe("");
-  });
-  it("ignore a state that does not exist", () => {
-    expect(listFilters(new URLSearchParams("state=asleep"))).toEqual({ name: "", state: "", kind: "" });
   });
 });

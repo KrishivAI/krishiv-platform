@@ -4,6 +4,10 @@
 // shows a statement's figures loads a few hundred bytes instead of the SQL editor's catalog (U5 budget).
 import * as m from "#lib/i18n/gen/units.ts";
 
+/** A sentence's first letter in capitals, for words that stand alone; not for names. */
+export const capital = (text: string, locale?: string): string =>
+  text.charAt(0).toLocaleUpperCase(locale) + text.slice(1);
+
 /** `850 ms`, `1.4 s`, `2 min 5 s`. */
 export function durationText(ms: number, locale?: string): string {
   if (Math.round(ms) < 1000) return m.milliseconds({ value: Math.round(ms) });

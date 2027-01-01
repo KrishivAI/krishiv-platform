@@ -11,7 +11,6 @@
   import { onMount, tick, type Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
-  import { layout } from "#lib/frame/section-layout.svelte.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -103,7 +102,12 @@
         // eslint-disable-next-line svelte/no-navigation-without-resolve -- this page
         void goto(page.url.href, { state: { jobStep: true }, shallow: true });
       } else if (part === "settings" && page.state.jobStep) history.back();
-    } else if (layout.width.right === 0) layout.toggle("right");
+    } else {
+      // The frame has it already, for the section itself.
+      void loadPart(() => import("#lib/frame/section-layout.svelte.ts"))
+        .then(({ layout }) => layout.width.right === 0 && layout.toggle("right"))
+        .catch(() => undefined);
+    }
   }
 
   // The part's code comes with the page, so that a step opens at once.

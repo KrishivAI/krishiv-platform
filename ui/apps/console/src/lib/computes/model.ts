@@ -71,33 +71,6 @@ export function detailTabs(
   return ["overview", ...rest];
 }
 
-/** What the list of computes is narrowed to; "" is any. */
-export interface ListFilters {
-  name: string;
-  state: ComputeState | "";
-  kind: string;
-}
-
-/** The list's filters from its address. A state that does not exist narrows nothing. */
-export function listFilters(params: { get(name: string): string | null }): ListFilters {
-  const state = params.get("state");
-  return {
-    name: params.get("name") ?? "",
-    state: STATES.find((s) => s === state) ?? "",
-    kind: params.get("kind") ?? "",
-  };
-}
-
-/** The address's query string for `f`, "" when nothing is narrowed. */
-export function listSearch(f: ListFilters): string {
-  const params = new URLSearchParams();
-  if (f.name.trim()) params.set("name", f.name.trim());
-  if (f.state) params.set("state", f.state);
-  if (f.kind) params.set("kind", f.kind);
-  const query = params.toString();
-  return query && `?${query}`;
-}
-
 export type DetailTab = "overview" | "queries" | "sessions" | "workload" | "events" | "access" | "settings";
 export const DETAIL_TABS: readonly DetailTab[] = [
   "overview",

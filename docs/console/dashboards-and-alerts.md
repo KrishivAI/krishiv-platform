@@ -110,7 +110,11 @@ somebody saved in the meantime, nothing is restored, and the history shows their
 
 ### Make an alert
 
-Save the query in the SQL editor first. Then choose **New alert** and set:
+Alerts are on **Activity**, under the tab **Alerts**. Save the query in the SQL editor first. Then choose **New alert**
+and set the query, its column, whether the number is above, below or equal to a limit, and how often it is checked: every
+5 or 15 minutes, every hour or every day. The alert looks at the first value of the column.
+
+**More settings** in that window opens the full form:
 
 - **Saved query**: the alert keeps a copy of the query as it is when you save. If the query changes later, the alert
   still runs its copy and tells you so. Edit and save the alert to use the new text.
@@ -119,7 +123,7 @@ Save the query in the SQL editor first. Then choose **New alert** and set:
   **The query returns any row**.
 - **Evaluate every**: 1 to 1,440 minutes.
 
-**More options** has the rest:
+**More options** in the form has the rest:
 
 - **Name**: used in code and in the API. It follows the title until you change it, and cannot be changed after the alert
   is made.

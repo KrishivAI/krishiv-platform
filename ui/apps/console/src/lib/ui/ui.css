@@ -576,18 +576,6 @@ code {
     grid-column: span 2;
   }
 }
-/* The thing itself, and beside it what it is connected to; one column where two do not fit. */
-.k-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-  align-items: start;
-}
-@media (min-width: 1280px) {
-  .k-cols {
-    grid-template-columns: minmax(0, 1fr) var(--w-side);
-  }
-}
 .k-crumbs {
   display: flex;
   gap: 6px;
@@ -825,6 +813,10 @@ code {
   /* Its icon, not its 44 px button, ends where the page's content ends. */
   .k-page-head .actions:not(.actions--bar) > :last-child:has(> .k-btn--icon) {
     margin-right: -13px;
+  }
+  /* Nor does it make the title's row higher: the tabs under it stand at one height on every tab. */
+  .k-page-head--tabs .actions:not(.actions--bar):not(:has(> .k-btn)) {
+    margin-block: -6px;
   }
   :is(.k-page-head, form) .actions--bar {
     display: flex;
@@ -1841,10 +1833,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     align-items: center;
     width: auto;
   }
-  /* The row's action is a button with a word on it, not the menu's three dots. */
-  .k-grid--btn tbody tr {
-    padding-right: 104px;
-  }
 }
 .k-grid-foot {
   display: flex;
@@ -2013,7 +2001,7 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   color: var(--text);
 }
 [aria-selected="true"] > .k-tree-item {
-  background: var(--sel-bg);
+  background: var(--surface-2);
   color: var(--text);
 }
 .k-tree-item .chev {
@@ -2119,10 +2107,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   color: var(--syn-com);
   font-style: italic;
 }
-.k-squiggle {
-  text-decoration: underline wavy var(--err);
-  text-underline-offset: 4px;
-}
 
 /* ---------- States: empty, loading, error ---------- */
 .k-empty {
@@ -2211,6 +2195,9 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   font: var(--t-data);
 }
 .k-error .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin-top: var(--space-3);
 }
 .k-support {
@@ -2234,6 +2221,13 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   padding: 0;
   border-top: 1px solid var(--border);
   list-style: none;
+}
+/* The line under the tabs is the list's first line. */
+.k-page-tabs:has(+ .k-list:not(.k-list--tabs)) {
+  margin-bottom: 0;
+}
+.k-page-tabs + .k-list {
+  border-top: 0;
 }
 /* Right under a row of tabs, whose line is the list's upper one. */
 .k-list--tabs {
@@ -2301,6 +2295,13 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 }
 .k-item--link:hover .name {
   text-decoration: underline;
+}
+/* What the row opened is shown beside the list. */
+.k-item:has(> .txt > button.name[aria-current]) {
+  background: var(--surface-2);
+  box-shadow:
+    -12px 0 var(--surface-2),
+    12px 0 var(--surface-2);
 }
 .k-item .line {
   overflow: hidden;
@@ -2715,55 +2716,6 @@ progress.k-heat::-webkit-progress-value {
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-}
-
-/* ---------- Steps (a wizard is a real sequence, so it is numbered) ---------- */
-.k-steps {
-  display: flex;
-  gap: 8px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  counter-reset: st;
-  flex-wrap: wrap;
-}
-.k-steps li {
-  counter-increment: st;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-weight: 600;
-  font-size: 13px;
-}
-.k-steps li::before {
-  content: counter(st);
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  border: 1px solid var(--border-strong);
-  font: 600 12px/1 var(--font-mono);
-}
-.k-steps li[aria-current="step"] {
-  color: var(--text);
-}
-.k-steps li[aria-current="step"]::before {
-  border-color: var(--gold);
-  color: var(--gold);
-}
-.k-steps li.done::before {
-  content: "✓";
-  color: var(--ok);
-  border-color: var(--ok);
-}
-.k-steps li + li::after {
-  order: -1;
-  content: "";
-  width: 24px;
-  height: 1px;
-  background: var(--border-strong);
 }
 
 /* ---------- Charts (inline SVG; sizes are attributes, so they pass style-src 'self') ---------- */

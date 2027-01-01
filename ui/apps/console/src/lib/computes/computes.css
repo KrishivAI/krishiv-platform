@@ -10,20 +10,8 @@
 .c-filter .k-select {
   width: auto;
 }
-.c-refusal {
-  display: block;
-  margin-top: 4px;
-  color: var(--muted);
-  font-size: 13px;
-}
 @media (min-width: 768px) and (max-width: 1279px) {
   .k-grid .c-opt {
-    display: none;
-  }
-}
-/* The price and the month's cost: left out on a phone only, where the row is no table. */
-@media (max-width: 767px) {
-  .k-grid--rows tbody td.c-room {
     display: none;
   }
 }

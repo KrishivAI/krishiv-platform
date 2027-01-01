@@ -28,9 +28,14 @@ const WHEN: Readonly<Record<Reduce, (v: { column: string; test: string }) => str
   avg: m.whenAvg,
 };
 
+type Threshold = Extract<Condition, { type: "threshold" }>;
+/** "is above 100" */
+export const testText = (c: Threshold, locale?: string): string =>
+  TEST[c.operator]({ value: numberText(c.threshold, locale) });
+
 export function conditionText(c: Condition, locale?: string): string {
   if (c.type === "any_rows") return m.whenAnyRows();
-  return WHEN[c.reduce]({ column: c.column, test: TEST[c.operator]({ value: numberText(c.threshold, locale) }) });
+  return WHEN[c.reduce]({ column: c.column, test: testText(c, locale) });
 }
 
 export const everyText = (minutes: number): string => m.every({ duration: minutesText(minutes, true) });

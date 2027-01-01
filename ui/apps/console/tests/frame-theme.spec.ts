@@ -23,7 +23,7 @@ test.describe("the menu at 390", () => {
     // The page is not there while its place is taken.
     await expect(page.getByRole("main")).toBeHidden();
     await page.getByRole("link", { name: "Activity" }).click();
-    await expect(page).toHaveURL(/\/w\/acme\/queries$/);
+    await expect(page).toHaveURL(/\/w\/acme\/activity$/);
     await expect(page.getByRole("heading", { level: 1 })).toHaveText("Activity");
     await expect(more).toHaveAttribute("aria-expanded", "false");
   });

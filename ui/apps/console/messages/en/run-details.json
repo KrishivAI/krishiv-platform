@@ -1,0 +1,21 @@
+{
+  "factStartedBy": "Started by",
+  "factStarted": "Started",
+  "factEnded": "Ended",
+  "factCost": "Cost",
+  "factCostHelp": "At today's rates, in the smallest unit of your operator's currency.",
+  "factJobDeleted": "Job deleted",
+  "runRepairPass": "Repair pass {n}",
+  "runStarted": "Started {time}",
+  "replayOf": "Replay of",
+  "attemptReplayed": "Result kept from the replayed run",
+  "taskTitle": "Step {task}",
+  "queryLink": "Query {n}",
+  "factPlanned": "Planned for",
+  "factRepaired": "Repaired",
+  "repairedTimes": {
+    "one": "{count} time",
+    "other": "{count} times"
+  },
+  "factRunId": "Run"
+}

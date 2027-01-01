@@ -6,7 +6,7 @@ import { MY_FILES_PAGE, SHARED_PAGE } from "./stubs";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/files", ready: "Data", controls: 18, part: ".fp-places ul", overrides: MY_FILES_PAGE },
+  { path: "/w/acme/files", ready: "Data", controls: 23, part: ".k-page .k-list", overrides: MY_FILES_PAGE },
   {
     path: "/w/acme/files/shared-with-me",
     ready: "Shared",
@@ -16,9 +16,10 @@ pageGates([
   },
   {
     path: "/w/acme/files/main/raw/landing",
-    ready: "Data",
-    controls: ACCESS_REQUESTS_SERVED ? 30 : 29,
-    part: ".fp-files input[type=file]",
+    ready: "landing",
+    longReady: "landing",
+    controls: ACCESS_REQUESTS_SERVED ? 21 : 20,
+    part: ".k-page .k-list",
     overrides: MY_FILES_PAGE,
   },
 ]);

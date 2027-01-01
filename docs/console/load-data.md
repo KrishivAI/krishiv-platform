@@ -2,25 +2,23 @@
 description: "Make a table from a file or add its rows to one, connect to PostgreSQL databases outside the platform, and set up access to files in your own S3 buckets: what each needs, and what to do when a load stops."
 ---
 
-# Load data
+# Add data
 
 ## Load a file into a table
 
-> **Draft.** Nothing yet lets you create a volume to hold the file, so a load needs a volume that is already there.
-
-**Load data** takes one CSV, JSON or Parquet file from a volume and makes a table of it. You choose the file, and then
-check its rows and load it on one page. To add the rows to a table that exists, see [Appends](#appends).
+**Add data** takes one CSV, JSON or Parquet file and makes a table of it, or adds its rows to a table you have. You
+choose the file, say where its rows go, check its columns, and load it.
 
 There are two ways to start:
 
-- Choose **+ New**, then **Load data**.
-- In a volume, choose **Load into a table** next to a file. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
+- On **Data**, choose **Add data**. The file can be on your computer or in a volume.
+- In a volume, choose **Load into a table** on a file's row. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
   `.jsonl`, `.ndjson`, `.parquet` or `.pq` have it.
 
 ### What you need
 
 - **`READ`** on the volume. To upload the file from this page, `WRITE` on it too.
-- **`CREATE TABLE`** on the schema the table goes in.
+- **`CREATE TABLE`** on the schema the table goes in, or `WRITE` on the table that gets the rows.
 - **`USE`** on the catalogs and schemas of both.
 - **The workspace role `operator` or `admin`.** Everybody else only reads, whatever their grants are.
 - **A compute that you may use, and that can write.** Its engine is 0.4.0 or later, and it was restarted after the
@@ -32,26 +30,27 @@ The [access model](../reference/identity/access.md#what-a-statement-may-do) expl
 
 ### 1. Choose the file
 
-Type the volume's full name, for example `main.raw.landing`. Then do one of these:
+- **File from this computer**: choose **Choose a file**. It can be up to 5 GB.
+- **File in a volume** opens **Files**. There, choose **Load into a table** on the file's row.
 
-- **Upload a file.** It goes to the volume's root under its own name, and can be up to 5 GB. If the root already has a
-  file of that name, the upload is refused: rename your file, or use the one that is there. The console must be open at
-  its `https` address.
-- Under **Or a file already in the volume**, type the path of a file, for example `incoming/orders.csv`, and choose
-  **Use this file**.
+Files in Amazon S3 cannot be loaded in this release.
 
-The console then reads the file's first 1,000 rows at once, on the compute chosen at the top of the console. So choose
-the compute first. If it is stopped, the read starts it, and it is billed while it runs.
+### 2. Say where it goes
 
-**Load into a table** in a volume opens the page with that file already chosen. Nothing is read until you choose **Read
-the first 1,000 rows**.
+- **Keep the file in** is asked for a file of your computer: a volume holds the file, under its own name. If the volume
+  has a file of that name at its top level already, the upload is refused: rename your file, or load the one that is
+  there. **New volume** makes a volume. The console must be open at its `https` address to upload a file.
+- **Put the rows in** a new table, with its schema and name, or in a table you have, see [Appends](#appends).
+- **Runs on** is asked when you may use more than one compute.
 
-### 2. Check the data
+Then choose **Check the columns**. The console stores the file if it has to, and reads its first 1,000 rows on the
+compute. Stay on the page until the file is stored. If the compute is stopped, the check starts it, and it is billed
+while it runs. No table is written yet.
 
-**Preview** shows up to 50 of the rows, with the type of each column under its name. No table is written yet.
+### 3. Check the columns
 
-The console guesses from the file's name how to read it. If the preview looks wrong, choose **Change columns**, change
-the options, and then choose **Read again with these options**:
+The page shows each column with its type and its first value. The console guesses from the file's name how to read it.
+If the columns look wrong, choose **Change types**, change the options, and then choose **Read the file again**:
 
 | Format | Options |
 |---|---|
@@ -61,7 +60,7 @@ the options, and then choose **Read again with these options**:
 
 If the read fails, the console shows why. Correct the cause and read the file again.
 
-**Change columns** also lets you choose another type for a column. Choose **Done** when the preview is right.
+**Change types** also lets you choose another type for a column. Choose **Done** when the columns are right.
 
 For a column of text, the console proposes another type when at least 95% of the values that are not empty fit it. Some
 columns that look like numbers stay text, because a number would lose part of what is written: codes with leading
@@ -77,25 +76,21 @@ Also check these:
 
 #### Values that do not fit
 
-If some of the rows read do not fit a column's type, the console shows an example and asks what to do:
+If some of the rows read do not fit a column's type, the console shows the first one and asks what to do:
 
 | Choice | What happens |
 |---|---|
-| **Keep the column *type*; those *n* become empty** (for one value: **that one becomes empty**) | Values that do not fit become empty (`NULL`), in the whole file |
+| **Leave them empty** (for one value: **Leave it empty**) | Values that do not fit become empty (`NULL`), in the whole file |
 | **Make the column text** | Every value is kept as it is written |
-| **Stop; I will fix the file** | Nothing is loaded. Upload the corrected file and read it again |
+| **Stop, and load nothing** | Nothing is loaded. Correct the file, then choose it again |
 
 The types are checked against the rows that were read, and the whole file only when it is loaded. If a value further
-down does not fit a column whose type you did not choose to keep, the load stops.
+down does not fit a column for which you did not choose **Leave them empty**, the load stops.
 
-### 3. Load
+### 4. Load
 
-Under **Where it goes**, check the catalog, schema and table, which the console fills in from the volume and the file's
-name. Keep **Create a new table**. **Before you start** sums up the load: the file, the table, how many columns are
-loaded, and the compute it runs on. Then choose **Create the table**.
-
-When the load is done, **After the load** offers what usually comes next: **Query the table**, **Open the table**,
-**Give access** and **Load another file**.
+Choose **Load the file**. You can leave the page while it loads. When the load is done, the page says so and offers what
+usually comes next: **Open the table**, **Query the table**, **Give access** and **Load another file**.
 
 A table that has the name already is not replaced. Choose another name, or [add the rows to it](#appends).
 
@@ -104,17 +99,16 @@ The load takes the file as it was when you read it. If someone changes the file 
 
 ### When a load does not finish
 
-- **The load failed.** The console shows the reason. No new table is left behind. Correct the cause, and load the file
-  again.
+- **File not loaded.** The console shows the reason. No row was loaded, and the file is still in its volume. Correct
+  the cause, and choose the file again, or go **Back to the columns** to change their types.
 - **"It is not known whether the rows reached"** the table. The console lost the answer, and the load may have worked.
   Open the table and look at its [**History**](catalog.md#browse) before you do anything else, because a second load
   could add the rows twice. If the rows are not there, choose **Start over**.
 
 ## Appends
 
-To add a file's rows to a table that exists, go through the same steps. Under **Where it goes**, name the table and
-choose **Add the rows to an existing table**. Then choose **Add the rows**. You need `WRITE` on the table.
-`CREATE TABLE` on its schema is not needed.
+To add a file's rows to a table that exists, choose **A table I have** under **Put the rows in**, and then the table.
+You need `WRITE` on the table. `CREATE TABLE` on its schema is not needed.
 
 - **Columns are matched by name**, not by their order in the file.
 - **Rows are only added.** The rows in the table stay as they are. The page cannot replace a table's rows.

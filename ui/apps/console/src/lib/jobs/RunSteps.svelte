@@ -9,6 +9,7 @@
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/jobs.ts";
+  import * as d from "#lib/i18n/gen/run-details.ts";
   import * as t from "#lib/i18n/gen/jobs-run.ts";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -133,16 +134,16 @@
 
   {#if task}
     <section class="jb-detail" aria-labelledby="jb-detail-title">
-      <h3 id="jb-detail-title" tabindex="-1" bind:this={title}>{m.taskTitle({ task: task.key })}</h3>
+      <h3 id="jb-detail-title" tabindex="-1" bind:this={title}>{d.taskTitle({ task: task.key })}</h3>
       <ol>
         {#each task.attempts as a (`${a.repair_pass}-${a.attempt}`)}
           <li>
             <p><strong>{attemptText(a)}</strong></p>
             {#if a.started_at || a.replayed || a.repair_pass > 0}
               <p class="jb-quiet">
-                {#if a.started_at}<span>{m.runStarted({ time: time(a.started_at) })}</span>{/if}
-                {#if a.repair_pass > 0}<span>{m.runRepairPass({ n: a.repair_pass })}</span>{/if}
-                {#if a.replayed}<span>{m.attemptReplayed()}</span>{/if}
+                {#if a.started_at}<span>{d.runStarted({ time: time(a.started_at) })}</span>{/if}
+                {#if a.repair_pass > 0}<span>{d.runRepairPass({ n: a.repair_pass })}</span>{/if}
+                {#if a.replayed}<span>{d.attemptReplayed()}</span>{/if}
               </p>
             {/if}
             {#if a.error_class && a !== explained}
@@ -151,7 +152,7 @@
             {#if a.query_ids.length > 0}
               <p>
                 {#each a.query_ids as q, i (q)}
-                  <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q })}>{m.queryLink({ n: i + 1 })}</a>
+                  <a href={resolve("/(app)/w/[ws]/queries/[id]", { ws, id: q })}>{d.queryLink({ n: i + 1 })}</a>
                 {/each}
               </p>
             {/if}

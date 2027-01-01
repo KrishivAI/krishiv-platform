@@ -1764,6 +1764,23 @@ export interface paths {
     patch?: never;
     trace?: never;
   };
+  "/api/v1/w/{ws}/computes/{compute}:resize": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Another size (MANAGE); answers 202 with an operation. A running compute starts again. */
+    post: operations["computeResize"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/computes/{compute}:stop": {
     parameters: {
       query?: never;
@@ -2027,7 +2044,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** One query by the engine's id: the running or queued one, else the newest that ended. */
+    /** One query by the engine's id: the running or queued one, else the newest that ended. `compute` and `session` narrow it to one query key (an engine query id is unique only within its session). */
     get: operations["get_query"];
     put?: never;
     post?: never;
@@ -2066,6 +2083,23 @@ export interface paths {
     get: operations["list_schemas"];
     put?: never;
     post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/schemas/{sch}/volumes": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** CREATE VOLUME in a schema of a managed catalog. Needs `CREATE VOLUME` on the schema, with `USE` on its parents. */
+    post: operations["create_volume"];
     delete?: never;
     options?: never;
     head?: never;
@@ -5694,7 +5728,7 @@ export interface components {
       agent?: string | null;
       /** @description The agent's name. */
       agent_name?: string | null;
-      /** @description The compute's id. */
+      /** @description The compute (`cmp_...`). */
       compute?: string | null;
       /** @description The compute's name. */
       compute_name?: string | null;
@@ -5852,6 +5886,15 @@ export interface components {
       comment?: string | null;
       created_at: string;
       version: number;
+    };
+    /** @description `POST /schemas/{sch}/volumes` body: a new managed volume. */
+    VolumeCreate: {
+      /** @description Its comment, 4,000 characters at most. */
+      comment?: string | null;
+      /** @description Its name, by the rules of an object's name. */
+      name: string;
+      /** @description Keep old versions of its files (`WITH VERSIONS`). */
+      versions?: boolean;
     };
     /** @description GET /schemas/{sch}/objects item and GET /objects/{id} answer. Draft shapes of the catalog API: not yet in openapi.json. */
     ObjectItem: {
@@ -7366,6 +7409,9 @@ export interface components {
       engine_setting?: string;
       idle_timeout?: number | null;
       limits?: components["schemas"]["ComputeLimits"];
+    };
+    ComputeResize: {
+      size: string;
     };
     ComputeSession: {
       id: string;
@@ -18146,6 +18192,42 @@ export interface operations {
       };
     };
   };
+  computeResize: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        ws: string;
+        compute: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["ComputeResize"];
+      };
+    };
+    responses: {
+      /** @description Accepted */
+      202: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description The error object (TA4.6). */
+      default: {
+        headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
   computeStop: {
     parameters: {
       query?: never;
@@ -18886,6 +18968,89 @@ export interface operations {
       /** @description The error object (TA4.6). */
       default: {
         headers: {
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorBody"];
+        };
+      };
+    };
+  };
+  create_volume: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+        sch: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["VolumeCreate"];
+      };
+    };
+    responses: {
+      /** @description The new volume. */
+      201: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ObjectItem"];
+        };
+      };
+      /** @description The name or the comment is not one a volume takes, or the catalog takes no managed volume. */
+      400: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description The caller sees the securable but may not change it, or it lies in the `system` catalog. */
+      403: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description No such securable, or the caller cannot see it. */
+      404: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description A live volume of the schema has this name. */
+      409: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content?: never;
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
           [name: string]: unknown;
         };
         content: {

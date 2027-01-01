@@ -4,7 +4,7 @@
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/queries", ready: "Activity", controls: 27 },
+  { path: "/w/acme/queries", ready: "Activity", controls: 21 },
   {
     path: "/w/acme/queries/q_7f3a91",
     ready: "Which devices reported late yesterday?",

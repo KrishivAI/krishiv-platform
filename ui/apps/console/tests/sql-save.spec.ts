@@ -2009,22 +2009,28 @@ test("a save is not made for the person who signed in while its workspace was lo
   const writes = await savedQueries(page, {});
   await page.goto("/w/acme/sql");
   await typeSql(page, SQL);
-  // After a 404 the name is looked up anew, as the window opens.
+  // After a 404 the name is looked up anew, as the window opens. The list of workspaces gets old, and its
+  // next read is held, only as that 404 is answered: any earlier one would make Run itself wait for the list.
   const gone = (url: URL) => url.pathname === `${WS}/statements`;
-  await page.route(gone, (route) =>
-    route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } }),
-  );
   const { held, open: answer } = gate();
+  let holds = false;
   let asked = 0;
   await page.route(
     (url) => url.pathname === "/api/v1/org/workspaces",
     async (route) => {
+      if (!holds) return route.fallback();
       asked++;
       await held;
       return route.fallback();
     },
   );
-  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  await page.route(gone, async (route) => {
+    if (!holds) {
+      holds = true;
+      await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+    }
+    return route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } });
+  });
   const refused = page.waitForResponse((r) => gone(new URL(r.url())) && r.status() === 404);
   await actions(page).getByRole("button", { name: "Run", exact: true }).click();
   await refused;
