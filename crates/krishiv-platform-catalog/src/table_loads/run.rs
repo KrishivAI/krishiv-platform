@@ -19,7 +19,9 @@ use crate::iceberg::cap::Cap;
 use crate::iceberg::routes::{IcebergState, Notice};
 use crate::table_loads::recover;
 use crate::table_loads::request::{Destination, Load, Work};
-use crate::table_loads::runner::{EngineEnd, EngineLoad, EngineStep, LoadSeat, SourceFiles};
+use crate::table_loads::runner::{
+    EngineEnd, EngineLoad, EngineSource, EngineStep, LoadSeat, SourceFiles,
+};
 use crate::table_loads::table::{self, Dropped, Look, Made, api_error, internal};
 use crate::volumes::load_copy::{LoadAt, LoadCopyError, LoadSource};
 
@@ -170,8 +172,10 @@ impl Loads {
     ) -> Result<Done, ApiError> {
         let engine = |step, time| EngineLoad {
             operation_id: job.operation_id,
-            file,
-            format: job.load.format,
+            source: EngineSource::File {
+                path: file,
+                format: job.load.format,
+            },
             step,
             request_hash: job.request_hash,
             start_time: START_TIME,

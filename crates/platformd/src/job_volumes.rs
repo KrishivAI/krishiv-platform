@@ -3,12 +3,14 @@
 //! [`VolumeReader`] over the catalog's names and the access decision, for the jobs that start when a file arrives.
 //!
 //! `READ` on a volume is decided on its path (workspace, catalog, schema, volume), so ownership, roles and grants
-//! on any of them count. A volume that is not there and one the principal may not read answer the same.
+//! on any of them count. A volume that is not there and one the principal may not read answer the same. So it is with
+//! the registered databases ([`JobVolumes::database`]), whose catalog the principal must be allowed to `USE`.
 
 use krishiv_platform_access::decision::{Kind, Node, Outcome, Verb};
 use krishiv_platform_access::read::decide_many_in;
 use krishiv_platform_api::volumes::{VolumeFuture, VolumeReader, WatchedVolume};
 use krishiv_platform_api::{Caller, store_error};
+use krishiv_platform_catalog::names::name_key;
 use krishiv_platform_catalog::volumes::VolumePath;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::ApiError;
@@ -72,17 +74,12 @@ async fn may(
     tx: &mut TenantTx,
     caller: &Caller,
     workspace_id: Uuid,
-    volume: &Volume,
+    verb: Verb,
+    path: &[Node],
 ) -> Result<bool, ApiError> {
-    let decided = decide_many_in(
-        tx,
-        workspace_id,
-        caller.principal_id,
-        Verb::Read,
-        &[volume.path.as_slice()],
-    )
-    .await
-    .map_err(store_error)?;
+    let decided = decide_many_in(tx, workspace_id, caller.principal_id, verb, &[path])
+        .await
+        .map_err(store_error)?;
     Ok(decided
         .first()
         .is_some_and(|decision| matches!(decision.outcome, Outcome::Allowed)))
@@ -120,7 +117,7 @@ impl JobVolumes {
         .map_err(failed)?;
         let Some(row) = row else { return Ok(None) };
         let volume = Volume::from_row(workspace_id, &row).map_err(failed)?;
-        Ok(may(&mut tx, caller, workspace_id, &volume)
+        Ok(may(&mut tx, caller, workspace_id, Verb::Read, &volume.path)
             .await?
             .then(|| WatchedVolume {
                 volume_id: volume.id,
@@ -150,7 +147,51 @@ impl JobVolumes {
             .map_err(failed)?;
         let Some(row) = row else { return Ok(false) };
         let volume = Volume::from_row(workspace_id, &row).map_err(failed)?;
-        may(&mut tx, caller, workspace_id, &volume).await
+        may(&mut tx, caller, workspace_id, Verb::Read, &volume.path).await
+    }
+
+    /// The id and the stored name of the registered database `catalog`; `None` when there is none, or the principal may
+    /// not use it. Its tables are decided on when an engine opens one.
+    ///
+    /// # Errors
+    /// The store's failure.
+    pub(crate) async fn database(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        catalog: &str,
+    ) -> Result<Option<(Uuid, String)>, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(caller.org_id, workspace_id)
+            .await
+            .map_err(store_error)?;
+        let found: Option<(Uuid, String, Uuid)> = sqlx::query_as(
+            "SELECT id, name, owner_id FROM catalogs \
+             WHERE org_id = $1 AND workspace_id = $2 AND name_key = $3 AND kind = 'foreign' \
+               AND deleted_at IS NULL",
+        )
+        .bind(caller.org_id)
+        .bind(workspace_id)
+        .bind(name_key(catalog))
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?;
+        let Some((id, name, owner)) = found else {
+            return Ok(None);
+        };
+        let node = |kind, id: Uuid, owner| Node {
+            kind,
+            id: id.to_string(),
+            owner,
+        };
+        let path = [
+            node(Kind::Workspace, workspace_id, None),
+            node(Kind::Catalog, id, Some(owner)),
+        ];
+        Ok(may(&mut tx, caller, workspace_id, Verb::Use, &path)
+            .await?
+            .then_some((id, name)))
     }
 }
 
@@ -295,6 +336,56 @@ pub(crate) mod tests {
         assert!(volumes.may_read(&owner, ws, volume).await?);
         assert!(!volumes.may_read(&outsider, ws, volume).await?);
         assert!(!volumes.may_read(&owner, ws, Uuid::new_v4()).await?);
+        Ok(())
+    }
+    #[tokio::test]
+    async fn a_database_is_found_by_who_may_use_it_and_a_managed_catalog_is_none()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let Owned {
+            db,
+            org,
+            ws,
+            owner,
+            outsider,
+            ..
+        } = volume().await?;
+        let (connection, crm) = (Uuid::new_v4(), Uuid::new_v4());
+        let mut tx = db.store.workspace(org, ws).await?;
+        sqlx::query(
+            "INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, owner_id, database_identity, \
+                                      created_by) VALUES ($1, $2, $4, 'shop', 'shop', 'postgres', $3, 'db:5432/shop', $3)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(owner)
+        .bind(connection)
+        .execute(&mut *tx)
+        .await?;
+        sqlx::query(
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, connection_id, owner_id, created_by, \
+                                   options) \
+             VALUES ($1, $2, $5, 'Crm', 'crm', 'foreign', $4, $3, $3, '{\"database\": \"shop\"}')",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(owner)
+        .bind(connection)
+        .bind(crm)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let volumes = JobVolumes::new(db.store.clone());
+        let caller = |principal_id| Caller {
+            org_id: org,
+            principal_id,
+        };
+        let (owner, outsider) = (caller(owner), caller(outsider));
+        let found = volumes.database(&owner, ws, "CRM").await?;
+        assert_eq!(found, Some((crm, "Crm".to_owned())));
+        assert_eq!(volumes.database(&outsider, ws, "crm").await?, None);
+        for other in ["c", "nothing"] {
+            assert_eq!(volumes.database(&owner, ws, other).await?, None, "{other}");
+        }
         Ok(())
     }
 }

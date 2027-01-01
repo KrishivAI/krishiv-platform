@@ -61,10 +61,8 @@ pub struct EngineLoad {
     /// The load's operation, or an id made for the load when it has none; its statement has the same id, and so has
     /// an append's idempotency key.
     pub operation_id: Uuid,
-    /// The file on this machine.
-    pub file: String,
-    /// How it is read.
-    pub format: FileFormat,
+    /// What is read.
+    pub source: EngineSource,
     /// What is made of it.
     pub step: EngineStep,
     /// The SHA-256 of the request.
@@ -75,6 +73,47 @@ pub struct EngineLoad {
     pub time: Duration,
 }
 
+/// What an engine reads for a load.
+#[derive(Debug, Clone)]
+pub enum EngineSource {
+    /// A file.
+    File {
+        /// Its path on this machine.
+        path: String,
+        /// How it is read.
+        format: FileFormat,
+    },
+    /// A table of a catalog, which the engine opens as the caller.
+    Table {
+        /// The catalog, the schema and the table.
+        names: [String; 3],
+        /// The rows to read; `None` for all.
+        rows: Option<Between>,
+    },
+}
+
+/// The rows whose `column` is above `from` and at most `to`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Between {
+    /// The column.
+    pub column: String,
+    /// The value the rows are above; `None` from the lowest one.
+    pub from: Option<Bound>,
+    /// The highest value the rows have.
+    pub to: Bound,
+}
+
+/// A value of the column that orders a table's rows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Bound {
+    /// A whole number.
+    Number(i128),
+    /// A moment, in microseconds since 1970 in UTC.
+    Time(i64),
+    /// A date and time of day without a zone, in microseconds since 1970 on the same clock.
+    LocalTime(i64),
+}
+
 /// The step of a load that an engine takes.
 #[derive(Debug, Clone)]
 pub enum EngineStep {
@@ -83,14 +122,21 @@ pub enum EngineStep {
         /// How many.
         rows: u16,
     },
-    /// Appends the file to a table in one commit.
+    /// Reads the highest value of a column of the source, which must be a table: one row with one value.
+    Highest {
+        /// The column.
+        column: String,
+        /// The value is wanted as microseconds since 1970: for a column of moments.
+        micros: bool,
+    },
+    /// Appends the source to a table in one commit.
     Append {
         /// The catalog, the schema and the table.
         table: [String; 3],
         /// The columns.
         columns: Vec<Column>,
     },
-    /// Writes the file to a table in one commit, under a key of the caller's own.
+    /// Writes the source to a table in one commit, under a key of the caller's own.
     Write {
         /// The catalog, the schema and the table.
         table: [String; 3],
@@ -98,7 +144,7 @@ pub enum EngineStep {
         columns: Vec<Column>,
         /// The idempotency key: a table takes it once.
         key: String,
-        /// The file's rows take the place of all rows of the table.
+        /// The source's rows take the place of all rows of the table.
         replace: bool,
     },
 }

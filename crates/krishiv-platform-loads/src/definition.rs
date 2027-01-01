@@ -42,24 +42,51 @@ pub struct IngestDefinition {
     pub history: Option<serde_json::Value>,
 }
 
-/// The source of a task: a connection or a volume, exactly one.
+/// The source of a task: a connection, a registered database or a volume, exactly one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
     /// The connection's name.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub connection: Option<String>,
+    /// The catalog of a registered database, whose tables the streams copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub catalog: Option<String>,
     /// The volume as `catalog.schema.volume`, whose files the streams read.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub volume: Option<String>,
+}
+
+impl Source {
+    /// What the streams read, when the source names exactly one thing.
+    fn kind(&self) -> Option<Kind<'_>> {
+        match (
+            self.connection.as_deref(),
+            self.catalog.as_deref(),
+            self.volume.as_deref(),
+        ) {
+            (Some(name), None, None) => Some(Kind::Connection(name)),
+            (None, Some(name), None) => Some(Kind::Catalog(name)),
+            (None, None, Some(name)) => Some(Kind::Volume(name)),
+            _ => None,
+        }
+    }
+}
+
+/// The one thing a source names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind<'a> {
+    Connection(&'a str),
+    Catalog(&'a str),
+    Volume(&'a str),
 }
 
 /// One stream of a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stream {
-    /// With a connection, the object's name in the source, such as `public.orders`. With a volume, the name of the
-    /// stream's table.
+    /// With a connection or a catalog, the object's name in the source, such as `public.orders`. With a volume, the
+    /// name of the stream's table.
     pub table: String,
     /// The file to read, from the volume's root. Only with a volume.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -194,27 +221,26 @@ impl IngestDefinition {
                 message: message.to_owned(),
             });
         };
-        let volume = self.source.volume.as_deref();
-        match (self.source.connection.as_deref(), volume) {
-            (Some(connection), None) if connection.trim().is_empty() => {
+        // Without exactly one, the source's own problem says enough; the streams are not judged by it.
+        let source = self.source.kind();
+        match source {
+            Some(Kind::Connection(name)) if name.trim().is_empty() => {
                 at("/source/connection".to_owned(), "name a connection");
             }
-            (None, Some(volume)) if !names(volume, 3) => at(
+            Some(Kind::Catalog(name)) if !names(name, 1) => at(
+                "/source/catalog".to_owned(),
+                "name the catalog of a registered database",
+            ),
+            Some(Kind::Volume(name)) if !names(name, 3) => at(
                 "/source/volume".to_owned(),
                 "name the volume as `catalog.schema.volume`",
             ),
-            (Some(_), None) | (None, Some(_)) => {}
-            _ => at(
+            Some(_) => {}
+            None => at(
                 "/source".to_owned(),
-                "name a `connection` or a `volume`, exactly one",
+                "name a `connection`, a `catalog` or a `volume`, exactly one",
             ),
         }
-        // With both or neither, the source's own problem says enough; the streams are not judged by it.
-        let files = match (self.source.connection.is_some(), volume.is_some()) {
-            (false, true) => Some(true),
-            (true, false) => Some(false),
-            _ => None,
-        };
         if !names(&self.into, 2) {
             at(
                 "/into".to_owned(),
@@ -244,7 +270,12 @@ impl IngestDefinition {
                 |field: &str, message: &str| at(format!("/streams/{i}/{field}"), message);
             if stream.table.split('.').any(|part| part.trim().is_empty()) {
                 stream_at("table", "name the source's table, such as `public.orders`");
-            } else if files == Some(true) && stream.table.contains('.') {
+            } else if matches!(source, Some(Kind::Catalog(_))) && !names(&stream.table, 2) {
+                stream_at(
+                    "table",
+                    "name the source's table as `schema.table`, such as `public.orders`",
+                );
+            } else if matches!(source, Some(Kind::Volume(_))) && stream.table.contains('.') {
                 stream_at(
                     "table",
                     "give the target table's name alone, such as `orders`",
@@ -265,9 +296,9 @@ impl IngestDefinition {
                 );
             }
             stream.check(&mut stream_at);
-            match files {
-                Some(true) => stream.check_file(&mut stream_at),
-                Some(false) => stream.check_no_file(&mut stream_at),
+            match source {
+                Some(Kind::Volume(_)) => stream.check_file(&mut stream_at),
+                Some(_) => stream.check_no_file(&mut stream_at),
                 None => {}
             }
         }
@@ -535,15 +566,50 @@ mod tests {
     }
 
     #[test]
-    fn a_source_is_a_connection_or_a_volume() -> Result<(), serde_json::Error> {
+    fn a_source_is_a_connection_a_catalog_or_a_volume() -> Result<(), serde_json::Error> {
         let stream = json!({"table": "a", "mode": "full"});
-        for source in [json!({}), json!({"connection": "c", "volume": "a.b.c"})] {
+        for source in [
+            json!({}),
+            json!({"connection": "c", "volume": "a.b.c"}),
+            json!({"catalog": "crm", "volume": "a.b.c"}),
+            json!({"catalog": "crm", "connection": "c"}),
+        ] {
             assert_eq!(of(&source, &stream)?, ["/source"]);
+        }
+        let orders = json!({"table": "public.orders", "mode": "full"});
+        for catalog in ["", " ", "crm.public"] {
+            assert_eq!(
+                of(&json!({"catalog": catalog}), &orders)?,
+                ["/source/catalog"]
+            );
         }
         for volume in ["", "landing", "main.raw", "main..landing", "a.b.c.d"] {
             let stream = json!({"table": "a", "mode": "full", "path": "a.csv", "format": "csv"});
             assert_eq!(of(&json!({"volume": volume}), &stream)?, ["/source/volume"]);
         }
+        Ok(())
+    }
+
+    #[test]
+    fn a_stream_of_a_catalog_names_a_schema_and_a_table() -> Result<(), serde_json::Error> {
+        let source = json!({"catalog": "crm"});
+        assert_eq!(
+            of(&source, &json!({"table": "public.orders", "mode": "full"}))?,
+            Vec::<String>::new()
+        );
+        for table in ["orders", "crm.public.orders"] {
+            assert_eq!(
+                of(&source, &json!({"table": table, "mode": "full"}))?,
+                ["/streams/0/table"]
+            );
+        }
+        assert_eq!(
+            of(
+                &source,
+                &json!({"table": "public.orders", "mode": "full", "path": "a.csv", "format": "csv"})
+            )?,
+            ["/streams/0/path", "/streams/0/format"]
+        );
         Ok(())
     }
 

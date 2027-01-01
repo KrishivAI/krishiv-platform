@@ -654,12 +654,14 @@ async fn finish(
         &samples,
         &browse,
     )?;
-    let loads = with_loads.then(|| (public_state.statements(), iceberg_state.clone(), access));
+    let loads = (public_state.statements(), iceberg_state.clone(), access);
     let shares = Arc::new(StatementShares::new(public_state.statements()));
-    let (router, copies, contents, volume_loads) =
-        Box::pin(files_routes(router, &store, volumes, shares, loads)).await?;
+    let (router, copies, contents, volume_loads) = Box::pin(files_routes(
+        router, &store, volumes, shares, loads, with_loads,
+    ))
+    .await?;
     if let Some(job_loops) = &mut job_loops {
-        job_loops.volume_loads = volume_loads;
+        job_loops.volume_loads = Some(volume_loads);
     }
     let (router, context) = features::proposals::mount(router, &store, &iceberg_state)?;
     let router = features::connections::mount(router, config, &store)?;

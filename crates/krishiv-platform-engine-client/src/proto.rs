@@ -250,8 +250,18 @@ message! {
 }
 
 message! {
-    /// `spark.connect.Read`: only the `read_type` arm `data_source`.
+    /// `spark.connect.Read.NamedTable`.
+    NamedTable {
+        /// The table, as Spark's parser reads a name: each part quoted.
+        unparsed_identifier: String = 1 scalar string,
+    }
+}
+
+message! {
+    /// `spark.connect.Read`: the `read_type` arms (set exactly one).
     Read {
+        /// `named_table = 1`.
+        named_table: Option<NamedTable> = 1 optional message,
         /// `data_source = 2`.
         data_source: Option<DataSource> = 2 optional message,
     }
@@ -288,6 +298,16 @@ message! {
 }
 
 message! {
+    /// `Expression.UnresolvedFunction`: a function of the engine by its name.
+    UnresolvedFunction {
+        /// The name.
+        function_name: String = 1 scalar string,
+        /// The arguments.
+        arguments: Vec<Expression> = 2 repeated message,
+    }
+}
+
+message! {
     /// `spark.connect.Expression`: the `expr_type` arms this client sends: `literal` for a statement parameter, the
     /// others for a load.
     Expression {
@@ -295,6 +315,8 @@ message! {
         literal: Option<Literal> = 1 optional message,
         /// `unresolved_attribute = 2`.
         unresolved_attribute: Option<UnresolvedAttribute> = 2 optional message,
+        /// `unresolved_function = 3`.
+        unresolved_function: Option<UnresolvedFunction> = 3 optional message,
         /// `alias = 6`.
         alias: Option<Alias> = 6 optional message,
         /// `cast = 7`.
@@ -309,6 +331,28 @@ message! {
         input: Option<Box<Relation>> = 1 optional message,
         /// The columns.
         expressions: Vec<Expression> = 3 repeated message,
+    }
+}
+
+message! {
+    /// `spark.connect.Filter`.
+    Filter {
+        /// The rows.
+        input: Option<Box<Relation>> = 1 optional message,
+        /// The rows to keep.
+        condition: Option<Expression> = 2 optional message,
+    }
+}
+
+message! {
+    /// `spark.connect.Aggregate`.
+    Aggregate {
+        /// The rows.
+        input: Option<Box<Relation>> = 1 optional message,
+        /// `GroupType`: 1 is group by.
+        group_type: i32 = 2 scalar int32,
+        /// The columns of the result; without grouping expressions it has one row.
+        aggregate_expressions: Vec<Expression> = 4 repeated message,
     }
 }
 
@@ -445,8 +489,12 @@ message! {
         read: Option<Read> = 2 optional message,
         /// `project = 3`.
         project: Option<Project> = 3 optional message,
+        /// `filter = 4`.
+        filter: Option<Filter> = 4 optional message,
         /// `limit = 8`.
         limit: Option<Limit> = 8 optional message,
+        /// `aggregate = 9`.
+        aggregate: Option<Aggregate> = 9 optional message,
         /// `sql = 10`.
         sql: Option<Sql> = 10 optional message,
         /// `catalog = 200`.

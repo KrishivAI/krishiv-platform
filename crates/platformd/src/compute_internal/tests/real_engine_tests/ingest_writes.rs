@@ -11,6 +11,7 @@ use krishiv_platform_catalog::table_loads::ingest::{
     File, Ingest, Place, Target, Who, Write, fresh, onto, preview,
 };
 use krishiv_platform_catalog::table_loads::request::{FileFormat, LoadEncoding};
+use krishiv_platform_catalog::table_loads::runner::EngineSource;
 use krishiv_platform_computes::statement_api::{load_page, load_place_by_id};
 use serde_json::json;
 use uuid::Uuid;
@@ -35,7 +36,7 @@ async fn write(lab: &Lab, text: &'static str, key: &str) -> Result<Target, Box<d
     let store = lab.db.store.clone();
     let root = StorageRoot::parse(&format!("file://{}", lab.lake.display()))?;
     let state = iceberg_state(store.clone(), Arc::new(ManagedCommits::in_folder(&root)?));
-    let ingest = Ingest::new(state, Arc::new(OneFile(lab.lake.clone(), text)));
+    let ingest = Ingest::new(state, Some(Arc::new(OneFile(lab.lake.clone(), text))));
     let api = statements(lab)?;
     let who = Who {
         caller: Caller {
@@ -68,14 +69,17 @@ async fn write(lab: &Lab, text: &'static str, key: &str) -> Result<Target, Box<d
         version: "s1",
         format: &CSV,
     };
-    let copy = ingest.bring(&who, id, &file).await?;
+    let source = EngineSource::File {
+        path: ingest.bring(&who, id, &file).await?,
+        format: CSV,
+    };
     let at = seat().await?;
     let (owner, read) = (at.owner.clone(), Uuid::now_v7());
     let boxed = Box::new(Seat {
         api: api.clone(),
         place: at,
     });
-    preview(boxed, read, &copy, &CSV).await?;
+    preview(boxed, read, source.clone()).await?;
     let page = load_page(&api, &owner, read, None)
         .await
         .map_err(|HttpError(e)| e)?;
@@ -91,8 +95,7 @@ async fn write(lab: &Lab, text: &'static str, key: &str) -> Result<Target, Box<d
     let to = onto(&target, &columns)?;
     let order = Write {
         id,
-        copy: &copy,
-        format: &CSV,
+        source: &source,
         target: &target,
         columns: &to,
         key,

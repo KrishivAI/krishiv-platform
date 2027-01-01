@@ -563,14 +563,20 @@ fn not_loaded_yet(ingest: &IngestDefinition) -> Vec<(String, &'static str)> {
     if ingest.source.connection.is_some() {
         found.push((
             "/source/connection".to_owned(),
-            "loads from a connection are not run yet; name a `volume`",
+            "loads from a connection are not run yet; register its database as a catalog and name the `catalog`",
         ));
     }
     for (i, stream) in ingest.streams.iter().enumerate() {
-        if stream.mode == Mode::Append {
+        if stream.mode == Mode::Append && ingest.source.volume.is_some() {
             found.push((
                 format!("/streams/{i}/mode"),
-                "`append` is not run yet; use `full`",
+                "`append` is not run yet for files; use `full`",
+            ));
+        }
+        if stream.overlap.is_some() {
+            found.push((
+                format!("/streams/{i}/overlap"),
+                "`overlap` is not run yet; use `late_rows: accepted`, or `full` when no row may be missed",
             ));
         }
     }
@@ -1036,7 +1042,7 @@ mod tests {
     }
 
     #[test]
-    fn an_ingest_task_loads_files_of_a_volume_and_no_connection_yet() {
+    fn an_ingest_task_loads_from_a_volume_or_a_catalog_and_no_connection_yet() {
         let problems = |ingest: serde_json::Value| {
             let mut task = sql("load", &[]);
             task.kind = TaskKind::Ingest;
@@ -1060,6 +1066,23 @@ mod tests {
                 "streams": [{"table": "public.orders", "mode": "full"}],
             })),
             ["/tasks/0/ingest/source/connection", "/tasks/0/ingest/into"]
+        );
+        let copy = |stream: serde_json::Value| {
+            problems(serde_json::json!({
+                "source": {"catalog": "crm"}, "into": "main.raw", "streams": [stream],
+            }))
+        };
+        assert_eq!(
+            copy(serde_json::json!({
+                "table": "public.orders", "mode": "append", "cursor": "id", "late_rows": "accepted",
+            })),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            copy(serde_json::json!({
+                "table": "public.orders", "mode": "append", "cursor": "id", "overlap": {"count": 5}, "key": ["id"],
+            })),
+            ["/tasks/0/ingest/streams/0/overlap"]
         );
         let unread = problems(serde_json::json!({
             "source": {"volume": "main.raw.drop"},

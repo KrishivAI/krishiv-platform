@@ -6,12 +6,14 @@
 //! again and again, under keys it chose, and asks the table which of them it has. Everything here runs as the job's
 //! `run_as`, whose rights are checked at every call.
 //!
-//! The caller has checked `READ VOLUME`, and that the compute may be used.
+//! The caller has checked `READ VOLUME` for a file, and that the compute may be used. A table of a catalog is opened by
+//! the engine as `run_as`, and its rights are checked there.
 
 use std::collections::HashSet;
 use std::fmt;
 use std::future::Future;
 use std::sync::Arc;
+use std::time::Duration;
 
 use krishiv_platform_api::{Caller, store_cause};
 use krishiv_platform_types::log::Cause;
@@ -31,13 +33,15 @@ use crate::table_loads::request::{
 use crate::table_loads::run::{
     FAILED_CLASS, PREVIEW_TIME, START_TIME, UNKNOWN_CLASS, WRITE_TIME, copy_error, judged, unknown,
 };
-use crate::table_loads::runner::{EngineEnd, EngineLoad, EngineStep, LoadSeat, SourceFiles};
+use crate::table_loads::runner::{
+    EngineEnd, EngineLoad, EngineSource, EngineStep, LoadSeat, SourceFiles,
+};
 use crate::table_loads::table::{self, KEY, Look, READ_TIME, WORK, api_error, internal};
 use crate::volumes::FilePath;
 use crate::volumes::load_copy::{LoadAt, LoadSource};
 use crate::volumes::versions::{self, VersionName};
 
-/// The file has a column that the table lacks.
+/// The source has a column that the table lacks.
 pub const SCHEMA_CHANGED: &str = "KRISHIV_INGEST_SCHEMA_CHANGED";
 
 /// A column's type is not one a load can write.
@@ -50,7 +54,7 @@ const PREVIEW_ROWS: u16 = 1;
 #[derive(Clone)]
 pub struct Ingest {
     state: IcebergState,
-    files: Arc<dyn SourceFiles>,
+    files: Option<Arc<dyn SourceFiles>>,
 }
 
 impl fmt::Debug for Ingest {
@@ -152,29 +156,27 @@ pub struct File<'a> {
     pub format: &'a FileFormat,
 }
 
-/// One write of a file into a table.
+/// One write into a table.
 #[derive(Debug, Clone, Copy)]
 pub struct Write<'a> {
     /// The id of its statement and of its copy of the file; a new one for each try.
     pub id: Uuid,
-    /// The copy, as [`Ingest::bring`] gave it.
-    pub copy: &'a str,
-    /// How it is read.
-    pub format: &'a FileFormat,
+    /// What is read: a copy as [`Ingest::bring`] gave it, or a table.
+    pub source: &'a EngineSource,
     /// The table.
     pub target: &'a Target,
     /// The columns, as [`onto`] gives them.
     pub columns: &'a [Column],
     /// The key the table takes once.
     pub key: &'a str,
-    /// Whether the file's rows take the place of all rows.
+    /// Whether the source's rows take the place of all rows.
     pub replace: bool,
 }
 
 impl Ingest {
-    /// The parts over an install's catalog and its volumes' files.
+    /// The parts over an install's catalog and its volumes' files; without `files`, only tables are loaded.
     #[must_use]
-    pub fn new(state: IcebergState, files: Arc<dyn SourceFiles>) -> Self {
+    pub fn new(state: IcebergState, files: Option<Arc<dyn SourceFiles>>) -> Self {
         Self { state, files }
     }
 
@@ -278,6 +280,12 @@ impl Ingest {
     /// # Errors
     /// Why there is no copy.
     pub async fn bring(&self, who: &Who, id: Uuid, file: &File<'_>) -> Result<String, ApiError> {
+        let Some(files) = &self.files else {
+            return Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "The computes of this install do not read the files of volumes.",
+            ));
+        };
         let path = FilePath::new(file.path).map_err(|_| {
             ApiError::new(ErrorCode::InvalidRequest, "The file's path is not a path.")
         })?;
@@ -288,7 +296,7 @@ impl Ingest {
             path: &path,
             version: &version,
         };
-        self.files
+        files
             .bring(&self.state.store, at(who, id), source)
             .await
             .map_err(copy_error)
@@ -299,13 +307,16 @@ impl Ingest {
     /// # Errors
     /// What kept it; the hourly sweep tries again.
     pub async fn remove(&self, who: &Who, id: Uuid) -> Result<(), Cause> {
-        self.files
+        let Some(files) = &self.files else {
+            return Ok(());
+        };
+        files
             .remove(at(who, id))
             .await
             .map_err(|e| Cause::new("the copy of a file was not removed: ").plain(&e.to_string()))
     }
 
-    /// Writes the file into the table and answers the rows, when the engine says. It must be awaited to the end: an
+    /// Writes the source into the table and answers the rows, when the engine says. It must be awaited to the end: an
     /// engine goes on with what it was sent.
     ///
     /// # Errors
@@ -325,8 +336,7 @@ impl Ingest {
         let end = seat
             .run(EngineLoad {
                 operation_id: write.id,
-                file: write.copy.to_owned(),
-                format: *write.format,
+                source: write.source.clone(),
                 step,
                 request_hash: Sha256::digest(write.key).into(),
                 start_time: START_TIME,
@@ -359,25 +369,54 @@ async fn outcome(
     }
 }
 
-/// Has the compute read the first row of a file; the columns are those of the statement `id`.
+/// Has the compute read the first row of `source`; the columns are those of the statement `id`.
 ///
 /// # Errors
-/// The compute's refusal of the file.
+/// The compute's refusal of the source.
 pub async fn preview(
     seat: Box<dyn LoadSeat>,
     id: Uuid,
-    copy: &str,
-    format: &FileFormat,
+    source: EngineSource,
+) -> Result<(), ApiError> {
+    let step = EngineStep::Preview { rows: PREVIEW_ROWS };
+    read(seat, id, source, step, PREVIEW_TIME).await
+}
+
+/// Has the compute read the highest value of `column` in the table `names`, as [`EngineStep::Highest`] says; the value
+/// is the one of the statement `id`. It may read the whole table, so it has the time of a load.
+///
+/// # Errors
+/// The compute's refusal of the table.
+pub async fn highest(
+    seat: Box<dyn LoadSeat>,
+    id: Uuid,
+    names: [String; 3],
+    column: &str,
+    micros: bool,
+) -> Result<(), ApiError> {
+    let source = EngineSource::Table { names, rows: None };
+    let step = EngineStep::Highest {
+        column: column.to_owned(),
+        micros,
+    };
+    read(seat, id, source, step, WRITE_TIME).await
+}
+
+async fn read(
+    seat: Box<dyn LoadSeat>,
+    id: Uuid,
+    source: EngineSource,
+    step: EngineStep,
+    time: Duration,
 ) -> Result<(), ApiError> {
     let end = seat
         .run(EngineLoad {
             operation_id: id,
-            file: copy.to_owned(),
-            format: *format,
-            step: EngineStep::Preview { rows: PREVIEW_ROWS },
+            source,
+            step,
             request_hash: Sha256::digest(id.as_bytes()).into(),
             start_time: START_TIME,
-            time: PREVIEW_TIME,
+            time,
         })
         .await;
     match end {
@@ -389,15 +428,15 @@ pub async fn preview(
         }
         EngineEnd::Unknown { cause, .. } => Err(ApiError::new(
             ErrorCode::Unavailable,
-            "The compute did not finish reading the file. Nothing was written.",
+            "The compute did not finish reading the source. Nothing was written.",
         )
         .with_class(FAILED_CLASS, None)
         .with_cause(cause)),
     }
 }
 
-/// The columns of a new table for a file with `columns`, each a name and Spark's word for its type. Every value of the
-/// file fits.
+/// The columns of a new table for a source with `columns`, each a name and Spark's word for its type. Every value of
+/// the source fits.
 ///
 /// # Errors
 /// A type that no load writes, or no or too many columns.
@@ -406,7 +445,7 @@ pub fn fresh(columns: &[(String, String)]) -> Result<Vec<Column>, ApiError> {
         return Err(ApiError::new(
             ErrorCode::InvalidRequest,
             format!(
-                "The file has {} columns; a load takes 1 to {MAX_COLUMNS}.",
+                "The source has {} columns; a load takes 1 to {MAX_COLUMNS}.",
                 columns.len()
             ),
         ));
@@ -415,12 +454,12 @@ pub fn fresh(columns: &[(String, String)]) -> Result<Vec<Column>, ApiError> {
         .iter()
         .map(|(name, shown)| match widened(shown) {
             Some(column_type) => Ok(column(name, column_type)),
-            None => Err(not_loaded(name, shown, "file")),
+            None => Err(not_loaded(name, shown, "source")),
         })
         .collect()
 }
 
-/// The columns of `target` that the file's `columns` fill, with the table's types.
+/// The columns of `target` that the source's `columns` fill, with the table's types.
 ///
 /// # Errors
 /// [`SCHEMA_CHANGED`] for a column that the table lacks, [`TYPE_NOT_LOADED`] for a column of the table that a load
@@ -432,10 +471,10 @@ pub fn onto(target: &Target, columns: &[(String, String)]) -> Result<Vec<Column>
         if !target.columns.iter().any(|c| name_key(&c.name) == key) {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
-                format!("The file has the column `{name}`, which the table does not have."),
+                format!("The source has the column `{name}`, which the table does not have."),
             )
             .with_class(SCHEMA_CHANGED, None)
-            .with_hint("Add the column to the table, or remove it from the file."));
+            .with_hint("Add the column to the table, or remove it from the source."));
         }
         there.insert(key);
     }
@@ -466,7 +505,7 @@ fn not_loaded(name: &str, shown: &str, of: &str) -> ApiError {
     .with_class(TYPE_NOT_LOADED, None)
 }
 
-/// The type of a new table's column for a file's: itself, or the next one that holds each of its values.
+/// The type of a new table's column for a source's: itself, or the next one that holds each of its values.
 fn widened(shown: &str) -> Option<ColumnType> {
     match shown.trim().to_ascii_lowercase().as_str() {
         "tinyint" | "smallint" => Some(ColumnType::Int),
@@ -507,11 +546,11 @@ fn unread(why: &'static str) -> ApiError {
 fn reworded(error: ApiError) -> ApiError {
     let words = match (error.class(), error.code()) {
         (Some(UNKNOWN_CLASS), _) => {
-            "It is not known whether the file's rows are in the table. The next run looks, and loads them only if they \
+            "It is not known whether the source's rows are in the table. The next run looks, and loads them only if they \
              are not."
         }
         (Some(FAILED_CLASS), ErrorCode::Unavailable) => {
-            "The compute did not finish the load. Nothing was written; the next run loads the file."
+            "The compute did not finish the load. Nothing was written; the next run loads the source."
         }
         _ => return error,
     };
@@ -637,7 +676,8 @@ mod tests {
             precision: 10,
             scale: 2,
         };
-        assert_eq!(types, [Some(ColumnType::BigInt), Some(decimal), None, None]);
+        let seen = Some(ColumnType::TimestampNtz);
+        assert_eq!(types, [Some(ColumnType::BigInt), Some(decimal), None, seen]);
         assert_eq!(target.columns.get(2).unwrap().shown, "list");
         assert_eq!((target.current, target.rows), (Some(8), Some(3)));
         assert!(!target.is_empty());
@@ -678,8 +718,6 @@ mod tests {
         let nested = onto(&orders(), &named(&[("tags", "string")])).unwrap_err();
         assert_eq!(nested.class(), Some(TYPE_NOT_LOADED));
         assert!(nested.message().contains("`tags`"), "{}", nested.message());
-        let zoneless = onto(&orders(), &named(&[("seen", "string")])).unwrap_err();
-        assert_eq!(zoneless.class(), Some(TYPE_NOT_LOADED));
     }
 
     #[test]

@@ -7,7 +7,7 @@
 //! engine client's plan and the statement's end into the load's. No text of a request becomes SQL on the way: the
 //! plan is typed ([`krishiv_platform_engine_client::load`]).
 //!
-//! An engine reads the source from this machine's disk, so the routes are there only for computes of the `local`
+//! An engine reads a file from this machine's disk, so the routes are there only for computes of the `local`
 //! backend and an install with a storage root ([`leave_out`] takes them out of the table otherwise).
 
 use std::time::Duration;
@@ -20,7 +20,7 @@ use krishiv_platform_catalog::table_loads::request::{
 };
 use krishiv_platform_catalog::table_loads::route::{self, TableLoads};
 use krishiv_platform_catalog::table_loads::runner::{
-    Answer, EngineEnd, EngineLoad, EngineStep, LoadRunner, LoadSeat,
+    Answer, Between, Bound, EngineEnd, EngineLoad, EngineSource, EngineStep, LoadRunner, LoadSeat,
 };
 use krishiv_platform_computes::statement_api::{
     LOAD_START_MAX, LoadEnd, LoadPlace, StatementApi, TableLoad, load_entries, load_place,
@@ -133,7 +133,10 @@ impl LoadSeat for Seat {
                 ));
             };
             let Self { api, place } = *self;
-            let file = load.file;
+            let file = match load.source {
+                EngineSource::File { path, .. } => path,
+                EngineSource::Table { .. } => String::new(),
+            };
             let load = TableLoad {
                 owner: place.owner,
                 compute_id: place.compute_id,
@@ -149,7 +152,8 @@ impl LoadSeat for Seat {
     }
 }
 
-/// The end as the catalog takes it. The caller reads the engine's message, so it does not name the copy `file`.
+/// The end as the catalog takes it. The caller reads the engine's message, so it does not name the copy `file`,
+/// which is empty for a table.
 fn end(end: LoadEnd, file: &str) -> EngineEnd {
     match end {
         LoadEnd::Succeeded { rows } => EngineEnd::Succeeded { rows },
@@ -174,14 +178,16 @@ fn without_path(message: &str, file: &str) -> String {
         })
 }
 
-/// The engine's plan of `load`; `None` for columns no engine takes, which the request's check refuses first.
+/// The engine's plan of `load`; `None` for columns no engine takes, which the request's check refuses first, and for
+/// the highest value of a file.
 fn plan(load: &EngineLoad) -> Option<LoadPlan> {
-    let source = load::Source {
-        path: load.file.clone(),
-        format: format(&load.format),
-    };
+    let source = source(&load.source);
     match &load.step {
         EngineStep::Preview { rows } => Some(load::preview(&source, *rows)),
+        EngineStep::Highest { column, micros } => match &source {
+            load::Source::Table { name, .. } => Some(load::highest(name, column, *micros)),
+            load::Source::File { .. } => None,
+        },
         EngineStep::Append { table, columns } => {
             let (table, columns) = target(table, columns)?;
             load::append(&source, &columns, &table, &load.operation_id.to_string())
@@ -202,17 +208,47 @@ fn plan(load: &EngineLoad) -> Option<LoadPlan> {
     }
 }
 
-fn target(
-    [catalog, schema, table]: &[String; 3],
-    columns: &[Column],
-) -> Option<(load::TableName, Vec<load::LoadColumn>)> {
-    let columns = columns.iter().map(column).collect::<Option<Vec<_>>>()?;
-    let table = load::TableName {
+fn source(source: &EngineSource) -> load::Source {
+    match source {
+        EngineSource::File { path, format: of } => load::Source::File {
+            path: path.clone(),
+            format: format(of),
+        },
+        EngineSource::Table { names, rows } => load::Source::Table {
+            name: table_name(names),
+            rows: rows
+                .as_ref()
+                .map(|Between { column, from, to }| load::Between {
+                    column: column.clone(),
+                    from: from.map(bound),
+                    to: bound(*to),
+                }),
+        },
+    }
+}
+
+const fn bound(bound: Bound) -> load::Bound {
+    match bound {
+        Bound::Number(number) => load::Bound::Number(number),
+        Bound::Time(micros) => load::Bound::Time(micros),
+        Bound::LocalTime(micros) => load::Bound::LocalTime(micros),
+    }
+}
+
+fn table_name([catalog, schema, table]: &[String; 3]) -> load::TableName {
+    load::TableName {
         catalog: catalog.clone(),
         schema: schema.clone(),
         table: table.clone(),
-    };
-    Some((table, columns))
+    }
+}
+
+fn target(
+    names: &[String; 3],
+    columns: &[Column],
+) -> Option<(load::TableName, Vec<load::LoadColumn>)> {
+    let columns = columns.iter().map(column).collect::<Option<Vec<_>>>()?;
+    Some((table_name(names), columns))
 }
 
 const fn format(format: &FileFormat) -> load::Format {
@@ -246,6 +282,7 @@ fn column(column: &Column) -> Option<load::LoadColumn> {
         ColumnType::Boolean => load::ColumnType::Boolean,
         ColumnType::Date => load::ColumnType::Date,
         ColumnType::Timestamp => load::ColumnType::Timestamp,
+        ColumnType::TimestampNtz => load::ColumnType::TimestampNtz,
         ColumnType::Decimal { precision, scale } => load::ColumnType::decimal(precision, scale)?,
     };
     Some(load::LoadColumn {
@@ -265,8 +302,10 @@ mod tests {
     fn of(step: EngineStep) -> EngineLoad {
         EngineLoad {
             operation_id: Uuid::from_u128(7),
-            file: "/files/.load/a".to_owned(),
-            format: FileFormat::Parquet,
+            source: EngineSource::File {
+                path: "/files/.load/a".to_owned(),
+                format: FileFormat::Parquet,
+            },
             step,
             request_hash: [0; 32],
             start_time: Duration::from_secs(1),
@@ -297,6 +336,7 @@ mod tests {
             ColumnType::Boolean,
             ColumnType::Date,
             ColumnType::Timestamp,
+            ColumnType::TimestampNtz,
             ColumnType::Decimal {
                 precision: 10,
                 scale: 2,
@@ -310,18 +350,59 @@ mod tests {
             scale: 0,
         };
         assert!(plan(&append(wide)).is_none());
-        for (replace, expected) in [
-            (true, load::LoadStep::Overwrite),
-            (false, load::LoadStep::Append),
-        ] {
+        for replace in [true, false] {
             let write = of(EngineStep::Write {
                 table: ["c", "s", "t"].map(str::to_owned),
-                columns: Vec::new(),
+                columns: vec![Column {
+                    name: "a".to_owned(),
+                    column_type: ColumnType::Int,
+                    misfit: LoadMisfit::Fail,
+                }],
                 key: "ingest:1".to_owned(),
                 replace,
             });
-            assert_eq!(plan(&write).map(|p| p.step()), Some(expected));
+            let step = plan(&write).map(|p| p.step());
+            assert_eq!(step, Some(load::LoadStep::Append), "{replace}");
         }
+    }
+
+    #[test]
+    fn a_highest_value_is_read_from_a_table_and_not_from_a_file() {
+        let highest = || EngineStep::Highest {
+            column: "id".to_owned(),
+            micros: false,
+        };
+        assert!(plan(&of(highest())).is_none());
+        let names = ["shop", "public", "orders"].map(str::to_owned);
+        let table = EngineLoad {
+            source: EngineSource::Table { names, rows: None },
+            ..of(highest())
+        };
+        let step = plan(&table).map(|p| p.step());
+        assert_eq!(step, Some(load::LoadStep::Preview));
+    }
+
+    #[test]
+    fn a_table_is_read_by_its_names_and_its_range() {
+        let rows = Between {
+            column: "at".to_owned(),
+            from: Some(Bound::Time(1)),
+            to: Bound::Time(2),
+        };
+        let names = ["shop", "public", "orders"].map(str::to_owned);
+        let expected = load::Source::Table {
+            name: table_name(&names),
+            rows: Some(load::Between {
+                column: "at".to_owned(),
+                from: Some(load::Bound::Time(1)),
+                to: load::Bound::Time(2),
+            }),
+        };
+        let table = EngineSource::Table {
+            names,
+            rows: Some(rows),
+        };
+        assert_eq!(source(&table), expected);
     }
 
     #[test]

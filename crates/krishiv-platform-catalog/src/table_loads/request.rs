@@ -27,8 +27,8 @@ const MAX_PRECISION: u8 = 38;
 
 const REFUSED: &str = "The table load cannot be read.";
 
-const TYPES: &str = "is not a type a load can give a column: use string, bigint, int, double, boolean, date, timestamp \
-                     or decimal(precision, scale)";
+const TYPES: &str = "is not a type a load can give a column: use string, bigint, int, double, boolean, date, timestamp, \
+                     timestamp_ntz or decimal(precision, scale)";
 
 /// What to load, and where to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -156,7 +156,8 @@ pub struct LoadTarget {
 pub struct LoadColumn {
     /// The column's name, in the file and in the table.
     pub name: String,
-    /// `string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp` or `decimal(precision, scale)`.
+    /// `string`, `bigint`, `int`, `double`, `boolean`, `date`, `timestamp`, `timestamp_ntz` or
+    /// `decimal(precision, scale)`.
     #[serde(rename = "type")]
     pub column_type: String,
     /// What a value that does not fit the type does.
@@ -282,6 +283,8 @@ pub enum ColumnType {
     Date,
     /// A moment.
     Timestamp,
+    /// A date and a time of day, without a time zone.
+    TimestampNtz,
     /// An exact number.
     Decimal {
         /// Digits in all, 1 to 38.
@@ -304,6 +307,7 @@ impl ColumnType {
             "boolean" => Self::Boolean,
             "date" => Self::Date,
             "timestamp" => Self::Timestamp,
+            "timestamp_ntz" => Self::TimestampNtz,
             _ => {
                 let digits = text.strip_prefix("decimal")?.trim_start();
                 let (precision, scale) = digits
@@ -319,14 +323,14 @@ impl ColumnType {
         })
     }
 
-    /// The type of an Iceberg schema's name; `None` for one no load writes to, such as `float` or a timestamp without a
-    /// time zone.
+    /// The type of an Iceberg schema's name; `None` for one no load writes to, such as `float`.
     pub(super) fn of_iceberg(name: &str) -> Option<Self> {
         match name {
             "long" => Some(Self::BigInt),
             "timestamptz" => Some(Self::Timestamp),
-            // Both are Spark's words for another type.
-            "bigint" | "timestamp" => None,
+            "timestamp" => Some(Self::TimestampNtz),
+            // Both are Spark's words, and no Iceberg type.
+            "bigint" | "timestamp_ntz" => None,
             other => Self::parse(other),
         }
     }
@@ -341,6 +345,7 @@ impl ColumnType {
             Self::Boolean => "boolean".to_owned(),
             Self::Date => "date".to_owned(),
             Self::Timestamp => "timestamptz".to_owned(),
+            Self::TimestampNtz => "timestamp".to_owned(),
             Self::Decimal { precision, scale } => format!("decimal({precision}, {scale})"),
         }
     }
@@ -650,6 +655,7 @@ mod tests {
             ("boolean", ColumnType::Boolean, "boolean"),
             ("date", ColumnType::Date, "date"),
             ("timestamp", ColumnType::Timestamp, "timestamptz"),
+            ("timestamp_ntz", ColumnType::TimestampNtz, "timestamp"),
             (
                 "decimal(38, 0)",
                 ColumnType::Decimal {
