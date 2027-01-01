@@ -144,6 +144,8 @@ test("a refused value stays to be sent again, and is gone when the form closes",
   await expect(form.getByRole("alert")).toContainText("You may not create secrets in this schema.");
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue(VALUE);
   await form.getByRole("button", { name: "Cancel" }).click();
+  // The closing dialog is in the page for a moment more.
+  await expect(form).toHaveCount(0);
   await nowhere(page);
   await page.getByRole("button", { name: "New secret" }).click();
   await expect(form.getByRole("textbox", { name: "Value" })).toHaveValue("");
