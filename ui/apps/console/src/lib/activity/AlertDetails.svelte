@@ -7,7 +7,7 @@
   import { resolve } from "$app/paths";
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { readAlert, type Condition } from "#lib/alerts/document.ts";
-  import { liveAlertQuery, queryVersionQuery } from "#lib/alerts/queries.ts";
+  import { alertQuery, liveAlertQuery, queryVersionQuery } from "#lib/alerts/queries.ts";
   import { readQuery } from "#lib/alerts/query.ts";
   import { alertView } from "#lib/alerts/state.ts";
   import { everyText } from "#lib/alerts/text.ts";
@@ -55,10 +55,15 @@
           .map(([label, value]) => [label, label === m.tellWhen() ? value : capital(value, locale())] as const)
       : [],
   );
+  class Changed extends Error {}
   const rows = createMutation(() => ({
     mutationFn: async (o: { query: string; version: number }) => {
       // The alert names its query; the server reads a version by the query's id.
-      const { id: query } = await client.fetchQuery(savedQueryQuery(ws, o.query));
+      const { id: query } = await client.fetchQuery({ ...savedQueryQuery(ws, o.query), staleTime: 0 });
+      // Asked after the name was looked up: a change before that lookup shows here, so the id is the alert's query.
+      const now = await client.fetchQuery({ ...alertQuery(ws, id), staleTime: 0 });
+      const same = now.saved_query_version === o.version && readAlert(now.document).query === o.query;
+      if (now.query_changed || !same) throw new Changed();
       const version = await client.fetchQuery(queryVersionQuery(ws, query, o.version));
       return openText(ws, `${readQuery(version.document).sql}\n`);
     },
@@ -101,7 +106,11 @@
           <dd>{value}</dd>
         </div>{/each}
     </dl>
-    {#if rows.isError}<ErrorState error={rows.error} title={m.openFailed()} />{/if}
+    {#if rows.isError}<ErrorState
+        error={rows.error}
+        title={m.openFailed()}
+        hint={rows.error instanceof Changed ? m.queryChanged() : undefined}
+      />{/if}
     <p><a href={resolve("/(app)/w/[ws]/alerts/[alert]", { ws, alert: id })}>{m.alertPage()}</a></p>
   {:else if gone}
     <Empty title={m.gone()} body={m.goneBody()} />

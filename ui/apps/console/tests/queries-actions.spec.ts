@@ -153,6 +153,30 @@ test("Open in SQL opens a query's text in the editor, and never runs the masked 
   expect(new URL(read?.request.url() ?? "http://x").search).toBe("?compute=cmp-1&session=s-1");
 });
 
+for (const where of ["its page", "the panel"])
+  test(`a query that may no longer be read is not opened in SQL from ${where}`, async ({ page }) => {
+    const cx = QUERIES.find((r) => r.query_id === "q_cx1");
+    const at = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1";
+    const answers: NonNullable<Parameters<typeof stubApi>[1]> = { [at]: { json: cx } };
+    await page.clock.setFixedTime(new Date(NOW));
+    const stubs = await stubApi(page, answers);
+    const puts = await myFiles(page);
+    const own = where === "its page";
+    await page.goto(own ? "/w/acme/queries/q_cx1" : "/w/acme/queries");
+    await stubs.settled();
+    const place = own ? page.getByRole("main") : await openRow(page, CX);
+    await expect(place).toContainText(CX);
+    const button = place.getByRole("button", { name: own ? "Open in the SQL editor" : "Open in SQL" });
+    await expect(button).toBeVisible();
+    // The right to read it ends while its text is on the screen.
+    answers[at] = { status: 404, json: { error: { code: "not_found", message: "No such query." } } };
+    await button.click();
+    await expect(place).toContainText(own ? "No such query" : "It is not here any more");
+    await expect(button).toHaveCount(0);
+    await expect(page).toHaveURL(/\/w\/acme\/queries/);
+    expect(puts).toEqual([]);
+  });
+
 test("Open in SQL on a server without files opens the text in a new tab of the editor, and shows no error", async ({
   page,
 }) => {
