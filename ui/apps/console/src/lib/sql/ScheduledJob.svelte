@@ -28,8 +28,9 @@
         const read = await jobQuery(at, id)
           .queryFn(of)
           .catch(async (e: unknown) => {
-            // What may no longer be read was read by that name too, on the job's own pages.
-            if (at !== name && e instanceof ApiError && [403, 404].includes(e.status) && (await named())) {
+            // What may no longer be read was read by that name too, on the job's own pages. Also when the name is
+            // found no more, as for a person who was taken out of the workspace.
+            if (at !== name && e instanceof ApiError && [403, 404].includes(e.status)) {
               const { client, queryKey } = of;
               const gone = await import("#lib/jobs/unlist.ts");
               // Once this read has ended, as `orGone` does.

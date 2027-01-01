@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { afterEach, expect, it, vi } from "vitest";
-import { workspaceIds } from "#lib/api/client.ts";
+import { ApiError, workspaceIds } from "#lib/api/client.ts";
 import { NotKnown, pinnedTo, savingIn, savingTo } from "./saving";
 
 const X = "ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -39,3 +39,12 @@ it("a window asks once whose the name is, as it opens, and saves nothing when th
   idOf.mockResolvedValue("acme");
   await expect(pinnedTo("acme")("acme")).rejects.toMatchObject({ status: 404 });
 });
+
+it.each([401, 403])(
+  "a look-up that the server answers with %i keeps that answer, which leads to sign-in",
+  async (status) => {
+    const ended = new ApiError(status, undefined);
+    vi.spyOn(workspaceIds, "idOf").mockRejectedValue(ended);
+    await expect(pinnedTo("acme")("acme")).rejects.toBe(ended);
+  },
+);

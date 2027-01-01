@@ -27,11 +27,12 @@ export class NotKnown extends Error {}
 
 /**
  * The same for a window that is opened from a page: asked once, as it opens. When that fails nothing is saved from the
- * window, as a later look-up may find the workspace that got the name meanwhile.
+ * window, as a later look-up may find the workspace that got the name meanwhile. A session that ended or asks for its
+ * second factor stays the server's own answer, which leads to sign-in.
  */
 export function pinnedTo(name: string): IdIn {
   const id = savingIn(name).catch((e: unknown) => {
-    throw e instanceof ApiError && e.status === 404 ? e : new NotKnown("", { cause: e });
+    throw e instanceof ApiError && [401, 403, 404].includes(e.status) ? e : new NotKnown("", { cause: e });
   });
   void id.catch(() => undefined);
   return Object.assign(() => id, { draft: ++drafts });
