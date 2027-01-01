@@ -1093,6 +1093,38 @@ async fn a_statement_that_may_not_run_any_more_when_the_compute_serves_did_not_r
     Ok(())
 }
 
+/// A client that hung up before its refusal: the call's record says cancelled, so the decision records the refusal.
+#[tokio::test]
+async fn a_refusal_that_no_client_waits_for_is_recorded_by_the_decision() -> TestResult {
+    let w = World::serving("mcp26", Vec::new()).await?;
+    w.access.now(RunDecision::Denied { chain: json!([]) });
+    *held(&w.access.slow) = Duration::from_millis(500);
+    let asked = async |times: usize| {
+        while held(&w.access.asked).len() < times {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        answered = w.run(w.statement(10, 1_000, AMPLE)) => {
+            return Err(format!("answered: {answered:?}").into());
+        }
+        () = asked(1) => {}
+    }
+    tokio::time::timeout(AMPLE, asked(2)).await?;
+    assert_eq!(
+        *held(&w.access.asked),
+        [RefusalRecord::Caller, RefusalRecord::Decision]
+    );
+    let (state, class, member) = w.closed().await?;
+    assert_eq!(
+        (state.as_str(), class.as_deref(), member),
+        ("failed", Some(RUN_REFUSED), None)
+    );
+    let script = w.engine.script();
+    assert!(script.submitted.is_empty() && script.queried.is_empty());
+    Ok(())
+}
+
 /// The time that runs out, or the client that hangs up, while the rights are read again: nothing is sent.
 #[tokio::test]
 async fn a_statement_that_is_over_when_its_rights_are_read_did_not_run() -> TestResult {

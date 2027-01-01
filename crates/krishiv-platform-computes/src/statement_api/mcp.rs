@@ -587,7 +587,7 @@ impl Work {
     /// ends its row, and so does one whose time is up, or whose client hung up, when the rights are read.
     async fn still_allowed(&self, answer: &Answer) -> Result<Uuid, McpRefused> {
         let (owner, compute) = (&self.owner, self.compute.compute_id);
-        // The tool call has one record of its own, which says that it was refused.
+        // The tool call has one record of its own, which says that it was refused while its client waits.
         let record = RefusalRecord::Caller;
         match renew(&self.api, owner, compute, self.id, self.session_id, record).await {
             Ok(_) if self.is_over(answer) => {
@@ -595,7 +595,14 @@ impl Work {
                 Err(McpRefused::Starting)
             }
             Ok(now) => Ok(now.session_id),
-            Err(NotRenewed::Refused(error)) => Err(McpRefused::api(error)),
+            Err(NotRenewed::Refused(error)) => {
+                if answer.is_closed() {
+                    // The call was recorded as cancelled when its client hung up, so the decision records this.
+                    let record = RefusalRecord::Decision;
+                    let _ = self.api.access.run_again(owner, compute, record).await;
+                }
+                Err(McpRefused::api(error))
+            }
             Err(NotRenewed::Unanswered(error)) => {
                 end_unsubmitted(&self.api, owner, self.id, &End::NotStarted).await;
                 Err(McpRefused::api(error))
