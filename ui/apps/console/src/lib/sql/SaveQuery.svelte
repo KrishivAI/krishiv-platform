@@ -9,6 +9,7 @@
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import { unlessClosed } from "./closed.ts";
   import { createSavedQuery, titleOf, type CreateKeys, type Like } from "./saved-query.ts";
 
   let {
@@ -35,11 +36,12 @@
   let wrong = $state("");
 
   const keys: CreateKeys = new Map();
+  const open = unlessClosed();
 
   /** As it was when it was sent: the answer may come after this window has gone. */
   type Sent = { ws: string; name: string; sql: string; like?: Like; onsaved: typeof onsaved };
   const save = createMutation(() => ({
-    mutationFn: (sent: Sent) => createSavedQuery(sent.ws, sent.name, sent.sql, keys, sent.like),
+    mutationFn: (sent: Sent) => createSavedQuery(sent.ws, sent.name, sent.sql, keys, sent.like, open.check()),
     onSuccess: (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
       void client.invalidateQueries({ queryKey: ["w", sent.ws, "saved-query"] });
       void sent.onsaved(q, titleOf(q));
@@ -67,7 +69,7 @@
   action={save.isPending ? m.saving() : m.save()}
   busy={save.isPending}
   onsubmit={submit}
-  {onclose}
+  onclose={() => open.close(onclose)}
   notice={refused ? notice : undefined}
 >
   <Field label={m.name()} error={wrong}>

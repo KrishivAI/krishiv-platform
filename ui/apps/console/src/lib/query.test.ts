@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it, vi } from "vitest";
-import { ApiError } from "./api/client";
+import { api, ApiError } from "./api/client";
 import { makeQueryClient, needsSecondFactor, refreshedBy } from "./frame-query";
 import { keys } from "./query";
-import { sameSession } from "./person.ts";
+import { meQuery } from "./session";
+import { personIs, samePerson, sameSession } from "./person.ts";
 
 const err = (status: number, code: string) => new ApiError(status, { code, message: "x", support_id: "s-1" });
 const errWithClass = (status: number, code: string, cls: string) =>
@@ -49,13 +50,41 @@ describe("makeQueryClient", () => {
   it("reads who is signed in anew for work of more than one request", async () => {
     const client = makeQueryClient();
     let id = "asha";
-    await client.fetchQuery({ queryKey: keys.me(), queryFn: () => Promise.resolve({ id }) });
+    const get = vi.spyOn(api, "GET").mockImplementation((() => Promise.resolve({ data: { id } })) as never);
+    await client.fetchQuery(meQuery());
     const same = sameSession();
     await same();
     // Another tab of the browser signed in as somebody else.
     id = "ben";
     await expect(same()).rejects.toThrow("The session ended.");
     expect(client.getQueryData(keys.me())).toEqual({ id: "ben" });
+    get.mockRestore();
+  });
+
+  it("asks who is signed in also when nothing is held any more", async () => {
+    const client = makeQueryClient();
+    let id = "asha";
+    const get = vi.spyOn(api, "GET").mockImplementation((() => Promise.resolve({ data: { id } })) as never);
+    await client.fetchQuery(meQuery());
+    const same = samePerson();
+    // A sign-out in this tab.
+    client.clear();
+    await same();
+    client.clear();
+    id = "ben";
+    await expect(same()).rejects.toThrow("Another person is signed in.");
+    expect(get).toHaveBeenCalledTimes(3);
+    get.mockRestore();
+  });
+
+  it("drops what it holds for one person when another one signs in, but not who that is", () => {
+    const client = makeQueryClient();
+    personIs({ id: "asha" });
+    const theirs = [keys.mySessions(), keys.myTokens(), keys.org(), keys.capabilities("w1")];
+    for (const key of [keys.me(), keys.version(), ...theirs]) client.setQueryData(key, { id: "asha" });
+    personIs({ id: "ben" });
+    for (const key of theirs) expect(client.getQueryData(key)).toBeUndefined();
+    for (const key of [keys.me(), keys.version()]) expect(client.getQueryData(key)).toEqual({ id: "asha" });
   });
 });
 

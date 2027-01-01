@@ -6,7 +6,7 @@
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components, paths } from "#lib/api/schema.gen.ts";
 import { sameSession } from "#lib/person.ts";
-import type { SaveIo, Written } from "./saved.ts";
+import type { Check, SaveIo, Written } from "./saved.ts";
 
 type SavedQueryObject = components["schemas"]["SavedQueryObject"];
 type Sent = paths["/api/v1/w/{ws}/saved-queries"]["post"]["requestBody"]["content"]["application/json"]["document"];
@@ -54,7 +54,8 @@ export type Like = Record<string, unknown>;
 
 /**
  * Saves `sql` as a new query; a name already taken gets a number. `keys` lives as long as the Save may be tried
- * again; `like` is the document whose other fields (parameters, compute, description) the new one takes over.
+ * again; `like` is the document whose other fields (parameters, compute, description) the new one takes over. Nothing
+ * more is sent once `mine` throws.
  */
 export async function createSavedQuery(
   ws: string,
@@ -62,9 +63,9 @@ export async function createSavedQuery(
   sql: string,
   keys: CreateKeys,
   like?: Like,
+  mine: Check = sameSession(),
 ): Promise<SavedQueryObject> {
   const document = { version: DOCUMENT_VERSION, ...like, title: title.trim(), sql } as unknown as Sent;
-  const mine = sameSession();
   let taken: unknown;
   const numbered = (n: number) => {
     const write = { name: nameOfTitle(title, n), document };
@@ -116,10 +117,10 @@ export function savedQueryIo(
   let held = q;
   const keys: CreateKeys = new Map();
   return {
-    async write(_path: string, sql: string, token: string | undefined): Promise<Written> {
+    async write(_path: string, sql: string, token: string | undefined, mine?: Check): Promise<Written> {
       held =
         token === undefined
-          ? await createSavedQuery(ws, `${titleOf(held)} (copy)`, sql, keys, held.document)
+          ? await createSavedQuery(ws, `${titleOf(held)} (copy)`, sql, keys, held.document, mine)
           : body(
               await api.PATCH("/api/v1/w/{ws}/saved-queries/{saved_query}", {
                 params: { path: { ws, saved_query: held.id }, header: ifMatch(Number(token)) },
