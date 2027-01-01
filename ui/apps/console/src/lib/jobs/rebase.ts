@@ -200,13 +200,18 @@ function renames(v: TaskValues[], was: TaskValues[], now: TaskValues[]): Names {
     );
     const exact = pairs.find(([a, b]) => same(ups(linked(a, by(to))), ups(b)));
     if (exact) return exact;
+    // From here on it is a guess, and a wrong one must not take a step from behind its condition: what is not on the
+    // same branches stays a step of its own, beside theirs.
+    const guess = (a: TaskValues, b: TaskValues) => same(linked(a, by(to)).when, b.when);
     const only = pairs.find(
-      ([a, b]) => [undefined, b].includes(claim(a)) && pairs.every((p) => (p[0] === a) === (p[1] === b)),
+      ([a, b]) => guess(a, b) && [undefined, b].includes(claim(a)) && pairs.every((p) => (p[0] === a) === (p[1] === b)),
     );
     if (only) return only;
     for (const a of gone()) {
-      const b = claim(a);
-      if (b && same(body(linked(a, by(to))), body(b))) return [a, b];
+      const [b, old] = [claim(a), linked(a, by(to))];
+      if (!b || !guess(a, b) || !same(body(old), body(b))) continue;
+      // Another one may be it just as well, unless this one also stands where it stood.
+      if (same(ups(old), ups(b)) || !pairs.some((p) => p[0] === a && p[1] !== b)) return [a, b];
     }
     return undefined;
   };
