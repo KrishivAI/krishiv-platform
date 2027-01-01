@@ -461,6 +461,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-computes/src/stored_limits.rs",
         ".cross_organization()",
     ),
+    // The same command's list of the computes set to an engine version the release does not have: ids, the name and
+    // the setting, read with no holder set and rolled back.
+    (
+        "crates/krishiv-platform-computes/src/stored_engines.rs",
+        ".cross_organization()",
+    ),
     // The job computes not removed yet, of every organization: ids only, no content; each is then removed in its
     // own workspace's transaction (computes.md section 6.4).
     (
