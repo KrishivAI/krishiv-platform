@@ -9,7 +9,7 @@ register("pipelines-slots", { "en-XA": () => import("./pipelines-slots.en-XA.jso
 export const title = (): string => msg("pipelines-slots", "title", "On the source database");
 export const create = (values: { slot: string | number }): string => msg("pipelines-slots", "create", "Makes the replication slot {slot}", values);
 export const drop = (values: { slot: string | number }): string => msg("pipelines-slots", "drop", "Drops the replication slot {slot}", values);
-export const inDatabase = (values: { database: string | number }): string => msg("pipelines-slots", "inDatabase", "In the database {database}.", values);
+export const inDatabase = (values: { database: string | number; server: string | number }): string => msg("pipelines-slots", "inDatabase", "In the database {database} on {server}.", values);
 export const tables = (values: { tables: string | number }): string => msg("pipelines-slots", "tables", "It reads {tables}.", values);
 export const tablesMore = (values: { tables: string | number; count: number }): string => plural("pipelines-slots", "tablesMore", {"one":"It reads {tables} and {count} more table.","other":"It reads {tables} and {count} more tables."} as { other: string }, values);
 export const provided = (values: { publication: string | number }): string => msg("pipelines-slots", "provided", "It uses the publication {publication}, which is there already.", values);

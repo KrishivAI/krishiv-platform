@@ -18,11 +18,12 @@ export const confirmations = (
 ): Confirmation[] =>
   slots
     .filter((s) => ticked[slotKey(s)] === true)
-    .map(({ action, connection_id, slot_name, publication, database }) => ({
+    .map(({ action, connection_id, slot_name, publication, server, database }) => ({
       action,
       connection_id,
       slot_name,
       publication,
+      server,
       database,
     }));
 

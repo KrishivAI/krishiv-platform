@@ -41,7 +41,7 @@
     <li>
       <div class="what" id="{uid}-{i}">
         <strong>{s.action === "drop" ? m.drop({ slot: s.slot_name }) : m.create({ slot: s.slot_name })}</strong>
-        <p>{m.inDatabase({ database: s.database })}</p>
+        <p>{m.inDatabase({ database: s.database, server: s.server })}</p>
         {#each lines(s) as line (line)}<p>{line}</p>{/each}
       </div>
       <label>

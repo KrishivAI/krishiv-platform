@@ -129,6 +129,24 @@ test.describe("live changes", () => {
     await expect(page.getByText("gets no more changes")).toHaveCount(0);
   });
 
+  test("a failed question for the stopped tables hides none that is known, and is said otherwise", async ({ page }) => {
+    const ALL = `GET ${STREAMS}?pipeline_id=pl_orders&page_size=100`;
+    const error = { code: "unavailable", message: "Try again.", details: {}, support_id: "stub-3" };
+    const refused = { [`${ALL}&state=failed`]: { status: 503, json: { error } } };
+    const unchecked = page.getByRole("status").filter({ hasText: "could not check whether every table" });
+    await open(page, PAGE, served([LIVE, STUCK], refused));
+    await expect(page.getByText("public.orders gets no more changes.")).toBeVisible();
+    await expect(unchecked).toHaveCount(0);
+
+    await open(page, PAGE, served([LIVE], { ...refused, [ALL]: { json: { items: [LIVE], next_page_token: "t2" } } }));
+    await expect(unchecked).toBeVisible();
+    await fitsEverywhere(page, unchecked);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await unchecked.getByRole("link", { name: "Open live changes" }).click();
+    await expect(page).toHaveURL(/tab=streams$/);
+    await expect(unchecked).toHaveCount(0);
+  });
+
   test("a pipeline opened by its name asks for its tables by its id", async ({ page }) => {
     const byName = { [`GET ${PIPELINES}/orders_daily`]: { json: ORDERS } };
     const stubs = await open(page, "/w/acme/pipelines/orders_daily", served([LIVE, STUCK], byName));

@@ -2,7 +2,7 @@
   "title": "On the source database",
   "create": "Makes the replication slot {slot}",
   "drop": "Drops the replication slot {slot}",
-  "inDatabase": "In the database {database}.",
+  "inDatabase": "In the database {database} on {server}.",
   "tables": "It reads {tables}.",
   "tablesMore": {
     "one": "It reads {tables} and {count} more table.",

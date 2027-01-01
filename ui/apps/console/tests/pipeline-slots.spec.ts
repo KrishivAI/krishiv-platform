@@ -21,6 +21,7 @@ const CREATE: PlannedSlot = {
   slot_name: NAME,
   publication: "krishiv_pub",
   publication_mode: "provided",
+  server: "db.shop:5432",
   database: "shop",
   tables: ["a", "b", "c", "d", "e", "f"].map((t) => `public.${t}`),
   wal_limit_bytes: 50 * 2 ** 30,
@@ -29,6 +30,7 @@ const DROP: PlannedSlot = {
   ...CREATE,
   action: "drop",
   connection_id: "con_old",
+  server: "db.old:5432",
   database: "old_shop",
   publication_mode: "managed",
   tables: [],
@@ -80,6 +82,7 @@ test("a deploy waits until each slot is confirmed, and sends what was confirmed"
   const go = dialog.getByRole("button", { name: "Deploy", exact: true });
   const slots = dialog.getByRole("list", { name: "On the source database" });
   await expect(slots).toContainText(`Makes the replication slot ${NAME}`);
+  await expect(slots).toContainText("In the database old_shop on db.old:5432.");
   await expect(slots).toContainText("public.e and 1 more table.");
   await expect(slots).toContainText("keeps at most 50 GiB of its log");
   await expect(slots).toContainText("Krishiv drops its publication krishiv_pub too.");
@@ -97,8 +100,22 @@ test("a deploy waits until each slot is confirmed, and sends what was confirmed"
   expect(sent?.request.postDataJSON()).toEqual({
     fingerprint: "fp-1",
     slot_confirmations: [
-      { action: "create", connection_id: "con_shop", slot_name: NAME, publication: "krishiv_pub", database: "shop" },
-      { action: "drop", connection_id: "con_old", slot_name: NAME, publication: "krishiv_pub", database: "old_shop" },
+      {
+        action: "create",
+        connection_id: "con_shop",
+        slot_name: NAME,
+        publication: "krishiv_pub",
+        server: "db.shop:5432",
+        database: "shop",
+      },
+      {
+        action: "drop",
+        connection_id: "con_old",
+        slot_name: NAME,
+        publication: "krishiv_pub",
+        server: "db.old:5432",
+        database: "old_shop",
+      },
     ],
   });
 });

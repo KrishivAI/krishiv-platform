@@ -58,6 +58,8 @@ export const constraint = (values: { name: string | number }): string => msg("pi
 export const brokenOne = (values: { table: string | number }): string => msg("pipelines-streams", "brokenOne", "{table} gets no more changes.", values);
 export const brokenMany = (values: { count: number }): string => plural("pipelines-streams", "brokenMany", {"one":"{count} table gets no more changes.","other":"{count} tables get no more changes."} as { other: string }, values);
 export const brokenLink = (): string => msg("pipelines-streams", "brokenLink", "See why");
+export const unchecked = (): string => msg("pipelines-streams", "unchecked", "Krishiv could not check whether every table still gets its changes.");
+export const uncheckedLink = (): string => msg("pipelines-streams", "uncheckedLink", "Open live changes");
 export const historyTitle = (): string => msg("pipelines-streams", "historyTitle", "What happened");
 export const colWhen = (): string => msg("pipelines-streams", "colWhen", "When");
 export const colWhat = (): string => msg("pipelines-streams", "colWhat", "What");

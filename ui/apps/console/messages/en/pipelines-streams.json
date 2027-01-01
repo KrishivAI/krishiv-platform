@@ -54,6 +54,8 @@
     "other": "{count} tables get no more changes."
   },
   "brokenLink": "See why",
+  "unchecked": "Krishiv could not check whether every table still gets its changes.",
+  "uncheckedLink": "Open live changes",
   "historyTitle": "What happened",
   "colWhen": "When",
   "colWhat": "What",

@@ -174,7 +174,11 @@ export const stoppedQuery = (ws: string, pipeline: string) => ({
     const stopped: Stream[] = [];
     let token: string | undefined;
     do {
-      const page = await streamsPage(ws, pipeline, "failed", token);
+      const page = await streamsPage(ws, pipeline, "failed", token).catch((error: unknown) => {
+        // What was found before is still true: a later page that fails must not hide it.
+        if (stopped.length === 0) throw error;
+        return { items: [], next_page_token: undefined };
+      });
       stopped.push(...page.items);
       token = page.next_page_token ?? undefined;
     } while (token);
@@ -182,6 +186,11 @@ export const stoppedQuery = (ws: string, pipeline: string) => ({
   },
   refetchInterval: WATCH_POLL_MS,
 });
+
+/** The stopped tables that either answer has, each once: one that fails hides nothing the other knows. */
+export const stoppedIn = (listed: readonly Stream[], asked: readonly Stream[] = []): Stream[] => [
+  ...new Map([...listed.filter((s) => s.state === "failed"), ...asked].map((s) => [s.id, s])).values(),
+];
 
 export const streamQuery = (ws: string, pipeline: string, stream: string) => ({
   queryKey: [...streamsKey(ws, pipeline), "one", stream] as const,

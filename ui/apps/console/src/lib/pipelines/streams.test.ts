@@ -9,6 +9,7 @@ import {
   listedBy,
   reasonProblem,
   roughTime,
+  stoppedIn,
   stoppedQuery,
   streamErrorText,
   streamHref,
@@ -116,6 +117,28 @@ describe("what the server is asked for", () => {
       { page_token: "t2", state: "failed" },
       { page_token: "t3", state: "failed" },
     ]);
+  });
+
+  it("keeps the stopped tables it found when a later page fails, and fails when it found none", async () => {
+    const answers = [
+      () => Promise.resolve({ items: [stream("a", { state: "failed" })], next_page_token: "t2" }),
+      () => Promise.reject(new Error("offline")),
+      () => Promise.reject(new Error("offline")),
+    ];
+    vi.spyOn(api, "GET").mockImplementation((async () => ({
+      data: await answers.shift()?.(),
+      response: new Response(),
+    })) as never);
+    expect((await stoppedQuery("acme", "pl_1").queryFn()).map((s) => s.id)).toEqual(["a"]);
+    await expect(stoppedQuery("acme", "pl_1").queryFn()).rejects.toThrow("offline");
+  });
+
+  it("is joined with the stopped tables of the list, each once", () => {
+    const [a, b, c] = ["a", "b", "c"].map((id) => stream(id, { state: "failed" })) as [Stream, Stream, Stream];
+    const ids = (found: Stream[]) => found.map((s) => s.id);
+    expect(ids(stoppedIn([a, stream("live"), b], [b, c]))).toEqual(["a", "b", "c"]);
+    expect(ids(stoppedIn([stream("live"), a]))).toEqual(["a"]);
+    expect(stoppedIn([stream("live")])).toEqual([]);
   });
 
   it("goes by the id of the pipeline that was read, never by its address", () => {

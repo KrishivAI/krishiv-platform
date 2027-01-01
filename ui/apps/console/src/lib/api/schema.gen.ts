@@ -12603,6 +12603,8 @@ export interface components {
        * @enum {string}
        */
       publication_mode: "provided" | "managed";
+      /** @description The server it is on, as `host:port`. */
+      server: string;
       /** @description The database it is in. */
       database: string;
       /** @description The tables that are read through it, as `schema.table`. */
@@ -12626,6 +12628,8 @@ export interface components {
       slot_name: string;
       /** @description The publication's name, as the plan has it. */
       publication: string;
+      /** @description The server that the slot is on, as the plan has it. */
+      server: string;
       /** @description The database that the slot is in, as the plan has it. */
       database: string;
     };

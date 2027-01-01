@@ -98,6 +98,12 @@ describe("a slot's row", () => {
     expect(row({ alerts, retained_wal_bytes: 2 * GIB })).toEqual({ tone: "err", says: [LOST] });
     expect(row({ alerts, safe_wal_size: GIB }).says).toEqual([LOST]);
     expect(row({ alerts, checked_at: null })).toEqual({ tone: "err", says: [LOST] });
+    for (const origin of ["watched", "managed"]) {
+      const found = row({ origin, state: "lost", alerts: [], wal_status: null, checked_at: null });
+      expect(found.tone, origin).toBe("err");
+      expect(found.says[0], origin).toBe(LOST);
+      expect(found.says, origin).not.toContain("lost");
+    }
     const ours = row({ alerts, origin: "managed", state: "active" });
     expect(ours.says[0]).toBe(LOST);
     expect(ours.says).not.toContain("active");

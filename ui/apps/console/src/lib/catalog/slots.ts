@@ -42,8 +42,9 @@ export type Alert =
   | { kind: "no_limit"; tone: "err" | "warn"; bytes: number };
 
 export function alertOf(s: Slot): Alert | undefined {
-  // The server also finds that the slot itself is gone or cut off, which no figure says.
-  if (s.wal_status === "lost" || s.alerts?.some((a) => a.kind === "lost")) return { kind: "lost", tone: "err" };
+  // The server also finds that the slot itself is gone or cut off, which no figure says: in its state or as an alert.
+  if (s.state === "lost" || s.wal_status === "lost" || s.alerts?.some((a) => a.kind === "lost"))
+    return { kind: "lost", tone: "err" };
   const kept = s.retained_wal_bytes;
   const bound = s.wal_bound;
   if (bound == null) {

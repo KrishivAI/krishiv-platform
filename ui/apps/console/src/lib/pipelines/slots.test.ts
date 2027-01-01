@@ -11,6 +11,7 @@ const create: PlannedSlot = {
   slot_name: "krishiv_01",
   publication: "krishiv_pub",
   publication_mode: "provided",
+  server: "db.shop:5432",
   database: "shop",
   tables: ["public.orders"],
   wal_limit_bytes: 1024,
@@ -26,6 +27,7 @@ describe("the slots of a deploy", () => {
         connection_id: "con_old",
         slot_name: "krishiv_01",
         publication: "krishiv_pub",
+        server: "db.shop:5432",
         database: "shop",
       },
     ]);
@@ -37,6 +39,7 @@ describe("the slots of a deploy", () => {
     for (const other of [
       { publication: "other_pub" },
       { publication_mode: "managed" as const },
+      { server: "db2.shop:5432" },
       { database: "shop_2" },
       { wal_limit_bytes: null },
       { tables: ["public.orders", "public.lines"] },

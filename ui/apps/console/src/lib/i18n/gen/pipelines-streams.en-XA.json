@@ -54,6 +54,8 @@
     "other": "[{count} tábléš gét ñö möré çháñgéš. ············]"
   },
   "brokenLink": "[Šéé whý ·]",
+  "unchecked": "[Krîšhîv çöüld ñöt çhéçk whéthér évérý táblé štîll gétš îtš çháñgéš. ·························]",
+  "uncheckedLink": "[Öpéñ lîvé çháñgéš ·····]",
   "historyTitle": "[Whát háppéñéd ····]",
   "colWhen": "[Whéñ ·]",
   "colWhat": "[Whát ·]",

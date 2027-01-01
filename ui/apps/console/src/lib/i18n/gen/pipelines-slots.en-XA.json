@@ -2,7 +2,7 @@
   "title": "[Öñ thé šöürçé dátábášé ·······]",
   "create": "[Mákéš thé réplîçátîöñ šlöt {slot} ············]",
   "drop": "[Dröpš thé réplîçátîöñ šlöt {slot} ············]",
-  "inDatabase": "[Îñ thé dátábášé {database}. ·········]",
+  "inDatabase": "[Îñ thé dátábášé {database} öñ {server}. ··············]",
   "tables": "[Ît réádš {tables}. ······]",
   "tablesMore": {
     "one": "[Ît réádš {tables} áñd {count} möré táblé. ···············]",

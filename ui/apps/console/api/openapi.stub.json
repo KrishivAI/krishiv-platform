@@ -45485,6 +45485,10 @@
             "type": "string",
             "x-krishiv-open": true
           },
+          "server": {
+            "description": "The server it is on, as `host:port`.",
+            "type": "string"
+          },
           "database": {
             "description": "The database it is in.",
             "type": "string"
@@ -45502,7 +45506,16 @@
             "type": ["integer", "null"]
           }
         },
-        "required": ["action", "connection_id", "slot_name", "publication", "publication_mode", "database", "tables"],
+        "required": [
+          "action",
+          "connection_id",
+          "slot_name",
+          "publication",
+          "publication_mode",
+          "server",
+          "database",
+          "tables"
+        ],
         "type": "object"
       },
       "SlotConfirmation": {
@@ -45526,12 +45539,16 @@
             "description": "The publication's name, as the plan has it.",
             "type": "string"
           },
+          "server": {
+            "description": "The server that the slot is on, as the plan has it.",
+            "type": "string"
+          },
           "database": {
             "description": "The database that the slot is in, as the plan has it.",
             "type": "string"
           }
         },
-        "required": ["action", "connection_id", "slot_name", "publication", "database"],
+        "required": ["action", "connection_id", "slot_name", "publication", "server", "database"],
         "type": "object",
         "additionalProperties": false
       },
@@ -45858,7 +45875,7 @@
             "type": ["string", "null"]
           }
         },
-        "required": ["id", "stream_id", "state", "estimate", "warnings", "created_at", "expires_at"],
+        "required": ["id", "stream_id", "state", "estimate", "warnings", "slots", "created_at", "expires_at"],
         "type": "object"
       }
     }
