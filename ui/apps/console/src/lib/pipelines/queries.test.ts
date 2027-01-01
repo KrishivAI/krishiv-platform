@@ -214,6 +214,68 @@ describe("a pipeline that is gone", () => {
   });
 
   it.each([
+    ["known from a list", undefined],
+    ["known from its name in other capitals", "ORDERS"],
+  ])("goes with the versions read by its id when its name is gone: %s", async (_, known) => {
+    const { now, client, end } = setUp();
+    if (known) {
+      now["list"] = { items: [] };
+      now[known] = ONE;
+      await client.fetchQuery(pipelineQuery(WS, known));
+    }
+    await client.fetchQuery(versionQuery(WS, "pl_1", 3));
+    await client.fetchQuery(versionQuery(WS, "pl_2", 3));
+    await settled();
+    now["orders"] = 404;
+    now["list"] = 503;
+    await client.fetchQuery(pipelineQuery(WS, "orders")).catch(() => undefined);
+    await settled();
+    expect(client.getQueryData(versionQuery(WS, "pl_1", 3).queryKey)).toBeUndefined();
+    expect(client.getQueryData(versionQuery(WS, "pl_2", 3).queryKey)).toBeDefined();
+    end();
+  });
+
+  it("leaves the lists also when another one is named list, and that one is no list", async () => {
+    const { now, client, two, names, end } = setUp();
+    await settled();
+    client.setQueryData(pipelineQuery(WS, "list").queryKey, { id: "pl_3", name: "list" } as never);
+    client.setQueryData(versionsQuery(WS, "list").queryKey, { pages: [{ items: [{ number: 1 }] }] } as never);
+    now["pl_1"] = 404;
+    now["list"] = 503;
+    await client.fetchQuery(pipelineQuery(WS, "pl_1")).catch(() => undefined);
+    await settled();
+    expect(names()).toEqual(["devices"]);
+    expect(client.getQueryData(versionsQuery(WS, "list").queryKey)).toBeDefined();
+    // Its own 404 is about it alone.
+    now["list"] = 404;
+    await client.fetchQuery({ ...pipelineQuery(WS, "list"), staleTime: 0 }).catch(() => undefined);
+    await settled();
+    expect(client.getQueryData(versionsQuery(WS, "list").queryKey)).toBeUndefined();
+    expect(two.getCurrentResult().data).toEqual(TWO);
+    end();
+  });
+
+  it("does not stay when it cannot be read after a second 403 to a part that was never read", async () => {
+    const { now, client, two, names, end } = setUp();
+    await settled();
+    now["pl_2/updates/{update}"] = 403;
+    const part = () => client.fetchQuery(runQuery(WS, "pl_2", "upd_9")).catch(() => undefined);
+    await part();
+    await settled();
+    await part();
+    await settled();
+    // Asked again where it stands, and still readable.
+    expect(two.getCurrentResult().data).toEqual(TWO);
+    expect(names()).toEqual(["orders", "devices"]);
+    now["pl_2"] = now["list"] = 503;
+    await part();
+    await settled();
+    expect(two.getCurrentResult().data).toBeUndefined();
+    expect(names()).toBeUndefined();
+    end();
+  });
+
+  it.each([
     [403, undefined],
     [503, ["orders", "devices"]],
   ])("is not what a %i to its own read says, after a 404 to a part of it", async (status, left) => {

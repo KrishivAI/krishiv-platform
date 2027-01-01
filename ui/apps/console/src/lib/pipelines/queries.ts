@@ -11,6 +11,8 @@ import type { Pipeline, PipelineFile, PipelinePlan, PipelineVersion } from "./mo
 type Schemas = components["schemas"];
 
 export const pipelinesKey = (ws: string) => ["w", ws, "pipelines"] as const;
+/** Whether this is a list's key: a pipeline may be named `list`. */
+export const isList = (key: readonly unknown[]) => key[3] === "list" && typeof key[4] === "object";
 
 /** A read of pipelines. A 403 or 404 to it takes away what was read before: the person may not read it any more, and it
  *  must not come back when a later read fails in another way. A 403, and a list's 404, are about the whole workspace,
@@ -36,7 +38,7 @@ const readOf =
         setTimeout(() => {
           import("./forget.ts").then(
             (m) => {
-              if (error.status === 403 || id === "list") m.forgetAll(client, ws, had);
+              if (error.status === 403 || isList(queryKey)) m.forgetAll(client, ws, had);
               else if (queryKey.length > 4) void m.forgetPart(client, ws, id, queryKey, had);
               else void m.forgetOne(client, ws, id, had);
             },
