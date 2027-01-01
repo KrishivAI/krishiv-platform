@@ -3,6 +3,7 @@
 //! What a sandbox printed, read from its log ring. The ring holds the newest part of it, and its writer marks the
 //! ring's end when every process that held the output has ended. What the writer could not write, because the disk was
 //! full, is not in the ring: the writer counts it, and a count that rose since the place is a loss.
+//! Where in between it lies is not known, so it is said behind the lines that were read: by then it has happened.
 
 use std::path::Path;
 
@@ -41,10 +42,10 @@ fn cut(batch: &Batch, unwritten: u64) -> Output {
             bytes: batch.next.bytes - count(batch.data.len()),
             lines: batch.next.lines - count(lines.clone().count()),
         },
-        unwritten: unwritten.max(counted),
+        unwritten,
     };
     let mut pieces = Pieces::default();
-    if batch.lost_bytes > 0 || counted > unwritten {
+    if batch.lost_bytes > 0 {
         pieces.lose();
     }
     for line in lines {
@@ -58,11 +59,18 @@ fn cut(batch: &Batch, unwritten: u64) -> Output {
         seen.at.bytes += count(line.len());
         seen.at.lines += 1;
     }
+    let all = seen.at.bytes == batch.next.bytes;
+    // A loss this answer has no room for is the next one's: its place keeps the old count.
+    let said = counted <= unwritten || all && pieces.lose_after(|| place(&seen));
+    if said {
+        seen.unwritten = unwritten.max(counted);
+    }
     Output {
         pieces: pieces.finish(|| place(&seen)),
         // A read that is as full as it can be may have left lines in front of the end mark.
         complete: batch.end == Some(End::PipesClosed)
-            && seen.at.bytes == batch.next.bytes
+            && all
+            && said
             && batch.data.len() + MAX_LOG_LINE < READ,
     }
 }
@@ -100,7 +108,7 @@ mod tests {
     #![expect(clippy::unwrap_used, reason = "tests")]
 
     use krishiv_platform_logring::DropCounters;
-    use krishiv_platform_sandbox_backend::PIECE_LINES;
+    use krishiv_platform_sandbox_backend::{OUTPUT_PIECES, PIECE_LINES};
 
     use super::*;
 
@@ -169,12 +177,26 @@ mod tests {
             batch
         };
         assert_eq!(lost(&cut(&with(b"one\n", 0), 0)), [(false, 1, 0)]);
-        assert_eq!(lost(&cut(&with(b"two\n", 5), 0)), [(true, 1, 5)]);
+        // It lies somewhere up to the end of these lines, so it is said behind them.
+        assert_eq!(
+            lost(&cut(&with(b"two\n", 5), 0)),
+            [(false, 1, 0), (true, 0, 5)]
+        );
+        // What the ring dropped lies in front of them.
+        let mut both = with(b"two\n", 5);
+        both.lost_bytes = 1;
+        assert_eq!(lost(&cut(&both, 0)), [(true, 1, 0), (true, 0, 5)]);
         assert_eq!(lost(&cut(&with(b"three\n", 5), 5)), [(false, 1, 5)]);
         // Nothing could be written since: the loss is a piece of its own.
         assert_eq!(lost(&cut(&with(b"", 9), 5)), [(true, 0, 9)]);
         // A read without a count keeps the last one.
         assert_eq!(lost(&cut(&batch(b"four\n", None), 9)), [(false, 1, 9)]);
+        // An answer without room for it leaves it to the next one, and is not the last.
+        let mut full = with(&b"\n".repeat(PIECE_LINES * OUTPUT_PIECES), 5);
+        full.end = Some(End::PipesClosed);
+        let got = cut(&full, 0);
+        assert!(!got.complete && got.pieces.len() == OUTPUT_PIECES);
+        assert_eq!(lost(&got).last(), Some(&(false, PIECE_LINES, 0)));
     }
 
     #[test]

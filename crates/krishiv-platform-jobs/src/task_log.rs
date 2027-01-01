@@ -18,6 +18,7 @@ use std::pin::{Pin, pin};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use krishiv_platform_sandbox_backend::OUTPUT_PIECES;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
@@ -115,6 +116,9 @@ pub(crate) struct Line<'a> {
     pub(crate) sql: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error_class: Option<&'a str>,
+    /// It says how the attempt ended. Output can still come behind it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) closing: bool,
 }
 
 #[derive(Serialize)]
@@ -147,6 +151,8 @@ struct LastLine {
     message: String,
     #[serde(default)]
     error_class: Option<String>,
+    #[serde(default)]
+    closing: bool,
 }
 
 impl LastLine {
@@ -252,7 +258,10 @@ impl<'a> TaskLog<'a> {
     /// A runner that ended between this and the attempt's final state leaves the line behind, and the next runner comes
     /// here again: a line that says the same is not written twice, and another outcome goes behind it, so the last
     /// line is the one that counts.
-    pub(crate) async fn close(&self, end: &End, within: Duration) {
+    ///
+    /// The output of a sandbox can come behind the line of the earlier runner. With `again`, for a runner that took the
+    /// attempt over, the newest closing line counts then, as far back as one read of the output reaches.
+    pub(crate) async fn close(&self, end: &End, again: bool, within: Duration) {
         let (level, message, class) = match end {
             End::Succeeded => ("info", "the task succeeded", None),
             End::Cancelled => ("info", "the task was cancelled", None),
@@ -264,16 +273,24 @@ impl<'a> TaskLog<'a> {
             level,
             message,
             error_class: class,
+            closing: true,
             ..Line::default()
         };
+        let within = within.min(CLOSE_WITHIN);
         let all = async {
-            if !self.closed_with(&line).await? {
+            // A search that takes too long leaves time for the line.
+            let closed = self.closed_with(&line).await?
+                || again
+                    && timeout(within / 2, self.closed_before(&line))
+                        .await
+                        .unwrap_or(Ok(false))?;
+            if !closed {
                 self.line(&line);
                 self.store_waiting().await?;
             }
             Ok::<_, LogStoreError>(())
         };
-        let _ = timeout(within.min(CLOSE_WITHIN), all).await;
+        let _ = timeout(within, all).await;
     }
 
     /// Whether an earlier writer's `line` ends the log. A writer that has lines of its own does not ask.
@@ -288,6 +305,29 @@ impl<'a> TaskLog<'a> {
         let (at, last) = self.find_end(store).await?;
         *end = Some(at);
         Ok(last.is_some_and(|last| last.says(line)))
+    }
+
+    /// Whether the newest closing line says what `line` says, with output behind it.
+    async fn closed_before(&self, line: &Line<'_>) -> Result<bool, LogStoreError> {
+        let Some(store) = self.store else {
+            return Ok(false);
+        };
+        if !self.waiting().bytes.is_empty() {
+            return Ok(false);
+        }
+        let chunks = store.chunks(&self.key).await?;
+        for chunk in chunks.iter().rev().take(OUTPUT_PIECES + 1) {
+            let body = store.read(&self.key, chunk.start).await?;
+            let mut lines = body.rsplit(|byte| *byte == b'\n');
+            let closing = lines.find_map(|stored| {
+                let stored = serde_json::from_slice::<LastLine>(stored).ok()?;
+                (stored.source == "platform" && stored.closing).then_some(stored)
+            });
+            if let Some(closing) = closing {
+                return Ok(closing.says(line));
+            }
+        }
+        Ok(false)
     }
 
     /// The end of what is stored, and its last line when that can be read. A log that says that it was cut takes no

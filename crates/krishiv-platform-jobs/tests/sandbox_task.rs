@@ -522,6 +522,50 @@ async fn a_stored_sandbox_is_followed_and_a_missing_one_is_asked_for_under_the_s
     Ok(())
 }
 
+/// The timeout passed while nobody held the attempt.
+#[tokio::test]
+async fn a_task_that_ended_before_it_was_taken_over_keeps_its_outcome_after_the_timeout()
+-> TestResult {
+    for (fate, looks, expected) in [
+        (Fate::Ends(End::Exited(0)), 0, "a 1 succeeded".to_owned()),
+        (
+            Fate::Ends(End::Exited(3)),
+            0,
+            format!("a 1 failed {TASK_FAILED}"),
+        ),
+        (
+            Fate::Runs,
+            3,
+            "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT".to_owned(),
+        ),
+    ] {
+        let mut a = python("a");
+        a["timeout_seconds"] = json!(60);
+        let (db, w) = run(json!([a])).await?;
+        let fake = Fake::new(fate);
+        let claim = claim_one(&db).await?;
+        let id = new_id();
+        exec(
+            &db,
+            w,
+            &format!(
+                "UPDATE task_attempts SET executor_ref = '{id}', started_at = now() - interval '2 minutes'"
+            ),
+        )
+        .await?;
+        {
+            let mut manager = fake.lock();
+            manager.looks = looks;
+            manager
+                .sandboxes
+                .insert(id, view(id, SandboxState::Running));
+        }
+        assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
+        assert_eq!(first(&db, w).await?, expected);
+    }
+    Ok(())
+}
+
 /// Waits until the fake has made a sandbox.
 async fn created(fake: &Fake) -> TestResult {
     for _ in 0..500 {
