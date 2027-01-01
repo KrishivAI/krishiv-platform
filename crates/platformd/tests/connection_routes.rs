@@ -179,21 +179,26 @@ impl World {
 
     /// Returns once a transaction of this test's database waits for a lock another one holds.
     async fn until_one_waits(&self) -> TestResult {
+        self.until_waiting(1).await
+    }
+
+    /// Waits until this many transactions wait for a lock.
+    async fn until_waiting(&self, transactions: i64) -> TestResult {
         for _ in 0..3_000 {
             let mut tx = self.db.store.workspace(self.org, self.ws).await?;
-            let waits: bool = sqlx::query_scalar(
-                "SELECT EXISTS (SELECT 1 FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
-                                WHERE NOT l.granted AND a.datname = current_database())",
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(DISTINCT l.pid) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid \
+                                WHERE NOT l.granted AND a.datname = current_database()",
             )
             .fetch_one(&mut *tx)
             .await?;
             tx.rollback().await?;
-            if waits {
+            if waiting >= transactions {
                 return Ok(());
             }
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        Err("no transaction waited for a lock".into())
+        Err("too few transactions waited for a lock".into())
     }
 
     async fn send(

@@ -497,7 +497,9 @@ impl External {
     }
 
     async fn finish(&self, task: Uuid, report: &ExternalReport) -> Result<(), ApiError> {
-        let at = self.held(task, &report.instance).await?.at;
+        // Read before the wait below: a report that came before its password went out was made without it, even when
+        // the password goes out meanwhile.
+        let Held { at, opened, .. } = self.held(task, &report.instance).await?;
         let names = Manifest::of(TESTED).map_or(&[][..], |manifest| manifest.checks);
         let verdict = judge(names, &report.checks)?;
         // After a hand-over that is under way, which may still end the task.
@@ -505,7 +507,7 @@ impl External {
             .await
             .map_err(super::store_failed)?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
-        let opened = tasks::hold(&mut tx, at, &report.instance)
+        tasks::hold(&mut tx, at, &report.instance)
             .await
             .map_err(db_failed)?
             .ok_or_else(ApiError::not_found)?;

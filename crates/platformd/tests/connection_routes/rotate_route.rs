@@ -232,6 +232,49 @@ async fn a_pass_before_the_new_password_is_open_keeps_nothing() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_pass_that_waits_while_the_new_password_goes_out_keeps_nothing() -> TestResult {
+    let mut b = bench().await?;
+    let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(slow)).with_wait(Duration::ZERO);
+    let id = b.rotating().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    let mut held = b.w.db.connect_admin().await?;
+    // The hand-over stops at the connection's row, with its lock on the task taken.
+    let hold = async {
+        until_released(&b, id).await?;
+        sqlx::query("BEGIN").execute(&mut held).await?;
+        sqlx::query(
+            "SELECT 1 FROM connections WHERE id = (SELECT connection_id FROM connection_tasks WHERE id = $1) \
+             FOR UPDATE",
+        )
+        .bind(id)
+        .execute(&mut held)
+        .await?;
+        b.w.until_waiting(2).await?;
+        sqlx::query("COMMIT").execute(&mut held).await?;
+        TestResult::Ok(())
+    };
+    let early = async {
+        until_released(&b, id).await?;
+        b.w.until_waiting(1).await?;
+        b.finish(id, ONE, all_passed()).await
+    };
+    let (told, early, hold) = tokio::join!(b.resolve(id, ONE), early, hold);
+    hold?;
+    assert_eq!(told?.1["password"], NEW);
+    assert_eq!(early?, StatusCode::CONFLICT);
+    assert_eq!(b.value().await?, MARK);
+    assert_eq!(b.versions().await?, [1, 2]);
+    // A report made with the password passes.
+    assert_eq!(
+        b.finish(id, ONE, all_passed()).await?,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(b.value().await?, NEW);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_direct_rotation_of_the_secret_wins() -> TestResult {
     let b = bench().await?;
     for (step, text) in ["third", "fourth", "fifth"].into_iter().enumerate() {
@@ -552,7 +595,9 @@ async fn an_organization_admin_rotates_only_from_inside_the_workspace() -> TestR
     let told = b.rotation_of(admin, &b.path, body()).await?;
     assert_eq!(code(&told), (403, "permission_denied"), "{}", told.body);
     assert!(
-        told.body.to_string().contains("USE on the workspace"),
+        told.body
+            .to_string()
+            .contains("a member of it or hold a role there"),
         "{}",
         told.body
     );

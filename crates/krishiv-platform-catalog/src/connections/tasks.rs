@@ -382,6 +382,8 @@ pub(super) async fn claim(
 pub(super) struct Held {
     pub(super) at: Place,
     pub(super) one_organization: bool,
+    /// Whether its password was open and about to go out.
+    pub(super) opened: bool,
 }
 
 /// Where the task `id` is, when `instance` has it and its deadline has not passed.
@@ -392,7 +394,7 @@ pub(super) async fn held_by(
 ) -> Result<Option<Held>, StoreError> {
     let mut tx = store.cross_organization().await?;
     let row = sqlx::query(
-        "SELECT org_id, workspace_id, id FROM connection_tasks \
+        "SELECT org_id, workspace_id, id, opened_at IS NOT NULL AS opened FROM connection_tasks \
          WHERE id = $1 AND state = 'claimed' AND claimed_by = $2 AND deadline > now()",
     )
     .bind(id)
@@ -406,6 +408,7 @@ pub(super) async fn held_by(
             Ok::<_, sqlx::Error>(Held {
                 at: place(row)?,
                 one_organization,
+                opened: row.try_get("opened")?,
             })
         })
         .transpose()
@@ -666,15 +669,14 @@ fn tried(row: &sqlx::postgres::PgRow) -> Result<Option<Tried>, sqlx::Error> {
     }))
 }
 
-/// Whether the task is claimed by `instance` still, and if so whether its password was open and
-/// answered. The row is locked until the transaction ends.
+/// Whether the task is claimed by `instance` still. The row is locked until the transaction ends.
 pub(super) async fn hold(
     conn: &mut PgConnection,
     at: Place,
     instance: &str,
-) -> Result<Option<bool>, sqlx::Error> {
-    sqlx::query_scalar(
-        "SELECT opened_at IS NOT NULL FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 \
+) -> Result<Option<()>, sqlx::Error> {
+    sqlx::query(
+        "SELECT 1 FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 \
          AND id = $3 AND state = 'claimed' AND claimed_by = $4 AND deadline > clock_timestamp() FOR UPDATE",
     )
     .bind(at.tenant.org_id)
@@ -683,6 +685,7 @@ pub(super) async fn hold(
     .bind(instance)
     .fetch_optional(&mut *conn)
     .await
+    .map(|row| row.map(|_| ()))
 }
 
 pub(super) async fn begin(store: &Store, tenant: Tenant) -> Result<TenantTx, ApiError> {

@@ -321,7 +321,7 @@ grants.
 | Test it as it is saved | `USE` on the connection, and to be a member of the workspace or hold a role there |
 | Test it with changes that are not saved | The rights that saving these changes needs |
 | See and change every option, rename it, delete it | `MANAGE` on the connection |
-| Rotate its password | `MANAGE` on the connection and on the secret with the password, and `USE` on the workspace |
+| Rotate its password | `MANAGE` on the connection and on the secret with the password, and to be a member of the workspace or hold a role there |
 | Change `host`, `port`, `tls` or `read.replica_host` | `MANAGE`, and `READ` on every secret that the request does not replace, because the passwords are then sent to the new place |
 | Name another secret | `MANAGE`, and `READ` on the new secret |
 
