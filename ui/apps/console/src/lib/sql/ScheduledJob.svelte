@@ -25,30 +25,17 @@
       queryFn: async (of: Parameters<ReturnType<typeof jobQuery>["queryFn"]>[0]) => {
         // The address says the name as long as it is this workspace's.
         const named = async () => (await workspaceIds.idOf(name).catch(() => undefined)) === own;
+        // Whose job is asked for: the name may be another workspace's when the answer comes.
+        const asked = own ?? workspaceIds.idOf(name).catch(() => undefined);
         const read = await jobQuery(at, id)
           .queryFn(of)
           .catch(async (e: unknown) => {
-            // What may no longer be read was read on the jobs' pages too: all of it, as a person who was taken out of the
-            // workspace gets this same 404 for each of its jobs. What is still theirs is read anew. The pages keep it
-            // under the address they had, the workspace's name or its id, so it goes from under each. A 403 has done so
-            // already for the address that was read (`orGone`).
+            // What may no longer be read was read on the jobs' pages too. A 403 has taken it away already for the address
+            // that was read (`orGone`).
             if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
               const { client, queryKey } = of;
-              const known = own ?? (await workspaceIds.idOf(name).catch(() => name));
-              const { forgetAll } = await import("#lib/jobs/unlist.ts");
-              const mine = [name, at, known].filter((address, i, each) => each.indexOf(address) === i);
-              // Once this read has ended, as `orGone` does.
-              setTimeout(() => {
-                for (const address of mine)
-                  if (e.status === 404 || address !== at) forgetAll(client, address, true, queryKey);
-                // Another address may be an older name of this workspace, or another workspace: what no page shows goes,
-                // and a page that is open there keeps what was typed in it.
-                client.removeQueries({
-                  type: "inactive",
-                  predicate: ({ queryKey: [w, address, run], state }) =>
-                    w === "w" && run === "run" && state.fetchStatus === "idle" && !mine.includes(address as string),
-                });
-              });
+              const { forgetJobsOf } = await import("./job-gone.ts");
+              await forgetJobsOf(client, await asked, queryKey, e.status === 403 ? at : undefined);
             }
             throw e;
           });
