@@ -17,6 +17,7 @@ use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, OperationId, PlatformId};
 use serde_json::{Value, json};
 use sqlx::{PgConnection, Row};
+use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::check::Options;
@@ -178,14 +179,14 @@ fn place(row: &sqlx::postgres::PgRow) -> Result<Place, sqlx::Error> {
 
 /// Whether the install has one organization at most. The password of one must not go to a process that also works for
 /// another, and nothing tells yet which organization an instance works for.
-async fn one_organization(tx: &mut CrossOrgTx) -> Result<bool, sqlx::Error> {
+pub(super) async fn one_organization(tx: &mut CrossOrgTx) -> Result<bool, sqlx::Error> {
     sqlx::query_scalar("SELECT count(*) <= 1 FROM organizations WHERE deleted_at IS NULL")
         .fetch_one(&mut **tx)
         .await
 }
 
 /// Lets no other organization come before the transaction ends (the migration's `organizations_come_alone` waits for
-/// it). It waits for one that is coming, so what [`one_organization_now`] answers next is true until the commit.
+/// it). It waits for one that is coming, so what [`one_organization`] answers next is true until the commit.
 pub(super) async fn no_organization_comes(conn: &mut PgConnection) -> Result<(), sqlx::Error> {
     sqlx::query("SELECT pg_advisory_xact_lock_shared(hashtextextended('organizations_live', 0))")
         .execute(&mut *conn)
@@ -193,12 +194,17 @@ pub(super) async fn no_organization_comes(conn: &mut PgConnection) -> Result<(),
     Ok(())
 }
 
-/// [`one_organization`], in a transaction of its own.
-pub(super) async fn one_organization_now(store: &Store) -> Result<bool, StoreError> {
+/// Keeps the hand-over of the task `id` and the report of its end apart, until the transaction ends: whoever comes
+/// second waits. Taken before every lock on a row, in a transaction that outlives the one that marks the value as open.
+pub(super) async fn alone(store: &Store, id: Uuid) -> Result<CrossOrgTx, StoreError> {
     let mut tx = store.cross_organization().await?;
-    let one = one_organization(&mut tx).await?;
-    tx.commit().await?;
-    Ok(one)
+    sqlx::query(
+        "SELECT pg_advisory_xact_lock(hashtextextended('connection_task:' || $1::uuid::text, 0))",
+    )
+    .bind(id)
+    .execute(&mut *tx)
+    .await?;
+    Ok(tx)
 }
 
 /// The tasks that wait in a live workspace, the oldest first, without those whose connection has one running. `None`
@@ -269,8 +275,13 @@ async fn waited_behind(conn: &mut PgConnection, at: Place) -> Result<bool, sqlx:
     .await
 }
 
-/// Gives a waiting task to `instance`. `false`: it is not to be had (any more).
-pub(super) async fn claim(store: &Store, at: Place, instance: &str) -> Result<bool, ApiError> {
+/// Gives a waiting task to `instance`, and says from when its [`RUNS`] count: a moment before the database set the
+/// deadline, and after every wait for a lock. `None`: it is not to be had (any more).
+pub(super) async fn claim(
+    store: &Store,
+    at: Place,
+    instance: &str,
+) -> Result<Option<Instant>, ApiError> {
     let Place { tenant, id } = at;
     let mut tx = begin(store, tenant).await?;
     let connection: Option<Uuid> = sqlx::query_scalar(
@@ -283,35 +294,36 @@ pub(super) async fn claim(store: &Store, at: Place, instance: &str) -> Result<bo
     .await
     .map_err(db_failed)?;
     let Some(connection) = connection else {
-        return Ok(false);
+        return Ok(None);
     };
     // The lock is held until the claim commits, so two claims on one connection come one after the other.
     let there = store::lock(&mut tx, tenant, connection)
         .await
         .map_err(db_failed)?
         .is_some();
+    // Only while it waits: another instance may have claimed it since it was looked up, and that one's resolve ends it.
+    let waits: Option<bool> = sqlx::query_scalar(
+        "SELECT true FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
+         AND state = 'queued' FOR UPDATE",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .bind(id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(db_failed)?;
+    if waits.is_none() {
+        return Ok(None);
+    }
     if !there {
-        // Only while it waits: another instance may have claimed it since it was looked up, and that one's resolve
-        // ends it.
-        let waits: Option<bool> = sqlx::query_scalar(
-            "SELECT true FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND id = $3 \
-             AND state = 'queued' FOR UPDATE",
-        )
-        .bind(tenant.org_id)
-        .bind(tenant.workspace_id)
-        .bind(id)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_failed)?;
-        if waits.is_some() {
-            end(&mut tx, at, End::Changed, None).await?;
-            commit(tx).await?;
-        }
-        return Ok(false);
+        end(&mut tx, at, End::Changed, None).await?;
+        commit(tx).await?;
+        return Ok(None);
     }
     if busy(&mut tx, tenant, connection).await.map_err(db_failed)? {
-        return Ok(false);
+        return Ok(None);
     }
+    let from = Instant::now();
     let claimed = sqlx::query(
         "UPDATE connection_tasks SET state = 'claimed', claimed_by = $4, claimed_at = clock_timestamp(), \
          deadline = clock_timestamp() + make_interval(secs => $5) \
@@ -332,7 +344,7 @@ pub(super) async fn claim(store: &Store, at: Place, instance: &str) -> Result<bo
         operation::start(&mut tx, scope, OperationId::from_uuid(id)).await?;
         commit(tx).await?;
     }
-    Ok(claimed)
+    Ok(claimed.then_some(from))
 }
 
 /// Where a task is, and whether a password may be given out on this install.

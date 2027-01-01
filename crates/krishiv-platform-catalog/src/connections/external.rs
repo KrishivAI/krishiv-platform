@@ -297,17 +297,15 @@ impl External {
             };
             let mut failed = None;
             for at in waiting {
-                // Before the claim sets the deadline, so what is left is never told too long.
-                let asked = Instant::now();
                 match tasks::claim(&self.store, at, instance).await {
-                    Ok(true) => {
+                    Ok(Some(from)) => {
                         return Ok(Some(ExternalTask {
                             task: OperationId::from_uuid(at.id),
                             kind: "test".to_owned(),
-                            expires_in_seconds: RUNS.saturating_sub(asked.elapsed()).as_secs(),
+                            expires_in_seconds: RUNS.saturating_sub(from.elapsed()).as_secs(),
                         }));
                     }
-                    Ok(false) => {}
+                    Ok(None) => {}
                     // One task that cannot be claimed keeps none of the others.
                     Err(e) => failed = failed.or(Some(e)),
                 }
@@ -425,7 +423,7 @@ impl External {
     }
 
     /// Ends a task whose time was up before its answer went out. By the database's clock it may have a moment left, in
-    /// which it must not pass.
+    /// which it must not pass. The caller holds [`tasks::alone`], so no report was read since the value was marked open.
     async fn too_late(&self, at: Place, instance: &str) -> Result<(), ApiError> {
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
         let has = tasks::hold(&mut tx, at, instance)
@@ -450,6 +448,10 @@ impl External {
         connection: Uuid,
         mut target: ExternalTarget<'_>,
     ) -> Result<Zeroizing<Vec<u8>>, ApiError> {
+        // Held until it is certain whether the value goes out: a report waits for that.
+        let mut alone = tasks::alone(&self.store, at.id)
+            .await
+            .map_err(super::store_failed)?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
         // Every lock first: a wait for them is over before the clocks are read, so it is not taken off twice. The task's
         // row comes after the connection's, as in a claim.
@@ -475,9 +477,9 @@ impl External {
             return Err(ApiError::not_found());
         }
         // The tenant's transaction cannot ask this. Its lock keeps the answer true until it commits.
-        if !tasks::one_organization_now(&self.store)
+        if !tasks::one_organization(&mut alone)
             .await
-            .map_err(super::store_failed)?
+            .map_err(db_failed)?
         {
             return Err(more_organizations());
         }
@@ -498,6 +500,10 @@ impl External {
         let at = self.held(task, &report.instance).await?.at;
         let names = Manifest::of(TESTED).map_or(&[][..], |manifest| manifest.checks);
         let verdict = judge(names, &report.checks)?;
+        // After a hand-over that is under way, which may still end the task.
+        let _alone = tasks::alone(&self.store, task)
+            .await
+            .map_err(super::store_failed)?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
         let opened = tasks::hold(&mut tx, at, &report.instance)
             .await

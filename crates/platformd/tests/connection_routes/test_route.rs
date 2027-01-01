@@ -1122,6 +1122,78 @@ async fn a_password_whose_commit_outlasts_the_task_goes_nowhere() -> TestResult 
 }
 
 #[tokio::test]
+async fn a_report_waits_until_it_is_certain_who_has_the_password() -> TestResult {
+    let b = bench().await?;
+    let mut admin = b.w.db.connect_admin().await?;
+    // The mark takes three seconds before the database reads its clock, so this process counts three seconds less than
+    // the database. Its commit ends between the two: the time is up here, and not there.
+    sqlx::raw_sql(
+        "CREATE FUNCTION slow_mark() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+             PERFORM pg_sleep(3); RETURN NEW; END $$; \
+         CREATE TRIGGER slow_mark BEFORE UPDATE ON connection_tasks \
+             FOR EACH ROW WHEN (OLD.opened_at IS NULL AND NEW.opened_at IS NOT NULL) EXECUTE FUNCTION slow_mark(); \
+         CREATE FUNCTION slow_commit() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN \
+             PERFORM pg_sleep(extract(epoch FROM NEW.deadline - clock_timestamp()) - 2); RETURN NULL; END $$; \
+         CREATE CONSTRAINT TRIGGER slow_commit AFTER UPDATE ON connection_tasks DEFERRABLE INITIALLY DEFERRED \
+             FOR EACH ROW WHEN (OLD.opened_at IS NULL AND NEW.opened_at IS NOT NULL) EXECUTE FUNCTION slow_commit()",
+    )
+    .execute(&mut admin)
+    .await?;
+    let id = b.begun().await?;
+    assert_eq!(b.claim(ONE).await?, Some(id));
+    b.edit(
+        "UPDATE connection_tasks SET deadline = clock_timestamp() + interval '10 seconds' WHERE id = $1",
+        id,
+    )
+    .await?;
+    let report = async {
+        until_released(&b, id).await?;
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        b.finish(id, ONE, all_passed()).await
+    };
+    let (told, reported) = tokio::join!(b.resolve(id, ONE), report);
+    let (status, body) = told?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    assert!(!body.to_string().contains(MARK));
+    assert_eq!(reported?, StatusCode::NOT_FOUND);
+    b.assert_failed(id, "KRISHIV_CONNECTION_TEST_LOST").await
+}
+
+#[tokio::test]
+async fn a_claim_that_waits_for_a_lock_has_its_whole_time() -> TestResult {
+    let b = bench().await?;
+    let mut held = b.w.db.connect_admin().await?;
+    for lock in [
+        "SELECT 1 FROM connections WHERE id = (SELECT connection_id FROM connection_tasks WHERE id = $1) FOR UPDATE",
+        "SELECT 1 FROM connection_tasks WHERE id = $1 FOR UPDATE",
+    ] {
+        let id = b.begun().await?;
+        sqlx::query("BEGIN").execute(&mut held).await?;
+        sqlx::query(lock).bind(id).execute(&mut held).await?;
+        let hold = async {
+            b.w.until_one_waits().await?;
+            tokio::time::sleep(Duration::from_secs(4)).await;
+            sqlx::query("COMMIT").execute(&mut held).await?;
+            TestResult::Ok(())
+        };
+        let body = json!({"instance": ONE});
+        let (told, hold) = tokio::join!(b.call("tasks:claim", &body), hold);
+        hold?;
+        let (status, task) = told?;
+        assert_eq!(status, StatusCode::OK, "{task}");
+        let left = task["expires_in_seconds"].as_u64().unwrap_or_default();
+        assert!((27..30).contains(&left), "{task}");
+        // Ends it, so the connection is free for the next one.
+        assert_eq!(b.resolve(id, ONE).await?.0, StatusCode::OK);
+        assert_eq!(
+            b.finish(id, ONE, all_passed()).await?,
+            StatusCode::NO_CONTENT
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_wait_for_the_tasks_row_is_not_taken_off_twice() -> TestResult {
     let mut b = bench().await?;
     let slow = Slow(RootConnectionSecrets::new(Some(Arc::clone(&b.keys))));
