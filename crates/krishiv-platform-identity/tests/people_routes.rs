@@ -1902,6 +1902,44 @@ async fn a_password_change_ends_an_open_reset_link() -> TestResult {
     Ok(())
 }
 
+/// The session is gone before the change writes, as when a reset commits while the passwords are hashed: the password
+/// and the reset's own link stay.
+#[tokio::test]
+async fn a_password_change_of_an_ended_session_changes_nothing() -> TestResult {
+    const CHANGED: &str = "another good long password";
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo Li", "bo@example.com").await?;
+    let first = text(&added.body, "/invitation/code")?.to_owned();
+    let person = text(&added.body, "/person/id")?.to_owned();
+    let bo = person.parse::<PersonId>()?.as_uuid();
+    let done = accept(&w, &first, json!({"password": NEW_PASSWORD})).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let mut tx = w.db.store.organization(w.org).await?;
+    let gone = session::open(&mut tx, w.org, bo, Stage::Full, &Origin::default()).await?;
+    tx.commit().await?;
+
+    let path = format!("{BASE}/{person}:reset-second-step");
+    let reset = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    let code = text(&reset.body, "/code")?.to_owned();
+    assert_eq!(w.count(None, SESSIONS, bo).await?, 0, "the reset ended it");
+
+    let refused = change(&w.db.store, w.org, bo, gone.id, NEW_PASSWORD, CHANGED).await;
+    assert!(
+        matches!(refused, Err(ChangeError::SessionEnded)),
+        "{refused:?}"
+    );
+    assert_eq!(read(&w, &code).await?.status, StatusCode::OK);
+    // The old password is still the person's: a change from a live session takes it.
+    let mut tx = w.db.store.organization(w.org).await?;
+    let live = session::open(&mut tx, w.org, bo, Stage::Full, &Origin::default()).await?;
+    tx.commit().await?;
+    let changed = change(&w.db.store, w.org, bo, live.id, NEW_PASSWORD, CHANGED).await?;
+    changed.tx.commit().await?;
+    Ok(())
+}
+
 /// An unknown, a malformed and an expired code, and the code of a person deactivated since, answer alike; so does a
 /// request without a password, which must not tell a live code from a dead one by its answer's shape.
 #[tokio::test]
