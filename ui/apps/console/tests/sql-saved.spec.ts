@@ -165,7 +165,7 @@ test("a new query is never written by itself, asks before a refresh, and stays w
   await tablist(page).getByRole("tab", { name: "New query" }).click();
   await expect(fs.editor).toContainText("SELECT 42");
   await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Activity" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/queries$/);
+  await expect(page).toHaveURL(/\/w\/acme\/activity$/);
   await page.goBack();
   await expect(fs.editor).toContainText("SELECT 42");
   expect(dialogs).toBe(1);

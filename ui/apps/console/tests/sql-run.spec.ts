@@ -171,7 +171,7 @@ test("with no text there is nothing to run, and the last error goes", async ({ p
   const calls = await open(page, { state: () => statement("failed", { error }) });
   const run = page.getByRole("button", { name: "Run", exact: true });
   await run.click();
-  await expect(page.getByRole("alert")).toContainText("There is no column rgn.");
+  await expect(page.getByRole("alert")).toContainText("There is no column rgn");
   await page.getByRole("textbox", { name: "SQL statement" }).click();
   await page.keyboard.press("ControlOrMeta+a");
   await page.keyboard.press("Delete");
