@@ -32,7 +32,8 @@ export function againGone(client: QueryClient, key: readonly unknown[]): void {
 /** Forgets what was read of the workspace's jobs and runs, also by a read on its way, which may be from before. What a
  *  page still shows of it is asked for again. `had`: the refused read had an answer before. One that had none can be
  *  asked each time what may still be read is shown, so the same one (`refused`, its key) hides that only once in a
- *  while, else it would be asked for without end: in between it is asked for again where it stands. */
+ *  while, else it would be asked for without end: in between it is asked for again where it stands, and stays if that
+ *  succeeds. */
 export function forgetAll(client: QueryClient, ws: string, had: boolean, refused: readonly unknown[]): void {
   const all = ["w", ws, "run"];
   const read = { queryKey: all, predicate: (q: Query) => q.state.data != null };
@@ -43,13 +44,17 @@ export function forgetAll(client: QueryClient, ws: string, had: boolean, refused
   againGone(client, all);
   // A job that a page shows is refused like by its own `403`, and not only to be read anew as after a change of it.
   const jobs = jobKeys.eachJob(ws).join();
-  resetEach(client, { queryKey: all, predicate: (q) => coming(q) || (hide && read.predicate(q)) }, (q) => {
-    if (q.isActive() && q.queryKey.slice(0, 5).join() === jobs) q.setState({ data: null });
-  });
+  const take = (predicate: (q: Query) => boolean) =>
+    resetEach(client, { queryKey: all, predicate }, (q) => {
+      if (q.isActive() && q.queryKey.slice(0, 5).join() === jobs) q.setState({ data: null });
+    });
+  take((q) => coming(q) || (hide && read.predicate(q)));
   if (hide) forgot.set(client, last.set(by, Date.now()));
   else {
     client.removeQueries({ ...read, type: "inactive" });
-    void client.invalidateQueries(read);
+    // One that could not be read now (a 503) may be refused too: it does not stay.
+    const unread = (q: Query) => read.predicate(q) && q.state.isInvalidated && q.state.fetchStatus === "idle";
+    void client.invalidateQueries(read).then(() => take(unread));
   }
 }
 

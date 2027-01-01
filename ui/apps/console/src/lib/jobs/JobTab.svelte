@@ -88,7 +88,7 @@
             </td>
             <td data-label={m.colAfter()}>
               {t.after?.length
-                ? t.after.map((up) => (t.when?.[up] === undefined ? up : `${up} = ${t.when[up]}`)).join(", ")
+                ? t.after.map((up) => (t.when && Object.hasOwn(t.when, up) ? `${up} = ${t.when[up]}` : up)).join(", ")
                 : m.noValue()}
             </td>
             <td data-label={m.colRetries()}>{t.retries ?? 0}</td>

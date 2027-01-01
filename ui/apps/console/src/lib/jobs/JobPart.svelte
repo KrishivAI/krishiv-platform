@@ -6,11 +6,9 @@
 <script lang="ts">
   import type { IdIn } from "#lib/computes/queries.ts";
   import {
-    afterChoices,
     emptyTrigger,
     OVERLAPS,
     problemsUnder,
-    settleKeys,
     TASK_KINDS,
     type JobFormValues,
     type Overlap,
@@ -30,6 +28,7 @@
   import type { Ask, Part } from "./part.ts";
   import ScheduleFields from "./ScheduleFields.svelte";
   import { startsText } from "./settings.ts";
+  import { afterChoices, removeTask, settleKeys } from "./steps.ts";
 
   let {
     values = $bindable(),
@@ -53,7 +52,7 @@
     /** The field to go to, once it is drawn. */
     ask: Ask | undefined;
     onfocused: () => void;
-    onremove: () => void;
+    onremove: (remove: typeof removeTask) => void;
   } = $props();
 
   const id = $props.id();
@@ -302,7 +301,9 @@
           {@render number(task, at, "timeoutMin", "timeout_seconds", ep.formTimeLimit())}
         </Choice>
       {/if}
-      <button type="button" class="k-btn k-btn--ghost jb-remove" onclick={onremove}>{ep.formRemoveTask()}</button>
+      <button type="button" class="k-btn k-btn--ghost jb-remove" onclick={() => onremove(removeTask)}>
+        {ep.formRemoveTask()}
+      </button>
     {:else}
       <div class="k-field" class:k-field--error={invalid("/name")}>
         <label for="{id}-name">{em.colName()}</label>

@@ -37,8 +37,7 @@ use platformd::managed::StorageRoot;
 use platformd::object_store::ObjectStoreConfig;
 use platformd::programs_tls::ProgramsTlsConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
-use platformd::settings_file::ComputeSettings;
-use platformd::settings_file::JobSettings;
+use platformd::settings_file::{ComputeSettings, JobSettings, MailSettings};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
@@ -182,6 +181,7 @@ fn local_computes(
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -354,6 +354,7 @@ impl Install {
             backup: platformd::backup::targets::BackupSettings::default(),
             limits: RequestLimits::default(),
             jobs: JobSettings::default(),
+            mail: MailSettings::default(),
             compute,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),

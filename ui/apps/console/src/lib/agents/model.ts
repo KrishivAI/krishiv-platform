@@ -1,29 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The organization's agents: the list's filter, the limits of what is typed, what a refusal means, the reads and
-// the events the pages watch.
-import type { components } from "#lib/api/schema.gen.ts";
-import { api, ApiError, body } from "#lib/api/client.ts";
+// The organization's agents: the list's filter, the limits of what is typed, what a refusal means.
+import { type Agent, type AgentOwner, ownerName } from "#lib/agents/queries.ts";
+import { ApiError } from "#lib/api/client.ts";
 import * as m from "#lib/i18n/gen/agents.ts";
-import { keys } from "#lib/query.ts";
-
-export type Agent = components["schemas"]["Agent"];
-export type AgentCredential = components["schemas"]["AgentCredential"];
-export type NewCredential = components["schemas"]["NewCredential"];
-export type AgentOwner = components["schemas"]["AgentOwner"];
-
-/** The audit actions that change an agent, or the name of the person or team that answers for it. */
-export const AGENT_EVENTS = [
-  "agent.create",
-  "agent.update",
-  "agent.delete",
-  "agent.transfer",
-  "agent.suspend",
-  "agent.resume",
-  "person.update",
-  "team.update",
-] as const;
-export const AGENT_CREDENTIAL_EVENTS = ["agent_credential.create", "agent_credential.delete"] as const;
 
 /** The server's limits, in characters. */
 export const NAME_MAX = 255;
@@ -35,8 +15,6 @@ export const CREDENTIALS_MAX = 2;
 
 export const STATES = ["all", "active", "suspended"] as const;
 export type StateFilter = (typeof STATES)[number];
-
-export const ownerName = (a: Agent): string => a.owner.name || a.owner.id;
 
 /** The agents in a state whose name, purpose or owner holds the search text (any case, spaces at the ends ignored). */
 export function filterAgents(all: readonly Agent[], search: string, state: StateFilter): Agent[] {
@@ -89,31 +67,3 @@ export function stateWord(state: string): string {
 
 export const stateTone = (state: string): "ok" | "warn" | "nodot" =>
   state === "active" ? "ok" : state === "suspended" ? "warn" : "nodot";
-
-export const agentsQuery = () => ({
-  queryKey: keys.agents(),
-  // Every page: the search needs the whole list.
-  queryFn: async () => {
-    const items: Agent[] = [];
-    let page_token: string | undefined;
-    do {
-      const page = body(await api.GET("/api/v1/org/agents", { params: { query: { page_size: 1000, page_token } } }));
-      items.push(...page.items);
-      page_token = page.next_page_token;
-    } while (page_token);
-    return items;
-  },
-});
-
-/** One agent, with the `version` a change or delete is based on. */
-export const agentQuery = (id: string) => ({
-  queryKey: keys.agent(id),
-  queryFn: async () => body(await api.GET("/api/v1/org/agents/{agent}", { params: { path: { agent: id } } })),
-});
-
-/** An agent's live credentials, oldest first: two at most, so one page holds them. */
-export const agentCredentialsQuery = (id: string) => ({
-  queryKey: keys.agentCredentials(id),
-  queryFn: async () =>
-    body(await api.GET("/api/v1/org/agents/{agent}/credentials", { params: { path: { agent: id } } })).items,
-});

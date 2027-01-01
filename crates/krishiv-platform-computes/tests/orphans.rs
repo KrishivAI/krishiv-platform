@@ -474,6 +474,79 @@ async fn a_held_back_user_is_free_once_nothing_of_its_member_is_left() -> TestRe
     Ok(())
 }
 
+/// The pass gave up on the member's object at `at`.
+async fn given_up(db: &TestDb, key: ComputeKey, id: Uuid, at: Timestamp) -> TestResult {
+    let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+    sqlx::query(
+        "INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, member_id, seq, reason, \
+             message, actor, at) \
+         SELECT $1, $2, $3, $4, 'etl', $5, coalesce(max(seq), 0) + 1, 'MemberObjectOrphaned', '', 'platform', \
+             to_timestamp($6::bigint / 1000000.0) FROM compute_events WHERE compute_id = $4",
+    )
+    .bind(key.org_id)
+    .bind(key.workspace_id)
+    .bind(Uuid::now_v7())
+    .bind(key.compute_id)
+    .bind(id)
+    .bind(at.as_microsecond())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// After a restore on another machine the object was never there, and nothing but the sweep can say so.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_object_the_pass_gave_up_on_that_is_not_there_is_said_to_be_gone() -> TestResult {
+    let db = TestDb::new().await?;
+    let ended = Timestamp::now();
+    let now = ended + GRACE;
+    let over = Row {
+        state: "stopped",
+        has_ref: false,
+        updated_at: ended,
+    };
+    let (key, other) = (compute(&db, "or7").await?, compute(&db, "or8").await?);
+    let id = member(&db, key, over).await?;
+    given_up(&db, key, id, ended).await?;
+    // Nothing was ever wrong with this one, so nothing is said of it.
+    member(&db, key, over).await?;
+    let mut tx = db.store.workspace(other.org_id, other.workspace_id).await?;
+    sqlx::query("UPDATE computes SET backend = 'kubernetes' WHERE id = $1")
+        .bind(other.compute_id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let elsewhere = member(&db, other, over).await?;
+    given_up(&db, other, elsewhere, ended).await?;
+
+    let fake = Fake::default();
+    let metrics = Metrics::new();
+    // While the backend cannot say that nothing is left, nothing is written.
+    fake.state(|s| s.stuck = Some(id));
+    assert_eq!(sweep(&db, &fake, &metrics, now).await?.failed.len(), 1);
+    assert_eq!(events(&db, key).await?.len(), 1);
+
+    fake.state(|s| s.stuck = None);
+    let swept = sweep(&db, &fake, &metrics, now).await?;
+    assert_eq!(swept.removed, [MemberId(id)]);
+    let said = events(&db, key).await?;
+    assert_eq!(said.len(), 2, "{said:?}");
+    assert_eq!(said[1].0, REMOVED);
+    assert_eq!(events(&db, other).await?.len(), 1);
+    // Said once; and once more if the pass gives up again.
+    assert!(sweep(&db, &fake, &metrics, now).await?.removed.is_empty());
+    given_up(&db, key, id, now + GRACE).await?;
+    let later = now + GRACE + GRACE;
+    assert_eq!(
+        sweep(&db, &fake, &metrics, later).await?.removed,
+        [MemberId(id)]
+    );
+    assert_eq!(events(&db, key).await?.len(), 4);
+    assert!(sweep(&db, &fake, &metrics, later).await?.removed.is_empty());
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn another_backends_held_back_user_is_not_freed() -> TestResult {
     let db = TestDb::new().await?;

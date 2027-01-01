@@ -706,7 +706,7 @@ test("someone saved in between: what was typed stays, and the next save goes on 
   expect(patches[1]?.request.postDataJSON().definition.tasks[0]).toMatchObject({ key: "first", kind: "condition" });
 });
 
-test("someone renamed and changed the step that was changed here: both are named, as both would run", async ({
+test("someone renamed the step that was changed here: it is asked, and nothing is saved before the answer", async ({
   page,
 }) => {
   const overrides: Overrides = {
@@ -738,9 +738,31 @@ test("someone renamed and changed the step that was changed here: both are named
   await card(page, "extract").click();
   await tries(page, "3");
   await save(page).click();
-  await expect(page.getByRole("alert")).toContainText("no step extract any more, but it has a new one: load.");
-  await expect(card(page, "extract")).toBeVisible();
-  await expect(card(page, "load")).toBeVisible();
+  const question = page.getByRole("alert");
+  await expect(question).toContainText("These differ: step extract.");
+  await expect(page.getByLabel("Retries")).toHaveValue("3");
+  await expect(card(page, "load")).toHaveCount(0);
+  await fitsEverywhere(page, question);
+  // Saving again sends the version the form was opened on, so the server refuses it, and the question stays.
+  await save(page).click();
+  const patches = () => stubs.sent.filter((s) => s.method === "PATCH").map((s) => s.request.headers()["if-match"]);
+  await expect.poll(patches).toEqual(['"7"', '"7"']);
+  const other = question.getByRole("button", { name: "Drop mine, load the saved job" });
+  await other.focus();
+  await page.keyboard.press("Enter");
+  await expect(question).toHaveCount(0);
+  await expect(page.locator("#main")).toBeFocused();
+  await expect(card(page, "extract")).toHaveCount(0);
+  await card(page, "load").click();
+  await expect(page.getByLabel("Retries")).toHaveValue("7");
+
+  overrides["PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/job_daily_device_stats"] = {
+    json: { ...DAILY, current_version: 5, version: 9 },
+  };
+  await tries(page, "2");
+  await save(page).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs\/job_daily_device_stats$/);
+  expect(patches()).toEqual(['"7"', '"7"', '"8"']);
 });
 
 test("a job that runs as someone else: Save asks, then sends the change as the caller", async ({ page }) => {
@@ -895,7 +917,7 @@ test("New asks what to run; a query is saved as a job of one step", async ({ pag
   await dialog.getByRole("button", { name: "A query" }).focus();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\?new=query$/);
-  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("Query")).toBeFocused();
   await dialog.getByRole("button", { name: "Back" }).click();
   await expect(page).toHaveURL(/\?new=job$/);
   await dialog.getByRole("button", { name: "A query" }).click();
@@ -944,11 +966,11 @@ test("a refused query job keeps what was typed and says why; closing leaves the 
     },
   });
   const dialog = page.getByRole("dialog", { name: "New job" });
-  await dialog.getByLabel("Query").fill("INSERT INTO stats SELECT 1");
+  await dialog.getByLabel("Query").fill("SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("daily_device_stats");
   await dialog.getByRole("button", { name: "Create" }).click();
   await expect(dialog.getByRole("alert")).toContainText("A job named daily_device_stats exists.");
-  await expect(dialog.getByLabel("Query")).toHaveValue("INSERT INTO stats SELECT 1");
+  await expect(dialog.getByLabel("Query")).toHaveValue("SELECT 1");
   await page.keyboard.press("Escape");
   await page.getByRole("dialog", { name: "Leave without saving?" }).getByRole("button", { name: "Leave" }).click();
   await expect(dialog).toHaveCount(0);
@@ -1073,7 +1095,7 @@ for (const [what, status, error, to] of [
   test(`a session that is ${what} leads out of the New job window without a question`, async ({ page }) => {
     await open(page, "/w/acme/jobs?new=query", refused);
     const dialog = page.getByRole("dialog", { name: "New job" });
-    await dialog.getByLabel("Query").fill("INSERT INTO stats SELECT 1");
+    await dialog.getByLabel("Query").fill("SELECT 1");
     await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
     await dialog.getByRole("button", { name: "Create" }).click();
     await expect(page).toHaveURL(to);
@@ -1089,35 +1111,34 @@ for (const [what, path, type] of [
     (page: Page) => page.getByRole("dialog", { name: "New job" }).getByLabel("Query").fill("SELECT 1"),
   ],
 ] as const) {
-  test(`signing out asks once about the ${what}'s unsaved work, and leads out of it`, async ({ page }) => {
-    // What happened, in order: the question, and the request that ends the session.
-    const order: string[] = [];
-    let answer = false;
+  test(`signing out of the ${what} asks once, before the session ends`, async ({ page }) => {
+    const asked: string[] = [];
+    let stay = true;
     page.on("dialog", (dialog) => {
-      order.push(`${dialog.type()}: ${dialog.message()}`);
-      void (answer ? dialog.accept() : dialog.dismiss());
+      asked.push(`${dialog.type()}: ${dialog.message()}`);
+      void (stay ? dialog.dismiss() : dialog.accept());
     });
-    page.on("request", (request) => {
-      if (request.url().endsWith("/api/v1/auth/sign-out")) order.push("sign-out");
-    });
+    const ended: string[] = [];
+    page.on("request", (r) => void (r.url().endsWith("/auth/sign-out") && ended.push(r.method())));
     await open(page, path);
     await type(page);
-    const question = "confirm: Some of your work here is not saved, and signing out loses it. Sign out?";
+    // The window covers the menu: the palette's command, opened by its keys, works in both.
     const signOut = async () => {
-      // The window covers the menu: the palette's command, opened by its keys, works in both.
       await page.keyboard.press("Control+k");
       const palette = page.getByRole("dialog", { name: "Search and commands" });
       await palette.getByRole("combobox").fill("sign out");
       await palette.getByRole("option", { name: "Sign out", exact: true }).click();
     };
-    const from = page.url();
+    const question = "confirm: Some of your work here is not saved, and signing out loses it. Sign out?";
     await signOut();
-    await expect.poll(() => order).toEqual([question]);
-    await expect(page).toHaveURL(from);
-    answer = true;
+    await expect.poll(() => asked).toEqual([question]);
+    expect(ended).toEqual([]);
+    await expect(page).not.toHaveURL(/\/login$/);
+    stay = false;
     await signOut();
     await expect(page).toHaveURL(/\/login$/);
-    expect(order).toEqual([question, question, "sign-out"]);
+    expect(asked).toEqual([question, question]);
+    expect(ended).toEqual(["POST"]);
   });
 }
 
@@ -1180,7 +1201,7 @@ for (const [how, at] of [
       await route.fulfill({ status: 201, json: CREATED });
     });
     const dialog = page.getByRole("dialog", { name: "New job" });
-    await dialog.getByLabel("Query").fill("INSERT INTO stats SELECT 1");
+    await dialog.getByLabel("Query").fill("SELECT 1");
     await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
     await dialog.getByRole("button", { name: "Create" }).click();
     if (how === "Escape") {
@@ -1209,7 +1230,7 @@ test("the window for a query asks before what is typed is lost; Stay keeps it", 
   const ask = page.getByRole("dialog", { name: "Leave without saving?" });
   // Nothing typed: it closes at once.
   await dialog.getByRole("button", { name: "A query" }).click();
-  await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
+  await expect(dialog.getByLabel("Query")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
   await expect(dialog).toHaveCount(0);
@@ -1325,7 +1346,7 @@ test("with one compute a new job runs on it, and nothing asks which", async ({ p
   await expect(runsOn.getByRole("combobox")).toHaveCount(0);
   await expect(runsOn.getByRole("button")).toHaveCount(0);
   await fitsEverywhere(page, dialog, { modal: true });
-  await dialog.getByLabel("Query", { exact: true }).fill("INSERT INTO stats SELECT 1");
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
@@ -1379,7 +1400,7 @@ test("a new job follows the computes there are until the person chooses", async 
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
   await expect(runsOn).toHaveText("Runs on bi");
-  await dialog.getByLabel("Query", { exact: true }).fill("INSERT INTO stats SELECT 1");
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
   await expect(page).toHaveURL(/\/jobs\/job_nightly_stats$/);
@@ -1426,7 +1447,7 @@ test("a new job is not sent when the computes cannot be read at the save", async
   const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
   const dialog = page.getByRole("dialog", { name: "New job" });
   await expect(dialog.getByRole("group", { name: "Runs on" })).toHaveText("Runs on etl-m");
-  await dialog.getByLabel("Query", { exact: true }).fill("INSERT INTO stats SELECT 1");
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
   Object.assign(list, { status: 404, json: ERROR("KRISHIV_NOT_FOUND") });
   await dialog.getByRole("button", { name: "Create", exact: true }).click();
@@ -1529,7 +1550,7 @@ test("a save does not take the answer of a read of the computes that was already
   const stubs = await open(page, "/w/acme/jobs?new=query", { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
   const dialog = page.getByRole("dialog", { name: "New job" });
   await expect(dialog.getByRole("group", { name: "Runs on" })).toHaveText("Runs on etl-m");
-  await dialog.getByLabel("Query", { exact: true }).fill("INSERT INTO stats SELECT 1");
+  await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
   await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
   const free = await holdComputes(page, list);
   await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
@@ -1552,7 +1573,7 @@ async function fill(page: Page, from: string) {
     await page.getByLabel("Statement 1").fill("SELECT 1");
   } else {
     const dialog = page.getByRole("dialog", { name: "New job" });
-    await dialog.getByLabel("Query", { exact: true }).fill("INSERT INTO stats SELECT 1");
+    await dialog.getByLabel("Query", { exact: true }).fill("SELECT 1");
     await dialog.getByLabel("Name", { exact: true }).fill("nightly_stats");
   }
 }

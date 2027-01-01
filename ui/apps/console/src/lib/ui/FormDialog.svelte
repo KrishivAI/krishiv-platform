@@ -6,8 +6,10 @@
      what was typed: in `notice` when the fields may be longer than the screen. -->
 <script lang="ts">
   import { type Snippet, tick } from "svelte";
+  import { close } from "#lib/i18n/gen/dialog.ts";
   import * as m from "#lib/i18n/gen/states.ts";
   import { followHidden } from "./hidden.ts";
+  import Icon from "./Icon.svelte";
 
   let {
     open = $bindable(false),
@@ -16,6 +18,9 @@
     busy = false,
     locked = false,
     wide = false,
+    look,
+    quiet = false,
+    other,
     onsubmit,
     onback,
     onclose,
@@ -31,6 +36,12 @@
     locked?: boolean;
     /** Room for two columns, for a list of choices. */
     wide?: boolean;
+    /** A window of its own: with a close button, on a phone the whole page, or `small` at its bottom. */
+    look?: "window" | "small";
+    /** Its last button only closes it: the main one stands among what it shows. */
+    quiet?: boolean;
+    /** In place of Cancel: another button, or none (`null`) when there is nothing left to cancel. */
+    other?: Snippet | null;
     onsubmit?: () => void;
     /** This is a second window: its left button goes back to the first one. */
     onback?: () => void;
@@ -72,8 +83,11 @@
 <!-- `close` comes in a later task than `cancel`; one that arrives after the dialog was opened again is stale. -->
 <dialog
   bind:this={dialog}
-  class="k-dialog k-confirm"
+  class="k-dialog"
+  class:k-confirm={!look}
   class:k-dialog--wide={wide}
+  class:k-window={look}
+  class:k-window--small={look === "small"}
   aria-labelledby="{id}-h"
   oncancel={(e) => {
     if (locked) e.preventDefault();
@@ -99,14 +113,30 @@
       toWrong();
     }}
   >
-    <header><h2 id="{id}-h">{title}</h2></header>
+    <header>
+      <h2 id="{id}-h">{title}</h2>
+      {#if look}
+        <button
+          type="button"
+          class="k-btn k-btn--ghost k-btn--icon"
+          aria-label={close()}
+          disabled={locked}
+          onclick={() => (open = false)}
+        >
+          <Icon name="x" />
+        </button>
+      {/if}
+    </header>
     <div class="body stack">{@render children()}</div>
     {#if notice}<div class="notice">{@render notice()}</div>{/if}
     <footer>
-      <button type="button" class="k-btn" disabled={locked} onclick={onback ?? (() => (open = false))}>
-        {onback ? m.back() : m.cancel()}
-      </button>
-      {#if action}<button class="k-btn k-btn--primary" disabled={busy}>{action}</button>{/if}
+      {#if other}{@render other()}
+      {:else if other === undefined}
+        <button type="button" class="k-btn" disabled={locked} onclick={onback ?? (() => (open = false))}>
+          {onback ? m.back() : m.cancel()}
+        </button>
+      {/if}
+      {#if action}<button class={["k-btn", !quiet && "k-btn--primary"]} disabled={busy}>{action}</button>{/if}
     </footer>
   </form>
 </dialog>

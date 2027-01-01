@@ -179,6 +179,7 @@ impl Inner {
             image: work.image.as_ref().map(Image::kind),
             egress: &spec.egress,
             lifetime: Duration::try_from(lifetime).unwrap_or_default(),
+            manager_files: spec.manager_files,
         };
         let policy = self.parts.config.policy.raised(work.settings.min_isolation);
         let why = match choose(&policy, &need, &candidates) {
@@ -234,8 +235,10 @@ impl Inner {
         let mut last = Cause::new("agent: no answer");
         let tries = async {
             let mut bootstrap = true;
+            let mut sent = 0;
             loop {
-                match self.try_identity(row, sandbox, work, bootstrap).await {
+                let tried = self.try_identity(row, sandbox, work, bootstrap, &mut sent);
+                match tried.await {
                     Ok(renew_at) => return Ok(renew_at),
                     Err(TryError::Refused) => return Err(NoIdentity::Refused),
                     // The agent took the bootstrap credential before, and its answer was lost: it knows the control
@@ -271,6 +274,7 @@ impl Inner {
         sandbox: &SandboxRef,
         work: &Work,
         bootstrap: bool,
+        sent: &mut usize,
     ) -> Result<Timestamp, TryError> {
         let control = self.parts.control_key.credential(row.key.id);
         let credential = if bootstrap {
@@ -287,12 +291,17 @@ impl Inner {
             .connect(&sandbox.channel, row.key.id, credential)
             .await
             .map_err(TryError::Agent)?;
+        // The owner can have lost the access while the sandbox was made. Then the files do not go in either.
+        if work.files.len() > *sent {
+            let checked = self.parts.identities.check(row).await;
+            checked.map_err(TryError::identity)?;
+        }
+        // Before the identity files, which let the code start.
+        self.put_files(row, sandbox, work, sent)
+            .await
+            .map_err(TryError::Agent)?;
         // After the connection, so that the files are fresh and the owner's access is checked as late as can be.
-        let files = match self.identity(row).await {
-            Ok(files) => files,
-            Err(IdentityError::Refused) => return Err(TryError::Refused),
-            Err(error) => return Err(TryError::Identity(error)),
-        };
+        let files = self.identity(row).await.map_err(TryError::identity)?;
         let renew_at = files.renew_at;
         let mut put = put_identity(files);
         put.files.extend(work.secret_files.iter().cloned());
@@ -310,6 +319,15 @@ enum TryError {
     Refused,
     Agent(AgentError),
     Identity(IdentityError),
+}
+
+impl TryError {
+    fn identity(error: IdentityError) -> Self {
+        match error {
+            IdentityError::Refused => Self::Refused,
+            error => Self::Identity(error),
+        }
+    }
 }
 
 /// The message that writes `files`.

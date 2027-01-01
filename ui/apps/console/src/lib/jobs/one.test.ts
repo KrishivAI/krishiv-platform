@@ -344,6 +344,35 @@ it("a list whose first read is refused takes away what a page shows, and does no
   stop();
 });
 
+it("what was asked for again after a list's second refusal goes when that read fails too", async () => {
+  const sent = reads();
+  const client = new QueryClient();
+  const stop = new QueryObserver(client, { ...jobQuery(WS, "job_2"), staleTime: Infinity }).subscribe(() => undefined);
+  await vi.waitFor(() => expect(sent).toHaveLength(1));
+  const list = async (n: number) => {
+    const read = client.fetchInfiniteQuery({ ...jobsQuery(WS), retry: false }).catch(() => undefined);
+    await vi.waitFor(() => expect(sent).toHaveLength(n));
+    sent[n - 1]?.answer(refused(403));
+    await read;
+    await vi.waitFor(() => expect(sent).toHaveLength(n + 1));
+  };
+  sent[0]?.answer(job("job_2", "b"));
+  await vi.waitFor(() => expect(data(client, "job_2")).toBeTruthy());
+  await list(2);
+  sent[2]?.answer(job("job_2", "b"));
+  await vi.waitFor(() => expect(data(client, "job_2")).toBeTruthy());
+  await list(4);
+  expect(data(client, "job_2")).toBeTruthy();
+  sent[4]?.answer(refused(503));
+  await vi.waitFor(() => expect(data(client, "job_2")).toBeNull());
+  await vi.waitFor(() => expect(sent).toHaveLength(6));
+  sent[5]?.answer(refused(503));
+  await settled();
+  expect(data(client, "job_2")).toBeNull();
+  expect(sent).toHaveLength(6);
+  stop();
+});
+
 it("two lists refused at once are each asked at most twice", async () => {
   const get = vi.spyOn(api, "GET").mockRejectedValue(refused(403));
   const client = new QueryClient();

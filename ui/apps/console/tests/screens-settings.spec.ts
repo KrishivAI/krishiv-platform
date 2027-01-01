@@ -4,14 +4,23 @@
 import { COMPUTE_POLICIES_SERVED } from "../src/lib/compute-policies/served";
 import { SECRETS_SERVED } from "../src/lib/secrets/served";
 import { WORKSPACE_MAINTENANCE_PATH } from "./maintenance-stubs";
-import { NOW } from "./stubs";
+import { CAPABILITIES_BUDGETS, NOW } from "./stubs";
 import { pagePictures } from "./page-pictures";
 
 pagePictures([
   {
-    name: "settings",
+    name: "settings-overview",
     path: "/w/acme/settings",
     ready: "Settings",
+    at: NOW,
+    overrides: {
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_BUDGETS },
+    },
+  },
+  {
+    name: "settings",
+    path: "/w/acme/settings/general",
+    ready: "General settings",
     at: NOW,
     reads: [WORKSPACE_MAINTENANCE_PATH],
   },

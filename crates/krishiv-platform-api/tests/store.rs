@@ -84,6 +84,9 @@ struct Start {
     /// Answer `204` without a body instead of `202` with the operation.
     #[serde(default)]
     empty: bool,
+    /// Store that the answer is shown once.
+    #[serde(default)]
+    once: bool,
 }
 
 fn internal(e: impl std::fmt::Display) -> HttpError {
@@ -133,7 +136,12 @@ async fn start(
         )
         .location(format!("/api/v1/org/operations/{}", op.id))
     };
-    idempotency::commit(tx, reservation.as_ref(), &answer)
+    let stored = if body.once {
+        StoredAnswer::shown_once()
+    } else {
+        answer.clone()
+    };
+    idempotency::commit(tx, reservation.as_ref(), &stored)
         .await
         .map_err(HttpError)?;
     Ok(answer.into_response())
@@ -677,6 +685,26 @@ async fn commit_refuses_an_answer_header_that_cannot_be_sent() -> TestResult {
     keys.release(&reservation).await?;
     let again = keys.reserve(f.caller, "k-6", b"POST /x\n{}").await?;
     assert!(matches!(again, Reserved::Fresh(_)));
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_answer_that_is_shown_once_is_not_stored_and_not_done_again() -> TestResult {
+    let f = fixture().await?;
+    let asked = json!({"fail": false, "once": true});
+    let (status, replayed, _) = post(&f.app, "k-once", asked.clone()).await?;
+    assert_eq!((status, replayed), (StatusCode::ACCEPTED, false));
+    let (status, replayed, body) = post(&f.app, "k-once", asked.clone()).await?;
+    assert_eq!((status, replayed), (StatusCode::CONFLICT, true), "{body}");
+    assert_eq!(
+        body.pointer("/error/class"),
+        Some(&json!(idempotency::ANSWER_SHOWN_ONCE))
+    );
+    assert!(body.pointer("/error/support_id").is_some(), "{body}");
+    assert_eq!(org_operations(&f).await?, 1);
+    let (status, _, _) = post(&f.app, "k-other", asked).await?;
+    assert_eq!(status, StatusCode::ACCEPTED);
+    assert_eq!(org_operations(&f).await?, 2);
     Ok(())
 }
 

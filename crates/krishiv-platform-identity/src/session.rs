@@ -251,6 +251,30 @@ pub async fn find(conn: &mut PgConnection, text: &str) -> Result<Option<Live>, C
     }))
 }
 
+/// Whether the session `id` of the person is still there and not past its end, held so until the transaction ends: a
+/// sign-out that committed first is seen, and one that comes later waits.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn held(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    principal_id: Uuid,
+    id: SessionId,
+) -> Result<bool, sqlx::Error> {
+    // `KEY SHARE` holds off the delete and not the update of `last_seen_at` by the session's other requests.
+    let found: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM sessions WHERE org_id = $1 AND principal_id = $2 AND id = $3 \
+           AND expires_at > clock_timestamp() FOR KEY SHARE",
+    )
+    .bind(org_id)
+    .bind(principal_id)
+    .bind(id.as_uuid())
+    .fetch_optional(conn)
+    .await?;
+    Ok(found.is_some())
+}
+
 /// Where a page of [`list`] starts: after the session opened at `created_at` (RFC 3339 with microseconds, as
 /// [`crate::me::Session::created_at`] reads) with this id.
 #[derive(Debug, Clone, PartialEq, Eq)]

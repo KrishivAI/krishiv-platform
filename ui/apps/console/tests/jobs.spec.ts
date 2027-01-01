@@ -2272,6 +2272,8 @@ for (const at of ["?tab=settings", "?tab=tasks", "", "/runs/run_212"])
     await page.goto(`/w/acme/jobs/${DAILY.id}${at}`);
     const title = page.getByRole("heading", { level: 1 });
     await expect(title).toBeVisible();
+    // Until the job or the run is read, its id from the address is in the title.
+    await expect(title).not.toContainText(at.startsWith("/runs") ? "run_212" : DAILY.id);
     await stubs.settled();
     const before = await title.textContent();
     // A job's tabs show it only by the way to the whole list, in the list beside the page.
