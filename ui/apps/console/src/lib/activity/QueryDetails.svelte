@@ -32,9 +32,9 @@
 
   const client = useQueryClient();
   const goesOn = (s: string | undefined) => s === "queued" || s === "running";
+  const one = $derived({ queryKey: [...keys.queryAll(ws), "row", id] as const, queryFn: () => readOne(ws, id) });
   const record = createQuery(() => ({
-    queryKey: [...keys.queryAll(ws), "row", id] as const,
-    queryFn: () => readOne(ws, id),
+    ...one,
     refetchInterval: (q: { state: { data?: QueryRecord } }) => (goesOn(q.state.data?.state) ? LIVE_POLL_MS : false),
     retry: false,
   }));
@@ -83,7 +83,9 @@
     },
   }));
   const again = createMutation(() => ({
-    mutationFn: () => openMasked(ws, r?.statement_text),
+    // Read anew: the person may have lost the right to read it since the panel was opened, and its text with it.
+    mutationFn: async ({ read, w }: { read: typeof one; w: string }) =>
+      openMasked(w, (await client.fetchQuery({ ...read, staleTime: 0 })).statement_text),
     onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
   }));
 </script>
@@ -96,7 +98,7 @@
     </button>
   {/if}
   {#if q?.text}
-    <button class="k-btn" type="button" disabled={again.isPending} onclick={() => again.mutate()}>
+    <button class="k-btn" type="button" disabled={again.isPending} onclick={() => again.mutate({ read: one, w: ws })}>
       {m.openInSql()}
     </button>
   {/if}

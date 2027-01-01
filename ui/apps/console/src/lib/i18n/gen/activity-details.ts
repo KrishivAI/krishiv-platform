@@ -24,6 +24,7 @@ export const stopLate = (): string => msg("activity-details", "stopLate", "The q
 export const stopFailed = (): string => msg("activity-details", "stopFailed", "The query could not be stopped");
 export const openInSql = (): string => msg("activity-details", "openInSql", "Open in SQL");
 export const openFailed = (): string => msg("activity-details", "openFailed", "The query could not be opened in SQL");
+export const queryChanged = (): string => msg("activity-details", "queryChanged", "The alert or its query was changed a moment ago.");
 export const allDetails = (): string => msg("activity-details", "allDetails", "All details of this query");
 export const queryFailed = (): string => msg("activity-details", "queryFailed", "The query failed");
 export const textHidden = (): string => msg("activity-details", "textHidden", "You may not read the text of this query.");

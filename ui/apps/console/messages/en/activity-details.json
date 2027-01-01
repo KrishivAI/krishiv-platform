@@ -17,6 +17,7 @@
   "stopFailed": "The query could not be stopped",
   "openInSql": "Open in SQL",
   "openFailed": "The query could not be opened in SQL",
+  "queryChanged": "The alert or its query was changed a moment ago.",
   "allDetails": "All details of this query",
   "queryFailed": "The query failed",
   "textHidden": "You may not read the text of this query.",
