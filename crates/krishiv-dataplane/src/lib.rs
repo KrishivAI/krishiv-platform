@@ -7,8 +7,8 @@
 //! what one client can hold: a connection, an unfinished request head, a slow upload, an answer it does not read.
 //! It keeps no state, has no database and decides no right by itself.
 //!
-//! Its second role, [`external`], connects to customers' databases to test a connection. It is a process of its own:
-//! a config file names one of the two roles, and only this one is ever given a password.
+//! Its second role, [`external`], connects to customers' databases to test a connection and to list what a
+//! registered database has. It is a process of its own: a config file names one of the two roles, and only this one is ever given a password.
 //!
 //! [`server::Dataplane`] is the program on any [`krishiv_platform_kernel_relay::NotebookFiles`]; the binary passes
 //! [`files::NotConnected`] until `platformd` hands out storage access.

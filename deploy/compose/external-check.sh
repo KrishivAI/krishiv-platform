@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
 #
-# Proves that a fresh install tests connections to databases outside of it, for the release's `live` job
+# Proves that a fresh install tests connections to databases outside of it and lists what such a database has, for the release's `live` job
 # (security-scans.yml): the install is what install.sh made from the rendered bundle, with no setting by hand.
 #
 #   TOKEN=<personal token> external-check.sh DIR [PROJECT]
@@ -10,10 +10,11 @@
 # DIR is the folder install.sh installed into, PROJECT the compose project (default krishiv); the token is the one
 # scan-token.sh printed. Looks at the container of the service `external` (its user, its one network, its two mounts),
 # starts a PostgreSQL with TLS and an authority of its own on that network, saves its password as a secret and makes a
-# connection to it. A test of that connection must pass every check but `cdc_setup`. A test with the address of the
+# connection to it. A test of that connection must pass every check but `cdc_setup`. The database is registered as a
+# catalog, which must show its schema, its table and the table's column. A test with the address of the
 # platform's own database in place of the host must end at `reach` with `egress_refused`. One line per step; exit 1
 # with one line on stderr at the first that fails. The token and the password go to curl from files, never argv. The
-# database is removed at the end; the connection, its secret and their schema stay, so this is for a scan's install.
+# database is removed at the end; the connection, its catalog, its secret and their schema stay, so this is for a scan's install.
 set -eu
 
 fail() {
@@ -160,6 +161,23 @@ run_test "$tmp/as-saved.json"
 jq -e '[.progress.checks[] | select(.name != "cdc_setup")] | length == 5 and all(.[]; .result == "passed")' \
   "$tmp/out" >/dev/null || fail "the test succeeded without all of its checks: $(found)"
 echo 'external-check: a test of it passes'
+
+jq -n --arg connection "$connection" \
+  '{name: "external_check_orders", kind: "foreign", connection: $connection,
+    options: {database: "orders", settings: {"read.statement_timeout_seconds": "60"}}}' >"$tmp/foreign.json"
+call 201 POST "/api/v1/w/$ws/catalogs" "$tmp/foreign.json"
+foreign=$(jq -er '.id' "$tmp/out") || fail 'the registered database has no id'
+# The first of these waits for the service to read the database; the others take what it read.
+call 200 GET "/api/v1/w/$ws/catalogs/$foreign/schemas"
+jq -e 'any(.items[]; .name == "public")' "$tmp/out" >/dev/null \
+  || fail "the registered database does not show its schema: $(head -c 400 "$tmp/out")"
+call 200 GET "/api/v1/w/$ws/catalogs/$foreign/schemas/public/tables"
+jq -e '[.items[].name] == ["orders"]' "$tmp/out" >/dev/null \
+  || fail "the registered database does not show its table: $(head -c 400 "$tmp/out")"
+call 200 GET "/api/v1/w/$ws/catalogs/$foreign/schemas/public/tables/orders"
+jq -e '.has_primary_key and ([.columns[] | [.name, .nullable]] == [["id", false]])' "$tmp/out" >/dev/null \
+  || fail "the registered database does not show its column: $(head -c 400 "$tmp/out")"
+echo 'external-check: its schema, table and column are listed'
 
 address=$(jq -er '[.NetworkSettings.Networks[].IPAddress | select(. != "")][0]' "$tmp/store.json") \
   || fail 'the platform database has no address'

@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The role `external`: the one process that connects to customers' databases. It asks `platformd` for a task, gets the
-//! address and the password of that task once, makes the test and reports what it found.
+//! address and the password of that task once, makes the test or reads what the database has, and reports it.
 //!
 //! It is a process of its own, with a user id of its own, by which `platformd` knows it. It listens nowhere but on its
 //! loopback ops address, keeps no state, and decides no right: who may test a connection was checked when they asked.
-//! It logs the task, the check, our word for the failure and the SQLSTATE, and never the host, the database, the user
-//! or what a server said.
+//! It logs the task, the check, our word for the failure and the SQLSTATE, and never the host, the database, the user,
+//! a name that a listing read or what a server said.
 
+mod listing;
 mod platformd;
 mod probe;
 
@@ -22,14 +23,14 @@ use tokio::sync::watch;
 use tokio::task::JoinSet;
 use tokio::time::{Instant, sleep, sleep_until, timeout, timeout_at};
 
-use self::platformd::{Failure, Platformd, Task};
+use self::platformd::{Failure, Platformd, Target, Task, Told};
 use self::probe::{Found, Rules};
 use crate::config::ExternalConfig;
 use crate::listener::serve;
 use crate::ops;
 use crate::server::{BindError, OPS_LIMITS, listen};
 
-/// What is kept of a task's time for the report: a test that takes longer ends, and its session with it.
+/// What is kept of a task's time for the report: a task that takes longer ends, and its session with it.
 const TO_REPORT: Duration = Duration::from_secs(3);
 
 /// The pause between two tries of a report.
@@ -141,12 +142,19 @@ impl External {
             if timeout(config.stop_timeout(), all).await.is_err() {
                 // Dropped with their sessions. `platformd` ends their tasks at the deadline.
                 workers.shutdown().await;
-                tracing::warn!("the stop did not wait for a running test");
+                tracing::warn!("the stop did not wait for a running task");
             }
             let _ = stop_ops.send(true);
         };
         tokio::join!(serve(self.ops.0, ops, OPS_LIMITS, stopping_ops), working);
     }
+}
+
+/// What a task asks for.
+#[derive(Clone, Copy, Debug)]
+enum Kind {
+    Test,
+    Listing,
 }
 
 struct Worker {
@@ -162,7 +170,7 @@ async fn stopped(stopping: &mut watch::Receiver<bool>) {
 }
 
 impl Worker {
-    /// Makes one test after the other until the stop.
+    /// Does one task after the other until the stop.
     async fn run(self: Arc<Self>, mut stopping: watch::Receiver<bool>) {
         let mut retry = self.pace.first_retry;
         while !*stopping.borrow() {
@@ -199,11 +207,15 @@ impl Worker {
     async fn work(&self, task: &Task) {
         let id = task.id.to_string();
         let mut deadline = Instant::now() + Duration::from_secs(task.expires_in_seconds);
-        if task.kind != "test" {
+        let kind = match task.kind.as_str() {
+            "test" => Kind::Test,
+            "listing" => Kind::Listing,
             // A kind of a later version. Its deadline ends it.
-            tracing::warn!(cause = %Cause::new("task ").plain(&id), "a task is of a kind this version does not know");
-            return;
-        }
+            _ => {
+                tracing::warn!(cause = %Cause::new("task ").plain(&id), "a task is of a kind this version does not know");
+                return;
+            }
+        };
         let target = match timeout_at(deadline, self.platformd.resolve(task)).await {
             Ok(Ok(target)) => target,
             failed => {
@@ -213,7 +225,7 @@ impl Worker {
                     _ => Cause::new("no answer in time"),
                 };
                 let cause = Cause::new("task ").plain(&id).words(": ").cause(&why);
-                tracing::warn!(cause = %cause, "a test did not get its connection");
+                tracing::warn!(cause = %cause, "a task did not get its connection");
                 return;
             }
         };
@@ -222,30 +234,57 @@ impl Worker {
             deadline = deadline.min(Instant::now() + left);
         }
         let until = deadline.checked_sub(TO_REPORT).unwrap_or(deadline);
-        let mut found = Found::default();
-        if timeout_at(until, probe::test(&target, &self.rules, &mut found))
-            .await
-            .is_err()
-        {
-            found.out_of_time();
-        }
-        // Zeroed before the report, which may take a while.
-        drop(target);
-        found.log(&id);
-        if let Err(failure) = self.report(task, &found, deadline).await {
+        let reported = match self.told(kind, target, until, &id).await {
+            Ok(told) => self.report(task, &told, deadline).await,
+            Err(failure) => Err(failure),
+        };
+        if let Err(failure) = reported {
             let cause = Cause::new("task ")
                 .plain(&id)
                 .words(": ")
                 .cause(&failure.cause());
-            tracing::warn!(cause = %cause, "platformd did not take a test's result");
+            tracing::warn!(cause = %cause, "platformd did not take a task's result");
+        }
+    }
+
+    /// Does the task until `until`, logs how it ended, and writes its report. The password is zeroed by then: sending
+    /// the report may take a while.
+    async fn told(
+        &self,
+        kind: Kind,
+        target: Target,
+        until: Instant,
+        id: &str,
+    ) -> Result<Told, Failure> {
+        let mut found = Found::default();
+        match kind {
+            Kind::Test => {
+                let test = timeout_at(until, probe::test(&target, &self.rules, &mut found));
+                if test.await.is_err() {
+                    found.out_of_time();
+                }
+                drop(target);
+                found.log(id);
+                self.platformd.tested(&found.report())
+            }
+            Kind::Listing => {
+                let mut schemas = None;
+                let read = listing::read(&target, &self.rules, &mut found, &mut schemas);
+                if timeout_at(until, read).await.is_err() {
+                    found.out_of_time();
+                }
+                drop(target);
+                let listed = listing::outcome(schemas, &found);
+                listing::log(&listed, id);
+                self.platformd.listed(&listed)
+            }
         }
     }
 
     /// Reports until `platformd` has answered or the task's time is over.
-    async fn report(&self, task: &Task, found: &Found, deadline: Instant) -> Result<(), Failure> {
-        let checks = found.report();
+    async fn report(&self, task: &Task, told: &Told, deadline: Instant) -> Result<(), Failure> {
         loop {
-            let failure = match timeout_at(deadline, self.platformd.finish(task, &checks)).await {
+            let failure = match timeout_at(deadline, self.platformd.finish(task, told)).await {
                 Ok(Ok(())) => return Ok(()),
                 // It may have taken a report whose answer was lost; then it says `404`, and that is the end as well.
                 Ok(Err(failure)) if failure.is_final() => return Err(failure),

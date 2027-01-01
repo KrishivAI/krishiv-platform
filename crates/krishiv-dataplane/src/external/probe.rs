@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! One test of a connection: the address, the TLS handshake, the sign-in, the database and what the user may do there.
+//! A listing opens its session here too, by the same rules.
 
 use std::net::IpAddr;
 use std::time::Duration;
 
 use krishiv_platform_external_postgres::{
-    ConnectError, Egress, Login, Reason, Roots, ServerTls, Transport, Verify, Zeroizing, connect,
-    pg_check,
+    Client, ConnectError, Driver, Egress, Login, Reason, Roots, ServerTls, Transport, Verify,
+    Zeroizing, connect, pg_check,
 };
 use krishiv_platform_outbound::{Cidr, own};
 use krishiv_platform_types::log::Cause;
@@ -27,7 +28,7 @@ const GOODBYE: Duration = Duration::from_secs(1);
 /// The longest message a server may send. The answers of a test are a few words each.
 const MAX_MESSAGE: usize = 1024 * 1024;
 
-/// What the customer's server shows for the session.
+/// What the customer's server shows for the session, of a listing too.
 const APPLICATION: &str = "krishiv-connection-test";
 
 /// The checks, in the order in which they are made and told.
@@ -124,6 +125,19 @@ impl Found {
         self.set(check, Outcome::Failed(word, None));
     }
 
+    /// The user's statements failed.
+    pub(super) fn fail_reading(&mut self, reason: &Reason) {
+        self.fail(READ_TABLES, reason);
+    }
+
+    /// The word and the SQLSTATE of the first check that failed.
+    pub(super) fn failure(&self) -> Option<(&'static str, Option<String>)> {
+        self.0.iter().find_map(|outcome| match outcome {
+            Outcome::Failed(word, state) => Some((*word, state.clone())),
+            Outcome::NotRun | Outcome::Passed => None,
+        })
+    }
+
     /// The time was up: the first check without an answer did not get it in time.
     pub(super) fn out_of_time(&mut self) {
         if let Some(slot) = self.0.iter_mut().find(|o| **o == Outcome::NotRun) {
@@ -170,16 +184,38 @@ impl Found {
 /// Tests the connection, and writes each answer into `found` as soon as it is known: the caller may end this at any
 /// moment, which closes the session.
 pub(super) async fn test(target: &Target, rules: &Rules, found: &mut Found) {
+    let Some((client, mut session)) = open(target, rules, found).await else {
+        return;
+    };
+    let statements = pg_check::check(&client, STATEMENT_TIMEOUT);
+    let (over, checked) = during(&mut session, statements).await;
+    match checked {
+        Ok(check) => judge(&check.facts, found),
+        Err(reason) => found.fail_reading(&reason),
+    }
+    goodbye(client, session, over).await;
+}
+
+/// Signs in to the database, and writes the checks up to [`DATABASE`] into `found`. `None`: one of them failed.
+pub(super) async fn open(
+    target: &Target,
+    rules: &Rules,
+    found: &mut Found,
+) -> Option<(Client, Driver)> {
     // What is wrong with the settings is known before anything is connected to.
     let transport = match settings(target) {
         Ok(tls) => Transport::Tls(tls),
-        Err((check, word)) => return found.fail_as(check, word),
+        Err((check, word)) => {
+            found.fail_as(check, word);
+            return None;
+        }
     };
     let egress = match rules.egress(&target.refuse) {
         Ok(egress) => egress,
         Err(cause) => {
-            tracing::error!(cause = %cause, "a test was refused, for its address could not be judged");
-            return found.fail(REACH, &Reason::EgressRefused);
+            tracing::error!(cause = %cause, "a task was refused, for its address could not be judged");
+            found.fail(REACH, &Reason::EgressRefused);
+            return None;
         }
     };
     let socket = match egress
@@ -187,7 +223,10 @@ pub(super) async fn test(target: &Target, rules: &Rules, found: &mut Found) {
         .await
     {
         Ok(socket) => socket,
-        Err(reason) => return found.fail(REACH, &reason),
+        Err(reason) => {
+            found.fail(REACH, &reason);
+            return None;
+        }
     };
     found.pass(REACH);
 
@@ -199,42 +238,44 @@ pub(super) async fn test(target: &Target, rules: &Rules, found: &mut Found) {
     };
     let connected = connect(socket, transport, &login, MAX_MESSAGE, CONNECT_TIMEOUT).await;
     drop(login);
-    let (client, mut session) = match connected {
-        Ok(connected) => connected,
+    match connected {
+        Ok(connected) => {
+            for name in [TLS, LOGIN, DATABASE] {
+                found.pass(name);
+            }
+            Some(connected)
+        }
         Err(error) => {
             let failed = ended_at(&error);
             for name in NAMES.iter().skip(1).take_while(|name| **name != failed) {
                 found.pass(name);
             }
-            return found.fail(failed, &Reason::of(&error));
+            found.fail(failed, &Reason::of(&error));
+            None
         }
-    };
-    for name in [TLS, LOGIN, DATABASE] {
-        found.pass(name);
     }
+}
 
-    let mut over = false;
-    let checked = {
-        let mut statements = std::pin::pin!(pg_check::check(&client, STATEMENT_TIMEOUT));
-        tokio::select! {
-            // First, for the end of the session says more than the statement that it broke off.
-            biased;
-            ended = &mut session => {
-                over = true;
-                match ended {
-                    Err(error) => Err(Reason::of(&error)),
-                    // The last answer may have come with the end.
-                    Ok(()) => statements.await,
-                }
-            }
-            checked = &mut statements => checked,
-        }
-    };
-    match checked {
-        Ok(check) => judge(&check.facts, found),
-        Err(reason) => found.fail(READ_TABLES, &reason),
+/// Runs `statements` while `session` carries them. Whether the session is over comes with what they gave.
+pub(super) async fn during<T>(
+    session: &mut Driver,
+    statements: impl Future<Output = Result<T, Reason>>,
+) -> (bool, Result<T, Reason>) {
+    let mut statements = std::pin::pin!(statements);
+    tokio::select! {
+        // First, for the end of the session says more than the statement that it broke off.
+        biased;
+        ended = &mut *session => match ended {
+            Err(error) => (true, Err(Reason::of(&error))),
+            // The last answer may have come with the end.
+            Ok(()) => (true, statements.await),
+        },
+        given = &mut statements => (false, given),
     }
-    // Says goodbye, so the server ends the session now.
+}
+
+/// Says goodbye, so the server ends the session now.
+pub(super) async fn goodbye(client: Client, session: Driver, over: bool) {
     drop(client);
     if !over {
         let _ = tokio::time::timeout(GOODBYE, session).await;
@@ -305,7 +346,7 @@ fn judge(facts: &pg_check::Facts, found: &mut Found) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     #![expect(clippy::expect_used, reason = "tests")]
 
     use super::*;
@@ -319,7 +360,7 @@ mod tests {
         found.report().into_iter().map(told).collect()
     }
 
-    fn target(host: &str, tls: &str, tls_ca: Option<&str>) -> Target {
+    pub(in super::super) fn target(host: &str, tls: &str, tls_ca: Option<&str>) -> Target {
         Target {
             host: host.to_owned(),
             port: 5432,
@@ -329,6 +370,7 @@ mod tests {
             tls: tls.to_owned(),
             tls_ca: tls_ca.map(str::to_owned),
             refuse: Vec::new(),
+            statement_timeout_seconds: 300,
             expires_in_seconds: 30.0,
         }
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The three routes of `platformd` from which the role takes its tasks, over the program Unix socket. Each call is a
+//! The routes of `platformd` from which the role takes its tasks, over the program Unix socket. Each call is a
 //! connection of its own. No body is logged: one of them holds a password.
 
 use std::path::PathBuf;
@@ -17,6 +17,8 @@ use serde::{Deserialize, Deserializer, Serialize};
 use tokio::net::UnixStream;
 use tokio::time::timeout;
 use uuid::Uuid;
+
+use super::listing::{self, Listed};
 
 /// `platformd` lets a claim wait for 25 seconds and ends it after 35.
 const CLAIM_TIMEOUT: Duration = Duration::from_secs(40);
@@ -60,7 +62,7 @@ impl Failure {
 /// A claimed task.
 #[derive(Debug, Deserialize)]
 pub(super) struct Task {
-    /// The id of its operation.
+    /// For a test, the id of its operation. A listing has no operation.
     #[serde(rename = "task")]
     pub(super) id: OperationId,
     pub(super) kind: String,
@@ -81,6 +83,8 @@ pub(super) struct Target {
     pub(super) tls_ca: Option<String>,
     /// The platform's own addresses. Required: without them nothing is connected to.
     pub(super) refuse: Vec<String>,
+    /// The most that the connection, and the catalog that reads through it, allow one statement.
+    pub(super) statement_timeout_seconds: u64,
     pub(super) expires_in_seconds: f64,
 }
 
@@ -108,6 +112,13 @@ struct Instance<'a> {
 struct Report<'a> {
     instance: &'a str,
     checks: &'a [Check],
+}
+
+/// The end of a task, as it is sent, so that each try sends the same.
+pub(super) struct Told {
+    /// What the route's path ends with.
+    verb: &'static str,
+    body: Bytes,
 }
 
 /// `platformd`, as this instance of the role asks it.
@@ -152,14 +163,30 @@ impl Platformd {
         read(&body)
     }
 
-    /// Ends a claimed task with what was found.
-    pub(super) async fn finish(&self, task: &Task, checks: &[Check]) -> Result<(), Failure> {
-        let path = format!("/internal/v1/external/tasks/{}:finish", task.id);
+    /// What a test found, to be sent.
+    pub(super) fn tested(&self, checks: &[Check]) -> Result<Told, Failure> {
         let report = Report {
             instance: &self.instance,
             checks,
         };
-        match self.ask(&path, &report, FINISH_TIMEOUT).await?.0 {
+        Ok(Told {
+            verb: "finish",
+            body: json(&report)?,
+        })
+    }
+
+    /// What a listing read, to be sent.
+    pub(super) fn listed(&self, listed: &Listed) -> Result<Told, Failure> {
+        Ok(Told {
+            verb: "listing",
+            body: listing::body(&self.instance, listed).map_err(|_| unwritten())?,
+        })
+    }
+
+    /// Ends a claimed task.
+    pub(super) async fn finish(&self, task: &Task, told: &Told) -> Result<(), Failure> {
+        let path = format!("/internal/v1/external/tasks/{}:{}", task.id, told.verb);
+        match self.send(&path, told.body.clone(), FINISH_TIMEOUT).await?.0 {
             StatusCode::NO_CONTENT => Ok(()),
             refused => Err(Failure::Refused(refused)),
         }
@@ -177,14 +204,22 @@ impl Platformd {
         body: &impl Serialize,
         limit: Duration,
     ) -> Result<(StatusCode, Bytes), Failure> {
-        let body = serde_json::to_vec(body).map_err(|_| Failure::Lost(Cause::new("request")))?;
+        self.send(path, json(body)?, limit).await
+    }
+
+    async fn send(
+        &self,
+        path: &str,
+        body: Bytes,
+        limit: Duration,
+    ) -> Result<(StatusCode, Bytes), Failure> {
         timeout(limit, self.exchange(path, body))
             .await
             .unwrap_or_else(|_| Err(Cause::new("no answer in time")))
             .map_err(Failure::Lost)
     }
 
-    async fn exchange(&self, path: &str, body: Vec<u8>) -> Result<(StatusCode, Bytes), Cause> {
+    async fn exchange(&self, path: &str, body: Bytes) -> Result<(StatusCode, Bytes), Cause> {
         let stream = UnixStream::connect(&self.socket)
             .await
             .map_err(|e| Cause::new("connect: ").io_kind(e.kind()))?;
@@ -196,7 +231,7 @@ impl Platformd {
             let request = Request::post(path)
                 .header(header::HOST, "platformd")
                 .header(header::CONTENT_TYPE, "application/json")
-                .body(Full::new(Bytes::from(body)))
+                .body(Full::new(body))
                 .map_err(|_| Cause::new("request"))?;
             let answer = sender
                 .send_request(request)
@@ -217,6 +252,16 @@ impl Platformd {
             _ = driver => exchange.await,
         }
     }
+}
+
+fn unwritten() -> Failure {
+    Failure::Lost(Cause::new("request"))
+}
+
+fn json(body: &impl Serialize) -> Result<Bytes, Failure> {
+    serde_json::to_vec(body)
+        .map(Bytes::from)
+        .map_err(|_| unwritten())
 }
 
 /// Parses an answer. The parser's own message is dropped: it may repeat a value.

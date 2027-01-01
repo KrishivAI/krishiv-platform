@@ -11,7 +11,7 @@ description: "What a one-machine install starts, where its computes run, and wha
 | `platformd` | The platform: console and API on `127.0.0.1:8470`, health and metrics on `127.0.0.1:8471` |
 | `postgres` | The platform's own database |
 | `minio` | An object store on `127.0.0.1:8473`. It holds the files of volumes; by default, tables are not in it |
-| `external` | Tests [connections](../console/load-data.md#test-one) to databases outside the platform. It publishes no port |
+| `external` | Tests [connections](../console/load-data.md#test-one) to databases outside the platform, and reads the schemas, tables and columns of registered ones. It publishes no port |
 
 A fifth, `migrate`, runs once before each start and ends. After `bin/krishiv-host backup init` one more, `backup-worker`, runs
 as well (see [Backups](#backups)).
@@ -118,9 +118,13 @@ replaced or the compute is deleted.
 
 ## Tests of connections
 
-The container `external` signs in to the databases that people name in a connection, when they test it. It is kept
-apart from the rest: it runs as a user of its own, on a Docker network of its own, without the platform's keys and
-passwords. It gets its tests from `platformd` over a socket in a shared volume.
+The container `external` signs in to the databases that people name in a connection, when they test it and when the
+catalog shows what a registered database has. It is kept apart from the rest: it runs as a user of its own, on a Docker
+network of its own, without the platform's keys and passwords. It gets its tasks from `platformd` over a socket in a
+shared volume. Everything below holds for both kinds of task.
+
+To read the schemas, tables and columns it has under 30 seconds in all, and the database's server ends each statement
+after 10 seconds, or earlier when the connection's `read.statement_timeout_seconds` is shorter.
 
 People choose the host that is tested, so decide what may be reached. A test never connects to this machine through
 Docker, to the platform's own database and object store, or to link-local addresses. It does connect to other private

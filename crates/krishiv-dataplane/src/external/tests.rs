@@ -120,7 +120,7 @@ fn claimed(kind: &str, seconds: u64) -> Answer {
 fn target() -> Value {
     json!({
         "host": "127.0.0.1", "port": 5432, "database": "sales", "user": "reader", "password": PASSWORD,
-        "tls": "verify-full", "refuse": ["10.0.0.9"], "expires_in_seconds": 29.5,
+        "tls": "verify-full", "refuse": ["10.0.0.9"], "statement_timeout_seconds": 300, "expires_in_seconds": 29.5,
     })
 }
 
@@ -193,6 +193,33 @@ async fn a_claimed_test_is_made_and_reported_without_the_password() {
 }
 
 #[tokio::test]
+async fn a_claimed_listing_is_made_and_reported_on_its_own_route() {
+    let fake = platformd(|path, before| match path {
+        "/internal/v1/external/tasks:claim" if before == 0 => claimed("listing", 30),
+        path if path.ends_with(":resolve") => Some((200, target().to_string())),
+        // The first try is lost; the next one sends the same.
+        path if path.ends_with(":listing") && before == 0 => None,
+        _ => Some((204, String::new())),
+    });
+    let role = start(&fake);
+    fake.until("the next claim", |f| f.named("tasks:claim").len() > 1)
+        .await;
+    role.end().await;
+
+    assert!(fake.named(":finish").is_empty());
+    let resolved = format!("/internal/v1/external/tasks/{}:resolve", task());
+    let [instance] = fake.named(&resolved).try_into().expect("asked once");
+    let instance: Value = serde_json::from_str(&instance).expect("JSON");
+    let path = format!("/internal/v1/external/tasks/{}:listing", task());
+    let [lost, report] = fake.named(&path).try_into().expect("told twice");
+    assert_eq!(lost, report);
+    // The target is at this machine, which the role refuses for a listing as for a test.
+    let report: Value = serde_json::from_str(&report).expect("JSON");
+    let expected = json!({"instance": instance["instance"], "reason": "egress_refused"});
+    assert_eq!(report, expected);
+}
+
+#[tokio::test]
 async fn a_test_without_its_connection_reports_nothing() {
     let without = |name: &str| {
         let mut target = target();
@@ -224,7 +251,7 @@ async fn a_test_without_its_connection_reports_nothing() {
 #[tokio::test]
 async fn a_task_of_an_unknown_kind_is_not_resolved() {
     let fake = platformd(|path, before| match path {
-        "/internal/v1/external/tasks:claim" if before == 0 => claimed("listing", 30),
+        "/internal/v1/external/tasks:claim" if before == 0 => claimed("sample", 30),
         _ => Some((204, String::new())),
     });
     let role = start(&fake);
