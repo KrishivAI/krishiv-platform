@@ -25,6 +25,7 @@ use uuid::Uuid;
 use super::engine::{
     ActAs, CANCEL_CALL, EngineFailure, NoAnswer, Progress, SUBMIT_CALL, Submitted, Target,
 };
+use super::lost;
 use super::mcp::outcome_unknown;
 use super::read::{PROGRESS_SLACK, release};
 use super::start_row::{NotAsked, ask_start, not_run, stopped_before};
@@ -102,6 +103,22 @@ pub async fn load_place(
     name: &str,
 ) -> Result<LoadPlace, HttpError> {
     let allowed = super::run::allowed(api, caller, recorder, workspace_id, name).await?;
+    Ok(allowed.load_place())
+}
+
+/// [`load_place`] for a compute known by its id, such as the one a job's task names.
+///
+/// # Errors
+/// As [`load_place`].
+pub async fn load_place_by_id(
+    api: &StatementApi,
+    caller: &Caller,
+    recorder: &Recorder,
+    workspace_id: Uuid,
+    compute_id: Uuid,
+) -> Result<LoadPlace, HttpError> {
+    let compute = (compute_id, String::new());
+    let allowed = super::run::decided(api, caller, recorder, workspace_id, compute).await?;
     Ok(allowed.load_place())
 }
 
@@ -337,7 +354,7 @@ impl Work<'_> {
                     target.engine_handle = engine_handle;
                 }
                 // A row that did not move (it ended, or the write failed) does not stop the load: the engine has it.
-                let _ = statements::submitted(
+                let saved = statements::submitted(
                     &api.store,
                     &self.owner,
                     self.id,
@@ -346,6 +363,7 @@ impl Work<'_> {
                     api.clock.now(),
                 )
                 .await;
+                lost::unless_saved(self.id, saved);
                 match self.look(&target, time).await {
                     Seen::TimeOver(cause) => self.stop(&target, cause).await,
                     seen => seen,

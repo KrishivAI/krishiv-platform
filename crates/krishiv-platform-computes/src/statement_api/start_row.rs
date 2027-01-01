@@ -8,6 +8,7 @@ use krishiv_platform_store::StoreError;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
+use super::lost;
 use super::run::{gate_error, refusal_message};
 use super::{StatementApi, internal};
 use crate::claims::ComputeKey;
@@ -78,13 +79,15 @@ enum RowEnd {
 
 /// Ends the row as one nothing was submitted for. A failed write leaves it to the housekeeping.
 pub(super) async fn not_run(api: &StatementApi, owner: &Owner, id: Uuid, why: NotRun) {
-    let _ = statements::not_run(&api.store, owner, id, why, api.clock.now()).await;
+    let saved = statements::not_run(&api.store, owner, id, why, api.clock.now()).await;
+    lost::unless_saved(id, saved);
 }
 
 /// Ends a row that names no member with `end`. A failed write leaves it to the housekeeping.
 pub(super) async fn end_unsubmitted(api: &StatementApi, owner: &Owner, id: Uuid, end: &End) {
     let now = api.clock.now();
-    let _ = statements::end_pending(&api.store, owner, id, end, now, Unsubmitted::Only).await;
+    let saved = statements::end_pending(&api.store, owner, id, end, now, Unsubmitted::Only).await;
+    lost::unless_saved(id, saved);
 }
 
 /// The answer when the compute was stopped while the row waited for it.

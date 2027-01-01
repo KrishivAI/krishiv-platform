@@ -41,10 +41,12 @@ krishiv-platform-ext = { workspace = true }
 krishiv-platform-http = { workspace = true }
 krishiv-platform-identity = { workspace = true }
 krishiv-platform-jobs = { workspace = true }
+krishiv-platform-loads = { workspace = true }
 krishiv-platform-mcp = { workspace = true }
 krishiv-platform-git = { workspace = true }
 krishiv-platform-kernel-relay = { workspace = true }
 krishiv-platform-notebooks = { workspace = true }
+krishiv-platform-mail = { workspace = true }
 krishiv-platform-outbound = { workspace = true }
 krishiv-platform-pipelines = { workspace = true }
 krishiv-platform-projects = { workspace = true }

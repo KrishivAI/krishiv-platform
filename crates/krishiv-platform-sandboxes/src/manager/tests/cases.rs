@@ -29,7 +29,9 @@ use krishiv_sandbox_protocol::{End, FileNameError, UserState};
 use uuid::Uuid;
 use zeroize::Zeroizing;
 
-use super::fakes::{FakeAgents, FakeBackend, FakeIdentities, FakeSettings, Object, World, running};
+use super::fakes::{
+    FakeAgents, FakeBackend, FakeIdentities, FakeResults, FakeSettings, Object, World, running,
+};
 use crate::credential::ControlKey;
 use crate::manager::{Config, Manager, Parts, invalid};
 use crate::network::WorkspaceNetwork;
@@ -39,6 +41,8 @@ use crate::store::{self, SessionLimits};
 
 mod api;
 mod backends;
+mod files;
+mod output;
 mod revocations;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -78,12 +82,17 @@ impl Bench {
 
     /// A manager of an install whose user code reaches `endpoints`.
     fn manager_with(&self, endpoints: Vec<InCellEndpoint>) -> Manager {
-        Manager::new(Parts {
+        Manager::new(self.parts(endpoints))
+    }
+
+    fn parts(&self, endpoints: Vec<InCellEndpoint>) -> Parts {
+        Parts {
             store: self.db.store.clone(),
             backends: vec![Arc::new(FakeBackend(self.world.clone()))],
             agents: Arc::new(FakeAgents(self.world.clone())),
             identities: Arc::new(FakeIdentities(self.world.clone())),
             settings: Arc::new(FakeSettings(self.world.clone())),
+            results: Some(Arc::new(FakeResults(self.world.clone()))),
             clock: self.clock.clone(),
             metrics: self.metrics.clone(),
             control_key: ControlKey::new(&Zeroizing::new([7; 32])),
@@ -99,7 +108,7 @@ impl Bench {
                 git_endpoints: Vec::new(),
                 default_image: None,
             },
-        })
+        }
     }
 
     fn now(&self) -> Timestamp {
@@ -138,6 +147,8 @@ impl Bench {
             env: BTreeMap::new(),
             mounts: Vec::new(),
             secret_files: BTreeMap::new(),
+            files: BTreeMap::new(),
+            results: Vec::new(),
             deadline: Some(Duration::from_secs(600)),
         }
     }
@@ -1151,6 +1162,8 @@ async fn a_sandbox_that_a_restore_ended_lives_until_the_hold_ends() -> TestResul
     let bench = Bench::new().await?;
     let manager = bench.manager();
     let key = bench.start(&manager, bench.task()).await?;
+    bench.world.state().printed = vec!["after the backup"];
+    bench.world.said();
     bench.db.hold(bench.now()).await?;
     // What the restore rule of `sandboxes` writes.
     let mut admin = bench.db.connect_admin().await?;
@@ -1172,6 +1185,9 @@ async fn a_sandbox_that_a_restore_ended_lives_until_the_hold_ends() -> TestResul
     bench.advance(60);
     assert_eq!(pass(&manager).await?, 1);
     assert!(bench.world.state().objects.is_empty());
+    // The log its run has now is of the time before the backup.
+    assert!(bench.world.state().log.is_empty());
+    assert!(!bench.world.said().contains(&"stop".to_owned()));
     Ok(())
 }
 

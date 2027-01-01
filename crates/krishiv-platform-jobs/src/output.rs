@@ -26,7 +26,7 @@ use serde_json::Value;
 use sqlx::Row;
 use uuid::Uuid;
 
-use crate::jobs::{WORKSPACE_USE, internal, signed_in, sql_error, workspace_of};
+use crate::jobs::{WORKSPACE_USE, signed_in, sql_error, workspace_of};
 use crate::logs::{LogsQuery, RunLogs, STORE_WITHIN, log_store_error, unavailable};
 use crate::model::AttemptState;
 use crate::scheduler::Holder;
@@ -213,7 +213,7 @@ impl RunLogs {
             .map_err(log_store_error)?;
         body.map(|b| serde_json::from_slice(&b))
             .transpose()
-            .map_err(|_| internal("a stored output does not read"))
+            .map_err(crate::errors::bad_json("a stored output does not read"))
     }
 
     async fn asked(&self, key: &LogKey) -> Result<Asked, ApiError> {
@@ -246,7 +246,7 @@ impl RunLogs {
         let version: Uuid = row.try_get("job_version_id").map_err(sql_error)?;
         let definition = crate::outcome::definition(&mut tx, &key.holder, version)
             .await
-            .map_err(|_| internal("an attempt's definition does not read"))?;
+            .map_err(store_error)?;
         tx.rollback().await.map_err(store_error)?;
         Ok(Asked {
             run_as: row.try_get("run_as_principal").map_err(sql_error)?,

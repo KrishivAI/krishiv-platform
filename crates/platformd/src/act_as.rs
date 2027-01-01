@@ -39,6 +39,10 @@
 //! the member that holds it. It only reads. It counts until the check ends, or until its time is over when the program
 //! that ran it stopped.
 //!
+//! The layer also says which work the call is for ([`CalledFor`]), so that the audit record of a write names the compute
+//! and the statement or the job's run. On the `member_token` path that is known only while the principal has one piece of
+//! work open on the member; with more, the record names the compute alone.
+//!
 //! The header is read **only** here: the public listener's authenticator never looks at it.
 //!
 //! **The foreign catalogs' routes** ([`foreign_internal`]) take the same callers by the same rules, and get a [`Reader`]
@@ -59,13 +63,16 @@ use krishiv_platform_api::internal::{InternalCaller, TokenKind};
 use krishiv_platform_api::{Caller, CapScope, HttpError, TokenCap};
 use krishiv_platform_catalog::api::browse::compute::{self, ForeignReads};
 use krishiv_platform_catalog::connections::reads::Reader;
+use krishiv_platform_catalog::iceberg::cap::{CalledFor, OpenWork};
 use krishiv_platform_catalog::iceberg::error::IcebergError;
 use krishiv_platform_catalog::iceberg::metric_views;
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, routes};
 use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_store::Store;
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, JobId, PlatformId as _, RunId, StatementId,
+};
 use uuid::Uuid;
 
 use crate::pipeline_runs::made_us;
@@ -135,15 +142,16 @@ fn refusal(error: &IcebergError) -> ApiError {
 /// The layer: refuses (through the routes' own answer, so a `5xx` writes its cause under the support id and the
 /// request-id header is set), or puts the acting principal in the request.
 async fn act_as(State(state): State<IcebergState>, mut request: Request, next: Next) -> Response {
-    match acting(
+    match decided(
         &state.store,
         request.extensions().get::<InternalCaller>(),
         request.headers(),
     )
     .await
     {
-        Ok((caller, cap)) => {
+        Ok((caller, cap, called_for)) => {
             let extensions = request.extensions_mut();
+            extensions.insert(called_for);
             extensions.insert(caller);
             extensions.insert(cap);
             next.run(request).await
@@ -152,12 +160,43 @@ async fn act_as(State(state): State<IcebergState>, mut request: Request, next: N
     }
 }
 
-/// The caller a compute-internal request acts as, with its cap.
-async fn acting(
+/// The open work of a principal on a member, over all of it.
+#[derive(sqlx::FromRow)]
+struct Open {
+    /// Whether some of it may write; NULL when none is open.
+    writes: Option<bool>,
+    /// How many pieces of work it is; the parallel tasks of one run are one.
+    pieces: i64,
+    /// The statement, when a piece of it is one.
+    statement: Option<Uuid>,
+    /// The job and the run, when a piece of it is one.
+    job: Option<Uuid>,
+    run: Option<Uuid>,
+}
+
+impl Open {
+    /// The work a call is for, when it can be only one.
+    fn only(&self) -> Option<OpenWork> {
+        if self.pieces != 1 {
+            return None;
+        }
+        match (self.statement, self.job, self.run) {
+            (Some(id), _, _) => Some(OpenWork::Statement(StatementId::from_uuid(id))),
+            (None, Some(job), Some(run)) => Some(OpenWork::Run {
+                job: JobId::from_uuid(job),
+                run: RunId::from_uuid(run),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// The caller a compute-internal request acts as, with its cap and the work it is for.
+async fn decided(
     store: &Store,
     internal: Option<&InternalCaller>,
     headers: &HeaderMap,
-) -> Result<(Caller, TokenCap), IcebergError> {
+) -> Result<(Caller, TokenCap, CalledFor), IcebergError> {
     let held = holder(store, internal, headers).await?;
     let writes = held
         .writes
@@ -170,7 +209,7 @@ async fn acting(
         },
         workspaces: Arc::from([held.reader.workspace]),
     };
-    Ok((held.caller, cap))
+    Ok((held.caller, cap, held.called_for))
 }
 
 /// Whom a member's token acts for.
@@ -179,6 +218,8 @@ struct Holder {
     reader: Reader,
     /// Whether the principal's open work on the member may write; `None` when it has none open.
     writes: Option<bool>,
+    /// The compute and the work the call is for.
+    called_for: CalledFor,
 }
 
 /// Whom a compute-internal request acts for, whether or not the work is open still.
@@ -196,16 +237,21 @@ async fn holder(
     let mut tx = store.workspace(token.org_id, token.workspace_id).await?;
     // The path is the member row's (fixed when it started). No row (a member a test or an older store names
     // without one) keeps today's check, which a statement token never passes.
-    let path: Option<String> = sqlx::query_scalar(
-        "SELECT act_as_path FROM compute_members WHERE id = $1 AND workspace_id = $2",
+    let member: Option<(String, Uuid)> = sqlx::query_as(
+        "SELECT act_as_path, compute_id FROM compute_members WHERE id = $1 AND workspace_id = $2",
     )
     .bind(token.holder_id)
     .bind(token.workspace_id)
     .fetch_optional(&mut *tx)
     .await?;
-    let statement_path = path.as_deref() == Some(ActAsPath::Statement.as_str());
-    // The principal, and whether one of its open statements here may write (no row: none is open).
-    let (principal, writes): (Uuid, Option<bool>) = match (token.kind, statement_path) {
+    let statement_path = member
+        .as_ref()
+        .is_some_and(|(path, _)| path == ActAsPath::Statement.as_str());
+    // The principal, whether some of its open work here may write (`None`: none is open), and the work.
+    let (principal, writes, work): (Uuid, Option<bool>, Option<OpenWork>) = match (
+        token.kind,
+        statement_path,
+    ) {
         (TokenKind::Statement, true) => {
             if headers.contains_key(ACT_AS_USER) {
                 return Err(IcebergError::PrincipalRequired(
@@ -228,23 +274,28 @@ async fn holder(
             .bind(token.workspace_id)
             .fetch_optional(&mut *tx)
             .await?;
-            (claim.principal_id, writes)
+            let statement = OpenWork::Statement(StatementId::from_uuid(claim.statement_id));
+            (claim.principal_id, writes, Some(statement))
         }
         (TokenKind::Compute, false) => {
             let principal = principal(headers)?;
-            // NULL: no open work. Else whether some of it may write (a row's member and mode are written together).
-            let writes = sqlx::query_scalar(concat!(
-                "SELECT bool_or(writes) FROM ( \
-                     SELECT writes FROM console_statements WHERE member_id = $1 AND owner_principal = $2 \
+            // A row's member and mode are written together.
+            let open: Open = sqlx::query_as(concat!(
+                "SELECT bool_or(writes) AS writes, count(DISTINCT coalesce(run, id)) AS pieces, \
+                 (array_agg(id) FILTER (WHERE kind = 'statement'))[1] AS statement, \
+                 (array_agg(job) FILTER (WHERE job IS NOT NULL))[1] AS job, \
+                 (array_agg(run) FILTER (WHERE run IS NOT NULL))[1] AS run FROM ( \
+                     SELECT writes, 'statement' AS kind, id, NULL::uuid AS job, NULL::uuid AS run \
+                     FROM console_statements WHERE member_id = $1 AND owner_principal = $2 \
                      AND workspace_id = $3 AND ",
                 open_statement!(),
                 " UNION ALL \
-                     SELECT true FROM task_attempts a JOIN runs r \
+                     SELECT true, 'run', NULL, r.job_id, r.id FROM task_attempts a JOIN runs r \
                      ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
                      WHERE a.engine_member_id = $1 AND r.run_as_principal = $2 AND a.workspace_id = $3 \
                      AND a.state = 'running' AND a.session_closed_at IS NULL \
                      UNION ALL \
-                     SELECT true FROM updates u JOIN runs r \
+                     SELECT true, 'run', NULL, r.job_id, r.id FROM updates u JOIN runs r \
                      ON r.org_id = u.org_id AND r.workspace_id = u.workspace_id AND r.id = u.job_run_id \
                      JOIN compute_members m \
                      ON m.org_id = r.org_id AND m.workspace_id = r.workspace_id AND m.compute_id = r.compute_id \
@@ -254,7 +305,7 @@ async fn holder(
                 made_us!("m."),
                 ") \
                      UNION ALL \
-                     SELECT false FROM pipeline_checks \
+                     SELECT false, 'check', id, NULL, NULL FROM pipeline_checks \
                      WHERE member_id = $1 AND principal = $2 AND workspace_id = $3 AND expires_at > now() \
                  ) open"
             ))
@@ -263,7 +314,7 @@ async fn holder(
             .bind(token.workspace_id)
             .fetch_one(&mut *tx)
             .await?;
-            (principal, writes)
+            (principal, open.writes, open.only())
         }
         (TokenKind::Compute, true) => {
             return Err(IcebergError::PrincipalRequired(
@@ -288,6 +339,10 @@ async fn holder(
             workspace: token.workspace_id,
         },
         writes,
+        called_for: CalledFor {
+            compute: member.map(|(_, id)| ComputeId::from_uuid(id)),
+            work,
+        },
     })
 }
 
@@ -561,6 +616,16 @@ mod tests {
         })
     }
 
+    /// [`decided`] without the work.
+    async fn acting(
+        store: &Store,
+        internal: Option<&InternalCaller>,
+        headers: &HeaderMap,
+    ) -> Result<(Caller, TokenCap), IcebergError> {
+        let (caller, cap, _) = decided(store, internal, headers).await?;
+        Ok((caller, cap))
+    }
+
     fn refused(result: &Result<(Caller, TokenCap), IcebergError>) -> bool {
         matches!(result, Err(IcebergError::PrincipalRequired(_)))
     }
@@ -675,6 +740,103 @@ mod tests {
             assert_eq!(acting.org_id, w.org);
             assert_eq!(&*cap.workspaces, &[w.ws]);
         }
+        Ok(())
+    }
+
+    /// A run of job `job` with a running attempt of each of `tasks` on the world's member.
+    async fn run_of(
+        w: &World,
+        job: Uuid,
+        tasks: &[&str],
+    ) -> Result<Uuid, Box<dyn std::error::Error>> {
+        let run = Uuid::new_v4();
+        let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+        sqlx::query(
+            "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+             run_as_principal) VALUES ($1, $2, $3, $4, 'j', $4, 'running', 'manual', $5)",
+        )
+        .bind(w.org)
+        .bind(w.ws)
+        .bind(run)
+        .bind(job)
+        .bind(w.asha)
+        .execute(&mut *tx)
+        .await?;
+        for task in tasks {
+            sqlx::query(
+                "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, \
+                 task_kind, job_version_id, engine_session_id, engine_server_session_id, engine_member_id) \
+                 VALUES ($1, $2, $3, $4, 0, 1, 'running', 'sql', $5, gen_random_uuid(), 's', $6)",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .bind(run)
+            .bind(*task)
+            .bind(job)
+            .bind(w.member)
+            .execute(&mut *tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(run)
+    }
+
+    /// The audit record names the statement or the run only when nothing else of the principal is open there.
+    #[tokio::test]
+    async fn a_call_names_its_work_only_when_it_can_be_no_other()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let called_for = async |w: &World| {
+            let caller = token(w, TokenKind::Compute, w.member);
+            decided(&w.db.store, Some(&caller), &headers(&[&w.asha.to_string()]))
+                .await
+                .map(|(_, _, called_for)| called_for)
+        };
+        // A statement, on a member without a row and then with one.
+        let w = world(&[("running", Uuid::new_v4())]).await?;
+        let statement = OpenWork::Statement(StatementId::from_uuid(statement_id(&w, 0).await?));
+        let mut expected = CalledFor {
+            compute: None,
+            work: Some(statement),
+        };
+        assert_eq!(called_for(&w).await?, expected);
+        member_row(&w, w.member, "member_token").await?;
+        expected.compute = Some(ComputeId::from_uuid(w.compute));
+        assert_eq!(called_for(&w).await?, expected);
+        // A run beside it: the catalog cannot tell the two apart.
+        run_of(&w, Uuid::new_v4(), &["a"]).await?;
+        expected.work = None;
+        assert_eq!(called_for(&w).await?, expected);
+
+        // Two tasks of one run are one piece of work, two runs of one job are not.
+        let w = world(&[]).await?;
+        member_row(&w, w.member, "member_token").await?;
+        let job = Uuid::new_v4();
+        let run = run_of(&w, job, &["a", "b"]).await?;
+        let mut expected = CalledFor {
+            compute: Some(ComputeId::from_uuid(w.compute)),
+            work: Some(OpenWork::Run {
+                job: JobId::from_uuid(job),
+                run: RunId::from_uuid(run),
+            }),
+        };
+        assert_eq!(called_for(&w).await?, expected);
+        run_of(&w, job, &["a"]).await?;
+        expected.work = None;
+        assert_eq!(called_for(&w).await?, expected);
+
+        // A statement token names its statement, whatever else is open.
+        let w = world(&[("running", Uuid::new_v4()), ("running", Uuid::new_v4())]).await?;
+        member_row(&w, w.member, "statement").await?;
+        let first = statement_id(&w, 0).await?;
+        let caller = statement_token(&w, w.member, first, w.asha);
+        let (_, _, named) = decided(&w.db.store, Some(&caller), &HeaderMap::new()).await?;
+        assert_eq!(
+            named,
+            CalledFor {
+                compute: Some(ComputeId::from_uuid(w.compute)),
+                work: Some(OpenWork::Statement(StatementId::from_uuid(first))),
+            }
+        );
         Ok(())
     }
 

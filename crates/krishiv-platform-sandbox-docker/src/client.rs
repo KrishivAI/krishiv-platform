@@ -5,11 +5,11 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, Ipv4Addr};
+use std::ops::ControlFlow;
 use std::path::Path;
 use std::pin::pin;
 
 use bollard::Docker;
-use bollard::container::LogOutput;
 use bollard::errors::Error as BollardError;
 use bollard::models::{
     ContainerCreateBody, ContainerInspectResponse, ContainerStateStatusEnum,
@@ -43,7 +43,7 @@ const CALL_TIMEOUT_SECS: u64 = 30;
 /// The most processes and threads in one sandbox.
 const PROCESSES: i64 = 4096;
 
-/// What the engine keeps of the agent's own output. The output of user code never goes there.
+/// What the engine keeps of a container's output: the size of a file and how many of them.
 const LOG_SIZE: &str = "16m";
 const LOG_FILES: &str = "2";
 
@@ -416,15 +416,32 @@ impl Engine for BollardEngine {
         let mut lines = self.docker.logs(name, Some(options));
         let mut output = Vec::new();
         while let Some(line) = lines.next().await {
-            let (LogOutput::StdErr { message }
-            | LogOutput::StdOut { message }
-            | LogOutput::StdIn { message }
-            | LogOutput::Console { message }) = line.map_err(|e| map(&e))?;
-            output.extend_from_slice(&message);
+            output.extend_from_slice(&line.map_err(|e| map(&e))?.into_bytes());
             let over = output.len().saturating_sub(limit);
             output.drain(..over);
         }
         Ok(String::from_utf8_lossy(&output).trim().to_owned())
+    }
+
+    async fn log(
+        &self,
+        name: &str,
+        since: i32,
+        take: &mut (dyn FnMut(&[u8]) -> ControlFlow<()> + Send),
+    ) -> Result<(), EngineError> {
+        let options = LogsOptionsBuilder::new()
+            .stdout(true)
+            .stderr(true)
+            .timestamps(true)
+            .since(since)
+            .build();
+        let mut entries = self.docker.logs(name, Some(options));
+        while let Some(entry) = entries.next().await {
+            if take(&entry.map_err(|e| map(&e))?.into_bytes()).is_break() {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 

@@ -740,7 +740,8 @@ impl Jobs {
                 fire_match: found.fire_match,
                 estimate: estimate(tx, row.id, runs, asked.max_concurrency).await?,
             };
-            let value = serde_json::to_value(plan).map_err(|_| internal("a plan is not JSON"))?;
+            let value = serde_json::to_value(plan)
+                .map_err(crate::errors::bad_json("a plan is not JSON"))?;
             let answer = StoredAnswer::new(StatusCode::OK, value);
             idempotency::store_answer(tx, reservation, &answer).await?;
             return Ok(answer);
@@ -820,8 +821,8 @@ impl Jobs {
             "/api/v1/w/{}/backfills/{backfill_id}",
             krishiv_platform_types::WorkspaceId::from_uuid(ws)
         );
-        let value =
-            serde_json::to_value(operation).map_err(|_| internal("an operation is not JSON"))?;
+        let value = serde_json::to_value(operation)
+            .map_err(crate::errors::bad_json("an operation is not JSON"))?;
         let answer = StoredAnswer::new(StatusCode::ACCEPTED, value).location(location);
         idempotency::store_answer(tx, reservation, &answer).await?;
         Ok(answer)
@@ -1045,7 +1046,8 @@ impl Jobs {
             }
         }
         let found = read(tx, id).await?.ok_or_else(not_found)?;
-        let value = serde_json::to_value(found).map_err(|_| internal("a backfill is not JSON"))?;
+        let value = serde_json::to_value(found)
+            .map_err(crate::errors::bad_json("a backfill is not JSON"))?;
         let answer = StoredAnswer::new(StatusCode::OK, value);
         idempotency::store_answer(tx, reservation, &answer).await?;
         Ok((answer, ends))

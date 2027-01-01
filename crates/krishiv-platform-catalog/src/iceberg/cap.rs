@@ -20,11 +20,37 @@ use std::sync::Arc;
 
 use krishiv_platform_api::{CallerToken, CapScope, TokenCap};
 use krishiv_platform_store::records::audit::Client;
+use krishiv_platform_types::{ComputeId, JobId, RunId, StatementId};
 use uuid::Uuid;
 
 use crate::iceberg::gate::Verb;
 
-/// How a request was sent, for its audit records: the client, the address it came from and its user agent.
+/// The work of a compute that a call was made for, for its audit records. The layer that decides who a compute's call
+/// acts for puts it in the request; a call of any other client has none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CalledFor {
+    /// The compute that made the call.
+    pub compute: Option<ComputeId>,
+    /// What ran there; `None` when more than one piece of work was open and the call may be of any.
+    pub work: Option<OpenWork>,
+}
+
+/// One piece of open work on a compute.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenWork {
+    /// A statement.
+    Statement(StatementId),
+    /// A run of a job.
+    Run {
+        /// The job.
+        job: JobId,
+        /// The run.
+        run: RunId,
+    },
+}
+
+/// How a request was sent, for its audit records: the client, the address it came from, its user agent and the work it
+/// was made for.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Sent {
     /// The client the call came through; `None` when the authentication layer named none.
@@ -33,6 +59,8 @@ pub struct Sent {
     pub address: Option<IpAddr>,
     /// The call's `User-Agent`.
     pub user_agent: Option<Arc<str>>,
+    /// The work of a compute that the call was made for.
+    pub called_for: Option<CalledFor>,
 }
 
 /// The cap of one request, and the token it came with (both `None` for a caller with its holder's grants), with how

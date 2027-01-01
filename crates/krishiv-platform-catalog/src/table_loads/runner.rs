@@ -58,7 +58,8 @@ pub trait LoadSeat: Send + 'static {
 /// What an engine is asked to do.
 #[derive(Debug, Clone)]
 pub struct EngineLoad {
-    /// The load's operation; its statement has the same id, and so has an append's idempotency key.
+    /// The load's operation, or an id made for the load when it has none; its statement has the same id, and so has
+    /// an append's idempotency key.
     pub operation_id: Uuid,
     /// The file on this machine.
     pub file: String,
@@ -88,6 +89,17 @@ pub enum EngineStep {
         table: [String; 3],
         /// The columns.
         columns: Vec<Column>,
+    },
+    /// Writes the file to a table in one commit, under a key of the caller's own.
+    Write {
+        /// The catalog, the schema and the table.
+        table: [String; 3],
+        /// The columns.
+        columns: Vec<Column>,
+        /// The idempotency key: a table takes it once.
+        key: String,
+        /// The file's rows take the place of all rows of the table.
+        replace: bool,
     },
 }
 

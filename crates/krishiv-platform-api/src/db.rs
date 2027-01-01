@@ -104,6 +104,26 @@ pub fn database_cause(error: &sqlx::Error) -> Cause {
     }
 }
 
+/// What a JSON failure was and where, without the parser's text, which can quote a value (`JSON: ` and the kind). A
+/// value read from a tree has no place in a text, so its cause names none.
+#[must_use]
+pub fn json_cause(error: &serde_json::Error) -> Cause {
+    let cause = Cause::new("JSON: ").words(match error.classify() {
+        serde_json::error::Category::Io => "i/o",
+        serde_json::error::Category::Syntax => "a syntax error",
+        serde_json::error::Category::Data => "a value of the wrong shape",
+        serde_json::error::Category::Eof => "the text ends early",
+    });
+    if error.line() == 0 {
+        return cause;
+    }
+    cause
+        .words(" at line ")
+        .number(error.line())
+        .words(" column ")
+        .number(error.column())
+}
+
 /// A refusal of a statement.
 pub(crate) fn sql_error(error: sqlx::Error) -> ApiError {
     store_error(StoreError::from(error))
@@ -145,6 +165,32 @@ mod tests {
     use sqlx::error::{DatabaseError, ErrorKind};
 
     use super::*;
+
+    #[test]
+    fn a_json_cause_says_the_kind_and_the_place_and_no_value() {
+        let of = |text: &str| {
+            serde_json::from_str::<u32>(text)
+                .err()
+                .map(|e| json_cause(&e).as_str().to_owned())
+        };
+        assert_eq!(
+            of("\"hunter2\"").as_deref(),
+            Some("JSON: a value of the wrong shape at line 1 column 9")
+        );
+        assert_eq!(
+            of("\n[").as_deref(),
+            Some("JSON: a value of the wrong shape at line 2 column 0")
+        );
+        assert_eq!(
+            of("").as_deref(),
+            Some("JSON: the text ends early at line 1 column 0")
+        );
+        let tree = serde_json::from_value::<u32>(serde_json::Value::from("hunter2"));
+        assert_eq!(
+            tree.err().map(|e| json_cause(&e).as_str().to_owned()),
+            Some("JSON: a value of the wrong shape".to_owned())
+        );
+    }
 
     /// A refusal whose message quotes a value, as the database's own do.
     #[derive(Debug)]

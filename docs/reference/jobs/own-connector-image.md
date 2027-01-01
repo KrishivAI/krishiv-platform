@@ -7,7 +7,7 @@ To load from a source the platform has no connector for, you can build an image 
 job's `container` task. It is not an ingest: rows land where your program writes them, and
 the platform does not track its position in the source.
 
-A job with a `container` task cannot be saved yet, so you cannot use this page's steps today (see [Jobs](../../console/jobs.md)).
+Create such a job through the API: the console's job form has no container task yet.
 
 ## The task
 

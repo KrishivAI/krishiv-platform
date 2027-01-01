@@ -15,13 +15,17 @@ use super::config::ServeConfig;
 use super::log;
 use crate::install_authority::InstallAuthority;
 use crate::job_container::{ContainerLaunch, SandboxSlot};
-use crate::job_loops::{Containers, JobLoops};
+use crate::job_loops::{JobLoops, TaskSandboxes};
+use crate::job_python::PythonLaunch;
+use crate::volume_files::VolumeStore;
 
 /// Where a run's tasks write their logs and open their sandboxes.
 pub(super) struct TaskOutlets<'a> {
     pub config: &'a ServeConfig,
     pub logs: Option<Arc<dyn LogStore>>,
     pub sandboxes: &'a SandboxSlot,
+    /// The store of the volumes, where a `python` task's file lies.
+    pub volumes: Option<&'a VolumeStore>,
 }
 
 /// The loops that run the jobs, with the compute loop's settings and an authority; `None` without either.
@@ -43,11 +47,14 @@ pub(super) fn job_loops(
             clock: Arc::clone(clock),
             metrics: Arc::clone(metrics),
             logs: outlets.logs,
-            containers: outlets.config.sandboxes.is_some().then(|| Containers {
-                sandboxes: outlets.sandboxes.clone(),
-                launch: ContainerLaunch::new(&outlets.config.jobs.container_images),
+            sandboxes: outlets.config.sandboxes.is_some().then(|| TaskSandboxes {
+                manager: outlets.sandboxes.clone(),
+                container: ContainerLaunch::new(&outlets.config.jobs.container_images),
+                python: PythonLaunch::new(store, outlets.volumes),
             }),
             pipelines: pipelines.clone(),
+            // Set once the files routes are open.
+            volume_loads: None,
         }),
         None => {
             log("job_loops", "not started: a run stays queued");

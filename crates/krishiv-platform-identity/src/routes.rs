@@ -45,6 +45,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::auth::{self, KeySet, PasswordSignIn, Setup, SetupLink, SignIn, SignInState};
+use crate::authority::AuthorityError;
 use crate::compute_token::{ComputeRun, SignerSlot};
 use crate::credential::passkey::Party as PasskeyParty;
 use crate::credential::password as pw;
@@ -52,6 +53,7 @@ use crate::credential::totp::SeedSealer;
 use crate::exchange_keys::{ExchangeKeys, NoExchangeKeys};
 use crate::oidc_callback;
 use crate::oidc_sign_in::{self, NoOidcClient, OidcClient};
+use crate::org_mail::OrgMailer;
 use crate::session::{self, Origin, Stage};
 use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
 use crate::sign_in::{self, Outcome, SignInError};
@@ -90,6 +92,7 @@ pub struct AuthApi {
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
     seed_sealer: Option<Arc<dyn SeedSealer>>,
+    mailer: Option<Arc<OrgMailer>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
     catalog: Option<Arc<dyn CatalogNames>>,
     mcp_signer: McpSigner,
@@ -121,6 +124,7 @@ impl AuthApi {
             clock: Arc::new(SystemClock),
             passkeys: None,
             seed_sealer: None,
+            mailer: None,
             setup_compute: None,
             catalog: None,
             mcp_signer: McpSigner::default(),
@@ -224,6 +228,14 @@ impl AuthApi {
     #[must_use]
     pub fn with_seed_sealer(mut self, sealer: Arc<dyn SeedSealer>) -> Self {
         self.seed_sealer = Some(sealer);
+        self
+    }
+
+    /// The same state with what sends the organization's emails; without it the mail server's routes answer `503`
+    /// and an invitation is only a link.
+    #[must_use]
+    pub fn with_mailer(mut self, mailer: OrgMailer) -> Self {
+        self.mailer = Some(Arc::new(mailer));
         self
     }
 
@@ -392,6 +404,11 @@ impl AuthApi {
         self.seed_sealer.as_deref()
     }
 
+    /// What sends the organization's emails.
+    pub(crate) fn mailer(&self) -> Option<&OrgMailer> {
+        self.mailer.as_deref()
+    }
+
     /// The passkey relying party, when the install has one.
     pub(crate) fn passkeys(&self) -> Option<&PasskeyParty> {
         self.passkeys.as_deref()
@@ -486,7 +503,9 @@ async fn keys(State(api): State<AuthApi>) -> Result<ApiJson<KeySet>, HttpError> 
         .iter()
         .map(|(kid, public_key)| signer::jwk(kid, public_key))
         .collect::<Result<Vec<_>, _>>()
-        .map_err(|_| internal("a `platform` row of signing_keys is no P-256 public key"))?;
+        .map_err(not_signed(
+            "a `platform` row of signing_keys is no P-256 public key",
+        ))?;
     Ok(ApiJson(KeySet { keys }))
 }
 
@@ -574,7 +593,7 @@ async fn setup(
         &origin,
     )
     .await
-    .map_err(|_| internal("the session did not open"))?;
+    .map_err(crate::own::credential_failure)?;
 
     let person = PersonId::from_uuid(redeemed.principal_id).to_string();
     let org = OrgId::from_uuid(redeemed.org_id).to_string();
@@ -995,6 +1014,22 @@ pub(crate) fn store_failure(error: &StoreError) -> HttpError {
     } else {
         internal(krishiv_platform_api::store_cause(error))
     }
+}
+
+/// [`internal`] for a value that is not the JSON it must be: `what`, and the serializer's cause after it.
+pub(crate) fn bad_json(what: &'static str) -> impl Fn(serde_json::Error) -> HttpError {
+    move |e| {
+        internal(
+            Cause::new(what)
+                .words(": ")
+                .cause(&krishiv_platform_api::json_cause(&e)),
+        )
+    }
+}
+
+/// [`internal`] for a key or a token that could not be made: `what`, and the authority's cause after it.
+pub(crate) fn not_signed(what: &'static str) -> impl Fn(AuthorityError) -> HttpError {
+    move |e| internal(Cause::new(what).words(": ").cause(&e.cause()))
 }
 
 pub(crate) fn internal(cause: impl Into<Cause>) -> HttpError {

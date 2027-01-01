@@ -48,6 +48,7 @@ fn another_sandboxs_name_is_refused() {
     connection.send(&DataRequest::Open(OpenData {
         version: VERSION,
         sandbox: "sbx_other".to_owned(),
+        control: None,
     }));
     refused(connection.next(), RefusalCode::NotAllowed);
 }

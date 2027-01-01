@@ -13,17 +13,35 @@ use uuid::Uuid;
 use crate::dispatch::Claim;
 use crate::executor::Executor;
 
+/// One version of one file of a volume.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileVersion {
+    /// The file's id.
+    pub id: Uuid,
+    /// The version's name.
+    pub version: String,
+}
+
+/// A load that was issued, with the file version it reads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Issued {
+    /// The load.
+    pub load: Load,
+    /// What it reads; `None` for a load from a connection.
+    pub file: Option<FileVersion>,
+}
+
 /// Every issued load of the stream, oldest first.
 pub async fn issued(
     executor: &Executor<'_>,
     claim: &Claim,
     table: Uuid,
     source: &SourceKey,
-) -> Result<Vec<Load>, StoreError> {
+) -> Result<Vec<Issued>, StoreError> {
     let mut tx = executor.begin(claim).await?;
     let rows = sqlx::query(
-        "SELECT number, mode, cursor_column, from_position, to_position, replaces, run_id, base_snapshot \
-         FROM ingest_loads WHERE org_id = $1 AND workspace_id = $2 AND table_id = $3 AND connection_id = $4 \
+        "SELECT number, mode, cursor_column, from_position, to_position, replaces, run_id, base_snapshot, \
+         file_id, file_version FROM ingest_loads WHERE org_id = $1 AND workspace_id = $2 AND table_id = $3 AND connection_id = $4 \
          AND remote = $5 ORDER BY number",
     )
     .bind(claim.holder.org_id)
@@ -34,7 +52,7 @@ pub async fn issued(
     .fetch_all(&mut *tx)
     .await?;
     tx.commit().await?;
-    rows.iter().map(load).collect()
+    rows.iter().map(issued_load).collect()
 }
 
 /// Writes the row of a new load. False, and nothing written, if the claim no longer holds its attempt or the stream
@@ -45,6 +63,7 @@ pub async fn issue(
     table: Uuid,
     source: &SourceKey,
     new: &Load,
+    file: Option<&FileVersion>,
 ) -> Result<bool, StoreError> {
     let number = i64::try_from(new.number).map_err(decode)?;
     let mut tx = executor.begin(claim).await?;
@@ -53,8 +72,8 @@ pub async fn issue(
     }
     let written = sqlx::query(
         "INSERT INTO ingest_loads (org_id, workspace_id, table_id, connection_id, remote, number, mode, \
-         cursor_column, from_position, to_position, replaces, run_id, base_snapshot) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) ON CONFLICT DO NOTHING",
+         cursor_column, from_position, to_position, replaces, run_id, base_snapshot, file_id, file_version) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15) ON CONFLICT DO NOTHING",
     )
     .bind(claim.holder.org_id)
     .bind(claim.holder.workspace_id)
@@ -69,11 +88,24 @@ pub async fn issue(
     .bind(new.range.replace)
     .bind(new.run)
     .bind(new.base)
+    .bind(file.map(|f| f.id))
+    .bind(file.map(|f| f.version.as_str()))
     .execute(&mut *tx)
     .await?
     .rows_affected();
     tx.commit().await?;
     Ok(written == 1)
+}
+
+fn issued_load(row: &PgRow) -> Result<Issued, StoreError> {
+    let id: Option<Uuid> = row.try_get("file_id")?;
+    let version: Option<String> = row.try_get("file_version")?;
+    Ok(Issued {
+        load: load(row)?,
+        file: id
+            .zip(version)
+            .map(|(id, version)| FileVersion { id, version }),
+    })
 }
 
 fn load(row: &PgRow) -> Result<Load, StoreError> {

@@ -932,17 +932,7 @@ impl Failure for sqlx::Error {
 
 impl Failure for serde_json::Error {
     fn cause(&self) -> Cause {
-        Cause::new("JSON: ")
-            .words(match self.classify() {
-                serde_json::error::Category::Io => "i/o",
-                serde_json::error::Category::Syntax => "a syntax error",
-                serde_json::error::Category::Data => "a value of the wrong shape",
-                serde_json::error::Category::Eof => "the text ends early",
-            })
-            .words(" at line ")
-            .number(self.line())
-            .words(" column ")
-            .number(self.column())
+        krishiv_platform_api::json_cause(self)
     }
 }
 

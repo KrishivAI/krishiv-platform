@@ -71,6 +71,7 @@ use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
 mod history;
+mod ingest_writes;
 mod job_loops;
 mod load_route;
 mod loads;

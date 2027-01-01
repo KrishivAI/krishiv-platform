@@ -159,10 +159,10 @@ fn bad_tags(problems: &[Problem]) -> ApiError {
 
 /// The tags as the column holds them.
 pub(crate) fn stored(tags: &Tags) -> Result<String, ApiError> {
-    serde_json::to_string(tags).map_err(|_| crate::jobs::internal("cost tags do not serialize"))
+    serde_json::to_string(tags).map_err(crate::errors::bad_json("cost tags do not serialize"))
 }
 
 /// The tags of a column's text.
 pub(crate) fn read(text: &str) -> Result<BTreeMap<String, String>, ApiError> {
-    serde_json::from_str(text).map_err(|_| crate::jobs::internal("stored cost tags do not read"))
+    serde_json::from_str(text).map_err(crate::errors::bad_json("stored cost tags do not read"))
 }

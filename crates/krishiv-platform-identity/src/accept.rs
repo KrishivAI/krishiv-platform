@@ -155,7 +155,7 @@ impl Accepting<'_> {
             .map_err(|e| field("password", e.to_string(), "The password is refused."))?;
         let phc = password::hash_in_slot(new)
             .await
-            .map_err(|_| internal("the password did not hash"))?;
+            .map_err(crate::own::credential_failure)?;
         let mut tx = self.begin(PASSWORD_METHOD).await?;
         self.locked(&mut tx).await?;
         let used: Option<(Uuid, String)> = sqlx::query_as(
@@ -220,7 +220,7 @@ impl Accepting<'_> {
         }
         let right = password::verify_in_slot(given, phc)
             .await
-            .map_err(|_| internal("the password did not verify"))?;
+            .map_err(crate::own::credential_failure)?;
         if !right {
             self.refused_password(person).await?;
             return Err(field(

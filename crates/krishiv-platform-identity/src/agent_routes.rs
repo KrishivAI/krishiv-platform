@@ -449,7 +449,9 @@ fn sentence(text: &str) -> String {
 
 /// The agent as the JSON body that a repeat of the request gets too.
 fn body_of(agent: &Agent) -> Result<serde_json::Value, HttpError> {
-    serde_json::to_value(agent).map_err(|_| internal("the agent cannot be written as JSON"))
+    serde_json::to_value(agent).map_err(crate::routes::bad_json(
+        "the agent cannot be written as JSON",
+    ))
 }
 
 /// The agent's version as its tag.

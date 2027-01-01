@@ -109,7 +109,7 @@ pub(super) async fn judge(
     if !submitted {
         return Err(stopped());
     }
-    match table::look(state, of, table, operation_id, after).await {
+    match table::look(state, of, table, &operation_id.to_string(), after).await {
         Look::Here => Ok(done),
         // The engine may still be at it.
         Look::Absent | Look::Unsure => {

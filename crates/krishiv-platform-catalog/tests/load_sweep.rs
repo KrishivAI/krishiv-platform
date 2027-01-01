@@ -52,6 +52,29 @@ impl Vol {
         Ok(())
     }
 
+    /// A statement of a job's load, which is no operation.
+    async fn statement(&self, id: Uuid, state: &str) -> TestResult {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        sqlx::query(
+            "WITH c AS (INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, \
+                                              profile, backend, spark_version, owner_principal, created_by) \
+                        VALUES ($1, $2, $3, $3::text, $3::text, translate(substr(md5($3::text), 1, 26), '0189', 'ghij'), \
+                                'shared', 'small', 'sql', 'local', '4.1', $5, $5) RETURNING id) \
+             INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, \
+                                             session_id, operation_id, idempotency_key, request_hash, state, expires_at) \
+             SELECT $1, $2, $3, $5, 'console', id, $3, $3, $3::text, decode(repeat('00', 32), 'hex'), $4, now() FROM c",
+        )
+        .bind(self.org)
+        .bind(self.ws)
+        .bind(id)
+        .bind(state)
+        .bind(self.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     fn sweep(
         &self,
         clock: &Arc<ManualClock>,
@@ -78,7 +101,8 @@ async fn files_of_ended_loads_go_after_an_hour_and_nothing_else_does() -> TestRe
         let apart = Folder::new();
         let local = if together { &store } else { &apart };
         let old = KEEP + SignedDuration::from_mins(5);
-        let [ended, rowless, pending, running] = [
+        let [ended, rowless, pending, running, stated] = [
+            id(&clock, old)?,
             id(&clock, old)?,
             id(&clock, old)?,
             id(&clock, old)?,
@@ -88,8 +112,9 @@ async fn files_of_ended_loads_go_after_an_hour_and_nothing_else_does() -> TestRe
         vol.operation(ended, "succeeded").await?;
         vol.operation(pending, "pending").await?;
         vol.operation(running, "running").await?;
+        vol.statement(stated, "running").await?;
         let above = vol.loads();
-        let all = [ended, rowless, pending, running, young];
+        let all = [ended, rowless, pending, running, stated, young];
         for id in all {
             store.put(&format!("{above}{id}.pin"), b"pin")?;
             local.put(&format!("{above}{id}/file"), b"file")?;

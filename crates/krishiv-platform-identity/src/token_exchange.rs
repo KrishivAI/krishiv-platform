@@ -673,7 +673,7 @@ pub(crate) async fn exchange(
         .map(|(name, value)| (name.as_str(), cut(value)))
         .collect();
     let matched_claims = serde_json::to_string(&matched_claims)
-        .map_err(|_| internal("the matched claims are not JSON"))?;
+        .map_err(crate::routes::bad_json("the matched claims are not JSON"))?;
     let kept: Vec<(&str, String)> = ["jti", "run_id", "pipeline_id"]
         .into_iter()
         .filter_map(|name| claim_text(&claims, name).map(|value| (name, value)))

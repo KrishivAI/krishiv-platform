@@ -37,7 +37,7 @@ use crate::table_loads::StatementLoads;
 
 /// Writes the same file for every load, where the volume store's copy would lie.
 #[derive(Debug)]
-struct OneFile(PathBuf, &'static str);
+pub(super) struct OneFile(pub(super) PathBuf, pub(super) &'static str);
 
 impl SourceFiles for OneFile {
     fn bring<'a>(
@@ -83,7 +83,7 @@ impl AccessCheck for Open {
 }
 
 /// The compute's member as the compute loop records it once its engine answers.
-async fn member_runs(lab: &Lab) -> TestResult {
+pub(super) async fn member_runs(lab: &Lab) -> TestResult {
     let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
     // As a started compute: wanted running, and claimed by the loop.
     sqlx::query("UPDATE computes SET desired_state = 'running' WHERE name_key = 'c1'")
@@ -112,8 +112,8 @@ async fn member_runs(lab: &Lab) -> TestResult {
     Ok(())
 }
 
-/// The route over the lab's catalog, folder and engine, as asha.
-fn route(lab: &Lab, text: &'static str) -> Result<(Router, TableLoads), Box<dyn Error>> {
+/// The statements of the lab's engine.
+pub(super) fn statements(lab: &Lab) -> Result<StatementApi, Box<dyn Error>> {
     let store = lab.db.store.clone();
     let clock = Arc::new(SystemClock);
     let program = lab
@@ -127,12 +127,19 @@ fn route(lab: &Lab, text: &'static str) -> Result<(Router, TableLoads), Box<dyn 
     };
     let engine = ConnectEngine::new(Arc::new(move |_| Ok(tls.clone())), Duration::from_secs(1));
     let access = DecisionStatements::new(store.clone(), clock.clone());
-    let api = StatementApi::new(
-        store.clone(),
+    Ok(StatementApi::new(
+        store,
         Arc::new(access),
         Arc::new(engine),
-        clock.clone(),
-    );
+        clock,
+    ))
+}
+
+/// The route over the lab's catalog, folder and engine, as asha.
+fn route(lab: &Lab, text: &'static str) -> Result<(Router, TableLoads), Box<dyn Error>> {
+    let store = lab.db.store.clone();
+    let clock = Arc::new(SystemClock);
+    let api = statements(lab)?;
     let root = StorageRoot::parse(&format!("file://{}", lab.lake.display()))?;
     let loads = TableLoads::new(
         iceberg_state(store.clone(), Arc::new(ManagedCommits::in_folder(&root)?)),

@@ -325,8 +325,9 @@ async fn create(
         record(&context, tx, &org::SERVICE_PRINCIPAL_CREATE, &made).await?;
         let tag = tag(&made)?;
         let location = location(&made);
-        let body = serde_json::to_value(&made)
-            .map_err(|_| internal("the service principal cannot be written as JSON"))?;
+        let body = serde_json::to_value(&made).map_err(crate::routes::bad_json(
+            "the service principal cannot be written as JSON",
+        ))?;
         let stored = StoredAnswer::new(StatusCode::CREATED, body)
             .location(location)
             .etag(tag.text());

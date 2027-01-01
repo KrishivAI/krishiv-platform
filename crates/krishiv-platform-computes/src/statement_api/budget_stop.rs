@@ -30,8 +30,9 @@ use sqlx::{Acquire as _, Row as _};
 use tokio::task::JoinSet;
 use uuid::Uuid;
 
-use super::engine::{RELEASE_CALL, StatementEngine};
+use super::engine::StatementEngine;
 use super::housekeeping::{end_of, target};
+use super::lost;
 use super::read::{Stop, stop_on_engine};
 use crate::statements::{
     End, HeldOperation, Owner, Unsubmitted, appends_in_scope, end_pending_in, finish_in,
@@ -497,7 +498,7 @@ async fn cancel(
     tx.commit().await?;
     if release {
         // A member that does not answer drops the result by itself.
-        let _ = tokio::time::timeout(RELEASE_CALL, engine.release(&target)).await;
+        lost::release(engine, statement.id, &target).await;
     }
     Ok(if ended { outcome } else { Outcome::Nothing })
 }

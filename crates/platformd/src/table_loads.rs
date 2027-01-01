@@ -113,9 +113,10 @@ impl LoadRunner for StatementLoads {
     }
 }
 
-struct Seat {
-    api: StatementApi,
-    place: LoadPlace,
+/// A caller's place on a compute, for the catalog's loads.
+pub(crate) struct Seat {
+    pub(crate) api: StatementApi,
+    pub(crate) place: LoadPlace,
 }
 
 impl LoadSeat for Seat {
@@ -182,16 +183,36 @@ fn plan(load: &EngineLoad) -> Option<LoadPlan> {
     match &load.step {
         EngineStep::Preview { rows } => Some(load::preview(&source, *rows)),
         EngineStep::Append { table, columns } => {
-            let columns = columns.iter().map(column).collect::<Option<Vec<_>>>()?;
-            let [catalog, schema, table] = table.clone();
-            let table = load::TableName {
-                catalog,
-                schema,
-                table,
-            };
+            let (table, columns) = target(table, columns)?;
             load::append(&source, &columns, &table, &load.operation_id.to_string())
         }
+        EngineStep::Write {
+            table,
+            columns,
+            key,
+            replace,
+        } => {
+            let (table, columns) = target(table, columns)?;
+            if *replace {
+                load::replace(&source, &columns, &table, key)
+            } else {
+                load::append(&source, &columns, &table, key)
+            }
+        }
     }
+}
+
+fn target(
+    [catalog, schema, table]: &[String; 3],
+    columns: &[Column],
+) -> Option<(load::TableName, Vec<load::LoadColumn>)> {
+    let columns = columns.iter().map(column).collect::<Option<Vec<_>>>()?;
+    let table = load::TableName {
+        catalog: catalog.clone(),
+        schema: schema.clone(),
+        table: table.clone(),
+    };
+    Some((table, columns))
 }
 
 const fn format(format: &FileFormat) -> load::Format {
@@ -289,6 +310,18 @@ mod tests {
             scale: 0,
         };
         assert!(plan(&append(wide)).is_none());
+        for (replace, expected) in [
+            (true, load::LoadStep::Overwrite),
+            (false, load::LoadStep::Append),
+        ] {
+            let write = of(EngineStep::Write {
+                table: ["c", "s", "t"].map(str::to_owned),
+                columns: Vec::new(),
+                key: "ingest:1".to_owned(),
+                replace,
+            });
+            assert_eq!(plan(&write).map(|p| p.step()), Some(expected));
+        }
     }
 
     #[test]

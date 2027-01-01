@@ -8,7 +8,8 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use krishiv_platform_sandbox_backend::{
-    InstallId, Listed, Observed, SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec,
+    InstallId, Listed, Observed, Output, OutputPlace, SandboxBackend, SandboxCaps, SandboxError,
+    SandboxRef, SandboxSpec,
 };
 use krishiv_platform_types::SandboxId;
 
@@ -40,6 +41,12 @@ pub trait AnyBackend: Send + Sync + 'static {
         &'a self,
         install: &'a InstallId,
     ) -> BackendFuture<'a, Result<Vec<Listed>, SandboxError>>;
+    /// [`SandboxBackend::output`].
+    fn output<'a>(
+        &'a self,
+        r: &'a SandboxRef,
+        from: Option<&'a OutputPlace>,
+    ) -> BackendFuture<'a, Result<Output, SandboxError>>;
 }
 
 impl<B: SandboxBackend + 'static> AnyBackend for B {
@@ -78,6 +85,14 @@ impl<B: SandboxBackend + 'static> AnyBackend for B {
         install: &'a InstallId,
     ) -> BackendFuture<'a, Result<Vec<Listed>, SandboxError>> {
         Box::pin(SandboxBackend::list(self, install))
+    }
+
+    fn output<'a>(
+        &'a self,
+        r: &'a SandboxRef,
+        from: Option<&'a OutputPlace>,
+    ) -> BackendFuture<'a, Result<Output, SandboxError>> {
+        Box::pin(SandboxBackend::output(self, r, from))
     }
 }
 

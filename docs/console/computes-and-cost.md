@@ -198,6 +198,9 @@ What a budget is for and its unit cannot be changed later. Make a new budget ins
 > **Draft.** Alerts are shown on the budget's page, for this month and the last. They are not sent anywhere yet: there
 > are no notification destinations, so look at the page to see them.
 
+An alert comes late: usage is added up and budgets are checked every five minutes, one after the other, so an alert is
+usually there 10 to 15 minutes after the use passed its percentage.
+
 ### Stop queries when a budget is used up
 
 A budget for the workspace or a compute can stop running queries once its whole amount is used. Alerts at lower

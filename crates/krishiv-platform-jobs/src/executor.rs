@@ -13,6 +13,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use krishiv_platform_api::task_session::EngineSession;
+use krishiv_platform_loads::definition::IngestDefinition;
 use krishiv_platform_store::records::job_query::{self, QueryKey, Work};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -98,6 +99,8 @@ pub(crate) struct Started {
     pub(crate) job: Option<String>,
     /// A `run_job` task's parameters for the run it starts.
     pub(crate) task_parameters: BTreeMap<String, String>,
+    /// What an `ingest` task loads.
+    pub(crate) ingest: Option<IngestDefinition>,
     /// The item of a `for_each` attempt; it is the parameter `item` in `parameters` too.
     pub(crate) item: Option<String>,
     /// The last statement's result is kept.
@@ -291,19 +294,29 @@ impl Executor<'_> {
         tx.rollback().await?;
         let ended: i64 = row.try_get("ended")?;
         let deleted = task.is_none();
-        let (statements, file, image, command, timeout, capture_result, job, task_parameters) =
-            task.map_or_else(Default::default, |t| {
-                (
-                    t.statements,
-                    t.file,
-                    t.image,
-                    t.command,
-                    t.timeout_seconds,
-                    t.capture_result,
-                    t.job,
-                    t.parameters,
-                )
-            });
+        let (
+            statements,
+            file,
+            image,
+            command,
+            timeout,
+            capture_result,
+            job,
+            task_parameters,
+            ingest,
+        ) = task.map_or_else(Default::default, |t| {
+            (
+                t.statements,
+                t.file,
+                t.image,
+                t.command,
+                t.timeout_seconds,
+                t.capture_result,
+                t.job,
+                t.parameters,
+                t.ingest,
+            )
+        });
         let mut parameters: BTreeMap<String, String> =
             serde_json::from_value(row.try_get("parameters")?).map_err(decode)?;
         if let Some(item) = &item {
@@ -321,6 +334,7 @@ impl Executor<'_> {
             command,
             job,
             task_parameters,
+            ingest,
             capture_result,
             service: row.try_get("service")?,
             executor_ref: row.try_get("executor_ref")?,

@@ -13,7 +13,7 @@ use super::{
     MAX_DEFINITION_BYTES, MAX_NAME_CHARS, MAX_PARAMETERS_BYTES, RESERVED_NAME,
 };
 use crate::definition::{JobDefinition, Problem};
-use crate::errors::{bad_field, internal};
+use crate::errors::{bad_field, bad_json};
 
 /// A JSON object body as `T` (serde decodes a struct from an array by position too, so that is refused first).
 pub(crate) fn object_body<T: serde::de::DeserializeOwned>(
@@ -92,7 +92,7 @@ pub(crate) fn parameters_fit(parameters: &BTreeMap<String, String>) -> Result<()
         return Err(bad_field("parameters", "must not hold a NUL character"));
     }
     let bytes =
-        serde_json::to_vec(parameters).map_err(|_| internal("run parameters do not serialize"))?;
+        serde_json::to_vec(parameters).map_err(bad_json("run parameters do not serialize"))?;
     if bytes.len() > MAX_PARAMETERS_BYTES {
         return Err(ApiError::new(
             ErrorCode::QuotaExceeded,
@@ -151,8 +151,8 @@ pub(crate) fn checked_definition(definition: &JobDefinition) -> Result<(Value, V
 
 /// The definition as stored JSON with its hash, without the checks of one that a user writes.
 pub(crate) fn definition_json(definition: &JobDefinition) -> Result<(Value, Vec<u8>), ApiError> {
-    let bytes = serde_json::to_vec(definition)
-        .map_err(|_| internal("a job definition does not serialize"))?;
+    let bytes =
+        serde_json::to_vec(definition).map_err(bad_json("a job definition does not serialize"))?;
     if bytes.len() > MAX_DEFINITION_BYTES {
         return Err(ApiError::new(
             ErrorCode::QuotaExceeded,
@@ -160,8 +160,8 @@ pub(crate) fn definition_json(definition: &JobDefinition) -> Result<(Value, Vec<
         )
         .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None));
     }
-    let value: Value = serde_json::from_slice(&bytes)
-        .map_err(|_| internal("a job definition does not parse back"))?;
+    let value: Value =
+        serde_json::from_slice(&bytes).map_err(bad_json("a job definition does not parse back"))?;
     if holds_nul(&value) {
         return Err(bad_field("definition", "must not hold a NUL character"));
     }

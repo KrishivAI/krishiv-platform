@@ -427,6 +427,15 @@ LANGUAGE sql IMMUTABLE AS $fn$
          '_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind, job_version_id) SELECT '
          '{org}, {ws}, id, ''a'', 0, 1, ''pending'', ''sql'', gen_random_uuid() FROM r',
          'executor_ref = ''renamed''', false, NULL, false, NULL),
+        ('ingest_streams', 'org_id', 'workspace',
+         'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
+         'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
+         'ndom_uuid(), ''queued'', ''manual'', gen_random_uuid()) RETURNING id), a AS (INSERT INTO task_attempts'
+         ' (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind, job_version_id) '
+         'SELECT {org}, {ws}, id, ''a'', 0, 1, ''pending'', ''ingest'', gen_random_uuid() FROM r) INSERT INTO inges'
+         't_streams (org_id, workspace_id, run_id, task_key, repair_pass, attempt, stream, state, query_id) '
+         'SELECT {org}, {ws}, id, ''a'', 0, 1, ''t'', ''running'', gen_random_uuid() FROM r',
+         'state = ''renamed''', false, NULL, false, NULL),
         ('task_values', 'org_id', 'workspace',
          'WITH r AS (INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trig'
          'ger_kind, run_as_principal) VALUES ({org}, {ws}, gen_random_uuid(), gen_random_uuid(), ''x'', gen_ra'
@@ -703,6 +712,10 @@ LANGUAGE sql IMMUTABLE AS $fn$
         ('org_quotas', 'org_id', 'organization',
          'INSERT INTO org_quotas (org_id, id, quota, limit_value, unit) VALUES ({org}, gen_random_uuid(), ''other'', 1, ''vcpus'')',
          'version = 2', false, NULL, false, NULL),
+        -- One row for the organization, which the fixture already holds.
+        ('org_mail', 'org_id', 'organization',
+         'INSERT INTO org_mail (org_id) VALUES ({org}) ON CONFLICT (org_id) DO UPDATE SET version = org_mail.version + 1',
+         'day_count = 1', false, NULL, false, NULL),
         ('org_settings', 'org_id', 'organization',
          'INSERT INTO org_settings (org_id, key, value) VALUES ({org}, ''other'', ''x'')',
          'value = ''renamed''', false, NULL, false, NULL),
@@ -1284,6 +1297,9 @@ BEGIN
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 'a', 0, 1, 'pending', 'sql',
            tap_tests.id('jobv_' || w)
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO ingest_streams (org_id, workspace_id, run_id, task_key, repair_pass, attempt, stream, state, query_id)
+    SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 'a', 0, 1, 't', 'running', gen_random_uuid()
+    FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
     INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt)
     SELECT tap_tests.id(o), tap_tests.id(w), tap_tests.id('run_' || w), 'a', 'n', '1', 1
     FROM (VALUES ('a', 'wa'), ('a', 'wa2'), ('b', 'wb')) AS f (o, w);
@@ -1424,6 +1440,8 @@ BEGIN
     FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_quotas (org_id, id, quota, limit_value, unit)
     SELECT tap_tests.id(o), gen_random_uuid(), 'compute_vcpus', 8, 'vcpus' FROM unnest(ARRAY['a', 'b']) AS o;
+    INSERT INTO org_mail (org_id, host, port, encryption, from_address, from_name)
+    SELECT tap_tests.id(o), 'mail.example', 25, 'none', 'a@example.com', '' FROM unnest(ARRAY['a', 'b']) AS o;
     INSERT INTO org_settings (org_id, key, value)
     SELECT tap_tests.id(o), 'sign_in.methods', 'password_and_second_step' FROM unnest(ARRAY['a', 'b']) AS o;
     -- The agents module: per organization an agent `ga`, `gb` with a credential and a suspension, per workspace its

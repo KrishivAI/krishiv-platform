@@ -80,6 +80,9 @@ const DEFINITE: &[(&str, &[Kind])] = &[
     // an insert into files may turn a later error into this one.
     ("KRISHIV_INSUFFICIENT_PERMISSIONS", DURING),
     (NOT_BY_NAME, DURING),
+    // What the engine does not support. For these kinds it says so before the first file or request of the commit; when
+    // the outcome of a commit is not known it answers with another class. An insert into files may be half done.
+    ("KRISHIV_UNSUPPORTED_FEATURE", DURING),
     // A Delta table refused a row while files were written, before the commit.
     ("DELTA_NOT_NULL_CONSTRAINT_VIOLATED", DELTA),
     // Raised before MERGE writes a file.
@@ -257,7 +260,6 @@ mod tests {
     fn the_never_list_is_refused_for_every_kind() {
         for class in [
             "UNSUPPORTED_FEATURE.X",
-            "KRISHIV_UNSUPPORTED_FEATURE",
             "DELTA_INVALID_PROTOCOL_VERSION",
             "UNABLE_TO_ACQUIRE_MEMORY",
             "INTERNAL_ERROR",
@@ -290,6 +292,7 @@ mod tests {
             "DIVIDE_BY_ZERO",
             "KRISHIV_INSUFFICIENT_PERMISSIONS",
             NOT_BY_NAME,
+            "KRISHIV_UNSUPPORTED_FEATURE",
         ] {
             for text in TEXTS {
                 let expected = matches!(kind(text), Kind::Query | Kind::Change);

@@ -28,6 +28,7 @@ use krishiv_platform_sandboxes::backend::AnyBackend;
 use krishiv_platform_sandboxes::credential::ControlKey;
 use krishiv_platform_sandboxes::identity::{IdentityConfig, IdentityMaker, Service, Tokens};
 use krishiv_platform_sandboxes::manager::{Config, Manager, Parts};
+use krishiv_platform_sandboxes::seams::Results;
 use krishiv_platform_store::Store;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::Clock;
@@ -249,11 +250,21 @@ pub struct Deps {
     pub clock: Arc<dyn Clock>,
     /// The process's metrics.
     pub metrics: Arc<Metrics>,
+    /// Where the files of tasks are kept; `None` for an install with no store for its volumes.
+    pub results: Option<Arc<dyn Results>>,
+}
+
+/// What the start of the process decides of the manager.
+pub(crate) struct Setup {
+    pub(crate) settings: SandboxSettings,
+    pub(crate) clock: Arc<dyn Clock>,
+    /// As in [`Deps`].
+    pub(crate) results: Option<Arc<dyn Results>>,
 }
 
 /// The task of the manager: [`run`] until `stop`, or only the wait for `stop` without settings or an authority.
 pub(crate) fn spawn(
-    setup: Option<(SandboxSettings, Arc<dyn Clock>)>,
+    setup: Option<Setup>,
     slot: SandboxSlot,
     authority: Option<Arc<InstallAuthority>>,
     store: Store,
@@ -262,15 +273,16 @@ pub(crate) fn spawn(
     stop: impl Future<Output = ()> + Send + 'static,
 ) -> JoinHandle<()> {
     let setup = match (setup, authority) {
-        (Some((settings, clock)), Some(authority)) => Some((
+        (Some(setup), Some(authority)) => Some((
             Deps {
                 store,
                 authority,
                 tokens: Arc::new(SignerTokens(signer)),
-                clock,
+                clock: setup.clock,
                 metrics,
+                results: setup.results,
             },
-            settings,
+            setup.settings,
         )),
         (Some(_), None) => {
             log("sandbox_manager", "not started: no install authority");
@@ -380,6 +392,7 @@ async fn start(deps: &Deps, settings: &SandboxSettings) -> Result<Option<Manager
         )),
         identities: Arc::new(identities),
         settings: Arc::new(StoredSettings::new(deps.store.clone())),
+        results: deps.results.clone(),
         clock: Arc::clone(&deps.clock),
         metrics: Arc::clone(&deps.metrics),
         control_key: ControlKey::new(key.key()),
@@ -622,6 +635,7 @@ mod tests {
             tokens: Arc::new(NoTokens),
             clock: Arc::new(SystemClock),
             metrics,
+            results: None,
         };
         let mut local = read(&[])?.ok_or("no settings")?;
         let settings = SandboxSettings::Local(local.clone());
@@ -663,13 +677,14 @@ mod tests {
         assert!(start(&deps, &settings).await?.is_some());
 
         // The task of the manager ends at `stop`: with an authority, without one and without sandboxes.
-        let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+        let setup = || Setup {
+            settings: settings.clone(),
+            clock: Arc::new(SystemClock),
+            results: None,
+        };
         for (setup, authority) in [
-            (
-                Some((settings.clone(), Arc::clone(&clock))),
-                Some(Arc::clone(&deps.authority)),
-            ),
-            (Some((settings, clock)), None),
+            (Some(setup()), Some(Arc::clone(&deps.authority))),
+            (Some(setup()), None),
             (None, None),
         ] {
             let task = spawn(

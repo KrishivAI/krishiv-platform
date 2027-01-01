@@ -130,6 +130,8 @@ pub(crate) struct Agent<'a, H: Harness> {
     channel: &'a Endpoint,
     sandbox: String,
     bootstrap: String,
+    /// Who may open the data channel: with `manager_files` the manager itself.
+    files: Caller,
 }
 
 impl<'a, H: Harness> Agent<'a, H> {
@@ -139,6 +141,11 @@ impl<'a, H: Harness> Agent<'a, H> {
             channel,
             sandbox: spec.id.to_string(),
             bootstrap: spec.bootstrap.expose().to_owned(),
+            files: if spec.manager_files {
+                Caller::Control
+            } else {
+                Caller::Data
+            },
         }
     }
 
@@ -219,11 +226,15 @@ impl<'a, H: Harness> Agent<'a, H> {
         step: &'static str,
         request: DataRequest,
     ) -> Result<Connection, ConformanceFailure> {
-        let mut connection = Connection::connect(self.h, step, self.channel, Caller::Data).await?;
+        let mut connection = Connection::connect(self.h, step, self.channel, self.files).await?;
+        // The manager proves itself on this channel too.
+        let control = matches!(self.files, Caller::Control)
+            .then(|| Sensitive::new(self.control_credential()));
         connection
             .send(&DataRequest::Open(OpenData {
                 version: VERSION,
                 sandbox: self.sandbox.clone(),
+                control,
             }))
             .await?;
         let reply: DataReply = connection.next().await?;

@@ -13,14 +13,14 @@ use crate::outcome::Failure;
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
 #[derive(Debug, Default)]
-struct Stored {
-    chunks: BTreeMap<u64, Vec<u8>>,
+pub(crate) struct Stored {
+    pub(crate) chunks: BTreeMap<u64, Vec<u8>>,
     /// Stored before the test: a size without bytes.
-    before: u64,
+    pub(crate) before: u64,
     /// The next calls that fail and do nothing.
     refuses: u32,
     /// The next writes that store and whose answer is lost.
-    silent: u32,
+    pub(crate) silent: u32,
     /// Written by another copy just before the next write.
     ahead: Vec<u8>,
     hangs: bool,
@@ -28,10 +28,10 @@ struct Stored {
 }
 
 #[derive(Debug, Default)]
-struct Memory(Mutex<Stored>);
+pub(crate) struct Memory(Mutex<Stored>);
 
 impl Memory {
-    fn lock(&self) -> MutexGuard<'_, Stored> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Stored> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -49,7 +49,7 @@ impl Memory {
     }
 
     /// The `message` of every stored line.
-    fn messages(&self) -> Result<Vec<String>, serde_json::Error> {
+    pub(crate) fn messages(&self) -> Result<Vec<String>, serde_json::Error> {
         self.lock()
             .chunks
             .values()
@@ -279,5 +279,30 @@ async fn a_full_log_says_so_once() -> TestResult {
         store.messages()?,
         ["the log reached its largest size; later lines are not stored"]
     );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closing_line_is_stored_once_and_another_outcome_goes_behind_it() -> TestResult {
+    let store = Memory::default();
+    for _ in 0..2 {
+        log(&store).close(&End::Succeeded, CLOSE_WITHIN).await;
+    }
+    assert_eq!(store.messages()?, ["the task succeeded"]);
+    let why = |class: &str| {
+        End::Failed(Failure {
+            class: class.to_owned(),
+            message: "why".to_owned(),
+        })
+    };
+    for class in ["A", "A", "B"] {
+        log(&store).close(&why(class), CLOSE_WITHIN).await;
+    }
+    assert_eq!(store.messages()?, ["the task succeeded", "why", "why"]);
+    // A writer with lines of its own closes behind them.
+    let more = log(&store);
+    more.line(&info("one"));
+    more.close(&why("B"), CLOSE_WITHIN).await;
+    assert_eq!(store.messages()?[3..], ["one", "why"]);
     Ok(())
 }

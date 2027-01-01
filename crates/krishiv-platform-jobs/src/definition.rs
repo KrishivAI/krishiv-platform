@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use crate::condition::{Expression, Reference};
 use crate::cron::{CronError, Schedule};
 use crate::model::{OverlapPolicy, RunIf, RunState, TaskKind};
-use krishiv_platform_loads::definition::IngestDefinition;
+use krishiv_platform_loads::definition::{IngestDefinition, Mode, SchemaChanges};
 
 /// Most tasks in one job.
 pub const MAX_TASKS: usize = 100;
@@ -89,7 +89,7 @@ pub struct TaskDefinition {
     /// into the text.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub statements: Vec<String>,
-    /// A `python` task's file in the workspace (a volume or a Git folder).
+    /// A `python` task's file in a volume, `/Volumes/<catalog>/<schema>/<volume>/<path>`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
     /// A `container` task's image, `<name>@sha256:<64 lower-case hex digits>`: the digest says what runs, whatever
@@ -471,6 +471,29 @@ fn image_name(name: &str) -> bool {
     tag_ok && path.split('/').all(part_ok)
 }
 
+/// Whether `path` is written as a file in a volume: the volume's three names, and a path in it. Whether it is there is
+/// known only when it is read.
+fn in_volume(path: &str) -> bool {
+    let (names, file): (Vec<&str>, &str) = if let Some(body) = path.strip_prefix("/Volumes/") {
+        let mut parts = body.splitn(4, '/');
+        (
+            parts.by_ref().take(3).collect(),
+            parts.next().unwrap_or_default(),
+        )
+    } else if let Some((head, file)) = path
+        .strip_prefix("vol://")
+        .and_then(|body| body.split_once('/'))
+    {
+        (head.split('.').collect(), file)
+    } else {
+        return false;
+    };
+    names.len() == 3
+        && names.iter().all(|name| !name.is_empty())
+        && !file.is_empty()
+        && !file.ends_with('/')
+}
+
 /// The problems of a `container` task's `image` and `command`, and of `command` on any other kind. A missing
 /// `image`, and an `image` on another kind, are found with the other kinds' fields.
 fn check_container(i: usize, task: &TaskDefinition, problems: &mut Vec<Problem>) {
@@ -532,6 +555,32 @@ pub(crate) fn split_item_key(key: &str) -> Option<(&str, usize)> {
 /// A key an attempt can have: a task's, or an [`item_key`].
 pub(crate) fn attempt_key_ok(key: &str) -> bool {
     key_ok(split_item_key(key).map_or(key, |(name, _)| name))
+}
+
+/// What a valid `ingest` task asks for that no task does yet, each with its pointer below `ingest`.
+fn not_loaded_yet(ingest: &IngestDefinition) -> Vec<(String, &'static str)> {
+    let mut found = Vec::new();
+    if ingest.source.connection.is_some() {
+        found.push((
+            "/source/connection".to_owned(),
+            "loads from a connection are not run yet; name a `volume`",
+        ));
+    }
+    for (i, stream) in ingest.streams.iter().enumerate() {
+        if stream.mode == Mode::Append {
+            found.push((
+                format!("/streams/{i}/mode"),
+                "`append` is not run yet; use `full`",
+            ));
+        }
+    }
+    if ingest.schema_changes == SchemaChanges::Rescue {
+        found.push((
+            "/schema_changes".to_owned(),
+            "`rescue` is not available yet; use `add` or `fail`",
+        ));
+    }
+    found
 }
 
 impl JobDefinition {
@@ -626,19 +675,22 @@ impl JobDefinition {
                     "a timeout is at least 1 second",
                 ));
             }
-            if matches!(task.kind, TaskKind::Python | TaskKind::Container) {
+            if task.kind == TaskKind::Python
+                && task.file.as_deref().is_some_and(|file| !in_volume(file))
+            {
                 problems.push(Problem::at(
-                    format!("/tasks/{i}/kind"),
-                    format!("`{}` tasks are not run yet", task.kind.as_str()),
-                ));
-            }
-            if task.kind == TaskKind::Ingest {
-                problems.push(Problem::at(
-                    format!("/tasks/{i}/kind"),
-                    "`ingest` tasks are not run yet",
+                    format!("/tasks/{i}/file"),
+                    "a file in a volume (`/Volumes/…`); files of a Git folder are not run yet",
                 ));
             }
             if let Some(ingest) = &task.ingest {
+                problems.extend(
+                    not_loaded_yet(ingest)
+                        .into_iter()
+                        .map(|(pointer, message)| {
+                            Problem::at(format!("/tasks/{i}/ingest{pointer}"), message)
+                        }),
+                );
                 problems.extend(
                     ingest
                         .check()
@@ -751,7 +803,7 @@ impl JobDefinition {
                     glob,
                     min_interval_seconds,
                 } => {
-                    if !path.starts_with("/Volumes/") && !path.starts_with("vol://") {
+                    if !in_volume(path) {
                         problems.push(Problem::at(
                             format!("/triggers/{i}/path"),
                             "a volume path (`/Volumes/…`); outside locations cannot be watched yet",
@@ -984,19 +1036,45 @@ mod tests {
     }
 
     #[test]
-    fn an_ingest_task_is_checked_and_not_run_yet() {
-        let mut task = sql("load", &[]);
-        task.kind = TaskKind::Ingest;
-        task.statements.clear();
-        task.ingest = serde_json::from_value(serde_json::json!({
-            "source": {"connection": "warehouse"},
-            "into": "main",
-            "streams": [{"table": "public.orders", "mode": "full"}],
-        }))
-        .ok();
+    fn an_ingest_task_loads_files_of_a_volume_and_no_connection_yet() {
+        let problems = |ingest: serde_json::Value| {
+            let mut task = sql("load", &[]);
+            task.kind = TaskKind::Ingest;
+            task.statements.clear();
+            task.ingest = serde_json::from_value(ingest).ok();
+            problem_pointers(job(vec![task]))
+        };
+        let file = |mode: &str| serde_json::json!({"table": "orders", "path": "o.csv", "format": "csv", "mode": mode, "cursor": "id"});
         assert_eq!(
-            problem_pointers(job(vec![task])),
-            ["/tasks/0/kind", "/tasks/0/ingest/into"]
+            problems(serde_json::json!({
+                "source": {"volume": "main.raw.drop"},
+                "into": "main.raw",
+                "streams": [{"table": "orders", "path": "o.csv", "format": "csv", "mode": "full"}],
+            })),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            problems(serde_json::json!({
+                "source": {"connection": "warehouse"},
+                "into": "main",
+                "streams": [{"table": "public.orders", "mode": "full"}],
+            })),
+            ["/tasks/0/ingest/source/connection", "/tasks/0/ingest/into"]
+        );
+        let unread = problems(serde_json::json!({
+            "source": {"volume": "main.raw.drop"},
+            "into": "main.raw",
+            "streams": [file("append")],
+            "schema_changes": "rescue",
+        }));
+        assert!(
+            [
+                "/tasks/0/ingest/streams/0/mode",
+                "/tasks/0/ingest/schema_changes"
+            ]
+            .iter()
+            .all(|pointer| unread.iter().any(|p| p == pointer)),
+            "{unread:?}"
         );
     }
 
@@ -1005,10 +1083,7 @@ mod tests {
         let mut task = sql("load", &[]);
         task.kind = TaskKind::Ingest;
         task.statements.clear();
-        assert_eq!(
-            problem_pointers(job(vec![task])),
-            ["/tasks/0/kind", "/tasks/0/ingest"]
-        );
+        assert_eq!(problem_pointers(job(vec![task])), ["/tasks/0/ingest"]);
     }
 
     fn job(tasks: Vec<TaskDefinition>) -> JobDefinition {
@@ -1247,12 +1322,45 @@ mod tests {
                 "/tasks/0/retries",
                 "/tasks/1/statements",
                 "/tasks/1/file",
-                "/tasks/2/kind",
                 "/tasks/2/statements",
                 "/tasks/2/file",
                 "/tasks/3/after/0",
             ]
         );
+    }
+
+    #[test]
+    fn a_python_task_needs_a_file_in_a_volume() {
+        let python = |file: &str| {
+            let mut task = sql("a", &[]);
+            task.kind = TaskKind::Python;
+            task.statements.clear();
+            task.file = Some(String::from(file));
+            job(vec![task])
+                .check()
+                .into_iter()
+                .map(|p| p.pointer)
+                .collect::<Vec<_>>()
+        };
+        for file in ["/Volumes/c/s/v/etl.py", "vol://c.s.v/etl.py"] {
+            assert!(python(file).is_empty(), "{file}");
+        }
+        for file in [
+            "",
+            "etl.py",
+            "/Repos/me/etl.py",
+            "s3://bucket/etl.py",
+            "vol://main",
+            "vol://c.s/etl.py",
+            "vol://c..v/etl.py",
+            "vol://c.s.v.w/etl.py",
+            "vol://c.s.v",
+            "/Volumes/c/s/etl.py",
+            "/Volumes/c//v/etl.py",
+            "/Volumes/c/s/v/",
+        ] {
+            assert_eq!(python(file), ["/tasks/0/file"], "{file}");
+        }
     }
 
     #[test]
@@ -1271,11 +1379,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let pinned = format!("registry.example/tool:1.0@{digest}");
-        // Well formed: only the kind, which no executor runs yet.
-        assert_eq!(
-            container(Some(pinned.clone()), &["run", ""]),
-            ["/tasks/0/kind"]
-        );
+        assert!(container(Some(pinned.clone()), &["run", ""]).is_empty());
         for image in [
             String::from("registry.example/tool:1.0"),
             format!("@{digest}"),
@@ -1286,18 +1390,15 @@ mod tests {
         ] {
             assert_eq!(
                 container(Some(image.clone()), &["run"]),
-                ["/tasks/0/kind", "/tasks/0/image"],
+                ["/tasks/0/image"],
                 "{image}"
             );
         }
-        assert_eq!(
-            container(None, &["run"]),
-            ["/tasks/0/kind", "/tasks/0/image"]
-        );
+        assert_eq!(container(None, &["run"]), ["/tasks/0/image"]);
         for command in [&[][..], &[""], &["run", "a\0b"]] {
             assert_eq!(
                 container(Some(pinned.clone()), command),
-                ["/tasks/0/kind", "/tasks/0/command"]
+                ["/tasks/0/command"]
             );
         }
 

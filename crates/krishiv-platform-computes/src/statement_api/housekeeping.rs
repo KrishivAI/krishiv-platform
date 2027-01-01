@@ -12,8 +12,10 @@ use std::time::Duration;
 
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use uuid::Uuid;
 
-use super::engine::{ActAs, CANCEL_CALL, Progress, RELEASE_CALL, StatementEngine, Target};
+use super::engine::{ActAs, Progress, StatementEngine, Target};
+use super::lost;
 use crate::statement_history::keep_error;
 use crate::statements::{
     End, ErrorDetail, HeldOperation, OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE, Owner, Reattach,
@@ -40,10 +42,16 @@ impl EngineReattach {
         Self { engine, store }
     }
 
-    /// `None`: no member to ask, or it gave no answer.
+    /// `None`: no member to ask, or it gave no answer, which the log says.
     async fn progress(&self, s: &HeldOperation) -> Option<Progress> {
         let target = target(s)?;
-        let progress = self.engine.progress(&target, Duration::ZERO).await.ok()?;
+        let progress = match self.engine.progress(&target, Duration::ZERO).await {
+            Ok(progress) => progress,
+            Err(none) => {
+                lost::no_progress(s.id, &target, &none);
+                return None;
+            }
+        };
         if let Progress::Failed(failure) = &progress {
             let owner = Owner {
                 org_id: s.org_id,
@@ -67,6 +75,11 @@ pub(super) fn target(s: &HeldOperation) -> Option<Target> {
         engine_handle: s.engine_handle.clone(),
         act_as: ActAs::on(s.act_as_statement, s.id, s.created_at),
     })
+}
+
+/// Each statement that has a member to call, with what names it there.
+fn targets(held: &[HeldOperation]) -> impl Iterator<Item = (Uuid, Target)> {
+    held.iter().filter_map(|s| Some((s.id, target(s)?)))
 }
 
 /// The end an answer says, `None` while running. The row's end holds no message of the engine's: [`keep_error`] does, before it.
@@ -107,29 +120,29 @@ impl Reattach for EngineReattach {
     }
 
     fn release(&self, removed: Vec<HeldOperation>) {
-        for target in removed.iter().filter_map(target) {
+        for (id, target) in targets(&removed) {
             let engine = Arc::clone(&self.engine);
             tokio::spawn(async move {
-                let _ = tokio::time::timeout(RELEASE_CALL, engine.release(&target)).await;
+                lost::release(engine.as_ref(), id, &target).await;
             });
         }
     }
 
     fn cancel(&self, timed_out: Vec<HeldOperation>) {
-        for target in timed_out.iter().filter_map(target) {
+        for (id, target) in targets(&timed_out) {
             let engine = Arc::clone(&self.engine);
             tokio::spawn(async move {
-                let _ = tokio::time::timeout(CANCEL_CALL, engine.cancel(&target)).await;
+                lost::cancel(engine.as_ref(), id, &target).await;
             });
         }
     }
 
     fn stop(&self, ended: Vec<HeldOperation>) {
-        for target in ended.iter().filter_map(target) {
+        for (id, target) in targets(&ended) {
             let engine = Arc::clone(&self.engine);
             tokio::spawn(async move {
-                let _ = tokio::time::timeout(CANCEL_CALL, engine.cancel(&target)).await;
-                let _ = tokio::time::timeout(RELEASE_CALL, engine.release(&target)).await;
+                lost::cancel(engine.as_ref(), id, &target).await;
+                lost::release(engine.as_ref(), id, &target).await;
             });
         }
     }

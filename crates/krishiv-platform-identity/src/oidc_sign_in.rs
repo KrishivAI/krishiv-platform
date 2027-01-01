@@ -404,7 +404,7 @@ pub(crate) async fn methods(State(api): State<AuthApi>) -> Result<Response, Http
             let (passkeys, apps) = (api.passkeys().is_some(), api.seed_sealer().is_some());
             let answer = sign_in_methods(&mut tx, identity.org_id, passkeys, apps)
                 .await
-                .map_err(|_| internal("the sign-in methods did not load"))?;
+                .map_err(|e| store_failure(&e.into()))?;
             commit(tx).await?;
             answer
         }
@@ -560,7 +560,7 @@ pub(crate) async fn start(
         .map_err(|e| store_failure(&e))?;
     let provider = crate::oidc_provider::get(&mut tx, org_id, provider_id)
         .await
-        .map_err(|_| internal("the provider did not load"))?;
+        .map_err(|e| store_failure(&e.into()))?;
     commit(tx).await?;
     let provider = provider
         .filter(|p| p.enabled)
@@ -605,8 +605,10 @@ pub(crate) async fn start(
         next,
         expires: jiff::Timestamp::now().as_second() + LIFETIME_SECONDS,
     };
-    let state =
-        sign_state(&key, &claims).map_err(|_| internal("the sign-in state was not signed"))?;
+    let state = sign_state(&key, &claims).map_err(|e| match e {
+        SignError::Json(e) => crate::routes::bad_json("the sign-in state was not signed")(e),
+        SignError::Key => internal("the sign-in state was not signed: its key is refused"),
+    })?;
     let redirect_uri = redirect_uri(&api.origin(), provider_id);
     let authorization_url = authorization_url(
         &endpoint,

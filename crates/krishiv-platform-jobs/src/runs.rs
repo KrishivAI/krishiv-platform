@@ -367,8 +367,9 @@ fn run_of(r: &sqlx::postgres::PgRow) -> Result<(Run, i64), ApiError> {
         trigger_ref: trigger_ref
             .and_then(|t| serde_json::from_str::<crate::api::TriggerRef>(&t).ok())
             .map(numbered),
-        parameters: serde_json::from_str(&parameters)
-            .map_err(|_| internal("a stored run's parameters do not parse"))?,
+        parameters: serde_json::from_str(&parameters).map_err(crate::errors::bad_json(
+            "a stored run's parameters do not parse",
+        ))?,
         actor: actor.map(|a| principal(a, actor_kind.as_deref(), actor_name)),
         repair_pass: u32::try_from(repair)
             .map_err(|_| internal("a stored number is out of range"))?,
@@ -451,7 +452,7 @@ pub(crate) async fn create_run(
         job_version_id: new.version_id,
         run_as: new.run_as,
         parameters: serde_json::to_value(&new.parameters)
-            .map_err(|_| internal("run parameters do not serialize"))?,
+            .map_err(crate::errors::bad_json("run parameters do not serialize"))?,
         start: Start::Manual {
             actor: new.actor_principal,
             idempotency_key: new.key,
@@ -603,7 +604,7 @@ impl Jobs {
         // Before the replay, which hands them to the database: a NUL is refused there too.
         parameters_fit(&body.parameters)?;
         let asked = serde_json::to_value(&body.parameters)
-            .map_err(|_| internal("run parameters do not serialize"))?;
+            .map_err(crate::errors::bad_json("run parameters do not serialize"))?;
         // A key that made a run answers it before the body is checked against today's definition, which may
         // no longer take the same values. The job's row is locked, so no other call makes one meanwhile.
         let made = match key {
@@ -641,7 +642,8 @@ impl Jobs {
         let location = format!("/api/v1/w/{}/runs/{}", WorkspaceId::from_uuid(ws), run.id);
         let answer = StoredAnswer::new(
             StatusCode::ACCEPTED,
-            serde_json::to_value(&run).map_err(|_| internal("a run does not serialize"))?,
+            serde_json::to_value(&run)
+                .map_err(crate::errors::bad_json("a run does not serialize"))?,
         )
         .location(location);
         idempotency::store_answer(tx, reservation, &answer).await?;
@@ -744,7 +746,8 @@ impl Jobs {
         let job = job_of(&row)?;
         let answer = StoredAnswer::new(
             StatusCode::OK,
-            serde_json::to_value(&job).map_err(|_| internal("a job does not serialize"))?,
+            serde_json::to_value(&job)
+                .map_err(crate::errors::bad_json("a job does not serialize"))?,
         )
         .etag(format!("\"{}\"", job.version));
         idempotency::store_answer(tx, reservation, &answer).await?;
@@ -819,7 +822,8 @@ impl Jobs {
         }
         let answer = StoredAnswer::new(
             StatusCode::OK,
-            serde_json::to_value(&run).map_err(|_| internal("a run does not serialize"))?,
+            serde_json::to_value(&run)
+                .map_err(crate::errors::bad_json("a run does not serialize"))?,
         );
         idempotency::store_answer(tx, reservation, &answer).await?;
         Ok((answer, end))
@@ -1182,7 +1186,7 @@ impl Jobs {
                 at: time_text(r.try_get("at_us").map_err(get)?)?,
                 kind: r.try_get("kind").map_err(get)?,
                 detail: serde_json::from_str(&detail)
-                    .map_err(|_| internal("a stored run event does not parse"))?,
+                    .map_err(crate::errors::bad_json("a stored run event does not parse"))?,
             });
         }
         let more = items.len() > room(size);

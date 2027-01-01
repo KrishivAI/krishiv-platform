@@ -17,18 +17,19 @@
 //! provider's issuer and the nonce hashes to the one in `state`.
 //!
 //! **The bind (section 2 rule 3), in one transaction with the session and the record.** A subject already bound signs
-//! its person in when that person is `active`. An unknown subject binds to the one `pending` person whose `email_key`
-//! is the token's email, who has no subject yet, when the token says `email_verified: true`, or has no `email_verified`
-//! and the provider owns its email domains (an explicit `false` binds nobody); the bind writes `(issuer, subject)`,
-//! makes the person `active` and voids their unused invitation code (the person is in; a later `:accept` would act on
-//! an active person). Anything else binds nobody and creates nothing. The pending row is locked and read again under
-//! the lock, so two subjects with one address bind one person once: the second callback waits on the lock, finds the
-//! person no longer `pending` and its own subject bound to nobody, and is [`Refusal::NotAdded`] (a second subject binds
-//! nothing). The same new subject in two callbacks at once (two browsers) binds once, and the second, finding the
-//! person no longer `pending`, reads the subject again and signs the person in as for a subject already bound.
-//! [`Refusal::Raced`] is left for one subject arriving with two different pending addresses, whose second insert
-//! conflicts on `(org_id, issuer, subject)`. The bind looks the subject up and writes it under the provider row's
-//! issuer, which the token's was checked against.
+//! its person in when that person is `active`, uses up their live one-use link and ends their `enrol` sessions: a
+//! person who wants a password again asks an admin for a new link. An unknown subject binds to the one `pending`
+//! person whose `email_key` is the token's email, who has no subject yet, when the token says `email_verified: true`,
+//! or has no `email_verified` and the provider owns its email domains (an explicit `false` binds nobody); the bind
+//! writes `(issuer, subject)`, makes the person `active` and voids their unused invitation code (the person is in; a
+//! later `:accept` would act on an active person). Anything else binds nobody and creates nothing. The pending row is
+//! locked and read again under the lock, so two subjects with one address bind one person once: the second callback
+//! waits on the lock, finds the person no longer `pending` and its own subject bound to nobody, and is
+//! [`Refusal::NotAdded`] (a second subject binds nothing). The same new subject in two callbacks at once (two
+//! browsers) binds once, and the second, finding the person no longer `pending`, reads the subject again and signs the
+//! person in as for a subject already bound. [`Refusal::Raced`] is left for one subject arriving with two different
+//! pending addresses, whose second insert conflicts on `(org_id, issuer, subject)`. The bind looks the subject up and
+//! writes it under the provider row's issuer, which the token's was checked against.
 //!
 //! **What the browser gets.** A sign-in is a `full` session (section 6a rule 4: an OIDC sign-in is never `enrol`,
 //! the provider owns the second step) and `303` to `next`, else `/`. A refusal is `303` to the sign-in page:
@@ -283,7 +284,7 @@ pub(crate) async fn callback(
     };
     let opened = session::open(&mut tx, org_id, signed.principal_id, Stage::Full, &origin)
         .await
-        .map_err(|_| internal("the session did not open"))?;
+        .map_err(crate::own::credential_failure)?;
 
     let person = PersonId::from_uuid(signed.principal_id).to_string();
     let provider_text = provider_id.to_string();
@@ -502,8 +503,9 @@ pub async fn bind(
     }))
 }
 
-/// The person `(issuer, subject)` is bound to, locked: signed in when `active`, else [`Refusal::Deactivated`];
-/// `None` when the subject is bound to nobody.
+/// The person `(issuer, subject)` is bound to, locked: signed in when `active`, with their live one-use link used up
+/// and their `enrol` sessions ended, else [`Refusal::Deactivated`], with nothing written; `None` when the subject is
+/// bound to nobody.
 async fn bound_person(
     conn: &mut PgConnection,
     org_id: Uuid,
@@ -521,16 +523,18 @@ async fn bound_person(
     .bind(subject)
     .fetch_optional(&mut *conn)
     .await?;
-    Ok(known.map(|(principal_id, state)| {
-        if state == "active" {
-            Ok(Signed {
-                principal_id,
-                bound: false,
-            })
-        } else {
-            Err(Refusal::Deactivated)
-        }
-    }))
+    let Some((principal_id, state)) = known else {
+        return Ok(None);
+    };
+    if state != "active" {
+        return Ok(Some(Err(Refusal::Deactivated)));
+    }
+    crate::invitation::void(conn, org_id, principal_id).await?;
+    session::end_enrol(conn, org_id, principal_id).await?;
+    Ok(Some(Ok(Signed {
+        principal_id,
+        bound: false,
+    })))
 }
 
 /// A refusal: its `denied` record (no person; counted by section 5.4), committed before the `303` to the sign-in

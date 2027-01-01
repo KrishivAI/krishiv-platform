@@ -3,6 +3,7 @@
 //! A table from a file in a volume (WR1-e2): `POST /api/v1/w/{ws}/table-loads` previews a CSV, JSON or Parquet
 //! file, creates a managed table from it, or appends it to a table.
 
+pub mod ingest;
 pub mod recover;
 pub mod request;
 pub mod route;

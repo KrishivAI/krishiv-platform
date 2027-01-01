@@ -41,7 +41,7 @@ Choose **New job**. A job has a name, which no other job of the workspace has, a
 | Field of a task | What to enter |
 |---|---|
 | Key | The task's short name: a lowercase letter, then lowercase letters, digits or `_`, 64 characters at most. |
-| Type | **SQL**, with one statement in each box. **Python** and **container** tasks are not run yet, and a job with one is not saved. |
+| Type | **SQL**, with one statement in each box. **Python** and **container** tasks are created through the API: see [Python tasks](../reference/jobs/python-tasks.md) and [Bring your own connector image](../reference/jobs/own-connector-image.md). |
 | Runs after | The tasks that end before this one starts. The lists cannot make a loop. |
 | Retries | 0 to 10. |
 | Wait before a retry | 30 seconds when empty. Each later retry waits twice as long, up to 15 minutes. |

@@ -9,6 +9,7 @@ use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use jiff::Timestamp;
 use krishiv_platform_api::sandboxes::{
     CreateSandbox, RequestedBy, SandboxFuture, SandboxKey, SandboxOwner, SandboxProblem,
     SandboxService, SandboxState, SandboxView, StopReason,
@@ -22,6 +23,7 @@ use krishiv_platform_jobs::sandbox_task::{
     TaskLaunch, TaskWork,
 };
 use krishiv_platform_jobs::sql_task::{Left, Timing};
+use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, LogStoreError, Wrote};
 use krishiv_platform_sandbox_backend::{Image, Profile, SandboxSize};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
@@ -47,8 +49,12 @@ const REFERENCE: &str =
 enum Fate {
     /// Destroyed with this end.
     Ends(End),
+    /// Ended with this end, and destroyed so many looks later.
+    Ending(End, u32),
     /// Runs until it is stopped.
     Runs,
+    /// Ends with this end so long after it was made, which nobody sees before it is stopped.
+    Unseen(End, Duration),
     /// Destroyed, never started.
     NeverStarts,
     /// May not run.
@@ -63,6 +69,8 @@ struct Manager {
     fate: Fate,
     sandboxes: HashMap<SandboxId, SandboxView>,
     created: Vec<CreateSandbox>,
+    /// When the last sandbox was made.
+    made: Option<Timestamp>,
     stops: Vec<(SandboxId, StopReason)>,
     keeps: u32,
     /// Looks at a sandbox before its fate shows.
@@ -71,9 +79,19 @@ struct Manager {
     busy: u32,
     /// Stops fail and leave the sandbox running.
     stuck: bool,
+    /// A look has found the sandbox ended for good.
+    gone: bool,
+    /// What was written into the log, and whether the sandbox was gone by then.
+    logged: Vec<(String, bool)>,
 }
 
 struct Fake(Mutex<Manager>);
+
+impl std::fmt::Debug for Fake {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Fake")
+    }
+}
 
 fn view(id: SandboxId, state: SandboxState) -> SandboxView {
     SandboxView {
@@ -84,6 +102,7 @@ fn view(id: SandboxId, state: SandboxState) -> SandboxView {
         stop: None,
         problem: None,
         finished_at: None,
+        results: Vec::new(),
     }
 }
 
@@ -97,11 +116,14 @@ impl Fake {
             fate,
             sandboxes: HashMap::new(),
             created: Vec::new(),
+            made: None,
             stops: Vec::new(),
             keeps: 0,
             looks: 3,
             busy: 0,
             stuck: false,
+            gone: false,
+            logged: Vec::new(),
         }))
     }
 
@@ -124,6 +146,7 @@ impl SandboxService for Fake {
             }
             let id = create.id;
             manager.created.push(create);
+            manager.made = Some(Timestamp::now());
             let view = view(id, SandboxState::Running);
             manager.sandboxes.insert(id, view.clone());
             Ok(view)
@@ -140,6 +163,7 @@ impl SandboxService for Fake {
     fn get(&self, key: SandboxKey) -> SandboxFuture<'_, SandboxView> {
         Box::pin(async move {
             let mut manager = self.lock();
+            let manager = &mut *manager;
             let (fate, looks) = (manager.fate, manager.looks);
             manager.looks = looks.saturating_sub(1);
             if looks == 0 && matches!(fate, Fate::Vanishes) {
@@ -151,6 +175,15 @@ impl SandboxService for Fake {
                     Fate::Ends(end) => {
                         sandbox.state = SandboxState::Destroyed;
                         sandbox.end = Some(end);
+                    }
+                    Fate::Ending(end, more) => {
+                        sandbox.end = Some(end);
+                        sandbox.state = if more == 0 {
+                            SandboxState::Destroyed
+                        } else {
+                            SandboxState::Stopping
+                        };
+                        manager.fate = Fate::Ending(end, more.saturating_sub(1));
                     }
                     Fate::NeverStarts => {
                         sandbox.state = SandboxState::Destroyed;
@@ -164,10 +197,14 @@ impl SandboxService for Fake {
                         sandbox.state = SandboxState::Destroyed;
                         sandbox.stop = Some(StopReason::Deadline);
                     }
-                    Fate::Runs | Fate::Vanishes => {}
+                    Fate::Runs | Fate::Unseen(..) | Fate::Vanishes => {}
                 }
             }
-            Ok(sandbox.clone())
+            let sandbox = sandbox.clone();
+            if sandbox.state.is_final() {
+                manager.gone = true;
+            }
+            Ok(sandbox)
         })
     }
 
@@ -182,11 +219,49 @@ impl SandboxService for Fake {
             if manager.stuck {
                 return Err(ApiError::new(ErrorCode::Unavailable, "no answer"));
             }
+            let (fate, made) = (manager.fate, manager.made);
             let sandbox = manager.sandboxes.get_mut(&key.id).ok_or_else(missing)?;
-            sandbox.state = SandboxState::Destroyed;
-            sandbox.stop.get_or_insert(reason);
+            if let (Fate::Unseen(end, after), Some(made)) = (fate, made) {
+                sandbox.end = Some(end);
+                sandbox.finished_at = made.checked_add(after).ok();
+            }
+            // One that is ending already goes on as it does.
+            if sandbox.state != SandboxState::Stopping {
+                sandbox.state = SandboxState::Destroyed;
+                sandbox.stop.get_or_insert(reason);
+            }
             Ok(())
         })
+    }
+}
+
+impl LogStore for Fake {
+    fn chunks<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn read<'a>(&'a self, _: &'a LogKey, _: u64) -> LogFuture<'a, Vec<u8>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+
+    fn write<'a>(&'a self, _: &'a LogKey, _: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
+        Box::pin(async move {
+            let line: Value =
+                serde_json::from_slice(&body).map_err(|e| LogStoreError(e.to_string()))?;
+            let message = line["message"].as_str().unwrap_or_default().to_owned();
+            let mut manager = self.lock();
+            let gone = manager.gone;
+            manager.logged.push((message, gone));
+            Ok(Wrote::Written)
+        })
+    }
+
+    fn write_output<'a>(&'a self, _: &'a LogKey, _: Vec<u8>) -> LogFuture<'a, Wrote> {
+        Box::pin(async { Ok(Wrote::Exists) })
+    }
+
+    fn read_output<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
+        Box::pin(async { Ok(None) })
     }
 }
 
@@ -213,6 +288,8 @@ impl TaskLaunch for Fake {
                 env: std::collections::BTreeMap::new(),
                 mounts: Vec::new(),
                 secret_files: std::collections::BTreeMap::new(),
+                files: std::collections::BTreeMap::new(),
+                results: Vec::new(),
             })
         })
     }
@@ -242,6 +319,7 @@ async fn drive(db: &TestDb, fake: &Fake, claim: &Claim) -> Left {
         launch: fake,
         timing: timing(),
         keep_every: Duration::from_millis(1),
+        logs: None,
     }
     .run(claim)
     .await
@@ -288,7 +366,35 @@ async fn exit_zero_succeeds_and_the_id_is_stored_before_the_sandbox() -> TestRes
     ));
     assert!(created.deadline.is_some());
     assert!(manager.keeps > 0);
-    assert_eq!(manager.stops, [(created.id, StopReason::Owner)]);
+    assert!(manager.stops.is_empty(), "it is gone by itself");
+    Ok(())
+}
+
+/// The manager keeps the output before it destroys the sandbox, so the closing line comes after that.
+#[tokio::test]
+async fn the_log_ends_once_the_sandbox_is_gone_or_the_wait_for_it_is_over() -> TestResult {
+    for (end, looks, gone, message, state) in [
+        (0, 2, true, "the task succeeded", "a 1 succeeded"),
+        (0, u32::MAX, false, "the task succeeded", "a 1 succeeded"),
+        (3, 2, true, "the task exited with 3", "a 1 failed"),
+    ] {
+        let (db, w) = run(json!([python("a")])).await?;
+        let fake = Arc::new(Fake::new(Fate::Ending(End::Exited(end), looks)));
+        let claim = claim_one(&db).await?;
+        let task = SandboxTask {
+            executor: executor(&db),
+            sandboxes: &*fake,
+            launch: &*fake,
+            timing: timing(),
+            keep_every: Duration::from_millis(1),
+            logs: Some(&*fake),
+        };
+        assert_eq!(task.run(&claim).await, Left::Ended);
+        let attempts = texts(&db, w, ATTEMPTS).await?;
+        assert!(attempts[0].starts_with(state), "{attempts:?}");
+        let manager = fake.lock();
+        assert_eq!(manager.logged, [(message.to_owned(), gone)]);
+    }
     Ok(())
 }
 
@@ -353,6 +459,30 @@ async fn each_end_of_a_sandbox_is_recorded() -> TestResult {
     Ok(())
 }
 
+/// The manager's first look comes later than a short timeout: the end it finds when it stops the sandbox counts when
+/// the code had ended by then, and an exit that only answers the stop does not.
+#[tokio::test]
+async fn an_end_before_the_timeout_counts_though_it_is_seen_after() -> TestResult {
+    let timed_out = "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT".to_owned();
+    for (end, after, expected) in [
+        (End::Exited(0), 0, "a 1 succeeded".to_owned()),
+        (End::Exited(3), 0, format!("a 1 failed {TASK_FAILED}")),
+        (End::Exited(0), 1100, timed_out.clone()),
+        (End::Deadline, 0, timed_out.clone()),
+        (End::Unknown, 0, timed_out),
+    ] {
+        let mut task = python("a");
+        task["timeout_seconds"] = json!(1);
+        let (db, w) = run(json!([task])).await?;
+        let fake = Fake::new(Fate::Unseen(end, Duration::from_millis(after)));
+        let claim = claim_one(&db).await?;
+        assert_eq!(drive(&db, &fake, &claim).await, Left::Ended);
+        assert_eq!(fake.stops(), [StopReason::Deadline]);
+        assert_eq!(first(&db, w).await?, expected, "{end:?} after {after} ms");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_unavailable_manager_is_asked_again() -> TestResult {
     let (db, w) = run(json!([python("a")])).await?;
@@ -401,6 +531,35 @@ async fn created(fake: &Fake) -> TestResult {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
     Err("no sandbox was asked for".into())
+}
+
+#[tokio::test]
+async fn the_wait_after_a_success_is_no_longer_than_its_limit() -> TestResult {
+    let (db, w) = run(json!([python("a")])).await?;
+    let fake = Fake::new(Fate::Runs);
+    let claim = claim_one(&db).await?;
+    // Its command has ended and it is never gone: only the wait for that is left.
+    let id = new_id();
+    let mut stopping = view(id, SandboxState::Stopping);
+    stopping.end = Some(End::Exited(0));
+    fake.lock().sandboxes.insert(id, stopping);
+    let stored = format!("UPDATE task_attempts SET executor_ref = '{id}'");
+    exec(&db, w, &stored).await?;
+    let task = SandboxTask {
+        executor: executor(&db),
+        sandboxes: &fake,
+        launch: &fake,
+        timing: Timing {
+            retry: Duration::from_secs(600),
+            ..timing()
+        },
+        keep_every: Duration::from_millis(1),
+        logs: None,
+    };
+    let left = tokio::time::timeout(Duration::from_secs(60), task.run(&claim)).await?;
+    assert_eq!(left, Left::Ended);
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 succeeded"]);
+    Ok(())
 }
 
 #[tokio::test]
@@ -473,6 +632,7 @@ async fn the_reapers_stop_says_when_the_sandbox_is_gone() -> TestResult {
         fake.clone(),
         fake.clone(),
         Arc::new(Metrics::default()),
+        None,
     );
     let id = new_id();
     let mut work = Work {
@@ -525,6 +685,7 @@ async fn the_loops_runner_runs_a_python_claim_and_counts_a_lost_lease() -> TestR
             fake.clone(),
             fake.clone(),
             metrics.clone(),
+            None,
         );
         assert_eq!(runner.kind(), TaskKind::Python);
         assert!(format!("{runner:?}").starts_with("SandboxRunner"));
@@ -534,6 +695,7 @@ async fn the_loops_runner_runs_a_python_claim_and_counts_a_lost_lease() -> TestR
             launch: &*fake,
             timing: timing(),
             keep_every: Duration::from_millis(1),
+            logs: None,
         };
         assert!(format!("{task:?}").starts_with("SandboxTask"));
         runner.run(&claim).await;

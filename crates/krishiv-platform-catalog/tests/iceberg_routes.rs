@@ -22,6 +22,7 @@ use krishiv_platform_catalog::branches::ref_name as branch_ref;
 use krishiv_platform_catalog::branches::store as branch_store;
 use krishiv_platform_catalog::branches::strays::{Finding, Found, StrayRefs};
 use krishiv_platform_catalog::iceberg::address::Prefix;
+use krishiv_platform_catalog::iceberg::cap::{CalledFor, OpenWork};
 use krishiv_platform_catalog::iceberg::commit::admission::{AdmissionFlags, FreezeReason};
 use krishiv_platform_catalog::iceberg::commit::check::{Files, ReadError, ReadFuture};
 use krishiv_platform_catalog::iceberg::commit::hooks::{QuotaRoom, TableFacts, Writer};
@@ -38,7 +39,9 @@ use krishiv_platform_catalog::iceberg::store::{LIST_ROUND, LIST_ROUNDS, TableRow
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::{BranchId, PlatformId as _, TagPolicyId, TokenId};
+use krishiv_platform_types::{
+    BranchId, ComputeId, JobId, PlatformId as _, RunId, StatementId, TagPolicyId, TokenId,
+};
 use serde_json::{Value, json};
 use sqlx::PgConnection;
 use tower::ServiceExt;
@@ -2522,6 +2525,54 @@ async fn a_commit_that_loses_the_race_is_recorded() -> TestResult {
     assert!(
         records.iter().all(|r| r.starts_with("schema.create ")) && events.len() == 1,
         "{records:?} {events:?}"
+    );
+    Ok(())
+}
+
+/// The record of a compute's write names the compute, and the statement or the job's run that made it.
+#[tokio::test]
+async fn a_computes_commit_names_the_work_it_was_made_for() -> TestResult {
+    let c = Creates::new().await?;
+    let (status, body) = c.send(Method::POST, "", Some(new_table("t"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let id = Uuid::from_u128;
+    let (compute, statement) = (ComputeId::from_uuid(id(1)), StatementId::from_uuid(id(2)));
+    let (job, run) = (JobId::from_uuid(id(3)), RunId::from_uuid(id(4)));
+    let uri = format!("/iceberg/v1/{}/namespaces/n/tables/t", c.w.prefix());
+    let set = json!({"requirements": [],
+        "updates": [{"action": "set-properties", "updates": {"a": "b"}}]});
+    for work in [
+        Some(OpenWork::Statement(statement)),
+        Some(OpenWork::Run { job, run }),
+        None,
+    ] {
+        let gate = Fixed {
+            verbs: all_verbs(),
+            ..Fixed::default()
+        };
+        let app = c.app(gate, &c.memory).layer(Extension(CalledFor {
+            compute: Some(compute),
+            work,
+        }));
+        let (status, body) = call(&app, Method::POST, &uri, Some(set.clone())).await?;
+        assert_eq!(status, StatusCode::OK, "{work:?}: {body}");
+    }
+    let mut tx = c.w.db.store.workspace(c.w.org, c.w.ws).await?;
+    let records: Vec<String> = sqlx::query_scalar(
+        "SELECT concat_ws(' ', coalesce(compute_id, '-'), coalesce(query_id, '-'), \
+                coalesce(details->>'job_id', '-'), coalesce(details->>'run_id', '-')) \
+         FROM audit_records WHERE action = 'table.commit' ORDER BY at, id",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(
+        records,
+        [
+            format!("{compute} {statement} - -"),
+            format!("{compute} - {job} {run}"),
+            format!("{compute} - - -"),
+        ]
     );
     Ok(())
 }

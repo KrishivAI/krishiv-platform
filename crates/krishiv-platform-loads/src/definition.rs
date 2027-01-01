@@ -18,6 +18,9 @@ pub const MAX_STREAMS: usize = 1_000;
 /// Most bytes in a source object's name. The name is part of the key of the loads a stream has issued.
 pub const MAX_TABLE_BYTES: usize = 512;
 
+/// Most bytes in a file's path. The path is the source object's name of a stream that reads a volume.
+pub const MAX_PATH_BYTES: usize = 1_024;
+
 /// What an `ingest` task loads, and where to.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -39,20 +42,43 @@ pub struct IngestDefinition {
     pub history: Option<serde_json::Value>,
 }
 
-/// The source of a task.
+/// The source of a task: a connection or a volume, exactly one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
     /// The connection's name.
-    pub connection: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connection: Option<String>,
+    /// The volume as `catalog.schema.volume`, whose files the streams read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub volume: Option<String>,
 }
 
 /// One stream of a task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Stream {
-    /// The object's name in the source, such as `public.orders`.
+    /// With a connection, the object's name in the source, such as `public.orders`. With a volume, the name of the
+    /// stream's table.
     pub table: String,
+    /// The file to read, from the volume's root. Only with a volume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// The file's format. Only with a volume.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<FileFormat>,
+    /// CSV: whether the first line holds the columns' names; `true` when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub header: Option<bool>,
+    /// CSV: the one character between two values; a comma when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub separator: Option<String>,
+    /// CSV: the text's encoding; UTF-8 when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub encoding: Option<Encoding>,
+    /// CSV and JSON: whether a value may go over lines; `false` when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub multi_line: Option<bool>,
     /// How its rows are loaded.
     pub mode: Mode,
     /// The column that grows with new rows; `append` needs it.
@@ -84,6 +110,30 @@ impl Stream {
     pub fn target(&self) -> &str {
         self.table.rsplit('.').next().unwrap_or(&self.table)
     }
+}
+
+/// The format of a file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FileFormat {
+    /// Text with a separator.
+    Csv,
+    /// JSON.
+    Json,
+    /// Parquet.
+    Parquet,
+}
+
+/// The encoding of a text file.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Encoding {
+    /// UTF-8.
+    Utf8,
+    /// ISO 8859-1.
+    Latin1,
+    /// UTF-16.
+    Utf16,
 }
 
 /// How a stream's rows are loaded.
@@ -128,10 +178,9 @@ pub struct Problem {
     pub message: String,
 }
 
-fn two_names(into: &str) -> bool {
-    let mut parts = into.split('.');
-    let mut name = || parts.next().is_some_and(|part| !part.trim().is_empty());
-    name() && name() && parts.next().is_none()
+/// Whether `name` is `count` non-empty names with dots between them.
+fn names(name: &str, count: usize) -> bool {
+    name.split('.').count() == count && name.split('.').all(|part| !part.trim().is_empty())
 }
 
 impl IngestDefinition {
@@ -145,10 +194,28 @@ impl IngestDefinition {
                 message: message.to_owned(),
             });
         };
-        if self.source.connection.trim().is_empty() {
-            at("/source/connection".to_owned(), "name a connection");
+        let volume = self.source.volume.as_deref();
+        match (self.source.connection.as_deref(), volume) {
+            (Some(connection), None) if connection.trim().is_empty() => {
+                at("/source/connection".to_owned(), "name a connection");
+            }
+            (None, Some(volume)) if !names(volume, 3) => at(
+                "/source/volume".to_owned(),
+                "name the volume as `catalog.schema.volume`",
+            ),
+            (Some(_), None) | (None, Some(_)) => {}
+            _ => at(
+                "/source".to_owned(),
+                "name a `connection` or a `volume`, exactly one",
+            ),
         }
-        if !two_names(&self.into) {
+        // With both or neither, the source's own problem says enough; the streams are not judged by it.
+        let files = match (self.source.connection.is_some(), volume.is_some()) {
+            (false, true) => Some(true),
+            (true, false) => Some(false),
+            _ => None,
+        };
+        if !names(&self.into, 2) {
             at(
                 "/into".to_owned(),
                 "name the target schema as `catalog.schema`",
@@ -177,6 +244,11 @@ impl IngestDefinition {
                 |field: &str, message: &str| at(format!("/streams/{i}/{field}"), message);
             if stream.table.split('.').any(|part| part.trim().is_empty()) {
                 stream_at("table", "name the source's table, such as `public.orders`");
+            } else if files == Some(true) && stream.table.contains('.') {
+                stream_at(
+                    "table",
+                    "give the target table's name alone, such as `orders`",
+                );
             } else if stream.table.len() > MAX_TABLE_BYTES {
                 stream_at(
                     "table",
@@ -193,12 +265,82 @@ impl IngestDefinition {
                 );
             }
             stream.check(&mut stream_at);
+            match files {
+                Some(true) => stream.check_file(&mut stream_at),
+                Some(false) => stream.check_no_file(&mut stream_at),
+                None => {}
+            }
         }
         problems
     }
 }
 
 impl Stream {
+    /// The fields that only a stream of a volume has, and whether they are set.
+    fn file_fields(&self) -> [(&'static str, bool); 6] {
+        [
+            ("path", self.path.is_some()),
+            ("format", self.format.is_some()),
+            ("header", self.header.is_some()),
+            ("separator", self.separator.is_some()),
+            ("encoding", self.encoding.is_some()),
+            ("multi_line", self.multi_line.is_some()),
+        ]
+    }
+
+    fn check_no_file(&self, at: &mut impl FnMut(&str, &str)) {
+        for (field, set) in self.file_fields() {
+            if set {
+                at(field, "only a stream that reads a volume has this");
+            }
+        }
+    }
+
+    fn check_file(&self, at: &mut impl FnMut(&str, &str)) {
+        match self.path.as_deref() {
+            None => at("path", "name the file in the volume"),
+            Some(path) if path.len() > MAX_PATH_BYTES => at(
+                "path",
+                &format!("a path has at most {MAX_PATH_BYTES} bytes"),
+            ),
+            Some(path)
+                if path.contains(['*', '?'])
+                    || path.split('/').any(|part| part.trim().is_empty()) =>
+            {
+                at(
+                    "path",
+                    "name one file from the volume's root, such as `orders/orders.csv`; folders and patterns are not \
+                     read",
+                );
+            }
+            Some(_) => {}
+        }
+        let Some(format) = self.format else {
+            at("format", "say `csv`, `json` or `parquet`");
+            return;
+        };
+        for (field, set) in self.file_fields().into_iter().skip(2) {
+            let used = match format {
+                FileFormat::Csv => true,
+                FileFormat::Json => field == "multi_line",
+                FileFormat::Parquet => false,
+            };
+            if set && !used {
+                at(field, "this format does not use this");
+            }
+        }
+        if format == FileFormat::Csv
+            && self.separator.as_ref().is_some_and(|s| {
+                s.chars().count() != 1 || s.contains(['"', '\\', '\n', '\r', '\0'])
+            })
+        {
+            at(
+                "separator",
+                "give one character, but no quote, backslash or line end",
+            );
+        }
+    }
+
     fn check(&self, at: &mut impl FnMut(&str, &str)) {
         if self.cursor.as_ref().is_some_and(|c| c.trim().is_empty()) {
             at("cursor", "name a column");
@@ -381,6 +523,111 @@ mod tests {
         assert_eq!(
             pointers(&stream(MAX_TABLE_BYTES + 1))?,
             ["/streams/0/table"]
+        );
+        Ok(())
+    }
+
+    fn of(source: &Value, stream: &Value) -> Result<Vec<String>, serde_json::Error> {
+        let definition: IngestDefinition = serde_json::from_value(json!({
+            "source": source, "into": "main.shop", "streams": [stream],
+        }))?;
+        Ok(definition.check().into_iter().map(|p| p.pointer).collect())
+    }
+
+    #[test]
+    fn a_source_is_a_connection_or_a_volume() -> Result<(), serde_json::Error> {
+        let stream = json!({"table": "a", "mode": "full"});
+        for source in [json!({}), json!({"connection": "c", "volume": "a.b.c"})] {
+            assert_eq!(of(&source, &stream)?, ["/source"]);
+        }
+        for volume in ["", "landing", "main.raw", "main..landing", "a.b.c.d"] {
+            let stream = json!({"table": "a", "mode": "full", "path": "a.csv", "format": "csv"});
+            assert_eq!(of(&json!({"volume": volume}), &stream)?, ["/source/volume"]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_volume_stream_names_one_file_and_its_format() -> Result<(), serde_json::Error> {
+        let source = json!({"volume": "main.raw.landing"});
+        for stream in [
+            json!({"table": "orders", "mode": "full", "path": "orders/orders.csv", "format": "csv",
+                   "header": false, "separator": ";", "encoding": "latin1", "multi_line": true}),
+            json!({"table": "orders", "mode": "full", "path": "o.json", "format": "json", "multi_line": true}),
+            json!({"table": "orders", "mode": "append", "cursor": "id", "late_rows": "accepted",
+                   "path": "o.parquet", "format": "parquet"}),
+        ] {
+            assert_eq!(of(&source, &stream)?, Vec::<String>::new());
+        }
+        assert_eq!(
+            of(&source, &json!({"table": "orders", "mode": "full"}))?,
+            ["/streams/0/path", "/streams/0/format"]
+        );
+        for path in ["", "/a.csv", "a/", "a//b.csv", "a/*.csv", "a?.csv"] {
+            let stream = json!({"table": "o", "mode": "full", "path": path, "format": "csv"});
+            assert_eq!(of(&source, &stream)?, ["/streams/0/path"], "{path}");
+        }
+        let long = json!({"table": "o", "mode": "full", "path": "p".repeat(MAX_PATH_BYTES + 1), "format": "csv"});
+        assert_eq!(of(&source, &long)?, ["/streams/0/path"]);
+        assert_eq!(
+            of(
+                &source,
+                &json!({"table": "public.orders", "mode": "full", "path": "a.csv", "format": "csv"})
+            )?,
+            ["/streams/0/table"]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn options_that_would_be_ignored_are_refused() -> Result<(), serde_json::Error> {
+        let source = json!({"volume": "main.raw.landing"});
+        assert_eq!(
+            of(
+                &source,
+                &json!({"table": "o", "mode": "full", "path": "o.json", "format": "json",
+                                "header": true, "separator": ",", "encoding": "utf8"})
+            )?,
+            [
+                "/streams/0/header",
+                "/streams/0/separator",
+                "/streams/0/encoding"
+            ]
+        );
+        assert_eq!(
+            of(
+                &source,
+                &json!({"table": "o", "mode": "full", "path": "o.parquet", "format": "parquet",
+                                "multi_line": false})
+            )?,
+            ["/streams/0/multi_line"]
+        );
+        assert_eq!(
+            of(
+                &source,
+                &json!({"table": "o", "mode": "full", "path": "o.csv", "format": "csv",
+                                "separator": "||"})
+            )?,
+            ["/streams/0/separator"]
+        );
+        for separator in ["\"", "\\", "\n", "\r", "\0", ""] {
+            assert_eq!(
+                of(
+                    &source,
+                    &json!({"table": "o", "mode": "full", "path": "o.csv", "format": "csv",
+                                    "separator": separator})
+                )?,
+                ["/streams/0/separator"],
+                "{separator:?}"
+            );
+        }
+        assert_eq!(
+            of(
+                &json!({"connection": "c"}),
+                &json!({"table": "o", "mode": "full", "path": "o.csv",
+                                                     "format": "csv"})
+            )?,
+            ["/streams/0/path", "/streams/0/format"]
         );
         Ok(())
     }

@@ -20,6 +20,7 @@
 //! sandboxes do not.
 
 pub mod doctor;
+mod output;
 mod place;
 mod processes;
 mod record;
@@ -41,7 +42,8 @@ use krishiv_platform_backend_common::{Error, files, tree};
 use krishiv_platform_logring::reader;
 use krishiv_platform_sandbox_backend::{
     EgressEnforcement, End, Endpoint, Image, ImageKind, InstallId, Isolation, Listed, Observed,
-    ObservedState, SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec,
+    ObservedState, Output, OutputPlace, SandboxBackend, SandboxCaps, SandboxError, SandboxRef,
+    SandboxSpec,
 };
 use krishiv_platform_types::{PlatformId as _, SandboxId};
 use krishiv_sandbox_protocol::EndRecord;
@@ -213,6 +215,20 @@ impl SandboxBackend for LocalSandboxes {
     async fn list(&self, install: &InstallId) -> Result<Vec<Listed>, SandboxError> {
         let install = *install;
         self.blocking(move |inner| inner.list(install)).await
+    }
+
+    async fn output(
+        &self,
+        r: &SandboxRef,
+        from: Option<&OutputPlace>,
+    ) -> Result<Output, SandboxError> {
+        let (r, from) = (r.clone(), from.cloned());
+        self.blocking(move |inner| {
+            let place = inner.place(inner.id_of(&r)?);
+            inner.record(&place)?.ok_or(SandboxError::NotFound)?;
+            output::read(&place.ring(), from.as_ref())
+        })
+        .await
     }
 }
 
