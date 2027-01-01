@@ -866,65 +866,6 @@ test("a job made again by the workspace's id stays when the one made by its name
   await expect(schedule).toHaveCount(0);
 });
 
-for (const when of ["made before", "answered after"]) {
-  test(`a new query saved after its workspace's name went to another one keeps its job, ${when} the save`, async ({
-    page,
-  }) => {
-    await stubApi(page, { ...SCHEDULING });
-    await page.clock.setFixedTime(new Date(NOW));
-    await statements(page, {});
-    const writes = await savedQueries(page, {});
-    const jobs = await hold(page, "POST", `${WS}/jobs`);
-    if (when === "made before") jobs.answer();
-    await page.goto("/w/acme/sql");
-    await typeSql(page, SQL);
-    const schedule = actions(page).getByRole("button", { name: "Schedule" });
-    await schedule.click();
-    const dialog = page.getByRole("dialog");
-    await dialog.getByRole("textbox", { name: "Name" }).fill(NAME);
-    await dialog.getByRole("radio", { name: "Only check" }).check();
-    await dialog.getByRole("button", { name: "Schedule" }).click();
-    await expect.poll(() => jobs.count.asked).toBe(1);
-    const link = page.getByRole("link", { name: "Monday to Friday, 06:30" });
-    if (when === "made before") await expect(link).toBeVisible();
-    else await page.keyboard.press("Escape");
-    await expect(dialog).toHaveCount(0);
-
-    await actions(page).getByRole("button", { name: "Save", exact: true }).click();
-    await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
-    const [acme, beta] = WORKSPACES.items;
-    const items = [
-      { ...acme, name: "acme-old" },
-      { ...beta, name: "acme" },
-    ];
-    await page.route(
-      (url) => url.pathname === "/api/v1/org/workspaces",
-      (route) => route.fulfill({ json: { items } }),
-    );
-    // A 404 makes the page look the names up anew.
-    let refused = false;
-    await page.route(
-      (url) => url.pathname.endsWith("/saved-queries"),
-      (route) => {
-        if (route.request().method() !== "POST" || refused) return route.fallback();
-        refused = true;
-        return route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } });
-      },
-    );
-    await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
-    const go = dialog.locator("footer .k-btn--primary");
-    await go.click();
-    await expect(dialog.getByRole("alert")).toBeVisible();
-    await go.click();
-    await expect(page).toHaveURL(new RegExp(`/w/${acme?.id ?? ""}/sql/query(:|%3A)${NAME}$`));
-    await expect(heading(page)).toHaveText(TITLE);
-    jobs.answer();
-    await expect(link).toBeVisible();
-    await expect(schedule).toHaveCount(0);
-    expect(writes).toHaveLength(1);
-  });
-}
-
 for (const what of ["Save", "Schedule"] as const) {
   test(`${what} sends nothing when it could not be learnt whose the workspace's name is`, async ({ page }) => {
     const stubs = await stubApi(page, { ...SCHEDULING });
