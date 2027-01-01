@@ -502,6 +502,10 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
     SELECT org_id, workspace_id, gen_random_uuid(), id, 'shop', 'watched', 'active', created_by FROM connections \
     WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id, \
+                                  secret_version, connection_version, deadline, created_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'test', '{}', 'password', gen_random_uuid(), 1, 1, now(), \
+           created_by FROM connections WHERE org_id = {org} AND workspace_id = {ws}; \
     WITH c AS (INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
                                                 created_by) \
                VALUES ({org}, {ws}, gen_random_uuid(), 'lake', 'lake', 'aws', '{}', {p}, {p}) RETURNING id) \
@@ -864,6 +868,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     // After `principals`: its owner is one.
     ("connections", "org_id", "read_default = true"),
     ("cdc_slots", "org_id", "version = 2"),
+    ("connection_tasks", "org_id", "deadline = now()"),
     ("storage_credentials", "org_id", "cloud = 'other'"),
     // After `storage_credentials`: it names one.
     ("external_locations", "org_id", "read_only = true"),
