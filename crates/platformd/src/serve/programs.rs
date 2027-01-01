@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The router of the program-internal listeners: the unix socket and the TLS listener. With a router domain
-//! ([`super::ROUTER_DOMAIN`]) they also serve `krishiv-router`'s table stream and wake call.
+//! ([`super::ROUTER_DOMAIN`]) they also serve `krishiv-router`'s table stream, its wake call and the routes it reports
+//! refusals and usage to.
 
 use std::sync::{Arc, OnceLock};
 
@@ -9,6 +10,7 @@ use axum::Router;
 use axum::extract::FromRef;
 use krishiv_platform_api::internal::{CertPrograms, InternalAuth, PeerPrograms, Program};
 use krishiv_platform_api::{ApiRouter, FrameConfig, Listener, Metrics, RouteTable, VERSION};
+use krishiv_platform_computes::router_records::{self, RouterRecords};
 use krishiv_platform_computes::router_stream::{ROUTER_TABLE, Relay, router_table};
 use krishiv_platform_computes::statement_api::StatementEngine;
 use krishiv_platform_computes::wake_route::{self, WakeApi};
@@ -35,6 +37,8 @@ pub(super) struct RouterRoutes {
     pub relay: Arc<Relay>,
     /// The wake call's state.
     pub wake: WakeApi,
+    /// Where the router's reports are written.
+    pub records: RouterRecords,
 }
 
 #[derive(Clone)]
@@ -61,8 +65,14 @@ impl FromRef<WithRouter> for WakeApi {
     }
 }
 
+impl FromRef<WithRouter> for RouterRecords {
+    fn from_ref(state: &WithRouter) -> Self {
+        state.routes.records.clone()
+    }
+}
+
 /// The program-internal router: the MCP statement, read, proposal and activity routes and the notebook relay's
-/// over the store and, with `router`, `krishiv-router`'s two routes. Callers are proven by `auth`: on the socket by their peer's user id (this
+/// over the store and, with `router`, `krishiv-router`'s routes. Callers are proven by `auth`: on the socket by their peer's user id (this
 /// process's own as `Platformd`, role `platform-mcp`; [`super::PROGRAMS_ROUTER_UID`]'s as `Router`), on the TLS
 /// listener by their client certificate.
 ///
@@ -90,6 +100,7 @@ fn programs_router(
     if router.is_some() {
         entries.push(&ROUTER_TABLE);
         entries.extend(wake_route::entries());
+        entries.extend(router_records::entries());
     }
     let table = RouteTable::new(entries).map_err(ServeError::Table)?;
     let backends = mcp_statements::backends(store, engine)
@@ -122,7 +133,7 @@ fn programs_router(
     if activity {
         api = api.mount(&ACTIVITY, write_activity)?;
     }
-    Ok(wake_route::mount(api)?.finish(
+    Ok(router_records::mount(wake_route::mount(api)?)?.finish(
         WithRouter {
             backends,
             routes: routes.clone(),

@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! The Krishiv router: it reads the server name of a TLS ClientHello without ending TLS, looks the name up in
 //! the address table that `platformd` streams to it, and copies the connection's bytes to the compute member
-//! that serves the name. It ends no client TLS and reads no token; its one key is the program leaf it presents to
+//! that serves the name, unless the workspace's network allowlist refuses the client's address ([`table`]). It ends no client TLS and reads no token; its one key is the program leaf it presents to
 //! `platformd`, held in memory only ([`tls`]).
 
 pub mod config;
@@ -10,7 +10,9 @@ pub mod conn;
 pub mod follow;
 pub mod hello;
 pub mod hold;
+pub mod network;
 pub mod proxy;
+pub mod refusals;
 pub mod server;
 pub mod snapfile;
 pub mod source;

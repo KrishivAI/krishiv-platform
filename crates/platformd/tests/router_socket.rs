@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `krishiv-router` against `platformd serve` on the program-internal socket: the router loads its address table
-//! from the stream and the wake route admits it, and only as the user id `serve` was told is the router's.
+//! from the stream and the wake and refusals routes admit it, and only as the user id `serve` was told is the router's.
 
 use std::error::Error;
 use std::net::SocketAddr;
@@ -76,8 +76,12 @@ async fn get(addr: SocketAddr, path: &str) -> Result<String, Box<dyn Error>> {
 
 /// The status `platformd` answers this process's user on its socket with. Reads the status line only: an admitted
 /// stream stays open.
-async fn socket_status(socket: &Path, method: &str, path: &str) -> Result<u16, Box<dyn Error>> {
-    let body = r#"{"name":"c1.default.acme.krishiv.test","source_addr":"127.0.0.1","router_id":"router-1"}"#;
+async fn socket_status(
+    socket: &Path,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> Result<u16, Box<dyn Error>> {
     let mut stream = UnixStream::connect(socket).await?;
     let request = format!(
         "{method} {path} HTTP/1.1\r\nhost: localhost\r\ncontent-type: application/json\r\n\
@@ -109,11 +113,11 @@ fn socket_dir() -> Result<PathBuf, Box<dyn Error>> {
 }
 
 /// Starts `serve` and a router that follows it. Returns whether the router got a table within `wait`, and the
-/// statuses of the table and wake routes.
+/// statuses of the table, wake and refusals routes.
 async fn router_gets_a_table(
     router_uid: u32,
     wait: Duration,
-) -> Result<(bool, u16, u16), Box<dyn Error>> {
+) -> Result<(bool, u16, u16, u16), Box<dyn Error>> {
     let db = TestDb::new().await?;
     let dir = socket_dir()?;
     let socket = dir.join("programs.sock");
@@ -141,33 +145,40 @@ async fn router_gets_a_table(
     }
 
     // What each route answers this process's user: admitted as the router, or refused by the caller check.
-    let table = socket_status(&socket, "GET", "/internal/v1/router-table").await?;
+    let table = socket_status(&socket, "GET", "/internal/v1/router-table", "").await?;
     let path = format!("/internal/v1/computes/{}:wake", Uuid::new_v4());
     // A compute that does not exist.
-    let woken = socket_status(&socket, "POST", &path).await?;
+    let wake = r#"{"name":"c1.default.acme.krishiv.test","source_addr":"127.0.0.1","router_id":"router-1"}"#;
+    let woken = socket_status(&socket, "POST", &path, wake).await?;
+    // A workspace that does not exist: its record is left out and the message is taken.
+    let report = format!(
+        r#"{{"router_id":"router-1","incarnation":1,"singles":[{{"workspace_id":"{}","source_addr":"192.0.2.1","name":"c1.default.acme.krishiv.test","reason":"not_listed","at_ms":1}}],"counts":[]}}"#,
+        Uuid::new_v4()
+    );
+    let reported = socket_status(&socket, "POST", "/internal/v1/router-refusals", &report).await?;
 
     // The stream is still open: the stop ends it and does not wait for the router.
     let _ = stop.send(());
     tokio::time::timeout(Duration::from_secs(30), serve).await???;
     router.abort();
     std::fs::remove_dir_all(&dir)?;
-    Ok((ready, table, woken))
+    Ok((ready, table, woken, reported))
 }
 
 #[tokio::test]
 async fn the_router_follows_platformd_over_the_socket() -> TestResult {
     let own = rustix::process::geteuid().as_raw();
     let got = router_gets_a_table(own, Duration::from_secs(30)).await?;
-    assert_eq!(got, (true, 200, 404));
+    assert_eq!(got, (true, 200, 404, 200));
     Ok(())
 }
 
 #[tokio::test]
 async fn another_user_id_is_not_the_router() -> TestResult {
     let other = rustix::process::geteuid().as_raw().wrapping_add(1);
-    // This process is then `platformd`'s own user: a program the socket knows, but not the router, so both routes
-    // forbid it.
+    // This process is then `platformd`'s own user: a program the socket knows, but not the router, so every route
+    // forbids it.
     let got = router_gets_a_table(other, Duration::from_secs(2)).await?;
-    assert_eq!(got, (false, 403, 403));
+    assert_eq!(got, (false, 403, 403, 403));
     Ok(())
 }

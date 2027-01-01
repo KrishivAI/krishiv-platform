@@ -15,13 +15,17 @@
 //!
 //! **Values a newer `platformd` adds** (routers and `platformd` are upgraded apart, section 8) are read
 //! closed and per row: an unknown `state`, `wake` or `start_refusal` closes that row's connections (never a
-//! wake), an unknown allowlist `mode` counts as walled; the other rows are taken as usual. Such a value is
+//! wake), an unknown allowlist `mode` refuses every connection, and an allowlist entry this build cannot read lets
+//! nobody in ([`crate::network`]); the other rows are taken as usual. Such a value is
 //! written back to the snapshot file as `unknown`, so a router upgraded to a build that knows it and
 //! restarted while `platformd` is away keeps that row closed until the stream's next snapshot.
 
 use std::collections::HashMap;
+use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
+
+use crate::network::Cidrs;
 
 /// The router column of computes section 3.1 (router.md section 3.1, `state`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,7 +117,7 @@ pub struct Target {
     pub proxy_protocol: bool,
 }
 
-/// The workspace allowlist a row is checked against (router.md section 6), by id and version.
+/// The workspace allowlist a row is checked against (router.md section 6).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AllowlistRef {
     /// The allowlist's id.
@@ -122,6 +126,76 @@ pub struct AllowlistRef {
     pub version: u64,
     /// The workspace's mode: `off`, `allowlist` or `private_link_only`.
     pub mode: AllowlistMode,
+    /// The list's entries, asked only in mode `allowlist`. Absent is an empty list, which lets nobody in.
+    #[serde(default)]
+    pub cidrs: Cidrs,
+}
+
+impl AllowlistRef {
+    /// Whether a public connection from `source` is let in; `Err` is why not. Past the stale bound a list may have
+    /// changed unseen, so a workspace that asked for a wall lets nobody in (section 4.4).
+    ///
+    /// # Errors
+    /// The reason of the refusal.
+    pub fn check(&self, freshness: Freshness, source: IpAddr) -> Result<(), DenyReason> {
+        if !self.mode.walled() {
+            return Ok(());
+        }
+        if freshness == Freshness::StalePastBound {
+            return Err(DenyReason::Stale);
+        }
+        match self.mode {
+            AllowlistMode::Off => Ok(()),
+            AllowlistMode::Allowlist if self.cidrs.contain(source) => Ok(()),
+            AllowlistMode::Allowlist => Err(DenyReason::NotListed),
+            AllowlistMode::PrivateLinkOnly => Err(DenyReason::PrivateLinkOnly),
+            AllowlistMode::Unknown => Err(DenyReason::UnknownMode),
+        }
+    }
+}
+
+/// A connection a workspace's network allowlist refuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Denial {
+    /// The workspace of the name's row, read with the decision.
+    pub workspace_id: String,
+    /// Why.
+    pub reason: DenyReason,
+}
+
+/// Why a workspace's network allowlist refuses a connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DenyReason {
+    /// No entry of the list holds the client's address.
+    NotListed,
+    /// Only the private link is let in.
+    PrivateLinkOnly,
+    /// The workspace's mode is one this build does not know.
+    UnknownMode,
+    /// The table is stale past the bound.
+    Stale,
+}
+
+impl DenyReason {
+    /// The `reason` `platformd` records.
+    #[must_use]
+    pub const fn reason(self) -> &'static str {
+        match self {
+            Self::NotListed => "not_listed",
+            Self::PrivateLinkOnly => "private_link_only",
+            Self::UnknownMode => "unknown_mode",
+            Self::Stale => "stale",
+        }
+    }
+
+    /// The counter's label: a wall that refuses, or one that could not be checked.
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::NotListed | Self::PrivateLinkOnly | Self::UnknownMode => "refused_allowlist",
+            Self::Stale => "stale_walled",
+        }
+    }
 }
 
 /// The workspace's network mode (router.md section 6).
@@ -188,6 +262,13 @@ pub enum Decision<'a> {
     Hold,
     /// Close the connection; the counter takes the reason.
     Close(Close),
+    /// The workspace's network allowlist refuses the client's address: close, and tell `platformd`.
+    Denied {
+        /// The workspace of the name's row.
+        workspace_id: &'a str,
+        /// Why.
+        reason: DenyReason,
+    },
 }
 
 /// Why a connection is closed after the lookup.
@@ -207,11 +288,6 @@ pub enum Close {
     ApiOnly,
     /// Stopped or starting while the table is stale: a refusal set since could not be seen (section 4.4).
     StaleNoWake,
-    /// Stale for longer than the bound, and the workspace asked for a wall (section 4.4).
-    StaleWalled,
-    /// The workspace asked for a wall, and this build does not check it yet (section 6 is RT-T3): closed
-    /// rather than open.
-    AllowlistPending,
     /// The row carries a `state` or `wake` this build does not know.
     UnknownValue,
 }
@@ -228,8 +304,6 @@ impl Close {
             Self::NoTarget => "no_target",
             Self::ApiOnly => "api_only",
             Self::StaleNoWake => "stale_no_wake",
-            Self::StaleWalled => "stale_walled",
-            Self::AllowlistPending => "allowlist_pending",
             Self::UnknownValue => "unknown_value",
         }
     }
@@ -253,17 +327,21 @@ impl Row {
         self.targets.iter().find(|t| t.accepts_new)
     }
 
-    /// What to do with a new connection for this row.
+    /// What to do with a new connection from `source` for this row. The allowlist comes first, so a refused client
+    /// learns nothing of the compute's state and never starts it.
     #[must_use]
-    pub fn decide(&self, freshness: Freshness) -> Decision<'_> {
-        // Section 4.4 refuses "new public connections" past the bound: every connection is public until the
-        // private-link listener exists (section 6.3), so the path is not passed yet.
-        if self.allowlist_ref.as_ref().is_some_and(|a| a.mode.walled()) {
-            return Decision::Close(if freshness == Freshness::StalePastBound {
-                Close::StaleWalled
-            } else {
-                Close::AllowlistPending
-            });
+    pub fn decide(&self, freshness: Freshness, source: IpAddr) -> Decision<'_> {
+        // Every connection is public until the private-link listener exists (section 6.3), so the path is not
+        // passed yet.
+        if let Some(Err(reason)) = self
+            .allowlist_ref
+            .as_ref()
+            .map(|a| a.check(freshness, source))
+        {
+            return Decision::Denied {
+                workspace_id: &self.workspace_id,
+                reason,
+            };
         }
         if let Some(refusal) = self.start_refusal {
             return Decision::Close(Close::Refused(refusal));
@@ -415,12 +493,12 @@ impl Table {
         self.rows.get(name)
     }
 
-    /// What to do with a new connection for a name.
+    /// What to do with a new connection from `source` for a name.
     #[must_use]
-    pub fn decide(&self, name: &str, freshness: Freshness) -> Decision<'_> {
+    pub fn decide(&self, name: &str, freshness: Freshness, source: IpAddr) -> Decision<'_> {
         self.get(name)
             .map_or(Decision::Close(Close::UnknownName), |row| {
-                row.decide(freshness)
+                row.decide(freshness, source)
             })
     }
 
@@ -466,6 +544,11 @@ mod tests {
     )]
     use super::*;
 
+    /// A client's address, in the list of [`walled`].
+    const SOURCE: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 20));
+    /// Another client's, in no list.
+    const ELSEWHERE: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(203, 0, 113, 7));
+
     fn target(member: &str, accepts_new: bool) -> Target {
         Target {
             member_id: member.into(),
@@ -497,6 +580,7 @@ mod tests {
             id: "a".into(),
             version: 1,
             mode,
+            cidrs: ["198.51.100.0/24"].into_iter().collect(),
         });
         r
     }
@@ -514,11 +598,17 @@ mod tests {
             target("third", true),
         ];
         assert_eq!(r.target().unwrap().member_id, "new");
-        assert_eq!(r.decide(Freshness::Fresh), Decision::Connect(&r.targets[1]));
+        assert_eq!(
+            r.decide(Freshness::Fresh, SOURCE),
+            Decision::Connect(&r.targets[1])
+        );
         r.targets[1].accepts_new = false;
         r.targets[2].accepts_new = false;
         assert_eq!(r.target(), None);
-        assert_eq!(r.decide(Freshness::Fresh), Decision::Close(Close::NoTarget));
+        assert_eq!(
+            r.decide(Freshness::Fresh, SOURCE),
+            Decision::Close(Close::NoTarget)
+        );
     }
 
     #[test]
@@ -529,7 +619,7 @@ mod tests {
             Freshness::Stale,
             Freshness::StalePastBound,
         ] {
-            assert_eq!(r.decide(f), Decision::Connect(&r.targets[0]));
+            assert_eq!(r.decide(f, SOURCE), Decision::Connect(&r.targets[0]));
         }
     }
 
@@ -547,7 +637,7 @@ mod tests {
             let mut r = row("a", State::Running, 1);
             r.start_refusal = Some(refusal);
             assert_eq!(
-                r.decide(Freshness::Fresh),
+                r.decide(Freshness::Fresh, SOURCE),
                 Decision::Close(Close::Refused(refusal))
             );
             assert_eq!(Close::Refused(refusal).label(), refusal.label());
@@ -557,7 +647,7 @@ mod tests {
     #[test]
     fn deleted_closes() {
         assert_eq!(
-            row("a", State::Deleted, 1).decide(Freshness::Fresh),
+            row("a", State::Deleted, 1).decide(Freshness::Fresh, SOURCE),
             Decision::Close(Close::Deleted)
         );
     }
@@ -571,13 +661,13 @@ mod tests {
             } else {
                 Decision::Wake
             };
-            assert_eq!(r.decide(Freshness::Fresh), fresh);
+            assert_eq!(r.decide(Freshness::Fresh, SOURCE), fresh);
             assert_eq!(
-                r.decide(Freshness::Stale),
+                r.decide(Freshness::Stale, SOURCE),
                 Decision::Close(Close::StaleNoWake)
             );
             assert_eq!(
-                r.decide(Freshness::StalePastBound),
+                r.decide(Freshness::StalePastBound, SOURCE),
                 Decision::Close(Close::StaleNoWake)
             );
             r.wake = Wake::ApiOnly;
@@ -586,36 +676,101 @@ mod tests {
             } else {
                 Decision::Close(Close::ApiOnly)
             };
-            assert_eq!(r.decide(Freshness::Fresh), api_only);
+            assert_eq!(r.decide(Freshness::Fresh, SOURCE), api_only);
             assert_eq!(
-                r.decide(Freshness::Stale),
+                r.decide(Freshness::Stale, SOURCE),
                 Decision::Close(Close::StaleNoWake)
             );
         }
     }
 
+    fn denied(reason: DenyReason) -> Decision<'static> {
+        Decision::Denied {
+            workspace_id: "w",
+            reason,
+        }
+    }
+
     #[test]
-    fn walled_workspaces_close_until_the_allowlist_is_checked() {
+    fn the_allowlist_lets_in_its_own_addresses_only() {
+        let r = walled(row("a", State::Running, 1), AllowlistMode::Allowlist);
+        for f in [Freshness::Fresh, Freshness::Stale] {
+            assert_eq!(r.decide(f, SOURCE), Decision::Connect(&r.targets[0]));
+            assert_eq!(r.decide(f, ELSEWHERE), denied(DenyReason::NotListed));
+        }
+        let mapped = "::ffff:198.51.100.20".parse().unwrap();
+        assert_eq!(
+            r.decide(Freshness::Fresh, mapped),
+            Decision::Connect(&r.targets[0])
+        );
+        let off = walled(row("a", State::Running, 1), AllowlistMode::Off);
+        for f in [Freshness::Fresh, Freshness::StalePastBound] {
+            assert_eq!(off.decide(f, ELSEWHERE), Decision::Connect(&off.targets[0]));
+        }
+    }
+
+    #[test]
+    fn the_other_modes_let_nobody_in_and_neither_does_a_stale_table() {
+        for (mode, reason) in [
+            (AllowlistMode::PrivateLinkOnly, DenyReason::PrivateLinkOnly),
+            (AllowlistMode::Unknown, DenyReason::UnknownMode),
+        ] {
+            let r = walled(row("a", State::Running, 1), mode);
+            assert_eq!(r.decide(Freshness::Fresh, SOURCE), denied(reason));
+        }
         for mode in [
             AllowlistMode::Allowlist,
             AllowlistMode::PrivateLinkOnly,
             AllowlistMode::Unknown,
         ] {
-            assert!(mode.walled());
             let r = walled(row("a", State::Running, 1), mode);
-            for f in [Freshness::Fresh, Freshness::Stale] {
-                assert_eq!(r.decide(f), Decision::Close(Close::AllowlistPending));
-            }
             assert_eq!(
-                r.decide(Freshness::StalePastBound),
-                Decision::Close(Close::StaleWalled)
+                r.decide(Freshness::StalePastBound, SOURCE),
+                denied(DenyReason::Stale)
             );
         }
-        let r = walled(row("a", State::Running, 1), AllowlistMode::Off);
-        assert_eq!(
-            r.decide(Freshness::StalePastBound),
-            Decision::Connect(&r.targets[0])
-        );
+    }
+
+    #[test]
+    fn a_list_without_entries_lets_nobody_in() {
+        for text in [
+            r#"{"id":"x","version":1,"mode":"allowlist"}"#,
+            r#"{"id":"x","version":1,"mode":"allowlist","cidrs":[]}"#,
+            r#"{"id":"x","version":1,"mode":"allowlist","cidrs":["198.51.100.20/24"]}"#,
+        ] {
+            let list: AllowlistRef = serde_json::from_str(text).unwrap();
+            assert_eq!(
+                list.check(Freshness::Fresh, SOURCE),
+                Err(DenyReason::NotListed),
+                "{text}"
+            );
+        }
+        // As `platformd` sends it.
+        let text = r#"{"id":"x","version":1,"mode":"allowlist","cidrs":["198.51.100.0/24"]}"#;
+        let list: AllowlistRef = serde_json::from_str(text).unwrap();
+        assert_eq!(list.check(Freshness::Fresh, SOURCE), Ok(()));
+        assert_eq!(serde_json::to_string(&list).unwrap(), text);
+    }
+
+    /// A refused client is told nothing of the compute, and never starts it.
+    #[test]
+    fn the_allowlist_comes_before_the_computes_state() {
+        for state in [
+            State::Running,
+            State::Starting,
+            State::Stopped,
+            State::Deleted,
+        ] {
+            let mut r = walled(row("a", state, 1), AllowlistMode::Allowlist);
+            for refusal in [None, Some(StartRefusal::Unknown)] {
+                r.start_refusal = refusal;
+                assert_eq!(
+                    r.decide(Freshness::Fresh, ELSEWHERE),
+                    denied(DenyReason::NotListed),
+                    "{state:?}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -630,14 +785,20 @@ mod tests {
         ]}"#;
         let t = Table::from_snapshot(serde_json::from_str(text).unwrap()).unwrap();
         let f = Freshness::Fresh;
-        assert_eq!(t.decide("a", f), Decision::Close(Close::UnknownValue));
-        assert_eq!(t.decide("b", f), Decision::Close(Close::UnknownValue));
         assert_eq!(
-            t.decide("c", f),
+            t.decide("a", f, SOURCE),
+            Decision::Close(Close::UnknownValue)
+        );
+        assert_eq!(
+            t.decide("b", f, SOURCE),
+            Decision::Close(Close::UnknownValue)
+        );
+        assert_eq!(
+            t.decide("c", f, SOURCE),
             Decision::Close(Close::Refused(StartRefusal::Unknown))
         );
-        assert_eq!(t.decide("d", f), Decision::Close(Close::AllowlistPending));
-        assert!(matches!(t.decide("e", f), Decision::Connect(_)));
+        assert_eq!(t.decide("d", f, SOURCE), denied(DenyReason::UnknownMode));
+        assert!(matches!(t.decide("e", f, SOURCE), Decision::Connect(_)));
         assert_eq!(StartRefusal::Unknown.label(), "unknown_refusal");
     }
 
@@ -680,11 +841,11 @@ mod tests {
     fn unknown_name_closes() {
         let t = table(vec![row("a", State::Running, 1)], 1);
         assert_eq!(
-            t.decide("b", Freshness::Fresh),
+            t.decide("b", Freshness::Fresh, SOURCE),
             Decision::Close(Close::UnknownName)
         );
         assert!(matches!(
-            t.decide("a", Freshness::Fresh),
+            t.decide("a", Freshness::Fresh, SOURCE),
             Decision::Connect(_)
         ));
     }
@@ -820,8 +981,6 @@ mod tests {
             Close::NoTarget,
             Close::ApiOnly,
             Close::StaleNoWake,
-            Close::StaleWalled,
-            Close::AllowlistPending,
             Close::UnknownValue,
         ];
         let mut labels: Vec<_> = closes.iter().map(|c| c.label()).collect();

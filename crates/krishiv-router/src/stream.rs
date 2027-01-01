@@ -694,7 +694,10 @@ mod tests {
         assert_eq!(shared.status().version, Some(3));
         // The connection ended, so the follower is offline: a stopped row is not woken (RT-T1 never wakes one
         // without a live stream).
-        assert_eq!(shared.route("b.k"), Route::Close(Close::StaleNoWake));
+        assert_eq!(
+            shared.route("b.k", std::net::Ipv4Addr::LOCALHOST.into()),
+            Route::Close(Close::StaleNoWake)
+        );
         // The file holds the last table.
         let (table, _) = snapfile::read(&config.snapshot_file, SystemTime::now())
             .unwrap()

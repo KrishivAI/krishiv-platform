@@ -9,11 +9,11 @@
 //! version is not the table's, or no snapshot, change or heartbeat for [`LINE_TIMEOUT`] (the stream's deadline;
 //! blank lines do not count) ends the connection ([`Follower::lost`]): the next connection's snapshot replaces
 //! the table. While no stream is live the table is *stale*: running computes are still served and nothing is
-//! woken ([`Freshness`]). Walled workspaces are never served in RT-T1 (the allowlist is RT-T3): they close as
-//! `allowlist_pending` while fresh and while stale within [`STALE_BOUND`], and as `stale_walled` past it; only
-//! the close reason changes. A router started from the snapshot file counts the file's age as time already
-//! stale.
+//! woken ([`Freshness`]). A workspace with a network allowlist is checked against the list of the table, stale or not,
+//! until [`STALE_BOUND`]; past it the list may have changed unseen and nobody is let in (`stale_walled`). A router
+//! started from the snapshot file counts the file's age as time already stale.
 
+use std::net::IpAddr;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -21,7 +21,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::sync::futures::Notified;
 
-use crate::table::{Change, Close, Decision, Freshness, Row, Snapshot, Table, TableError, Target};
+use crate::table::{
+    Change, Close, Decision, Denial, Freshness, Row, Snapshot, Table, TableError, Target,
+};
 
 /// No complete line (change or heartbeat) for this long ends the connection: three heartbeats of 5 s missed.
 pub const LINE_TIMEOUT: Duration = Duration::from_secs(15);
@@ -86,6 +88,8 @@ pub enum Route {
     Hold,
     /// Close; the counter takes the label.
     Close(Close),
+    /// The workspace's network allowlist refuses the client: close, and report it ([`crate::refusals`]).
+    Denied(Denial),
 }
 
 /// What `/readyz` and the metrics say about the table.
@@ -245,17 +249,24 @@ impl Follower {
         })
     }
 
-    /// Where a new connection for `name` goes. With no table, nowhere (section 4.3).
+    /// Where a new connection from `source` for `name` goes. With no table, nowhere (section 4.3).
     #[must_use]
-    pub fn route(&self, name: &str, now: Instant) -> Route {
+    pub fn route(&self, name: &str, source: IpAddr, now: Instant) -> Route {
         let (Some(table), Some(freshness)) = (self.table.as_ref(), self.freshness(now)) else {
             return Route::Close(Close::NoTable);
         };
-        match table.decide(name, freshness) {
+        match table.decide(name, freshness, source) {
             Decision::Connect(target) => Route::Connect(target.clone()),
             Decision::Wake => Route::Wake,
             Decision::Hold => Route::Hold,
             Decision::Close(close) => Route::Close(close),
+            Decision::Denied {
+                workspace_id,
+                reason,
+            } => Route::Denied(Denial {
+                workspace_id: workspace_id.to_owned(),
+                reason,
+            }),
         }
     }
 
@@ -334,10 +345,10 @@ impl Shared {
             .map(|row| row.compute_id.clone())
     }
 
-    /// Where a new connection for `name` goes, now.
+    /// Where a new connection from `source` for `name` goes, now.
     #[must_use]
-    pub fn route(&self, name: &str) -> Route {
-        self.lock().route(name, Instant::now())
+    pub fn route(&self, name: &str, source: IpAddr) -> Route {
+        self.lock().route(name, source, Instant::now())
     }
 
     /// The status, now.
@@ -357,7 +368,19 @@ mod tests {
         reason = "tests: a failed unwrap is the test failing"
     )]
     use super::*;
-    use crate::table::{AllowlistMode, AllowlistRef, StartRefusal, State, Wake};
+    use crate::table::{AllowlistMode, AllowlistRef, DenyReason, StartRefusal, State, Wake};
+
+    /// A client's address, in the list of the walled row.
+    const SOURCE: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(198, 51, 100, 20));
+    /// Another client's, in no list.
+    const ELSEWHERE: IpAddr = IpAddr::V4(std::net::Ipv4Addr::new(203, 0, 113, 7));
+
+    fn denied(reason: DenyReason) -> Route {
+        Route::Denied(Denial {
+            workspace_id: "w".into(),
+            reason,
+        })
+    }
 
     fn target(member: &str) -> Target {
         Target {
@@ -402,7 +425,7 @@ mod tests {
     fn no_table_accepts_nothing() {
         let t0 = Instant::now();
         let f = Follower::start(None, t0);
-        assert_eq!(f.route("a", t0), Route::Close(Close::NoTable));
+        assert_eq!(f.route("a", SOURCE, t0), Route::Close(Close::NoTable));
         let status = f.status(t0);
         assert!(!status.ready());
         assert_eq!(status.detail(), "no_table");
@@ -416,8 +439,8 @@ mod tests {
         let mut f = live(t0);
         assert!(f.live());
         assert_eq!(f.freshness(t0), Some(Freshness::Fresh));
-        assert_eq!(f.route("a", t0), Route::Connect(target("m1")));
-        assert_eq!(f.route("b", t0), Route::Close(Close::UnknownName));
+        assert_eq!(f.route("a", SOURCE, t0), Route::Connect(target("m1")));
+        assert_eq!(f.route("b", SOURCE, t0), Route::Close(Close::UnknownName));
         let status = f.status(t0);
         assert!(status.ready());
         assert_eq!(status.version, Some(3));
@@ -439,7 +462,7 @@ mod tests {
             t0 + S,
         )
         .unwrap();
-        assert_eq!(f.route("b", t0 + S), Route::Wake);
+        assert_eq!(f.route("b", SOURCE, t0 + S), Route::Wake);
         f.line(
             Line::Remove {
                 version: 5,
@@ -448,7 +471,10 @@ mod tests {
             t0 + S,
         )
         .unwrap();
-        assert_eq!(f.route("a", t0 + S), Route::Close(Close::UnknownName));
+        assert_eq!(
+            f.route("a", SOURCE, t0 + S),
+            Route::Close(Close::UnknownName)
+        );
         f.line(Line::Heartbeat { version: 5 }, t0 + 2 * S).unwrap();
         assert_eq!(f.table().unwrap().version(), 5);
         let written = f.take_dirty().unwrap();
@@ -475,7 +501,7 @@ mod tests {
         assert_eq!(err, FollowError::Table(TableError::Gap { have: 3, got: 5 }));
         assert!(!f.live());
         assert_eq!(f.freshness(t0 + S), Some(Freshness::Stale));
-        assert_eq!(f.route("a", t0 + S), Route::Connect(target("m1")));
+        assert_eq!(f.route("a", SOURCE, t0 + S), Route::Connect(target("m1")));
         // Lines after the loss are refused until the next snapshot.
         assert_eq!(
             f.line(Line::Heartbeat { version: 3 }, t0 + S),
@@ -547,6 +573,7 @@ mod tests {
             id: "al".into(),
             version: 1,
             mode: AllowlistMode::Allowlist,
+            cidrs: ["198.51.100.0/24"].into_iter().collect(),
         });
         f.snapshot(
             snap(
@@ -560,25 +587,29 @@ mod tests {
             t0,
         )
         .unwrap();
-        assert_eq!(f.route("s", t0), Route::Wake);
+        assert_eq!(f.route("s", SOURCE, t0), Route::Wake);
         let lost = t0 + S;
         f.lost(lost);
-        assert_eq!(f.route("s", lost), Route::Close(Close::StaleNoWake));
-        assert_eq!(f.route("w", lost), Route::Close(Close::AllowlistPending));
+        assert_eq!(f.route("s", SOURCE, lost), Route::Close(Close::StaleNoWake));
+        assert_eq!(f.route("w", SOURCE, lost), Route::Connect(target("m1")));
         let before = lost + STALE_BOUND - S;
         assert_eq!(f.status(before).detail(), "stale");
-        assert_eq!(f.route("w", before), Route::Close(Close::AllowlistPending));
+        assert_eq!(f.route("w", SOURCE, before), Route::Connect(target("m1")));
+        assert_eq!(
+            f.route("w", ELSEWHERE, before),
+            denied(DenyReason::NotListed)
+        );
         let past = lost + STALE_BOUND;
         assert_eq!(f.status(past).detail(), "stale_past_bound");
-        assert_eq!(f.route("w", past), Route::Close(Close::StaleWalled));
-        assert_eq!(f.route("a", past), Route::Connect(target("m1")));
+        assert_eq!(f.route("w", SOURCE, past), denied(DenyReason::Stale));
+        assert_eq!(f.route("a", SOURCE, past), Route::Connect(target("m1")));
         // A second loss does not move the start of the stale time.
         f.lost(past);
         assert_eq!(f.freshness(past), Some(Freshness::StalePastBound));
         // The next snapshot is fresh again.
         f.snapshot(snap(7, vec![row("s", State::Stopped, 1)]), past + S)
             .unwrap();
-        assert_eq!(f.route("s", past + S), Route::Wake);
+        assert_eq!(f.route("s", SOURCE, past + S), Route::Wake);
     }
 
     #[test]
@@ -611,7 +642,7 @@ mod tests {
         r.start_refusal = Some(StartRefusal::Quota);
         f.snapshot(snap(1, vec![r]), t0).unwrap();
         assert_eq!(
-            f.route("r", t0),
+            f.route("r", SOURCE, t0),
             Route::Close(Close::Refused(StartRefusal::Quota))
         );
     }
@@ -645,7 +676,7 @@ mod tests {
     #[test]
     fn shared_routes_and_reports() {
         let shared = Shared::new(live(Instant::now()));
-        assert_eq!(shared.route("a"), Route::Connect(target("m1")));
+        assert_eq!(shared.route("a", SOURCE), Route::Connect(target("m1")));
         assert_eq!(shared.status().detail(), "fresh");
         shared.with(|f| f.lost(Instant::now()));
         assert_eq!(shared.status().detail(), "stale");

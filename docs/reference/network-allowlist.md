@@ -4,8 +4,9 @@ description: "A workspace's network allowlist: the three routes, its modes, what
 
 # Network allowlist
 
-> **Draft.** Nothing enforces the list yet. The API stores it and records each change, but no release starts the
-> router, and the router does not check addresses against the list. Do not rely on it to keep anyone out.
+> **Only the router checks the list.** `krishiv-router` checks each connection it takes. The Docker Compose files and the
+> install scripts of this release do not start a router, and nothing checks a connection that reaches a compute without
+> passing one. Do not rely on the list to keep anyone out of an install that runs no router.
 
 A workspace has one network allowlist. It says which public connections to the workspace's computes are let in. Reading,
 changing and testing it need `MANAGE` on the workspace.
@@ -19,6 +20,18 @@ changing and testing it need `MANAGE` on the workspace.
 | `private_link_only` | never. Only a private link is let in. |
 
 The entries are kept in every mode and are asked only in `allowlist`.
+
+## What the router does
+
+The router looks at the client's address when a connection opens, before it looks at the compute: a refused client does
+not start a stopped compute and does not learn whether one is there. Its connection is closed.
+
+- The address is the one the connection comes from. Behind a load balancer it is the address the balancer passes on,
+  and only when the router's settings name that balancer as trusted.
+- A saved change reaches the router within moments and counts for new connections, and for connections that still wait
+  for a compute to start. **An open connection is never cut by a change.**
+- A router that has not heard from `platformd` for 15 minutes refuses every public connection to a workspace whose mode
+  is not `off`, because the list may have changed. Workspaces in mode `off` are not affected.
 
 ## Read the list
 
@@ -63,5 +76,8 @@ whether a compute is there, and nothing about a private link.
 ## In the audit log
 
 A save is recorded as `network.allowlist.update`, with the mode when it changed and each entry added, removed or given
-another label. A connection the router reports as refused by the list is recorded as `network.connection.refused`, with
-repeats counted.
+another label.
+
+A connection the router refused is recorded as `network.connection.refused`, with the client's address and the server
+name it asked for. Repeats are counted and not recorded one by one. A router that cannot reach `platformd` keeps about 15
+minutes of refusals and sends them later; older ones are dropped.

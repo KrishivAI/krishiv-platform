@@ -13,7 +13,7 @@ use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
 use krishiv_platform_computes::statement_api::{BudgetStops, EngineReattach};
 use krishiv_platform_computes::statements::statements_work;
-use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
+use krishiv_platform_computes::{router_records, router_stream::ChangesRemoval, wake_route};
 use krishiv_platform_cost::watch::BudgetWatch;
 use krishiv_platform_identity::agent_sweep::{Held, removal_work};
 use krishiv_platform_identity::authority::StatementsCertificate;
@@ -188,6 +188,7 @@ impl Started {
         )) as _])
         .chain([Arc::new(ChangesRemoval) as _])
         .chain(wake_route::wakes_work())
+        .chain(router_records::receipts_work())
         .chain(self.extra_work)
         {
             loop_.register(work)?;

@@ -112,15 +112,14 @@ fn read_status(status: StatusCode) -> Option<Answer> {
     }
 }
 
-/// One attempt; `None` is a failure worth one retry (timeout, `5xx`, no connection).
-async fn attempt(socket: &Path, call: &WakeCall<'_>, timeout: Duration) -> Option<Answer> {
+/// Posts a JSON `body` to `path` on the Unix `socket`; `None` is no answer within `timeout`.
+pub(crate) async fn post(
+    socket: &Path,
+    path: &str,
+    body: Vec<u8>,
+    timeout: Duration,
+) -> Option<StatusCode> {
     let exchange = async {
-        let body = serde_json::to_vec(&Body {
-            name: call.name,
-            source_addr: call.source.to_canonical().to_string(),
-            router_id: call.router_id,
-        })
-        .ok()?;
         let stream = UnixStream::connect(socket).await.ok()?;
         let (mut sender, connection) =
             hyper::client::conn::http1::handshake::<_, Full<Bytes>>(TokioIo::new(stream))
@@ -129,16 +128,28 @@ async fn attempt(socket: &Path, call: &WakeCall<'_>, timeout: Duration) -> Optio
         let driver = tokio::spawn(async move {
             let _closed = connection.await;
         });
-        let request = Request::post(format!("{PATH_PREFIX}{}:wake", call.compute_id))
+        let request = Request::post(path)
             .header(header::HOST, "platformd")
             .header(header::CONTENT_TYPE, "application/json")
             .body(Full::new(Bytes::from(body)))
             .ok()?;
         let answer = sender.send_request(request).await.ok().map(|r| r.status());
         driver.abort();
-        read_status(answer?)
+        answer
     };
     tokio::time::timeout(timeout, exchange).await.ok().flatten()
+}
+
+/// One attempt; `None` is a failure worth one retry (timeout, `5xx`, no connection).
+async fn attempt(socket: &Path, call: &WakeCall<'_>, timeout: Duration) -> Option<Answer> {
+    let body = serde_json::to_vec(&Body {
+        name: call.name,
+        source_addr: call.source.to_canonical().to_string(),
+        router_id: call.router_id,
+    })
+    .ok()?;
+    let path = format!("{PATH_PREFIX}{}:wake", call.compute_id);
+    read_status(post(socket, &path, body, timeout).await?)
 }
 
 /// Asks the manager to start the compute: one attempt within `timeout`, and after a timeout, a `5xx` or no

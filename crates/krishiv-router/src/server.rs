@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The router as a running program (router.md section 8): the snapshot file read at start, the stream
-//! followed in the background, one accept loop per listen address with a task per connection, and
-//! `/livez` (always 200) and `/readyz` (200 once a table is loaded, from the stream or the file; 503 before;
-//! the body is the freshness detail, `stale` included) on the health address.
+//! followed and the allowlist's refusals reported in the background, one accept loop per listen address with a task
+//! per connection, and `/livez` (always 200) and `/readyz` (200 once a table is loaded, from the stream or the file;
+//! 503 before; the body is the freshness detail, `stale` included) on the health address.
 //!
 //! **The health address is bounded too**: one request per connection, [`HEALTH_TIMEOUT`] from the accept to the end
 //! of the answer, and [`HEALTH_CONNECTIONS`] at a time; one more is closed at once. A probe opens a connection of
@@ -33,6 +33,7 @@ use tokio::task::JoinSet;
 use crate::config::RouterConfig;
 use crate::conn::{self, ConnConfig, OutcomeCounts};
 use crate::follow::Shared;
+use crate::refusals::Refusals;
 use crate::snapfile::FileError;
 use crate::stream::{self, StreamConfig, StreamCounters};
 
@@ -118,6 +119,13 @@ impl Router {
         Arc::clone(&self.outcomes)
     }
 
+    /// The allowlist refusals of this copy, when they are reported (for the metrics row to export
+    /// [`Refusals::unsent`]).
+    #[must_use]
+    pub fn refusals(&self) -> Option<Arc<Refusals>> {
+        self.conn.refusals.clone()
+    }
+
     /// Runs for ever: no accept error ends a loop. It returns only if a task panics.
     ///
     /// # Errors
@@ -129,6 +137,9 @@ impl Router {
             Arc::clone(&self.shared),
             self.counters,
         ));
+        if let Some(refusals) = &self.conn.refusals {
+            tasks.spawn(Arc::clone(refusals).run());
+        }
         tasks.spawn(health(
             self.health,
             Arc::clone(&self.shared),

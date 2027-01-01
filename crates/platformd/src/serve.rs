@@ -87,6 +87,7 @@ use krishiv_platform_api::{FrameConfig, Metrics, RouteTable};
 use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::local;
+use krishiv_platform_computes::router_records::RouterRecords;
 use krishiv_platform_computes::router_stream::Relay as RouterRelay;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::StatementEngine;
@@ -813,6 +814,10 @@ async fn start_router(
             config.admission,
             Arc::clone(metrics),
         ),
+        records: RouterRecords {
+            store: store.clone(),
+            clock: Arc::new(SystemClock),
+        },
     }))
 }
 

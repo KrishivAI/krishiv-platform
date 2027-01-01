@@ -28,6 +28,7 @@ use serde::Deserialize;
 use crate::conn::ConnConfig;
 use crate::hold::Waker;
 use crate::proxy;
+use crate::refusals::Refusals;
 use crate::source::Hellos;
 use crate::stream::StreamConfig;
 
@@ -97,6 +98,9 @@ const fn hold_timeout() -> u64 {
 /// The longest hold: 150 s, the limit for a cluster (section 5.2).
 const MAX_HOLD_MS: u64 = 150_000;
 
+/// The longest `router_id`, `platformd`'s own bound.
+const MAX_ROUTER_ID: usize = 128;
+
 /// The longest either timeout may be: a minute.
 const MAX_TIMEOUT_MS: u64 = 60_000;
 
@@ -105,7 +109,7 @@ impl RouterConfig {
     ///
     /// # Errors
     /// Not TOML, an unknown or missing key, no listen address, or a timeout outside 1 ms to 60 s (the
-    /// hold: 150 s), or an empty `router_id`.
+    /// hold: 150 s), or a `router_id` that is empty, longer than 128 bytes or has a control character.
     pub fn parse(text: &str) -> Result<Self, ConfigError> {
         let config = toml::from_str::<File>(text)?.router;
         if config.listen.is_empty() {
@@ -121,8 +125,13 @@ impl RouterConfig {
         if config.hold_timeout_ms == 0 || config.hold_timeout_ms > MAX_HOLD_MS {
             return Err(ConfigError::Invalid("hold_timeout_ms is 1 to 150000"));
         }
-        if config.router_id.as_deref().is_some_and(str::is_empty) {
-            return Err(ConfigError::Invalid("router_id is not empty"));
+        // What `platformd` takes: with another one it would refuse every wake and every refusal this copy reports.
+        if config.router_id.as_deref().is_some_and(|id| {
+            !(1..=MAX_ROUTER_ID).contains(&id.len()) || id.chars().any(char::is_control)
+        }) {
+            return Err(ConfigError::Invalid(
+                "router_id is 1 to 128 bytes with no control character",
+            ));
         }
         Ok(config)
     }
@@ -139,7 +148,7 @@ impl RouterConfig {
         Self::parse(&text)
     }
 
-    /// The bounds of one connection, with a fresh [`Waker`]: called once per router.
+    /// The bounds of one connection, with a fresh [`Waker`] and fresh [`Refusals`]: called once per router.
     #[must_use]
     pub fn conn(&self) -> ConnConfig {
         let mut waker = self.router_id.clone().map_or_else(Waker::hold_only, |id| {
@@ -153,6 +162,10 @@ impl RouterConfig {
             path: proxy::Path::Public,
             wake: Some(Arc::new(waker)),
             hellos: Hellos::default(),
+            refusals: Some(Arc::new(Refusals::new(
+                self.platformd_socket.clone(),
+                self.router_id.clone(),
+            ))),
         }
     }
 
@@ -254,6 +267,16 @@ mod tests {
                 "{line}"
             );
         }
+        // `platformd` refuses the reports of a copy with such an id.
+        for id in ["r".repeat(MAX_ROUTER_ID + 1), r"a\tb".to_owned()] {
+            let text = format!("{MINIMAL}router_id = \"{id}\"\n");
+            assert!(
+                matches!(RouterConfig::parse(&text), Err(ConfigError::Invalid(_))),
+                "{id}"
+            );
+        }
+        let longest = format!("{MINIMAL}router_id = \"{}\"\n", "r".repeat(MAX_ROUTER_ID));
+        assert!(RouterConfig::parse(&longest).is_ok());
         assert!(matches!(
             RouterConfig::parse("[other]\n"),
             Err(ConfigError::Parse(_))

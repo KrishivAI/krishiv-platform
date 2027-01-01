@@ -8,7 +8,10 @@
 //!    name only ([`crate::hello`]). The connections waiting here are capped ([`crate::source`]): past a cap it
 //!    closes with nothing read.
 //! 3. The name's [`Route`] from the table ([`Shared::route`]).
-//! 4. The allowlist (section 6) is RT-T3's; nothing is checked here yet.
+//!    The workspace's network allowlist is part of that answer: the client's address (step 1) is checked with the
+//!    lookup, before the compute's state, and again on each change of the table while the connection is held.
+//! 4. Refused by the allowlist: the connection closes like any other, and the refusal is reported to `platformd`
+//!    ([`crate::refusals`]). A change of the list never ends a connection already passed.
 //! 5. Running: connect to the target; to one marked `proxy_protocol` a PROXY v2 header with the client's
 //!    address and the path first; then the buffered bytes (the hello and anything after it); then copy both
 //!    ways until either side closes. Starting or stopped: the connection is held while the compute wakes
@@ -41,8 +44,9 @@ use crate::follow::{Route, Shared};
 use crate::hello::{self, Hello, MAX_HELLO_BYTES};
 use crate::hold::{Ask, HoldEnd, Waker};
 use crate::proxy::{self, Header, Path, ProxyRefusal};
+use crate::refusals::Refusals;
 use crate::source::{HelloRefusal, Hellos};
-use crate::table::Close;
+use crate::table::{Close, Denial};
 
 /// Idle time before the first keepalive probe.
 pub const KEEPALIVE_IDLE: Duration = Duration::from_secs(60);
@@ -128,6 +132,8 @@ pub struct ConnConfig {
     pub wake: Option<Arc<Waker>>,
     /// The connections that have not sent their hello yet; one per router, shared by its listeners.
     pub hellos: Hellos,
+    /// Where refusals by a network allowlist are reported; a router always has one.
+    pub refusals: Option<Arc<Refusals>>,
 }
 
 impl Default for ConnConfig {
@@ -139,6 +145,7 @@ impl Default for ConnConfig {
             path: Path::Public,
             wake: None,
             hellos: Hellos::default(),
+            refusals: None,
         }
     }
 }
@@ -171,6 +178,8 @@ pub enum Outcome {
     ClientGone,
     /// The table closes this name.
     Closed(Close),
+    /// The workspace's network allowlist refuses the client, at the lookup or while held.
+    Denied(Denial),
     /// Starting or stopped and wakeable, in a router with no [`Waker`].
     WakePending,
     /// Held for a wake, and closed without a target.
@@ -193,6 +202,7 @@ impl Outcome {
             Self::TooSlow => "too_slow",
             Self::ClientGone => "client_gone",
             Self::Closed(c) => c.label(),
+            Self::Denied(d) => d.reason.label(),
             Self::WakePending => "wake_pending",
             Self::Held(end) => end.label(),
             Self::ConnectFailed => "connect_failed",
@@ -305,9 +315,16 @@ where
         Front::Hello(source, name, buffered) => (source, name, buffered),
         Front::End(outcome) => return outcome,
     };
-    let (target, turn) = match shared.route(&name) {
+    let denied = |denial: Denial| {
+        if let Some(refusals) = &config.refusals {
+            refusals.record(&denial, source.ip(), &name);
+        }
+        Outcome::Denied(denial)
+    };
+    let (target, turn) = match shared.route(&name, source.ip()) {
         Route::Connect(target) => (target, None),
         Route::Close(close) => return Outcome::Closed(close),
+        Route::Denied(denial) => return denied(denial),
         route @ (Route::Wake | Route::Hold) => {
             let Some(waker) = &config.wake else {
                 return Outcome::WakePending;
@@ -325,6 +342,7 @@ where
                 .await
             {
                 Ok((target, turn)) => (target, Some(turn)),
+                Err(HoldEnd::Denied(denial)) => return denied(denial),
                 Err(end) => return Outcome::Held(end),
             }
         }
@@ -378,7 +396,9 @@ mod tests {
 
     use super::*;
     use crate::follow::{Follower, Line};
-    use crate::table::{Row, Snapshot, State, Target, Wake};
+    use crate::table::{
+        AllowlistMode, AllowlistRef, DenyReason, Row, Snapshot, State, Target, Wake,
+    };
     use crate::tests::hello_for;
     use crate::wake_call::Answer;
 
@@ -923,6 +943,152 @@ mod tests {
         assert!(matches!(outcome, Outcome::Passed { source, .. } if source == canonical_client));
     }
 
+    /// `row` of `workspace`, whose list is `cidrs`.
+    fn listed(mut row: Row, workspace: &str, cidrs: &[&str]) -> Row {
+        row.workspace_id = workspace.into();
+        row.allowlist_ref = Some(AllowlistRef {
+            id: format!("list-{workspace}"),
+            version: 1,
+            mode: AllowlistMode::Allowlist,
+            cidrs: cidrs.iter().copied().collect(),
+        });
+        row
+    }
+
+    fn denied(workspace: &str) -> Outcome {
+        Outcome::Denied(Denial {
+            workspace_id: workspace.into(),
+            reason: DenyReason::NotListed,
+        })
+    }
+
+    /// [`quick`], reporting its refusals to a `platformd` that answers every call; with the calls it counted.
+    fn reporting(tag: &str) -> (ConnConfig, Arc<AtomicUsize>) {
+        let (socket, calls) = crate::tests::manager(tag, 200);
+        let refusals = Arc::new(Refusals::new(socket, None));
+        tokio::spawn(Arc::clone(&refusals).run());
+        let config = ConnConfig {
+            refusals: Some(refusals),
+            ..quick()
+        };
+        (config, calls)
+    }
+
+    async fn called(calls: &AtomicUsize, times: usize) {
+        let until = async {
+            while calls.load(Ordering::SeqCst) < times {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), until)
+            .await
+            .unwrap();
+        // One more would be a refusal reported twice.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert_eq!(calls.load(Ordering::SeqCst), times);
+    }
+
+    #[tokio::test]
+    async fn each_workspaces_own_list_decides_and_a_refusal_is_reported_once() {
+        let (port, member_task) = member().await;
+        let table = shared(vec![
+            listed(
+                row("in.k", State::Running, port, false),
+                "w1",
+                &["198.51.100.0/24"],
+            ),
+            listed(
+                row("out.k", State::Running, port, false),
+                "w2",
+                &["203.0.113.0/24"],
+            ),
+        ]);
+        let (config, calls) = reporting("conn-list");
+        let run = async |name: &[u8]| {
+            let (mut client, router_side) = duplex(64 * 1024);
+            client.write_all(&hello_for(name)).await.unwrap();
+            client.shutdown().await.unwrap();
+            let outcome = handle(router_side, peer(), local(), &table, &config).await;
+            let mut answer = Vec::new();
+            client.read_to_end(&mut answer).await.unwrap();
+            (outcome, answer)
+        };
+        let (outcome, answer) = run(b"out.k").await;
+        // The client gets a close and nothing else.
+        assert_eq!((outcome.label(), answer), ("refused_allowlist", Vec::new()));
+        assert_eq!(outcome, denied("w2"));
+        called(&calls, 1).await;
+        let (outcome, answer) = run(b"in.k").await;
+        assert_eq!((outcome.label(), answer), ("passed", b"pong".to_vec()));
+        member_task.await.unwrap();
+        called(&calls, 1).await;
+    }
+
+    #[tokio::test]
+    async fn behind_a_balancer_the_list_is_asked_for_the_clients_address() {
+        // The balancer is in the list, which must not help a client that is not.
+        let list = ["198.51.100.20/32", "203.0.113.9/32"];
+        let table = shared(vec![listed(
+            row("b.k", State::Running, 1, false),
+            "w",
+            &list,
+        )]);
+        let behind = ConnConfig {
+            trusted_balancers: vec![peer().ip()],
+            ..quick()
+        };
+        let from = |client: &str| {
+            let mut bytes = proxy::encode(client.parse().unwrap(), local(), Path::Public);
+            bytes.extend_from_slice(&hello_for(b"b.k"));
+            Reads::new(vec![bytes])
+        };
+        let outcome = handle(from("203.0.113.10:1"), peer(), local(), &table, &behind).await;
+        assert_eq!(outcome, denied("w"));
+        // Let in: no member listens on the port, so the connect is what fails.
+        let outcome = handle(from("203.0.113.9:1"), peer(), local(), &table, &behind).await;
+        assert_eq!(outcome, Outcome::ConnectFailed);
+        // A header from any other peer is no header: an address it claims is never used.
+        let outcome = handle(from("203.0.113.9:1"), peer(), local(), &table, &quick()).await;
+        assert!(matches!(outcome, Outcome::Hello(_)), "{outcome:?}");
+    }
+
+    #[tokio::test]
+    async fn a_refused_client_starts_nothing() {
+        let stopped = row("wake.k", State::Stopped, 0, false);
+        let table = Arc::new(shared(vec![listed(stopped, "w", &["203.0.113.0/24"])]));
+        let (config, calls) = waking("conn-denied", 202);
+        let (_client, task) = held(&table, &config).await;
+        assert_eq!(task.await.unwrap(), denied("w"));
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(config.wake.as_ref().unwrap().held(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_held_connection_closes_when_the_list_no_longer_has_its_client() {
+        let starting = row("wake.k", State::Starting, 0, false);
+        let first = listed(starting, "w", &["198.51.100.0/24"]);
+        let table = Arc::new(shared(vec![first.clone()]));
+        let (reporting, reported) = reporting("conn-held-report");
+        let (config, _) = waking("conn-held-list", 202);
+        let config = ConnConfig {
+            refusals: reporting.refusals,
+            ..config
+        };
+        let (_client, task) = held(&table, &config).await;
+        let waker = config.wake.as_ref().unwrap();
+        while waker.held() == 0 {
+            tokio::task::yield_now().await;
+        }
+        let mut row = listed(first, "w", &["203.0.113.0/24"]);
+        row.version = 2;
+        table
+            .with(|f| f.line(Line::Put { version: 2, row }, StdInstant::now()))
+            .unwrap();
+        assert_eq!(task.await.unwrap(), denied("w"));
+        assert_eq!(waker.held(), 0);
+        called(&reported, 1).await;
+    }
+
     #[tokio::test]
     async fn tune_sets_nodelay_keepalive_and_the_user_timeout() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -948,10 +1114,10 @@ mod tests {
         let counts = OutcomeCounts::default();
         counts.add(&Outcome::TooSlow);
         counts.add(&Outcome::TooSlow);
-        counts.add(&Outcome::Closed(Close::AllowlistPending));
+        counts.add(&Outcome::Closed(Close::NoTarget));
         let snapshot = counts.snapshot();
         assert_eq!(snapshot.get("too_slow"), Some(&2));
-        assert_eq!(snapshot.get("allowlist_pending"), Some(&1));
+        assert_eq!(snapshot.get("no_target"), Some(&1));
     }
 
     #[test]

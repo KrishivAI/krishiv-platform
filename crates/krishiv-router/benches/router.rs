@@ -152,7 +152,8 @@ fn row(k: usize) -> Row {
         allowlist_ref: k.is_multiple_of(8).then(|| AllowlistRef {
             id: format!("alw_{k:026}"),
             version: 3,
-            mode: krishiv_router::table::AllowlistMode::Off,
+            mode: krishiv_router::table::AllowlistMode::Allowlist,
+            cidrs: ["198.51.100.0/24", "2001:db8::/32"].into_iter().collect(),
         }),
         version: 1 + u64::try_from(k).expect("small"),
         name,
@@ -213,9 +214,10 @@ mod client_hello {
 fn connection_decision(bencher: Bencher<'_, '_>) {
     let table = Table::from_snapshot(snapshot()).expect("a valid snapshot");
     let bytes = records(&browser_hello(name_of(1242).as_bytes()), 1 << 14);
+    let client = std::net::Ipv4Addr::new(198, 51, 100, 20).into();
     bencher.bench(|| match hello::read(black_box(&bytes)) {
         Hello::Name(name) => matches!(
-            table.decide(&name, Freshness::Fresh),
+            table.decide(&name, Freshness::Fresh, client),
             krishiv_router::table::Decision::Connect(_)
         ),
         _ => false,

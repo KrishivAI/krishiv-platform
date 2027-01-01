@@ -15,7 +15,8 @@
 //!   already under way. A wake answered other than `202` is not joined by a later connection: it asks again.
 //! - A router with no `router_id` wakes nothing ([`HoldEnd::NoWake`]) but still holds a `starting` compute.
 //! - The router learns "ready" from the table, never from the engine. A row that gains a `start_refusal`, or
-//!   is deleted or removed, closes the held connections.
+//!   is deleted or removed, closes the held connections. So does a change of the workspace's network allowlist that
+//!   no longer holds the client: each change of the table asks the whole question again.
 //! - While the stream is lost the hold goes on: nothing new is woken (the lookup closes first), and the next
 //!   snapshot may name the target. A running row with no target that accepts new connections is not ready.
 //! - Held connections of one name start their connects in order of arrival ([`Turn`]).
@@ -36,7 +37,7 @@ use tokio::time::Instant;
 
 use crate::conn::OutcomeCounts;
 use crate::follow::{Route, Shared};
-use crate::table::{Close, Target};
+use crate::table::{Close, Denial, Target};
 use crate::wake::{Hold, HoldRefusal, Holds, WakeGuard, WakeRefusal};
 use crate::wake_call::{self, Answer, WakeCall};
 
@@ -44,7 +45,7 @@ use crate::wake_call::{self, Answer, WakeCall};
 pub const HOLD_TIMEOUT: Duration = Duration::from_secs(100);
 
 /// Why a held connection ends without a target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HoldEnd {
     /// Guard 2 of this copy.
     Guard(WakeRefusal),
@@ -54,6 +55,8 @@ pub enum HoldEnd {
     Answer(Answer),
     /// The table closes the name now.
     Closed(Close),
+    /// The workspace's network allowlist refuses the client now.
+    Denied(Denial),
     /// Not ready within the hold timeout.
     Timeout,
     /// A stopped compute, in a router with no `router_id`: nothing is woken.
@@ -63,12 +66,13 @@ pub enum HoldEnd {
 impl HoldEnd {
     /// The counter's label.
     #[must_use]
-    pub const fn label(self) -> &'static str {
+    pub const fn label(&self) -> &'static str {
         match self {
             Self::Guard(r) => r.label(),
             Self::Cap(r) => r.label(),
             Self::Answer(a) => a.label(),
             Self::Closed(c) => c.label(),
+            Self::Denied(d) => d.reason.label(),
             Self::Timeout => "hold_timeout",
             Self::NoWake => "wake_pending",
         }
@@ -262,13 +266,13 @@ impl Waker {
                     return Err(HoldEnd::Answer(starting));
                 }
             }
-            ready(shared, name).await?;
+            ready(shared, name, source).await?;
             if let Some(before) = before {
                 // An error is the earlier connection gone, which is its turn over.
                 let _gone = before.await;
             }
             // The table may have moved during the turns (an upgrade swapping `accepts_new`): wait again.
-            ready(shared, name).await
+            ready(shared, name, source).await
         };
         let target = tokio::time::timeout_at(deadline, first(wait, refused))
             .await
@@ -411,16 +415,17 @@ async fn first<T>(a: impl Future<Output = T>, b: impl Future<Output = T>) -> T {
     .await
 }
 
-/// Waits until the table names a target for `name`; a row not ready yet (stopped, starting, running with no
-/// target that accepts new connections, or a lost stream) is waited on, anything else closes.
-async fn ready(shared: &Shared, name: &str) -> Result<Target, HoldEnd> {
+/// Waits until the table names a target for `name` and a client at `source`; a row not ready yet (stopped, starting,
+/// running with no target that accepts new connections, or a lost stream) is waited on, anything else closes.
+async fn ready(shared: &Shared, name: &str, source: IpAddr) -> Result<Target, HoldEnd> {
     loop {
         let mut changed = std::pin::pin!(shared.changed());
         changed.as_mut().enable();
-        match shared.route(name) {
+        match shared.route(name, source) {
             Route::Connect(target) => return Ok(target),
             Route::Wake | Route::Hold | Route::Close(Close::NoTarget | Close::StaleNoWake) => {}
             Route::Close(close) => return Err(HoldEnd::Closed(close)),
+            Route::Denied(denial) => return Err(HoldEnd::Denied(denial)),
         }
         changed.await;
     }
@@ -633,7 +638,7 @@ mod tests {
             let mut starting = row(State::Starting, 2);
             starting.wake = wake;
             put(&shared, starting);
-            assert_eq!(shared.route("c.k"), Route::Hold);
+            assert_eq!(shared.route("c.k", source(1)), Route::Hold);
             let mut tasks = Vec::new();
             for i in 0..2 {
                 let (w, s) = (Arc::clone(&waker), Arc::clone(&shared));
