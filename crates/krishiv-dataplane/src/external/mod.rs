@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The role `external`: the one process that connects to customers' databases and catalogs. It asks `platformd` for a task, gets the
-//! address and the password of that task once, makes the test or reads what the database has, and reports it.
+//! The role `external`: the one process that connects to customers' databases and catalogs. It asks `platformd` for a
+//! task, gets the address and the password of that task once, makes the test or reads what the database has, and
+//! reports it.
 //!
 //! It is a process of its own, with a user id of its own, by which `platformd` knows it. It listens nowhere but on its
 //! loopback ops address, keeps no state, and decides no right: who may test a connection was checked when they asked.

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! One listing of a database: the schemas, tables and columns that the connection's user may read, for the catalog that
-//! shows them, and the report of it, which a listing of an Iceberg catalog has as well. Their names go to `platformd` and nowhere else: none is logged, and no type here has a `Debug`.
+//! shows them, and the report of it, which a listing of an Iceberg catalog has as well. Their names go to `platformd`
+//! and nowhere else: none is logged, and no type here has a `Debug`.
 
 use std::time::Duration;
 

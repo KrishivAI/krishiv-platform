@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! A foreign catalog's own settings: the database, if its server has some, the schemas it shows and the `read.*` values it makes stricter
-//! than its connection's. The names of what lies in the database are never stored here.
+//! A foreign catalog's own settings: the database, if its server has some, the schemas it shows and the `read.*` values
+//! it makes stricter than its connection's. The names of what lies in the database are never stored here.
 
 use std::collections::BTreeMap;
 
@@ -211,7 +211,12 @@ mod tests {
         assert!(bare.shows("information_schema") && bare.shows("a.b") && !bare.shows("a"));
         assert_eq!(bare.problems(true, strict)[0].field, "options.database");
         assert_eq!(fields(&of(NONE, None, &[])), ["options.database"]);
-        assert_eq!(serde_json::to_string(&ForeignOptions::default()).ok().as_deref(), Some("{}"));
+        assert_eq!(
+            serde_json::to_string(&ForeignOptions::default())
+                .ok()
+                .as_deref(),
+            Some("{}")
+        );
     }
 
     #[test]

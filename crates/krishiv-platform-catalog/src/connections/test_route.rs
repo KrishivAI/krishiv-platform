@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! `POST /api/v1/w/{ws}/connections/{con}:test`: whether a connection can reach and read its database or catalog, as it is saved
-//! or with changes that are not saved. The data plane does the test ([`super::external`]); the answer is an operation.
+//! `POST /api/v1/w/{ws}/connections/{con}:test`: whether a connection can reach and read its database or catalog, as it
+//! is saved or with changes that are not saved. The data plane does the test ([`super::external`]); the answer is an
+//! operation.
 //!
 //! The saved connection needs `USE`, and the caller to be in the workspace, whose operations only its members read.
-//! Changes need `MANAGE`, and `READ` on the secret when they send it to another
-//! place, as saving them would. A test tells which addresses answer in the platform's network, so a workspace has
-//! [`PER_MINUTE`] of them a minute.
+//! Changes need `MANAGE`, and `READ` on the secret when they send it to another place, as saving them would. A test
+//! tells which addresses answer in the platform's network, so a workspace has [`PER_MINUTE`] of them a minute.
 
 use axum::Extension;
 use axum::body::Bytes;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The schemas and tables of a foreign catalog, as its database or its catalog service has them ([`crate::connections::listing`]).
+//! The schemas and tables of a foreign catalog, as its database or its catalog service has them
+//! ([`crate::connections::listing`]).
 //!
 //! **What a caller sees.** The listing holds what the connection's user may read, and everyone shares it. So each
 //! answer is cut to the caller's grants, which are read after the wait for the database and not before it. A schema or

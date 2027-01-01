@@ -568,7 +568,10 @@ fn signs_in(options: &Options, problems: &mut Vec<FieldProblem>) {
     };
     if client {
         if !options.contains_key("client_id") {
-            add("client_id", "It is required with `oauth2_client_credentials`.");
+            add(
+                "client_id",
+                "It is required with `oauth2_client_credentials`.",
+            );
         }
         return;
     }
@@ -601,7 +604,9 @@ fn canonical_url(text: &str) -> Option<String> {
         Host::Ipv4(address) => address.to_string(),
         Host::Ipv6(address) => format!("[{address}]"),
     };
-    let port = url.port().map_or_else(String::new, |port| format!(":{port}"));
+    let port = url
+        .port()
+        .map_or_else(String::new, |port| format!(":{port}"));
     let path = url.path().trim_end_matches('/');
     let all = format!("https://{host}{port}{path}");
     (plain && url.port() != Some(0) && all.len() <= MAX_URL).then_some(all)
@@ -1279,5 +1284,157 @@ mod tests {
             found.iter().map(|p| p.field.as_str()).collect::<Vec<_>>(),
             ["name"]
         );
+    }
+
+    /// An Iceberg REST catalog at `uri`, with `more` laid over its options.
+    fn lake(uri: &str, more: &Value) -> Result<Checked, ApiError> {
+        let mut options = json!({"uri": uri});
+        if let (Some(options), Some(more)) = (options.as_object_mut(), more.as_object()) {
+            options.extend(more.clone());
+        }
+        super::new(
+            "Lake",
+            "iceberg_rest",
+            options,
+            &json!({"credential": "main.ops.lake"}),
+        )
+    }
+
+    const LAKE: &str = "https://lake.example.com/api/catalog";
+
+    #[test]
+    fn an_address_has_one_spelling_and_carries_nothing_else() {
+        for (written, stored) in [
+            (
+                "https://Lake.Example.com./API/",
+                "https://lake.example.com/API",
+            ),
+            ("https://lake.example.com:443", "https://lake.example.com"),
+            (
+                "https://lake.example.com:8443//",
+                "https://lake.example.com:8443",
+            ),
+            ("https://10.0.0.7/a/b", "https://10.0.0.7/a/b"),
+            ("https://[2001:DB8::1]:8181/", "https://[2001:db8::1]:8181"),
+        ] {
+            assert_eq!(canonical_url(written).as_deref(), Some(stored), "{written}");
+            assert_eq!(canonical_url(stored).as_deref(), Some(stored), "{stored}");
+        }
+        for refused in [
+            "",
+            "lake.example.com",
+            "http://lake.example.com",
+            "ftp://lake.example.com",
+            "https://",
+            "https://lake.example.com:0",
+            "https://lake.example.com:99999",
+            "https://reader@lake.example.com",
+            "https://reader:pw@lake.example.com",
+            "https://@lake.example.com",
+            "https://lake.example.com\\@evil.example.com",
+            "https://lake.example.com/?token=pw",
+            "https://lake.example.com/#pw",
+            " https://lake.example.com",
+            "https://lake.exam\nple.com",
+            "https://lake.example.com/a b",
+            "https://-lake.example.com",
+        ] {
+            assert_eq!(canonical_url(refused), None, "{refused}");
+        }
+        let long = format!("{LAKE}/{}", "a".repeat(MAX_URL));
+        assert_eq!(canonical_url(&long), None);
+    }
+
+    #[test]
+    fn a_catalog_is_signed_in_to_with_a_token_or_as_a_client() -> Result<(), ApiError> {
+        let fields = |found: Vec<FieldProblem>| -> Vec<String> {
+            found.into_iter().map(|p| p.field).collect()
+        };
+        let client = json!({
+            "auth": "oauth2_client_credentials", "client_id": "reader", "scope": "PRINCIPAL_ROLE:ALL",
+            "token_uri": "https://login.example.com/token",
+        });
+        for good in [json!({}), json!({"warehouse": "w"}), client.clone()] {
+            assert!(lake(LAKE, &good).is_ok(), "{good}");
+        }
+        for (bad, field) in [
+            (
+                json!({"auth": "oauth2_client_credentials"}),
+                "options.client_id",
+            ),
+            (json!({"client_id": "reader"}), "options.client_id"),
+            (json!({"scope": "all"}), "options.scope"),
+            (
+                json!({"token_uri": "https://login.example.com"}),
+                "options.token_uri",
+            ),
+            (json!({"auth": "sigv4"}), "options.auth"),
+            (json!({"uri": "http://lake.example.com"}), "options.uri"),
+            (json!({"database": "shop"}), "options"),
+        ] {
+            assert_eq!(fields(problems(lake(LAKE, &bad))), [field], "{bad}");
+        }
+        // Back to a token, its client's options have to go with it.
+        let old = lake(LAKE, &client)?;
+        let bearer = || options(json!({"auth": "bearer"}));
+        let found = fields(problems(changed(old, None, Some(bearer()))));
+        assert_eq!(
+            found,
+            ["options.client_id", "options.scope", "options.token_uri"]
+        );
+        let all = options(json!({
+            "auth": null, "client_id": null, "scope": null, "token_uri": null,
+        }));
+        let next = changed(lake(LAKE, &client)?, None, Some(all))?;
+        assert_eq!(Value::Object(next.options), json!({"uri": LAKE}));
+        Ok(())
+    }
+
+    #[test]
+    fn a_catalogs_secret_moves_with_every_address_it_goes_to() -> Result<(), ApiError> {
+        let client = json!({"auth": "oauth2_client_credentials", "client_id": "reader"});
+        for (from, change, moves) in [
+            (
+                json!({}),
+                json!({"uri": format!("{LAKE}/"), "auth": "bearer"}),
+                false,
+            ),
+            (json!({}), json!({"warehouse": "other"}), false),
+            (
+                client.clone(),
+                json!({"client_id": "b", "scope": "s"}),
+                false,
+            ),
+            (json!({}), json!({"uri": "https://evil.example.com"}), true),
+            (json!({}), client.clone(), true),
+            (
+                client,
+                json!({"token_uri": "https://evil.example.com"}),
+                true,
+            ),
+            (json!({}), json!({"tls_ca": certificate(1)}), true),
+        ] {
+            let text = change.to_string();
+            let old = lake(LAKE, &from)?.options;
+            let next = changed(lake(LAKE, &from)?, None, Some(options(change)))?;
+            assert_eq!(
+                ICEBERG_REST.moves_secret(&old, &next.options),
+                moves,
+                "{text}"
+            );
+        }
+        // Two warehouses behind one address are two catalogs.
+        let at = |more: Value| -> Result<String, ApiError> {
+            Ok(ICEBERG_REST.address(&lake(LAKE, &more)?.options))
+        };
+        assert_eq!(at(json!({"warehouse": "w"}))?, format!("address:{LAKE} w"));
+        assert_ne!(at(json!({"warehouse": "w"}))?, at(json!({}))?);
+        // Whoever may only see the connection is told which catalog it is, and not how it is signed in to.
+        let made = lake(LAKE, &json!({"warehouse": "w"}))?;
+        assert_eq!(
+            Value::Object(made.manifest.answered(&made.options, false)),
+            json!({"uri": LAKE, "warehouse": "w"})
+        );
+        Ok(())
     }
 }

@@ -10,7 +10,8 @@
 //!   is gone, gets nothing.
 //! - A task that reads one table is told which one in the same answer: that is in no row and in no claim.
 //! - `tasks/{op}:finish` takes what a test found ([`super::verdict`]).
-//! - `tasks/{op}:listing` takes what a listing or the read of one table found, or why it could not ([`super::listing`]).
+//! - `tasks/{op}:listing` takes what a listing or the read of one table found, or why it could not
+//!   ([`super::listing`]).
 //!
 //! A task that is not there, has ended, is past its deadline or belongs to another instance answers `404` on each.
 //! Neither the password nor a body that holds it is logged, printed or stored here.
@@ -308,7 +309,8 @@ pub static LISTED: RouteEntry = RouteEntry::internal(
 .doc(Doc {
     operation_id: "finish_external_listing",
     summary: "Ends a claimed listing with the schemas, tables and columns that the connection's user may read, or the \
-              read of a table with that one table, or either with the reason why there is no answer. They are kept in memory only.",
+              read of a table with that one table, or either with the reason why there is no answer. They are kept \
+              in memory only.",
     request: Some(schema::<ListingReport>),
     answers: &[
         Answer::empty(204, "The listing has ended."),
@@ -553,21 +555,18 @@ impl External {
             )
             .await;
         match opened {
-            Ok(value) => match target_of(
-                &row.kind,
-                &release.options,
-                &value,
-                &refuse,
-                table.as_ref(),
-            ) {
-                Some(target) => self.answer(at, instance, release.connection, target).await,
-                None => {
-                    self.give_up(at, End::SecretUnavailable).await?;
-                    Err(internal(
-                        "a connection's task has an option or a secret that cannot be sent".into(),
-                    ))
+            Ok(value) => {
+                match target_of(&row.kind, &release.options, &value, &refuse, table.as_ref()) {
+                    Some(target) => self.answer(at, instance, release.connection, target).await,
+                    None => {
+                        self.give_up(at, End::SecretUnavailable).await?;
+                        Err(internal(
+                            "a connection's task has an option or a secret that cannot be sent"
+                                .into(),
+                        ))
+                    }
                 }
-            },
+            }
             Err(NoValue::Gone) => {
                 self.give_up(at, End::Changed).await?;
                 Err(ApiError::not_found())
@@ -659,10 +658,7 @@ impl External {
     }
 
     async fn finish(&self, task: Uuid, report: &ExternalReport) -> Result<(), ApiError> {
-        let at = self
-            .held(task, &report.instance, &[Kind::TEST])
-            .await?
-            .at;
+        let at = self.held(task, &report.instance, &[Kind::TEST]).await?.at;
         // After a hand-over that is under way, which may still end the task.
         let _alone = tasks::alone(&self.store, task)
             .await
@@ -987,8 +983,17 @@ mod tests {
             name: "orders".to_owned(),
             view: true,
         };
-        let target = target_of("iceberg_rest", &options, long.as_bytes(), &refuse, Some(&table));
-        let room = target.as_ref().and_then(ExternalTarget::room).unwrap_or_default();
+        let target = target_of(
+            "iceberg_rest",
+            &options,
+            long.as_bytes(),
+            &refuse,
+            Some(&table),
+        );
+        let room = target
+            .as_ref()
+            .and_then(ExternalTarget::room)
+            .unwrap_or_default();
         let body = target.as_ref().and_then(body_of).unwrap_or_default();
         assert!(!body.is_empty() && body.len() <= room && body.capacity() < room + 1024);
         let read: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();

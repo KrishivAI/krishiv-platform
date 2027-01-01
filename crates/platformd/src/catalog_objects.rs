@@ -183,8 +183,10 @@ impl ObjectPath for CatalogObject {
         let Some(object) = self.foreign(id) else {
             return Ok(());
         };
+        // The kind of the catalog is not known here. Such a schema of a catalog service is refused too: a grant on the
+        // catalog has it.
         let problem = if hidden_schema(&object.schema) {
-            "is in a schema that is never shown"
+            "is in a schema whose name a database keeps for itself; grant on the catalog instead"
         } else if !is_name(&object.schema) || object.table.is_some_and(|t| !is_name(&t)) {
             "has a name no schema or table can have"
         } else {

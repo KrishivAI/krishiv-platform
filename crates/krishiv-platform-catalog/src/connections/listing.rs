@@ -601,11 +601,10 @@ impl Listings {
                 Some(Read::Table(wanted, table))
             }
             Some(schemas) => {
-                let (mut listing, bytes) = tokio::task::spawn_blocking(move || {
-                    ordered(schemas, databases, CATALOG_BYTES)
-                })
-                .await
-                .map_err(|_| internal("the sorter of a listing stopped".into()))?;
+                let (mut listing, bytes) =
+                    tokio::task::spawn_blocking(move || ordered(schemas, databases, CATALOG_BYTES))
+                        .await
+                        .map_err(|_| internal("the sorter of a listing stopped".into()))?;
                 listing.truncated |= report.truncated;
                 Some(Read::Names(listing, bytes))
             }
@@ -862,16 +861,7 @@ impl Listings {
             catalog,
             generation,
         };
-        let task = task_for(
-            &mut tx,
-            tenant,
-            &found,
-            kind,
-            Uuid::now_v7(),
-            &options,
-            by,
-        )
-        .await?;
+        let task = task_for(&mut tx, tenant, &found, kind, Uuid::now_v7(), &options, by).await?;
         if let Some(failure) = lately(&mut tx, tenant, &task, catalog, generation)
             .await
             .map_err(db_failed)?
@@ -1039,7 +1029,7 @@ mod tests {
             comment: Some(comment.to_owned()),
             estimated_rows: None,
             primary_key: Vec::new(),
-            columns: Vec::new(),
+            columns: Some(Vec::new()),
         }
     }
 
@@ -1067,7 +1057,7 @@ mod tests {
             schema("b", vec![]),
             schema("", vec![]),
         ];
-        let (listing, _) = ordered(sent, CATALOG_BYTES);
+        let (listing, _) = ordered(sent, true, CATALOG_BYTES);
         assert_eq!(names(&listing), ["B", "a_b", "b"]);
         assert!(!listing.truncated);
         let b = listing.schema("b");
@@ -1075,6 +1065,93 @@ mod tests {
         assert!(b.is_some_and(|s| s.table("Z").is_some() && s.table("y").is_none()));
         // A name is one name, not a pattern.
         assert!(listing.schema("axb").is_none() && listing.schema("a%").is_none());
+    }
+
+    /// A schema of a database's own is hidden. A catalog service has no such schemas, so the name is an ordinary one.
+    #[test]
+    fn only_a_database_has_schemas_of_its_own() {
+        let sent = || {
+            vec![
+                schema("pg_sales", vec![]),
+                schema("information_schema", vec![]),
+                schema("sales.eu", vec![]),
+                schema("a\nb", vec![]),
+            ]
+        };
+        let (listing, _) = ordered(sent(), false, CATALOG_BYTES);
+        assert_eq!(
+            names(&listing),
+            ["information_schema", "pg_sales", "sales.eu"]
+        );
+        let (listing, _) = ordered(sent(), true, CATALOG_BYTES);
+        assert_eq!(names(&listing), ["sales.eu"]);
+    }
+
+    fn opening(schema: &str, name: &str) -> Opening {
+        Opening {
+            schema: schema.to_owned(),
+            name: name.to_owned(),
+            view: false,
+        }
+    }
+
+    #[test]
+    fn a_read_of_a_table_is_of_the_one_that_was_asked_for() {
+        let wanted = opening("sales", "orders");
+        let sent = |name: &str, tables: Vec<ListedTable>| vec![schema(name, tables)];
+        let found = only_table(sent("sales", vec![table("orders", "")]), &wanted);
+        assert!(found.is_some_and(|t| t.name == "orders"));
+        let bare = ListedTable {
+            columns: None,
+            ..table("orders", "")
+        };
+        for (wrong, why) in [
+            (vec![], "no schema"),
+            (sent("sales", vec![]), "no table"),
+            (sent("sales", vec![table("other", "")]), "another table"),
+            (sent("other", vec![table("orders", "")]), "another schema"),
+            (
+                sent("sales", vec![table("orders", ""), table("other", "")]),
+                "two tables",
+            ),
+            (
+                [
+                    sent("sales", vec![table("orders", "")]),
+                    sent("other", vec![]),
+                ]
+                .concat(),
+                "two schemas",
+            ),
+            (sent("sales", vec![bare]), "no columns"),
+        ] {
+            assert!(only_table(wrong, &wanted).is_none(), "{why}");
+        }
+    }
+
+    #[test]
+    fn an_opened_table_is_kept_for_its_source_and_makes_room_for_later_ones() {
+        let start = Instant::now();
+        let key = (Uuid::nil(), Uuid::nil(), Uuid::from_u128(1));
+        let new = |seconds, bytes| KeptTable {
+            source: (1, 1),
+            since: start + Duration::from_secs(seconds),
+            bytes,
+            table: Arc::new(table("t", "")),
+        };
+        let mut tables = Tables::default();
+        tables.keep(key, opening("s", "a"), new(0, TABLE_BYTES / 2));
+        tables.keep(key, opening("s", "b"), new(1, TABLE_BYTES / 2));
+        assert!(tables.here(key, (1, 1), &opening("s", "a")).is_some());
+        // Of a catalog that was refreshed since, or whose connection changed, it is another table.
+        assert!(tables.here(key, (2, 1), &opening("s", "a")).is_none());
+        assert!(tables.here(key, (1, 2), &opening("s", "a")).is_none());
+        // The same one again takes its own place, and another one the place of the oldest.
+        tables.keep(key, opening("s", "a"), new(2, TABLE_BYTES / 2));
+        assert_eq!(tables.kept.len(), 2);
+        tables.keep(key, opening("s", "c"), new(3, 1));
+        assert!(tables.here(key, (1, 1), &opening("s", "b")).is_none());
+        assert!(tables.here(key, (1, 1), &opening("s", "a")).is_some());
+        assert!(tables.here(key, (1, 1), &opening("s", "c")).is_some());
     }
 
     #[test]
@@ -1087,11 +1164,11 @@ mod tests {
                 schema("c", vec![]),
             ]
         };
-        let (all, bytes) = ordered(sent(), CATALOG_BYTES);
+        let (all, bytes) = ordered(sent(), true, CATALOG_BYTES);
         let one = all.schema("a").and_then(|s| s.table("one"));
         let kept = one.and_then(|t| t.comment.as_ref());
         assert_eq!(kept.map(|c| c.chars().count()), Some(MAX_COMMENT));
-        let (cut, used) = ordered(sent(), bytes - 1);
+        let (cut, used) = ordered(sent(), true, bytes - 1);
         assert!(used < bytes);
         let told: Vec<_> = cut
             .schemas
@@ -1099,7 +1176,7 @@ mod tests {
             .map(|s| (s.tables.len(), s.truncated))
             .collect();
         assert_eq!(told, [(2, false), (0, true), (0, false)]);
-        let (none, used) = ordered(sent(), 10);
+        let (none, used) = ordered(sent(), true, 10);
         assert!(none.schemas.is_empty() && none.truncated && used == 0);
     }
 
@@ -1107,6 +1184,7 @@ mod tests {
         Kept {
             generation: 1,
             connection_version: 1,
+            only: None,
             since,
             bytes,
             listing: Arc::default(),
@@ -1144,12 +1222,17 @@ mod tests {
     async fn a_report_has_the_schemas_or_a_known_reason() {
         for good in [
             r#"{"instance":"i","schemas":[]}"#,
+            r#"{"instance":"i","schemas":[],"truncated":true}"#,
+            r#"{"instance":"i","schemas":[{"name":"s","tables":[{"name":"t","kind":"view"}]}]}"#,
             r#"{"instance":"i","reason":"server_error","sqlstate":"53300"}"#,
+            r#"{"instance":"i","reason":"token_refused"}"#,
+            r#"{"instance":"i","reason":"table_missing"}"#,
         ] {
             assert!(report_of(Bytes::from(good)).await.is_ok(), "{good}");
         }
         for bad in [
             r#"{"instance":"i"}"#,
+            r#"{"instance":"i","reason":"auth_failed","truncated":true}"#,
             r#"{"instance":"i","schemas":[],"reason":"auth_failed"}"#,
             r#"{"instance":"i","reason":"marker"}"#,
             r#"{"instance":"i","reason":"server_error","sqlstate":"marker"}"#,

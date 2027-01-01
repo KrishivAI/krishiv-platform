@@ -7,9 +7,9 @@
 //! - A namespace `a.b` is one schema with its levels joined by `.`. A level that holds a `.` itself is left out, with
 //!   all below it, and the listing says so.
 //! - The protocol has no call that tells the columns of more than one table, so a listing has names only.
-//! - Each request is a connection of its own, over `https`, to an address that the same rules judged as a database's. No
-//!   redirect is followed, and the `uri` that a server's configuration may name is not used: the token goes only where
-//!   the connection says.
+//! - Each request is a connection of its own, over `https`, to an address that the same rules judged as a database's.
+//!   No redirect is followed, and the `uri` that a server's configuration may name is not used: the token goes only
+//!   where the connection says.
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
 use std::fmt::{self, Write as _};
