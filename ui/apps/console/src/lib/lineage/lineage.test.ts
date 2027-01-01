@@ -2,7 +2,26 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { coverageOf, graphOf, nameOf, neighboursOf, nodeKey, pageOf, titleOf } from "./lineage.ts";
-import { nearText, shortName } from "./words.ts";
+import { nearText, shortName, unreadText } from "./words.ts";
+
+describe("unreadText", () => {
+  const view = (name: string) => ({ kind: "view", id: name, name });
+  const said = (names: string[], total: number, table = true) =>
+    unreadText(
+      { not_recorded: [], incomplete: names.map(view), incomplete_total: total },
+      "main.sales.order",
+      table,
+      "en",
+    );
+  it("names each view that could not be read, and counts the rest", () => {
+    expect(said([], 0)).toBe("");
+    expect(said(["main.f.a"], 1)).toBe("f.a could not be read and may use this table too.");
+    expect(said(["main.f.a", "other.f.b"], 2, false)).toBe(
+      "f.a and other.f.b could not be read and may use this view too.",
+    );
+    expect(said(["main.f.a"], 3)).toBe("f.a and 2 more could not be read and may use this table too.");
+  });
+});
 
 describe("nodeKey", () => {
   it("names a volume as one, and everything else as a table", () => {

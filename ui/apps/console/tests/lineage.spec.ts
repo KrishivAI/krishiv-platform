@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // A table's Lineage tab (LI-2a) and what a change of it would affect (LI-2b): the graph and its table, one step more,
-// self edges and copies, a path through objects the reader cannot see, and Rename and Drop with their refusals.
+// self edges and copies, a path through objects the reader cannot see, the views that use it, and Rename and Drop with
+// the views that fail and their refusals.
 import { expect, type Page, test } from "@playwright/test";
 import { LINEAGE_SERVED } from "../src/lib/catalog/served";
-import { NOW, OBJECT_ORDER, type Overrides, stubApi } from "./stubs";
+import { DROPPED_PAGE, NOW, OBJECT_ORDER, type Overrides, stubApi } from "./stubs";
 import { fromMenu } from "./catalog-page";
 import {
   API,
@@ -14,7 +15,6 @@ import {
   LINEAGE_PATH,
   lineagePage,
   NARROW,
-  NO_IMPACT,
   NO_USE,
   NOTHING,
   STEP,
@@ -41,6 +41,9 @@ async function openWhole(page: Page, overrides: Overrides = {}) {
 }
 const connections = (page: Page) => page.locator(".l-rows").getByRole("row");
 const graph = (page: Page) => page.getByRole("group", { name: "Lineage of main.sales.order" });
+const uses = (page: Page) => page.getByRole("region", { name: "Used by" });
+const ONLY_VIEWS =
+  "Only views that you can see are looked up. Queries, dashboards, jobs and programs can use this table too.";
 const refusal = (status: number, title: string) => ({ status, json: { type: "about:blank", title, status } });
 
 test("the graph shows what the table reads and feeds, and the table under it says the same", async ({ page }) => {
@@ -204,15 +207,20 @@ test("effects the reader may not ask for are said to be unread, not absent", asy
 
 test("a table is dropped with the version that was shown", async ({ page }) => {
   const stubs = await open(page, {
-    ...lineagePage(GRAPH, NO_IMPACT),
+    ...DROPPED_PAGE,
     [`DELETE ${API}/objects/tbl_order`]: {
       json: { id: "tbl_order", kind: "table", full_name: "main.sales.order", in_trash: true },
     },
   });
   await fromMenu(page, "Drop");
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("No dependent object is recorded.");
-  await expect(dialog).toContainText("There may be effects on objects you cannot see.");
+  await expect(dialog).toContainText("You can bring it back until December 5, with its rows and who can use it.");
+  await expect(dialog).toContainText("Without it these views fail, and so do views built on them:");
+  await expect(dialog.getByRole("listitem")).toHaveText([
+    /finance\.v_board\s*View/,
+    /finance\.weekly_orders\s*Materialized view/,
+  ]);
+  await expect(dialog).toContainText(ONLY_VIEWS);
   await dialog.getByRole("button", { name: "Drop", exact: true }).click();
   await expect(page.getByText("main.sales.order was dropped")).toBeVisible();
   await expect(page.getByRole("link", { name: "Open Recently deleted" })).toBeVisible();
@@ -227,14 +235,53 @@ test("a table is dropped with the version that was shown", async ({ page }) => {
 
 test("a drop still goes ahead when its effects cannot be read, and a changed object is said", async ({ page }) => {
   await open(page, {
-    [`GET ${API}/lineage/impact`]: refusal(400, "Bad request"),
+    [`GET ${API}/lineage/used-by`]: refusal(400, "Bad request"),
+    [`GET ${API}/dropped`]: refusal(400, "Bad request"),
     [`DELETE ${API}/objects/tbl_order`]: refusal(412, "The object changed"),
   });
   await fromMenu(page, "Drop");
   const dialog = page.getByRole("dialog");
-  await expect(dialog).toContainText("What this affects could not be read. You can go on without it.");
+  await expect(dialog).toContainText("The views that use it could not be read. You can go on without them.");
+  await expect(dialog).toContainText("You can bring it back for a while from Recently deleted.");
   await dialog.getByRole("button", { name: "Drop", exact: true }).click();
   await expect(dialog).toContainText("The object changed since you opened it.");
+});
+
+test("a window without a view that fails says only that none was seen", async ({ page }) => {
+  await open(page, lineagePage(GRAPH, IMPACT, NO_USE));
+  await fromMenu(page, "Drop");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("No view that you can see uses it");
+  await expect(dialog).toContainText("finance.v_broken and 2 more could not be read and may use this table too.");
+  await expect(dialog).not.toContainText("these views fail");
+});
+
+test("an external table is said to be gone for good", async ({ page }) => {
+  const stubs = await open(page, {
+    [`GET ${API}/objects/tbl_order`]: { json: { ...OBJECT_ORDER, details: { managed: false } } },
+  });
+  await fromMenu(page, "Drop");
+  await expect(page.getByRole("dialog")).toContainText("It cannot be brought back.");
+  await stubs.settled();
+  expect(stubs.sent.filter((s) => s.path === `${API}/dropped`)).toHaveLength(0);
+});
+
+test("a window asks for the views again and does not show the list of an earlier look", async ({ page }) => {
+  const [board] = USED_BY.items;
+  await open(page, {
+    [`GET ${API}/lineage/used-by`]: [
+      { json: { ...USED_BY, items: [board] } },
+      refusal(400, "Bad request"),
+      { json: USED_BY },
+    ],
+  });
+  await expect(uses(page).getByRole("listitem")).toHaveCount(1);
+  await fromMenu(page, "Rename");
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toContainText("The views that use it could not be read.");
+  await expect(dialog.getByRole("listitem")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Try again" }).click();
+  await expect(dialog.getByRole("listitem")).toHaveCount(2);
 });
 
 test("a table is renamed, and its page moves to the new name", async ({ page }) => {
@@ -246,7 +293,8 @@ test("a table is renamed, and its page moves to the new name", async ({ page }) 
   const dialog = page.getByRole("dialog");
   const go = dialog.getByRole("button", { name: "Rename", exact: true });
   await expect(go).toBeDisabled();
-  await expect(dialog).toContainText("This affects 3 objects:");
+  await expect(dialog).toContainText("These views use the old name and fail until you change them:");
+  await expect(dialog.getByRole("listitem")).toHaveCount(2);
   await dialog.getByLabel("New name").fill("orders");
   await go.click();
   await expect(dialog).toContainText("This schema already has an object with that name.");
@@ -257,8 +305,6 @@ test("a table is renamed, and its page moves to the new name", async ({ page }) 
   });
 });
 
-const uses = (page: Page) => page.getByRole("region", { name: "Used by" });
-
 test("what uses the table is listed from the definitions, with a link to each", async ({ page }) => {
   const stubs = await open(page);
   await expect(uses(page).getByRole("link", { name: "finance.v_board" })).toHaveAttribute(
@@ -268,14 +314,12 @@ test("what uses the table is listed from the definitions, with a link to each", 
   await expect(uses(page).getByRole("listitem").filter({ hasText: "weekly_orders" })).toContainText(
     "Materialized view",
   );
-  await expect(uses(page)).toContainText(/From the definitions, not from what has run\. The oldest .*3.*2026/);
-  await expect(uses(page)).toContainText("Not looked at: saved queries, dashboards, jobs");
-  await expect(uses(page)).toContainText("There may be uses you cannot see.");
+  await expect(uses(page)).toContainText(ONLY_VIEWS);
   const asked = stubs.sent.filter((s) => s.path === `${API}/lineage/used-by`).map((s) => new URL(s.request.url()));
   expect(asked.map((u) => u.searchParams.get("node"))).toEqual(["table:tbl_order"]);
 });
 
-test("the tab opens on two lists: what the table comes from and what is made from it, one step each way", async ({
+test("the tab opens on two lists: what the table comes from, one step back, and the views that use it", async ({
   page,
 }) => {
   await open(page);
@@ -288,20 +332,17 @@ test("the tab opens on two lists: what the table comes from and what is made fro
   );
   await expect(from.nth(1)).toContainText("landing.files");
   await expect(from.nth(1)).toContainText("Volume, ");
-  // The definitions first, then what was seen to be made from it; nothing further away.
-  await expect(uses(page).getByRole("listitem")).toHaveCount(5);
-  await expect(uses(page).getByRole("listitem").nth(2)).toContainText("sales.daily_revenue");
-  await expect(uses(page).getByRole("link", { name: "sales.v_old" })).toHaveCount(0);
-  await expect(uses(page).getByText("top_customers")).toHaveCount(0);
+  // Only views: what was seen to be made from it is in the whole picture.
+  await expect(uses(page).getByRole("listitem")).toHaveCount(2);
+  await openPart(page, "Whole picture");
+  await expect(graph(page).getByRole("link", { name: "daily_revenue" })).toBeVisible();
 });
 
-test("no use found says what was not looked at", async ({ page }) => {
+test("no view found says what was not looked up, and names the views that could not be read", async ({ page }) => {
   await open(page, lineagePage(NOTHING, IMPACT, NO_USE));
-  await expect(uses(page)).toContainText("No use found in the definitions that were analysed");
-  await expect(uses(page)).toContainText("Not fully analysed, so a use may be missing: main.finance.v_broken.");
-  await expect(uses(page)).toContainText("And 2 more.");
-  await expect(uses(page)).toContainText("Not looked at: saved queries");
-  await expect(uses(page)).toContainText("There may be uses you cannot see.");
+  await expect(uses(page)).toContainText("No view that you can see uses it");
+  await expect(uses(page)).toContainText("finance.v_broken and 2 more could not be read and may use this table too.");
+  await expect(uses(page)).toContainText(ONLY_VIEWS);
 });
 
 test("a second page of uses is read on request, and the first stays when it fails", async ({ page }) => {
@@ -326,6 +367,9 @@ test("a second page of uses is read on request, and the first stays when it fail
 test("uses that cannot be read are said, and the graph stays", async ({ page }) => {
   await openWhole(page, { [`GET ${API}/lineage/used-by`]: [refusal(503, "Unavailable"), { json: USED_BY }] });
   await expect(graph(page).getByRole("link", { name: "raw_orders" })).toBeVisible();
+  await expect(uses(page).getByRole("alert")).toContainText("This could not be read");
+  await expect(uses(page).getByRole("alert")).toContainText("The table itself is fine.");
+  await expect(uses(page)).not.toContainText("Only views");
   await uses(page).getByRole("button", { name: "Try again" }).click();
   await expect(uses(page).getByRole("link", { name: "finance.v_board" })).toBeVisible();
 });

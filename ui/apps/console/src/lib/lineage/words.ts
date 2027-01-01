@@ -3,7 +3,7 @@
 // The words for lineage's open values. One this release does not know is shown as the server sent it.
 import * as m from "#lib/i18n/gen/lineage.ts";
 import { nameParts } from "#lib/catalog/objects.ts";
-import { type LineageNode, type Near, nameOf } from "./lineage.ts";
+import { type LineageNode, type LineageUsedBy, type Near, nameOf } from "./lineage.ts";
 
 const KINDS: Record<string, () => string> = {
   table: m.kindTable,
@@ -20,21 +20,9 @@ const FROM: Record<string, () => string> = {
   view: m.sourceView,
   sync: m.sourceSync,
 };
-const ACCESS: Record<string, () => string> = { read: m.readsIt, write: m.writesIt };
-/** What the used-by answer names as not looked at. */
-const NOT_RECORDED: Record<string, () => string> = {
-  "saved queries": m.usesSavedQueries,
-  dashboards: m.usesDashboards,
-  jobs: m.usesJobs,
-  "single queries": m.usesSingleQueries,
-  "Python tasks": m.usesPythonTasks,
-  "outside clients": m.usesOutsideClients,
-};
 
 export const kindText = (kind: string): string => KINDS[kind]?.() ?? kind;
 export const sourceText = (source: string): string => FROM[source]?.() ?? source;
-export const accessText = (access: string): string => ACCESS[access]?.() ?? access;
-export const notRecordedText = (what: string): string => NOT_RECORDED[what]?.() ?? what;
 
 export const branchText = (branch: string): string => m.branch({ name: branch.slice(0, 8) });
 /** A node's name where it is read alone. A branch has the name of its main line, so it says which one it is. */
@@ -53,4 +41,19 @@ export function shortName(n: Pick<LineageNode, "id" | "name" | "branch_id">, tha
 export function nearText({ node, through_hidden }: Near): string {
   const what = [node.dropped && m.droppedSince(), through_hidden && m.hiddenBetween()].filter(Boolean).join(", ");
   return what ? m.kindAnd({ kind: kindText(node.kind), what }) : kindText(node.kind);
+}
+
+/** The views that could not be read, each by its name, and how many more there are; "" when all were. */
+export function unreadText(
+  { incomplete, incomplete_total }: LineageUsedBy["coverage"],
+  of: string,
+  table: boolean,
+  locale: string,
+): string {
+  if (incomplete.length === 0) return "";
+  const more = incomplete_total - incomplete.length;
+  const names = incomplete.map((d) => shortName(d, of));
+  if (more > 0) names.push(m.unreadMore({ count: more }));
+  const said = { names: new Intl.ListFormat(locale).format(names) };
+  return table ? m.unreadTable(said) : m.unreadView(said);
 }

@@ -99,7 +99,6 @@ export const IMPACT: Impact = {
   truncated: false,
   coverage: COVERAGE,
 };
-export const NO_IMPACT: Impact = { ...IMPACT, groups: [] };
 
 export const USED_BY: UsedBy = {
   items: [

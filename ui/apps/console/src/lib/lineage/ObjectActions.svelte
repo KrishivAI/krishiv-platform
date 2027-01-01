@@ -1,11 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Rename and Drop for a table or a view, each with what the change would affect. Drop goes with the version the page
+<!-- Rename and Drop for a table or a view, each with the views that fail after it. Drop goes with the version the page
      showed: a 412 reads the object again. The server decides who may do either. With `ask` they are opened from the page's
      own menu and there are no buttons here. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
-  import { useQueryClient } from "@tanstack/svelte-query";
+  import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { onDestroy, untrack } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
   import { catalogKeys as keys } from "#lib/catalog/keys.ts";
@@ -13,9 +13,10 @@
   import { nameParts, type ObjectItem } from "#lib/catalog/objects.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/lineage.ts";
+  import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
-  import ImpactNotice from "./ImpactNotice.svelte";
-  import { type DropAnswer, dropObject, nodeKey, renameObject } from "./lineage.ts";
+  import FailingViews from "./FailingViews.svelte";
+  import { type DropAnswer, dropObject, isTable, keptDaysQuery, nodeKey, renameObject } from "./lineage.ts";
 
   type What = "rename" | "drop";
   let {
@@ -50,6 +51,19 @@
           ? m.renameForbidden()
           : m.renameFailed(),
   );
+
+  const table = $derived(isTable(o.kind));
+  // An external table is deleted at once; everything else here goes to Recently deleted.
+  const forGood = $derived(o.details?.managed === false);
+  const days = createQuery(() => ({ ...keptDaysQuery(ws), enabled: dropping && !forGood, retry: false }));
+  const kept = $derived.by(() => {
+    if (forGood) return m.dropForGood();
+    if (days.isPending) return "";
+    if (days.data === undefined) return m.dropKeptAWhile();
+    const day = new Intl.DateTimeFormat(locale(), { day: "numeric", month: "long", timeZone: timeZone() });
+    const date = day.format(Date.now() + days.data * 86_400_000);
+    return table ? m.dropKeptTable({ date }) : m.dropKeptView({ date });
+  });
 
   function open(which: What) {
     failed = undefined;
@@ -129,14 +143,13 @@
     <label for="{id}-name">{m.newName()}</label>
     <input id="{id}-name" class="k-input mono" bind:value={name} autocomplete="off" spellcheck="false" />
   </div>
-  <p>{m.renameNote()}</p>
-  {#if renaming}<ImpactNotice {ws} node={nodeKey(o)} of={{ change: "rename" }} />{/if}
+  {#if renaming}<FailingViews {ws} node={nodeKey(o)} of={o.full_name} {table} intro={m.renameViews()} />{/if}
   {#if failed}<ErrorState error={failed} title={renameTitle} />{/if}
 </Confirm>
 
 <Confirm bind:open={dropping} title={m.dropTitle({ name: o.name })} action={m.drop()} danger {busy} onconfirm={drop}>
-  <p>{m.dropNote()}</p>
-  {#if dropping}<ImpactNotice {ws} node={nodeKey(o)} of={{ change: "drop" }} />{/if}
+  {#if kept}<p>{kept}</p>{/if}
+  {#if dropping}<FailingViews {ws} node={nodeKey(o)} of={o.full_name} {table} intro={m.dropViews()} />{/if}
   {#if failed}<ErrorState error={failed} title={dropTitle} />{/if}
 </Confirm>
 

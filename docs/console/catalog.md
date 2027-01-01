@@ -118,22 +118,23 @@ measures there are. To query the metric view, you also need access to read its s
 
 ### Lineage
 
-The **Lineage** tab has two lists: **Comes from**, the objects this one is made from, and **Used by**, the objects that
+The **Lineage** tab has two lists: **Comes from**, the objects this one is made from, and **Used by**, the views that
 use it. **Whole picture** opens a graph of three steps each way, and a table with the same content. Choose **+** on a card
 to see one step more. On a phone only the table is shown.
 
 - The tab names what is recorded, such as notebooks and SQL, and since when, and what is not recorded. An object with no
   lineage may still be in use by something that is not recorded.
 - You see only objects you may see. A connection that runs through others says "through objects you cannot see".
-- **Used by** lists the views whose stored definition reads the object, with the time of the oldest analysis shown, and
-  then the other objects that were seen to be made from it. It names the views that are not fully analysed, and what is not
-  looked at: saved queries, dashboards, jobs, single queries, Python tasks and clients outside the platform.
+- **Used by** lists the views and materialized views whose stored definition reads the object, as far as you may see them.
+  It names the views that could not be read. Nothing else is looked up: queries, dashboards, jobs and programs can use the
+  object too. Objects that were seen to be made from it are in the whole picture.
 - **Check a change** lists what dropping or renaming the object, or dropping one of its columns, would affect. It
   changes nothing. Lineage is recorded for whole objects, so the list for a column has everything that depends on the
   object, also what does not use that column.
 
-**Rename** and **Drop** on the page of a table, view or metric view show the same list before they go ahead. If the
-list cannot be read, the console says so and you can go on without it. What can be undone is under
+**Rename** and **Drop** on the page of a table, view or metric view list the views that fail after it, from **Used by**,
+before they go ahead. If the list cannot be read, the console says so and you can go on without it. **Drop** also says
+until when the object can be brought back. What can be undone is under
 [Bring back something that was dropped](#bring-back-something-that-was-dropped).
 
 ### Views and functions

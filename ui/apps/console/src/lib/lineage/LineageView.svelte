@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The Lineage tab: what an object is made from and what uses it, as two lists of its direct neighbours. The whole
+<!-- The Lineage tab: what an object is made from, one step back, and the views that use it, as two lists. The whole
      picture is one step on: three steps each way and a step more on request, with a table under it that says the same
      in words and is all there is on a phone. An empty answer says what is recorded and what is not, never that nothing
      depends on it. -->
@@ -23,6 +23,7 @@
     type Change,
     coverageOf,
     graphQuery,
+    isTable,
     type LineageGraph,
     type LineageNode,
     nameOf,
@@ -70,7 +71,6 @@
   const whole = $derived(first.data && merge(first.data, [...steps.values()]));
   const placed = $derived(whole && place(whole, new Set(steps.keys())));
   const sources = $derived(first.data ? neighboursOf(first.data, "up") : []);
-  const targets = $derived(first.data ? neighboursOf(first.data, "down") : []);
   const byId = $derived(new Map((whole?.nodes ?? []).map((n) => [n.id, n])));
   const hasSelf = $derived(whole?.edges.some((e) => e.from === e.to) ?? false);
   const edges = $derived((whole?.edges ?? []).filter((e) => selfEdges || e.from !== e.to));
@@ -163,6 +163,7 @@
           <ul class="k-list">
             {#each sources as near (near.node.id)}
               <ListRow
+                icon={near.node.kind === "volume" ? "folder" : "table"}
                 name={shortName(near.node, object.full_name)}
                 href={pageOf(ws, near.node)}
                 line={nearText(near)}
@@ -172,7 +173,7 @@
         {/if}
       </section>
 
-      {#if USED_BY_SERVED}<UsedBy {ws} node={id} {dayText} {targets} of={object.full_name} />{/if}
+      {#if USED_BY_SERVED}<UsedBy {ws} node={id} of={object.full_name} table={isTable(object.kind)} />{/if}
     </div>
 
     <p class="l-note l-covered">
@@ -387,13 +388,11 @@
   /* A row measures its own column: beside each other, neither is wide enough for the line to stand beside the name. */
   .l-lists > :global(section) {
     container-type: inline-size;
-  }
-  .l-lists > section {
     display: grid;
     gap: var(--space-3);
     min-width: 0;
   }
-  .l-view h2 {
+  .l-view :global(h2) {
     margin: 0;
     font: var(--t-section);
   }

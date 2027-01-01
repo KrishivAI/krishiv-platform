@@ -204,7 +204,7 @@ pageGates([
           path: LINEAGE_PATH,
           ready: "order",
           longReady: "order",
-          controls: 24,
+          controls: 22,
           overrides: lineagePage(NARROW),
         },
       ]

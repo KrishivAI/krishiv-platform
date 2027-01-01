@@ -11,7 +11,6 @@ import { nameParts, type ObjectItem } from "#lib/catalog/objects.ts";
 type Answer = components["schemas"]["LineageGraphAnswer"];
 export type LineageNode = components["schemas"]["LineageGraphNode"];
 export type LineageImpact = components["schemas"]["LineageImpactAnswer"];
-export type LineageUse = components["schemas"]["LineageUse"];
 export type LineageUsedBy = components["schemas"]["LineageUsedByAnswer"];
 export type LineageCoverage = components["schemas"]["LineageCoveredSource"];
 /** Data went from one node to another, or only through objects the reader cannot see. */
@@ -30,6 +29,9 @@ export const DEPTH = 3;
 /** An object's own node: the main line of a table or anything read like one, or a whole volume. */
 export const nodeKey = (o: Pick<ObjectItem, "id" | "kind">): string =>
   `${o.kind === "volume" ? "volume" : "table"}:${o.id}`;
+
+/** Whether an object is called a table in a sentence; the other kinds here are views. */
+export const isTable = (kind: string): boolean => kind === "table" || kind === "streaming_table";
 
 export function graphOf(focus: string, a: Answer): LineageGraph {
   const edges = (list: Answer["edges"], through_hidden: boolean) =>
@@ -97,12 +99,13 @@ export const usedByQuery = (ws: string, node: string) => ({
     ),
 });
 
-/** When the oldest of these analyses was made. The server leaves the time out where it has none. */
-export const oldestOf = (uses: readonly Pick<LineageUse, "analysed_at">[]): string | undefined =>
-  uses
-    .flatMap((u) => u.analysed_at ?? [])
-    .sort((a, b) => Date.parse(a) - Date.parse(b))
-    .at(0);
+/** How many days something dropped now can be brought back. */
+export const keptDaysQuery = (ws: string) => ({
+  queryKey: [...keys.dropped(ws, {}), "days"],
+  queryFn: async ({ signal }: { signal: AbortSignal }): Promise<number> =>
+    body(await api.GET("/api/v1/w/{ws}/dropped", { params: { path: { ws }, query: { page_size: "1" } }, signal }))
+      .retention_days,
+});
 
 /** Drops the version the page showed (`If-Match`): a 412 means someone changed the object since. */
 export async function dropObject(ws: string, o: Pick<ObjectItem, "id" | "version">): Promise<DropAnswer> {
