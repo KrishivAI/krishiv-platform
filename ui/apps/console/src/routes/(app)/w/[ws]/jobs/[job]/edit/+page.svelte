@@ -29,7 +29,6 @@
   import { forgetOthers, jobQuery, readSaved } from "#lib/jobs/one.ts";
   import { jobForm, patchOf } from "#lib/jobs/saved.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
-  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -139,6 +138,8 @@
     values !== undefined && base !== undefined && JSON.stringify(values) !== JSON.stringify(jobForm(base)),
   );
 
+  // Only a job that is not there needs it.
+  const empty = () => import("#lib/states/Empty.svelte");
   const runAsMe = () => import("#lib/jobs/RunAsMe.svelte");
   const jobList = () => import("#lib/jobs/JobList.svelte");
   /** Beside the steps and their settings the list has its place from 1200 px; a narrower page has the way back above
@@ -199,7 +200,9 @@
       back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() }}
     />
     {#if missing}
-      <Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />
+      <Lazy load={empty}>
+        {#snippet children(Empty)}<Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />{/snippet}
+      </Lazy>
     {:else if job.isError}
       <ErrorState read error={job.error} onRetry={() => job.refetch()} />
     {:else}

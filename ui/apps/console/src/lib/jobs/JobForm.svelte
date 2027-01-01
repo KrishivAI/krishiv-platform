@@ -11,7 +11,6 @@
   import { onMount, tick, type Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
-  import { layout } from "#lib/frame/section-layout.svelte.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -30,7 +29,6 @@
   import { partOf, partToFix, type Ask, type Part } from "#lib/jobs/part.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
   import { loadPart } from "#lib/nav.ts";
-  import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
@@ -86,6 +84,8 @@
   } = $props();
 
   const id = $props.id();
+  // Only a job without steps needs it.
+  const empty = () => import("#lib/states/Empty.svelte");
   const jobPart = () => import("./JobPart.svelte");
   const graph = () => import("#lib/ui/flow/Graph.svelte");
   const phone = new MediaQuery("(max-width: 767px)", false);
@@ -118,7 +118,12 @@
         // eslint-disable-next-line svelte/no-navigation-without-resolve -- this page
         void goto(page.url.href, { state: { jobStep: true }, shallow: true });
       } else if (part === "settings" && page.state.jobStep) history.back();
-    } else if (layout.width.right === 0) layout.toggle("right");
+    } else {
+      // The frame has it already, for the section itself.
+      void loadPart(() => import("#lib/frame/section-layout.svelte.ts"))
+        .then(({ layout }) => layout.width.right === 0 && layout.toggle("right"))
+        .catch(() => undefined);
+    }
   }
 
   // The part's code comes with the page, so that a step opens at once.
@@ -150,11 +155,23 @@
         if (!ask) heading?.focus({ preventScroll: true });
       } else {
         const at = typeof chosen === "number" ? list?.querySelectorAll<HTMLElement>("button.name")[chosen] : undefined;
-        if (!ask) (at ?? addButton())?.focus();
+        if (ask) return;
+        if (at) at.focus();
+        else focusAdd();
       }
     });
   });
-  const addButton = () => document.getElementById(`${id}-add`);
+  // Without a step the button comes with code that is loaded then: it takes the focus once it is there.
+  let addWaits = false;
+  function focusAdd() {
+    const button = document.getElementById(`${id}-add`);
+    button?.focus();
+    addWaits = !button;
+  }
+  function addShown(button: HTMLElement) {
+    if (addWaits) button.focus();
+    addWaits = false;
+  }
 
   let tried = $state(false);
   const checked = $derived(check(values));
@@ -172,7 +189,7 @@
   function toProblem(of: Problems) {
     const part = partToFix(of, values, shown);
     if (part !== undefined) open(part, { at: "problem" });
-    else if (values.tasks.length === 0) addButton()?.focus();
+    else if (values.tasks.length === 0) focusAdd();
   }
   async function submit() {
     tried = true;
@@ -208,7 +225,7 @@
     if (alone) history.back();
     removeTask(values, chosen);
     chosen = "settings";
-    void tick().then(() => addButton()?.focus());
+    void tick().then(focusAdd);
   }
 
   const line = (i: number) => {
@@ -274,7 +291,7 @@
 
 {#snippet addStep()}
   {#if !readonly}
-    <button type="button" id="{id}-add" class="k-btn" disabled={busy} onclick={add}>
+    <button type="button" id="{id}-add" class="k-btn" disabled={busy} onclick={add} {@attach addShown}>
       <Icon name="plus" />{em.formAddTask()}
     </button>
   {/if}
@@ -325,7 +342,11 @@
       </div>
     {/if}
     {#if values.tasks.length === 0}
-      <Empty title={em.formFirstTitle()} body={em.formFirstBody()} heading={2} actions={addStep} />
+      <Lazy load={empty}>
+        {#snippet children(Empty)}
+          <Empty title={em.formFirstTitle()} body={em.formFirstBody()} heading={2} actions={addStep} />
+        {/snippet}
+      </Lazy>
     {:else}
       <section class="jb-part" aria-labelledby="{id}-steps">
         <h2 id="{id}-steps">{em.formSteps()}</h2>
