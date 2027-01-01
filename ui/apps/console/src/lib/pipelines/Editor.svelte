@@ -670,7 +670,7 @@
   .pe {
     display: grid;
     grid-template: "head" auto "mid" minmax(260px, 1fr) "problems" auto / minmax(0, 1fr);
-    min-height: calc(100dvh - var(--topbar-h));
+    min-height: calc(100dvh - var(--topbar-h) - var(--bar-b));
   }
   .head {
     grid-area: head;

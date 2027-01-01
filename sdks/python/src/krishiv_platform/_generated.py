@@ -601,6 +601,7 @@ class BudgetStatus(TypedDict):
     cancelled: Required[int]
     cores_missing_sizes: Required[list[str]]
     cost_missing_sizes: Required[list[str]]
+    currency: NotRequired[Union[str, None]]
     failed: Required[int]
     forecast: NotRequired[Union[int, None]]
     forecast_date: NotRequired[Union[str, None]]
@@ -913,6 +914,7 @@ class Compute(TypedDict):
     endpoints: NotRequired[Union["Endpoints", None]]
     endpoints_note: NotRequired[Union["EndpointsNote", None]]
     enforcement: Required["LimitEnforcement"]
+    engine_fallback: NotRequired[Union[str, None]]
     engine_setting: Required[str]
     engine_version: NotRequired[Union[str, None]]
     floor_replace: NotRequired[Union["FloorReplace", None]]
@@ -937,6 +939,7 @@ class Compute(TypedDict):
     size: Required[str]
     spark_version: Required[str]
     start_refusal: NotRequired[Union[str, None]]
+    start_waiting: NotRequired[Union["StartWaiting", None]]
     state: Required[str]
     statements: Required["StatementsCapability"]
     trust_stale: NotRequired[Union[bool, None]]
@@ -1132,6 +1135,22 @@ class ComputeSize(TypedDict):
     machines: Required[int]
     memory_bytes: Required[int]
     name: Required[str]
+
+
+class ComputeSizeAdvice(TypedDict):
+    """The advice on one compute."""
+
+    advised_size: Required[str]
+    compute_id: Required[str]
+    compute_name: Required[str]
+    concurrency_lowered_to: NotRequired[Union[int, None]]
+    direction: Required["SizeDirection"]
+    extra_cost: NotRequired[Union[int, None]]
+    figures: Required["SizeFigures"]
+    reason: Required["SizeReason"]
+    running_seconds: Required[int]
+    saving: NotRequired[Union[int, None]]
+    size: Required[str]
 
 
 class ComputeSizeList(TypedDict):
@@ -3989,6 +4008,7 @@ class Run(TypedDict):
 
     actor: NotRequired[Union["JobPrincipal", None]]
     cost: NotRequired[Union[int, None]]
+    currency: NotRequired[Union[str, None]]
     ended_at: NotRequired[Union[str, None]]
     fire_time: NotRequired[Union[str, None]]
     first_job_version: NotRequired[Union[int, None]]
@@ -4296,6 +4316,29 @@ class SignInMethods(TypedDict):
     password: Required[bool]
 
 
+SizeAdvice = TypedDict(
+    "SizeAdvice",
+    {
+        "currency": "NotRequired[Union[str, None]]",
+        "from": "Required[str]",
+        "items": "Required[list[\"ComputeSizeAdvice\"]]",
+        "to": "Required[str]",
+    },
+)
+
+
+class SizeFigures(TypedDict):
+    """The figures behind an advice."""
+
+    busiest_minute_cpu_ms: NotRequired[Union[int, None]]
+    days_short_of_memory: Required[int]
+    days_with_queries: Required[int]
+    out_of_memory_aborts: Required[int]
+    peak_memory_bytes: NotRequired[Union[int, None]]
+    queries: Required[int]
+    spilled_queries: Required[int]
+
+
 class StartBackfill(TypedDict):
     """What `POST /jobs/{job}:backfill` takes."""
 
@@ -4305,6 +4348,14 @@ class StartBackfill(TypedDict):
     skip_succeeded: NotRequired[bool]
     start: Required[Union[str, None]]
     step: NotRequired[str]
+
+
+class StartWaiting(TypedDict):
+    """`start_waiting`: why a member's start has not been accepted yet, as the compute's event says it."""
+
+    message: Required[str]
+    reason: Required[str]
+    since: Required[str]
 
 
 class StartedGitCopy(TypedDict):
@@ -4785,6 +4836,7 @@ UsageBody = TypedDict(
         "cores_missing_sizes": "Required[list[str]]",
         "cost": "NotRequired[Union[int, None]]",
         "cost_missing_sizes": "Required[list[str]]",
+        "currency": "NotRequired[Union[str, None]]",
         "from": "Required[str]",
         "group_by": "Required[list[str]]",
         "groups": "Required[list[\"Group\"]]",
@@ -4808,6 +4860,7 @@ class UsageForecast(TypedDict):
     """What the present month has cost and is expected to cost."""
 
     cost_missing_sizes: Required[list[str]]
+    currency: NotRequired[Union[str, None]]
     expected: NotRequired[Union[int, None]]
     month: Required[str]
     pace_days: NotRequired[Union[int, None]]
@@ -5239,6 +5292,10 @@ SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
 
+SizeDirection: TypeAlias = Union[Literal["larger", "smaller"], str]
+
+SizeReason: TypeAlias = Union[Literal["out_of_memory", "spill", "low_use"], str]
+
 SourceService: TypeAlias = Literal["self_managed", "amazon_rds", "other"]
 
 Standing: TypeAlias = Union[Literal["owner", "org_admin"], str]
@@ -5427,6 +5484,7 @@ __all__ = [
     "ComputeSession",
     "ComputeSessionList",
     "ComputeSize",
+    "ComputeSizeAdvice",
     "ComputeSizeList",
     "ComputeToken",
     "ComputeView",
@@ -5856,9 +5914,14 @@ __all__ = [
     "SignIn",
     "SignInMethods",
     "SignInState",
+    "SizeAdvice",
+    "SizeDirection",
+    "SizeFigures",
+    "SizeReason",
     "SourceService",
     "Standing",
     "StartBackfill",
+    "StartWaiting",
     "StartedGitCopy",
     "StatementBody",
     "StatementFailure",
@@ -6176,6 +6239,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_service_principal": ("GET", "/api/v1/org/service-principals/{service_principal}"),
     "get_setup_link": ("GET", "/api/v1/auth/setup/{code}"),
     "get_sign_in_methods": ("GET", "/api/v1/auth/methods"),
+    "get_size_advice": ("GET", "/api/v1/w/{ws}/usage/size-advice"),
     "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_storage_credential": ("GET", "/api/v1/w/{ws}/storage-credentials/{scr}"),

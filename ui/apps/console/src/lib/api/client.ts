@@ -7,6 +7,7 @@
 import createClient, { type Middleware } from "openapi-fetch";
 import { IDEMPOTENT_OPERATIONS } from "./idempotent.gen";
 import type { components, paths } from "./schema.gen";
+import { publicId } from "./public-id";
 import { type Named, WorkspaceIds } from "./workspace-ids";
 
 export type ErrorObject = components["schemas"]["ErrorObject"];
@@ -62,7 +63,7 @@ function isErrorObject(v: unknown): v is ErrorObject {
 
 const consoleMiddleware = (ids: WorkspaceIds): Middleware => ({
   async onRequest({ request: built, schemaPath }) {
-    const request = await withWorkspaceId(built, ids);
+    const request = await withServerIds(built, ids);
     request.headers.set("X-Krishiv-Csrf", "1");
     // A key the caller gives is kept: a retry of a write whose answer was lost sends the key of its first try.
     const keyed = MUTATING.has(request.method) && IDEMPOTENT_OPERATIONS.has(`${request.method} ${schemaPath}`);
@@ -83,10 +84,17 @@ const consoleMiddleware = (ids: WorkspaceIds): Middleware => ({
   },
 });
 
-/** `request` with the workspace's id in its path. A request's URL cannot change, so a new one takes its parts. */
-async function withWorkspaceId(request: Request, ids: WorkspaceIds): Promise<Request> {
+/** The volume of a files route: the catalog answers a volume's stored UUID, and these routes take its public id. */
+const VOLUME = /^(\/api\/v1\/w\/[^/]+\/volumes\/)([^/:]+)/;
+
+/**
+ * `request` with the ids the server takes in its path: the workspace's for its name, and a volume's public one. A
+ * request's URL cannot change, so a new one takes its parts.
+ */
+async function withServerIds(request: Request, ids: WorkspaceIds): Promise<Request> {
   const url = new URL(request.url);
-  const path = await ids.inPath(url.pathname);
+  const named = await ids.inPath(url.pathname);
+  const path = named.replace(VOLUME, (_, before: string, volume: string) => before + publicId("vol", volume));
   if (path === url.pathname) return request;
   url.pathname = path;
   // The body as bytes: a stream would need `duplex`, which HTTP/1 does not carry.

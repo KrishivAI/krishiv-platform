@@ -24,7 +24,7 @@ use krishiv_platform_catalog::samples::manifest_out::manifest_list;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{PlatformId, WorkspaceId};
+use krishiv_platform_types::{AlertId, PlatformId, WorkspaceId};
 use platformd::trash::browse_routes;
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -1563,6 +1563,101 @@ async fn the_alert_events_come_newest_first_and_name_only_what_the_caller_sees()
     assert_eq!(w.mute(w.boss, table, true).await?.0, 200);
     let open = w.ok(w.boss, "alert-events?state=open").await?;
     assert_eq!(kinds(&open), all[..2]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_alerts_events_name_it_only_to_who_may_read_the_alert() -> TestResult {
+    let w = world().await?;
+    let alert = AlertId::from_uuid(Uuid::new_v4());
+    w.run(
+        "INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, \
+                             query_version, created_by) \
+         VALUES ($1, $2, $3, 'few_orders', '{}', $3, $3, '{}', 1, $3)",
+        alert.as_uuid(),
+    )
+    .await?;
+    for (subject, at) in [("alert", 1), ("alert_run_as", 2)] {
+        w.run(
+            &format!(
+                "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                           subject_id, figures) \
+                 SELECT $1, $2, '{alert}', name, 'chart', '2026-01-0{at}T00:00:00Z', '{subject}', '{alert}', '{{}}' \
+                 FROM alerts WHERE id = $3"
+            ),
+            alert.as_uuid(),
+        )
+        .await?;
+    }
+    let of_alert = format!("alert-events?rule={alert}");
+
+    // A member who may not read it learns that something fired, not what.
+    let seen = w.ok(w.reader, "alert-events").await?;
+    assert_eq!(seen["items"].as_array().map(Vec::len), Some(2));
+    for event in seen["items"].as_array().into_iter().flatten() {
+        assert_eq!(event["subject_hidden"], true, "{event}");
+        for key in ["rule_id", "rule_name", "subject_id", "figures"] {
+            assert_eq!(event[key], Value::Null, "{event}");
+        }
+    }
+    assert_eq!(w.ok(w.reader, &of_alert).await?["items"], json!([]));
+
+    // Its creator reads it, and so does an admin of the workspace.
+    w.role(w.boss, "admin").await?;
+    let creator = "UPDATE alerts SET created_by = $3 WHERE org_id = $1 AND workspace_id = $2";
+    w.run(creator, w.reader).await?;
+    for who in [w.reader, w.boss] {
+        let seen = w.ok(who, &of_alert).await?;
+        assert_eq!(seen["items"][0]["subject_kind"], "alert_run_as");
+        assert_eq!(seen["items"][1]["subject_kind"], "alert");
+        for event in seen["items"].as_array().into_iter().flatten() {
+            assert_eq!(event["subject_hidden"], false, "{event}");
+            assert_eq!(event["rule_name"], "few_orders", "{event}");
+            assert_eq!(event["rule_id"], alert.to_string(), "{event}");
+            assert_eq!(event["subject_id"], alert.to_string(), "{event}");
+        }
+    }
+
+    // On one list, page by page, the reader sees their own alert and nothing of somebody else's.
+    let other = AlertId::from_uuid(Uuid::new_v4());
+    w.run(
+        "INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, \
+                             query_version, created_by) \
+         VALUES ($1, $2, $3, 'secret_plan', '{}', $3, $3, '{}', 1, $3)",
+        other.as_uuid(),
+    )
+    .await?;
+    w.run(
+        &format!(
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                       subject_id, figures) \
+             SELECT $1, $2, '{other}', name, 'chart', '2026-01-03T00:00:00Z', 'alert', '{other}', '{{}}' \
+             FROM alerts WHERE id = $3"
+        ),
+        other.as_uuid(),
+    )
+    .await?;
+    let mut names = Vec::new();
+    let mut path = "alert-events?page_size=1".to_owned();
+    loop {
+        let seen = w.ok(w.reader, &path).await?;
+        names.push(seen["items"][0]["rule_name"].clone());
+        let Some(token) = seen["next_page_token"].as_str() else {
+            break;
+        };
+        path = format!("alert-events?page_size=1&page_token={token}");
+    }
+    assert_eq!(
+        names,
+        [json!(null), json!("few_orders"), json!("few_orders")]
+    );
+    // An alert the reader may not read and one that does not exist give the same answer.
+    let unknown = AlertId::from_uuid(Uuid::new_v4());
+    let answer = |id: AlertId| format!("alert-events?page_size=1&rule={id}");
+    assert_eq!(
+        w.ok(w.reader, &answer(other)).await?,
+        w.ok(w.reader, &answer(unknown)).await?
+    );
     Ok(())
 }
 

@@ -13,8 +13,8 @@ test("a listed workspace whose capability read answers 404 shows the frame with 
   await stubApi(page, { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": NOT_SERVED });
   await page.goto("/w/acme");
   const nav = page.getByRole("navigation", { name: "Workspace" });
-  await expect(nav.getByRole("link", { name: "Computes" })).toBeVisible({ timeout: 15_000 });
-  await expect(nav.getByRole("link", { name: "Admin" })).toBeVisible();
+  await expect(nav.getByRole("link", { name: "Activity" })).toBeVisible({ timeout: 15_000 });
+  await expect(nav.getByRole("link", { name: "Settings" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Not found" })).toHaveCount(0);
 });
 
@@ -44,7 +44,7 @@ test("a page opened with no connection says so, inside the console", async ({ pa
   await stubs.settled();
   chunks.failing = true;
   await context.setOffline(true);
-  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Computes" }).click();
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Activity" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Something went wrong" })).toBeVisible();
   await expect(page.getByText("You are offline. Check your connection, then reload this page.")).toBeVisible();
   await expect(page.getByRole("link", { name: "Go to the start page" })).toBeVisible();
@@ -92,7 +92,6 @@ test("organization and /me reads the server does not serve say not available yet
     "/org/people",
     "/org/teams",
     "/org/service-principals",
-    "/org/agents",
     "/org/sign-in",
     "/org/workspaces",
     "/org/settings",
@@ -134,8 +133,8 @@ test("Access, Settings and Queries render and ask the server for themselves when
   const report = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities";
   const stubs = await stubApi(page, { [`GET ${report}`]: NOT_SERVED });
   for (const [path, menu, entry] of [
-    ["access", "Admin", "Access"],
-    ["settings", "Admin", "Settings"],
+    ["access", "Workspace", "Home"],
+    ["settings", "Workspace", "Home"],
     ["queries", "Workspace", "Home"],
   ] as const) {
     const before = stubs.sent.length;

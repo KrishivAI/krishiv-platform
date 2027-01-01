@@ -101,8 +101,19 @@ empties `$GITHUB_WORKSPACE` and `$RUNNER_TEMP` before and after, and `platformd`
 its cargo home and target folder in `$RUNNER_TEMP`; so is the image's sample bundle (`tpchgen-cli` at `ci-tool.sh`'s
 pin, `.github/scripts/sample-bundle.sh`), which the dry run builds too.
 
-Not yet checked on hosted runners: the full release build (8 binaries, x86_64 and aarch64 in one container) against the
-runner's disk and time limits. Rehearse with a `release-bundle` dispatch and an rc tag before the first real tag.
+## The rehearsal
+
+`release-rehearsal.yml` runs the building half of `release.yml` without a tag: every Sunday on `main`, by hand
+(`gh workflow run release-rehearsal.yml --ref main`), and on a pull request that changes `release.yml`, its scripts, the
+images, the samples or the engine version. A change to the code, the console or `Cargo.lock` does not start it: the
+Sunday run or one by hand shows that. It takes the build images from `release.yml` and runs the same scripts: `release-binaries.sh` for the eight binaries (the log has the time and the disk space left after
+each part), the sample bundle, every image and the strict Trivy scans, and it starts the arm64 postgres image on an
+arm64 machine. The images go to a registry inside the job, so nothing is published. A failed Sunday run opens the issue
+"release rehearsal: failing on main".
+
+It cannot rehearse what needs the tag: the push to GHCR, `scans` on the rendered bundle, the signatures and the draft.
+An rc tag shows those before the first real tag. The nightly `security-scans` run is the other half to look at: `scans`
+calls the same workflow, so while it fails on `main`, every tag fails too, before anything is signed.
 
 ## Before a tag (owner)
 
@@ -114,8 +125,9 @@ runner's disk and time limits. Rehearse with a `release-bundle` dispatch and an 
    its version (`0.2.0-rc.1`, a `-dev` one) skips them, so it is a rehearsal and no go. The journeys are
    J1 to J10, whose steps the maintainers keep outside this repository, and those of
    `crates/platformd/tests/journeys/README.md`.
-3. One explicit line from the owner: the tag may be signed on the release runner as it is
-   ("Not yet isolated" above), or it waits for the separate OS user.
+3. `release-rehearsal` and `security-scans` passed on the commit to tag. `gh run list --workflow release-rehearsal.yml
+   --commit <commit>` shows the runs, and the same with `security-scans.yml`; without one, start it by hand on `main`
+   while the commit is its newest.
 4. The engine image of `engine-version.toml` is on GHCR with its attestation:
    `gh attestation verify oci://ghcr.io/krishivai/krishiv:<engine version> -R KrishivAI/krishiv-engine --bundle-from-oci`.
    Without it `images` stops the tag run. The `krishiv` GHCR package must grant read to krishiv-platform's Actions
@@ -220,13 +232,13 @@ Released Linux binaries use no glibc symbol newer than **2.36**, so they run on 
 (Debian 12, Ubuntu 24.04, RHEL 10 and later). The
 build container is `rust:1.100.1-bookworm` (glibc 2.36), and `.github/scripts/glibc-floor.sh` fails the build when a
 binary names a `GLIBC_` symbol version above the floor. Raising the floor is a reviewed change to this line, the
-image and the two calls.
+image and the call in `release-binaries.sh`.
 
 ## Not yet (each its own reviewed change)
 
 - **Signatures in the dry run.** The dry-run bundle stays unsigned; signatures, SBOMs and provenance are
   `release.yml`'s, on the owner's tag (EP5).
-- **Images and the compose file in the dry run.** `release.yml` builds them on the tag ("The release's images");
-  the dry-run bundle does not. The charts and the offline bundle (OD1) join with the rows that build them.
+- **Images and the compose file in the dry run.** `release.yml` builds them on the tag ("The release's images") and
+  the rehearsal builds the images; the dry-run bundle has neither. The charts and the offline bundle (OD1) join with the rows that build them.
 - **Cutting a release** (the version bump, folding and removing the fragments in a PR, the tag) and every publish
   are the owner's.

@@ -1,0 +1,19 @@
+{
+  "invite": "Invite",
+  "asksRead": "Asks to read {name}",
+  "asksRun": "Asks to run {name}",
+  "asksChange": "Asks to change {name}",
+  "asksOther": "Asks for access to {name}",
+  "asksIn": "{text}, in {workspace}",
+  "decide": "Decide",
+  "decideFor": "Decide about the request of {name}",
+  "andMore": "{first}, +{count}",
+  "find": "Find a person",
+  "findPlaceholder": "Name, email or state",
+  "noneMatchTitle": "Nobody matches",
+  "noneMatchBody": "Look for another name, email or state.",
+  "emptyTitle": "Nobody here yet",
+  "emptyBody": "Invite the people who need access. Each gets a link to set up their sign-in.",
+  "forbiddenTitle": "Only an organization admin sees the people",
+  "forbiddenBody": "Ask your organization's admin to add someone or change their access."
+}

@@ -97,7 +97,7 @@ impl StatementAccess for Access {
         Box::pin(async move { recording })
     }
 
-    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+    fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(async { Err(ApiError::new(ErrorCode::Unavailable, "down")) })
     }
 }

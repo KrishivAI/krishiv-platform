@@ -1,0 +1,1 @@
+- Internal: the storage layer can pre-sign one create-only PUT of a staging object, which notebook saves will use.

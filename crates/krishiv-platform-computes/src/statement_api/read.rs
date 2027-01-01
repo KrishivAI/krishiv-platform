@@ -3,7 +3,8 @@
 //! The statement's own person's routes: its state, one page of its result, its cancel; and following an
 //! operation on its member, which the run route's wait shares.
 //!
-//! **The lookup:** only the caller's own console rows; a removed row, another person's or an MCP row is `404`. A
+//! **The lookup:** the routes read only the caller's own console rows; a removed row, another person's, an MCP or an
+//! alert's row is `404` (the alerts' own calls, in `alerts`, read only an alert's rows). A
 //! row with `finished_at` set and `expires_at <= now` is gone, `410 KRISHIV_STATEMENT_EXPIRED`, before the
 //! housekeeping removes it; a `pending` or `running` row is never expired.
 
@@ -47,9 +48,9 @@ mod result;
 
 pub(super) use cancel::begin;
 pub(super) use cancel::cancel;
-pub(super) use cancel::{Cancels, Stop, cancel_one, stop_on_engine};
-use follow::{Message, engine_message, follow_keeping, place, settle};
-pub(super) use follow::{Sent, follow, reattach, refusal_text, release};
+pub(super) use cancel::{Cancels, Stop, cancel_one, cancel_row, stop_on_engine};
+use follow::{Message, engine_message, follow_keeping, settle};
+pub(super) use follow::{Sent, follow, place, reattach, refusal_text, release};
 pub use result::{load_page, share_page, share_source};
 pub(super) use result::{load_preview, page_of, read_page, result};
 
@@ -83,7 +84,17 @@ pub(super) async fn console_row(
     owner: &Owner,
     id: Uuid,
 ) -> Result<Statement, HttpError> {
-    let row = own_row(api, owner, id)
+    live_row(api, owner, id, &Origin::Console).await
+}
+
+/// The owner's row `id` of `origin`, not yet expired.
+pub(super) async fn live_row(
+    api: &StatementApi,
+    owner: &Owner,
+    id: Uuid,
+    origin: &Origin,
+) -> Result<Statement, HttpError> {
+    let row = own_row(api, owner, id, origin)
         .await?
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
     if is_expired(api, &row) {
@@ -92,16 +103,17 @@ pub(super) async fn console_row(
     Ok(row)
 }
 
-/// The caller's own console row `id`, also an expired one.
+/// The owner's row `id` of `origin`, also an expired one.
 pub(super) async fn own_row(
     api: &StatementApi,
     owner: &Owner,
     id: Uuid,
+    origin: &Origin,
 ) -> Result<Option<Statement>, HttpError> {
     Ok(statements::get(&api.store, owner, id)
         .await
         .map_err(store_internal)?
-        .filter(|s| s.origin == Origin::Console))
+        .filter(|s| s.origin == *origin))
 }
 
 /// The row of the caller's own table load `id` whose rows a person may read: a preview's.
@@ -121,6 +133,7 @@ async fn preview_row(api: &StatementApi, owner: &Owner, id: Uuid) -> Result<Stat
 async fn again(api: &StatementApi, owner: &Owner, s: &Statement) -> Result<Statement, HttpError> {
     match s.origin {
         Origin::Load => preview_row(api, owner, s.id).await,
+        Origin::Alert => live_row(api, owner, s.id, &s.origin).await,
         Origin::Console | Origin::Mcp { .. } | Origin::Lineage | Origin::Check => {
             console_row(api, owner, s.id).await
         }

@@ -9,7 +9,8 @@
   import * as m from "#lib/i18n/gen/health.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { DEFAULT_FILTERS, filterSearch } from "#lib/queries/model.ts";
-  import { countRows, partName, quiet, reasonText, stateView, windowText, type Part } from "./model.ts";
+  import { countRows, partName, quiet, reasonText, windowText, type Part } from "./model.ts";
+  import { stateView } from "./state.ts";
 
   // `everyone`: the reader may see other people's queries. Without it the Queries page shows only their own.
   let { part, ws, everyone }: { part: Part; ws: string; everyone: boolean } = $props();
