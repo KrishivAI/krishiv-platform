@@ -576,18 +576,6 @@ code {
     grid-column: span 2;
   }
 }
-/* The thing itself, and beside it what it is connected to; one column where two do not fit. */
-.k-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-  align-items: start;
-}
-@media (min-width: 1280px) {
-  .k-cols {
-    grid-template-columns: minmax(0, 1fr) var(--w-side);
-  }
-}
 .k-crumbs {
   display: flex;
   gap: 6px;
@@ -1845,10 +1833,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     align-items: center;
     width: auto;
   }
-  /* The row's action is a button with a word on it, not the menu's three dots. */
-  .k-grid--btn tbody tr {
-    padding-right: 104px;
-  }
 }
 .k-grid-foot {
   display: flex;
@@ -2122,10 +2106,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .com {
   color: var(--syn-com);
   font-style: italic;
-}
-.k-squiggle {
-  text-decoration: underline wavy var(--err);
-  text-underline-offset: 4px;
 }
 
 /* ---------- States: empty, loading, error ---------- */
@@ -2736,55 +2716,6 @@ progress.k-heat::-webkit-progress-value {
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-}
-
-/* ---------- Steps (a wizard is a real sequence, so it is numbered) ---------- */
-.k-steps {
-  display: flex;
-  gap: 8px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  counter-reset: st;
-  flex-wrap: wrap;
-}
-.k-steps li {
-  counter-increment: st;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-weight: 600;
-  font-size: 13px;
-}
-.k-steps li::before {
-  content: counter(st);
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  border: 1px solid var(--border-strong);
-  font: 600 12px/1 var(--font-mono);
-}
-.k-steps li[aria-current="step"] {
-  color: var(--text);
-}
-.k-steps li[aria-current="step"]::before {
-  border-color: var(--gold);
-  color: var(--gold);
-}
-.k-steps li.done::before {
-  content: "✓";
-  color: var(--ok);
-  border-color: var(--ok);
-}
-.k-steps li + li::after {
-  order: -1;
-  content: "";
-  width: 24px;
-  height: 1px;
-  background: var(--border-strong);
 }
 
 /* ---------- Charts (inline SVG; sizes are attributes, so they pass style-src 'self') ---------- */

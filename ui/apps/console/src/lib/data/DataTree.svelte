@@ -18,13 +18,11 @@
   let {
     ws,
     at,
-    kind,
     inFiles = false,
   }: {
     ws: string;
     /** The names of the page shown, from the catalog down. */
     at: readonly string[];
-    kind?: string | undefined;
     /** The page is one of the Files pages. */
     inFiles?: boolean;
   } = $props();
@@ -57,7 +55,7 @@
     <Lazy load={search}>{#snippet children(NameSearch)}<NameSearch {ws} />{/snippet}</Lazy>
   </div>
   <Lazy load={tree}>
-    {#snippet children(CatalogTree)}<CatalogTree {ws} at={shown} {kind} {files} />{/snippet}
+    {#snippet children(CatalogTree)}<CatalogTree {ws} at={shown} {files} />{/snippet}
   </Lazy>
   {#if own}
     <a

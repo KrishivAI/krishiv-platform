@@ -1,13 +1,12 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The pages of Tables, with the tree of everything the person may use in the section at the left. The tree stays as
-     it is while pages change. -->
+     it is while pages change. The page of a table or another object has the window to itself, and its way back leads to
+     the schema with the tree. -->
 <script lang="ts">
   import { page } from "$app/state";
-  import { createQuery } from "@tanstack/svelte-query";
   import type { Snippet } from "svelte";
-  import { addressName, addressParts, PAGE_PREFIX } from "#lib/catalog/address.ts";
-  import { lookupQuery } from "#lib/catalog/objects.ts";
+  import { addressParts, PAGE_PREFIX } from "#lib/catalog/address.ts";
   import DataTree from "#lib/data/DataTree.svelte";
 
   let { children }: { children: Snippet } = $props();
@@ -19,13 +18,7 @@
     return parts[0]?.startsWith(PAGE_PREFIX) ? [] : parts;
   });
   const ws = $derived(page.params.ws ?? "");
-  const asked = $derived(page.url.searchParams.get("kind") ?? undefined);
-  // Without a kind in the address, the one the page found. Only the page reads it.
-  const shown = createQuery(() => ({
-    ...lookupQuery(ws, addressName(addressParts(page.url.pathname)) ?? "", asked),
-    enabled: false,
-  }));
 </script>
 
-<DataTree {ws} {at} kind={asked ?? shown.data?.items[0]?.kind} />
+{#if at.length <= 2}<DataTree {ws} {at} />{/if}
 {@render children()}
