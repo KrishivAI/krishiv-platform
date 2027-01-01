@@ -909,6 +909,66 @@ for (const [at, jobs, moved, how] of [
   });
 }
 
+test("a late answer that the query's job is gone keeps what is typed on another workspace's job", async ({ page }) => {
+  const BETA = `/api/v1/w/${WORKSPACES.items[1]?.id ?? ""}`;
+  const one = (SCHEDULING[`GET ${WS}/jobs/job_1`] as { json: { definition: object } }).json;
+  const who = { id: "usr_1", kind: "user", name: "Priya Shah" };
+  const answers: Overrides = {
+    ...SCHEDULING,
+    [`GET ${BETA}/jobs/job_9`]: {
+      json: {
+        ...one,
+        id: "job_9",
+        name: "beta-job",
+        definition: {
+          ...one.definition,
+          parameters: { day: "today" },
+          tasks: [{ key: "query", kind: "sql", sql: SQL }],
+        },
+        owner: who,
+        run_as: who,
+        managed_by: "ui",
+        created_at: NOW,
+        updated_at: NOW,
+        current_version: 1,
+        version: 1,
+      },
+    },
+  };
+  const stubs = await stubApi(page, answers);
+  await page.clock.setFixedTime(new Date(NOW));
+  await statements(page, {});
+  await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await actions(page).getByRole("button", { name: "Schedule" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
+  await dialog.getByRole("button", { name: "Schedule" }).click();
+  await expect(page.getByRole("link", { name: "Monday to Friday, 06:30" })).toBeVisible();
+  // The query is left and opened again, and its job's read is still on its way when the other workspace's job opens.
+  await followLink(page, "/w/acme/jobs");
+  answers[`GET ${WS}/jobs/job_1`] = {
+    status: 404,
+    json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } },
+  };
+  const late = await hold(page, "GET", `${WS}/jobs/job_1`);
+  await followLink(page, `/w/acme/sql/query:${NAME}`);
+  await expect.poll(() => late.count.asked).toBeGreaterThan(0);
+  await followLink(page, "/w/beta/jobs/job_9");
+  await page.getByRole("button", { name: "Run now" }).click();
+  const day = page.getByRole("form", { name: "Parameters of this run" }).getByLabel("day");
+  await day.fill("2026-11-27");
+  await stubs.idle();
+  const reads = () => stubs.sent.filter((s) => s.path === `${BETA}/jobs/job_9`).length;
+  const before = reads();
+  const gone = page.waitForResponse((r) => new URL(r.url()).pathname === `${WS}/jobs/job_1`);
+  late.answer();
+  await gone;
+  await stubs.idle();
+  await expect(day).toHaveValue("2026-11-27");
+  expect(reads()).toBe(before);
+});
+
 test("a schedule is not made when no workspace has the name of the page", async ({ page }) => {
   const stubs = await stubApi(page, { ...SCHEDULING });
   await page.clock.setFixedTime(new Date(NOW));

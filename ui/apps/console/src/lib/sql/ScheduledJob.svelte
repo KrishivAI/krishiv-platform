@@ -34,15 +34,21 @@
             // already for the address that was read (`orGone`).
             if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
               const { client, queryKey } = of;
+              const known = own ?? (await workspaceIds.idOf(name).catch(() => name));
               const { forgetAll } = await import("#lib/jobs/unlist.ts");
-              const all = client
-                .getQueryCache()
-                .findAll({ predicate: (q) => q.queryKey[0] === "w" && q.queryKey[2] === "run" });
-              const from = all
-                .map((q) => q.queryKey[1] as string)
-                .filter((address, i, each) => each.indexOf(address) === i && (e.status === 404 || address !== at));
+              const mine = [name, at, known].filter((address, i, each) => each.indexOf(address) === i);
               // Once this read has ended, as `orGone` does.
-              setTimeout(() => from.forEach((address) => forgetAll(client, address, true, queryKey)));
+              setTimeout(() => {
+                for (const address of mine)
+                  if (e.status === 404 || address !== at) forgetAll(client, address, true, queryKey);
+                // Another address may be an older name of this workspace, or another workspace: what no page shows goes,
+                // and a page that is open there keeps what was typed in it.
+                client.removeQueries({
+                  type: "inactive",
+                  predicate: ({ queryKey: [w, address, run], state }) =>
+                    w === "w" && run === "run" && state.fetchStatus === "idle" && !mine.includes(address as string),
+                });
+              });
             }
             throw e;
           });
