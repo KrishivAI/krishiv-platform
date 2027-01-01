@@ -528,9 +528,23 @@
             "minimum": 0,
             "type": "integer"
           },
+          "refuse": {
+            "description": "The platform's own addresses at this moment. No connection is made to them, on any port.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "tls": {
             "description": "How the server's certificate is checked: `verify-full` or `verify-ca`.",
             "type": "string"
+          },
+          "tls_ca": {
+            "description": "The authorities that the server's certificate may come from, as PEM. Left out: the public ones.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "user": {
             "description": "The user to sign in as.",
@@ -544,6 +558,7 @@
           "user",
           "password",
           "tls",
+          "refuse",
           "expires_in_seconds"
         ],
         "type": "object"

@@ -43,6 +43,7 @@ fn release(binary_sha: &str) -> Release {
             platformd: format!("ghcr.io/krishivai/platformd@sha256:{}", digest('a')),
             postgres: format!("docker.io/library/postgres@sha256:{}", digest('c')),
             minio: format!("localhost:5000/minio/minio@sha256:{}", digest('d')),
+            dataplane: format!("ghcr.io/krishivai/dataplane@sha256:{}", digest('b')),
         },
         binary: Binaries {
             x86_64: bin.clone(),
@@ -88,6 +89,7 @@ fn renders_the_repository_templates_with_every_image_by_digest() {
         &rel.images.platformd,
         &rel.images.postgres,
         &rel.images.minio,
+        &rel.images.dataplane,
     ] {
         assert!(b.compose.contains(&format!("\"{image}\"")), "{image}");
         assert!(b.install.contains(&format!("='{image}'")), "{image}");
@@ -339,12 +341,13 @@ fn the_command_writes_both_files_and_an_executable_installer() {
     let rel = release(&digest('e'));
     let toml = format!(
         "version = \"0.1.0\"\ncompose_url = \"{}\"\n[images]\nplatformd = \"{}\"\n\
-         postgres = \"{}\"\nminio = \"{}\"\n[binary.x86_64]\nurl = \"{}\"\nsha256 = \"{}\"\n\
+         postgres = \"{}\"\nminio = \"{}\"\ndataplane = \"{}\"\n[binary.x86_64]\nurl = \"{}\"\nsha256 = \"{}\"\n\
          [binary.aarch64]\nurl = \"{}\"\nsha256 = \"{}\"\n",
         rel.compose_url,
         rel.images.platformd,
         rel.images.postgres,
         rel.images.minio,
+        rel.images.dataplane,
         rel.binary.x86_64.url,
         rel.binary.x86_64.sha256,
         rel.binary.aarch64.url,
@@ -1367,6 +1370,27 @@ fn a_failed_role_setup_starts_nothing_else_and_is_done_again_on_reuse() {
     );
 }
 
+/// The role's file is the person's to change: written once, readable by the role's user, kept on `--reuse`.
+#[test]
+fn the_external_roles_file_is_written_once_and_named_when_it_is_gone() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let m = Machine::new("external-toml");
+    assert_eq!(code(&m.install(&[])), 0);
+    let file = m.dir().join("external.toml");
+    assert_eq!(
+        ok(std::fs::metadata(&file)).permissions().mode() & 0o777,
+        0o644
+    );
+    let changed = read(&file).replace("egress_deny = []", "egress_deny = [\"10.0.0.0/8\"]");
+    ok(std::fs::write(&file, &changed));
+    assert_eq!(code(&m.install(&["--reuse"])), 0);
+    assert_eq!(read(&file), changed);
+    ok(std::fs::remove_file(&file));
+    let o = m.install(&["--reuse"]);
+    assert_eq!(code(&o), 1);
+    assert!(stderr(&o).contains("missing external.toml"), "{}", stderr(&o));
+}
+
 #[test]
 fn a_rerun_after_a_failed_init_is_not_already_installed() {
     let m = Machine::new("ao1-init-fails");
@@ -1956,12 +1980,59 @@ fn only_the_backup_worker_holds_the_backup_roles_url() {
     for never in ["ports:", "_APP_URL", "OWNER_URL", "krishiv-platformd"] {
         assert!(!worker.contains(never), "{never} in {worker}");
     }
-    for other in ["platformd", "migrate", "postgres", "minio"] {
+    for other in ["platformd", "external", "migrate", "postgres", "minio"] {
         let service = compose_service(&b.compose, other).join("\n");
         assert!(
             ["backup_url", "backup_worker_key", "krishiv-backup-worker"]
                 .iter()
                 .all(|own| !service.contains(own)),
+            "{other}: {service}"
+        );
+    }
+}
+
+/// The service that connects to an address a person typed has nothing of the platform but the socket.
+#[test]
+fn the_external_role_is_apart_from_the_other_services() {
+    let b = render_repo(&release(&digest('e')));
+    let role = compose_service(&b.compose, "external").join("\n");
+    for want in [
+        "user: \"65531:65532\"",
+        "read_only: true",
+        "cap_drop: [ALL]",
+        "security_opt: [\"no-new-privileges:true\"]",
+        "networks: [external]",
+        "source: krishiv-programs",
+        "source: ./external.toml",
+    ] {
+        assert!(role.contains(want), "{want} not in {role}");
+    }
+    for never in [
+        "secrets:",
+        "ports:",
+        "environment:",
+        "/var/lib/krishiv",
+        "/run/secrets",
+        "privileged:",
+        "extra_hosts:",
+    ] {
+        assert!(!role.contains(never), "{never} in {role}");
+    }
+    assert_eq!(role.matches("source: ").count(), 2, "{role}");
+    for other in [
+        "platformd",
+        "migrate",
+        "restore",
+        "backup-worker",
+        "postgres",
+        "minio",
+    ] {
+        let service = compose_service(&b.compose, other).join("\n");
+        assert!(!service.contains("networks:"), "{other}: {service}");
+        assert!(!service.contains("user: \"65531"), "{other}: {service}");
+        assert_eq!(
+            service.contains("krishiv-programs:"),
+            other == "platformd",
             "{other}: {service}"
         );
     }

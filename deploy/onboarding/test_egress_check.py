@@ -30,6 +30,7 @@ FILLED = {
     "IMAGE_PLATFORMD": "ghcr.io/krishivai/platformd" + DIGEST,
     "IMAGE_POSTGRES": "postgres:16" + DIGEST,
     "IMAGE_MINIO": "minio/minio" + DIGEST,
+    "IMAGE_DATAPLANE": "ghcr.io/krishivai/dataplane" + DIGEST,
     "HOST_CLI": "cat >\"$dir/krishiv\" <<'CLI'\n#!/bin/sh\nCLI",
     "SIGNER_IDENTITY": "https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs/tags/v0.1.0",
     # The store's role bootstrap (bootstrap_roles.sql), filled into install.sh's here-document; no host in it.

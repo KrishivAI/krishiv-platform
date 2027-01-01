@@ -27,6 +27,7 @@ const POSTGRES = {
     field("database", "text", { required: true, max_length: 255 }),
     field("user", "text", { required: true, max_length: 255 }),
     field("tls", "choice", { default: "verify-full", choices: ["verify-full", "verify-ca"] }),
+    field("tls_ca", "certificates", { max_length: 65_536 }),
     field("read.max_sessions", "integer", { default: 4, minimum: 1, maximum: 64 }),
     field("read.read_only", "boolean", { default: true, fixed: true }),
     field("read.replica_host", "host"),
@@ -105,6 +106,20 @@ describe("a new connection", () => {
   it.each(["0", "65536", "54x", "-1", "5432.5"])("refuses port %s", (port) =>
     expect(problems({ "options.port": port })).toEqual(["options.port"]),
   );
+
+  const PEM = "-----BEGIN CERTIFICATE-----\nMIIB+/8=\n-----END CERTIFICATE-----\n";
+  it("takes certificates and nothing beside them", () => {
+    expect(problems({ "options.tls_ca": PEM })).toEqual([]);
+    expect(problems({ "options.tls_ca": PEM + PEM })).toEqual([]);
+    const key = PEM.replaceAll("CERTIFICATE", "PRIVATE KEY");
+    for (const other of ["/etc/ca.pem", key, PEM + key, key + PEM, `${PEM}x`])
+      expect(problems({ "options.tls_ca": other })).toEqual(["options.tls_ca"]);
+  });
+
+  it("asks for the authority when the host's name is not checked", () => {
+    expect(problems({ "options.tls": "verify-ca" })).toEqual(["options.tls_ca"]);
+    expect(problems({ "options.tls": "verify-ca", "options.tls_ca": PEM })).toEqual([]);
+  });
 
   it("counts characters, not their halves", () => {
     expect(problems({ "options.user": "é".repeat(255) })).toEqual([]);

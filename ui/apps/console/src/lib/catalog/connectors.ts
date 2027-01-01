@@ -48,6 +48,7 @@ const LABELS: Partial<Record<string, () => string>> = {
   user: x.fieldUser,
   "kafka.user": m.fieldKafkaUser,
   tls: m.fieldTls,
+  tls_ca: m.fieldTlsCa,
   bootstrap_servers: m.fieldBootstrap,
   sasl_mechanism: m.fieldMechanism,
   "read.max_sessions": m.fieldSessions,

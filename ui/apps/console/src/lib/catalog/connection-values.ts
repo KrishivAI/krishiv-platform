@@ -43,8 +43,11 @@ export function keyLabel(kind: string, key: string): string {
 
 /** The fields a person can set. A fixed one has only one value. */
 export const openFields = (manifest: Manifest): ManifestField[] => manifest.fields.filter((f) => !f.fixed);
-/** A field of a group (`read.…`) waits under More options. */
-export const isMore = (field: ManifestField): boolean => field.name.includes(".") && !field.required;
+/** A field of a group (`read.…`) waits under More options, and so do certificates, which few servers need. */
+export const isMore = (field: ManifestField): boolean =>
+  (field.name.includes(".") || isCertificates(field)) && !field.required;
+/** Certificates are text of many lines. The type is a plain string here, as in `fieldProblem`. */
+export const isCertificates = (field: ManifestField): boolean => (field.type as string) === "certificates";
 
 /** The form of a new connection: every default filled in. */
 export function initialValues(manifest: Manifest): Values {
@@ -74,6 +77,9 @@ function badServer(server: string): boolean {
   return !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535;
 }
 
+/** Certificates and nothing else: a private key that was pasted with them never leaves the browser. */
+const CERTIFICATES = /^(?:-----BEGIN CERTIFICATE-----[A-Za-z0-9+/=\s]+-----END CERTIFICATE-----\s*)+$/;
+
 const MISSING: Partial<Record<string, () => string>> = {
   host: x.needHost,
   database: x.needDatabase,
@@ -93,6 +99,8 @@ function fieldProblem(field: ManifestField, value: string): string | undefined {
       if (servers.some(badServer)) return m.badServers();
       return servers.length > MAX_SERVERS ? m.manyServers({ n: String(MAX_SERVERS) }) : undefined;
     }
+    case "certificates":
+      return CERTIFICATES.test(value) ? undefined : m.badCertificates();
     case "integer": {
       const min = field.minimum ?? 0;
       const max = field.maximum ?? Number.MAX_SAFE_INTEGER;
@@ -113,6 +121,9 @@ export function formProblems(manifest: Manifest, values: Values): Problems {
   for (const f of openFields(manifest)) {
     const problem = fieldProblem(f, (values[optionKey(f.name)] ?? "").trim());
     if (problem) problems[optionKey(f.name)] = problem;
+    // The public authorities sign for any host, so without the host's name they prove nothing.
+    else if (f.name === "tls_ca" && values[optionKey("tls")] === "verify-ca" && !values[optionKey("tls_ca")]?.trim())
+      problems[optionKey(f.name)] = m.needTlsCa();
   }
   for (const s of manifest.secrets) {
     const value = values[secretKey(s.name)];

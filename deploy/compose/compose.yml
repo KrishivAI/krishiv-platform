@@ -9,9 +9,9 @@
 # Ports are published on 127.0.0.1 only: 8470 public (console, API, MCP), 8471 ops (/livez, /readyz,
 # /metrics), 8473 the object store, which browsers on this machine send a volume's files to and read them from (each
 # URL is signed for one object and for minutes; platformd passes no file's content on). The compute-internal listener (8472) and the
-# computes' own ports stay on the platformd container's loopback (TA4.19). Every service has a
-# healthcheck, so `docker compose up --wait` returns once all are healthy; the one-off `migrate` and the
-# `backup-worker` have none and are in profiles, outside of that command.
+# computes' own ports stay on the platformd container's loopback (TA4.19). Every service but `external` has a
+# healthcheck, so `docker compose up --wait` returns once those are healthy and `external` runs; the one-off `migrate`
+# and the `backup-worker` have none and are in profiles, outside of that command.
 #
 # Behind a reverse proxy, set KRISHIV_PUBLIC_TRUSTED_PROXIES, KRISHIV_PUBLIC_TRUSTED_NETWORKS and KRISHIV_CONSOLE_URL on
 # platformd. Without the first two all callers share one address, and one caller's requests can lock sign-in for
@@ -61,6 +61,10 @@ services:
       # stored secret can be read again.
       KRISHIV_ROOT_KEY_FILE: /var/lib/krishiv/root.key
       KRISHIV_LISTEN_COMPUTE_INTERNAL: 127.0.0.1:8472
+      # Where the service `external` below gets its tests. platformd knows it by its user id, so this number and that
+      # service's `user` are the same; nothing else may run as it.
+      KRISHIV_LISTEN_PROGRAMS: /run/krishiv/programs/platformd.sock
+      KRISHIV_PROGRAMS_EXTERNAL_UID: "65531"
       KRISHIV_COMPUTES_LOCAL_ENGINE: /usr/libexec/krishiv/krishiv
       # False until a released engine takes krishiv.server.memberId: an engine that does not know the setting refuses
       # it and ends at start. platformd then knows a member by its certificate's name.
@@ -91,6 +95,8 @@ services:
       - "127.0.0.1:8471:8471"
     volumes:
       - krishiv-platformd:/var/lib/krishiv
+      # Only the socket of KRISHIV_LISTEN_PROGRAMS: the one folder that `external` shares with this service.
+      - krishiv-programs:/run/krishiv/programs
     secrets:
       - database_app_url
       - database_xorg_url
@@ -108,6 +114,40 @@ services:
       timeout: 3s
       retries: 60
       start_period: 10s
+    restart: unless-stopped
+
+  # Tests connections to databases outside of the platform. It is the one service that connects to an address a person
+  # typed, so it is kept apart: a user of its own, a network of its own without the other services, and no secret, no
+  # volume but the socket's folder, no port. What it may reach beyond its fixed rules is in external.toml, beside this
+  # file. Its image has no shell to check its health with: platformd says so when no test is taken.
+  external:
+    image: "@@IMAGE_DATAPLANE@@"
+    command: ["--config", "/etc/krishiv/external.toml"]
+    # The user is KRISHIV_PROGRAMS_EXTERNAL_UID above; the group is platformd's, which may enter the socket's folder.
+    user: "65531:65532"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks: [external]
+    volumes:
+      # nocopy: the folder's owner and mode come from platformd's image, never from this one.
+      - type: volume
+        source: krishiv-programs
+        target: /run/krishiv/programs
+        read_only: true
+        volume:
+          nocopy: true
+      - type: bind
+        source: ./external.toml
+        target: /etc/krishiv/external.toml
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      platformd:
+        condition: service_healthy
+    # Longer than the time that the role gives its running tests at a stop.
+    stop_grace_period: 30s
     restart: unless-stopped
 
   # The schema migration, run once by install.sh before `platformd` starts, on every start it makes: `docker
@@ -214,8 +254,13 @@ services:
       retries: 60
     restart: unless-stopped
 
+# The other services are on the project's default network, which `external` is not on.
+networks:
+  external:
+
 volumes:
   krishiv-platformd:
+  krishiv-programs:
   krishiv-backup-worker:
   krishiv-postgres:
   krishiv-minio:

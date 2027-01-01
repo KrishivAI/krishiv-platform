@@ -41,7 +41,7 @@ pub(crate) struct Release {
     pub(crate) version: String,
     /// Where the rendered compose file is published.
     pub(crate) compose_url: String,
-    /// The three images of the compose form (the computes' engine is inside platformd's).
+    /// The four images of the compose form (the computes' engine is inside platformd's).
     pub(crate) images: Images,
     /// The single-binary form's archives.
     pub(crate) binary: Binaries,
@@ -54,6 +54,7 @@ pub(crate) struct Images {
     pub(crate) platformd: String,
     pub(crate) postgres: String,
     pub(crate) minio: String,
+    pub(crate) dataplane: String,
 }
 
 /// The binary archive per architecture.
@@ -160,6 +161,7 @@ pub(crate) fn render(
         ("IMAGE_PLATFORMD", release.images.platformd.as_str()),
         ("IMAGE_POSTGRES", release.images.postgres.as_str()),
         ("IMAGE_MINIO", release.images.minio.as_str()),
+        ("IMAGE_DATAPLANE", release.images.dataplane.as_str()),
     ];
     for (key, _) in images {
         if !t.compose.contains(&placeholder(key)) {
@@ -270,6 +272,7 @@ pub(crate) fn check(r: &Release) -> Vec<String> {
         ("platformd", &r.images.platformd),
         ("postgres", &r.images.postgres),
         ("minio", &r.images.minio),
+        ("dataplane", &r.images.dataplane),
     ] {
         if let Err(e) = check_image(image) {
             errors.push(format!("images.{name} `{image}`: {e}"));

@@ -14,6 +14,7 @@
     changedKeys,
     formProblems,
     initialValues,
+    isCertificates,
     isMore,
     keyLabel,
     openFields,
@@ -91,6 +92,7 @@
     "postgres.port": x.fieldPortHelp,
     "postgres.database": x.fieldDatabaseHelp,
     "postgres.user": x.fieldUserHelp,
+    "postgres.tls_ca": m.helpTlsCa,
     "kafka.bootstrap_servers": m.helpBootstrap,
   };
 </script>
@@ -130,6 +132,19 @@
       />
       {label}
     </label>
+  {:else if isCertificates(field)}
+    <Field id="{id}-{key}" {label} help={HELP[`${manifest.kind}.${field.name}`]?.()} error={errors[key]}>
+      {#snippet control(at)}
+        <textarea
+          class="k-textarea"
+          rows="6"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          {...at}
+          bind:value={values[key]}></textarea>
+      {/snippet}
+    </Field>
   {:else}
     {@render text(key, label, HELP[`${manifest.kind}.${field.name}`]?.(), field.type === "integer")}
   {/if}

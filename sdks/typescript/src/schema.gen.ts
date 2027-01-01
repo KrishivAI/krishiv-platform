@@ -8204,8 +8204,16 @@ export interface components {
              * @description The seconds after which the server ends a statement: 300 unless it is given.
              */
             "read.statement_timeout_seconds"?: number | null;
-            /** @description How the server's certificate is checked: `verify-full` (the default) or `verify-ca`. */
+            /**
+             * @description How the server's certificate is checked: `verify-full` (the default: its authority and the host's name) or
+             *     `verify-ca` (its authority alone, which then has to be in `tls_ca`).
+             */
             tls?: string | null;
+            /**
+             * @description The authorities that the server's certificate may come from: one or more certificates as PEM, of at most 64
+             *     KiB, and nothing else. With it these alone are trusted; without it the public ones are.
+             */
+            tls_ca?: string | null;
             /**
              * @description The user to sign in as. Required for a new connection. An answer shows it to a caller with `MANAGE` only, as
              *     it does with every option below.
@@ -8257,7 +8265,7 @@ export interface components {
             type: components["schemas"]["ConnectorFieldType"];
         };
         /** @description What an option holds. */
-        ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean" | "servers") | string;
+        ConnectorFieldType: ("host" | "text" | "integer" | "choice" | "boolean" | "servers" | "certificates") | string;
         /** @description What a connection of one kind takes. */
         ConnectorManifest: {
             /** @description The checks that a test of a connection makes, in their order. */

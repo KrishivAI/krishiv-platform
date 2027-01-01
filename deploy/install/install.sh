@@ -30,6 +30,7 @@ BINARY_SHA256_AARCH64='@@BINARY_SHA256_AARCH64@@'
   IMAGE_PLATFORMD='@@IMAGE_PLATFORMD@@'
   IMAGE_POSTGRES='@@IMAGE_POSTGRES@@'
   IMAGE_MINIO='@@IMAGE_MINIO@@'
+  IMAGE_DATAPLANE='@@IMAGE_DATAPLANE@@'
 }
 # The release workflow's keyless signer: checked by cosign when it is installed (G6 OD1 form 1).
 SIGNER_IDENTITY='@@SIGNER_IDENTITY@@'
@@ -371,7 +372,7 @@ if [ "$mode" = reuse ]; then
   # --reuse changes no file (only the two folders' modes): what it starts must all be there.
   gone=
   if [ "$form" = compose ]; then
-    for f in compose.yml krishiv secrets/postgres_password secrets/database_owner_url secrets/database_app_url \
+    for f in compose.yml external.toml krishiv secrets/postgres_password secrets/database_owner_url secrets/database_app_url \
       secrets/database_xorg_url secrets/database_position_url secrets/database_housekeeping_url \
       secrets/minio_user secrets/minio_password secrets/object_store; do
       [ -s "$dir/$f" ] || gone="${gone:+$gone, }$f"
@@ -470,6 +471,20 @@ else
     put_secret object_store "{\"access_key_id\":\"krishiv\",\"secret_access_key\":\"$mp\"}"
     unset pg mp
     say 'secrets: written (folder mode 0700, not printed)'
+    # No secret is in it, and the service `external` reads it as a user of its own: 0644, like the files above.
+    cat >"$dir/external.toml" <<'KRISHIV_EXTERNAL_TOML_EOF'
+# The service `external` tests connections to databases outside of Krishiv. After a change here:
+#   docker compose -f compose.yml up -d --force-recreate external
+[external]
+ops_listen = "127.0.0.1:9462"
+platformd_socket = "/run/krishiv/programs/platformd.sock"
+# Addresses that no test may connect to, like "10.20.0.0/16" or "192.168.1.10/32". Put this machine's own address on
+# your network here, and every range with a service that the people of your workspaces should not reach.
+egress_deny = []
+# true: a test may also connect to this machine through Docker's gateway, for a database that runs on it.
+allow_host = false
+KRISHIV_EXTERNAL_TOML_EOF
+    chmod 644 "$dir/external.toml"
     mkdir -p "$dir/bin"
     chmod 700 "$dir/bin"
     cat >"$dir/bin/krishiv-host" <<'KRISHIV_HOST_CLI_EOF'

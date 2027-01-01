@@ -302,7 +302,7 @@ jobs:
           echo "image=$image" >> "$GITHUB_OUTPUT"
       - id: dataplane
         name: the dataplane image (linux/amd64 and linux/arm64)
-        # The data plane on the same base. compose.yml does not name it.
+        # The data plane on the same base. compose.yml runs it in the role `external`.
         run: |
           image=$(SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" deploy/images/program-image.sh dataplane \
             "$DATAPLANE_REPO" "${TAG#v}" "$GITHUB_SHA" "$RUNNER_TEMP/bin")
@@ -373,6 +373,7 @@ jobs:
       REPO: ${{ github.repository }}
       PLATFORMD: ${{ needs.images.outputs.platformd }}
       POSTGRES: ${{ needs.images.outputs.postgres }}
+      DATAPLANE: ${{ needs.images.outputs.dataplane }}
       IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
     steps:
       - name: Harden the runner (audit egress)
@@ -399,7 +400,7 @@ jobs:
           sock="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/docker.sock"
           if [ -S "$sock" ]; then echo "DOCKER_HOST=unix://$sock" >> "$GITHUB_ENV"; fi
       - name: the release file
-        # The platformd and postgres images from `images`, the third-party pin from deploy/images/third-party.toml, and each
+        # The platformd, postgres and dataplane images from `images`, the third-party pin from deploy/images/third-party.toml, and each
         # archive at the address the published release serves it from.
         run: |
           mkdir -p "$RUNNER_TEMP/render/bundle"
@@ -412,6 +413,7 @@ jobs:
             echo "[images]"
             echo "platformd = \"$PLATFORMD\""
             echo "postgres = \"$POSTGRES\""
+            echo "dataplane = \"$DATAPLANE\""
             grep -E '^minio = ' deploy/images/third-party.toml
             for arch in x86_64 aarch64; do
               archive="platformd-$v-$arch-unknown-linux-gnu.tar.gz"

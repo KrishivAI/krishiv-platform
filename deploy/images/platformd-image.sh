@@ -22,7 +22,8 @@
 # in /usr/share/doc/krishiv, taken out of the pinned engine image by release.yml after its attestation was checked;
 # owned by root, read-only to the image user. Same distroless base, so it finds the same glibc layer 3
 # /var/lib/krishiv, owned by 65532: a named volume mounted there starts with this owner, so the image user can write
-# its state (compose.yml `krishiv-platformd:/var/lib/krishiv`) config user 65532:65532, workdir /var/lib/krishiv,
+# its state (compose.yml `krishiv-platformd:/var/lib/krishiv`), and /run/krishiv/programs (0750, the same owner) for the
+# volume with the socket of the programs (compose.yml KRISHIV_LISTEN_PROGRAMS), config user 65532:65532, workdir /var/lib/krishiv,
 # entrypoint /usr/local/bin/platformd, OCI labels, the engine's version as KRISHIV_COMPUTES_LOCAL_ENGINE_VERSION (set
 # here and not in compose.yml, so the version always names the binary beside it) and its image as the label
 # io.krishiv.engine.image. The compose healthcheck is the exec form `platformd probe --ready`, which needs no shell.
@@ -100,8 +101,12 @@ for arch in amd64 arm64; do
   install -m 0644 "$engine_dir/$arch/doc/"{LICENSE,NOTICE,THIRD-PARTY-NOTICES.txt} "$engine/usr/share/doc/krishiv/"
   layer --owner=0 --group=0 -C "$engine" -cf "$work/$arch/engine.tar" usr
   install -d -m 0755 "$work/$arch/state/var/lib/krishiv"
-  # Only the folder itself: /var and /var/lib keep the base image's entries.
-  layer --owner=65532 --group=65532 -C "$work/$arch/state" -cf "$work/$arch/state.tar" var/lib/krishiv
+  # Closed to everyone outside of the group: platformd refuses a socket in a folder that others can enter.
+  install -d -m 0755 "$work/$arch/state/run/krishiv"
+  install -d -m 0750 "$work/$arch/state/run/krishiv/programs"
+  # Only these folders: /run, /var and /var/lib keep the base image's entries.
+  layer --owner=65532 --group=65532 -C "$work/$arch/state" -cf "$work/$arch/state.tar" \
+    run/krishiv var/lib/krishiv
 
   "$(dirname "$0")/base-fixes.sh" "$base" "$arch" "$work/$arch/fixes.tar"
 

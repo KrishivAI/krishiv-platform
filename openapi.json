@@ -5624,7 +5624,15 @@
             ]
           },
           "tls": {
-            "description": "How the server's certificate is checked: `verify-full` (the default) or `verify-ca`.",
+            "description": "How the server's certificate is checked: `verify-full` (the default: its authority and the host's name) or\n`verify-ca` (its authority alone, which then has to be in `tls_ca`).",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tls_ca": {
+            "description": "The authorities that the server's certificate may come from: one or more certificates as PEM, of at most 64\nKiB, and nothing else. With it these alone are trusted; without it the public ones are.",
+            "maxLength": 65536,
             "type": [
               "string",
               "null"
@@ -5747,7 +5755,8 @@
               "integer",
               "choice",
               "boolean",
-              "servers"
+              "servers",
+              "certificates"
             ],
             "type": "string"
           },

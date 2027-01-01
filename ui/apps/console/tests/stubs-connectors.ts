@@ -28,6 +28,7 @@ export const POSTGRES_MANIFEST: Schemas["ConnectorManifest"] = {
     field("database", "text", { required: true, max_length: 255 }),
     field("user", "text", { required: true, max_length: 255 }),
     field("tls", "choice", { moves_secrets: true, default: "verify-full", choices: ["verify-full", "verify-ca"] }),
+    field("tls_ca", "certificates", { moves_secrets: true, max_length: 65_536 }),
     field("read.max_sessions", "integer", { default: 4, minimum: 1, maximum: 64 }),
     field("read.statement_timeout_seconds", "integer", { default: 300, minimum: 1, maximum: 86_400 }),
     field("read.read_only", "boolean", { fixed: true, default: true }),
