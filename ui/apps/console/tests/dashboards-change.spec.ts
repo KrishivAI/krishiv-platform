@@ -453,11 +453,11 @@ test("nothing can be moved while it is being saved", async ({ page }) => {
 test("a move made while it is being saved goes on once it is saved, and not when it is refused", async ({ page }) => {
   const overrides = editPage();
   await open(page, overrides);
-  let answer = () => {};
+  const held: (() => void)[] = [];
   let refuse = true;
   await page.route(`**${ONE}`, async (route) => {
     if (route.request().method() !== "PATCH") return route.fallback();
-    await new Promise<void>((go) => (answer = go));
+    await new Promise<void>((go) => held.push(go));
     if (refuse) return route.fulfill({ status: 500, json: { error: { code: "internal", message: "x" } } });
     return route.fallback();
   });
@@ -466,15 +466,22 @@ test("a move made while it is being saved goes on once it is saved, and not when
     await button(page, "Done").click();
     await expect(page.locator(".db-arrange")).toHaveAttribute("inert");
     await page.getByRole("link", { name: "Dashboards", exact: true }).first().click();
+    // SvelteKit lets the browser paint after a click on a link, and only then asks the page whether it may be left. An
+    // answer before that would be one to a save nobody has left yet.
+    await page.evaluate(
+      () => new Promise<void>((go) => requestAnimationFrame(() => setTimeout(() => setTimeout(go, 0), 0))),
+    );
     await expect(leave).toHaveCount(0);
     await expect(page).toHaveURL(CHANGE);
-    answer();
+    await expect.poll(() => held.length).toBe(1);
+    held.pop()?.();
   };
   await button(page, "Remove: About").click();
   await saveAndGo();
   await expect(page.locator(".db-arrange")).not.toHaveAttribute("inert");
   await expect(page).toHaveURL(CHANGE);
   await expect(page.getByRole("main").getByRole("alert").first()).toBeVisible();
+  await expect(leave).toHaveCount(0);
   refuse = false;
   await saveAndGo();
   await expect(page).toHaveURL("/w/acme/dashboards");
