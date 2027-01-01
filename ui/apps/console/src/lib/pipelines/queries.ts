@@ -92,12 +92,17 @@ export const changesQuery = (ws: string, pipeline: string) => ({
     body(await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/plan", { params: { path: { ws, pipeline } } })),
 });
 
-/** A new pipeline with the server's example files. */
-export const createPipeline = async (ws: string, name: string, description: string): Promise<Pipeline> =>
+/** A new pipeline with these files, or with the server's example files. */
+export const createPipeline = async (
+  ws: string,
+  name: string,
+  description: string,
+  files?: PipelineFile[],
+): Promise<Pipeline> =>
   body(
     await api.POST("/api/v1/w/{ws}/pipelines", {
       params: { path: { ws } },
-      body: { name, ...(description ? { description } : {}) },
+      body: { name, ...(description ? { description } : {}), ...(files ? { files } : {}) },
     }),
   );
 

@@ -9,15 +9,22 @@
   import { ApiError } from "#lib/api/client.ts";
   import { canManage, choiceLabel, fieldLabel, kindName, optionsOf } from "#lib/catalog/connectors.ts";
   import { connectionQuery, connectionSessionsQuery } from "#lib/catalog/external.ts";
-  import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
+  import {
+    CONNECTION_SESSIONS_SERVED,
+    CONNECTION_TEST_SERVED,
+    FOREIGN_CATALOGS_SERVED,
+    LIVE_CHANGES_SERVED,
+  } from "#lib/catalog/served.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as n from "#lib/i18n/gen/connectors.ts";
   import * as c from "#lib/i18n/gen/explorer.ts";
   import * as m from "#lib/i18n/gen/external.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
   import * as live from "#lib/i18n/gen/livechanges.ts";
+  import * as wizard from "#lib/i18n/gen/livewizard.ts";
   import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
@@ -56,6 +63,13 @@
   const manages = $derived(connection.data !== undefined && canManage(connection.data));
   /** Only PostgreSQL has replication slots. */
   const hasChanges = $derived(connection.data?.kind === "postgres");
+  /** A topic is copied by a pipeline; tables of PostgreSQL start from their tab. */
+  const hasTopics = $derived(LIVE_CHANGES_SERVED && connection.data?.kind === "kafka");
+  const caps = createQuery(() => ({ ...capabilitiesQuery(ws), enabled: hasTopics }));
+  const copies = $derived(hasTopics && (caps.data?.create.includes("pipeline") ?? false));
+  const copyHref = $derived(
+    `${resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__live" })}?connection=${encodeURIComponent(id)}`,
+  );
   let dropping = $state(false);
   /** Drop was pressed once: its dialog is loaded then, and stays for its closing. */
   let dropAsked = $state(false);
@@ -119,6 +133,10 @@
         <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, plus its query string -->
         <a class="k-btn k-btn--primary" href={registerHref}>{m.connectionRegister()}</a>
       {/if}
+      {#if copies}
+        <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, plus its query string -->
+        <a class="k-btn k-btn--primary" href={copyHref}>{wizard.startTopic()}</a>
+      {/if}
       {#if manages}
         <MoreMenu name={of.name}>
           {#snippet items(close)}
@@ -141,7 +159,7 @@
       title={of.name}
       back={{ href: resolve("/(app)/w/[ws]/catalog", { ws }), label: c.title() }}
       badge={kind}
-      actions={manages || FOREIGN_CATALOGS_SERVED ? actions : undefined}
+      actions={manages || copies || FOREIGN_CATALOGS_SERVED ? actions : undefined}
     />
     <Facts items={[...where, { label: c.factCreated(), value: when.format(Date.parse(of.created_at)) }]} />
     <Tabs

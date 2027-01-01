@@ -9,8 +9,10 @@
   import { api, ApiError, body } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import * as m from "#lib/i18n/gen/livechanges.ts";
+  import * as w from "#lib/i18n/gen/livewizard.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { joined } from "#lib/settings/joined.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Field from "#lib/ui/Field.svelte";
@@ -29,6 +31,11 @@
 
   const id = $props.id();
   const client = useQueryClient();
+  const caps = createQuery(() => ({ ...capabilitiesQuery(ws), enabled: LIVE_CHANGES_SERVED && manages }));
+  const copies = $derived(LIVE_CHANGES_SERVED && manages && (caps.data?.create.includes("pipeline") ?? false));
+  const wizard = $derived(
+    `${resolve("/(app)/w/[ws]/catalog/[...path]", { ws, path: "__live" })}?connection=${encodeURIComponent(connection.id)}`,
+  );
   const slots = createQuery(() => ({ ...slotsQuery(ws, connection.id), refetchInterval: CHECK_EVERY_MS }));
   const again = () => client.invalidateQueries({ queryKey: keys.slots(ws) });
   const when = $derived(
@@ -91,6 +98,16 @@
     slot.origin === "watched" || (LIVE_CHANGES_SERVED && (orphaned(slot) || Boolean(slot.pipeline_id)));
 </script>
 
+{#if copies}
+  <section class="k-part" aria-labelledby="{id}-copy">
+    <div class="k-part-head">
+      <h2 id="{id}-copy">{w.start()}</h2>
+      <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, plus its query string -->
+      <a class="k-btn" href={wizard}>{w.startDo()}</a>
+    </div>
+    <p>{w.startBody()}</p>
+  </section>
+{/if}
 <section aria-labelledby="{id}-slots">
   <div class="k-part-head">
     <div class="head">
