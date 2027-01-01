@@ -39,7 +39,7 @@ use crate::checks::{
     NOT_FOUND, after_of, bad_field, internal, name_key, not_found, object_body, path_key,
     principal, principal_uuid, sql_error,
 };
-use crate::deploy::Deploys;
+use crate::deploy::{Deploys, subject_of};
 use crate::project::{
     Files, LIMIT_EXCEEDED, checked_files, checked_project, starter, with_storage, wrong,
 };
@@ -47,7 +47,9 @@ use crate::record::By;
 use crate::routes::{CREATE, DELETE, PATCH, UNDELETE};
 use crate::runs::{RUN_ACTIVE, Working};
 use crate::seams::{Calendar, Checker, Storage};
+use crate::slot_seams::Slots;
 use crate::storage::StorageUri;
+use crate::streams;
 
 /// The class of a name that another pipeline of the workspace has.
 pub const NAME_TAKEN: &str = "KRISHIV_PIPELINE_NAME_TAKEN";
@@ -108,6 +110,13 @@ pub(crate) struct ListQuery {
 pub(crate) struct PageQuery {
     pub(crate) page_size: Option<u32>,
     pub(crate) page_token: Option<PageToken>,
+}
+
+/// The query of a deletion.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct DeleteQuery {
+    pub(crate) confirm_slot: Option<String>,
 }
 
 /// One pipeline as the database has it.
@@ -231,6 +240,8 @@ pub struct Pipelines {
     /// Absent where checks cannot be measured: each is then stored as not measured.
     pub(crate) checker: Option<Arc<dyn Checker>>,
     pub(crate) events: Option<crate::feed::Events>,
+    /// Absent where nothing keeps replication slots: a pipeline that reads a database's changes is then refused.
+    pub(crate) slots: Option<Arc<dyn Slots>>,
 }
 
 impl fmt::Debug for Pipelines {
@@ -253,6 +264,7 @@ impl Pipelines {
             calendar: None,
             checker: None,
             events: None,
+            slots: None,
         }
     }
 
@@ -814,6 +826,7 @@ impl Pipelines {
         ws: Uuid,
         pipeline: &str,
         if_match: &IfMatch,
+        confirm_slot: Option<&str>,
     ) -> Result<(), ApiError> {
         let mut tx = self
             .store
@@ -824,7 +837,14 @@ impl Pipelines {
         let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
         let mut held = None;
         let made = self
-            .delete_in(attempt.tx(), &by, ws, pipeline, if_match, &mut held)
+            .delete_in(
+                attempt.tx(),
+                &by,
+                ws,
+                pipeline,
+                (if_match, confirm_slot),
+                &mut held,
+            )
             .await;
         let ended = by.end(attempt, &DELETE, target.object(), made).await;
         if let Some(lock) = held {
@@ -841,7 +861,7 @@ impl Pipelines {
         by: &By,
         ws: Uuid,
         pipeline: &str,
-        if_match: &IfMatch,
+        (if_match, confirm_slot): (&IfMatch, Option<&str>),
         held: &mut Option<SessionLock>,
     ) -> Result<(), ApiError> {
         let caller = &by.caller;
@@ -875,6 +895,10 @@ impl Pipelines {
             .with_class(RUN_ACTIVE, None)
             .with_hint("Stop the run, or wait for its end, then delete the pipeline."));
         }
+        let subject = subject_of(caller.org_id, ws, &row);
+        self.drop_slots(tx, &subject, confirm_slot, caller.principal_id)
+            .await?;
+        streams::remove_all(tx, &subject, caller.principal_id).await?;
         sqlx::query(
             "UPDATE pipelines SET deleted_at = now(), deleted_by = $2, version = version + 1, updated_at = now() \
              WHERE id = $1",
@@ -938,6 +962,12 @@ impl Pipelines {
             .execute(&mut **tx)
             .await
             .map_err(|e| taken(e, &row.name))?;
+            streams::restore(
+                tx,
+                &subject_of(caller.org_id, ws, &row),
+                caller.principal_id,
+            )
+            .await?;
             by.pipeline(tx, &UNDELETE, (row.id, &row.name), &[], &[])
                 .await?;
             row = by_id(tx, row.id).await?;

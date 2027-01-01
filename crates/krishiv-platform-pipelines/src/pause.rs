@@ -23,6 +23,7 @@ use crate::{
     record::By,
     routes::{PAUSE, RESUME},
     runs::{NOT_DEPLOYED, cancel_waiting},
+    streams,
 };
 
 /// The class of a refusal of a run because the pipeline is paused.
@@ -52,6 +53,18 @@ fn awaiting_owner() -> ApiError {
     .with_hint("Its owner resumes it: its runs use the owner's rights.")
 }
 
+/// What [`Pipelines::set_paused`] does.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Ask<'a> {
+    /// Pauses it.
+    Pause {
+        /// The name of its replication slot, from a caller who knows that the source's log grows meanwhile.
+        confirm_slot: Option<&'a str>,
+    },
+    /// Lets it run again.
+    Resume,
+}
+
 impl Pipelines {
     /// Pauses a pipeline, or lets a paused one run again.
     pub(crate) async fn set_paused(
@@ -59,7 +72,7 @@ impl Pipelines {
         by: By,
         ws: Uuid,
         pipeline: &str,
-        paused: bool,
+        ask: Ask<'_>,
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
         let mut tx = self
@@ -70,16 +83,12 @@ impl Pipelines {
         let target = Target::read(&mut tx, pipeline).await?;
         let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
         let made = self
-            .set_paused_in(
-                attempt.tx(),
-                &by,
-                ws,
-                pipeline,
-                paused,
-                reservation.as_ref(),
-            )
+            .set_paused_in(attempt.tx(), &by, ws, pipeline, ask, reservation.as_ref())
             .await;
-        let entry = if paused { &PAUSE } else { &RESUME };
+        let entry = match ask {
+            Ask::Pause { .. } => &PAUSE,
+            Ask::Resume => &RESUME,
+        };
         let answer = by.end(attempt, entry, target.object(), made).await?;
         Ok(answer.into_response())
     }
@@ -91,9 +100,10 @@ impl Pipelines {
         by: &By,
         ws: Uuid,
         pipeline: &str,
-        paused: bool,
+        ask: Ask<'_>,
         reservation: Option<&idempotency::Reservation>,
     ) -> Result<idempotency::StoredAnswer, ApiError> {
+        let paused = matches!(ask, Ask::Pause { .. });
         let mut row = self
             .readable(tx, &by.caller, ws, pipeline, Which::LiveLocked)
             .await?;
@@ -118,6 +128,11 @@ impl Pipelines {
         let next = if paused { "paused" } else { "active" };
         if state != next {
             let mut cancelled = None;
+            let subject = subject_of(by.caller.org_id, ws, &row);
+            if let Ask::Pause { confirm_slot } = ask {
+                self.pause_slots(tx, &subject, confirm_slot).await?;
+            }
+            streams::pause(tx, &subject, paused, by.caller.principal_id).await?;
             if paused {
                 let waiting = sqlx::query(
                     "SELECT id, job_run_id FROM updates \
@@ -132,7 +147,6 @@ impl Pipelines {
                     let job_run: Option<Uuid> = run.try_get("job_run_id").map_err(sql_error)?;
                     let working = self.working()?;
                     cancel_waiting(tx, (by.caller.org_id, ws, id)).await?;
-                    let subject = subject_of(by.caller.org_id, ws, &row);
                     if let Some(job_run) = job_run {
                         working
                             .queue

@@ -16,6 +16,7 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::project::Files;
+use crate::slot_seams::{ChangeRead, SlotReport, SlotStart, StreamReport};
 use crate::storage::StorageUri;
 
 /// The class of files that make no graph.
@@ -170,6 +171,9 @@ pub struct Member {
     pub auto_cdc: bool,
     /// The connections it reads or writes through.
     pub connections: Vec<String>,
+    /// The tables of databases whose changes its flows read.
+    #[serde(default)]
+    pub changes: Vec<ChangeRead>,
 }
 
 impl Member {
@@ -414,6 +418,8 @@ pub struct RunAsk {
     pub datasets: Vec<String>,
     /// Those of them to compute again from nothing.
     pub full_refresh: Vec<String>,
+    /// The replication slots that it reads through, with their streams.
+    pub slots: Vec<SlotStart>,
 }
 
 /// One start of a compute. A later start of the same compute has a higher generation.
@@ -507,6 +513,10 @@ pub struct EngineRun {
     pub error_message: Option<String>,
     /// Its datasets.
     pub datasets: Vec<DatasetRun>,
+    /// What it says about replication slots.
+    pub slots: Vec<SlotReport>,
+    /// What it says about streams.
+    pub streams: Vec<StreamReport>,
 }
 
 /// The runs of the engine.
@@ -766,6 +776,7 @@ mod tests {
                     checks: Vec::new(),
                     auto_cdc: false,
                     connections: Vec::new(),
+                    changes: Vec::new(),
                 };
                 assert_eq!(member.has_table(), has_table, "{kind:?} {class:?}");
             }

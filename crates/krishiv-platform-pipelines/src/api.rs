@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use krishiv_platform_types::PipelineUpdateId;
 
 use crate::seams::{DatasetClass, DatasetKind, Decision};
+use crate::slot_plan::{PlannedSlot, SlotConfirmation};
 
 /// One file of a pipeline.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
@@ -143,6 +144,20 @@ pub struct DeployPipeline {
     /// Deploys over a version that the platform did not make, or for which the engine lost its record.
     #[serde(default)]
     pub accept_diverged: bool,
+    /// A confirmation for each replication slot that the deploy makes or drops on a source's database. The `slots` of
+    /// the plan list them. `fingerprint` is needed with it.
+    #[serde(default)]
+    pub slot_confirmations: Vec<SlotConfirmation>,
+}
+
+/// The confirmation of a pause.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, utoipa::ToSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PausePipeline {
+    /// The name of the pipeline's replication slot, when it has one: the source keeps its log for the slot while the
+    /// pipeline is paused.
+    #[serde(default)]
+    pub confirm_slot: Option<String>,
 }
 
 /// What a deploy of the newest version would do.
@@ -158,6 +173,9 @@ pub struct PipelinePlan {
     pub compared_with: Option<u64>,
     /// Every dataset.
     pub datasets: Vec<PlannedDataset>,
+    /// The replication slots that it makes and drops on the databases it reads the changes of. Each needs a
+    /// confirmation in the deploy.
+    pub slots: Vec<PlannedSlot>,
 }
 
 /// One dataset of a plan.

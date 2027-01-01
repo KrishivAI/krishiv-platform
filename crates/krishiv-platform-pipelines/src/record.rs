@@ -61,6 +61,27 @@ impl By {
             .map_err(|HttpError(e)| e)
     }
 
+    /// Writes `entry`'s record of a change to `object`.
+    pub(crate) async fn object(
+        &self,
+        tx: &mut TenantTx,
+        entry: &'static RouteEntry,
+        object: Object<'_>,
+        details: &[(&str, &str)],
+    ) -> Result<(), ApiError> {
+        let changed = Changed {
+            table: RecordTable::Workspace,
+            object,
+            changes: &[],
+            details,
+            compute_id: None,
+        };
+        self.recorder
+            .record(tx, entry, &changed)
+            .await
+            .map_err(|HttpError(e)| e)
+    }
+
     /// Ends `attempt` with what the change `made`: an error leaves one `failed` record and nothing else.
     pub(crate) async fn end<T>(
         &self,

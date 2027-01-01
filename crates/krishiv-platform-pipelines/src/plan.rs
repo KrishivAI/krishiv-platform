@@ -25,6 +25,7 @@ use crate::project::Files;
 use crate::record::By;
 use crate::routes::VALIDATE;
 use crate::seams::{DatasetClass, DatasetKind, Decision, DryRun, Member, Source, Subject};
+use crate::slot_plan::{PlannedSlot, changes};
 
 /// The class of a deploy that has no decision for a dataset that needs one.
 pub const DECISION_REQUIRED: &str = "KRISHIV_PIPELINE_STATE_DECISION_REQUIRED";
@@ -45,6 +46,9 @@ pub const FLOW_UNSUPPORTED: &str = "KRISHIV_PIPELINE_FLOW_UNSUPPORTED";
 pub(crate) struct Planned {
     pub(crate) run: DryRun,
     pub(crate) sources: Vec<Source>,
+    /// What the deploy does on the databases it reads the changes of.
+    #[serde(default)]
+    pub(crate) slots: Vec<PlannedSlot>,
 }
 
 impl Planned {
@@ -78,6 +82,7 @@ impl Planned {
             fingerprint: self.run.fingerprint.clone(),
             compared_with: self.run.compared_with,
             datasets,
+            slots: self.slots.clone(),
         })
     }
 }
@@ -259,11 +264,14 @@ impl Pipelines {
             .sources
             .resolve(&mut tx, caller, subject, &run)
             .await?;
-        tx.rollback().await.map_err(store_error)?;
         let sources: BTreeSet<Source> = found.into_iter().collect();
+        let sources: Vec<Source> = sources.into_iter().collect();
+        let slots = changes(self.slots.as_ref(), &mut tx, subject, &run, &sources).await?;
+        tx.rollback().await.map_err(store_error)?;
         Ok(Planned {
             run,
-            sources: sources.into_iter().collect(),
+            sources,
+            slots,
         })
     }
 
@@ -461,6 +469,7 @@ mod tests {
             check_actions: Vec::new(),
             auto_cdc: false,
             connections: Vec::new(),
+            changes: Vec::new(),
             checks: Vec::new(),
         }
     }

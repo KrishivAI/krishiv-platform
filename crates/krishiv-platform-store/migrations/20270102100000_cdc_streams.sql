@@ -66,6 +66,9 @@ CREATE TABLE ingest_streams (
     -- Both are set before the record of a removed stream is finished.
     detached_at timestamptz,
     unpublished_at timestamptz,
+    -- A person detached it while the deployed files still name the table, so a
+    -- deploy of the same files does not add it back.
+    excluded boolean NOT NULL DEFAULT false,
     created_at timestamptz NOT NULL DEFAULT now(),
     updated_at timestamptz NOT NULL DEFAULT now(),
     version bigint NOT NULL DEFAULT 1 CHECK (version > 0),

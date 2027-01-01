@@ -500,6 +500,8 @@ impl EngineRuns {
                 error_class: None,
                 error_message: None,
                 datasets: Vec::new(),
+                slots: Vec::new(),
+                streams: Vec::new(),
             },
         };
         Ok(Answer::Run(Box::new(run)))
@@ -631,6 +633,9 @@ fn engine_run(run: PipelineRun, generation: Option<Generation>, now: i64) -> Eng
             .into_iter()
             .map(|member| dataset_run(member, seen))
             .collect(),
+        // This engine release says nothing about slots and streams.
+        slots: Vec::new(),
+        streams: Vec::new(),
     }
 }
 

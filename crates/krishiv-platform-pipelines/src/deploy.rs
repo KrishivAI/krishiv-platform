@@ -37,6 +37,9 @@ use crate::record::By;
 use crate::routes::{DEPLOY, RESUME_DEPLOY};
 use crate::seams::{DeployAsk, Deployed, Engine, Source, Sources, Subject, Tables};
 use crate::settle::{STANDING_COLUMNS, Standing, Version, diverge, end_failed, reopen, sent};
+use crate::slot_plan::{CONFIRMATION_REQUIRED, confirmed, drop_unused};
+use crate::slot_seams::Slots;
+use crate::streams;
 
 /// The class of a deploy where no engine can be asked.
 pub const DEPLOY_UNAVAILABLE: &str = "KRISHIV_PIPELINE_DEPLOY_UNAVAILABLE";
@@ -200,7 +203,7 @@ impl Pipelines {
                 Ok((subject, version)) => {
                     let tx = attempt.tx();
                     async {
-                        go_live(tx, &subject, &version).await?;
+                        go_live(tx, self.slots.as_ref(), &subject, &version).await?;
                         let details = Details::of(&subject, &version, reason)?;
                         by.pipeline(
                             tx,
@@ -259,6 +262,12 @@ impl Pipelines {
         // Without it, decisions made on one plan would answer another plan with the same questions.
         if ask.is_some_and(|ask| !ask.decisions.is_empty() && ask.fingerprint.is_none()) {
             return Err(bad_field("fingerprint", "is needed with decisions"));
+        }
+        if ask.is_some_and(|ask| !ask.slot_confirmations.is_empty() && ask.fingerprint.is_none()) {
+            return Err(bad_field(
+                "fingerprint",
+                "is needed with slot_confirmations",
+            ));
         }
         let lock = held.insert(self.free_of_deploys(row.id).await?);
         let subject = subject_of(caller.org_id, ws, row);
@@ -472,7 +481,8 @@ impl Pipelines {
             {
                 return Err(stale());
             }
-            decided(&planned.run, &ask.decisions)
+            decided(&planned.run, &ask.decisions)?;
+            confirmed(&planned.slots, &ask.slot_confirmations)
         };
         match fits() {
             Ok(()) => Ok(planned),
@@ -535,7 +545,10 @@ impl Pipelines {
             .await
             .map_err(sql_error)?;
         }
-        if error.class() == Some(DECISION_REQUIRED) {
+        if matches!(
+            error.class(),
+            Some(DECISION_REQUIRED | CONFIRMATION_REQUIRED)
+        ) {
             sqlx::query(
                 "UPDATE pipeline_versions SET state = 'needs_decision', deploy_ended_at = now() \
                  WHERE id = $1 AND state = 'pending'",
@@ -609,6 +622,8 @@ impl Pipelines {
             .await?;
         write_datasets(&mut tx, subject, &planned.run.members).await?;
         write_sources(&mut tx, subject, version.number, &planned.sources).await?;
+        let by = version.deployed_by.unwrap_or(subject.owner);
+        self.reserve_slots(&mut tx, subject, &planned, by).await?;
         let engine_id: Option<Uuid> =
             sqlx::query_scalar("SELECT engine_pipeline_id FROM pipelines WHERE id = $1")
                 .bind(subject.pipeline_id)
@@ -761,6 +776,7 @@ pub(crate) async fn write_sources(
 /// Step 5: `version` is the live one. Refused where it is not this deploy's any more.
 pub(crate) async fn go_live(
     tx: &mut TenantTx,
+    slots: Option<&Arc<dyn Slots>>,
     subject: &Subject,
     version: &Version,
 ) -> Result<(), ApiError> {
@@ -811,7 +827,11 @@ pub(crate) async fn go_live(
     .await
     .map_err(sql_error)?;
     if let Some(plan) = version.plan.clone() {
-        retire(tx, subject.pipeline_id, &Planned::of(plan)?.run.members).await?;
+        let planned = Planned::of(plan)?;
+        retire(tx, subject.pipeline_id, &planned.run.members).await?;
+        let by = version.deployed_by.unwrap_or(subject.owner);
+        drop_unused(slots, tx, subject, &planned, by).await?;
+        streams::follow_plan(tx, subject, &planned, by).await?;
     }
     Ok(())
 }

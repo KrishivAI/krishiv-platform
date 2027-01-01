@@ -21,16 +21,18 @@ use krishiv_platform_types::ApiError;
 use krishiv_platform_types::log::Cause;
 
 use crate::api::{
-    CreatePipeline, DeployPipeline, PatchPipeline, Pipeline, PipelineChanges, PipelineEvent,
-    PipelineGraph, PipelinePlan, PipelineRun, PipelineTriggers, PipelineVersion, RunPipeline,
-    SetPipelineTriggers, StoppedRuns,
+    CreatePipeline, DeployPipeline, PatchPipeline, PausePipeline, Pipeline, PipelineChanges,
+    PipelineEvent, PipelineGraph, PipelinePlan, PipelineRun, PipelineTriggers, PipelineVersion,
+    RunPipeline, SetPipelineTriggers, StoppedRuns,
 };
 use crate::checks::{internal, object_body, signed_in, workspace_of};
 use crate::dataset_pages::{DatasetRefreshEntry, DatasetState, DatasetUsage, UsageQuery};
-use crate::pipelines::{ListQuery, PageQuery, Pipelines};
+use crate::pause::Ask;
+use crate::pipelines::{DeleteQuery, ListQuery, PageQuery, Pipelines};
 use crate::record::By;
+use crate::stream_routes;
 
-const WORKSPACE_USE: Credential = Credential::Needs {
+pub(crate) const WORKSPACE_USE: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "workspace",
 };
@@ -128,6 +130,11 @@ pub(crate) static DELETE: RouteEntry = RouteEntry::new(
 )
 .phase(2)
 .versioned(VersionField::Version)
+.query(&[QueryParam::optional(
+    "confirm_slot",
+    "The name of the pipeline's replication slot, which the deletion drops on the source's database. Needed when it has \
+     one.",
+)])
 .doc(Doc {
     operation_id: "delete_pipeline",
     summary: "Delete a pipeline; its tables, files and folder stay",
@@ -287,10 +294,11 @@ pub(crate) static PAUSE: RouteEntry = RouteEntry::new(
     Audit::Action("pipeline.pause"),
 )
 .phase(2)
+.optional_body()
 .doc(Doc {
     operation_id: "pause_pipeline",
     summary: "Start no more runs, and cancel the one that waits. The run under way goes to its end",
-    request: None,
+    request: Some(schema::<PausePipeline>),
     answers: &[Answer::json(
         200,
         "The paused pipeline.",
@@ -501,7 +509,7 @@ pub(crate) static GRAPH: RouteEntry = RouteEntry::new(
 /// The routes of this crate.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![
+    let mut entries = vec![
         &LIST,
         &CREATE,
         &GET,
@@ -528,7 +536,9 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &DATASET_USAGE,
         &EVENTS,
         &GRAPH,
-    ]
+    ];
+    entries.extend(stream_routes::entries());
+    entries
 }
 
 fn with_etag(pipeline: Pipeline) -> Response {
@@ -574,6 +584,7 @@ where
         pipelines.clone(),
         pipelines.clone(),
     );
+    let router = stream_routes::mount_streams(router, pipelines)?;
     mount_datasets(router, pipelines)?
         .mount(
             &LIST,
@@ -637,11 +648,12 @@ where
             move |caller: Option<Extension<Caller>>,
                   recorder: Recorder,
                   Path((ws, pipeline)): Path<(String, String)>,
+                  ApiQuery(query): ApiQuery<DeleteQuery>,
                   if_match: IfMatch| async move {
                 let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 delete
-                    .delete(by, ws, &pipeline, &if_match)
+                    .delete(by, ws, &pipeline, &if_match, query.confirm_slot.as_deref())
                     .await
                     .map(|()| StatusCode::NO_CONTENT.into_response())
                     .map_err(HttpError)
@@ -796,11 +808,20 @@ where
             move |caller: Option<Extension<Caller>>,
                   recorder: Recorder,
                   Path((ws, pipeline)): Path<(String, String)>,
-                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  body: Bytes| async move {
                 let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
+                let sent: PausePipeline = if body.is_empty() {
+                    PausePipeline::default()
+                } else {
+                    object_body(&body, "a pause").map_err(HttpError)?
+                };
+                let ask = Ask::Pause {
+                    confirm_slot: sent.confirm_slot.as_deref(),
+                };
                 pause
-                    .set_paused(by, ws, &pipeline, true, reservation)
+                    .set_paused(by, ws, &pipeline, ask, reservation)
                     .await
                     .map_err(HttpError)
             },
@@ -814,7 +835,7 @@ where
                 let by = By::of(caller, recorder).map_err(HttpError)?;
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 unpause
-                    .set_paused(by, ws, &pipeline, false, reservation)
+                    .set_paused(by, ws, &pipeline, Ask::Resume, reservation)
                     .await
                     .map_err(HttpError)
             },

@@ -118,6 +118,7 @@ mod tests {
             checks: Vec::new(),
             auto_cdc: false,
             connections: Vec::new(),
+            changes: Vec::new(),
         }
     }
 

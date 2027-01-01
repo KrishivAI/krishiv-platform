@@ -175,6 +175,7 @@ pub(crate) fn member(name: &str, class: DatasetClass) -> Member {
         checks: Vec::new(),
         auto_cdc: false,
         connections: Vec::new(),
+        changes: Vec::new(),
     }
 }
 

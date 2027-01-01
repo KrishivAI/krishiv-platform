@@ -39,6 +39,8 @@ use crate::{
         Answer, DatasetRun, EngineRun, Found, Generation, Guard, JobEnd, PipelineLease, RunAsk,
         Source, Subject,
     },
+    stream_report,
+    stream_start::{self, Ready},
 };
 
 /// What a run waits for that is to stop while nobody knows whether the engine started it.
@@ -931,6 +933,22 @@ impl Pipelines {
             compute_id: place.compute_id,
             number,
         };
+        let starts = match stream_start::ready(self.slots.as_ref(), &mut tx, subject, now.id).await
+        {
+            Ok(Ready::Go(starts)) => starts,
+            Ok(Ready::Wait(reason)) => return waits(tx, &now, reason).await,
+            Err(e) if refused(&e) => {
+                // What was written of this start is not true, so it goes with its transaction.
+                drop(tx);
+                let (tx, _, now) = self.relock(&run).await?;
+                if now.state != "resolving" || now.request != run.request {
+                    return Ok(now.progress());
+                }
+                let class = e.class().unwrap_or(RUN_FAILED);
+                return over(tx, &now, &Ending::failed(class, e.message(), true)).await;
+            }
+            Err(e) => return Err(e),
+        };
         let request = Uuid::now_v7();
         let token = asks::store(&mut tx, now.pipeline, now.id, request, generation, None).await?;
         sqlx::query(
@@ -950,6 +968,7 @@ impl Pipelines {
             version,
             datasets: run.selected.clone(),
             full_refresh: run.asked.full_refresh.clone(),
+            slots: starts,
         };
         let answer = working.runs.start(subject, &ask).await;
         self.answered(&run, token, answer).await
@@ -1143,9 +1162,11 @@ impl Pipelines {
                     false,
                 )
             };
+            self.reads_no_more(&mut tx, subject).await?;
             return over(tx, &now, &ending).await;
         };
         datasets(&mut tx, &now, &engine.datasets).await?;
+        stream_report::take(self.slots.as_ref(), &mut tx, subject, now.id, &engine).await?;
         self.tell_lineage(&mut tx, &now, &pipeline).await?;
         let Some(end) = RunEnd::of_engine(&engine.status) else {
             if now.wait_reason.is_some() {
@@ -1159,6 +1180,7 @@ impl Pipelines {
             return Ok(Progress::Running);
         };
         asks::close_run(&mut tx, now.id, id, Closed::Ended).await?;
+        self.reads_no_more(&mut tx, subject).await?;
         if end == RunEnd::Failed && now.stale && !stop && !now.cancel {
             return again(tx, &now).await;
         }
@@ -1180,6 +1202,14 @@ impl Pipelines {
             ending_of(end, &engine)
         };
         over(tx, &now, &ending).await
+    }
+
+    /// Writes down that no run reads the slots of `subject` now.
+    async fn reads_no_more(&self, tx: &mut TenantTx, subject: &Subject) -> Result<(), ApiError> {
+        match &self.slots {
+            Some(slots) => slots.reading(tx, subject, false).await,
+            None => Ok(()),
+        }
     }
 
     /// Records what each dataset that committed read, unless that is recorded already.

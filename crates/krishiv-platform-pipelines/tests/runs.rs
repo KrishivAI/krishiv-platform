@@ -112,6 +112,8 @@ fn made_of(ask: &RunAsk, number: usize) -> EngineRun {
         error_class: None,
         error_message: None,
         datasets: Vec::new(),
+        slots: Vec::new(),
+        streams: Vec::new(),
     }
 }
 

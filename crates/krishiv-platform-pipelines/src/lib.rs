@@ -27,13 +27,21 @@ pub mod pipelines;
 mod plan;
 pub mod project;
 mod record;
+mod resync;
 pub mod rewrite;
 mod routes;
 pub mod run_state;
 mod runs;
 pub mod seams;
 mod settle;
+mod slot_plan;
+pub mod slot_seams;
 pub mod storage;
+mod stream_pages;
+mod stream_report;
+mod stream_routes;
+mod stream_start;
+mod streams;
 mod supervisor;
 mod sweeper;
 mod triggers;
@@ -54,9 +62,14 @@ pub use plan::{
     CHECK_ACTION_UNSUPPORTED, DECISION_REQUIRED, FLOW_UNSUPPORTED, PLAN_STALE, TARGET_EXISTS,
     USER_CODE_REQUIRES_OWNER,
 };
+pub use resync::CANNOT_REPLAY;
 pub use routes::{entries, mount};
 pub use runs::{CONTINUOUS, MAY_LOSE_DATA, NOT_DEPLOYED, RUN_ACTIVE, RUN_UNAVAILABLE};
 pub use settle::DEPLOY_NOT_SENT;
+pub use slot_plan::{
+    CONFIRMATION_REQUIRED, MAX_STREAMS, PlannedSlot, PublicationMode, SLOT_LOST, SLOT_ORPHANED,
+    SOURCE_ALREADY_READ, SlotAction, SlotConfirmation,
+};
 pub use supervisor::{Carried, GAVE_UP, Supervisor};
 pub use sweeper::Swept;
 

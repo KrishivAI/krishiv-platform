@@ -9,6 +9,7 @@
 use krishiv_platform_pipelines::seams::{
     DatasetClass, DatasetColumn, DatasetKind, Decision, Member,
 };
+use krishiv_platform_pipelines::slot_seams::ChangeRead;
 use serde::{Deserialize, Deserializer};
 use serde_json::{Value, json};
 
@@ -44,6 +45,9 @@ pub(crate) struct DatasetPlan {
     pub(crate) check_actions: Option<Vec<String>>,
     /// The connections it reads or writes through.
     pub(crate) connections: Option<Vec<String>>,
+    /// The tables of databases whose changes it reads. An engine that says nothing of them runs no such flow.
+    #[serde(default)]
+    pub(crate) changes: Vec<ChangeRead>,
     /// Whether its stateful operators are those of the live version.
     pub(crate) operators_match: Option<bool>,
     /// The fingerprint of the whole graph, the same in every plan of one check.
@@ -130,6 +134,7 @@ impl DatasetPlan {
             checks: Vec::new(),
             auto_cdc,
             connections,
+            changes: self.changes.clone(),
         })
     }
 }
