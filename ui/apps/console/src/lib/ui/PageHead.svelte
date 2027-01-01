@@ -12,6 +12,7 @@
   import type { Snippet } from "svelte";
   import Crumbs from "./Crumbs.svelte";
   import HelpTip from "./HelpTip.svelte";
+  import Icon from "./Icon.svelte";
   import { followCurrent } from "./tabs.ts";
 
   let {
@@ -59,7 +60,7 @@
 {:else if back}
   <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- the caller resolves it -->
   <a class="k-up" href={back.href} onclick={back.onclick}>
-    <svg class="i sm" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5M11 6l-6 6 6 6" /></svg>
+    <Icon name="back" small />
     {back.label}
   </a>
 {/if}

@@ -53,7 +53,8 @@ them in a query, put both in one Python cell with `spark.sql`.
 Python belongs to your session of the notebook. It starts with the first Python cell you run, and the page shows the
 stages: queued, sandbox, environment, Python and session.
 
-In the **…** of the page, **Restart Python** starts it again, so its variables are gone, and **Stop Python** ends it.
+In the **…** of the page, **Stop the running Python cell** ends a cell that still ran when you opened the page,
+**Restart Python** starts it again, so its variables are gone, and **Stop Python** ends it.
 
 Python also stops after being idle, after 24 hours, when an admin stops it or when it fails. The page says which.
 Results and the file are kept. If some output was not stored before the stop, the page says that too.
