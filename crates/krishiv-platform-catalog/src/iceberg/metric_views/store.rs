@@ -5,7 +5,7 @@
 //! `metric_view` and a `metric_views` row holding its definition.
 
 use serde_json::Value;
-use sqlx::{PgConnection, Row};
+use sqlx::{Connection as _, PgConnection, Row};
 use uuid::Uuid;
 
 use super::Definition;
@@ -59,13 +59,18 @@ pub(crate) async fn find(
     .transpose()
 }
 
-/// Locks `held` until the transaction ends. `false` when it is gone or has
-/// changed since it was read.
+/// Locks `held` until the transaction ends. `false`, and no lock, when it is
+/// gone or has changed since it was read.
+///
+/// `FOR UPDATE` keeps the lock of a row that stopped matching while it waited,
+/// so the lock is taken in a savepoint: a create that follows waits for the
+/// schema, which a drop of the schema locks before its objects.
 pub(crate) async fn lock(
     conn: &mut PgConnection,
     writer: Writer,
     held: &Holder,
 ) -> Result<bool, sqlx::Error> {
+    let mut savepoint = conn.begin().await?;
     let version: Option<i64> = sqlx::query_scalar(
         "SELECT version FROM objects WHERE org_id = $2 AND workspace_id = $3 AND id = $1 \
          AND deleted_at IS NULL AND state = 'live' FOR UPDATE",
@@ -73,9 +78,15 @@ pub(crate) async fn lock(
     .bind(held.id)
     .bind(writer.org_id)
     .bind(writer.workspace_id)
-    .fetch_optional(conn)
+    .fetch_optional(&mut *savepoint)
     .await?;
-    Ok(version == Some(held.version))
+    let same = version == Some(held.version);
+    if same {
+        savepoint.commit().await?;
+    } else {
+        savepoint.rollback().await?;
+    }
+    Ok(same)
 }
 
 /// Whether `statement` has created or replaced the metric view, last or

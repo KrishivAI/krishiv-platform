@@ -1078,6 +1078,42 @@ async fn held_row(
     Ok(tx)
 }
 
+/// Drives `call` until `calls` requests wait for a lock in the database, at least one of them for one that `holder` has.
+/// Fails when `call` answers first, or nothing waits within 20 s.
+async fn until_waiting<T: std::fmt::Debug>(
+    m: &MetricWorld,
+    holder: &mut krishiv_platform_store::TenantTx,
+    calls: i64,
+    call: &mut (impl Future<Output = T> + Unpin),
+) -> TestResult {
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut **holder)
+        .await?;
+    let mut admin = m.w.db.connect_admin().await?;
+    let seen = async {
+        loop {
+            let waiting: bool = sqlx::query_scalar(
+                "SELECT count(*) >= $2 AND coalesce(bool_or($1 = ANY (by)), false) \
+                 FROM (SELECT pg_blocking_pids(pid) AS by FROM pg_stat_activity \
+                 WHERE datname = current_database() AND backend_type = 'client backend') AS b \
+                 WHERE cardinality(by) > 0",
+            )
+            .bind(holder)
+            .bind(calls)
+            .fetch_one(&mut admin)
+            .await?;
+            if waiting {
+                return Ok(());
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    };
+    tokio::select! {
+        answer = call => Err(format!("answered without waiting: {answer:?}").into()),
+        seen = tokio::time::timeout(std::time::Duration::from_secs(20), seen) => seen?,
+    }
+}
+
 /// Runs one statement on the metric view `id`, with the organization as `$1`, the workspace as `$2` and `id` as `$3`.
 async fn on_object(
     tx: &mut krishiv_platform_store::TenantTx,
@@ -1134,7 +1170,6 @@ async fn a_metric_view_is_locked_only_for_a_caller_who_may_change_it() -> TestRe
 async fn changes_of_a_metric_view_take_turns() -> TestResult {
     let (m, id) = beside_a_hidden_one().await?;
     grant(&m, "metric_view", id, "MANAGE", "").await?;
-    let blocked = std::time::Duration::from_secs(1);
     let replace = |version: Option<i64>| {
         let mut body = definition(Uuid::new_v4());
         body["or_replace"] = json!(true);
@@ -1144,7 +1179,12 @@ async fn changes_of_a_metric_view_take_turns() -> TestResult {
         metric(&m.app, &m.w, m.bob, "PUT", "revenue", Some(body))
     };
 
-    let (one, two) = tokio::join!(replace(None), replace(None));
+    // Both wait for the row before either has it.
+    let mut writer = held_row(&m, id).await?;
+    let mut both = Box::pin(async { tokio::join!(replace(None), replace(None)) });
+    until_waiting(&m, &mut writer, 2, &mut both).await?;
+    writer.rollback().await?;
+    let (one, two) = both.await;
     let (one, two) = (one?, two?);
     assert_eq!(
         (one.0, two.0),
@@ -1154,7 +1194,11 @@ async fn changes_of_a_metric_view_take_turns() -> TestResult {
     let mut versions = [one.1["version"].as_i64(), two.1["version"].as_i64()];
     versions.sort_unstable();
     assert_eq!(versions, [Some(2), Some(3)]);
-    let (one, two) = tokio::join!(replace(Some(3)), replace(Some(3)));
+    let mut writer = held_row(&m, id).await?;
+    let mut both = Box::pin(async { tokio::join!(replace(Some(3)), replace(Some(3))) });
+    until_waiting(&m, &mut writer, 2, &mut both).await?;
+    writer.rollback().await?;
+    let (one, two) = both.await;
     let mut answers = [one?.0, two?.0];
     answers.sort_unstable();
     assert_eq!(answers, [StatusCode::OK, StatusCode::PRECONDITION_FAILED]);
@@ -1162,7 +1206,7 @@ async fn changes_of_a_metric_view_take_turns() -> TestResult {
     // Another writer changes it while a replace waits.
     let mut writer = held_row(&m, id).await?;
     let mut waiting = Box::pin(replace(None));
-    assert!(tokio::time::timeout(blocked, &mut waiting).await.is_err());
+    until_waiting(&m, &mut writer, 1, &mut waiting).await?;
     on_object(
         &mut writer,
         &m,
@@ -1181,7 +1225,7 @@ async fn changes_of_a_metric_view_take_turns() -> TestResult {
     // Another writer drops it while a replace waits, which then creates.
     let mut writer = held_row(&m, id).await?;
     let mut waiting = Box::pin(replace(None));
-    assert!(tokio::time::timeout(blocked, &mut waiting).await.is_err());
+    until_waiting(&m, &mut writer, 1, &mut waiting).await?;
     on_object(&mut writer, &m, id, DROPPED).await?;
     writer.commit().await?;
     let (status, made) = waiting.await?;
@@ -1196,11 +1240,61 @@ async fn changes_of_a_metric_view_take_turns() -> TestResult {
     let id = made["id"].as_str().ok_or("an id")?.parse()?;
     let mut writer = held_row(&m, id).await?;
     let mut waiting = Box::pin(metric(&m.app, &m.w, m.bob, "DELETE", "revenue", None));
-    assert!(tokio::time::timeout(blocked, &mut waiting).await.is_err());
+    until_waiting(&m, &mut writer, 1, &mut waiting).await?;
     on_object(&mut writer, &m, id, DROPPED).await?;
     writer.commit().await?;
     let (status, gone) = waiting.await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "{gone}");
+    Ok(())
+}
+
+/// A replace that finds its metric view renamed after the wait keeps no lock on it while it creates a new one.
+#[tokio::test]
+async fn a_replace_lets_go_of_a_metric_view_that_changed_meanwhile() -> TestResult {
+    let (m, id) = beside_a_hidden_one().await?;
+    grant(&m, "metric_view", id, "MANAGE", "").await?;
+    let mut body = definition(Uuid::new_v4());
+    body["or_replace"] = json!(true);
+
+    // As a drop of the schema does: the schema first, then what is in it.
+    let mut dropper = m.w.db.store.workspace(m.w.org, m.w.ws).await?;
+    sqlx::query(
+        "SELECT id FROM schemas WHERE org_id = $1 AND workspace_id = $2 AND id = $3 FOR UPDATE",
+    )
+    .bind(m.w.org)
+    .bind(m.w.ws)
+    .bind(m.schema)
+    .fetch_one(&mut *dropper)
+    .await?;
+    let mut writer = held_row(&m, id).await?;
+    let mut waiting = Box::pin(metric(&m.app, &m.w, m.bob, "PUT", "revenue", Some(body)));
+    until_waiting(&m, &mut writer, 1, &mut waiting).await?;
+    on_object(
+        &mut writer,
+        &m,
+        id,
+        "UPDATE objects SET name = 'income', name_key = 'income', version = version + 1 \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+    )
+    .await?;
+    writer.commit().await?;
+    // The name is free now, and the create waits for the schema.
+    until_waiting(&m, &mut dropper, 1, &mut waiting).await?;
+    on_object(
+        &mut dropper,
+        &m,
+        id,
+        "SELECT id FROM objects WHERE org_id = $1 AND workspace_id = $2 AND id = $3 FOR UPDATE NOWAIT",
+    )
+    .await?;
+    dropper.rollback().await?;
+    let (status, made) = waiting.await?;
+    assert_eq!(
+        (status, &made["version"]),
+        (StatusCode::OK, &json!(1)),
+        "{made}"
+    );
+    assert_ne!(made["id"], json!(id));
     Ok(())
 }
 
@@ -1214,8 +1308,7 @@ async fn load_while(gone: &'static str) -> TestResult {
         .execute(&mut *writer)
         .await?;
     let mut load = Box::pin(metric(&m.app, &m.w, m.bob, "GET", "revenue", None));
-    let wait = std::time::Duration::from_secs(1);
-    assert!(tokio::time::timeout(wait, &mut load).await.is_err());
+    until_waiting(&m, &mut writer, 1, &mut load).await?;
     on_object(&mut writer, &m, id, gone).await?;
     writer.commit().await?;
     let (status, absent) = load.await?;
