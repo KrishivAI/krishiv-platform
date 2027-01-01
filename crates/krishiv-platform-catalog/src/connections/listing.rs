@@ -321,6 +321,12 @@ fn failed(failure: &str) -> ApiError {
             "The connection's secret could not be opened.",
             "Ask the platform's administrator to look at the secret store.",
         ),
+        "addresses_unknown" => (
+            ErrorCode::Unavailable,
+            tasks::ADDRESSES_UNKNOWN,
+            "The platform could not look up its own addresses, which a connection never goes to.",
+            "Ask the platform's administrator to look at `platformd`'s log.",
+        ),
         "worker_lost" => (
             ErrorCode::Unavailable,
             FAILED,
