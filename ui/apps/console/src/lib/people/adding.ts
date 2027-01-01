@@ -50,23 +50,25 @@ export function lineOf({ name, email }: NewPerson): string {
   return `${/[,;\t"<>]/.test(name) ? `"${name.replaceAll('"', '""')}"` : name} <${email}>`;
 }
 
+const unquote = (s: string) =>
+  s
+    .trim()
+    .replace(/^"((?:[^"]|"")*)"$/, (_, held: string) => held.replaceAll('""', '"'))
+    .trim();
+/** An address field is one word with an @ after its first character (so "@alice@example.com" is a bad address, not a
+ * handle); a name may hold an @ between words ("Support @ Acme") or be a handle ("@alice"). */
+const isAddress = (f: string) => f.lastIndexOf("@") > 0 && !/\s/.test(f);
+
 /** Several people on one line: each part between commas has an address of its own. Any other line is one person's. The
  * parts keep their quotes: what a name holds is no separator to `parseLine` either. */
 function peopleOf(line: string): string[] {
   const parts = splitFields(line, true).filter((f) => f !== "" && f !== '""');
-  const own = parts.filter(
-    (f) => /<[^<>]*@[^<>]*>$/.test(f) || (f.replace(/^"/, "").lastIndexOf("@") > 0 && !/\s/.test(f)),
-  );
+  const own = parts.filter((f) => /<[^<>]*@[^<>]*>$/.test(f) || isAddress(unquote(f)));
   return parts.length > 1 && own.length === parts.length ? parts : [line];
 }
 
 /** One line as a person, or the reason it is not one. */
 function parseLine(line: string): NewPerson | string {
-  const unquote = (s: string) =>
-    s
-      .trim()
-      .replace(/^"((?:[^"]|"")*)"$/, (_, held: string) => held.replaceAll('""', '"'))
-      .trim();
   const angled = /^(.*)<([^<>]+)>$/.exec(line);
   let name: string;
   let email: string;
@@ -77,9 +79,6 @@ function parseLine(line: string): NewPerson | string {
     email = (angled[2] ?? "").trim();
   } else {
     const fields = splitFields(line).filter((f) => f !== "");
-    // An address field is one word with an @ after its first character (so "@alice@example.com" is a bad address,
-    // not a handle); a name may hold an @ between words ("Support @ Acme") or be a handle ("@alice").
-    const isAddress = (f: string) => f.lastIndexOf("@") > 0 && !/\s/.test(f);
     const at = fields.filter(isAddress);
     if (at.length !== 1) return at.length === 0 ? m.lineNoEmail() : m.lineManyEmails();
     email = at[0] ?? "";

@@ -306,6 +306,7 @@ test("a test that failed says why and what to do; one without an answer in time 
   await expect(main).not.toContainText("No email was sent");
   // Each is a new test, not a repeat of the one before.
   const keys = sentTo(stubs, "POST", `${MAIL}:test`).map((s) => s.request.headers()["idempotency-key"]);
+  expect(keys).toEqual([expect.stringMatching(/./), expect.stringMatching(/./)]);
   expect(new Set(keys).size).toBe(2);
 });
 

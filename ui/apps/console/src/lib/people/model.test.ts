@@ -149,6 +149,10 @@ describe("parseLines", () => {
     ])
       expect(parseLines(quoted)).toEqual({ people: [{ name: "@alice", email: "alice@example.com" }], errors: [] });
     expect(parseLines('"a@example.com", "b@example.com"').people).toHaveLength(2);
+    expect(parseLines('"a@example.com ", " b@example.com"').people.map((p) => p.email)).toEqual([
+      "a@example.com",
+      "b@example.com",
+    ]);
     expect(parseLines("@alice\nalice@, bob@example.com").errors).toEqual([
       { line: 1, text: "@alice", reason: "no email address" },
       { line: 2, text: "alice@", reason: '"alice@" is not an email address' },

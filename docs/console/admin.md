@@ -50,13 +50,13 @@ Connect it under **Settings**, **Email**. The same can be done with
 **Send a test** sends an email to your own address, with the saved settings. If it fails, the page says why and what to
 do. **Remove** deletes the mail server and its password; you then copy each link yourself again.
 
-After an invitation the console says whether the email was sent. *Sent* means that your mail server accepted it, not that
+After an invitation the console says whether the email was sent. _Sent_ means that your mail server accepted it, not that
 it arrived. If it was not sent, the console says why, and the person is still invited: send them the link yourself. If
 the mail server did not answer in time, the email can still arrive; it has the same link. An organization sends at most 50 emails a day, unless the operator [sets another number](../reference/install.md).
 
 **A reset link is emailed only when you ask for it.** Whoever reads the mailbox can take over the account, and the
-platform does not check that a stored address still belongs to the person. So the console shows you the link unless you
-choose **Email the link** and type the person's address, once you know it is theirs. In the API that is
+platform does not check that a stored address still belongs to the person. So the console always shows you the link. To
+email it too, choose **Email the link** and type the person's address, once you know it is theirs. In the API that is
 `POST /api/v1/org/people/{person}:reset-credentials` or `:reset-second-step` with `{"email_to": "ana@example.com"}`.
 Any address other than the one stored for the person is refused and nothing is reset. Capital letters count before the
 `@`, because `Ana@` and `ana@` can be two mailboxes.
@@ -121,11 +121,11 @@ place where the client secret is stored; the console never asks for the secret i
 
 ### How people sign in
 
-| Choice | Before you can choose it |
-|---|---|
-| Password and a second step | Nothing |
-| Passkey only | Every organization admin has a passkey |
-| Single sign-on only | Every organization admin has signed in with a provider |
+| Choice                     | Before you can choose it                               |
+| -------------------------- | ------------------------------------------------------ |
+| Password and a second step | Nothing                                                |
+| Passkey only               | Every organization admin has a passkey                 |
+| Single sign-on only        | Every organization admin has signed in with a provider |
 
 The platform refuses a change that would leave no admin able to sign in.
 
