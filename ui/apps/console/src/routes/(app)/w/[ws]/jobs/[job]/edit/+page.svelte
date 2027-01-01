@@ -134,6 +134,8 @@
   // The form itself and not the patch, which has no place for what is half typed, such as a parameter without a name.
   const changed = $derived(!!base && JSON.stringify(values) !== JSON.stringify(jobForm(base)));
 
+  const managed = $derived(!!base && isManaged(base));
+
   const runAsMe = () => import("#lib/jobs/RunAsMe.svelte");
   const empty = () => import("#lib/states/Empty.svelte");
   const jobList = () => import("#lib/jobs/JobList.svelte");
@@ -151,10 +153,10 @@
 {/snippet}
 
 {#snippet notes()}
-  {#if conflict !== undefined}
+  {#if conflict}
     <p class="k-callout k-callout--warn" role="alert">{conflict}</p>
   {/if}
-  {#if base && isManaged(base)}
+  {#if managed}
     <p class="k-callout">
       {em.managedNote()}
       <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{ep.managedLink()}</a>
@@ -170,8 +172,8 @@
     bind:values
     {ws}
     title={before.name}
-    lead={isManaged(before) ? undefined : changed ? em.formUnsaved() : ep.editSub({ next: before.current_version + 1 })}
-    help={isManaged(before) ? undefined : ep.editRunAs({ who: before.run_as.name ?? before.run_as.id })}
+    lead={managed ? undefined : changed ? em.formUnsaved() : ep.editSub({ next: before.current_version + 1 })}
+    help={managed ? undefined : ep.editRunAs({ who: before.run_as.name ?? before.run_as.id })}
     back={beside.current ? undefined : { href: path, label: before.name }}
     cancel={path}
     start={{
@@ -180,8 +182,8 @@
       statement: Number(asked("version")) === before.current_version ? Number(asked("statement")) : 0,
     }}
     busy={save.isPending}
-    readonly={isManaged(before)}
-    error={conflict !== undefined || askOpen ? null : save.error}
+    readonly={managed}
+    error={conflict || askOpen ? null : save.error}
     {notes}
     onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
   />
