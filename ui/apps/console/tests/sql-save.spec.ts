@@ -1116,45 +1116,55 @@ test("a query whose job is gone can be scheduled again while the names of the wo
   expect(asked()).toBe(before);
 });
 
-for (const [other, how] of [
-  ["beta", ""],
-  ["acme", ", also when it has this one's name by now"],
-] as const) {
-  test(`a late answer that the query's job is gone keeps what is typed on another workspace's job${how}`, async ({
-    page,
-  }) => {
-    const [acme, beta] = WORKSPACES.items;
-    const BETA = `/api/v1/w/${beta?.id ?? ""}`;
-    const { stubs, answer } = await lateGone(
-      page,
-      { ...SCHEDULING, [`GET ${BETA}/jobs/job_9`]: { json: fullJob("job_9", "beta-job") } },
-      "acme",
-    );
-    if (other === "acme") {
-      const items = [
-        { ...acme, name: "acme-old" },
-        { ...beta, name: "acme" },
-      ];
-      await page.route(
-        (url) => url.pathname === "/api/v1/org/workspaces",
-        (route) => route.fulfill({ json: { items } }),
-      );
-      // A 404 has the names looked up anew.
-      await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
-      const missed = page.waitForResponse((r) => new URL(r.url()).pathname === `${WS}/jobs/job_8`);
-      await followLink(page, "/w/acme/jobs/job_8");
-      await missed;
-    }
-    await followLink(page, `/w/${other}/jobs/job_9`);
-    await page.getByRole("button", { name: "Run now" }).click();
-    const day = page.getByRole("form", { name: "Parameters of this run" }).getByLabel("day");
-    await day.fill("2026-11-27");
-    await stubs.idle();
-    await answer();
-    await stubs.idle();
-    await expect(day).toHaveValue("2026-11-27");
-  });
-}
+const BETA_JOB = {
+  [`GET /api/v1/w/${WORKSPACES.items[1]?.id ?? ""}/jobs/job_9`]: { json: fullJob("job_9", "beta-job") },
+};
+
+test("a late answer that the query's job is gone keeps what is typed on another workspace's job", async ({ page }) => {
+  const { stubs, answer } = await lateGone(page, { ...SCHEDULING, ...BETA_JOB }, "acme");
+  await followLink(page, "/w/beta/jobs/job_9");
+  await page.getByRole("button", { name: "Run now" }).click();
+  const day = page.getByRole("form", { name: "Parameters of this run" }).getByLabel("day");
+  await day.fill("2026-11-27");
+  await stubs.idle();
+  const asked = stubs.sent.length;
+  await answer();
+  await stubs.idle();
+  await expect(day).toHaveValue("2026-11-27");
+  // Nothing of it is read again: each read of a run's output is in the audit log.
+  expect(stubs.sent.slice(asked).filter((s) => s.path.includes(`/w/${WORKSPACES.items[1]?.id ?? ""}/`))).toEqual([]);
+});
+
+test("a late answer that the query's job is gone hides the job in the editor when another workspace has the name by now, and keeps what is typed", async ({
+  page,
+}) => {
+  const [acme, beta] = WORKSPACES.items;
+  const { stubs, answer } = await lateGone(page, { ...SCHEDULING, ...BETA_JOB }, "acme");
+  const items = [
+    { ...acme, name: "acme-old" },
+    { ...beta, name: "acme" },
+  ];
+  await page.route(
+    (url) => url.pathname === "/api/v1/org/workspaces",
+    (route) => route.fulfill({ json: { items } }),
+  );
+  // A 404 has the names looked up anew.
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  const missed = page.waitForResponse((r) => new URL(r.url()).pathname === `${WS}/jobs/job_8`);
+  await followLink(page, "/w/acme/jobs/job_8");
+  await missed;
+  await followLink(page, "/w/acme/jobs/job_9/edit?step=query");
+  const sql = page.getByLabel("Statement 1");
+  await sql.fill("SELECT 7");
+  await stubs.idle();
+  // What shows can have been asked of the workspace that had the name before. It cannot be read again yet.
+  const again = await hold(page, "GET", `/api/v1/w/${beta?.id ?? ""}/jobs/job_9`);
+  await answer();
+  await expect.poll(() => again.count.asked).toBeGreaterThan(0);
+  await expect(sql).toHaveCount(0);
+  again.answer();
+  await expect(sql).toHaveValue("SELECT 7");
+});
 
 for (const [at, shown] of [
   [ID, "acme"],
