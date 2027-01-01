@@ -247,6 +247,38 @@ for (const place of ["the details", "its own page"]) {
   });
 }
 
+for (const place of ["the details", "its own page"]) {
+  test(`an earlier visit's read that is still on its way says nothing on the next one: ${place}`, async ({ page }) => {
+    const twin = (compute_id: string, statement_text: string) =>
+      queryRow({ query_id: "q_1", state: "finished", compute_id, statement_text });
+    await wide(page);
+    await open(page, "/w/acme/queries", may("queries", "sql"));
+    let late = () => {};
+    const held = new Promise<void>((r) => (late = r));
+    let asked = 0;
+    await page.route(
+      (url) => url.pathname === `${WS}/queries/q_1`,
+      async (route) => {
+        if (++asked > 1) return route.fulfill({ json: twin("cmp-2", "SELECT 'new'") });
+        await held;
+        // Left meanwhile: the read may have been given up.
+        return route.fulfill({ json: twin("cmp-1", "SELECT 'old'") }).catch(() => undefined);
+      },
+    );
+    const link = place === "the details" ? "/w/acme/queries?open=query:q_1" : "/w/acme/queries/q_1";
+    await followLink(page, link);
+    await expect.poll(() => asked).toBe(1);
+    await followLink(page, "/w/acme/computes");
+    await followLink(page, link);
+    const main = page.locator("body");
+    await expect(main).toContainText("SELECT 'new'");
+    late();
+    await nextPoll(page);
+    await expect(main).toContainText("SELECT 'new'");
+    await expect(main).not.toContainText("SELECT 'old'");
+  });
+}
+
 test("an alert that may no longer be read shows nothing of what was read before", async ({ page }) => {
   await wide(page);
   await runningClock(page);

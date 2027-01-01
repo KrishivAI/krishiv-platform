@@ -25,7 +25,7 @@
   import Loading from "#lib/states/Loading.svelte";
   import Details from "#lib/frame/RowDetails.svelte";
   import Icon from "#lib/ui/Icon.svelte";
-  import { keyParts, readOne } from "./one-query.ts";
+  import { keyParts, ownVisit, readOne } from "./one-query.ts";
   import { queryWho } from "./rows.ts";
   import { sqlParts } from "./sql-parts.ts";
 
@@ -38,13 +38,14 @@
    *  by its own key, and nothing of it is kept for the next visit, which asks for the id anew. */
   let ownKey: string | undefined;
   const one = $derived.by(() => {
-    const queryKey = [...keys.queryAll(ws), "row", id] as const;
+    const exact = keyParts(id) !== undefined;
+    const queryKey = [...keys.queryAll(ws), "row", id, ...(exact ? [] : ownVisit())] as const;
     const queryFn = async () => {
       const read = await readOne(ws, ownKey ?? id);
       ownKey = read.id;
       return read;
     };
-    return { queryKey, queryFn, ...(!keyParts(id) && { gcTime: 0 }) };
+    return { queryKey, queryFn, ...(!exact && { gcTime: 0 }) };
   });
   const record = createQuery(() => ({
     ...one,

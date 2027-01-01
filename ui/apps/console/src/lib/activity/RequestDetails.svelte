@@ -37,17 +37,34 @@
   const requests = createInfiniteQuery(() => requestsQuery(ws));
   const listed = $derived(requests.data?.pages.flatMap((p) => p.items).find((x) => x.id === id));
   /** The request this person answered, as it was then: their list does not have it any more. `late`: somebody else gave
-   *  the answer first. Any other request that left the list, and this one for another person, is not shown. */
-  let answered = $state.raw<{ request: AccessRequest; by: string; late: boolean }>();
+   *  the answer first. `unsure`: it was refused, and the list could not say whether the request is still open. Any other
+   *  request that left the list, and this one for another person, is not shown. */
+  let answered = $state.raw<{ request: AccessRequest; by: string; late: boolean; unsure?: boolean }>();
   const own = $derived(answered && answered.by === me.data?.id ? answered : undefined);
   // A read that is older than the answer must not open the request again. A later version may: the person who asked can
   // change an open request, and then only what it asks for now may be given.
   const older = $derived(own && listed?.state === "open" && listed.version <= own.request.version);
   const r = $derived(listed && !older ? listed : own?.request);
-  const late = $derived(own !== undefined && r === own.request && own.late);
+  const whole = $derived(
+    requests.isSuccess && !requests.isFetching && !requests.hasNextPage && !requests.data.pages.at(-1)?.truncated,
+  );
+  // A later read of the whole list without the request says what the one after the refusal could not.
+  const late = $derived(
+    own !== undefined && r === own.request && (own.late || (own.unsure === true && !listed && whole)),
+  );
   $effect(() => {
-    if (!r && requests.isSuccess && requests.hasNextPage && !requests.isFetching && !requests.isError)
+    if (
+      (!r || (own?.unsure && !listed)) &&
+      requests.isSuccess &&
+      requests.hasNextPage &&
+      !requests.isFetching &&
+      !requests.isError
+    )
       void requests.fetchNextPage();
+  });
+  // Once a later version was seen, the one answered is never offered again, also when a read does not reach the later one.
+  $effect(() => {
+    if (own && !older && listed?.state === "open") answered = undefined;
   });
   const looking = $derived(requests.isPending || requests.isFetching || requests.hasNextPage);
 
@@ -89,7 +106,7 @@
     mutationFn: ({ request: q, level: given, yes }: Answer) =>
       yes ? approve(ws, q.id, given ? [...verbsOf(kindOf(q.object), given)] : q.verbs) : decline(ws, q.id),
     // The list can lose the request before the answer is back.
-    onMutate: ({ request, by }: Answer) => void (answered = { request, by, late: false }),
+    onMutate: ({ request, by }: Answer) => (answered = { request, by, late: false }),
     onSuccess: async (given: AccessRequest, { request: q, yes, by }: Answer) => {
       // A read that began before the answer would bring the request back as open.
       await client.cancelQueries({ queryKey: requestsKey(ws) });
@@ -107,11 +124,12 @@
       void client.invalidateQueries({ queryKey: requestsKey(ws) });
       if (yes) void client.invalidateQueries({ queryKey: ["w", ws, "grant"] });
     },
-    onError: async (error: unknown, { request: q, by }: Answer) => {
+    onError: async (error: unknown, { request: q, by }: Answer, mine) => {
       // Somebody else has answered it, or the person who asked cannot be given anything now: the list knows which.
       const open = error instanceof ApiError && error.status === 409 ? await openNow(q.id) : true;
+      if (answered !== mine) return;
       // Still open, as far as anyone knows: the list alone says whether it is there.
-      answered = open === true ? undefined : { request: q, by, late: open === false };
+      answered = open === true ? undefined : { request: q, by, late: open === false, unsure: open === undefined };
     },
     onSettled: () => {
       busy = false;
