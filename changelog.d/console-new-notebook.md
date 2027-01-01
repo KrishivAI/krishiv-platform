@@ -1,0 +1,1 @@
+- Added: **+ New** > **Notebook** in the console makes an empty notebook in a volume you choose, and opens it.

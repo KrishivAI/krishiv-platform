@@ -101,6 +101,7 @@ describe("entries without a page in this build", () => {
     const created = newEntries(newKinds([...NEW_MENU.map((e) => e.create), "unknown"])).map((e) => e.path);
     expect(created.filter((p) => p !== "/catalog/__new-table")).toEqual([
       "/sql",
+      "/files?new=notebook",
       "/dashboards?new=dashboard",
       "/catalog?new=catalog",
       "/catalog/__connect",

@@ -8,10 +8,14 @@ description: "Notebooks in the Krishiv console: SQL, Python and text cells, choo
 > who-is-editing record. The part that reads, saves and runs a notebook for the page is still in review, so a
 > notebook does not open on an install yet. This release's server does not answer the Git routes
 > yet, so the menu has no **Git** (see [Git](#git)).
-> **+ New** > **Notebook** opens **Files** and does not create a file yet.
 
 A notebook is an `.ipynb` file in a volume. It holds SQL, Python and text cells. Its address,
 `/w/{ws}/notebooks/{file}`, names the file by its id, so the address still works after a rename or a move.
+
+To make one, choose **+ New** > **Notebook**, enter a name and choose a volume. Your own volume, **My files**, is
+chosen when you have one. A `/` in the name puts the file in a folder, and the ending `.ipynb` is added. The notebook
+opens with one empty SQL cell. You need the right to write files in the volume, and a file that is already at the path
+stays as it is.
 
 The SQL is the engine's, which follows Spark SQL: see the
 [Spark SQL reference](https://spark.apache.org/docs/latest/sql-ref.html).

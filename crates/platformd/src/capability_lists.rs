@@ -85,6 +85,11 @@ pub(crate) const CREATES: &[Create] = &[
         &krishiv_platform_dashboards::alert_api::CREATE_ALERT,
     ),
     ("job", &krishiv_platform_jobs::jobs::CREATE_JOB),
+    // A notebook is a file, and the right to write one is a volume's; to open one a person needs a session.
+    (
+        "notebook",
+        &krishiv_platform_notebooks::routes::CREATE_SESSION,
+    ),
     // Edit and delete of a budget stand on the same right, so the console's Budgets page reads all three from this.
     ("budget", &krishiv_platform_cost::budgets::CREATE),
     // `POST /catalogs` admits every member and its handler decides `CREATE CATALOG`; the install of the sample catalog

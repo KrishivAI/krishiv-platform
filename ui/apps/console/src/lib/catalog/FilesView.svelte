@@ -12,7 +12,6 @@
   import { untrack } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { createInfiniteQuery, useQueryClient } from "@tanstack/svelte-query";
-  import { ApiError } from "#lib/api/client.ts";
   import { updatedText } from "#lib/data/tables.ts";
   import { dataBytes } from "#lib/format.ts";
   import { tabFiles } from "#lib/i18n/gen/catalog.ts";
@@ -43,6 +42,7 @@
     uploadFile,
     volumePath,
   } from "./files.ts";
+  import { uploadWords } from "./fileWords.ts";
   import FileChanges from "./FileChanges.svelte";
 
   let {
@@ -168,24 +168,6 @@
     if (over.length > 0) uploads = uploads.filter((u) => !over.includes(u));
   });
 
-  function why(e: unknown): string {
-    if (!(e instanceof UploadFailed)) return m.filesFailedPart();
-    switch (e.step) {
-      case "too_large":
-        return m.filesFailedTooLarge();
-      case "insecure":
-        return m.filesFailedInsecure();
-      case "start":
-        return e.error instanceof ApiError ? e.error.message : m.filesFailedStart();
-      case "part":
-        return e.status === undefined ? m.filesFailedPart() : m.filesFailedPartStatus({ status: e.status });
-      case "no_etag":
-        return m.filesFailedNoEtag();
-      default:
-        return e.error instanceof ApiError ? e.error.message : m.filesFailedComplete();
-    }
-  }
-
   /** The row goes at once; what was stored of the file is given up behind it. */
   function stop(u: Upload) {
     u.stop.abort();
@@ -212,7 +194,7 @@
     } catch (e) {
       if (e instanceof UploadFailed && e.step === "stopped") return;
       u.state = "failed";
-      u.why = why(e);
+      u.why = uploadWords(e);
     }
   }
 

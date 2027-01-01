@@ -940,6 +940,9 @@ async fn the_report_says_who_may_create_dashboards_alerts_and_catalogs_through_s
         for kind in ["dashboard", "alert", "budget", "catalog"] {
             assert_eq!(report["verbs"][kind], held, "{kind}: {body}");
         }
+        // Every member has notebooks; which volume takes the file is the volume's own right.
+        let notebook = serde_json::json!(["CREATE"]);
+        assert_eq!(report["verbs"]["notebook"], notebook, "{body}");
     }
     running.stop().await
 }

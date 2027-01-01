@@ -4,6 +4,7 @@
      `/w/{ws}/files/{cat}/{sch}/{volume}`, the files of one. The address holds names, as in Tables, and the same tree
      stands at the left. -->
 <script lang="ts">
+  import { goto } from "$app/navigation";
   import { page } from "$app/state";
   import { resolve } from "$app/paths";
   import { addressParts } from "#lib/catalog/address.ts";
@@ -27,6 +28,16 @@
   const volumes = () => import("#lib/files/Volumes.svelte");
   const volume = () => import("#lib/files/Volume.svelte");
   const newVolume = () => import("#lib/files/NewVolume.svelte");
+
+  let noting = $state(false);
+  let askedNote = $state(false);
+  const newNotebook = () => import("#lib/notebooks/NewNotebook.svelte");
+  // "+ New" opens the form here. The address then loses the parameter, so a reload does not open it again.
+  $effect(() => {
+    if (chosen || page.url.searchParams.get("new") !== "notebook") return;
+    noting = askedNote = true;
+    void goto(resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: "" }), { replace: true, reset: false });
+  });
 </script>
 
 {#snippet actions()}
@@ -61,5 +72,10 @@
 {#if asked}
   <Lazy load={newVolume}>
     {#snippet children(NewVolume)}<NewVolume {ws} bind:open={creating} />{/snippet}
+  </Lazy>
+{/if}
+{#if askedNote}
+  <Lazy load={newNotebook}>
+    {#snippet children(NewNotebook)}<NewNotebook {ws} bind:open={noting} />{/snippet}
   </Lazy>
 {/if}

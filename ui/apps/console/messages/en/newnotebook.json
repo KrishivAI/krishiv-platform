@@ -1,0 +1,15 @@
+{
+  "title": "New notebook",
+  "create": "Create",
+  "creating": "Creating",
+  "nameLabel": "Name",
+  "nameHelp": "Put folders before the name with a /, as in reports/daily. The file gets the ending .ipynb.",
+  "nameRequired": "Enter a name.",
+  "nameEnd": "Write a name after the last /.",
+  "volumeLabel": "Volume",
+  "volumeHelp": "The notebook is a file in this volume. Who can open the volume can open the notebook.",
+  "volumeChoose": "Choose a volume",
+  "volumeNone": "There is no volume you can use.",
+  "volumeRequired": "Choose a volume.",
+  "moreVolumes": "Look in more schemas"
+}

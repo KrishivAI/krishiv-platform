@@ -25,13 +25,13 @@
     MoveStopped,
     moveTarget,
     NothingHeld,
-    pathProblem,
     pathTaken,
     refusal,
     undoDelete,
     type DeleteAnswer,
   } from "./fileActions.ts";
   import type { FileEntry } from "./files.ts";
+  import { pathWords } from "./fileWords.ts";
   import FileVersions from "./FileVersions.svelte";
 
   let {
@@ -78,22 +78,7 @@
   /** A folder's move stopped at a file that changed: the same move again. */
   let again = $state(false);
   let movedSoFar = $state(0);
-  const pathError = $derived.by(() => {
-    switch (target === undefined ? undefined : pathProblem(target)) {
-      case "empty":
-        return m.filesPathEmpty();
-      case "dots":
-        return m.filesPathDots();
-      case "characters":
-        return m.filesPathCharacters();
-      case "reserved":
-        return m.filesPathReserved();
-      case "long":
-        return m.filesPathLong();
-      default:
-        return undefined;
-    }
-  });
+  const pathError = $derived(target === undefined ? undefined : pathWords(target));
 
   /** The files whose delete is on its way. */
   const deleting = new SvelteSet<string>();

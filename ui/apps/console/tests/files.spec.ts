@@ -207,6 +207,110 @@ test("New volume fits every width", async ({ page }) => {
   await fitsEverywhere(page, await fillVolume(page, "raw_files"), { modal: true });
 });
 
+const NEW_FILES = `${W}/volumes/vol_mine/files`;
+const STORE = "http://store.test:9000";
+/** The upload of one new file into My files, as the server and the store answer it. */
+const UPLOADS: Overrides = {
+  ...MY_FILES_PAGE,
+  [`POST ${NEW_FILES}:upload`]: {
+    status: 201,
+    json: {
+      handle: "fwh_1",
+      file_id: "fil_new",
+      expires_at: "2026-12-13T08:00:00Z",
+      parts: [{ number: 1, url: `${STORE}/lake/new?partNumber=1`, headers: [] }],
+    },
+  },
+  [`POST ${NEW_FILES}:complete`]: {
+    json: { path: "reports/daily.ipynb", file_id: "fil_new", size: 3, version: "v1", modified_at: NOW },
+  },
+};
+/** Answers the store's `PUT`s, and keeps what was put. */
+async function store(page: Page): Promise<string[]> {
+  const put: string[] = [];
+  await page.route(`${STORE}/**`, async (route) => {
+    const headers = {
+      "access-control-allow-origin": (await route.request().headerValue("origin")) ?? "*",
+      "access-control-allow-methods": "PUT",
+      "access-control-allow-headers": "x-amz-checksum-sha256",
+      "access-control-expose-headers": "ETag",
+      etag: '"e1"',
+    };
+    if (route.request().method() === "PUT") put.push(route.request().postData() ?? "");
+    return route.fulfill({ status: 200, headers });
+  });
+  return put;
+}
+const notebook = (page: Page) => page.getByRole("dialog", { name: "New notebook" });
+
+test("New notebook writes an empty notebook into the chosen volume, and opens it", async ({ page }) => {
+  const put = await store(page);
+  const stubs = await open(page, "/w/acme/files?new=notebook", UPLOADS);
+  await expect(page).toHaveURL(/\/w\/acme\/files\/?$/);
+  const volume = notebook(page).getByLabel("Volume", { exact: true });
+  await expect(volume.locator("option:checked")).toHaveText("My files");
+  await expect(volume.locator("option")).toHaveText([
+    "Choose a volume",
+    "My files",
+    "main.raw.landing",
+    "main.sales.invoices",
+    "users.ben.files",
+  ]);
+  await notebook(page).getByLabel("Name", { exact: true }).fill("reports/daily");
+  await notebook(page).getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/notebooks\/fil_new$/);
+  const asked = stubs.sent.find((s) => s.path === `${NEW_FILES}:upload`)?.request.postDataJSON() as Record<
+    string,
+    unknown
+  >;
+  expect(asked).toMatchObject({ path: "reports/daily.ipynb" });
+  expect(asked, "a new file, never a new version of one").not.toHaveProperty("if_version");
+  expect(put).toHaveLength(1);
+  expect(JSON.parse(put[0] ?? "")).toMatchObject({
+    nbformat: 4,
+    cells: [{ cell_type: "code", source: "", outputs: [] }],
+  });
+});
+
+test("New notebook says what is missing, and sends nothing", async ({ page }) => {
+  const stubs = await open(page, "/w/acme/files?new=notebook", NO_VOLUMES);
+  const dialog = notebook(page);
+  await expect(dialog.getByText("There is no volume you can use.")).toBeVisible();
+  await expect(dialog.getByText("Enter a name.")).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByText("Enter a name.")).toBeVisible();
+  await expect(dialog.getByText("Choose a volume.", { exact: true })).toBeVisible();
+  await dialog.getByLabel("Name", { exact: true }).fill("reports/");
+  await expect(dialog.getByText("Write a name after the last /.")).toBeVisible();
+  expect(stubs.sent.filter((s) => s.path.endsWith(":upload"))).toHaveLength(0);
+});
+
+test("a file already at the path is said at the name; another refusal is said in the window", async ({ page }) => {
+  const text = "A file is at this path.";
+  await open(page, "/w/acme/files?new=notebook", {
+    ...UPLOADS,
+    [`POST ${NEW_FILES}:upload`]: said(409, "conflict", text),
+    [`POST ${FILES_API}:upload`]: said(403, "forbidden", "You may not write files in this volume."),
+  });
+  const dialog = notebook(page);
+  const name = dialog.getByLabel("Name", { exact: true });
+  await name.fill("daily");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByText(text)).toBeVisible();
+  await expect(name).toHaveAttribute("aria-invalid", "true");
+  await dialog.getByLabel("Volume", { exact: true }).selectOption({ label: "main.raw.landing" });
+  await expect(dialog.getByText(text)).toHaveCount(0);
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("You may not write files in this volume.");
+  await expect(name).toHaveValue("daily");
+});
+
+test("New notebook fits every width", async ({ page }) => {
+  await open(page, "/w/acme/files?new=notebook", MY_FILES_PAGE);
+  await expect(notebook(page)).toBeVisible();
+  await fitsEverywhere(page, notebook(page), { modal: true });
+});
+
 test("an address that names no volume is not found", async ({ page }) => {
   await open(page, "/w/acme/files/main/raw");
   await expect(page.getByRole("heading", { name: "This volume was not found" })).toBeVisible();

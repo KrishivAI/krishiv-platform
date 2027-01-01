@@ -1,0 +1,15 @@
+{
+  "title": "[Ñéw ñötéböök ···]",
+  "create": "[Çréáté ·]",
+  "creating": "[Çréátîñg ··]",
+  "nameLabel": "[Ñámé ·]",
+  "nameHelp": "[Püt földérš béföré thé ñámé wîth á /, áš îñ répörtš/dáîlý. Thé fîlé gétš thé éñdîñg .îpýñb. ···································]",
+  "nameRequired": "[Éñtér á ñámé. ····]",
+  "nameEnd": "[Wrîté á ñámé áftér thé lášt /. ··········]",
+  "volumeLabel": "[Völümé ·]",
+  "volumeHelp": "[Thé ñötéböök îš á fîlé îñ thîš völümé. Whö çáñ öpéñ thé völümé çáñ öpéñ thé ñötéböök. ································]",
+  "volumeChoose": "[Çhööšé á völümé ····]",
+  "volumeNone": "[Théré îš ñö völümé ýöü çáñ üšé. ···········]",
+  "volumeRequired": "[Çhööšé á völümé. ·····]",
+  "moreVolumes": "[Löök îñ möré šçhémáš ······]"
+}
