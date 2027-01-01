@@ -22,6 +22,22 @@ export async function savingIn(name: string): Promise<string> {
 
 let drafts = 0;
 
+/** Which workspace has the name could not be learnt. */
+export class NotKnown extends Error {}
+
+/**
+ * The same for a window that is opened from a page: asked once, as it opens. When that fails nothing is saved from the
+ * window, as a later look-up may find the workspace that got the name meanwhile. A session that ended or asks for its
+ * second factor stays the server's own answer, which leads to sign-in.
+ */
+export function pinnedTo(name: string): IdIn {
+  const id = savingIn(name).catch((e: unknown) => {
+    throw e instanceof ApiError && [401, 403, 404].includes(e.status) ? e : new NotKnown("", { cause: e });
+  });
+  void id.catch(() => undefined);
+  return Object.assign(() => id, { draft: ++drafts });
+}
+
 /**
  * One for each draft: the id of the workspace it is saved in, looked up once and then kept. A form asks as it opens, so
  * that every try to save goes to the workspace the draft was written in, whichever one has the name by then.
