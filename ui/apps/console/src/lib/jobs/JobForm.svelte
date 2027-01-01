@@ -151,11 +151,23 @@
         if (!ask) heading?.focus({ preventScroll: true });
       } else {
         const at = typeof chosen === "number" ? list?.querySelectorAll<HTMLElement>("button.name")[chosen] : undefined;
-        if (!ask) (at ?? addButton())?.focus();
+        if (ask) return;
+        if (at) at.focus();
+        else focusAdd();
       }
     });
   });
-  const addButton = () => document.getElementById(`${id}-add`);
+  // Without a step the button comes with code that is loaded then: it takes the focus once it is there.
+  let addWaits = false;
+  function focusAdd() {
+    const button = document.getElementById(`${id}-add`);
+    button?.focus();
+    addWaits = !button;
+  }
+  function addShown(button: HTMLElement) {
+    if (addWaits) button.focus();
+    addWaits = false;
+  }
 
   let tried = $state(false);
   const checked = $derived(check(values));
@@ -173,7 +185,7 @@
   function toProblem(of: Problems) {
     const part = partToFix(of, values, shown);
     if (part !== undefined) open(part, { at: "problem" });
-    else if (values.tasks.length === 0) addButton()?.focus();
+    else if (values.tasks.length === 0) focusAdd();
   }
   async function submit() {
     tried = true;
@@ -209,7 +221,7 @@
     if (alone) history.back();
     removeTask(values, chosen);
     chosen = "settings";
-    void tick().then(() => addButton()?.focus());
+    void tick().then(focusAdd);
   }
 
   const line = (i: number) => {
@@ -275,7 +287,7 @@
 
 {#snippet addStep()}
   {#if !readonly}
-    <button type="button" id="{id}-add" class="k-btn" disabled={busy} onclick={add}>
+    <button type="button" id="{id}-add" class="k-btn" disabled={busy} onclick={add} {@attach addShown}>
       <Icon name="plus" />{em.formAddTask()}
     </button>
   {/if}
