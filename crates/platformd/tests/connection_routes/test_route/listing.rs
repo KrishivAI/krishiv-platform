@@ -433,6 +433,35 @@ async fn a_refresh_during_a_listing_is_not_answered_with_the_older_one() -> Test
     Ok(())
 }
 
+/// A data plane that could not be told what to keep away from gets no password, and whoever waits hears why.
+#[tokio::test]
+async fn a_listing_without_the_platforms_addresses_gets_no_password() -> TestResult {
+    let mut b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let secrets = RootConnectionSecrets::new(Some(Arc::clone(&b.keys)));
+    b.external = External::new(b.w.db.store.clone(), Arc::new(secrets), Arc::new(Unknown))
+        .with_wait(Duration::ZERO);
+    let schemas = format!("{path}/schemas");
+    let work = async {
+        let task = b.listing(ONE).await?;
+        let (status, body) = b.resolve(task, ONE).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!body.to_string().contains(MARK));
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (read, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), work);
+    worked?;
+    let read = read?;
+    assert_eq!(code(&read), (503, "unavailable"), "{}", read.body);
+    let told = read.body.to_string();
+    assert!(
+        told.contains("KRISHIV_CONNECTION_ADDRESSES_UNKNOWN"),
+        "{told}"
+    );
+    assert_eq!(b.releases().await?, 0);
+    Ok(())
+}
+
 /// The listing from before a refresh fails: the caller gets what the next one reads, not the old failure.
 #[tokio::test]
 async fn a_refresh_during_a_listing_is_not_answered_with_the_older_failure() -> TestResult {

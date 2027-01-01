@@ -682,6 +682,7 @@ impl End {
             Self::Passed | Self::Failed(_) => return None,
             Self::Changed => "changed",
             Self::SecretUnavailable => "secret_unavailable",
+            Self::AddressesUnknown => "addresses_unknown",
             Self::Waited { busy: false } => "no_worker",
             Self::Waited { busy: true } => "cap_busy",
             Self::Lost => "worker_lost",
