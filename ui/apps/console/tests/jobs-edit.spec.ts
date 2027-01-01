@@ -246,6 +246,32 @@ test("a job that may no longer be read leaves nothing in the form, and what was 
   await expect(name).toHaveValue("typed_name");
 });
 
+test("a list refused beside the form takes the form away until the job can be read again", async ({ page }) => {
+  const overrides: Overrides = { ...EDIT };
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/w/acme/jobs/daily_device_stats/edit");
+  const name = fields(page, "Settings").getByLabel("Name", { exact: true });
+  await name.fill("typed_name");
+  await expect(page.locator(".jb-side")).toBeVisible();
+  await stubs.settled();
+  const down = { status: 503, json: { error: { code: "unavailable", message: "Try again." } } };
+  const read = `GET ${JOB_PATH}/daily_device_stats`;
+  const before = overrides[read];
+  overrides[read] = down;
+  overrides[`GET ${JOB_PATH}`] = { status: 403, json: { error: { code: "forbidden", message: "You may not." } } };
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 600_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("main").getByText("Try again.")).toBeVisible();
+  await expect(name).toHaveCount(0);
+  await expect(page.getByRole("main").getByText("extract")).toHaveCount(0);
+  if (before) overrides[read] = before;
+  else Reflect.deleteProperty(overrides, read);
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 1_200_000));
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(name).toHaveValue("typed_name");
+});
+
 const GONE = { status: 404, json: { error: { code: "not_found", message: "Not found." } } };
 for (const [by, job] of [
   ["name", "daily_device_stats"],

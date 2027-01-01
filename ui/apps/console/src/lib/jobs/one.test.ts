@@ -228,7 +228,9 @@ it("a 403 takes away all that was read of the workspace's jobs and runs, and is 
   sent[0]?.answer(refused(403));
   await vi.waitFor(() => expect(sent).toHaveLength(2));
   expect(sent[1]?.job).toBe("job_2");
-  for (const at of others) expect(client.getQueryData(at)).toBeUndefined();
+  // The one a page shows is refused, and not only forgotten.
+  for (const at of others) expect(client.getQueryData(at) ?? undefined).toBeUndefined();
+  expect(data(client, "job_2")).toBeNull();
   sent[1]?.answer(refused(403));
   await settled();
   expect([data(client, "job_1"), data(client, "job_2")]).toEqual([null, null]);
@@ -306,7 +308,7 @@ it("a first read that is on its way when the job is gone, or refused, is sent an
     await vi.waitFor(() => expect(sent).toHaveLength(3));
     sent[0]?.answer(job("job_1", "nightly"));
     await settled();
-    expect(data(client, "nightly")).toBeUndefined();
+    expect(data(client, "nightly")).toBe(status === 403 ? null : undefined);
     sent[2]?.answer(refused(status));
     await settled();
     expect([data(client, "nightly"), data(client, "job_1")]).toEqual([null, null]);
@@ -329,12 +331,12 @@ it("a list whose first read is refused takes away what a page shows, and does no
     await vi.waitFor(() => expect(sent).toHaveLength(n + 1));
   };
   await list(1);
-  expect(data(client, "job_2")).toBeUndefined();
+  expect(data(client, "job_2")).toBeNull();
   // This one may still be read: it is asked for again, and stays meanwhile.
   sent[1]?.answer(job("job_2", "b"));
-  await vi.waitFor(() => expect(data(client, "job_2")).toBeDefined());
+  await vi.waitFor(() => expect(data(client, "job_2")).toMatchObject({ id: "job_2" }));
   await list(3);
-  expect(data(client, "job_2")).toBeDefined();
+  expect(data(client, "job_2")).toMatchObject({ id: "job_2" });
   sent[3]?.answer(refused(403));
   await vi.waitFor(() => expect(data(client, "job_2")).toBeNull());
   await settled();
@@ -355,4 +357,52 @@ it("two lists refused at once are each asked at most twice", async () => {
   expect(get.mock.calls.length).toBeLessThanOrEqual(4);
   expect(client.isFetching()).toBe(0);
   for (const s of stop) s();
+});
+
+it("a job read again where it was refused before is not put back by an answer from before it was gone", async () => {
+  for (const status of [404, 403]) {
+    const sent = reads();
+    const client = new QueryClient();
+    client.setQueryData(key("nightly"), null, { updatedAt: 1 });
+    const stop = new QueryObserver(client, jobQuery(WS, "nightly")).subscribe(() => undefined);
+    await vi.waitFor(() => expect(sent).toHaveLength(1));
+    void client.fetchQuery(jobQuery(WS, "job_1")).catch(() => undefined);
+    await vi.waitFor(() => expect(sent).toHaveLength(2));
+    sent[1]?.answer(refused(status));
+    await vi.waitFor(() => expect(sent).toHaveLength(3));
+    expect(sent[2]?.job).toBe("nightly");
+    sent[0]?.answer(job("job_1", "nightly"));
+    await settled();
+    expect(data(client, "nightly")).toBeNull();
+    sent[2]?.answer(refused(status));
+    await settled();
+    expect([data(client, "nightly"), data(client, "job_1")]).toEqual([null, null]);
+    // Neither sends the other anew for good.
+    expect(sent).toHaveLength(3);
+    stop();
+    vi.restoreAllMocks();
+  }
+});
+
+it("another list's first 403 takes away what was read since the last one, also soon after", async () => {
+  vi.spyOn(api, "GET").mockRejectedValue(refused(403));
+  const client = new QueryClient();
+  const list = (q: string) =>
+    client
+      .fetchInfiniteQuery({ ...jobsQuery(WS, { q, failing: false, compute: "", mine: false }), retry: false })
+      .catch(() => undefined);
+  for (const q of ["a", "b"]) {
+    client.setQueryData(key("job_2"), job("job_2", "b"));
+    // Shown by a page, and its refresh fails.
+    const stop = new QueryObserver(client, {
+      queryKey: key("job_2"),
+      queryFn: () => Promise.reject(refused(503)),
+      staleTime: Infinity,
+      retry: false,
+    }).subscribe(() => undefined);
+    await list(q);
+    await settled();
+    expect(data(client, "job_2")).toBeNull();
+    stop();
+  }
 });
