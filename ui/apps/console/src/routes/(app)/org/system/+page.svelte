@@ -108,6 +108,9 @@
       ),
   );
 
+  // Loaded once the page is up, not when it is needed: what it says may be that the network is gone.
+  const refusalBox = () => import("#lib/org/BackupNowRefusal.svelte");
+  onMount(() => void refusalBox().catch(() => undefined));
   let refusal = $state.raw<{ error: unknown }>();
   let asked = $state(false);
   const key = retryKey();
@@ -171,9 +174,7 @@
 
   {#if refusal}
     {@const { error } = refusal}
-    <Lazy load={() => import("#lib/org/BackupNowRefusal.svelte")}>
-      {#snippet children(Refusal)}<Refusal {error} />{/snippet}
-    </Lazy>
+    <Lazy load={refusalBox}>{#snippet children(Refusal)}<Refusal {error} />{/snippet}</Lazy>
   {/if}
   {#if asked}
     <div class="k-callout k-callout--plain" role="status" {@attach seenNow}><Icon name="check" />{b.nowDone()}</div>

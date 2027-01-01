@@ -11,7 +11,6 @@
   import { tick, type Snippet } from "svelte";
   import { MediaQuery } from "svelte/reactivity";
   import { ApiError } from "#lib/api/client.ts";
-  import { saveCsv } from "#lib/csv.ts";
   import { dayText } from "#lib/day.ts";
   import { showSection } from "#lib/frame/sections.svelte.ts";
   import * as m from "#lib/i18n/gen/audit.ts";
@@ -261,7 +260,7 @@
     [collecting, partial, failed] = [true, 0, undefined];
     const query = paramsOf(filters, asOf);
     try {
-      const { allRecords, CSV_PAGE, csvName, csvOf } = await loadPart(() => import("./csv.ts"));
+      const { allRecords, CSV_PAGE, csvName, csvOf, saveCsv } = await loadPart(() => import("./csv.ts"));
       const all = await allRecords((token) => read({ ...query, page_size: CSV_PAGE }, token));
       saveCsv(csvOf(all.items, known), csvName(scope, query.from, query.to, all.partial));
       if (all.partial) partial = all.items.length;

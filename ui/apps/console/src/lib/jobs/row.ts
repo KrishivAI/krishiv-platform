@@ -8,14 +8,15 @@ import { lastRun, runStateView, type Job } from "./model.ts";
 import { atText } from "./when.ts";
 
 /** The last run that ended failed or ran out of time, as the server's `failing=` asks: one that runs since, or was
- * skipped, does not make it good. The server says it (`last_result`): of runs at the same time the one that ended last
+ * skipped, does not make it good. The server says it (`last_ended_run`): of runs at the same time the one that ended last
  * counts, and the job's recent runs have no end times. */
-export const isFailing = (job: Job): boolean => !!job.last_result && runStateView(job.last_result).tone === "err";
+export const isFailing = (job: Job): boolean =>
+  !!job.last_ended_run && runStateView(job.last_ended_run.state).tone === "err";
 
 export function jobIcon(job: Job): { icon: IconName; tone?: "err" } {
   if (job.paused) return { icon: "pause" };
   if (isFailing(job)) return { icon: "err", tone: "err" };
-  return { icon: job.last_result === "succeeded" ? "check" : "jobs" };
+  return { icon: job.last_ended_run?.state === "succeeded" ? "check" : "jobs" };
 }
 
 /** A run in the list has its state and when it was queued, not when it ended nor why it failed. */

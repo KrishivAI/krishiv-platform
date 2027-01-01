@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The dashboard editor's calls: create, save with the version it was read at, and the saved queries its panels and
-// filters name.
+// The dashboard editor's calls: create, save with the version it was read at, and the saved queries to choose from.
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components, paths } from "#lib/api/schema.gen.ts";
 import type { DashboardObject } from "./document.ts";
-import type { Raw } from "./edit.ts";
+import { blankDocument, nameOf, type Raw } from "./edit.ts";
 
 type Schemas = components["schemas"];
 export type SavedQuerySummary = Schemas["ObjectSummary"];
@@ -15,8 +14,63 @@ type Sent = paths["/api/v1/w/{ws}/dashboards"]["post"]["requestBody"]["content"]
 /** The editor keeps the document as it was read, fields it does not know included, so that a save loses nothing. */
 const sent = (doc: Raw) => doc as unknown as Sent;
 
-export const createDashboard = async (ws: string, name: string, doc: Raw): Promise<DashboardObject> =>
-  body(await api.POST("/api/v1/w/{ws}/dashboards", { params: { path: { ws } }, body: { name, document: sent(doc) } }));
+export const createDashboard = async (ws: string, name: string, doc: Raw, key?: string): Promise<DashboardObject> =>
+  body(
+    await api.POST("/api/v1/w/{ws}/dashboards", {
+      params: { path: { ws } },
+      body: { name, document: sent(doc) },
+      ...(key === undefined ? {} : { headers: { "Idempotency-Key": key } }),
+    }),
+  );
+
+/** A 409 says it too of a request that still runs under its key: that one is asked for again, not passed over. */
+const nameTaken = (error: unknown) => error instanceof ApiError && error.errorClass === "KRISHIV_OBJECT_NAME_TAKEN";
+
+/** How many numbered names are tried for a new dashboard; the names after those end in chance, not in a number. */
+const NUMBERED = 5;
+/** How many names are tried before the server's refusal is shown. */
+const TRIES = 8;
+/** The server's longest name. */
+const MAX_NAME = 64;
+
+/** A dashboard's creation that has no answer yet: how many names were taken before this one, its key, and the compute
+ * it was sent with: the same key with another compute would be another request. */
+export type Try = { n: number; key: string; compute: string | null };
+
+/** Creates an empty dashboard from its title. The server also wants a name of its own kind: where the one made from
+ * the title is taken, the next one is tried; a title without a Latin letter gives the same name as every other such one,
+ * so counting on would end somewhere. `held` keeps the last try of each title until it is answered: when no answer
+ * came, the dashboard may have been made, and the same try again then gets that one and not a second. The names before
+ * it are not tried again: one that is free by then would make a second. */
+export async function createNamed(
+  ws: string,
+  title: string,
+  held: Map<string, Try>,
+  compute: string | null = null,
+): Promise<DashboardObject> {
+  const base = nameOf(title) || "dashboard";
+  const of = JSON.stringify([ws, title]);
+  let last = held.get(of) ?? { n: 1, key: crypto.randomUUID(), compute };
+  for (;;) {
+    held.set(of, last);
+    const { n, key } = last;
+    const on = last.compute === null ? {} : { compute: last.compute };
+    // The end is taken from the key, so the same try has the same name.
+    const end = n === 1 ? "" : `_${n <= NUMBERED ? n : key.slice(0, 8)}`;
+    const name = base.slice(0, MAX_NAME - end.length).replace(/_+$/, "") + end;
+    try {
+      const made = await createDashboard(ws, name, { ...blankDocument(title), ...on }, key);
+      held.delete(of);
+      return made;
+    } catch (error) {
+      if (!nameTaken(error)) throw error;
+      // It is known now that this try made nothing: after the last one the names begin again.
+      held.delete(of);
+      if (n >= TRIES) throw error;
+      last = { n: n + 1, key: crypto.randomUUID(), compute };
+    }
+  }
+}
 
 /** Saves the whole document; refused with 412 when somebody saved after `version`. */
 export const saveDashboard = async (
@@ -54,26 +108,3 @@ export const savedQueriesQuery = (ws: string) => ({
     return held.sort((a, b) => (a.title || a.name).localeCompare(b.title || b.name));
   },
 });
-
-/** One saved query by its name, which is what a document holds. The server reads one by its id, so the id is asked
- * for first. */
-export const savedQueryQuery = (ws: string, name: string) => ({
-  queryKey: ["w", ws, "saved-query", "one", name] as const,
-  queryFn: async (): Promise<Schemas["SavedQueryObject"]> => {
-    const { items } = body(
-      await api.GET("/api/v1/w/{ws}/saved-queries", { params: { path: { ws }, query: { name, page_size: 1 } } }),
-    );
-    const id = items.find((q) => q.name === name)?.id;
-    if (id === undefined) throw new ApiError(404, undefined);
-    return body(
-      await api.GET("/api/v1/w/{ws}/saved-queries/{saved_query}", { params: { path: { ws, saved_query: id } } }),
-    );
-  },
-  staleTime: 60_000,
-});
-
-/** The text of a saved query. */
-export const sqlOf = (q: Schemas["SavedQueryObject"]): string => {
-  const { sql } = q.document as Raw;
-  return typeof sql === "string" ? sql : "";
-};

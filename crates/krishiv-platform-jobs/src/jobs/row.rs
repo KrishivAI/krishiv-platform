@@ -3,13 +3,13 @@
 //! A job as the store has it: the columns every read of a job takes, and their API form.
 
 use krishiv_platform_api::time_text;
-use krishiv_platform_types::{ApiError, JobId, PlatformId, RunId};
-use serde::Deserialize;
+use krishiv_platform_types::{ApiError, JobId, PlatformId as _};
 use sqlx::Row as _;
 use uuid::Uuid;
 
+use super::briefs::{briefs, last_ended};
 use super::{principal, stored_definition, team_text};
-use crate::api::{Job, JobTeam, RunBrief, run_state_text};
+use crate::api::{Job, JobTeam};
 use crate::charge;
 use crate::errors::internal;
 
@@ -35,20 +35,12 @@ pub(crate) struct Row {
     pub(crate) version_id: Uuid,
     pub(crate) definition: String,
     pub(crate) recent_runs: String,
-    pub(crate) last_result: Option<String>,
+    pub(crate) last_ended_run: Option<String>,
     pub(crate) next_run_us: Option<i64>,
 }
 
-/// A run of [`Row::recent_runs`], as [`ROW_SELECT`] writes it.
-#[derive(Deserialize)]
-struct StoredBrief {
-    id: Uuid,
-    state: String,
-    queued_us: i64,
-}
-
 /// The columns [`Row`] reads, over `jobs j` joined to its current version `v` and the principals. Who reads a job reads
-/// its runs, so its last 10 come with it (one read of the index `runs_job` per job), and its last result by the same rule
+/// its runs, so its last 10 come with it (one read of the index `runs_job` per job), and the run that ended last by the same rule
 /// as [`super::LAST_RESULT`] (one read of `runs_job_ended`).
 pub(super) const ROW_SELECT: &str = "\
     SELECT j.id, j.name, j.paused, j.managed_by, j.owner_principal, op.kind AS owner_kind, op.name AS owner_name, \
@@ -58,14 +50,17 @@ pub(super) const ROW_SELECT: &str = "\
            (extract(epoch FROM j.updated_at) * 1000000)::bigint AS updated_us, \
            v.number, v.id AS version_id, v.definition::text AS definition, \
            (SELECT coalesce(json_agg(json_build_object('id', b.id, 'state', b.state, 'queued_us', \
-                       (extract(epoch FROM b.queued_at) * 1000000)::bigint) ORDER BY b.queued_at DESC, b.id DESC), '[]') \
-            FROM (SELECT r.id, r.state, r.queued_at FROM runs r \
+                       (extract(epoch FROM b.queued_at) * 1000000)::bigint, 'ended_us', \
+                       (extract(epoch FROM b.ended_at) * 1000000)::bigint) ORDER BY b.queued_at DESC, b.id DESC), '[]') \
+            FROM (SELECT r.id, r.state, r.queued_at, r.ended_at FROM runs r \
                   WHERE r.org_id = j.org_id AND r.workspace_id = j.workspace_id AND r.job_id = j.id \
                   ORDER BY r.queued_at DESC, r.id DESC LIMIT 10) b)::text AS recent_runs, \
-           (SELECT r.state FROM runs r \
+           (SELECT json_build_object('id', r.id, 'state', r.state, 'queued_us', \
+                       (extract(epoch FROM r.queued_at) * 1000000)::bigint, 'ended_us', \
+                       (extract(epoch FROM r.ended_at) * 1000000)::bigint)::text FROM runs r \
             WHERE r.org_id = j.org_id AND r.workspace_id = j.workspace_id AND r.job_id = j.id \
               AND r.ended_at IS NOT NULL AND r.state <> 'skipped' \
-            ORDER BY r.ended_at DESC, r.id DESC LIMIT 1) AS last_result, \
+            ORDER BY r.ended_at DESC, r.id DESC LIMIT 1) AS last_ended_run, \
             (SELECT (extract(epoch FROM min(t.next_fire_at)) * 1000000)::bigint FROM job_triggers t \
              WHERE t.org_id = j.org_id AND t.workspace_id = j.workspace_id AND t.job_id = j.id AND t.enabled) \
                 AS next_run_us \
@@ -97,25 +92,9 @@ pub(crate) fn row_of(r: &sqlx::postgres::PgRow) -> Result<Row, sqlx::Error> {
         version_id: r.try_get("version_id")?,
         definition: r.try_get("definition")?,
         recent_runs: r.try_get("recent_runs")?,
-        last_result: r.try_get("last_result")?,
+        last_ended_run: r.try_get("last_ended_run")?,
         next_run_us: r.try_get("next_run_us")?,
     })
-}
-
-/// [`Row::recent_runs`] in the API's form.
-fn briefs(text: &str) -> Result<Vec<RunBrief>, ApiError> {
-    let stored: Vec<StoredBrief> =
-        serde_json::from_str(text).map_err(|_| internal("a job's recent runs do not parse"))?;
-    stored
-        .into_iter()
-        .map(|run| {
-            Ok(RunBrief {
-                id: RunId::from_uuid(run.id).to_string(),
-                state: run_state_text(&run.state).to_owned(),
-                queued_at: time_text(run.queued_us)?,
-            })
-        })
-        .collect()
 }
 
 pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
@@ -141,10 +120,7 @@ pub(crate) fn job_of(row: &Row) -> Result<Job, ApiError> {
         created_at: time_text(row.created_us)?,
         updated_at: time_text(row.updated_us)?,
         recent_runs: briefs(&row.recent_runs)?,
-        last_result: row
-            .last_result
-            .as_deref()
-            .map(|state| run_state_text(state).to_owned()),
+        last_ended_run: row.last_ended_run.as_deref().map(last_ended).transpose()?,
         next_run_at: row.next_run_us.map(time_text).transpose()?,
         version: row.version,
     })

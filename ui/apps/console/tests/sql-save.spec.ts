@@ -1491,8 +1491,8 @@ test("a saved edit is the text a dashboard copies from the query", async ({ page
   await expect(state(page)).toHaveText("Saved");
 
   await followLink(page, `${SALES_PAGE}/edit`);
-  await page.getByRole("button", { name: "Add a panel" }).first().click();
-  const panel = page.getByRole("complementary", { name: "Panel settings" });
+  await page.getByRole("button", { name: "Add a chart" }).first().click();
+  const panel = page.getByRole("complementary", { name: "Chart settings" });
   await panel.getByRole("combobox", { name: "Saved query" }).selectOption(NAME);
   await panel.getByRole("button", { name: "SQL", exact: true }).click();
   await expect(panel.getByRole("textbox", { name: "SQL" })).toHaveValue("SELECT 'edited'");
@@ -1628,8 +1628,8 @@ test("a write that answers late does not put the older text back", async ({ page
   await answered;
 
   await followLink(page, `${SALES_PAGE}/edit`);
-  await page.getByRole("button", { name: "Add a panel" }).first().click();
-  const panel = page.getByRole("complementary", { name: "Panel settings" });
+  await page.getByRole("button", { name: "Add a chart" }).first().click();
+  const panel = page.getByRole("complementary", { name: "Chart settings" });
   await panel.getByRole("combobox", { name: "Saved query" }).selectOption(NAME);
   await panel.getByRole("button", { name: "SQL", exact: true }).click();
   await expect(panel.getByRole("textbox", { name: "SQL" })).toHaveValue("SELECT 'newer'");
@@ -2120,8 +2120,8 @@ test("a late answer of a write does not take the place of a later query with tha
   await settle(page);
 
   await followLink(page, `${SALES_PAGE}/edit`);
-  await page.getByRole("button", { name: "Add a panel" }).first().click();
-  const panel = page.getByRole("complementary", { name: "Panel settings" });
+  await page.getByRole("button", { name: "Add a chart" }).first().click();
+  const panel = page.getByRole("complementary", { name: "Chart settings" });
   await panel.getByRole("combobox", { name: "Saved query" }).selectOption(NAME);
   await panel.getByRole("button", { name: "SQL", exact: true }).click();
   await expect(panel.getByRole("textbox", { name: "SQL" })).toHaveValue("SELECT 'later'");

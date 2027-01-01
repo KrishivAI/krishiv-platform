@@ -112,6 +112,9 @@ export const ICONS = {
   refresh: [["path", { d: "M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" }]],
   // Drawn for the notebook page on the same grid: a "more" menu and a cell's "clear output".
   more: [["path", { d: "M5 12h.01M12 12h.01M19 12h.01", "stroke-width": "3" }]],
+  /* Six dots: what can be dragged. */
+  dots: [["path", { d: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01", "stroke-width": "3" }]],
+  up: [["path", { d: "M6 15l6-6 6 6" }]],
   erase: [["path", { d: "M8 20h12M5.5 14.5l8-8 5 5-6.5 6.5H9.5z" }]],
 } as const satisfies Record<string, readonly IconElement[]>;
 
