@@ -23,7 +23,7 @@ use serde::de::{Deserializer, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::definition::{Problem, in_volume};
+use crate::definition::Problem;
 
 /// A model, test, seed or snapshot failed.
 pub const MODEL_FAILED: &str = "KRISHIV_DBT_MODEL_FAILED";
@@ -137,6 +137,19 @@ pub struct DbtDefinition {
     pub threads: u8,
 }
 
+/// Whether `project` names a volume in either form, with its three names, as the catalog reads it at the launch.
+fn project_ok(project: &str) -> bool {
+    let named = |names: &[&str]| names.len() == 3 && names.iter().all(|name| !name.is_empty());
+    if let Some(path) = project.strip_prefix("/Volumes/") {
+        named(&path.split('/').take(3).collect::<Vec<_>>())
+    } else if let Some(path) = project.strip_prefix("vol://") {
+        let volume = path.split('/').next().unwrap_or_default();
+        named(&volume.split('.').collect::<Vec<_>>())
+    } else {
+        false
+    }
+}
+
 impl DbtDefinition {
     /// Every problem, each at its field's pointer below the task's `dbt`.
     pub(crate) fn check(&self) -> Vec<Problem> {
@@ -144,10 +157,11 @@ impl DbtDefinition {
         let mut at = |field: &str, message: String| {
             problems.push(Problem::at(format!("/{field}"), message));
         };
-        if !in_volume(&self.project) {
+        if !project_ok(&self.project) {
             at(
                 "project",
-                "a folder in a volume (`/Volumes/…`); projects of a Git folder are not run yet"
+                "a folder in a volume, `/Volumes/<catalog>/<schema>/<volume>` or `vol://<catalog>.<schema>.<volume>` and \
+                 what is below it; projects of a Git folder are not run yet"
                     .to_owned(),
             );
         }
@@ -591,6 +605,34 @@ mod tests {
         }
         let unknown = json!({"project": "/Volumes/c/s/v", "target_schema": "s", "flags": "-x"});
         assert!(serde_json::from_value::<DbtDefinition>(unknown).is_err());
+    }
+
+    #[test]
+    fn a_project_is_a_volume_with_its_three_names() {
+        for good in [
+            "/Volumes/a/b/c",
+            "/Volumes/a/b/c/",
+            "/Volumes/a/b/c/x",
+            "vol://a.b.c",
+            "vol://a.b.c/",
+            "vol://a.b.c/x.y/z",
+        ] {
+            assert!(pointers(json!({"project": good})).is_empty(), "{good}");
+        }
+        for bad in [
+            "",
+            "/Volumes/a/b",
+            "/Volumes/a/b/",
+            "/Volumes/a//c",
+            "vol://",
+            "vol://main",
+            "vol://a.b",
+            "vol://a.b/c.d",
+            "vol://a..c",
+            "vol://a.b.c.d/x",
+        ] {
+            assert_eq!(pointers(json!({"project": bad})), ["/project"], "{bad}");
+        }
     }
 
     #[test]

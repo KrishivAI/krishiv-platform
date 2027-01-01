@@ -401,6 +401,39 @@ test("a dbt task's models: those that failed first, with what dbt said", async (
   await fitsEverywhere(page, page.getByRole("main"));
 });
 
+test("an SQL task that a repair turned into dbt shows each attempt's own panel", async ({ page }) => {
+  const kept = keeping({ ...OUTPUT, repair_pass: 0 });
+  const first = RUN_211_TASKS.items.find((a) => a.task_key === "extract")!;
+  const second = { ...first, id: "ta_211_extract_dbt", task_kind: "dbt", repair_pass: 1 };
+  await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211?task=extract", {
+    ...kept,
+    [`GET ${WS}/runs/run_211`]: {
+      json: fullRun(211, "succeeded", { job_version: 4, first_job_version: 3, repair_pass: 1 }),
+    },
+    [`GET ${WS}/runs/run_211/tasks`]: { json: { items: [...RUN_211_TASKS.items, second] } },
+    // The repair's version: the task is dbt and keeps no output.
+    [`GET ${WS}/jobs/job_daily_device_stats/versions`]: {
+      json: {
+        items: [
+          { number: 4, definition: DAILY.definition, created_at: "2026-11-27T10:00:00Z", created_by: ASHA },
+          { number: 3, definition: DAILY.definition, created_at: "2026-11-27T09:00:00Z", created_by: ASHA },
+        ],
+      },
+    },
+    [`GET ${WS}/runs/run_211/tasks/extract/dbt-results`]: {
+      json: { state: "available", models_total: 1, models_failed: 0, nodes: [], repair_pass: 1, attempt: 1 },
+    },
+  });
+  const dbt = page.getByRole("heading", { name: "dbt results of extract" });
+  const output = page.getByRole("heading", { name: "Output of extract" });
+  await expect(dbt).toBeVisible();
+  await expect(output).toHaveCount(0);
+  await page.goto("/w/acme/jobs/daily_device_stats/runs/run_211?task=extract&attempt=0.1");
+  await expect(output).toBeVisible();
+  await expect(page.getByText("2 rows, 2 KiB")).toBeVisible();
+  await expect(dbt).toHaveCount(0);
+});
+
 test("rows another principal's attempt kept are refused in words", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211?task=extract", keeping(OUTPUT));
   await expect(page.getByText("2 rows, 2 KiB")).toBeVisible();

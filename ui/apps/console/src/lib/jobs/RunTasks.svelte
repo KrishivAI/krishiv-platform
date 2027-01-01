@@ -47,6 +47,14 @@
   // The order of the tasks is in the version the run started with. Without it the tasks are a list.
   const version = createQuery(() => jobVersionQuery(ws, run.job_id, run.job_version ?? 0, run.job_version != null));
   const defined = $derived(version.data?.definition.tasks ?? []);
+  // That version is the last repair's. An attempt of an earlier pass may have run another one: whether it kept its
+  // output is then the server's to say.
+  const known = $derived(
+    shown?.repair_pass === run.repair_pass || (shown?.repair_pass === 0 && run.first_job_version === run.job_version),
+  );
+  const keeps = $derived(
+    shown?.task_kind === "sql" && (!known || defined.some((d) => d.key === task?.key && d.capture_result)),
+  );
   const graph = $derived(
     runGraph(defined, tasks, over, (a) => (a.started_at ? span(a.started_at, a.ended_at) : undefined)),
   );
@@ -180,7 +188,7 @@
             {/key}
           {/snippet}
         </Lazy>
-        {#if shown.ended_at && defined.find((d) => d.key === task.key)?.capture_result}
+        {#if shown.ended_at && keeps}
           <Lazy load={output} loading={Loading}>
             {#snippet children(RunOutput)}
               {#key `${of.task} ${of.pass}.${of.attempt}`}

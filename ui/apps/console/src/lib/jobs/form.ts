@@ -203,7 +203,7 @@ export function definitionOf(v: JobFormValues): JobDefinition {
       ...(t.kind === "sql" && t.saved?.capture_result ? { capture_result: true } : {}),
       retries: whole(t.retries, 0) ?? 0,
       retry_backoff_seconds: whole(t.backoff, 0) ?? DEFAULT_BACKOFF,
-      timeout_seconds: t.timeoutMin.trim() === "" ? null : (seconds(t.timeoutMin) ?? null),
+      timeout_seconds: seconds(t.timeoutMin) ?? null,
     })),
     triggers: v.triggers.map((t) => ({
       kind: "cron",
@@ -212,15 +212,15 @@ export function definitionOf(v: JobFormValues): JobDefinition {
       overlap: t.overlap,
     })),
     parameters,
-    timeout_seconds: v.timeoutMin.trim() === "" ? null : (seconds(v.timeoutMin) ?? null),
-    compute: v.compute.trim() === "" ? "auto" : v.compute.trim(),
+    timeout_seconds: seconds(v.timeoutMin) ?? null,
+    compute: v.compute.trim() || "auto",
   };
 }
 
 const KEY = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** A folder of a volume; the server says what else is wrong with it. */
-const DBT_PROJECT = /^(\/Volumes(\/[^/]+){3}|vol:\/\/.)/;
+const DBT_PROJECT = /^(\/Volumes(\/[^/]+){3}|vol:\/\/[^./]+(\.[^./]+){2})(\/|$)/;
 
 /** `auto`, `shared:<name>` or `job:<size>`, as the server's `compute_ok` reads it. */
 const COMPUTE = /^(auto|(shared|job):.+)$/s;
