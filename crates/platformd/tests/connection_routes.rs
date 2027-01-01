@@ -715,6 +715,12 @@ async fn the_kinds_and_their_manifests_are_shown() -> TestResult {
     }
     assert_eq!(shown.body["secrets"][0]["name"], "password");
 
+    let lake = w.get(w.other, "connectors/iceberg_rest/manifest").await?;
+    assert_eq!(lake.status, 200, "{}", lake.body);
+    assert!(items.iter().any(|kind| kind["kind"] == "iceberg_rest"));
+    assert_eq!(lake.body["modes"], json!([]));
+    assert_eq!(lake.body["secrets"][0]["name"], "credential");
+
     let absent = w.get(w.other, "connectors/oracle/manifest").await?;
     assert_eq!(absent.status, 404, "{}", absent.body);
     Ok(())

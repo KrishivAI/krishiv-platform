@@ -30,6 +30,8 @@ use platformd::root_key::{RootKeyFiles, RootKeys};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
+#[path = "test_route/iceberg.rs"]
+mod iceberg;
 #[path = "test_route/listing.rs"]
 mod listing;
 
