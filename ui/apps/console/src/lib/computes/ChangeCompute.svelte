@@ -24,6 +24,10 @@
   const client = useQueryClient();
   const sizes = createQuery(() => computeSizesQuery(ws));
 
+  // The window is for this one compute, not for its name: a deleted compute's name can be taken again.
+  // svelte-ignore state_referenced_locally
+  const id = compute.id;
+  let replaced = $state(false);
   // The compute as this window last read it: the list goes on being read behind it.
   // svelte-ignore state_referenced_locally
   let base = $state.raw(compute);
@@ -51,6 +55,10 @@
   /** Goes on from the compute as it is now: what the person left alone follows it. False when somebody else changed what
    *  the person changed too, who then has to look at it again. */
   function goOnFrom(fresh: Compute): boolean {
+    if (fresh.id !== id) {
+      replaced = true;
+      return false;
+    }
     const both: typeof theirs = {};
     if (size === seen.size) size = fresh.size;
     else if (fresh.size !== seen.size && fresh.size !== size) both.size = m.changedBoth({ value: fresh.size });
@@ -80,14 +88,13 @@
   const save = createMutation(() => ({
     mutationFn: async () => {
       theirs = {};
+      replaced = false;
       step = "idle";
-      const withIdle = idle !== seen.idle;
-      if (withIdle && !(await saveIdle())) return false;
+      // Read first: a resize names no version, and the version alone does not tell another compute of this name apart.
+      if (!(await readAgain())) return false;
+      if (idle !== seen.idle && !(await saveIdle())) return false;
       if (size === seen.size) return true;
       step = "size";
-      // A resize names no version: what this window knows may be old.
-      if (!withIdle && !(await readAgain())) return false;
-      if (size === seen.size) return true;
       await api.POST("/api/v1/w/{ws}/computes/{compute}:resize", {
         params: { path: { ws, compute: base.name } },
         body: { size },
@@ -106,7 +113,9 @@
 </script>
 
 {#snippet notice()}
-  {#if save.isError && !sizeError}
+  {#if replaced}
+    <p role="alert">{m.replaced()}</p>
+  {:else if save.isError && !sizeError}
     <ErrorState error={save.error} title={step === "size" ? m.sizeFailed() : m.changeFailed()} />
   {/if}
 {/snippet}
@@ -126,9 +135,9 @@
   {:else if sizes.isError && !sizes.data}
     <ErrorState read error={sizes.error} onRetry={() => void sizes.refetch()} />
   {:else}
-    <SizeRows sizes={usable} bind:value={size} error={sizeError ?? theirs.size} />
+    <SizeRows sizes={usable} bind:value={size} error={sizeError ?? theirs.size} disabled={save.isPending} />
     {#if live && size !== base.size}<p class="muted" role="status">{m.restarts()}</p>{/if}
   {/if}
-  <IdleSelect bind:value={idle} other={base.idle_timeout} error={theirs.idle} />
+  <IdleSelect bind:value={idle} other={base.idle_timeout} error={theirs.idle} disabled={save.isPending} />
   <p><a href={resolve("/(app)/w/[ws]/computes/[compute]/edit", { ws, compute: compute.name })}>{m.more()}</a></p>
 </FormDialog>
