@@ -37,6 +37,10 @@ use krishiv_platform_types::AdminTrust;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
+mod waits;
+
+pub use waits::{START_WAITING, USER_TAKEN};
+
 use crate::ParseError;
 use crate::auto::Auto;
 use crate::backend::{BackendRef, ClientEndpoints};
