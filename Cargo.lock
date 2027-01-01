@@ -4289,6 +4289,7 @@ dependencies = [
  "krishiv-platform-identity",
  "krishiv-platform-jobs",
  "krishiv-platform-kernel-relay",
+ "krishiv-platform-loads",
  "krishiv-platform-mail",
  "krishiv-platform-mcp",
  "krishiv-platform-notebooks",
