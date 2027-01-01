@@ -35,6 +35,10 @@ pub struct RunRequest {
     /// Seconds to wait for the statement to end before answering, 0 to 30 (default 10).
     #[serde(default)]
     pub wait_timeout: Option<u32>,
+    /// The caller's running notebook session on the compute: statements naming it share one engine session, so
+    /// `USE`, `SET` and temporary views last between them.
+    #[serde(default)]
+    pub notebook_session_id: Option<String>,
 }
 
 impl std::fmt::Debug for RunRequest {
@@ -50,6 +54,7 @@ impl std::fmt::Debug for RunRequest {
                 &self.positional_parameters.as_ref().map(Vec::len),
             )
             .field("wait_timeout", &self.wait_timeout)
+            .field("notebook_session_id", &self.notebook_session_id)
             .finish()
     }
 }

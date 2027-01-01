@@ -66,7 +66,8 @@ use std::time::Duration;
 
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_engine_client::{
-    CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, SessionMode, TlsMaterial,
+    CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState, Release, SessionMode,
+    TlsMaterial,
 };
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_types::log::Cause;
@@ -78,6 +79,7 @@ use super::engine::{
     CancelAnswer, EngineFailure, NoAnswer, Page, PageLimits, PageRead, Progress, StatementEngine,
     StatementSigner, Submission, Submitted, Target, own_task,
 };
+use super::kept::is_kept;
 use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
@@ -359,6 +361,14 @@ impl OwnedIds {
             observed: None,
         }
     }
+
+    /// [`Self::ids`] in the session the engine calls `observed`, when the statement's session is kept.
+    fn observed<'a>(&'a self, observed: Option<&'a str>) -> Ids<'a> {
+        Ids {
+            observed,
+            ..self.ids()
+        }
+    }
 }
 
 /// The client of `address`: the cached one while the TLS material is the same, else a new one. A client unused for
@@ -503,17 +513,28 @@ impl ConnectEngine {
         }
     }
 
-    async fn submit_inner(&self, submission: &Submission) -> Result<Submitted, NoAnswer> {
+    /// `kept`: the engine's id of the kept session, and whether to set the submission's position.
+    async fn submit_inner(
+        &self,
+        submission: &Submission,
+        kept: Option<(&str, bool)>,
+    ) -> Result<Submitted, NoAnswer> {
         let target = &submission.target;
         let client = self.client(target)?;
         let owned = self.owned(target);
-        if let Some(position) =
-            position(submission.catalog.as_deref(), submission.schema.as_deref())
+        let observed = kept.map(|(server_id, _)| server_id);
+        if kept.is_none_or(|(_, moves)| moves)
+            && let Some(position) =
+                position(submission.catalog.as_deref(), submission.schema.as_deref())
         {
             let own = owned.with_operation(Uuid::now_v7());
             let answered = match &position {
-                Position::Sql(sql) => client.execute_sql(own.ids(), sql, false).await,
-                Position::Catalog(name) => client.set_current_catalog(own.ids(), name).await,
+                Position::Sql(sql) => client.execute_sql(own.observed(observed), sql, false).await,
+                Position::Catalog(name) => {
+                    client
+                        .set_current_catalog(own.observed(observed), name)
+                        .await
+                }
             };
             let drained = match answered {
                 Ok(mut stream) => loop {
@@ -551,7 +572,7 @@ impl ConnectEngine {
         let sent = async {
             let (text, parameters) = (&submission.text, &submission.parameters);
             let mut stream = client
-                .execute_sql_with(owned.ids(), text, parameters, true)
+                .execute_sql_with(owned.observed(observed), text, parameters, true)
                 .await?;
             Ok(stream.message().await.map(|_| ())?)
         };
@@ -989,7 +1010,33 @@ impl StatementEngine for ConnectEngine {
         submission: &'a Submission,
     ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
         let (engine, submission) = (self.clone(), submission.clone());
-        own_task(async move { engine.submit_inner(&submission).await })
+        own_task(async move { engine.submit_inner(&submission, None).await })
+    }
+
+    fn open_kept<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<String, NoAnswer>> {
+        let (engine, target) = (self.clone(), target.clone());
+        own_task(async move {
+            let client = engine.client(&target)?;
+            client
+                .open_session(engine.owned(&target).ids())
+                .await
+                .map_err(no_answer)
+        })
+    }
+
+    fn submit_kept<'a>(
+        &'a self,
+        submission: &'a Submission,
+        server_id: &'a str,
+        moves: bool,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        let (engine, submission) = (self.clone(), submission.clone());
+        let server_id = server_id.to_owned();
+        own_task(async move {
+            engine
+                .submit_inner(&submission, Some((&server_id, moves)))
+                .await
+        })
     }
 
     fn submit_load<'a>(
@@ -1025,8 +1072,13 @@ impl StatementEngine for ConnectEngine {
             let Ok(client) = self.client(target) else {
                 return;
             };
-            // Not answered: the engine frees the idle session itself.
-            let _ = client.release_session(self.owned(target).ids()).await;
+            // Not answered: the engine frees the idle operation or session itself.
+            let owned = self.owned(target);
+            if is_kept(target.session_id) {
+                let _ = client.release(owned.ids(), Release::All).await;
+            } else {
+                let _ = client.release_session(owned.ids()).await;
+            }
         })
     }
 

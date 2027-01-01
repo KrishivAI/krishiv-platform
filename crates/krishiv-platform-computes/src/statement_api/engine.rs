@@ -325,6 +325,22 @@ pub trait StatementEngine: Send + Sync {
         submission: &'a Submission,
     ) -> BoxFuture<'a, Result<Submitted, NoAnswer>>;
 
+    /// Opens, or finds, the kept session `target` names and answers the engine's own id of it.
+    fn open_kept<'a>(&'a self, _target: &'a Target) -> BoxFuture<'a, Result<String, NoAnswer>> {
+        Box::pin(async { Err(NoAnswer("this engine keeps no sessions".into())) })
+    }
+
+    /// [`Self::submit`] in an opened kept session, which the engine refuses if it is no longer `server_id`. The
+    /// submission's position is set only when `moves`.
+    fn submit_kept<'a>(
+        &'a self,
+        submission: &'a Submission,
+        _server_id: &'a str,
+        _moves: bool,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        self.submit(submission)
+    }
+
     /// Opens (or finds) `target`'s session, a table load's ([`SessionMode::Load`] of the plan's step), and submits
     /// the load under `target.operation_id`. As [`Self::submit`], not bounded by its caller.
     fn submit_load<'a>(

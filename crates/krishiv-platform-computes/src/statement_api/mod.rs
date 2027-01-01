@@ -40,6 +40,7 @@ mod cursor;
 mod definite;
 mod engine;
 mod housekeeping;
+mod kept;
 mod load;
 mod mcp;
 mod one_query;

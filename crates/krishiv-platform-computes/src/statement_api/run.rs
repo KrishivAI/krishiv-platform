@@ -14,11 +14,14 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
 use krishiv_platform_api::{ApiJson, Caller, CapScope, HttpError, TokenCap};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, HiddenObject, NotebookSessionId, PlatformId,
+};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::engine::{ActAs, CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
+use super::kept;
 use super::load::LoadPlace;
 use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
@@ -54,6 +57,13 @@ pub(super) async fn run(
         return Err(invalid("The statement's text is empty."));
     }
     let parameters = params::parse(request.wire_parameters().map_err(invalid)?).map_err(invalid)?;
+    let notebook_session = request
+        .notebook_session_id
+        .as_deref()
+        .map(str::parse::<NotebookSessionId>)
+        .transpose()
+        .map_err(|e| invalid(e.to_string()))?
+        .map(|id| id.as_uuid());
     let key = idempotency_key(&headers)?;
 
     let compute = allowed(&api, &caller, &recorder, workspace_id, &request.compute).await?;
@@ -70,6 +80,7 @@ pub(super) async fn run(
             schema: request.schema,
             parameters,
             only_reads,
+            notebook_session,
         },
     )
     .await?;
@@ -176,6 +187,8 @@ pub(super) struct NewRun {
     pub(super) parameters: Parameters,
     /// Whether it only reads, whatever its owner may: its session is then never one that writes.
     pub(super) only_reads: bool,
+    /// The caller's notebook session, whose cells share one engine session ([`kept`]).
+    pub(super) notebook_session: Option<Uuid>,
 }
 
 /// Commits the statement's row and hands its submit to a task of its own; the row, or the gate's refusal.
@@ -188,12 +201,21 @@ pub(super) async fn begin(
     let (workspace_id, compute_id) = (owner.workspace_id, allowed.id);
     // The row first, so a repeat finds it; the gate's refusal then ends it with the refusal's class, which a
     // repeat answers.
+    let session_id = match run.notebook_session {
+        None => Uuid::now_v7(),
+        Some(notebook) => kept::session_of(&api.store, owner, notebook, compute_id)
+            .await
+            .map_err(store_internal)?
+            .ok_or_else(|| {
+                invalid("This notebook has no running session on this compute. Start its session again.")
+            })?,
+    };
     let now = api.clock.now();
     let new = NewStatement {
         id: Uuid::now_v7(),
         origin: Origin::Console,
         compute_id,
-        session_id: Uuid::now_v7(),
+        session_id,
         operation_id: Uuid::now_v7(),
         idempotency_key: run.key,
         request_hash: run.request_hash,
@@ -353,6 +375,9 @@ fn request_hash(request: &RunRequest, compute_id: Uuid, only_reads: bool) -> [u8
         if only_reads {
             map.insert("only_reads".to_owned(), serde_json::Value::Bool(true));
         }
+        if let Some(notebook) = &request.notebook_session_id {
+            map.insert("notebook_session_id".to_owned(), notebook.clone().into());
+        }
         if let Some(named) = request.parameters.as_ref().filter(|p| !p.is_empty()) {
             map.insert(
                 "parameters".to_owned(),
@@ -475,6 +500,7 @@ impl Task {
                         engine_handle: self.row.engine_handle.clone(),
                         act_as: ActAs::on(act_as_statement, self.row.id, self.row.created_at),
                     };
+                    kept::prefer_member(&self.api, &self.owner, &mut target).await;
                     // Before `mode`, which opens the new statement's session.
                     self.make_room(&target, act_as_statement).await;
                     if let Some(mode) = self.mode(&target).await {
@@ -604,7 +630,7 @@ impl Task {
         };
         // Not bounded: this task outlives its request, and an answer later than [`SUBMIT_CALL`] (an analysis against a
         // slow catalog) still says how the row goes on. A row that moved on meanwhile is guarded below.
-        let answer = api.engine.submit(&submission).await;
+        let answer = kept::submit(api, owner, &submission).await;
         let now = api.clock.now();
         match answer {
             Ok(Submitted::Accepted { engine_handle }) => {
