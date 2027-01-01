@@ -20,7 +20,7 @@ use krishiv_platform_computes::backend::MemberId;
 use krishiv_platform_computes::local::server_name;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
-    self, ConnectEngine, RefusalRecord, RunDecision, StatementAccess, StatementApi,
+    self, ConnectEngine, RefusalRecord, RestsOn, RunDecision, StatementAccess, StatementApi,
 };
 use krishiv_platform_dashboards::alert_routes::mount_alerts;
 use krishiv_platform_dashboards::evaluator::AlertEvaluator;
@@ -95,6 +95,16 @@ impl StatementAccess for Allow {
         _record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
         Box::pin(async { Ok(RunDecision::Allowed { may_write: false }) })
+    }
+
+    fn still_rests<'a>(
+        &'a self,
+        _owner: &'a krishiv_platform_computes::statements::Owner,
+        _compute_id: Uuid,
+        _rests: &'a RestsOn,
+        _record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+        Box::pin(async { Ok(None) })
     }
 
     fn record_hidden<'a>(

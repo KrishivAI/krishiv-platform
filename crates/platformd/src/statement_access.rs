@@ -50,8 +50,9 @@
 //!
 //! **Uncached** *(mine)*: a statement is one decision, read now; neither an allowed nor a refused answer is
 //! kept, so a revoke holds from the next statement. A statement that waited for its compute is decided again when the
-//! compute serves ([`StatementAccess::run_again`]), before it is submitted. The replica's 5-second cache
-//! ([`krishiv_platform_access::cache::Cache`]) needs the outbox subscription that `serve` does not make yet.
+//! compute serves ([`StatementAccess::run_again`]), before it is submitted, and so is what its request rested on: its
+//! token, an agent's settings, a load's volume ([`StatementAccess::still_rests`], `rests`). The replica's 5-second
+//! cache ([`krishiv_platform_access::cache::Cache`]) needs the outbox subscription that `serve` does not make yet.
 //!
 //! **Outside causes**, as the compute routes' (CM-T11): an open install has no plan, spending cap or quota and no
 //! organization certificate rows (cloud), so those causes never hold; the operations organization is read again
@@ -77,7 +78,7 @@ use krishiv_platform_catalog::names;
 use krishiv_platform_computes::compute_api::StatementsUnavailable;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
-    RUN_ACTION, RefusalRecord, RunDecision, StatementAccess,
+    RUN_ACTION, RefusalRecord, RestsOn, RunDecision, StatementAccess,
 };
 use krishiv_platform_computes::statement_token::{capability, unavailable};
 use krishiv_platform_computes::statements::{Owner, compute_named};
@@ -92,14 +93,21 @@ use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId, WorkspaceId,
+    ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId, VolumeId, WorkspaceId,
 };
 use uuid::Uuid;
 
 use crate::run_as::compute_owner;
 
+mod rests;
+
+pub(crate) use rests::{DESCRIBE_TABLE, EXPLAIN};
+
 /// The privilege a refused run lacked.
 const RUN_PRIVILEGE: &str = "RUN";
+
+/// The privilege a load lacked on the volume it reads.
+const READ_PRIVILEGE: &str = "READ";
 
 /// The right on the workspace whose holder's statements may write.
 const MAY_WRITE: Verb = Verb::Create(Kind::Catalog);
@@ -498,6 +506,11 @@ enum Refused {
     Compute(Uuid),
     /// No compute yet: the workspace's computes at large ([`DecisionStatements::runs_in`]).
     Workspace(Uuid),
+    /// The volume whose file a load on the compute would read.
+    Source {
+        volume: Uuid,
+        compute: Uuid,
+    },
 }
 
 /// Counts the refusal and, unless its key's cap is reached this minute, writes its `denied` record, in `tx`
@@ -519,9 +532,20 @@ async fn record_denial(
     let (principal, kind) = principal_party(tx, principal_id)
         .await
         .map_err(|e| unrecorded_answer(&e))?;
-    let (object_kind, object_id) = match object {
-        Refused::Compute(id) => ("compute", ComputeId::from_uuid(id).to_string()),
-        Refused::Workspace(id) => ("workspace", WorkspaceId::from_uuid(id).to_string()),
+    let (object_kind, object_id, privilege, compute) = match object {
+        Refused::Compute(id) => {
+            let id = ComputeId::from_uuid(id).to_string();
+            ("compute", id.clone(), RUN_PRIVILEGE, Some(id))
+        }
+        Refused::Workspace(id) => {
+            let id = WorkspaceId::from_uuid(id).to_string();
+            ("workspace", id, RUN_PRIVILEGE, None)
+        }
+        Refused::Source { volume, compute } => {
+            let id = VolumeId::from_uuid(volume).to_string();
+            let compute = ComputeId::from_uuid(compute).to_string();
+            ("volume", id, READ_PRIVILEGE, Some(compute))
+        }
     };
     let id = Uuid::now_v7();
     let denial = Denial::Data {
@@ -557,10 +581,8 @@ async fn record_denial(
         id: Some(&object_id),
         name: None,
     });
-    record.privilege = Some(RUN_PRIVILEGE);
-    if let Refused::Compute(_) = object {
-        record.compute_id = Some(&object_id);
-    }
+    record.privilege = Some(privilege);
+    record.compute_id = compute.as_deref();
     recorder.fill(&mut record);
     let fingerprint = asked
         .and_then(|asked| asked.program_sha256)
@@ -708,6 +730,16 @@ impl StatementAccess for DecisionStatements {
                 Box::pin(self.decide_unrecorded(org, principal, workspace, compute_id))
             }
         }
+    }
+
+    fn still_rests<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+        rests: &'a RestsOn,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+        Box::pin(self.refused_since(owner, compute_id, rests, record))
     }
 
     fn outside(&self, org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {

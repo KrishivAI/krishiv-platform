@@ -1127,7 +1127,7 @@ impl NotRun {
                 "too many computes wait to start: the statement did not run; send it again later with a new Idempotency-Key"
             }
             Self::NotAllowed => {
-                "you may not run statements on this compute any more: the statement did not run"
+                "the right to run it ended while it waited for the compute: the statement did not run"
             }
             Self::MayNotWrite => {
                 "you may not write to tables in this workspace any more: the statement did not run"

@@ -16,9 +16,9 @@ use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId};
 use uuid::Uuid;
 
-use super::StatementApi;
 use super::read::{Cancels, cancel_row, follow, live_row, not_succeeded, place, release};
 use super::run::{RunText, go_on};
+use super::{RestsOn, StatementApi};
 use crate::home::DEFAULT_COMPUTE;
 use crate::statements::{self, EXPIRED, NewStatement, Origin, Owner, StatementState};
 
@@ -70,6 +70,8 @@ impl StatementApi {
             parameters: s.statement.parameters,
             may_write: false,
             only_running: false,
+            // Its owner's rights alone: no request asked for it.
+            rests: RestsOn::default(),
         };
         go_on(self, &owner, outside, &row, run, self.clock.now()).await
     }

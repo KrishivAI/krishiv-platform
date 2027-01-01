@@ -9,12 +9,13 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Timestamp;
+use krishiv_platform_api::CallerToken;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
     ActAs, CancelAnswer, Column, EngineFailure, LoadEnd, NoAnswer, Page, PageLimits, PageRead,
-    Progress, RefusalRecord, ResultTypes, RunDecision, StatementAccess, StatementApi,
+    Progress, RefusalRecord, RestsOn, ResultTypes, RunDecision, StatementAccess, StatementApi,
     StatementEngine, Submission, Submitted, TableLoad, Target, load_page, run_load,
 };
 use krishiv_platform_computes::statements::{
@@ -27,7 +28,7 @@ use krishiv_platform_engine_client::load::{
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::rights_session;
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, TokenId};
 use serde_json::json;
 use uuid::Uuid;
 
@@ -140,14 +141,32 @@ impl StatementEngine for Engine {
 }
 
 /// The runner is given a decided load, so it only asks again, once a member serves: for this.
-struct Access(Mutex<RunDecision>);
+struct Access {
+    decision: Mutex<RunDecision>,
+    rests: Rests,
+}
+
+fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What a request rested on, and whether it still holds: the answer when it ended, and each time it was asked.
+#[derive(Default)]
+struct Rests {
+    ended: Mutex<Option<ErrorCode>>,
+    asked: Mutex<Vec<(RestsOn, RefusalRecord)>>,
+}
+
+impl Rests {
+    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<ApiError> {
+        held(&self.asked).push((rests.clone(), record));
+        held(&self.ended).map(|code| ApiError::new(code, "ended"))
+    }
+}
 
 impl Access {
     fn now(&self, decision: RunDecision) {
-        *self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = decision;
+        *held(&self.decision) = decision;
     }
 }
 
@@ -182,12 +201,19 @@ impl StatementAccess for Access {
         _compute_id: Uuid,
         _record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
-        let decision = self
-            .0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
+        let decision = held(&self.decision).clone();
         Box::pin(async move { Ok(decision) })
+    }
+
+    fn still_rests<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        rests: &'a RestsOn,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+        let ended = self.rests.still(rests, record);
+        Box::pin(async move { Ok(ended) })
     }
 
     fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
@@ -223,7 +249,10 @@ impl World {
         let clock = Arc::new(ManualClock::at(Timestamp::from_microsecond(
             Timestamp::now().as_microsecond(),
         )?));
-        let access = Arc::new(Access(Mutex::new(RunDecision::Allowed { may_write: true })));
+        let access = Arc::new(Access {
+            decision: Mutex::new(RunDecision::Allowed { may_write: true }),
+            rests: Rests::default(),
+        });
         let mut api = StatementApi::new(db.store.clone(), access.clone(), engine.clone(), clock);
         api.start_poll = Duration::from_millis(20);
         api.row_poll = Duration::from_millis(20);
@@ -309,6 +338,7 @@ impl World {
             request_hash: [7; 32],
             start_time: AMPLE,
             time: AMPLE,
+            rests: RestsOn::default(),
         }
     }
 
@@ -670,6 +700,45 @@ async fn a_load_that_waited_is_submitted_with_the_rights_of_that_time() -> TestR
         let marks = [before, stored].map(rights_session::mark);
         assert!(marks.iter().all(Option::is_some), "{label}");
         assert_eq!(marks[0] != marks[1], change, "{label}");
+    }
+    Ok(())
+}
+
+/// What the load rests on is read again too: when the token or the right to read the volume ended, nothing is sent.
+#[tokio::test]
+async fn a_load_whose_token_or_volume_ended_while_it_waited_did_not_run() -> TestResult {
+    for (label, ended) in [("load27", Some(ErrorCode::NotFound)), ("load28", None)] {
+        let w = World::new(label, vec![DONE]).await?;
+        let rests = RestsOn {
+            token: Some(CallerToken(TokenId::from_uuid(Uuid::from_u128(5)))),
+            volume: Some(Uuid::from_u128(6)),
+            agent: None,
+        };
+        let load = TableLoad {
+            rests: rests.clone(),
+            ..w.load(append()?)
+        };
+        let meanwhile = async {
+            *held(&w.access.rests.ended) = ended;
+            Ok(())
+        };
+        let end = after_a_wait(&w, load, meanwhile).await?;
+        assert_eq!(
+            *held(&w.access.rests.asked),
+            [(rests, RefusalRecord::Decision)],
+            "{label}"
+        );
+        if ended.is_none() {
+            assert!(matches!(end, LoadEnd::Succeeded { .. }), "{end:?}");
+            continue;
+        }
+        assert!(!matches!(end, LoadEnd::Succeeded { .. }), "{end:?}");
+        assert!(w.engine.script().loads.is_empty());
+        let (state, stored, member) = w.row().await?;
+        assert_eq!(
+            (state.as_str(), stored, member),
+            ("failed", class(RUN_REFUSED), None)
+        );
     }
     Ok(())
 }

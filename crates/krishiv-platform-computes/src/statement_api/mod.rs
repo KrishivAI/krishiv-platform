@@ -67,8 +67,8 @@ use axum::extract::rejection::PathRejection;
 use axum::{Extension, extract::Path};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
-    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, QueryKind, QueryParam,
-    RouteEntry,
+    ApiRouter, Audit, Caller, CallerToken, Credential, HttpError, Method, MountError, QueryKind,
+    QueryParam, RouteEntry,
     openapi::{Answer, Doc, schema},
     store_cause,
 };
@@ -176,6 +176,37 @@ pub enum RefusalRecord {
     Caller,
 }
 
+/// What a statement or a load was allowed by besides its owner's `RUN`, as its request had it. All of it can end while
+/// the compute starts ([`StatementAccess::still_rests`]). The default names nothing, as for a signed-in person's query.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RestsOn {
+    /// The API token the request came with.
+    pub token: Option<CallerToken>,
+    /// The agent's call that the statement answers.
+    pub agent: Option<AgentCall>,
+    /// The volume whose file a load reads.
+    pub volume: Option<Uuid>,
+}
+
+impl RestsOn {
+    /// Whether there is nothing to ask again.
+    #[must_use]
+    pub const fn is_nothing(&self) -> bool {
+        self.token.is_none() && self.agent.is_none() && self.volume.is_none()
+    }
+}
+
+/// The tool call of an agent that a statement answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCall {
+    /// The `jti` of the agent's token.
+    pub jti: String,
+    /// The client the token was given to.
+    pub client_id: String,
+    /// The tool's name.
+    pub tool: &'static str,
+}
+
 /// What the statement routes ask outside the compute manager: the decision function (identity's, a module crate
 /// this one never depends on), the catalog's name key, and the start gate's outside causes. `platformd` implements
 /// it; the tests over a fixed list.
@@ -215,6 +246,17 @@ pub trait StatementAccess: Send + Sync {
         compute_id: Uuid,
         record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
+
+    /// Whether what the request was allowed by besides `RUN` still holds, for a statement or a load that waited for its
+    /// compute: `None` when it does, else the refusal to answer. With [`RefusalRecord::Decision`] the refusal has been
+    /// recorded; when it cannot be, the answer is an `unavailable` error.
+    fn still_rests<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+        rests: &'a RestsOn,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>>;
 
     /// The start gate's outside causes for the organization: the admin run state, the
     /// certificate, the operations workspace.

@@ -31,15 +31,15 @@ use krishiv_platform_api::statement_start::{
 };
 use krishiv_platform_api::task_session::{OpenAnswer, TaskSession, TaskSessions as _};
 use krishiv_platform_api::{
-    ApiRouter, Caller, CapScope, FrameConfig, Listener, RouteEntry, RouteTable, TokenCap,
-    TraceContext, trace,
+    ApiRouter, Caller, CallerToken, CapScope, FrameConfig, Listener, RouteEntry, RouteTable,
+    TokenCap, TraceContext, trace,
 };
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
     self, CancelAnswer, Column, ConnectEngine, ConnectSessions, EngineFailure, KEEP_EVERY,
     NO_COLUMNS, NOT_FINISHED, NoAnswer, PAGE_GONE, Page, PageLimits, PageRead, Progress,
-    RefusalRecord, ResultTypes, RunDecision, START_GONE, StatementAccess, StatementApi,
+    RefusalRecord, RestsOn, ResultTypes, RunDecision, START_GONE, StatementAccess, StatementApi,
     StatementEngine, Submission, Submitted, TOO_LARGE, TYPE_NOT_SHOWN, Target,
 };
 use krishiv_platform_computes::statements::{
@@ -55,7 +55,7 @@ use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::Clock as _;
 use krishiv_platform_types::{
-    ApiError, ComputeId, PlatformId, StatementId, SupportId, WorkspaceId,
+    ApiError, ComputeId, ErrorCode, PlatformId, StatementId, SupportId, TokenId, WorkspaceId,
 };
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -267,23 +267,39 @@ impl AccessCheck for Gate {
 
 /// `RUN` by compute: absent means allowed.
 #[derive(Default)]
-struct Access(Mutex<HashMap<Uuid, RunDecision>>);
+struct Access {
+    decisions: Mutex<HashMap<Uuid, RunDecision>>,
+    rests: Rests,
+}
+
+fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// What a request rested on, and whether it still holds: the answer when it ended, and each time it was asked.
+#[derive(Default)]
+struct Rests {
+    ended: Mutex<Option<ErrorCode>>,
+    asked: Mutex<Vec<(RestsOn, RefusalRecord)>>,
+}
+
+impl Rests {
+    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<ApiError> {
+        held(&self.asked).push((rests.clone(), record));
+        held(&self.ended).map(|code| ApiError::new(code, "ended"))
+    }
+}
 
 impl Access {
     fn decided(&self, compute_id: Uuid) -> RunDecision {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+        held(&self.decisions)
             .get(&compute_id)
             .cloned()
             .unwrap_or(RunDecision::Allowed { may_write: false })
     }
 
     fn now(&self, compute_id: Uuid, decision: RunDecision) {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(compute_id, decision);
+        held(&self.decisions).insert(compute_id, decision);
     }
 }
 
@@ -309,6 +325,17 @@ impl StatementAccess for Access {
         _record: RefusalRecord,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
         Box::pin(async move { Ok(self.decided(compute_id)) })
+    }
+
+    fn still_rests<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        rests: &'a RestsOn,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+        let ended = self.rests.still(rests, record);
+        Box::pin(async move { Ok(ended) })
     }
 
     fn record_hidden<'a>(
@@ -371,6 +398,10 @@ async fn authenticate(mut request: Request, next: Next) -> Response {
             scope,
             workspaces: Vec::new().into(),
         });
+    }
+    if let Some(token) = header_id(&request, "x-test-token") {
+        let token = CallerToken(TokenId::from_uuid(token));
+        request.extensions_mut().insert(token);
     }
     next.run(request).await
 }
@@ -1638,6 +1669,52 @@ async fn a_statement_whose_owner_may_not_run_any_more_when_the_compute_serves_di
         let (_, member_id, ..) = w.stored(&id).await?;
         assert_eq!(member_id, None, "{label}");
         assert!(w.engine.script().submitted.is_empty(), "{label}");
+    }
+    Ok(())
+}
+
+/// The API token a statement came with is read again too: once it ended, the statement is sent to nobody. A statement
+/// of a signed-in person names nothing to read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_whose_token_ended_while_the_compute_started_did_not_run() -> TestResult {
+    let token = Uuid::from_u128(5);
+    for (label, sent, ended, state) in [
+        ("stmttokend", Some(token), true, "failed"),
+        ("stmttoklive", Some(token), false, "running"),
+        ("stmttoknone", None, true, "running"),
+    ] {
+        let w = World::new(label).await?;
+        w.engine.script().progress = Some(Progress::Running);
+        let mut request = Request::post(format!("/api/v1/w/{}/statements", w.ws()))
+            .header("x-test-org", w.key.org_id.to_string())
+            .header("x-test-principal", w.principal.to_string())
+            .header(header::CONTENT_TYPE, "application/json");
+        if let Some(token) = sent {
+            request = request.header("x-test-token", token.to_string());
+        }
+        let request = request.body(Body::from(select("SELECT 1").to_string()))?;
+        let response = w.app.clone().oneshot(request).await?;
+        assert_eq!(response.status(), StatusCode::OK, "{label}");
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await?;
+        let id = id_of(&serde_json::from_slice(&body)?)?;
+        *held(&w.access.rests.ended) = ended.then_some(ErrorCode::Unauthenticated);
+        serving(&w).await?;
+        let body = w.state_until(&id, |b| b["state"] == state).await?;
+        let refused = state == "failed";
+        assert_eq!(w.engine.script().submitted.is_empty(), refused, "{label}");
+        if refused {
+            assert_eq!(class_of(&body), Some(RUN_REFUSED), "{body}");
+            w.tasks_ended().await?;
+        }
+        let named = sent.map(|token| {
+            let rests = RestsOn {
+                token: Some(CallerToken(TokenId::from_uuid(token))),
+                ..RestsOn::default()
+            };
+            (rests, RefusalRecord::Decision)
+        });
+        let asked = held(&w.access.rests.asked).clone();
+        assert_eq!(asked, Vec::from_iter(named), "{label}");
     }
     Ok(())
 }

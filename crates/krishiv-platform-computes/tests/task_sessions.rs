@@ -16,7 +16,7 @@ use krishiv_platform_api::task_session::{
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
     ConnectEngine, ConnectSessions, ENGINE_NOT_READ_ONLY, GraphAnswer, GraphText, KEEP_EVERY,
-    RUN_AS_NOT_ALLOWED, RefusalRecord, RunDecision, StatementAccess, TASK_COMPUTE_GONE,
+    RUN_AS_NOT_ALLOWED, RefusalRecord, RestsOn, RunDecision, StatementAccess, TASK_COMPUTE_GONE,
 };
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::proto::{OPERATION_STATE_CANCELLED, OPERATION_STATE_RUNNING};
@@ -91,6 +91,16 @@ impl StatementAccess for Access {
         let state = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let answer = state.answer.clone();
         Box::pin(async move { answer })
+    }
+
+    fn still_rests<'a>(
+        &'a self,
+        _owner: &'a krishiv_platform_computes::statements::Owner,
+        _compute_id: Uuid,
+        _rests: &'a RestsOn,
+        _record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<ApiError>, ApiError>> {
+        Box::pin(async { Ok(None) })
     }
 
     fn record_hidden<'a>(

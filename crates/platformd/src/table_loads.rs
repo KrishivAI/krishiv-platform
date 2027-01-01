@@ -23,7 +23,7 @@ use krishiv_platform_catalog::table_loads::runner::{
     Answer, EngineEnd, EngineLoad, EngineStep, LoadRunner, LoadSeat,
 };
 use krishiv_platform_computes::statement_api::{
-    LOAD_START_MAX, LoadEnd, LoadPlace, StatementApi, TableLoad, load_entries, load_place,
+    LOAD_START_MAX, LoadEnd, LoadPlace, RestsOn, StatementApi, TableLoad, load_entries, load_place,
     load_submitted, mount_load_preview, run_load,
 };
 use krishiv_platform_engine_client::load::{self, LoadPlan};
@@ -142,6 +142,10 @@ impl LoadSeat for Seat {
                 request_hash: load.request_hash,
                 start_time: Duration::min(load.start_time, LOAD_START_MAX),
                 time: load.time,
+                rests: RestsOn {
+                    volume: Some(load.volume),
+                    ..place.rests
+                },
             };
             end(run_load(&api, load).await, &file)
         })
@@ -244,6 +248,7 @@ mod tests {
     fn of(step: EngineStep) -> EngineLoad {
         EngineLoad {
             operation_id: Uuid::from_u128(7),
+            volume: Uuid::from_u128(8),
             file: "/files/.load/a".to_owned(),
             format: FileFormat::Parquet,
             step,

@@ -46,9 +46,9 @@ use super::read::release;
 use super::rows::{self, RowError};
 use super::session_mode::{ENGINE_NOT_READ_ONLY, OPERATION_CANCELED, READ_ONLY};
 use super::start_row::{
-    NotAsked, NotRenewed, ask_start, end_unsubmitted, not_run, renew, stopped_before,
+    NotAsked, NotRenewed, allowed_now, ask_start, end_unsubmitted, not_run, renew, stopped_before,
 };
-use super::{RefusalRecord, StatementApi, internal, store_internal};
+use super::{AgentCall, RefusalRecord, RestsOn, StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
 use crate::statement_history::keep_error;
@@ -73,8 +73,8 @@ const IPC_END: [u8; 8] = [0xFF, 0xFF, 0xFF, 0xFF, 0, 0, 0, 0];
 pub enum ReadFor {
     /// The platform MCP's `run_query`.
     Tool {
-        /// The token's `jti`.
-        jti: String,
+        /// The agent's call: its token and its tool.
+        call: AgentCall,
         /// The agent's client id, when a person's agent calls; `None` when the principal calls itself.
         actor: Option<String>,
     },
@@ -309,7 +309,7 @@ impl Work {
             }
         };
         if let ReadFor::Tool {
-            jti,
+            call,
             actor: Some(actor),
         } = &self.statement.read_for
             && act_as.is_none()
@@ -318,7 +318,7 @@ impl Work {
             let who = Named {
                 user_id: &user,
                 actor,
-                token_id: jti,
+                token_id: &call.jti,
             };
             let text = &self.statement.text;
             // One message waits at most, so the engine sends no faster than the rows are taken.
@@ -503,7 +503,9 @@ impl Work {
         let new = NewStatement {
             id: self.id,
             origin: match &self.statement.read_for {
-                ReadFor::Tool { jti, .. } => Origin::Mcp { jti: jti.clone() },
+                ReadFor::Tool { call, .. } => Origin::Mcp {
+                    jti: call.jti.clone(),
+                },
                 ReadFor::Lineage { .. } => Origin::Lineage,
                 ReadFor::Check => Origin::Check,
             },
@@ -528,11 +530,11 @@ impl Work {
             Err(StatementError::Store(e)) => return Err(McpRefused::store(e)),
         }
         let ((member_id, address, act_as_statement), session_id) = match &self.statement.read_for {
-            ReadFor::Tool { .. } => {
+            ReadFor::Tool { call, .. } => {
                 self.ask_start().await?;
                 (
                     self.member(answer).await?,
-                    self.still_allowed(answer).await?,
+                    self.still_allowed(answer, call).await?,
                 )
             }
             // They wait for nothing since their caller decided.
@@ -585,11 +587,24 @@ impl Work {
 
     /// The session to submit in, once the owner's rights were read again ([`renew`]). A statement that may not go on
     /// ends its row, and so does one whose time is up, or whose client hung up, when the rights are read.
-    async fn still_allowed(&self, answer: &Answer) -> Result<Uuid, McpRefused> {
+    async fn still_allowed(&self, answer: &Answer, call: &AgentCall) -> Result<Uuid, McpRefused> {
         let (owner, compute) = (&self.owner, self.compute.compute_id);
+        let rests = RestsOn {
+            agent: Some(call.clone()),
+            ..RestsOn::default()
+        };
         // The tool call has one record of its own, which says that it was refused while its client waits.
         let record = RefusalRecord::Caller;
-        match renew(&self.api, owner, compute, self.id, self.session_id, record).await {
+        let renewed = renew(
+            &self.api,
+            owner,
+            compute,
+            self.id,
+            self.session_id,
+            &rests,
+            record,
+        );
+        match renewed.await {
             Ok(_) if self.is_over(answer) => {
                 end_unsubmitted(&self.api, owner, self.id, &End::NotStarted).await;
                 Err(McpRefused::Starting)
@@ -599,7 +614,7 @@ impl Work {
                 if answer.is_closed() {
                     // The call was recorded as cancelled when its client hung up, so the decision records this.
                     let record = RefusalRecord::Decision;
-                    let _ = self.api.access.run_again(owner, compute, record).await;
+                    let _ = allowed_now(&self.api, owner, compute, &rests, record).await;
                 }
                 Err(McpRefused::api(error))
             }

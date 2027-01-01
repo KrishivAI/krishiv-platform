@@ -25,8 +25,9 @@ use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::start_row::{NotRenewed, renew};
 use super::{
-    Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RefusalRecord, RunDecision, RunRequest,
-    StatementApi, StatementBody, body, caller, internal, invalid, store_internal, wait, workspace,
+    Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RefusalRecord, RestsOn, RunDecision,
+    RunRequest, StatementApi, StatementBody, body, caller, internal, invalid, store_internal, wait,
+    workspace,
 };
 use crate::claims::ComputeKey;
 use crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED;
@@ -109,6 +110,8 @@ pub(super) struct Allowed {
     outside: Outside,
     /// The caller's statements may write.
     may_write: bool,
+    /// What else the request rests on.
+    rests: RestsOn,
 }
 
 impl Allowed {
@@ -119,6 +122,7 @@ impl Allowed {
             owner: self.owner,
             outside: self.outside,
             may_write: self.may_write,
+            rests: self.rests,
         }
     }
 }
@@ -175,6 +179,10 @@ pub(super) async fn allowed(
         owner,
         outside,
         may_write,
+        rests: RestsOn {
+            token: recorder.token(),
+            ..RestsOn::default()
+        },
     })
 }
 
@@ -253,6 +261,7 @@ pub(super) async fn begin(
         parameters: run.parameters,
         may_write: new.may_write,
         only_running: run.only_running,
+        rests: allowed.rests.clone(),
     };
     go_on(api, owner, allowed.outside, &row, text, now).await?;
     Ok(row)
@@ -270,6 +279,8 @@ pub(super) struct RunText {
     pub(super) parameters: Parameters,
     /// Whether it may write.
     pub(super) may_write: bool,
+    /// What the request rests on besides the owner's `RUN`.
+    pub(super) rests: RestsOn,
     /// Whether it is refused where it would start its compute.
     pub(super) only_running: bool,
 }
@@ -314,6 +325,7 @@ pub(super) async fn go_on(
                     parameters: run.parameters,
                     trace: trace::current(),
                     may_write: run.may_write,
+                    rests: run.rests,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -510,6 +522,8 @@ struct Task {
     /// The owner's statements may write (the decision of this request), and this one was not started as one that
     /// only reads.
     may_write: bool,
+    /// What the request rests on besides the owner's `RUN`.
+    rests: RestsOn,
     text: String,
     catalog: Option<String>,
     schema: Option<String>,
@@ -564,7 +578,16 @@ impl Task {
                     let (id, session) = (self.row.id, self.row.session_id);
                     let compute = self.compute.compute_id;
                     let record = RefusalRecord::Decision;
-                    match renew(&self.api, &self.owner, compute, id, session, record).await {
+                    let renewed = renew(
+                        &self.api,
+                        &self.owner,
+                        compute,
+                        id,
+                        session,
+                        &self.rests,
+                        record,
+                    );
+                    match renewed.await {
                         Ok(now) => {
                             target.session_id = now.session_id;
                             let may_write = self.may_write && now.may_write;
