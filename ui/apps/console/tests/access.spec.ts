@@ -471,6 +471,19 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   await expect(page.getByText(/^The end of write for data-eng was not changed\. /)).toBeVisible();
 });
 
+test("a grant's end is not set once another person is signed in", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`, overrides);
+  await page.getByRole("button", { name: "Change end of write for data-eng" }).click();
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben", name: "Ben Ito" } };
+  const asked = () => stubs.sent.filter((s) => s.path === "/api/v1/me").length;
+  const before = asked();
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect.poll(asked).toBeGreaterThan(before);
+  await page.waitForTimeout(500);
+  expect(sentTo(stubs, "POST", GRANTS_API)).toEqual([]);
+});
+
 test("an end is not set on a grant that was removed, or ended, while the dialog was open", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, `?tab=reach&object=${OBJECT}`, overrides);

@@ -3,7 +3,7 @@
 // What a form that saves something on a compute reads at the click.
 import type { QueryClient } from "@tanstack/svelte-query";
 import { workspaceIds } from "#lib/api/client.ts";
-import { toChoose } from "./only.ts";
+import { toChoose } from "./choose.ts";
 import { allComputes, usableComputesQuery } from "./queries.ts";
 
 /**

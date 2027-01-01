@@ -484,6 +484,32 @@ test("Run again starts the job with the values this run had, and links to the ne
   expect(keys[1]).toBe(keys[0]);
 });
 
+test("Run again starts nothing once another person is signed in", async ({ page }) => {
+  const overrides: Overrides = {
+    [`GET ${WS}/runs/run_211`]: { json: fullRun(211, "succeeded", { parameters: { day: "2026-11-27" } }) },
+    [`GET ${WS}/jobs/job_daily_device_stats`]: { json: DAILY },
+    [`POST ${WS}/jobs/job_daily_device_stats:run`]: { status: 202, json: fullRun(215, "queued", { ended_at: null }) },
+  };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/runs/run_211", overrides);
+  const held: (() => void)[] = [];
+  await page.route(
+    (url) => url.pathname === `${WS}/jobs/job_daily_device_stats`,
+    async (route) => {
+      await new Promise<void>((done) => held.push(done));
+      await route.fallback();
+    },
+  );
+  await page.getByRole("button", { name: "Run again" }).click();
+  await expect.poll(() => held.length).toBe(1);
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben", name: "Ben Ito" } };
+  const asked = () => stubs.sent.filter((s) => s.path === "/api/v1/me").length;
+  const before = asked();
+  held[0]!();
+  await expect.poll(asked).toBeGreaterThan(before);
+  await page.waitForTimeout(500);
+  expect(stubs.sent.filter((s) => s.path.endsWith(":run"))).toEqual([]);
+});
+
 test("Run again after a lost answer sends the same write, also when the job has dropped a parameter since", async ({
   page,
 }) => {

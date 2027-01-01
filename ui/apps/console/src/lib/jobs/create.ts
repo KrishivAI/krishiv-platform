@@ -7,9 +7,20 @@ import { addressOf, usableComputesNow } from "#lib/computes/at-save.ts";
 import { newJobCompute } from "#lib/computes/only.ts";
 import { definitionOf, type JobFormValues } from "./form.ts";
 
-/** `id` is the id of the workspace called `name` when the draft was begun. `at`: its part of the address now. */
-export async function createJob(client: QueryClient, name: string, id: string, v: JobFormValues) {
+/**
+ * `same`, taken when the draft was begun, throws once somebody else is signed in: the computes are read first, and
+ * the job would be made, and run, as that person. `id` is the id of the workspace called `name` when the draft was begun. `at`: its
+ * part of the address now.
+ */
+export async function createJob(
+  client: QueryClient,
+  name: string,
+  id: string,
+  v: JobFormValues,
+  same: () => Promise<void>,
+) {
   const compute = v.compute || newJobCompute(await usableComputesNow(client, name, id));
+  await same();
   const job = body(
     await api.POST("/api/v1/w/{ws}/jobs", {
       params: { path: { ws: id } },

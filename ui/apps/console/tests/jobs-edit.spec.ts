@@ -12,6 +12,7 @@ import {
   job,
   followLink,
   JOBS,
+  ME,
   NOW,
   stubApi,
   WORKSPACES,
@@ -718,6 +719,30 @@ test("a job that runs as someone else: Save asks, then sends the change as the c
   expect(patches[1]).toMatchObject({ run_as: "m-1", definition: { tasks: [{ retries: 2 }, { retries: 1 }] } });
 });
 
+test("Save and run as me sends nothing once another person is signed in", async ({ page }) => {
+  const at = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs";
+  const overrides: Overrides = {
+    ...EDIT,
+    [`GET ${at}/daily_device_stats`]: {
+      json: { ...DAILY, run_as: { kind: "person", id: "usr_priya", name: "Priya Shah" } },
+    },
+    [`PATCH ${at}/job_daily_device_stats`]: { status: 403, json: ERROR("KRISHIV_JOB_RUN_AS_NOT_ALLOWED") },
+  };
+  const stubs = await open(page, "/w/acme/jobs/daily_device_stats/edit", overrides);
+  await card(page, "extract").click();
+  await tries(page, "2");
+  await save(page).click();
+  const mine = page.getByRole("dialog", { name: "Run this job as you?" }).getByRole("button", {
+    name: "Save and run as me",
+  });
+  await expect(mine).toBeVisible();
+  const asked = await other(page);
+  await mine.click();
+  await expect.poll(asked).toBeGreaterThan(0);
+  await page.waitForTimeout(500);
+  expect(stubs.sent.filter((s) => s.method === "PATCH")).toHaveLength(1);
+});
+
 test("a schedule is picked without cron, and a problem in a closed part opens it", async ({ page }) => {
   const stubs = await open(page, "/w/acme/jobs/new", {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs": { status: 201, json: CREATED },
@@ -1001,11 +1026,15 @@ for (const [what, path, type] of [
     (page: Page) => page.getByRole("dialog", { name: "New job" }).getByLabel("Query").fill("SELECT 1"),
   ],
 ] as const) {
-  test(`signing out leads out of the ${what} without the browser's question`, async ({ page }) => {
-    let asked = false;
+  test(`signing out of the ${what} asks once, while the person is still signed in`, async ({ page }) => {
+    // What happened, in order: the question, and the request that ends the session.
+    const order: string[] = [];
     page.on("dialog", (dialog) => {
-      asked = true;
-      void dialog.dismiss();
+      order.push(dialog.type());
+      void dialog.accept();
+    });
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/v1/auth/sign-out")) order.push("sign-out");
     });
     await open(page, path);
     await type(page);
@@ -1015,7 +1044,7 @@ for (const [what, path, type] of [
     await palette.getByRole("combobox").fill("sign out");
     await palette.getByRole("option", { name: "Sign out", exact: true }).click();
     await expect(page).toHaveURL(/\/login$/);
-    expect(asked).toBe(false);
+    expect(order).toEqual(["confirm", "sign-out"]);
   });
 }
 
@@ -1476,6 +1505,34 @@ for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
     await expect(page).toHaveURL(/\/w\/beta$/);
     const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"));
     expect(posts.map((s) => s.path)).toEqual(["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs"]);
+  });
+
+/** From now on somebody else is signed in, as after a sign-in in another tab. Returns how often that was asked. */
+async function other(page: Page): Promise<() => number> {
+  let asked = 0;
+  await page.route(
+    (url) => url.pathname === "/api/v1/me",
+    (route) => {
+      asked++;
+      return route.fulfill({ json: { ...ME, id: "usr_ben", name: "Ben Ito" } });
+    },
+  );
+  return () => asked;
+}
+
+for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])
+  test(`a job saved at ${from} is not made once another person is signed in`, async ({ page }) => {
+    const list = only("etl-m");
+    const stubs = await open(page, from, { ...POST_JOB, [`GET ${COMPUTES_PATH}`]: list });
+    await fill(page, from);
+    const free = await holdComputes(page, list);
+    await (from.endsWith("new") ? save(page) : page.getByRole("button", { name: "Create", exact: true })).click();
+    await expect.poll(() => free.length).toBe(1);
+    const asked = await other(page);
+    free[0]!();
+    await expect.poll(asked).toBeGreaterThan(0);
+    await page.waitForTimeout(500);
+    expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"))).toEqual([]);
   });
 
 for (const from of ["/w/acme/jobs?new=query", "/w/acme/jobs/new"])

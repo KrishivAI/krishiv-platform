@@ -14,6 +14,7 @@
   import { newJobCompute } from "#lib/computes/only.ts";
   import { addressOf, usableComputesNow } from "#lib/computes/at-save.ts";
   import { savingTo } from "#lib/computes/saving.ts";
+  import { samePerson } from "#lib/person.ts";
   import { leavesSession } from "#lib/session-over.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
@@ -80,6 +81,8 @@
   // Back and Escape work while the job is saved. Its page then opens only for someone who still waits for it here.
   let left = false;
   let idIn = $state.raw(savingTo());
+  // The draft is this person's: another tab of the browser may sign somebody else in.
+  let same = samePerson();
   $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
   onDestroy(() => (left = true));
   const create = createMutation(() => ({
@@ -88,6 +91,7 @@
       const sent = $state.snapshot(values);
       const id = await idIn(to);
       if (sent.compute === "") sent.compute = newJobCompute(await usableComputesNow(client, to, id));
+      await same();
       const job = body(
         await api.POST("/api/v1/w/{ws}/jobs", {
           params: { path: { ws: id } },
@@ -104,6 +108,7 @@
         values = empty();
         tried = false;
         idIn = savingTo();
+        same = samePerson();
         return;
       }
       passing = true;

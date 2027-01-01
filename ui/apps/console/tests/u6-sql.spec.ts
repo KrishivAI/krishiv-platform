@@ -2,5 +2,13 @@
 // Copyright 2026 Krishiv AI
 // The page gates of the SQL editor: see `page-gates.ts`.
 import { pageGates } from "./page-gates";
+import { MY_FILES_LOOKUP, MY_FILES_PAGE } from "./stubs";
 
-pageGates([{ path: "/w/acme/sql", ready: "SQL editor", controls: 20 }]);
+// The left section lists the person's own files at opening.
+const FILES = "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_mine/files";
+const overrides = {
+  [MY_FILES_LOOKUP]: MY_FILES_PAGE[MY_FILES_LOOKUP] ?? [],
+  [FILES]: MY_FILES_PAGE[FILES] ?? [],
+};
+
+pageGates([{ path: "/w/acme/sql", ready: "New query", controls: 20, overrides }]);

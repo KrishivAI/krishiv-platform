@@ -3,4 +3,4 @@
 // The pictures of the SQL editor: see `page-pictures.ts`.
 import { pagePictures } from "./page-pictures";
 
-pagePictures([{ name: "sql", path: "/w/acme/sql", ready: "SQL editor" }]);
+pagePictures([{ name: "sql", path: "/w/acme/sql", ready: "New query" }]);

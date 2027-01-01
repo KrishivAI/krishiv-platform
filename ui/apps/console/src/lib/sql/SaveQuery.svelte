@@ -1,0 +1,95 @@
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- Copyright 2026 Krishiv AI -->
+<!-- "Save the query": its title, from which the name other documents use is made. Loaded when it is first opened. -->
+<script lang="ts">
+  import "#lib/computes/computes.css";
+  import { createMutation, useQueryClient } from "@tanstack/svelte-query";
+  import { ApiError } from "#lib/api/client.ts";
+  import * as m from "#lib/i18n/gen/sql-save.ts";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
+  import { whileOpen } from "./closed.ts";
+  import { createSavedQuery, titleOf, type CreateKeys, type Like } from "./saved-query.ts";
+
+  let {
+    ws,
+    sql,
+    title,
+    like,
+    onclose,
+    onsaved,
+  }: {
+    ws: string;
+    sql: string;
+    /** What the name field starts with. */
+    title: string;
+    /** What the new query declares besides its text and title. */
+    like?: Like;
+    onclose: () => void;
+    onsaved: (query: { id: string; name: string }, title: string) => void | Promise<void>;
+  } = $props();
+
+  const client = useQueryClient();
+  // svelte-ignore state_referenced_locally
+  let typed = $state(title);
+  let wrong = $state("");
+
+  const keys: CreateKeys = new Map();
+  let open = $state(true);
+
+  /** As it was when it was sent: the answer may come after this window has gone. */
+  type Sent = { ws: string; name: string; sql: string; like?: Like; onsaved: typeof onsaved };
+  const save = createMutation(() => ({
+    mutationFn: (sent: Sent) =>
+      createSavedQuery(
+        sent.ws,
+        sent.name,
+        sent.sql,
+        keys,
+        sent.like,
+        whileOpen(() => open),
+      ),
+    onSuccess: (q: Awaited<ReturnType<typeof createSavedQuery>>, sent: Sent) => {
+      void client.invalidateQueries({ queryKey: ["w", sent.ws, "saved-query"] });
+      void sent.onsaved(q, titleOf(q));
+    },
+  }));
+  const refused = $derived.by(() => {
+    if (!save.isError) return "";
+    const e = save.error;
+    if (!(e instanceof ApiError)) return m.saveFailed();
+    if (e.status === 403) return m.adminOnly();
+    if (e.errorClass === "KRISHIV_OBJECT_NAME_TAKEN") return m.namesTaken();
+    return e.body?.message ?? m.saveFailed();
+  });
+
+  function submit() {
+    const name = typed.trim();
+    wrong = name === "" ? m.nameNeeded() : [...name].length > 128 ? m.nameLong() : "";
+    if (!wrong) save.mutate({ ws, name, sql, like, onsaved });
+  }
+</script>
+
+<FormDialog
+  bind:open
+  title={m.saveTitle()}
+  action={save.isPending ? m.saving() : m.save()}
+  busy={save.isPending}
+  onsubmit={submit}
+  {onclose}
+  notice={refused ? notice : undefined}
+>
+  <Field label={m.name()} error={wrong}>
+    {#snippet control(at)}
+      <input class="k-input" {...at} bind:value={typed} readonly={save.isPending} autocomplete="off" />
+    {/snippet}
+  </Field>
+</FormDialog>
+
+{#snippet notice()}
+  <div class="k-callout k-callout--warn" role="alert">
+    <Icon name="warn" />
+    <p>{refused}</p>
+  </div>
+{/snippet}

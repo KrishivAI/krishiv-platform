@@ -5,7 +5,7 @@
 // state and right is unit-tested without a page.
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/compute.ts";
-import { waitsForStart } from "./only.ts";
+import { waitsForStart } from "./choose.ts";
 import { SERVED, type ServedPart } from "./served.ts";
 
 export { badgeClass } from "./badge.ts";

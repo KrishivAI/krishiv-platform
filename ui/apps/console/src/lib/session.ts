@@ -4,11 +4,11 @@
 // `me/capabilities` once per workspace. Query options, so a `load` can prefetch the same entry a component reads.
 import { api, body, workspaceIds } from "./api/client";
 import type { components } from "./api/schema.gen";
-import { frameKeys as keys } from "./frame-query";
+import { frameKeys as keys, readMe } from "./frame-query";
 
 export const meQuery = () => ({
   queryKey: keys.me(),
-  queryFn: async () => body(await api.GET("/api/v1/me")),
+  queryFn: readMe,
 });
 
 export const workspacesQuery = () => ({
