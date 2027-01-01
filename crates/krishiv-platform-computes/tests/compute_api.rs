@@ -814,6 +814,67 @@ async fn a_failed_compute_says_why() -> TestResult {
     Ok(())
 }
 
+/// A compute whose start is put off says what it waits for while that is its member's newest event, and no longer
+/// once the start went on.
+#[tokio::test]
+async fn a_start_that_is_put_off_says_what_it_waits_for() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl", w.base());
+    assert_eq!(w.read(&uri).await?.2["start_waiting"], Value::Null);
+    w.exec(
+        "UPDATE computes SET desired_state = 'running', stop_reason = NULL \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.exec(
+        "WITH m AS (INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, \
+             start_cause, accepts_new) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'small', 'pending', 'start', true) RETURNING id) \
+         INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, member_id, seq, reason, \
+             message, actor, at) \
+         SELECT $1, $2, gen_random_uuid(), $3, 'etl', m.id, n.seq, n.reason, n.message, 'platform', \
+             '2026-12-12T13:05:00Z' \
+         FROM m, (VALUES (1, 'MemberCreated', 'member created (start)'), \
+             (2, 'MemberStartWaiting', 'the backend is unavailable: ports taken')) n (seq, reason, message)",
+        id,
+    )
+    .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["state"], "starting", "{c}");
+    assert_eq!(
+        c["start_waiting"],
+        json!({"reason": "backend_unavailable", "message": "the backend is unavailable: ports taken",
+               "since": "2026-12-12T13:05:00Z"})
+    );
+    let (_, _, list) = w.read(&w.base()).await?;
+    assert_eq!(list["items"][0]["start_waiting"], c["start_waiting"]);
+
+    let word = |word: &str| {
+        format!(
+            "UPDATE compute_members SET {word} WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3"
+        )
+    };
+    w.exec(&word("state_reason = 'local_user_freeing'"), id)
+        .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["start_waiting"]["reason"], "local_user_freeing", "{c}");
+
+    w.exec(
+        "INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, member_id, seq, reason, \
+             message, actor, at) \
+         SELECT org_id, workspace_id, gen_random_uuid(), compute_id, 'etl', id, 3, 'MemberStarting', \
+             'start accepted', 'platform', now() \
+         FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["start_waiting"], Value::Null, "{c}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_registered_compute_is_running_only_while_its_check_is_fresh() -> TestResult {
     let w = World::new().await?;
@@ -891,6 +952,7 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         "state",
         "health_reason",
         "last_failure",
+        "start_waiting",
         // : a registered compute's trust and its rotation mark, shown on its page (Fable b3a6c1fb3,
         // nit 3).
         "trusts_install_root",
@@ -906,6 +968,7 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         // OP1-e: why query records arrive late, while a member's collector buffer is full.
         "records_reason",
         "engine_setting",
+        "engine_fallback",
         "engine_version",
         "spark_version",
         "idle_timeout",
@@ -1910,6 +1973,58 @@ async fn a_create_and_an_edit_refuse_an_engine_the_install_does_not_have() -> Te
     }
     let (_, _, kept) = w.call("GET", &one, Some(w.principal), None).await?;
     assert_eq!(kept["engine_setting"], "stable");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_compute_stays_on_the_shipped_line_only_on_a_new_install() -> TestResult {
+    let shipped = |v: &str| -> Result<ComputeRules, Box<dyn Error>> {
+        Ok(ComputeRules {
+            engines: Some(EngineCatalog::installed(Version::parse(v)?)),
+            ..rules()?
+        })
+    };
+    let mark = "INSERT INTO install_settings (key, value) VALUES ('computes.new_engine', 'line')";
+    for (version, new_install, setting) in [
+        ("0.3.1", false, "stable"),
+        ("0.3.1", true, "0.3"),
+        ("0.4.0-rc.1", true, "0.4.0-rc.1"),
+    ] {
+        let w = World::with(shipped(version)?).await?;
+        if new_install {
+            let mut tx = w.db.store.cross_organization().await?;
+            sqlx::query(mark).execute(&mut *tx).await?;
+            tx.commit().await?;
+        }
+        let body = serde_json::json!({ "name": "a", "size": "S" });
+        let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        assert_eq!(made["engine_setting"], setting, "{version}");
+        assert_eq!(made["engine_fallback"], serde_json::Value::Null, "{made}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_compute_set_to_a_version_the_release_lost_says_what_it_runs() -> TestResult {
+    let w = World::with(ComputeRules {
+        engines: Some(EngineCatalog::installed(Version::parse("0.5.1")?)),
+        ..rules()?
+    })
+    .await?;
+    let body = serde_json::json!({ "name": "a", "size": "S", "engine_setting": "0.5" });
+    let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    // As a release with engine 0.4 left it.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE computes SET engine_setting = '0.4'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let one = format!("{}/a", w.base());
+    let (_, _, seen) = w.call("GET", &one, Some(w.principal), None).await?;
+    assert_eq!(seen["engine_setting"], "0.4");
+    assert_eq!(seen["engine_fallback"], "0.5.1");
     Ok(())
 }
 

@@ -29,8 +29,12 @@ function partProblems(part: Locator): Promise<string[]> {
     // A long form's buttons stay at the bottom of the window and it scrolls under them (FormPage, the job form): no fault.
     // At the end of the page the bar ends with its form, and lies over nothing.
     // A page's main button on a phone stands in a bar above the menu, and the page ends above it.
+    // So does a page over its bar of buttons on a phone (PageHead's `bar`), until the page is at its end.
     const pinned = (el: Element) => {
-      if (el.closest(".o-bar, .actions--bar")) return true;
+      if (el.closest(".o-bar")) return true;
+      const head = el.closest(".actions--bar");
+      if (head && getComputedStyle(head).position === "fixed")
+        return wide.scrollHeight - wide.scrollTop > wide.clientHeight + 1;
       const bar = el.closest(".k-formpage-actions, .jb-actions");
       const form = bar?.closest("form");
       return !!bar && !!form && form.getBoundingClientRect().bottom > bar.getBoundingClientRect().bottom + 1;

@@ -184,9 +184,9 @@ bin/krishiv-host backup init /path/to/krishiv-backup-kit
 It gives the database role `krishiv_platform_backup` a password, makes the keys, writes the **kit** to the file you name
 (which must not exist) and starts the container `backup-worker`, which makes the backups. From then on a backup is made
 every day at 02:00 UTC, and the newest seven are kept. An organization's admin changes that in
-the console (**Admin → System health → Backups**, which also shows the commands of a restore) or with
+the console (**Settings → System**; **Last backup** there also shows the commands of a restore) or with
 `PUT /api/v1/org/system/backup-schedule`, asks for a backup now with `POST /api/v1/org/system/backups` and lists them
-with `GET /api/v1/org/system/backups`. The system health page says when backups are not set up, fail or are overdue.
+with `GET /api/v1/org/system/backups`. The System page says when backups are not set up, fail or are overdue.
 
 **A lower number of backups to keep takes effect after seven days**, so that someone who gets into the console or the
 `platformd` service cannot have your backups deleted at once: until then you can put the number back. A higher number
@@ -378,7 +378,8 @@ is only in `platformd`'s log.
 
 - **Computes are not separated from the platform.** They run as the same operating system user as `platformd`, in the
   same container. A process of that user can read `platformd`'s keys and the files of every other compute. Run only
-  the engine's own SQL on this form, as 0.1 does: it has no Python functions from users.
+  the engine's own SQL on this form. Its image has no Python, so a compute runs no Python functions from users, and
+  the computes' Spark Connect ports are not published.
 - **Drivers cannot reach a compute in 0.1.** The computes' ports are not published, so Spark Connect clients such as
   PySpark cannot connect from outside the container, and the console shows no address. Run SQL through the platform.
 - **A compute's size is not enforced.** CPU and memory limits of a size need a form with control groups. Here each

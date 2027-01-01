@@ -11,6 +11,7 @@ import { stubApi, type Overrides } from "./stubs";
 // (`stubs.settled()`: the caller's name, workspaces, capabilities, version). `reads`: the page's own API reads (the
 // invite page shows "You were invited to Krishiv" until its invitation is read).
 // `at`: the page clock for pages that show times (the computes stubs are written against NOW).
+// `opens`: the name of the button that is pressed first, for the picture of the dialog it opens.
 // `part`: a lazily loaded part of the page (`Lazy`), as a selector of its heading (see page-gates.ts).
 type Screen = {
   name: string;
@@ -20,13 +21,14 @@ type Screen = {
   part?: string;
   reads?: string[];
   overrides?: Overrides;
+  opens?: string;
 };
 const inFrame = (path: string) => /^\/(w\/|me(\/|$)|org\/)/.test(path);
 
 export function pagePictures(pages: Screen[]): void {
   test.skip(!process.env.KRISHIV_SCREENSHOTS, "screenshots run in the pinned container: scripts/e2e-container.sh");
 
-  for (const { name, path, ready, at, part, reads = [], overrides } of pages) {
+  for (const { name, path, ready, at, part, reads = [], overrides, opens } of pages) {
     for (const theme of ["light", "dark"] as const) {
       for (const width of [390, 768, 1024, 1440]) {
         test.describe(`${name} ${theme} ${width}`, () => {
@@ -40,6 +42,10 @@ export function pagePictures(pages: Screen[]): void {
             if (inFrame(path)) await stubs.settled();
             await expect(page.getByRole("heading", { level: 1 })).toHaveText(ready);
             if (part) await expect(page.locator(part)).toBeVisible();
+            if (opens) {
+              await page.getByRole("button", { name: opens }).click();
+              await expect(page.getByRole("dialog").getByRole("heading").first()).toBeVisible();
+            }
             await stubs.idle();
             await expect(page).toHaveScreenshot(`${name}-${theme}-${width}.png`, {
               fullPage: true,

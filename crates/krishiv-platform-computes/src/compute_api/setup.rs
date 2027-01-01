@@ -4,7 +4,7 @@
 //!
 //! The redeem transaction of setup, which makes the organization, the workspace `default` and the first person, also
 //! makes in that workspace a compute named **`default`**, through [`ComputeApi::make_default`] in the same
-//! transaction: size `XS`, profile `sql`, the engine setting `stable`, the install's default idle timeout and the
+//! transaction: size `XS`, profile `sql`, the engine setting of any new compute that names none, the install's default idle timeout and the
 //! install's first backend. The first person is its owner (`owner_principal`), so holds `USE`, `RUN` and `MANAGE` on
 //! it as any compute's creator does. The workspace's MCP compute (`workspace_agent_settings.default_mcp_compute_id`)
 //! names it, and it is started at once: a person's `:start` (`start_cause` `start`, so the member's `start_kind` is
@@ -25,7 +25,7 @@ use krishiv_platform_types::{ApiError, ComputeId, PlatformId};
 use uuid::Uuid;
 
 use super::ComputeApi;
-use super::create::{engine_setting, idle_timeout};
+use super::create::{default_engine, idle_timeout};
 use crate::claims::ComputeKey;
 use crate::settings::Profile;
 use crate::start::{self, AskedStart, Outside};
@@ -76,7 +76,7 @@ impl ComputeApi {
         };
         let profile = Profile::Sql;
         let idle = idle_timeout(rules, profile, None).map_err(|e| e.0)?;
-        let engine = engine_setting(rules, "stable").map_err(|e| e.0)?;
+        let engine = default_engine(tx, rules).await.map_err(|e| e.0)?;
         let id = Uuid::now_v7();
         let label = (rules.label)();
         sqlx::query!(
