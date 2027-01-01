@@ -2190,6 +2190,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-error p {
   max-width: 66ch;
   color: var(--text-2);
+  /* A long name in the message breaks instead of widening the page. */
+  overflow-wrap: anywhere;
 }
 .k-error .cls {
   font: var(--t-data);

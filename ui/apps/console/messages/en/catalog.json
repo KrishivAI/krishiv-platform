@@ -139,6 +139,8 @@
   "about": "About",
   "query": "Query",
   "copyName": "Copy name",
+  "rename": "Rename",
+  "drop": "Drop",
   "nameCopied": "Name copied.",
   "certify": "Certify or deprecate",
   "factRows": "Rows",

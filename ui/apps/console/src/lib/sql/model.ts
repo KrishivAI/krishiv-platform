@@ -5,7 +5,7 @@
 import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import type { Compute } from "#lib/computes/model.ts";
-import { waitText } from "#lib/computes/rows.ts";
+import { waitText } from "#lib/computes/wait.ts";
 import { stateView, type StateView } from "#lib/computes/state.ts";
 import * as m from "#lib/i18n/gen/sql.ts";
 

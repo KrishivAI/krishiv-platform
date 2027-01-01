@@ -287,7 +287,7 @@ test("a SQL cell's result is stored with a run ticket, when it starts and when i
   const store = outputStore(page);
   const relay = await open(page, { before: store.route });
   await runCellN(page, 1);
-  await expect(page.getByText("SQL, 1.4 s")).toBeVisible();
+  await expect(cells(page).nth(1).getByText("SQL, 1.4 s")).toBeVisible();
   await expect.poll(() => store.writes.length).toBe(2);
   const [start, end] = store.writes;
   expect(start).toMatchObject({
@@ -711,7 +711,7 @@ test("a refused move to another compute says so, and cells run where the session
   await runCellN(page, 1);
   await expect.poll(() => relay.statements.length).toBe(1);
   expect(relay.statements[0]).toMatchObject({ compute: "default" });
-  await expect(page.getByText("SQL, 1.4 s")).toBeVisible();
+  await expect(cells(page).nth(1).getByText("SQL, 1.4 s")).toBeVisible();
 
   refuse = false;
   await alert.getByRole("button", { name: "Try again" }).click();

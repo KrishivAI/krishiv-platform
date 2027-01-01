@@ -122,6 +122,8 @@ export const tabOverview = (): string => msg("catalog", "tabOverview", "Overview
 export const about = (): string => msg("catalog", "about", "About");
 export const query = (): string => msg("catalog", "query", "Query");
 export const copyName = (): string => msg("catalog", "copyName", "Copy name");
+export const rename = (): string => msg("catalog", "rename", "Rename");
+export const drop = (): string => msg("catalog", "drop", "Drop");
 export const nameCopied = (): string => msg("catalog", "nameCopied", "Name copied.");
 export const certify = (): string => msg("catalog", "certify", "Certify or deprecate");
 export const factRows = (): string => msg("catalog", "factRows", "Rows");

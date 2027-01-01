@@ -79,6 +79,7 @@ export const stageKernel = (): string => msg("notebook", "stageKernel", "Python"
 export const stageSession = (): string => msg("notebook", "stageSession", "Session");
 export const memoryNote = (): string => msg("notebook", "memoryNote", "Python's code completion runs beside it and counts against its memory.");
 export const startKernel = (): string => msg("notebook", "startKernel", "Start Python");
+export const stopPythonCell = (): string => msg("notebook", "stopPythonCell", "Stop the running Python cell");
 export const restartKernel = (): string => msg("notebook", "restartKernel", "Restart Python");
 export const stopKernel = (): string => msg("notebook", "stopKernel", "Stop Python");
 export const stoppedUser = (): string => msg("notebook", "stoppedUser", "Python was stopped. Its results and the file are kept.");

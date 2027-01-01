@@ -1088,6 +1088,8 @@
           {#if folder}<a role="menuitem" href={folder} onclick={close}>{m.openFolder()}</a>{/if}
           {#if !viewing}
             {#if place}{@render item(m.git(), close, () => (gitOpen = true))}{/if}
+            <!-- A kernel that was running before this page opened may not have said yet whether it is at work. -->
+            {#if py?.interruptible && !working}{@render item(m.stopPythonCell(), close, () => py?.interrupt())}{/if}
             {#if py?.ready}{@render item(m.restartKernel(), close, () => void py?.restart())}{/if}
             {#if kernelHere}{@render item(m.stopKernel(), close, () => kernelBar?.stop())}{/if}
           {/if}

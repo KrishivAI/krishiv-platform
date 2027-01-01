@@ -624,7 +624,7 @@ test("a notebook whose kernel runs is attached to at its open: its output goes o
   await expect(page.getByRole("region", { name: "Result of cell 3" }).locator("pre")).toHaveText("before\nafter\n");
   expect(s.bridge.replays).toEqual([{ executions: [{ cell_id: "py1", execution: ran.header.msg_id, seq: 1 }] }]);
   expect(s.starts).toEqual([]);
-  await page.getByRole("button", { name: "Stop", exact: true }).click();
+  await (await menuItem(page, "Stop the running Python cell")).click();
   await expect.poll(() => s.bridge.requests.map((r) => r.header.msg_type)).toEqual(["interrupt_request"]);
   await expect(await menuItem(page, "Restart Python")).toBeEnabled();
 });

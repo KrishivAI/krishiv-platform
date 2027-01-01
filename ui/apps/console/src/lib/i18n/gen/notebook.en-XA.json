@@ -72,6 +72,7 @@
   "stageSession": "[Šéššîöñ ·]",
   "memoryNote": "[Pýthöñ'š çödé çömplétîöñ rüñš béšîdé ît áñd çöüñtš ágáîñšt îtš mémörý. ··························]",
   "startKernel": "[Štárt Pýthöñ ···]",
+  "stopPythonCell": "[Štöp thé rüññîñg Pýthöñ çéll ··········]",
   "restartKernel": "[Réštárt Pýthöñ ····]",
   "stopKernel": "[Štöp Pýthöñ ···]",
   "stoppedUser": "[Pýthöñ wáš štöppéd. Îtš réšültš áñd thé fîlé áré képt. ····················]",

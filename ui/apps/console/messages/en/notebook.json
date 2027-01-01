@@ -72,6 +72,7 @@
   "stageSession": "Session",
   "memoryNote": "Python's code completion runs beside it and counts against its memory.",
   "startKernel": "Start Python",
+  "stopPythonCell": "Stop the running Python cell",
   "restartKernel": "Restart Python",
   "stopKernel": "Stop Python",
   "stoppedUser": "Python was stopped. Its results and the file are kept.",
