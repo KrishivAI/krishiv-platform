@@ -211,6 +211,10 @@ test("a compute that is gone since the page read it: the page says so and reads 
   );
   await expect(bar.getByRole("button", { name: /default/ })).toHaveCount(0);
   expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  // On a phone the message has the choice right below it.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".sqlx-strip")).toContainText("Runs on");
+  await expect(page.locator(".sqlx-strip").getByRole("button")).toBeVisible();
 });
 
 /** A promise the test settles: `open()` lets a held call answer. */

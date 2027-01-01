@@ -1322,6 +1322,7 @@
             </Lazy>
           {:else if computeGone}
             <p class="sqlx-note" role="alert">{m.computeGone()}</p>
+            {#if phone.current && !choosing}<div class="sqlx-strip">{@render runsOn()}</div>{/if}
           {:else if callError}
             <SqlError error={callError} onRetry={reopened ? undefined : run} />
           {:else if early && usable.isError}
