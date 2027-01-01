@@ -308,7 +308,7 @@ servedTest("another level than the one asked for is in the menu", async ({ page 
   await expect.poll(posts).toEqual([{ path: "/access-requests/arq_1:approve", body: { verbs: ["READ"] } }]);
 });
 
-servedTest("a request somebody else answered says so, and the list is read again", async ({ page }) => {
+servedTest("an answer to a request that was decided already says why, and the list is read again", async ({ page }) => {
   await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,
     [`POST ${REQUESTS}/arq_1:approve`]: {
@@ -321,7 +321,8 @@ servedTest("a request somebody else answered says so, and the list is read again
   await side.getByRole("button", { name: "Give access" }).click();
   await expect(side.getByRole("alert")).toContainText("The answer was not sent");
   await expect(side.getByRole("alert")).toContainText("The request has been decided already.");
-  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+  await expect(side).toContainText("It is not here any more");
+  await expect(side).not.toContainText("I am on call this week");
   await expect(row(page, "fleet-health")).toHaveCount(0);
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
 });
@@ -357,14 +358,18 @@ servedTest("a refused answer is no longer offered once the whole list does not h
   pages[`GET ${REQUESTS}`] = { json: { items: [] } };
   await back();
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
-  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+  // Somebody else answered it, or this person may not see it any more: nothing of it is shown, and neither is said.
+  await expect(side).toContainText("It is not here any more");
+  await expect(side).not.toContainText("I am on call this week");
+  await expect(side).not.toContainText("Ravi Shah");
+  await expect(side).not.toContainText("Somebody else");
   // A later read that does not reach the end of the list takes nothing of that back.
   const other = asked("arq_9", "notebook/nb_other", "pump-health", ["READ"]);
   pages[`GET ${REQUESTS}`] = { json: { items: [other], truncated: true } };
   await back();
   await expect(row(page, "pump-health")).toBeVisible();
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
-  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+  await expect(side).toContainText("It is not here any more");
 });
 
 servedTest("a request that was refused, left the list and is there again can be answered", async ({ page }) => {
@@ -381,8 +386,19 @@ servedTest("a request that was refused, left the list and is there again can be 
   pages[`GET ${REQUESTS}`] = { json: { items: [] } };
   await back();
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
-  pages[`GET ${REQUESTS}`] = ACCESS_REQUESTS_PAGE[`GET ${REQUESTS}`];
+  // It is on the second page now.
+  const all = (ACCESS_REQUESTS_PAGE[`GET ${REQUESTS}`] as { json: { items: { id: string }[] } }).json.items;
+  await page.route(
+    (url) => url.pathname === REQUESTS,
+    (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).searchParams.has("page_token")
+          ? { items: all.filter((r) => r.id === "arq_1") }
+          : { items: all.filter((r) => r.id !== "arq_1"), next_page_token: "p2" },
+      }),
+  );
   await back();
+  await expect(side).toContainText("I am on call this week");
   await expect(side.getByRole("button", { name: "Give access" })).toBeEnabled();
   await expect(side.getByRole("button", { name: "Decline" })).toBeEnabled();
   await expect(side).not.toContainText("Somebody else has answered it.");
