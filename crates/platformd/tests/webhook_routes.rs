@@ -408,6 +408,7 @@ async fn a_create_is_refused_for_a_bad_name_address_or_event_type_and_leaves_a_r
         ("orders", json!([])),
         ("orders", json!(["compute"])),
         ("orders", json!(["Compute.State"])),
+        ("orders", json!(["compute.state", "onboarding.changed"])),
     ] {
         let body = json!({"name": name, "url": "https://hooks.example.com/in", "events": events});
         let answered = w
@@ -433,7 +434,7 @@ async fn a_create_is_refused_for_a_bad_name_address_or_event_type_and_leaves_a_r
     assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
     let records = w.records().await?;
     let failed = records.iter().filter(|r| r.1 == "failed").count();
-    assert_eq!(failed, 17, "{records:?}");
+    assert_eq!(failed, 18, "{records:?}");
     Ok(())
 }
 
@@ -588,6 +589,38 @@ async fn the_owner_is_changed_to_a_member_only() -> TestResult {
         last.2.contains(&of(w.admin)) && last.2.contains(&of(w.member)),
         "{last:?}"
     );
+    Ok(())
+}
+
+/// A person who is in the workspace through a team is a member of it, for as long as the team is active.
+#[tokio::test]
+async fn the_owner_may_be_a_member_through_a_team() -> TestResult {
+    let w = world().await?;
+    let id = w.made("orders").await?;
+    let team = w.machine("team", "analysts").await?;
+    let mut tx = w.db.store.organization(w.org).await?;
+    sqlx::query("INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3)")
+        .bind(w.org)
+        .bind(team)
+        .bind(w.outsider)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let owner = PersonId::from_uuid(w.outsider).to_string();
+    for (state, status) in [
+        ("deactivated", StatusCode::BAD_REQUEST),
+        ("active", StatusCode::OK),
+    ] {
+        let mut tx = w.db.store.organization(w.org).await?;
+        sqlx::query("UPDATE principals SET state = $2 WHERE id = $1")
+            .bind(team)
+            .bind(state)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        let answered = w.patch(&id, json!({"owner": owner})).await?;
+        assert_eq!(answered.status, status, "{state}: {}", answered.body);
+    }
     Ok(())
 }
 

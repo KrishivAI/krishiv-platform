@@ -2,9 +2,10 @@
 // Copyright 2026 Krishiv AI
 //! What `GET …/me/capabilities` asks about: each console page with the route it stands on, and each kind that can be
 //! created directly in a workspace with its create route. The page is open, and the kind creatable, when that route admits the
-//! caller; the lists hold no rule of their own.
+//! caller. The pages of the workspace's Admin area are its admins' only: [`ADMIN`] says so for those whose own route admits
+//! every member.
 
-use krishiv_platform_access::capabilities::{Create, Page};
+use krishiv_platform_access::capabilities::{AlsoNeeds, Create, Page};
 
 /// The console's workspace pages in menu order, the only list of them on the server.
 ///
@@ -18,10 +19,12 @@ pub(crate) const PAGES: &[Page] = &[
         Some(&krishiv_platform_catalog::api::routes::CATALOGS),
     ),
     ("sql", Some(&krishiv_platform_computes::statement_api::RUN)),
-    // The server creating volumes: until then no install has a volume to show. The page is written, at
-    // `files/[...volume]`, where the test below does not look, so the change that lets a server create volumes opens
-    // this entry and the console's (`WORKSPACE_PAGES`) itself.
-    ("files", None),
+    // The page lists volumes through the catalog's routes. The Files list route is one volume's, so it admits nobody
+    // when asked without a volume.
+    (
+        "files",
+        Some(&krishiv_platform_catalog::api::routes::CATALOGS),
+    ),
     (
         "dashboards",
         Some(&krishiv_platform_dashboards::routes::dashboards::LIST),
@@ -33,7 +36,8 @@ pub(crate) const PAGES: &[Page] = &[
     // `serve` mounts the job routes and the page is written, but the pinned engine (`engine-version.toml`) cannot run
     // a job's SQL task. CN-E1, which moves the pin, opens this entry and adds `job` to `CREATES`.
     ("jobs", None),
-    // Neither routes nor a page yet.
+    // The routes and the pages are there, but the pinned engine cannot check or deploy a pipeline. The change that moves
+    // the pin opens this entry and adds `pipeline` to `CREATES`.
     ("pipelines", None),
     (
         "computes",
@@ -63,6 +67,14 @@ pub(crate) const PAGES: &[Page] = &[
     ),
 ];
 
+/// The Admin area's pages whose own route also answers a member (with the figures or records it may see): the page opens
+/// to those who manage the workspace, by a route only they pass. It is a read, so a read token of an admin opens them too.
+/// Approvals is not one of them: whoever manages an object answers its requests there.
+pub(crate) const ADMIN: &[AlsoNeeds] = &[
+    ("audit", &krishiv_platform_access::roles::BINDINGS),
+    ("usage", &krishiv_platform_access::roles::BINDINGS),
+];
+
 /// The kinds created directly in a workspace.
 pub(crate) const CREATES: &[Create] = &[
     ("compute", &krishiv_platform_computes::compute_api::CREATE),
@@ -74,26 +86,49 @@ pub(crate) const CREATES: &[Create] = &[
         "alert",
         &krishiv_platform_dashboards::alert_api::CREATE_ALERT,
     ),
+    // The sample install's route and not `POST .../catalogs`: both need `CREATE CATALOG` on the workspace, but the
+    // latter asks for it in its handler, so its gate admits a caller who may not.
+    (
+        "catalog",
+        &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
+    ),
+    // Edit and delete of a budget stand on the same right, so the console's Budgets page reads all three from this.
+    ("budget", &krishiv_platform_cost::budgets::CREATE),
+    // `POST /catalogs` admits every member and its handler decides `CREATE CATALOG`; the install of the sample catalog
+    // asks for that same right at the gate, so it is the one that can answer here.
+    (
+        "catalog",
+        &krishiv_platform_catalog::samples::route::SAMPLES_INSTALL,
+    ),
 ];
 
 #[cfg(test)]
 mod tests {
     use std::path::Path;
 
-    use super::PAGES;
+    use super::{ADMIN, PAGES};
 
     /// What the routes of a page closed by phase begin with, below `/api/v1/w/{ws}`.
-    const CLOSED_ROUTES: &[(&str, &str)] = &[
-        ("files", "/volumes/{vol}/files"),
-        ("jobs", "/jobs"),
-        ("pipelines", "/pipelines"),
-    ];
+    const CLOSED_ROUTES: &[(&str, &str)] = &[("jobs", "/jobs"), ("pipelines", "/pipelines")];
 
     /// Whether `path` is `/api/v1/w/{ws}` + `under`, or lies below it.
     fn is_under(path: &str, under: &str) -> bool {
         path.strip_prefix("/api/v1/w/{ws}")
             .and_then(|rest| rest.strip_prefix(under))
             .is_some_and(|rest| rest.is_empty() || rest.starts_with(['/', ':']))
+    }
+
+    /// A name in [`ADMIN`] that is no page would leave the page it meant open to every member.
+    #[test]
+    fn an_admin_page_is_a_page() {
+        for (page, _) in ADMIN {
+            assert!(
+                PAGES
+                    .iter()
+                    .any(|(id, route)| id == page && route.is_some()),
+                "{page}"
+            );
+        }
     }
 
     #[test]
@@ -131,9 +166,9 @@ mod tests {
         for (page, under) in CLOSED_ROUTES {
             let mounted = served.iter().any(|e| is_under(e.path, under));
             let written = console.join(page).join("+page.svelte").is_file();
-            // Jobs has both and waits for the engine pin (CN-E1), which removes this exception.
+            // Jobs and pipelines have both and wait for the engine pin (CN-E1), which removes these exceptions.
             assert!(
-                *page == "jobs" || !(mounted && written),
+                matches!(*page, "jobs" | "pipelines") || !(mounted && written),
                 "the routes and the console page of `{page}` are both there: name its list route in PAGES"
             );
         }

@@ -42,6 +42,8 @@ use uuid::Uuid;
     reason = "the journey puts bytes in the store by its part URLs only (`Folder::put`, `Folder::remove`)"
 )]
 mod common;
+#[path = "common/holds.rs"]
+mod holds;
 
 use common::{Folder, TestResult, Vol, volume};
 
@@ -274,7 +276,11 @@ impl Journey {
                 org_id: v.org,
                 principal_id: v.person,
             }));
-        let files = Files::new(v.db.store.clone(), Arc::clone(&store));
+        let files = Files::new(
+            v.db.store.clone(),
+            Arc::clone(&store),
+            Arc::new(holds::HoldsAll),
+        );
         let app = mount_files(router, &files)?.finish((), FrameConfig::default())?;
         Ok(Self {
             v,
@@ -517,14 +523,6 @@ async fn j15_a_hundred_uploads_and_an_abort() -> TestResult {
     Ok(())
 }
 
-/// J15 step 2 (DI-1 week 1, with T13's page): `CREATE TABLE ... AS SELECT * FROM read_files('/Volumes/...')` on a
-/// compute reads the uploaded file; the catalog sees an ordinary create and commit.
-#[test]
-#[ignore = "T5 DI-1: needs a compute (real engine) and the files routes"]
-fn j15_create_a_table_from_the_uploaded_file() -> TestResult {
-    not_built("read of /Volumes paths on a compute")
-}
-
 /// A file is deleted, brought back from what the deleted listing names, then moved. It is the same file
 /// throughout, with the same bytes.
 #[tokio::test]
@@ -592,11 +590,11 @@ async fn j15_delete_undelete_and_move_keep_the_file() -> TestResult {
     Ok(())
 }
 
-/// DI-1 week 1: a new workspace has `__notebook_outputs`, `__git_repositories` and `__system_logs` in
-/// `system.__workspace`, none listed or grantable; the migration makes them for every existing workspace.
+/// DI-1 week 1: a new workspace has `__notebook_outputs`, `__git_repositories`, `__shared_results` and
+/// `__system_logs` in `system.__workspace`, none listed or grantable; the migration makes them for every existing workspace.
 #[test]
 #[ignore = "T5 DI-1: hidden volumes not made"]
-fn every_workspace_has_its_three_hidden_volumes() -> TestResult {
+fn every_workspace_has_its_four_hidden_volumes() -> TestResult {
     not_built("creation hook step and migration")
 }
 

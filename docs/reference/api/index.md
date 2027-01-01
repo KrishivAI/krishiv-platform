@@ -1,11 +1,8 @@
 ---
-description: "The Krishiv Platform API: its roots, errors, paging, idempotency, versions and long-running operations."
+description: "The Krishiv Data Platform API: its roots, errors, paging, idempotency, versions and long-running operations."
 ---
 
 # API overview
-
-> **Draft.** The API frame described here is merged, but the `platformd` binary does not serve it yet: on `main`
-> it prints its version and exits. This page describes what the frame does once a release serves it.
 
 Every route of the Platform API is an entry in one route table. The router mounts the table's entries,
 `GET /api/v1/version` lists the deprecated ones, and the OpenAPI documents are generated from it. The rules on
@@ -77,9 +74,9 @@ over the limit `413`), has the same shape:
 | `not_found` | 404, 410 | The object does not exist, or you may not see it. Both answers are the same (`404`). The object is gone for good (`410`). |
 | `conflict` | 409, 412 | A name is taken, or a request with the same idempotency key is still running (`409`). A stale `If-Match` (`412`). |
 | `idempotency_mismatch` | 422 | The idempotency key was used before with a different request. |
-| `rate_limited` | 429 | Too many requests. |
+| `rate_limited` | 429 | Too many requests. `Retry-After` says when to try again; see [Request limits](#request-limits). |
 | `not_ready` | 409 | The object is in a state that does not allow this yet. |
-| `unavailable` | 503 | A dependency is down. Retry later. |
+| `unavailable` | 503 | A dependency is down. Try again in a minute. |
 | `internal` | 500 | Our fault. The `support_id` finds it. |
 
 The list of codes is open. A later release may add a code, but no code is ever renamed. A client that meets a
@@ -121,11 +118,39 @@ A `POST` may carry `Idempotency-Key: <key>` to make a retry safe. The key is 1 t
 - The same key again with the same request, after the first one has finished, gets the stored answer with the
   header `Idempotency-Replayed: true`. Nothing is done a second time. For a `202` this is the same operation, so
   no second operation starts.
+- A new invitation and a sign-in reset answer with a link that is shown once, so their answer is not stored. The same
+  key again gets `409 conflict` with the class `KRISHIV_ANSWER_SHOWN_ONCE` and `Idempotency-Replayed: true`. The
+  first link stays valid and no second email is sent. If you lost the link, send the request with another key.
 - The same key while the first request is still running gets `409 conflict`. The same key with a different
   request gets `422 idempotency_mismatch`.
 - A request whose change did not commit (an error, the 30-second deadline, a client that went away) frees its
   key, so a retry with the same key runs.
 - A key is kept for 24 hours. After that it is treated as new.
+
+## Request limits
+
+An install can limit how fast its API is called. The limits are off unless the admin turns them on
+(`[limits]` in the [settings file](../install.md)). With them on, a call costs points:
+
+- A read costs 1 point and a change costs 5. To run or cancel a SQL statement costs 1, and so does a batch of the
+  console's own usage events. `GET /api/v1/limits` costs nothing.
+- A person or a service principal gets 600 points a minute and can save up 60, over all their sessions and tokens.
+- An organization gets 3,000 points a minute over everyone in it, and can save up a tenth of that.
+
+These are the defaults; the admin can change them. All the servers of an install count together.
+
+A call that finds too few points left gets `429 rate_limited` and is not carried out. It costs no points and does not
+use up its `Idempotency-Key`. The header `Retry-After` gives the seconds to wait, and `details` says which limit it was:
+
+| Fact | Meaning |
+|---|---|
+| `reason` | `rate_principal`: your own limit. `rate_organization`: your organization's. |
+| `limit_per_minute` | The points that come back each minute. |
+| `burst` | The most points that can be saved up. |
+| `retry_after_seconds` | The same number as `Retry-After`. |
+
+`GET /api/v1/limits` shows both limits and the points left. Sign-in has limits of its own. Calls to the catalog, SQL and
+MCP protocols are not counted here.
 
 ## Operations
 

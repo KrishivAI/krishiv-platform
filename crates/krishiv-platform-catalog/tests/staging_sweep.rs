@@ -177,3 +177,20 @@ async fn the_sweep_s_question_is_served_by_its_indexes() -> TestResult {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn no_file_goes_while_the_install_is_held() -> TestResult {
+    let (vol, folder) = (volume().await?, Folder::new());
+    let key = leftover(&folder, "w/v/1/")?;
+    let clock = Arc::new(ManualClock::at(Timestamp::now()));
+    let backend = Arc::new(FolderBackend::new(&folder.root));
+    let sweep = StagingSweep::new(vol.db.store.clone(), clock.clone(), backend, Uuid::new_v4());
+    sweep.start().await?;
+    vol.db.hold(Timestamp::now()).await?;
+    assert!(sweep.pass().await?.standby);
+    assert!(folder.root.join(&key).exists());
+    vol.db.release(Timestamp::now()).await?;
+    assert_eq!(sweep.pass().await?.removed, 1);
+    assert!(!folder.root.join(&key).exists());
+    Ok(())
+}

@@ -2,19 +2,8 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
-import {
-  breakWord,
-  type Draft,
-  draftOf,
-  limitsOf,
-  notDone,
-  type Policy,
-  problems,
-  profilesOffered,
-  refusal,
-  rules,
-  sizesLeft,
-} from "./model.ts";
+import { type Draft, draftOf, limitsOf, problems, refusal } from "./draft.ts";
+import { breakWord, notDone, type Policy, profilesOffered, rules, sizesLeft } from "./model.ts";
 
 const ORDER = ["XS", "S", "M", "L"];
 const POLICY: Policy = {
@@ -143,7 +132,7 @@ describe("the server's refusals", () => {
 
   it("says who already has a policy", () => {
     expect(refusal(failure(409), true, "analytics").text).toContain("analytics already has a compute policy");
-    expect(refusal(failure(400), true, "analytics").text).toBe("Not saved: no such size");
+    expect(refusal(failure(400), true, "analytics").text).toBe("The policy was not saved. no such size");
   });
 
   it("does not call a lost answer a failure", () => {

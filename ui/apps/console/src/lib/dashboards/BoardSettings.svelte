@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The settings of the whole dashboard: new panels, its title, compute, time range and refresh, and its filters. -->
+<!-- The settings of the whole dashboard: new panels, its title, compute, period and refresh, and its filters. -->
 <script lang="ts">
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -67,7 +67,7 @@
       <select class="k-select" id="{uid}-{key}" value={now} onchange={(event) => set(event.currentTarget.value)}>
         {#each options as [value, text] (value)}<option {value}>{text}</option>{/each}
       </select>
-      <Icon name="down" small />
+      <Icon name="cd" small />
     </span>
   </div>
 {/snippet}

@@ -28,7 +28,8 @@ use super::xml;
 use super::{
     AccessMode, Copied, CopyRequest, KEY_TTL_FLOOR, KeyCut, KeyGrant, KeyMode, KeyRecorder,
     KeyRequest, ObjectEntry, ObjectStat, Prefix, RecordError, StorageBackend, StorageError,
-    VendedKey, check_caller, check_put_new, within_write_timeout,
+    VendedKey, VersionCursor, VersionPage, WRITE_TIMEOUT, check_caller, check_put_new,
+    check_read_share,
 };
 
 /// A cached key is handed again only while more than this much of it remains.
@@ -162,6 +163,12 @@ impl<T: S3Transport, R: KeyRecorder> StsBackend<T, R> {
     pub fn after_probe(mut self) -> Self {
         self.open = AtomicBool::new(false);
         self
+    }
+
+    /// Whether keys are cut: `false` only for a backend made with [`Self::after_probe`] whose probe has not passed.
+    #[must_use]
+    pub fn cuts_keys(&self) -> bool {
+        self.open.load(Ordering::Acquire)
     }
 
     /// The same backend writing its session policies for `dialect` (MinIO's STS refuses the create-only
@@ -441,7 +448,7 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
     async fn cut_key(&self, request: &KeyRequest) -> Result<KeyGrant, StorageError> {
         check_caller(request)?;
         check_ids(request)?;
-        if !self.open.load(Ordering::Acquire) {
+        if !self.cuts_keys() {
             return Err(StorageError::NotProbed);
         }
         let key = CacheKey::of(request);
@@ -468,6 +475,22 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
 
     async fn list(&self, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
         self.store.list(prefix).await
+    }
+
+    async fn list_versions(
+        &self,
+        prefix: &Prefix,
+        after: Option<&VersionCursor>,
+    ) -> Result<VersionPage, StorageError> {
+        self.store.list_versions(prefix, after).await
+    }
+
+    async fn list_some(
+        &self,
+        prefix: &Prefix,
+        max: usize,
+    ) -> Result<Vec<ObjectEntry>, StorageError> {
+        self.store.list_some(prefix, max).await
     }
 
     async fn read(&self, key: &Prefix, max: u64) -> Result<Vec<u8>, StorageError> {
@@ -499,15 +522,36 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
         body: Vec<u8>,
     ) -> Result<(), StorageError> {
         check_put_new(request, key)?;
-        within_write_timeout(key, async {
-            match self.cut_key(request).await? {
-                KeyGrant::Key(vended) => self.store.put_new(&vended, key, body).await,
-                KeyGrant::None => Err(StorageError::Config {
-                    reason: "an S3 backend cut no key",
-                }),
-            }
-        })
-        .await
+        let until = tokio::time::Instant::now() + WRITE_TIMEOUT;
+        let cut = tokio::time::timeout_at(until, self.cut_key(request)).await;
+        let grant = cut.map_err(|_| StorageError::KeyTimeout {
+            key: key.to_string(),
+        })??;
+        let KeyGrant::Key(vended) = grant else {
+            return Err(StorageError::Config {
+                reason: "an S3 backend cut no key",
+            });
+        };
+        tokio::time::timeout_at(until, self.store.put_new(&vended, key, body))
+            .await
+            .map_err(|_| StorageError::WriteTimeout {
+                key: key.to_string(),
+            })?
+    }
+
+    async fn read_share(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        max: u64,
+    ) -> Result<Vec<u8>, StorageError> {
+        check_read_share(request, key)?;
+        let KeyGrant::Key(vended) = self.cut_key(request).await? else {
+            return Err(StorageError::Config {
+                reason: "an S3 backend cut no key",
+            });
+        };
+        self.store.read_as(&vended, key, max).await
     }
 
     async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {
@@ -533,6 +577,10 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
         self.store.upload_start(&vended, key).await
     }
 
+    fn gives_read_urls(&self, key: &Prefix) -> Result<(), StorageError> {
+        self.store.gives_urls(key)
+    }
+
     async fn read_url(
         &self,
         request: &KeyRequest,
@@ -541,6 +589,21 @@ impl<T: S3Transport, R: KeyRecorder> StorageBackend for StsBackend<T, R> {
         expires_secs: u32,
     ) -> Result<ReadUrl, StorageError> {
         read_url(self, &self.store, request, key, file_name, expires_secs).await
+    }
+
+    async fn put_url(
+        &self,
+        request: &KeyRequest,
+        key: &Prefix,
+        size: u64,
+        checksum_sha256: &str,
+        expires_secs: u32,
+    ) -> Result<PartUrl, StorageError> {
+        check_upload(request, key)?;
+        self.store.gives_urls(key)?;
+        let vended = upload_key(self, request, key).await?;
+        self.store
+            .object_put_url(&vended, key, size, checksum_sha256, expires_secs)
     }
 
     async fn part_url(

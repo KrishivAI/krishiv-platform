@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The statement routes' engine (HQ1-2b): a [`ConnectEngine`] presenting `platformd`'s program certificate (role
-//! `statements`, from the install authority, [`InstallAuthority::program_certificate`]) to each member, anchored
+//! `statements`, from the install authority, [`InstallAuthority::statements_certificate`]) to each member, anchored
 //! at the install root, checking the member's [`server_name`]. Never plain gRPC.
 //!
 //! **Before the certificate exists** (no authority directory, or no install before `platformd admin init`) every
 //! call is answered [`NO_ENGINE`] and nothing reaches a member, as before HQ1-2b. The first call after `init` reads
-//! the certificate ([`InstallAuthority::program_certificate`] makes the authority then) and builds the engine,
+//! the certificate ([`InstallAuthority::statements_certificate`] makes the authority then) and builds the engine,
 //! which is kept for the life of the process: its kept operations are one map. A certificate read that fails is
 //! logged and answered [`NO_READ`] (not [`NO_ENGINE`]: one is configured, it could not be read). Until the engine
 //! is built, a read that found no certificate (or failed) is not tried again for [`RETRY_AFTER`]: the calls in
@@ -14,7 +14,7 @@
 //! and one line in that time.
 //!
 //! **Renewal:** the material is asked for at each call ([`TlsSource`]), so a renewed program certificate
-//! ([`ProgramCertificate::current`]) is presented from the next call on; a renewal that fails past the current
+//! ([`StatementsCertificate`]) is presented from the next call on; a renewal that fails past the current
 //! certificate's end is that call's no-answer.
 //!
 //! The same engine is the housekeeping's [`EngineReattach`](krishiv_platform_computes::statement_api::EngineReattach)
@@ -29,18 +29,24 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
+use krishiv_platform_api::internal::Program;
 use krishiv_platform_computes::backend::MemberId;
 use krishiv_platform_computes::local::server_name;
 use krishiv_platform_computes::statement_api::{
-    ActAs, CancelAnswer, ConnectEngine, KEEP_EVERY, NoAnswer, PageLimits, PageRead, Progress,
-    ResultTypes, StatementEngine, StatementSigner, Submission, Submitted, Target, TlsSource,
+    ActAs, AgentQuery, CancelAnswer, ConnectEngine, KEEP_EVERY, NoAnswer, PageLimits, PageRead,
+    Progress, ResultTypes, StatementEngine, StatementSigner, Submission, Submitted, Target,
+    TlsSource,
 };
 use krishiv_platform_engine_client::TlsMaterial;
-use krishiv_platform_identity::authority::{ProgramCertificate, ROLE_STATEMENTS};
+use krishiv_platform_engine_client::flight::Named;
+use krishiv_platform_engine_client::load::LoadPlan;
+use krishiv_platform_identity::authority::{
+    Authority, AuthorityError, Issued, McpCertificate, ROLE_STATEMENTS, StatementsCertificate,
+};
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::statement::StatementAssertion;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
-use tokio::sync::OnceCell;
+use tokio::sync::{OnceCell, mpsc};
 use uuid::Uuid;
 
 use crate::install_authority::InstallAuthority;
@@ -68,14 +74,34 @@ fn no_read() -> NoAnswer {
 
 /// The material for each member from `certificate`: the install root as the trust anchor, the current program
 /// certificate (renewed when due) and the member's server name.
-pub fn tls_source(certificate: Arc<ProgramCertificate>) -> TlsSource {
+pub fn tls_source(certificate: Arc<StatementsCertificate>) -> TlsSource {
+    material_from(move |now| {
+        let issued = certificate.current(now)?;
+        Ok((certificate.authority(), issued))
+    })
+}
+
+/// As [`tls_source`], from the certificate the MCP data tools present.
+fn mcp_tls_source(certificate: Arc<McpCertificate>) -> TlsSource {
+    material_from(move |now| {
+        let issued = certificate.current(now)?;
+        Ok((certificate.authority(), issued))
+    })
+}
+
+fn material_from(
+    current: impl Fn(SystemTime) -> Result<(Arc<Authority>, Issued), AuthorityError>
+    + Send
+    + Sync
+    + 'static,
+) -> TlsSource {
     Arc::new(move |member| {
-        let issued = certificate.current(SystemTime::now()).map_err(|e| {
+        let (authority, issued) = current(SystemTime::now()).map_err(|e| {
             log("statement_engine", &format!("program certificate: {e}"));
             NoAnswer(NO_RENEWAL.into())
         })?;
         Ok(TlsMaterial {
-            ca_pem: certificate.authority().root_pem().to_owned(),
+            ca_pem: authority.root_pem().to_owned(),
             cert_pem: issued.chain_pem,
             key_pem: issued.key_pem,
             domain: server_name(MemberId(member)),
@@ -226,7 +252,7 @@ impl ProgramEngine {
                 no_engine()
             });
         }
-        let certificate = match authority.program_certificate().await {
+        let certificate = match authority.statements_certificate().await {
             Ok(Some(certificate)) => certificate,
             Ok(None) => {
                 self.read_failed.store(false, Ordering::Relaxed);
@@ -238,10 +264,21 @@ impl ProgramEngine {
                 return Err(no_read());
             }
         };
+        // Read with the statements certificate, so this answers from what is already kept.
+        let mcp = match authority.mcp_certificate().await {
+            Ok(Some(certificate)) => certificate,
+            Ok(None) => return Err(no_engine()),
+            Err(e) => {
+                log_error("statement_engine", Some("program certificate"), &e);
+                return Err(no_read());
+            }
+        };
         Ok(self
             .engine
             .get_or_init(|| async {
-                let actor = certificate.authority().program_uri(ROLE_STATEMENTS);
+                let actor = certificate
+                    .authority()
+                    .program_uri(Program::Platformd, ROLE_STATEMENTS);
                 let tls = tls_source(certificate);
                 match &self.assertions {
                     Some(assertions) => {
@@ -253,12 +290,32 @@ impl ProgramEngine {
                     }
                     None => ConnectEngine::new(tls, self.keep_every),
                 }
+                .with_agent_tls(mcp_tls_source(mcp))
             })
             .await)
     }
 }
 
 impl StatementEngine for ProgramEngine {
+    fn agent_query<'a>(
+        &'a self,
+        member_id: Uuid,
+        address: &'a str,
+        who: Named<'a>,
+        sql: &'a str,
+        max_bytes: usize,
+        messages: mpsc::Sender<Vec<u8>>,
+    ) -> Option<AgentQuery<'a>> {
+        // Always `Some`: the engine built here has the agent certificate.
+        Some(Box::pin(async move {
+            let engine = self.engine().await?;
+            match engine.agent_query(member_id, address, who, sql, max_bytes, messages) {
+                Some(query) => query.await,
+                None => Err(no_engine()),
+            }
+        }))
+    }
+
     fn takes_writes<'a>(&'a self, target: &'a Target) -> BoxFuture<'a, Result<bool, NoAnswer>> {
         Box::pin(async move { self.engine().await?.takes_writes(target).await })
     }
@@ -268,6 +325,14 @@ impl StatementEngine for ProgramEngine {
         submission: &'a Submission,
     ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
         Box::pin(async move { self.engine().await?.submit(submission).await })
+    }
+
+    fn submit_load<'a>(
+        &'a self,
+        target: &'a Target,
+        plan: LoadPlan,
+    ) -> BoxFuture<'a, Result<Submitted, NoAnswer>> {
+        Box::pin(async move { self.engine().await?.submit_load(target, plan).await })
     }
 
     fn progress<'a>(
@@ -339,14 +404,9 @@ mod tests {
     #[test]
     fn the_material_is_the_program_certificate_under_the_root_for_the_members_name()
     -> Result<(), Box<dyn std::error::Error>> {
-        use krishiv_platform_identity::authority::{Authority, ROLE_STATEMENTS};
         let now = SystemTime::now();
         let authority = Arc::new(Authority::create("install", now)?);
-        let certificate = Arc::new(ProgramCertificate::new(
-            Arc::clone(&authority),
-            ROLE_STATEMENTS,
-            now,
-        )?);
+        let certificate = Arc::new(StatementsCertificate::new(Arc::clone(&authority), now)?);
         let source = tls_source(Arc::clone(&certificate));
         let member = Uuid::new_v4();
         let material = source(member)?;

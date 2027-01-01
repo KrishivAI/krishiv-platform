@@ -1,6 +1,9 @@
 {
   "title": "Projects",
-  "intro": "What projects deployed to {ws}, one row for each target you may use.",
+  "listHelp": "One row for each target you may use. On some targets each person has a deployment of their own: the row then shows yours.",
+  "perPersonHelp": "Each person has their own deployment of this target. Deploying it changes only yours.",
+  "views": "Parts of {target}",
+  "runAs": "Jobs run as",
   "listLabel": "List of projects and their targets",
   "colTarget": "Target",
   "colOwner": "Owner",
@@ -27,7 +30,6 @@
   "notFoundTitle": "No such target",
   "notFoundBody": "It does not exist, or you cannot use it.",
   "backToList": "All projects",
-  "headOwner": "Owner: {who}",
   "personRow": "You are looking at {who}'s deployments of this target.",
   "personOwn": "Show yours",
   "notOwn": "You have not deployed this target yet. Each person has their own.",
@@ -36,7 +38,6 @@
   "inactive": "{who} is no longer active: the runs of these jobs may fail. Deploy again as someone who is.",
   "historyTitle": "Deployments",
   "historyLabel": "Deployments of this target, newest first",
-  "historyEmpty": "No deployments yet.",
   "historyShown": {
     "one": "{count} deployment shown",
     "other": "{count} deployments shown"
@@ -48,7 +49,6 @@
   "colTook": "Took",
   "isCurrent": "Current",
   "isRollback": "Rollback",
-  "peopleTitle": "People with their own deployment",
   "peopleLabel": "People who have deployed this target",
   "peopleMore": "Only the first {shown} people are listed.",
   "colPerson": "Person",
@@ -62,7 +62,5 @@
   "stateUnknown": "Unknown",
   "crumbJobs": "Jobs",
   "notDeployedByYou": "You have not deployed it",
-  "currentBy": "Deployed by {who}, {time}",
-  "currentRunAs": "Jobs run as {who}",
   "seeDrift": "Changes outside the project"
 }

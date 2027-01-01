@@ -33,7 +33,7 @@ on:
         type: string
         default: ""
       runner:
-        description: 'the runner of the jobs, as JSON (a label or a list); empty = vps2 (nightly and manual runs). A release passes a GitHub-hosted runner: its scan jobs never share the runner that runs pull-request jobs (finding C-1)'
+        description: 'the runner of the jobs, as JSON (a label or a list); empty = ubuntu-latest (nightly and manual runs). A release passes a GitHub-hosted runner: its scan jobs never share the runner that runs pull-request jobs (finding C-1)'
         type: string
         default: ""
 permissions: {}
@@ -42,7 +42,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   targets:
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
     timeout-minutes: 5
@@ -73,7 +73,7 @@ jobs:
     # one job at a time.
     needs: targets
     if: inputs.bundle != '' && needs.targets.outputs.openapi == 'true'
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
       packages: read
@@ -151,6 +151,9 @@ jobs:
         id: token
         env:
           REQUIRE: ${{ inputs.require || false }}
+          PASSWORD_FILE: ${{ runner.temp }}/scan-password
+          SESSION_FILE: ${{ runner.temp }}/scan-session.json
+          JOB_TOKEN_FILE: ${{ runner.temp }}/job-token
         run: |
           token="$(deploy/compose/scan-token.sh "$RUNNER_TEMP/krishiv" "$PROJECT")" || token=""
           if [ -z "$token" ]; then
@@ -175,14 +178,59 @@ jobs:
         env:
           TOKEN: ${{ steps.token.outputs.token }}
         run: KRISHIV_SCAN_BASE="$BASE" deploy/compose/compute-check.sh
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        if: steps.token.outputs.token != ''
+        with:
+          package_json_file: ui/package.json
+          dest: ${{ runner.temp }}/setup-pnpm
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.token.outputs.token != ''
+        with:
+          node-version-file: ui/.node-version
+      - name: the first query in the SQL editor (a real browser on the install's own console)
+        # After the step above, which installed the sample data; before the restore, which ends this session.
+        if: steps.token.outputs.token != ''
+        env:
+          SESSION_FILE: ${{ runner.temp }}/scan-session.json
+        run: |
+          (cd ui/apps/console && pnpm install --frozen-lockfile)
+          KRISHIV_SCAN_BASE="$BASE" deploy/compose/first-query-check.sh
+      - name: a CI client runs, follows and cancels a job
+        # deploy/compose/job-check.sh with the service token scan-token.sh made: the run, poll and cancel contract of
+        # docs/developers/orchestrators.md. SQL tasks need engine 0.4.0, so with an older one the run must fail. Before
+        # the restore, which refuses every token made before it.
+        if: steps.token.outputs.token != ''
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' engine-version.toml)
+          [ -n "$version" ] || { echo "::error::engine-version.toml names no version"; exit 1; }
+          expect=failed
+          [ "$(printf '%s\n' 0.4.0 "$version" | sort -V | head -n 1)" != 0.4.0 ] || expect=succeeded
+          [ -s "$RUNNER_TEMP/job-token" ] || { echo "::error::scan-token.sh made no job token"; exit 1; }
+          echo "::add-mask::$(cat "$RUNNER_TEMP/job-token")"
+          TOKEN="$(cat "$RUNNER_TEMP/job-token")" WORKSPACE="$(cat "$RUNNER_TEMP/job-token.workspace")" \
+            EXPECT="$expect" KRISHIV_SCAN_BASE="$BASE" deploy/compose/job-check.sh
+      - name: a backup restores on the emptied install
+        # deploy/compose/restore-check.sh: a real backup, the database and the authority deleted, a real restore with
+        # nothing but the store, the tables' storage and the kit. The token from before it is refused after it, so the
+        # scans below use the new one it prints.
+        id: restored
+        if: steps.token.outputs.token != ''
+        env:
+          TOKEN: ${{ steps.token.outputs.token }}
+          PASSWORD_FILE: ${{ runner.temp }}/scan-password
+        run: |
+          token="$(KRISHIV_SCAN_BASE="$BASE" deploy/compose/restore-check.sh "$RUNNER_TEMP/krishiv" "$PROJECT" \
+            "$RUNNER_TEMP/bundle/install.sh")"
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
       - name: Schemathesis against openapi.json
         # Every check, a fixed seed so a failure replays; as the scan admin when there is a token. Two passes with the
         # same seed: the four operations that revoke the caller's own token or session run in the second, so the main
         # pass keeps its token to the end (before, every operation tested after the first revoke met only `401`).
         env:
-          TOKEN: ${{ steps.token.outputs.token }}
+          TOKEN: ${{ steps.restored.outputs.token }}
           # renovate: datasource=pypi depName=schemathesis
-          SCHEMATHESIS_VERSION: 4.35.3
+          SCHEMATHESIS_VERSION: 4.36.3
         # --python: the runner's default interpreter may be free-threaded; pin the one ci.yml's semgrep uses.
         run: |
           auth=()
@@ -237,7 +285,8 @@ jobs:
           else
             (cd / && docker compose -p "$PROJECT" down --volumes --remove-orphans)
           fi
-          rm -rf -- "$RUNNER_TEMP/krishiv"
+          rm -rf -- "$RUNNER_TEMP/krishiv" "$RUNNER_TEMP/scan-password" "$RUNNER_TEMP/scan-session.json" \
+            "$RUNNER_TEMP/job-token" "$RUNNER_TEMP/job-token.workspace"
       - name: registry logout
         if: always()
         run: rm -rf -- "$RUNNER_TEMP/docker"
@@ -253,11 +302,11 @@ jobs:
 
   artifacts:
     # Trivy over the tree (vulnerabilities in every lock file, secrets, misconfiguration), each Dockerfile through
-    # hadolint, each chart through Trivy and kube-linter. The compose form's images are scanned by digest in
+    # hadolint, each chart through Trivy and kube-linter (chart-scan.sh). The compose form's images are scanned by digest in
     # release.yml's `images` job (the template here names placeholders, not images).
     # HIGH and CRITICAL with a fix fail; .trivyignore holds exceptions, each with its reason and review date.
     needs: targets
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
     timeout-minutes: 45
@@ -287,10 +336,7 @@ jobs:
         run: |
           trivy="$(.github/scripts/ci-tool.sh trivy)"
           kube_linter="$(.github/scripts/ci-tool.sh kube-linter)"
-          for c in $CHARTS; do
-            "$trivy" config "$c"
-            "$kube_linter" lint "$c"
-          done
+          TRIVY="$trivy" KUBE_LINTER="$kube_linter" .github/scripts/chart-scan.sh $CHARTS
 
   scorecard:
     # OpenSSF Scorecard reads the public repository's settings and history; it has nothing to read while private.
@@ -307,7 +353,7 @@ jobs:
       checks: ${{ steps.result.outputs.checks }}
     steps:
       - name: Harden the runner (audit egress)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -322,7 +368,7 @@ jobs:
           results_file: scorecard.sarif
           results_format: sarif
           publish_results: ${{ github.ref == 'refs/heads/main' }}
-      - uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+      - uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         if: github.ref_type != 'tag'
         with:
           sarif_file: scorecard.sarif
@@ -349,7 +395,7 @@ jobs:
     # The one result: a failed job fails; under `require` a job that did not run fails too.
     needs: [targets, live, artifacts, scorecard]
     if: ${{ !cancelled() }}
-    runs-on: ${{ fromJSON(inputs.runner || '["self-hosted","vps2"]') }}
+    runs-on: ${{ fromJSON(inputs.runner || '"ubuntu-latest"') }}
     permissions:
       contents: read
     timeout-minutes: 5
@@ -375,7 +421,7 @@ jobs:
     # Only a failed nightly writes an issue, so only this job holds `issues: write`.
     needs: gate
     if: failure() && github.event_name == 'schedule'
-    runs-on: [self-hosted, vps2]
+    runs-on: ubuntu-latest
     permissions:
       issues: write
     timeout-minutes: 5
@@ -383,7 +429,7 @@ jobs:
       - name: Harden the runner (audit egress)
         # Only on a GitHub-hosted runner (a fork's PR); vps2 has no harden-runner agent.
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: open or update the scans issue

@@ -1,0 +1,2 @@
+- Changed: Settings, Sign-in: each result of a provider's test now says in a sentence what went wrong and what to do about it.
+- Internal: tests for the console's catalog registration, profile and service principal roles, and for the jobs service's errors.

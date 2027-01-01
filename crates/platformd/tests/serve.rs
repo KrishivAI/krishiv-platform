@@ -5,7 +5,8 @@
 //! setup link's session, the console-only origin rule) and fail-closed tenancy, statement and Iceberg routes
 //! without a credential (and Iceberg's admin-only gate with one); `/readyz` follows the compatibility row, its read bounded on the
 //! server; shutdown stops the public accept at once (even while a housekeeping pass is blocked) and keeps
-//! `/readyz` at `503` while the public listener drains.
+//! `/readyz` at `503` while the public listener drains; the outbox relay it runs gives a new event its position, and
+//! housekeeping then removes the event once it is old.
 
 use std::error::Error;
 use std::net::SocketAddr;
@@ -15,10 +16,12 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::Credential;
 use krishiv_platform_api::console::{MISSING_PAGE, is_reserved};
+use krishiv_platform_api::limits::RequestLimits;
+use krishiv_platform_api::operation::{self, ResourceRef, Scope};
 use krishiv_platform_catalog::iceberg::ENDPOINTS as ICEBERG_ENDPOINTS;
 use krishiv_platform_catalog::iceberg::routes::ROOT as ICEBERG_ROOT;
 use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
-use krishiv_platform_catalog::samples::tpch;
+use krishiv_platform_catalog::samples::{record, tpch};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{DEFAULT_WORKSPACE, SetupRequest, redeem};
@@ -27,6 +30,7 @@ use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_outbound::Egress;
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::migrate::Release;
+use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step, Work};
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object as AuditObject, Outcome as RecordOutcome, RecordTable,
@@ -39,8 +43,10 @@ use platformd::init::{self, parse_args};
 use platformd::managed::StorageRoot;
 use platformd::object_store::{ObjectStoreConfig, StoreKeys};
 use platformd::serve::{
-    CONSOLE_FILES, RELEASE, ServeConfig, ServeError, Started, public_entries, start,
+    CONSOLE_FILES, RELEASE, RouterSettings, ServeConfig, ServeError, Started, XORG_CONNECTIONS,
+    public_entries, start,
 };
+use platformd::settings_file::{JobSettings, MailSettings};
 use sqlx::{Connection as _, Executor as _, PgConnection};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -69,11 +75,21 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         console_url: CONSOLE_URL.to_owned(),
         programs_socket: None,
         compute_internal: None,
+        programs_tls: None,
+        router: None,
+        sandboxes: None,
         authority_dir: None,
+        root_key: None,
         computes: None,
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
+        limits: RequestLimits::default(),
+        jobs: JobSettings::default(),
+        mail: MailSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -770,8 +786,8 @@ async fn bearer(db: &TestDb, org: Uuid, person: Uuid) -> Result<String, Box<dyn 
 }
 
 /// Behind serve's own gate (`RoleCheck`, then each handler's decision): the setup admin reads the role bindings and
-/// grants `USE` on the workspace; a grant on a compute that does not exist is `404` (no module resolves the
-/// compute kind yet either; drop or sharpen this case when one does).
+/// grants `USE` on the workspace. A compute is shared by its id: the grant adds its right for a member whose roles do
+/// not give it, and goes with the compute; one on a compute that does not exist is `404`.
 #[tokio::test]
 async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
     let db = TestDb::new().await?;
@@ -794,13 +810,110 @@ async fn the_setup_admin_grants_on_the_workspace_through_serve() -> TestResult {
         format!(r#"{{"object":"compute/{compute}","grantee":"{grantee}","verbs":["RUN"]}}"#);
     let (status, _, body) = call(public, "POST", &grants, &auth, &on_compute).await?;
     assert_eq!(status, 404, "{body}");
+
+    let computes = format!("/api/v1/w/{ws}/computes");
+    let create = format!("{auth}Idempotency-Key: create-bi\r\n");
+    let new = r#"{"name":"bi","size":"XS"}"#;
+    let (status, _, body) = call(public, "POST", &computes, &create, new).await?;
+    assert_eq!(status, 201, "{body}");
+    let made: serde_json::Value = serde_json::from_str(&body)?;
+    let compute = made["id"].as_str().ok_or("a compute's id")?.to_owned();
+    let bi = format!("{computes}/bi");
+    let ravi = bearer(&db, acme.org, acme.ravi).await?;
+    // Outside the workspace the compute is absent to Ravi; a member with no role may use it.
+    let (status, _, body) = call(public, "GET", &bi, &ravi, "").await?;
+    assert_eq!(status, 404, "{body}");
+    let mut tx = db.store.workspace(acme.org, acme.ws.as_uuid()).await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(acme.org)
+    .bind(acme.ws.as_uuid())
+    .bind(acme.ravi)
+    .bind(acme.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    // Ravi's rights on the compute, read alone and in the list: the two must agree.
+    let rights = async || -> Result<serde_json::Value, Box<dyn Error>> {
+        let (status, _, body) = call(public, "GET", &bi, &ravi, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let one: serde_json::Value = serde_json::from_str(&body)?;
+        let (status, _, body) = call(public, "GET", &computes, &ravi, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let page: serde_json::Value = serde_json::from_str(&body)?;
+        assert_eq!(page["items"][0]["privileges"], one["privileges"], "{body}");
+        Ok(one["privileges"].clone())
+    };
+    assert_eq!(rights().await?, serde_json::json!(["USE"]));
+    let on_compute =
+        format!(r#"{{"object":"compute/{compute}","grantee":"{grantee}","verbs":["RUN"]}}"#);
+    let (status, _, body) = call(public, "POST", &grants, &auth, &on_compute).await?;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(rights().await?, serde_json::json!(["USE", "RUN"]));
+    let of_compute = format!("{grants}?object=compute/{compute}");
+    let (status, _, body) = call(public, "GET", &of_compute, &auth, "").await?;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(&grantee.to_string()), "{body}");
+    // `RUN` is not the right to share it further.
+    let (status, _, body) = call(public, "POST", &grants, &ravi, &on_compute).await?;
+    assert_eq!(status, 403, "{body}");
+
+    let (status, _, body) = call(public, "DELETE", &bi, &auth, "").await?;
+    assert_eq!(status, 204, "{body}");
+    let (status, _, body) = call(public, "GET", &of_compute, &auth, "").await?;
+    assert_eq!(status, 404, "{body}");
+    let id: ComputeId = compute.parse()?;
+    let mut tx = db.store.workspace(acme.org, ws.as_uuid()).await?;
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM grants WHERE object_id = $1")
+        .bind(id.as_uuid().to_string())
+        .fetch_one(&mut *tx)
+        .await?;
+    assert_eq!(left, 0, "a deleted compute keeps no grant");
     running.stop().await
 }
 
-/// Over serve, the capabilities report says who may create dashboards and alerts: the workspace's admin may, and a
-/// member without a role may not, so the console offers each button only to a caller whose request would pass.
+/// `[limits]` of the settings file reaches the routes that serve mounts: a principal's call after their burst answers
+/// `429`, another principal is still served, and `GET /limits` tells what is left without costing a point.
 #[tokio::test]
-async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() -> TestResult {
+async fn request_limits_hold_through_serve() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let ravi = bearer(&db, acme.org, acme.ravi).await?;
+    let mut config = config(&db)?;
+    config.limits = RequestLimits {
+        enabled: true,
+        principal_per_minute: 1,
+        principal_burst: 5,
+        ..RequestLimits::default()
+    };
+    let running = run(start(&config).await?)?;
+    let public = running.public;
+    let bindings = format!("/api/v1/w/{}/role-bindings", acme.ws);
+    for _ in 0..5 {
+        let (status, _, body) = call(public, "GET", &bindings, &admin, "").await?;
+        assert_eq!(status, 200, "{body}");
+    }
+    let (status, _, body) = call(public, "GET", &bindings, &admin, "").await?;
+    assert_eq!(status, 429, "{body}");
+    assert!(body.contains("rate_principal"), "{body}");
+    for who in [&ravi, &admin] {
+        let (status, _, body) = call(public, "GET", "/api/v1/limits", who, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let body: serde_json::Value = serde_json::from_str(&body)?;
+        assert_eq!(body["enabled"], true, "{body}");
+        let left = if who == &admin { 0 } else { 5 };
+        assert_eq!(body["principal"]["remaining"], left, "{body}");
+    }
+    running.stop().await
+}
+
+/// Over serve, the capabilities report says who may create dashboards, alerts, budgets and catalogs: the admin may,
+/// and a member without a role may not, so the console offers each button only to a caller whose request would pass.
+#[tokio::test]
+async fn the_report_says_who_may_create_dashboards_alerts_and_catalogs_through_serve() -> TestResult
+{
     let db = TestDb::new().await?;
     let acme = acme(&db).await?;
     let admin = bearer(&db, acme.org, acme.admin).await?;
@@ -825,10 +938,77 @@ async fn the_report_says_who_may_create_dashboards_and_alerts_through_serve() ->
         let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
         assert_eq!(status, 200, "{body}");
         let report: serde_json::Value = serde_json::from_str(&body)?;
-        for kind in ["dashboard", "alert"] {
+        for kind in ["dashboard", "alert", "budget", "catalog"] {
             assert_eq!(report["verbs"][kind], held, "{kind}: {body}");
         }
     }
+    running.stop().await
+}
+
+/// Over serve, the pages of the workspace's Admin area open to its admin and stay closed to a member, whom the server
+/// also refuses the routes behind the ones that are admin-only. Approvals is no part of it: a member who manages an
+/// object answers its requests there.
+#[tokio::test]
+async fn the_admin_area_opens_to_the_admins_of_the_workspace_through_serve() -> TestResult {
+    const PAGES: [&str; 4] = ["access", "audit", "usage", "settings"];
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let member = bearer(&db, acme.org, acme.ravi).await?;
+    let mut tx = db.store.workspace(acme.org, acme.ws.as_uuid()).await?;
+    sqlx::query(
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) VALUES ($1, $2, $3, $4)",
+    )
+    .bind(acme.org)
+    .bind(acme.ws.as_uuid())
+    .bind(acme.ravi)
+    .bind(acme.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let ws = format!("/api/v1/w/{}", acme.ws);
+    for (auth, admitted) in [(&admin, true), (&member, false)] {
+        let path = format!("{ws}/me/capabilities");
+        let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
+        assert_eq!(status, 200, "{body}");
+        let report: serde_json::Value = serde_json::from_str(&body)?;
+        let open = |page: &str| {
+            report["pages"]
+                .as_array()
+                .is_some_and(|pages| pages.iter().any(|p| p == page))
+        };
+        for page in PAGES {
+            assert_eq!(open(page), admitted, "{page}: {body}");
+            let closed = serde_json::json!({ "page": page, "reason": "role" });
+            assert_eq!(
+                report["closed"]
+                    .as_array()
+                    .is_some_and(|pages| pages.contains(&closed)),
+                !admitted,
+                "{page}: {body}"
+            );
+        }
+        assert!(open("approvals"), "{body}");
+        let (status, _, body) = call(
+            running.public,
+            "GET",
+            &format!("{ws}/role-bindings"),
+            auth,
+            "",
+        )
+        .await?;
+        assert_eq!(status, if admitted { 200 } else { 403 }, "{body}");
+    }
+    let (status, _, body) = call(
+        running.public,
+        "PUT",
+        &format!("{ws}/settings/timezone"),
+        &member,
+        r#"{"value":"UTC"}"#,
+    )
+    .await?;
+    assert_eq!(status, 403, "{body}");
     running.stop().await
 }
 
@@ -925,13 +1105,43 @@ async fn a_tag_on_a_table_opens_it_through_serve() -> TestResult {
     running.stop().await
 }
 
-/// **Today's gap, pinned so that closing it has to change this test:** serve's gate reads memberships and the roles
-/// bound to the caller itself, the routes write and explain by the full decision. So a role bound to a team, and
-/// `USE` granted to a person who is no member, are stored and `access:explain` says they hold, and the person still
-/// gets `404` on the workspace; `MANAGE` on the workspace given by a grant is refused `403` the same way. When serve
-/// decides with the full decision, these refusals become `200` and `204`.
+/// J-ADMIN steps 1 and 4: behind serve's own gate the setup admin reads the Overview with this server's version and
+/// its health; a person who is no administrator is refused, as on the organization's other pages.
 #[tokio::test]
-async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet() -> TestResult {
+async fn the_overview_answers_an_administrator_and_refuses_a_person() -> TestResult {
+    let db = TestDb::new().await?;
+    let acme = acme(&db).await?;
+    let admin = bearer(&db, acme.org, acme.admin).await?;
+    let ravi = bearer(&db, acme.org, acme.ravi).await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let path = "/api/v1/org/overview";
+    let (status, _, body) = call(running.public, "GET", path, &admin, "").await?;
+    assert_eq!(status, 200, "{body}");
+    let answer: serde_json::Value = serde_json::from_str(&body)?;
+    assert_eq!(answer["organization"]["name"], "Acme");
+    assert_eq!(answer["organization"]["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(answer["people"]["active"], 3);
+    assert_eq!(answer["people"]["teams"], 1);
+    assert_eq!(answer["workspaces"]["total"], 1);
+    assert_eq!(answer["administrators"]["total"], 1);
+    assert!(answer["system"]["state"].is_string(), "{body}");
+    let (status, _, body) = call(running.public, "GET", path, &ravi, "").await?;
+    assert_eq!(status, 403, "{body}");
+    running.stop().await
+}
+
+/// **Today's gap, pinned so that closing it has to change this test:** serve's gate reads memberships and the roles
+/// bound to the caller or its teams, the routes write and explain by the full decision. So `USE` granted to a person
+/// who is no member is stored and `access:explain` says it holds, and the person still gets `404` on the workspace,
+/// while a role bound to a team opens it for the team's members; `MANAGE` on the workspace given
+/// by a grant is refused `403` the same way. When serve decides with the full decision, these refusals become
+/// `200` and `204`.
+///
+/// The grants of a named object are past that gap: serve asks the full decision for `USE` on the workspace there and
+/// the route decides `MANAGE` on the object itself, so who holds `MANAGE` by a grant shares, and who does not is
+/// refused by the route.
+#[tokio::test]
+async fn a_teams_role_opens_serves_gate_and_a_grant_on_the_workspace_does_not_yet() -> TestResult {
     let db = TestDb::new().await?;
     let acme = acme(&db).await?;
     let admin = bearer(&db, acme.org, acme.admin).await?;
@@ -950,7 +1160,10 @@ async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet()
     let (status, _, body) = call(public, "POST", &grants, &admin, &grant).await?;
     assert_eq!(status, 200, "{body}");
 
-    for (who, person) in [("by the team", acme.meera), ("by the grant", acme.ravi)] {
+    for (who, person, gate) in [
+        ("by the team", acme.meera, 200),
+        ("by the grant", acme.ravi, 404),
+    ] {
         let id = PersonId::from_uuid(person);
         let ask = format!(r#"{{"principal":"{id}","verb":"USE","object":"workspace/{ws}"}}"#);
         let explain = format!("/api/v1/w/{ws}/access:explain");
@@ -962,7 +1175,10 @@ async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet()
         let own = bearer(&db, acme.org, person).await?;
         let shared = format!("/api/v1/w/{ws}/shared?direction=with_me");
         let (status, _, body) = call(public, "GET", &shared, &own, "").await?;
-        assert_eq!(status, 404, "{who}: {body}");
+        assert_eq!(status, gate, "{who}: {body}");
+        let one = format!("/api/v1/org/workspaces/{ws}");
+        let (status, _, body) = call(public, "GET", &one, &own, "").await?;
+        assert_eq!(status, gate, "{who}: {body}");
     }
 
     // `MANAGE` on the workspace given by a grant: its holder, a member without a role, may not use it here.
@@ -988,13 +1204,18 @@ async fn rights_that_only_the_full_decision_counts_do_not_open_serves_gate_yet()
     assert_eq!(answer["allowed"], true, "{body}");
     let own = bearer(&db, acme.org, acme.ravi).await?;
     let bindings = format!("/api/v1/w/{ws}/role-bindings");
-    for (method, path, body) in [
-        ("POST", &grants, grant.as_str()),
-        ("DELETE", &grants, grant.as_str()),
-        ("GET", &bindings, ""),
+    let (status, _, body) = call(public, "GET", &bindings, &own, "").await?;
+    assert_eq!(status, 403, "{body}");
+    // By the team's role she uses the workspace and does not manage it: the route refuses her.
+    let meera = bearer(&db, acme.org, acme.meera).await?;
+    for (method, who, expected) in [
+        ("POST", &meera, 403),
+        ("DELETE", &meera, 403),
+        ("POST", &own, 200),
+        ("DELETE", &own, 204),
     ] {
-        let (status, _, body) = call(public, method, path, &own, body).await?;
-        assert_eq!(status, 403, "{method} {path}: {body}");
+        let (status, _, body) = call(public, method, &grants, who, &grant).await?;
+        assert_eq!(status, expected, "{method}: {body}");
     }
     running.stop().await
 }
@@ -1841,6 +2062,21 @@ async fn readyz_follows_the_compatibility_row() -> TestResult {
     revoke_compat(&mut admin, false).await?;
     assert_eq!(readyz_until(ops, |s| s == Some(200)).await, Some(200));
 
+    // No row at all: a schema that says nothing of itself is not one to serve on.
+    let (schema, oldest): (String, String) =
+        sqlx::query_as("DELETE FROM public.schema_compat RETURNING schema_release, oldest_release")
+            .fetch_one(&mut admin)
+            .await?;
+    assert_eq!(readyz(ops).await, Some(503));
+    sqlx::query(
+        "INSERT INTO public.schema_compat (schema_release, oldest_release) VALUES ($1, $2)",
+    )
+    .bind(schema)
+    .bind(oldest)
+    .execute(&mut admin)
+    .await?;
+    assert_eq!(readyz_until(ops, |s| s == Some(200)).await, Some(200));
+
     // A row that refuses this release (a newer release migrated the schema on).
     set_compat(&db, minor_after(RELEASE, 2), RELEASE).await?;
     assert_eq!(readyz(ops).await, Some(503));
@@ -1914,6 +2150,139 @@ async fn a_shutdown_during_a_blocked_pass_stops_the_accept_at_once() -> TestResu
     tokio::time::timeout(Duration::from_secs(30), running.task).await???;
     assert!(refuses(ops).await, "ops still listening");
     Ok(())
+}
+
+/// A piece of housekeeping work that panics.
+struct Panicking;
+
+impl Work for Panicking {
+    fn name(&self) -> &'static str {
+        "test.panicking"
+    }
+
+    fn period(&self) -> SignedDuration {
+        SignedDuration::from_hours(1)
+    }
+
+    #[expect(clippy::panic, reason = "the panic is what the test is about")]
+    fn run<'a>(
+        &'a self,
+        _tx: &'a mut CrossOrgTx,
+        _now: Timestamp,
+    ) -> BoxFuture<'a, Result<Step, StoreError>> {
+        Box::pin(async { panic!("the work panics") })
+    }
+}
+
+/// A housekeeping loop that dies does not leave a process that serves without it: `run` closes both listeners
+/// and returns the error, with nobody asking it to stop.
+#[tokio::test]
+async fn a_panic_of_a_housekeeping_work_ends_the_process_with_an_error() -> TestResult {
+    let db = TestDb::new().await?;
+    let started = start(&config(&db)?).await?.with_work(Arc::new(Panicking));
+    let running = run(started)?;
+    let ended = tokio::time::timeout(Duration::from_secs(60), running.task).await??;
+    assert!(
+        matches!(&ended, Err(ServeError::Serve(e)) if e.to_string().contains("panic")),
+        "{ended:?}"
+    );
+    assert!(refuses(running.public).await, "public still listening");
+    assert!(refuses(running.ops).await, "ops still listening");
+    Ok(())
+}
+
+/// A scrape answers when the start queue cannot be read, without that queue's two metrics: a zero would read as
+/// an empty queue.
+#[tokio::test]
+async fn metrics_leave_out_the_start_queue_they_cannot_read() -> TestResult {
+    const QUEUE: [&str; 2] = [
+        "\nkrishiv_platform_admission_start_slots ",
+        "\nkrishiv_platform_admission_starts_queued ",
+    ];
+    // The scrape reads on the cross-organization role.
+    assert_eq!(Role::CrossOrg.name(), "krishiv_platform_xorg");
+    let db = TestDb::new().await?;
+    let running = run(start(&config(&db)?).await?)?;
+    let mut admin = db.connect_admin().await?;
+    for (change, shown) in [
+        (
+            "REVOKE EXECUTE ON FUNCTION compute_start_counts(timestamptz) FROM krishiv_platform_xorg",
+            false,
+        ),
+        (
+            "GRANT EXECUTE ON FUNCTION compute_start_counts(timestamptz) TO krishiv_platform_xorg",
+            true,
+        ),
+    ] {
+        admin.execute(change).await?;
+        let (status, body) = get(running.ops, "/metrics").await?;
+        assert_eq!(status, 200, "{change}: {body}");
+        for name in QUEUE {
+            assert_eq!(body.contains(name), shown, "{change}: {name} in {body}");
+        }
+    }
+    running.stop().await
+}
+
+/// An install a stopped process left `installing` has nobody to finish it: the next start fails it and its
+/// operation, so the page offers a retry.
+#[tokio::test]
+async fn a_start_fails_the_sample_install_a_stopped_process_left() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut tx = db.store.cross_organization().await?;
+    let identity = init_identity(&mut tx, Uuid::new_v4(), Some("eu-1"), None).await?;
+    let link = mint_link(&mut tx, identity.org_id, LinkKind::Setup).await?;
+    tx.commit().await?;
+    let made = redeem(
+        &db.store,
+        &SetupRequest {
+            code: &link.secret,
+            organization: Some("Acme"),
+            name: "Asha Rao",
+            email: "asha@example.com",
+            password: "a long enough password",
+        },
+    )
+    .await?;
+    let (org, person) = (made.org_id, made.principal_id);
+    let ws = made
+        .workspace_id
+        .ok_or("setup makes the default workspace")?;
+    made.tx.commit().await?;
+
+    let mut tx = db.store.workspace(org, ws).await?;
+    let left = operation::create(
+        &mut tx,
+        org,
+        Scope::Workspace(ws),
+        "sample.install",
+        ResourceRef::of(WorkspaceId::from_uuid(ws)),
+        person,
+    )
+    .await?;
+    operation::start(&mut tx, Scope::Workspace(ws), left.id).await?;
+    record::claim(&mut tx, org, ws, left.id.as_uuid(), person).await?;
+    tx.commit().await?;
+
+    let running = run(start(&config(&db)?).await?)?;
+    let mut tx = db.store.workspace(org, ws).await?;
+    let ended: (String, Option<String>, String) = sqlx::query_as(
+        "SELECT i.state, i.error_class, o.state FROM sample_installs i \
+         JOIN operations o ON o.id = i.operation_id WHERE i.workspace_id = $1",
+    )
+    .bind(ws)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(
+        ended,
+        (
+            "failed".to_owned(),
+            Some(record::FAILED_CLASS.to_owned()),
+            "failed".to_owned()
+        )
+    );
+    running.stop().await
 }
 
 #[tokio::test]
@@ -2002,6 +2371,96 @@ fn authority_base() -> Result<std::path::PathBuf, std::io::Error> {
     Ok(base)
 }
 
+/// Every listener holds a connection of the cross-organization pool for the life of the process. A pool that they fill
+/// leaves none for the loops' transactions, and no loop works again.
+#[tokio::test]
+async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() -> TestResult {
+    use krishiv_platform_computes::backend::EngineArtifact;
+    use krishiv_platform_computes::local::LocalConfig;
+    use platformd::compute_loop::{Computes, LocalComputes};
+    use platformd::compute_specs::MemberEngine;
+
+    /// The operations, the housekeeping, the relay, the computes, the copy worker, the router table and the job
+    /// scheduler's two.
+    const LISTENERS: usize = 8;
+    /// What stays for the loops' transactions.
+    const FREE: usize = 8;
+
+    let db = TestDb::new().await?;
+    let base = authority_base()?;
+    let volumes = base.join("volumes");
+    // The storage root is refused when other users can reach it.
+    std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+        .create(&volumes)?;
+    let mut config = config(&db)?;
+    config.authority_dir = Some(base.join("authority"));
+    config.storage_root = Some(StorageRoot::parse(&format!(
+        "file://{}",
+        volumes.display()
+    ))?);
+    config.router = Some(RouterSettings {
+        domain: "krishiv.test".to_owned(),
+        socket_uid: None,
+    });
+    // No compute exists, so the engine is never started.
+    config.computes = Some(Computes::Local(LocalComputes {
+        engine: MemberEngine {
+            artifact: EngineArtifact::Binary("/bin/false".into()),
+            version: "0.3.1".into(),
+            member_id: false,
+            catalogs: false,
+            access_check: false,
+            statements: false,
+            pipelines: false,
+            metric_views: false,
+        },
+        local: LocalConfig {
+            root: base.join("computes"),
+            ports: 21_420..=21_421,
+            host: "127.0.0.1".parse()?,
+            advertised_host: None,
+            cgroup: None,
+            local_users: None,
+            log_writer: None,
+        },
+    }));
+    let args = parse_args(["--print-link".to_owned()])?;
+    let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
+    init::run(&db.store, &args, CONSOLE_URL, &mut stdout, &mut stderr).await?;
+    let running = run(start(&config).await?)?;
+
+    let mut admin = db.connect_admin().await?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let mut settled = false;
+    let listening = loop {
+        // An idle connection shows its last statement, and a listener sends none after its `LISTEN`.
+        let seen: Vec<String> = sqlx::query_scalar(
+            "SELECT query FROM pg_stat_activity WHERE datname = current_database() AND query LIKE 'LISTEN %' \
+             ORDER BY query",
+        )
+        .fetch_all(&mut admin)
+        .await?;
+        // Read once more after a second, for a listener that opens after the known ones.
+        if seen.len() >= LISTENERS && settled {
+            break seen;
+        }
+        settled = seen.len() >= LISTENERS;
+        assert!(
+            std::time::Instant::now() < deadline,
+            "only these listen: {seen:?}"
+        );
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    assert!(
+        listening.len() + FREE <= usize::try_from(XORG_CONNECTIONS)?,
+        "{} of {XORG_CONNECTIONS} connections are held for good: {listening:?}",
+        listening.len()
+    );
+    running.stop().await?;
+    std::fs::remove_dir_all(&base)?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_serve_started_before_init_makes_the_authority_at_its_first_use_after() -> TestResult {
     let db = TestDb::new().await?;
@@ -2012,7 +2471,7 @@ async fn a_serve_started_before_init_makes_the_authority_at_its_first_use_after(
 
     // Before `init` there is no install to name: no authority, no certificate, no record.
     let started = start(&config).await?;
-    assert!(started.program_certificate().await?.is_none());
+    assert!(started.statements_certificate().await?.is_none());
     assert!(!dir.exists());
     assert!(authority_rows(&db).await?.is_empty());
 
@@ -2022,12 +2481,12 @@ async fn a_serve_started_before_init_makes_the_authority_at_its_first_use_after(
 
     // The same process, no restart: the first use after `init` makes it, with one record.
     let certificate = started
-        .program_certificate()
+        .statements_certificate()
         .await?
         .ok_or("no program certificate after init")?;
     let issued = certificate.current(std::time::SystemTime::now())?;
     assert!(issued.chain_pem.contains("BEGIN CERTIFICATE"));
-    let again = started.program_certificate().await?.ok_or("kept")?;
+    let again = started.statements_certificate().await?.ok_or("kept")?;
     assert!(std::sync::Arc::ptr_eq(&certificate, &again));
     let fingerprint = certificate.authority().root_sha256()?;
     assert_eq!(
@@ -2061,7 +2520,7 @@ async fn the_install_authority_is_recorded_once_and_never_made_twice() -> TestRe
     let now = std::time::SystemTime::now();
     let (made, _) = Authority::load_or_create(&dir, &install, now)?;
     let started = start(&config).await?;
-    let certificate = started.program_certificate().await?.ok_or("none")?;
+    let certificate = started.statements_certificate().await?.ok_or("none")?;
     assert_eq!(certificate.authority().root_pem(), made.root_pem());
     drop(started);
     let created = (
@@ -2076,7 +2535,7 @@ async fn the_install_authority_is_recorded_once_and_never_made_twice() -> TestRe
     let file = dir.join("keys.json");
     let kept = std::fs::read(&file)?;
     let started = start(&config).await?;
-    assert!(started.program_certificate().await?.is_some());
+    assert!(started.statements_certificate().await?.is_some());
     drop(started);
     assert_eq!(std::fs::read(&file)?, kept);
     assert_eq!(authority_rows(&db).await?, vec![created.clone()]);
@@ -2246,7 +2705,7 @@ async fn the_kept_fingerprint_outlives_the_audit_record() -> TestResult {
     let install = identity.org_id.to_string();
 
     let started = start(&config).await?;
-    let certificate = started.program_certificate().await?.ok_or("none")?;
+    let certificate = started.statements_certificate().await?.ok_or("none")?;
     let fingerprint = certificate.authority().root_sha256()?;
     drop(started);
     assert_eq!(kept_fingerprint(&db).await?, Some(fingerprint.clone()));
@@ -2333,7 +2792,7 @@ async fn a_record_without_a_fingerprint_gets_one_at_the_next_start() -> TestResu
     assert_eq!(kept_fingerprint(&db).await?, None);
 
     let started = start(&config).await?;
-    assert!(started.program_certificate().await?.is_some());
+    assert!(started.statements_certificate().await?.is_some());
     drop(started);
     let fingerprint = made.root_sha256()?;
     assert_eq!(kept_fingerprint(&db).await?, Some(fingerprint.clone()));
@@ -2566,7 +3025,10 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
+            pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -2646,11 +3108,38 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
 /// A member row as the real-engine test reads it: id, state, address, the compute's owner, state reason.
 type MemberSeen = (Uuid, String, Option<String>, Uuid, Option<String>);
 
+/// The members under a local compute root, which outlive `platformd` (the local backend's rule): ended here, and the
+/// folder removed, also when the test fails.
+struct LocalMembers(std::path::PathBuf);
+
+impl Drop for LocalMembers {
+    fn drop(&mut self) {
+        for entry in std::fs::read_dir(self.0.join("computes"))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let pid = std::fs::read(entry.path().join("state.json"))
+                .ok()
+                .and_then(|state| serde_json::from_slice::<serde_json::Value>(&state).ok())
+                .and_then(|state| state.get("pid")?.as_i64());
+            if let Some(pid) = pid.filter(|pid| *pid > 1) {
+                let _ = std::process::Command::new("kill")
+                    .arg(pid.to_string())
+                    .status();
+            }
+        }
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 /// The whole J6-A2 path against a real `krishiv server`: `serve` with the `local` compute loop, setup makes
 /// `default`, the loop starts its member with the install authority's trust, the probe sees it ready (below the
 /// floor: the engine has no CM-E1 yet, so its verified name is its identity), and `platformd`'s program certificate
-/// runs `SELECT 1` on it as the owner. Ignored by default (CI has no engine binary; build it with
-/// `cargo build --release -p krishiv-cli --features server` in krishiv-engine); run it with
+/// runs a statement on it as the owner; the engine's events then bring the statement's text, its literals masked,
+/// into the query history, under the statement's session and owner. Ignored by default; nightly's `real-engine` job
+/// runs it with the released engine. By hand, build one with `cargo build --release -p krishiv-cli --features server`
+/// in krishiv-engine and run it with
 /// `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E
 /// 'test(a_setup_default_compute_starts_a_real_member)'`.
 #[tokio::test]
@@ -2668,6 +3157,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         .ok_or("KRISHIV_PLATFORM_TEST_ENGINE names no engine binary")?;
     let db = TestDb::new().await?;
     let base = authority_base()?;
+    let _members = LocalMembers(base.clone());
     let mut config = config(&db)?;
     config.authority_dir = Some(base.join("authority"));
     config.computes = Some(platformd::compute_loop::Computes::Local(LocalComputes {
@@ -2676,7 +3166,10 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
+            pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -2699,7 +3192,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         .to_owned();
     let started = start(&config).await?;
     let certificate = started
-        .program_certificate()
+        .statements_certificate()
         .await?
         .ok_or("no program certificate after init")?;
     let running = run(started)?;
@@ -2743,6 +3236,20 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
     let client = EngineClient::connect_lazy(&address, Some(&tls))?;
     let (session, operation) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
     let user = owner.to_string();
+    // The row the console's submit writes: ingest finds the statement of the engine's events by it.
+    sqlx::query(
+        "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, compute_id, session_id, \
+         operation_id, idempotency_key, request_hash, state, created_at, expires_at) \
+         SELECT m.org_id, m.workspace_id, $2::uuid, $3, 'console', m.compute_id, $4::uuid, $2::uuid, 'k', \
+         decode(repeat('00', 32), 'hex'), 'pending', now(), now() + interval '1 hour' \
+         FROM compute_members m WHERE m.id = $1",
+    )
+    .bind(member)
+    .bind(&operation)
+    .bind(owner)
+    .bind(&session)
+    .execute(&mut admin)
+    .await?;
     let ids = Ids {
         session_id: &session,
         operation_id: &operation,
@@ -2751,29 +3258,45 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         mode: krishiv_platform_engine_client::SessionMode::Read,
         assertion: None,
         observed: None,
+        traceparent: None,
     };
-    let mut stream = client.execute_sql(ids, "SELECT 1", false).await?;
+    let mut stream = client
+        .execute_sql(ids, "SELECT 1, 'pm6-literal'", false)
+        .await?;
     let mut responses = 0;
     while let Some(response) = stream.message().await? {
         responses += 1;
         let _ = response;
     }
     assert!(responses > 0, "SELECT 1 answered nothing");
-    eprintln!("member {member} at {address} ran SELECT 1 ({responses} responses)");
+    eprintln!("member {member} at {address} ran the statement ({responses} responses)");
+
+    // The engine names its compute in every event; ingest takes them and the history has the masked text.
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    let (text, own_compute, principal) = loop {
+        let row: Option<(Option<String>, bool, Option<String>)> = sqlx::query_as(
+            "SELECT h.statement_text, h.compute_id::text = m.compute_id::text, h.principal_id FROM query_history h \
+             JOIN compute_members m ON m.id = $2 WHERE h.session_id::text = $1",
+        )
+        .bind(&session)
+        .bind(member)
+        .fetch_optional(&mut admin)
+        .await?;
+        match row {
+            Some((Some(text), own_compute, principal)) => break (text, own_compute, principal),
+            _ if std::time::Instant::now() > deadline => {
+                return Err(format!("no statement text in the history in 60 s: {row:?}").into());
+            }
+            _ => tokio::time::sleep(Duration::from_millis(500)).await,
+        }
+    };
+    eprintln!("the history has {text:?}");
+    assert!(own_compute, "the row names another compute");
+    assert_eq!(principal, Some(PersonId::from_uuid(owner).to_string()));
+    assert!(text.starts_with("SELECT"), "{text}");
+    assert!(!text.contains("pm6-literal"), "{text}");
 
     running.stop().await?;
-    // The member outlives `platformd` (the local backend's rule): end it here.
-    let state: serde_json::Value = serde_json::from_slice(&std::fs::read(
-        base.join("computes")
-            .join(member.to_string())
-            .join("state.json"),
-    )?)?;
-    if let Some(pid) = state.get("pid").and_then(serde_json::Value::as_i64) {
-        let _ = std::process::Command::new("kill")
-            .arg(pid.to_string())
-            .status();
-    }
-    std::fs::remove_dir_all(&base)?;
     Ok(())
 }
 
@@ -2900,6 +3423,78 @@ async fn the_query_history_shows_an_admin_every_query_and_a_member_their_own() -
         [("q_mine".to_owned(), "sql_editor".to_owned())],
         "a member sees their own only: {body}"
     );
+    running.stop().await
+}
+
+/// Polls `sql` (one boolean, `$1` the event) as the superuser for up to 30 seconds.
+async fn event_until(admin: &mut PgConnection, event: Uuid, sql: &'static str) -> TestResult {
+    for _ in 0..300 {
+        let done: bool = sqlx::query_scalar(sql)
+            .bind(event)
+            .fetch_one(&mut *admin)
+            .await?;
+        if done {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    Err(format!("never true: {sql}").into())
+}
+
+/// `serve` runs the outbox relay: a committed event gets its position, which is what lets housekeeping remove it
+/// once it is old. Without a relay the row would stay for ever.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_event_is_positioned_and_an_old_one_removed() -> TestResult {
+    let db = TestDb::new().await?;
+    let org = acme(&db).await?.org;
+    let running = run(start(&config(&db)?).await?)?;
+
+    let id = Uuid::now_v7();
+    let mut tx = db.store.organization(org).await?;
+    outbox::append(
+        &mut tx,
+        &NewEvent {
+            id,
+            kind: "run.finished".into(),
+            workspace_id: None,
+            subject_type: "run".into(),
+            subject_id: Uuid::now_v7(),
+            seq: 1,
+            actor: r#"{"kind": "person"}"#.into(),
+            data: r#"{"state": "succeeded"}"#.into(),
+            schema: 1,
+        },
+    )
+    .await?;
+    tx.commit().await?;
+
+    let mut admin = db.connect_admin().await?;
+    event_until(
+        &mut admin,
+        id,
+        "SELECT EXISTS (SELECT FROM outbox WHERE id = $1 AND position IS NOT NULL AND positioned_at IS NOT NULL)",
+    )
+    .await?;
+
+    // Two hours pass for every event (housekeeping keeps one hour of them), and its work is due again.
+    admin
+        .execute(
+            "UPDATE outbox SET created_at = created_at - interval '2 hours', \
+                 positioned_at = positioned_at - interval '2 hours'",
+        )
+        .await?;
+    let due = admin
+        .execute(
+            "UPDATE queue_tasks SET due_at = now() - interval '1 second' WHERE name = 'store.outbox_aged'",
+        )
+        .await?;
+    assert_eq!(due.rows_affected(), 1, "serve registered the removal");
+    event_until(
+        &mut admin,
+        id,
+        "SELECT NOT EXISTS (SELECT FROM outbox WHERE id = $1)",
+    )
+    .await?;
     running.stop().await
 }
 

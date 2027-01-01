@@ -1,0 +1,9 @@
+{
+  "certified": "Certified",
+  "certifiedChanged": "Certified, then changed",
+  "deprecated": "Deprecated",
+  "certifiedBy": "Certified by {name} on {date}",
+  "deprecatedBy": "Deprecated by {name} on {date}",
+  "changedSince": "It changed after that, on {date}.",
+  "useInstead": "Use instead:"
+}

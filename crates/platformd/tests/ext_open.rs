@@ -6,6 +6,7 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_outbound::Egress;
@@ -14,6 +15,7 @@ use krishiv_platform_testkit::TestDb;
 use platformd::Extensions;
 use platformd::ext::{OneWorkspace, tenancy_suite};
 use platformd::serve::ServeConfig;
+use platformd::settings_file::{JobSettings, MailSettings};
 
 fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
     let any: SocketAddr = "127.0.0.1:0".parse()?;
@@ -30,11 +32,21 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         console_url: "https://console.krishiv.test".to_owned(),
         programs_socket: None,
         compute_internal: None,
+        programs_tls: None,
+        router: None,
         authority_dir: None,
+        root_key: None,
         computes: None,
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: None,
+        sandboxes: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
+        limits: RequestLimits::default(),
+        jobs: JobSettings::default(),
+        mail: MailSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })

@@ -1,108 +1,76 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- "New dashboard": a title, and the name made from it. It is saved empty and opens in the editor. -->
+<!-- "New dashboard": its name is all that is asked. It is saved empty and opens ready to be arranged. -->
 <script lang="ts">
+  import { untrack } from "svelte";
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
-  import { ApiError } from "#lib/api/client.ts";
   import * as e from "#lib/i18n/gen/dashboards-edit.ts";
   import * as m from "#lib/i18n/gen/dashboards.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
-  import { NAME } from "./check.ts";
-  import { createDashboard } from "./edit-queries.ts";
-  import { blankDocument, nameOf } from "./edit.ts";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
+  import { createNamed, type Try } from "./edit-queries.ts";
   import { dashboardQuery, dashboardsKey } from "./queries.ts";
 
   let { ws, open = $bindable() }: { ws: string; open: boolean } = $props();
 
   const uid = $props.id();
   const client = useQueryClient();
-  let dialog = $state<HTMLDialogElement>();
   let title = $state("");
-  /** The name as typed; null follows the title. */
-  let typed = $state<string | null>(null);
-  const name = $derived(typed ?? nameOf(title));
-  const bad = $derived(name !== "" && !NAME.test(name));
+  let sent = $state(false);
+  const missing = $derived(sent && title.trim() === "");
 
   /** Counts the times the dialog opened: a creation sent before it was closed and opened again does not close it. */
   let opened = 0;
+  /** The tries without an answer: they outlive the window, which may be closed and opened again. */
+  const held = new Map<string, Try>();
   const create = createMutation(() => ({
-    mutationFn: (o: { name: string; title: string; opened: number }) =>
-      createDashboard(ws, o.name, blankDocument(o.title)),
+    mutationFn: (o: { title: string; opened: number }) => createNamed(ws, o.title, held),
     onSuccess: async (made, o) => {
       client.setQueryData(dashboardQuery(ws, made.id).queryKey, made);
       void client.invalidateQueries({ queryKey: dashboardsKey(ws), refetchType: "none" });
       if (o.opened !== opened) return;
       open = false;
-      await goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]/edit", { ws, dashboard: made.id }));
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- resolved, with the page's own parameter
+      await goto(resolve("/(app)/w/[ws]/dashboards/[dashboard]", { ws, dashboard: made.id }) + "?change=1");
     },
   }));
-  // Only while the name shown is the one refused.
-  const taken = $derived(
-    create.error instanceof ApiError && create.error.status === 409 && create.variables?.name === name,
-  );
 
   $effect(() => {
-    if (open && !dialog?.open) {
+    if (!open) return;
+    // Only opening starts afresh, not the creation's own progress.
+    untrack(() => {
       opened += 1;
       title = "";
-      typed = null;
+      sent = false;
       create.reset();
-      dialog?.showModal();
-    } else if (!open && dialog?.open) dialog.close();
+    });
   });
 </script>
 
-<dialog
-  bind:this={dialog}
-  class="k-dialog k-confirm"
-  aria-labelledby="{uid}-h"
-  oncancel={() => (open = false)}
-  onclose={() => {
-    if (!dialog?.open) open = false;
+<FormDialog
+  bind:open
+  title={m.newDashboard()}
+  action={create.isPending ? e.creating() : e.create()}
+  busy={create.isPending}
+  onsubmit={() => {
+    sent = true;
+    if (title.trim()) create.mutate({ title: title.trim(), opened });
   }}
 >
-  <form
-    method="dialog"
-    onsubmit={(event) => {
-      event.preventDefault();
-      if (title.trim() && NAME.test(name) && !create.isPending) create.mutate({ name, title: title.trim(), opened });
-    }}
-  >
-    <header><h2 id="{uid}-h">{m.newDashboard()}</h2></header>
-    <div class="body stack">
-      <div class="k-field">
-        <label class="k-label" for="{uid}-title">{e.titleLabel()}</label>
-        <input class="k-input" id="{uid}-title" autocomplete="off" maxlength="200" bind:value={title} />
-      </div>
-      <div class="k-field" class:k-field--error={bad || taken}>
-        <label class="k-label" for="{uid}-name">{e.nameLabel()}</label>
-        <input
-          class="k-input mono"
-          id="{uid}-name"
-          autocomplete="off"
-          spellcheck="false"
-          maxlength="64"
-          aria-describedby="{uid}-name-help"
-          aria-invalid={bad || taken}
-          value={name}
-          oninput={(event) => {
-            typed = event.currentTarget.value;
-            if (taken) create.reset();
-          }}
-        />
-        <span class="help" id="{uid}-name-help">{e.nameHelp()}</span>
-        {#if bad}<span class="k-field-msg" role="alert">{e.problemName()}</span>{/if}
-        {#if taken}<span class="k-field-msg" role="alert">{e.nameTaken()}</span>{/if}
-      </div>
-      {#if create.isError && !taken}<ErrorState error={create.error} plain />{/if}
-    </div>
-    <footer>
-      <button type="button" class="k-btn" onclick={() => (open = false)}>{e.cancel()}</button>
-      <button class="k-btn k-btn--primary" disabled={!title.trim() || !NAME.test(name) || create.isPending}>
-        {create.isPending ? e.creating() : e.create()}
-      </button>
-    </footer>
-  </form>
-</dialog>
+  <div class="k-field" class:k-field--error={missing}>
+    <label class="k-label" for="{uid}-name">{e.nameLabel()}</label>
+    <input
+      class="k-input"
+      id="{uid}-name"
+      autocomplete="off"
+      maxlength="200"
+      placeholder={e.namePlaceholder()}
+      aria-invalid={missing}
+      bind:value={title}
+    />
+    {#if missing}<span class="k-field-msg" role="alert">{e.needName()}</span>{/if}
+  </div>
+  {#if create.isError}<ErrorState error={create.error} />{/if}
+</FormDialog>

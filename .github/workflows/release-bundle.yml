@@ -6,7 +6,7 @@
 #
 # Started by hand only, on `main`; `release-check` refuses a commit whose `gates-ready` check has not passed. The bundle (.github/scripts/release-bundle.sh): platformd for Linux
 # x86_64 and aarch64, a CycloneDX SBOM of each, compat.json, the CHANGELOG.md the release would have, DRY-RUN.txt and SHA256SUMS. Container images, the two charts and the
-# compose file join the bundle with their rows (OD1). The release runner `vps2-release` only (decision B): started by hand, never by a pull request; each job empties its
+# compose file join the bundle with their rows (OD1). The release runs on a GitHub-hosted runner (decision B; the vps2-release runner was shut down on 2026-12-15): started by hand, never by a pull request; each job empties its
 # workspace and temp folder before and after, and platformd is built in a pinned Rust container (aarch64 cross-built there), not with the runner user's toolchain or the target
 # folder PR jobs share; that runner takes no other job (RELEASING.md "The release runner"). While the repository is private (Team plan) there are no build attestations (EP5);
 # the attestation and its verification switch on, in their own reviewed change, once the owner approves publishing, and every publish stays the owner's action.
@@ -23,7 +23,7 @@ env:
 jobs:
   preflight:
     if: github.repository == 'KrishivAI/krishiv-platform' && github.ref == 'refs/heads/main'
-    runs-on: vps2-release
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       contents: read
@@ -35,7 +35,7 @@ jobs:
       - name: Harden the runner (audit egress)
         # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: clean workspace (before)
@@ -73,9 +73,9 @@ jobs:
       matrix:
         include:
           - arch: x86_64
-            runner: vps2-release
+            runner: ubuntu-latest
           - arch: aarch64
-            runner: vps2-release
+            runner: ubuntu-latest
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     permissions:
@@ -84,7 +84,7 @@ jobs:
       - name: Harden the runner (audit egress)
         # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: clean workspace (before)
@@ -109,7 +109,7 @@ jobs:
       # the workspace.
       - name: build the console (TA5.3 (a), compiled into platformd)
         env:
-          NODE_IMAGE: node:26.15.0-bookworm-slim@sha256:4a5807762790d6e489c993634938788d597859e636be4c5219f4f3690119ba2f
+          NODE_IMAGE: node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214
         run: |
           docker run --rm --pull=missing -v "$GITHUB_WORKSPACE/ui:/ui" -w /ui/apps/console -e CI=true "$NODE_IMAGE" sh -euc '
             trap '\''chown -R "$(stat -c %u:%g /ui)" /ui'\'' EXIT
@@ -124,7 +124,7 @@ jobs:
           KRISHIV_CONSOLE_REQUIRE: "1"
           ARCH: ${{ matrix.arch }}
           # Debian bookworm: glibc 2.36, the release floor (RELEASING.md "glibc floor"); the check below holds it.
-          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         # The workspace is mounted read-only (each container's EXIT trap gives what it wrote back to the runner user,
         # under a rootless or a rootful daemon, as in release.yml's `runner set-up`); CARGO_HOME
         # and the target folder are in the job's temp folder. aarch64: Debian's cross gcc and libc and the Rust
@@ -168,7 +168,7 @@ jobs:
     needs:
       - preflight
       - build
-    runs-on: vps2-release
+    runs-on: ubuntu-latest
     # 35: the sample bundle's tpchgen-cli is built from crates.io in the job (sample-bundle.sh).
     timeout-minutes: 35
     permissions:
@@ -179,7 +179,7 @@ jobs:
       - name: Harden the runner (audit egress)
         # vps2 has no harden-runner agent: on a GitHub-hosted runner only, as in ci.yml (no egress audit here).
         if: runner.environment == 'github-hosted'
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: audit
       - name: clean workspace (before)
@@ -212,7 +212,7 @@ jobs:
         # Built and checked here so a tag run is not its first run; the dry-run bundle does not carry it (the image
         # does, with the image's row).
         env:
-          IMAGE: rust:1.99.1-bookworm@sha256:e6f2cff35d0f309acf8433b4f05878ed77092602c5065cc81801177da0bb3a9c
+          IMAGE: rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d
         run: .github/scripts/sample-bundle.sh "$RUNNER_TEMP/samples"
       - name: bundle
         env:

@@ -34,8 +34,8 @@
 //! - **A final member's object is removed** (its `backend_ref` is still set): the backend's `delete`, retried on
 //!   every pass until it succeeds or [`DELETE_BOUND`] after the member ended (every second for
 //!   [`REMOVE_PROMPTLY`], then on the loop's timer), when the pass gives up on it (`orphaned`, an event) and
-//!   leaves the object to the orphan sweep and `krishiv doctor`. A `local` tree deeper than its delete walks, or
-//!   one a process outside the member's group keeps writing, never deletes.
+//!   leaves the object to the orphan sweep ([`crate::orphans`]). A `local` tree deeper than its delete walks, or
+//!   one a process outside the member's group keeps writing, never deletes: that one is the administrator's.
 
 use jiff::{SignedDuration, Timestamp};
 use uuid::Uuid;
@@ -81,7 +81,7 @@ pub struct Policy {
     pub crash_restarts: usize,
     /// The wait before each crash restart, by how many came before it (10 s, 60 s).
     pub crash_backoff: [SignedDuration; 3],
-    /// The drain's grace period (default 5 minutes; one value per loop until the compute's own grace is
+    /// The drain's grace period (default 5 minutes and 15 s; one value per loop until the compute's own grace is
     /// read).
     pub drain_grace: SignedDuration,
     /// Timed-out waits for a user of `compute.local_users` allowed in the window before the compute is stopped
@@ -111,7 +111,9 @@ impl Default for Policy {
                 SignedDuration::from_secs(10),
                 SignedDuration::from_secs(60),
             ],
-            drain_grace: SignedDuration::from_mins(5),
+            drain_grace: SignedDuration::from_secs(
+                crate::backend::DRAIN_GRACE.as_secs().cast_signed(),
+            ),
             user_waits: 3,
             writer_losses: 3,
             timer: TIMER,
@@ -678,6 +680,7 @@ mod tests {
             local_uid: None,
             local_uid_freed_at: None,
             local_uid_held_back: false,
+            admin_trust: None,
             created_at: at(0),
             updated_at: at(ended),
         }
@@ -689,6 +692,7 @@ mod tests {
             members,
             asked,
             wanted_engine: None,
+            wanted_trust: None,
             operation: None,
             start_turn: None,
             queued_cause: None,
@@ -1216,10 +1220,10 @@ mod tests {
         assert_eq!(p.next_due, at(15), "delivered: the timer");
         let p = plan(
             &snap(STOP, vec![d.clone()], None),
-            at(295),
+            at(310),
             &Policy::default(),
         );
-        assert_eq!(p.next_due, at(300), "the grace's end, when it comes first");
+        assert_eq!(p.next_due, at(315), "the grace's end, when it comes first");
         d.state_reason = Some(KILL_REFUSED.to_owned());
         let p = plan(&snap(STOP, vec![d], None), at(400), &Policy::default());
         assert_eq!(p.next_due, at(410), "past the grace: the timer");

@@ -1,10 +1,8 @@
 {
-  "title": "[Fréšhñéšš áñd šîzé ······]",
-  "lastData": "[Lášt dátá çháñgé ·····]",
-  "lastDataNone": "[Ñöñé îñ thé réçördéd štátîštîçš ···········]",
-  "lastDataOlder": "[Ñöñé îñ thé štátîštîçš réád šö fár ············]",
+  "historyPlatform": "[thé plátförm ···]",
+  "tabHealth": "[Héálth ·]",
+  "title": "[Röwš övér tîmé ····]",
   "rows": "[Röwš ·]",
-  "size": "[Dátá fîléš ··]",
   "sizeUnknown": "[Üñkñöwñ: thé lášt çömmît dîd ñöt réçörd ît ···············]",
   "rowsMissing": "[Üñkñöwñ: thé lášt çömmît dîd ñöt réçörd ît ···············]",
   "rowsDeletes": "[Üñkñöwñ: thé táblé háš délété fîléš, áñd röwš théý rémövé áré štîll îñ thé réçördéd tötál ··································]",
@@ -24,5 +22,9 @@
   },
   "forward": "[Mövéd förwárd tö thîš šñápšhöt ··········]",
   "rollback": "[Rölléd báçk tö thîš šñápšhöt ··········]",
-  "inconsistent": "[Röw çöüñtš dö ñöt ádd üp ········]"
+  "inconsistent": "[Röw çöüñtš dö ñöt ádd üp ········]",
+  "appended": {
+    "one": "[{count} röw áddéd ·····]",
+    "other": "[{count} röwš áddéd ······]"
+  }
 }

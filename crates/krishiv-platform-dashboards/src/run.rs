@@ -20,14 +20,13 @@ use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{self, Reservation, StoredAnswer};
-use krishiv_platform_api::openapi::{Answer, Doc, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, request_schema, schema};
 use krishiv_platform_api::statement_start::{StartStatement, StartStatements};
 use krishiv_platform_api::{ApiJson, Audit, Caller, Method, RouteEntry, store_error};
 use krishiv_platform_types::{ApiError, DashboardId, ErrorCode, PlatformId};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::api::request;
 use crate::document::{Dashboard, PanelSource};
 use crate::routes::{
     Act, Dashboards, KRISHIV_SAVED_QUERY_REFERENCE_NOT_FOUND, Readable, WORKSPACE_USE, bad_field,
@@ -50,12 +49,20 @@ pub struct RunDashboard {
     pub variables: BTreeMap<String, String>,
     /// The time range, as the document writes it: `last_24h` (`m`, `h`, `d` or `w`), or two RFC 3339 instants with a
     /// `/` between them; the document's when absent. A statement reads it as `:time_from` and `:time_to`, the end not
-    /// included; every panel of a run has the same two instants.
+    /// included; every panel of a run has the same two instants. When it is absent and
+    /// the document's own does not read, the run is refused with `400` on `document`.
     #[serde(default)]
     pub time_range: Option<String>,
     /// Only these panels, by `id`; every panel when absent.
     #[serde(default)]
     pub panels: Option<Vec<String>>,
+    /// Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one,
+    /// whichever it is, when absent.
+    #[serde(default)]
+    pub version: Option<u64>,
+    /// Only while the compute runs: a stopped compute is not started, and each panel says that it did not run.
+    #[serde(default)]
+    pub only_running: bool,
 }
 
 /// The answer of a run: what each panel reads its rows from.
@@ -92,7 +99,7 @@ pub static RUN_DASHBOARD: RouteEntry = RouteEntry::new(
     operation_id: "run_dashboard",
     summary: "Starts one statement a panel as the caller, on the dashboard's compute (RUN on it is needed). The state \
               and the rows are read by each statement's id.",
-    request: Some(request::<RunDashboard>),
+    request: Some(request_schema::<RunDashboard>),
     answers: &[Answer::json(
         200,
         "What each panel reads its rows from.",
@@ -213,6 +220,10 @@ impl Dashboards {
         let found = Self::found::<Dashboard>(&mut tx, (caller.org_id, ws), object, id)
             .await?
             .stored;
+        // Before anything starts: another version may name another compute, which a start would wake.
+        if body.version.is_some_and(|asked| asked != found.version) {
+            return Err(ApiError::stale_version());
+        }
         let dashboard = &found.document;
         let wanted = wanted(dashboard, body.panels.as_deref())?;
         let panels = || {
@@ -269,6 +280,7 @@ impl Dashboards {
             let request = StartStatements {
                 workspace_id: ws,
                 compute: dashboard.compute.as_deref(),
+                only_running: body.only_running,
                 recorder: act.recorder,
                 statements,
             };

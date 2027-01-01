@@ -13,6 +13,7 @@ use axum::http::{Request, StatusCode, header};
 use axum::{Extension, Router};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture, HoldsCheck, HoldsFuture};
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, Idempotency};
+use krishiv_platform_api::project_kind::ProjectKind;
 use krishiv_platform_api::statement_start::{
     StartFuture, StartStatement, StartStatements, StatementStarts,
 };
@@ -21,7 +22,10 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_dashboards::alert_api;
 use krishiv_platform_dashboards::alert_routes::mount_alerts;
+use krishiv_platform_dashboards::document::Dashboard;
+use krishiv_platform_dashboards::kinds::{AlertKind, DocumentKind};
 use krishiv_platform_dashboards::routes::{Dashboards, entries, mount};
+use krishiv_platform_dashboards::saved_query::SavedQuery;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_store::{Store, StoreConfig};
 use krishiv_platform_testkit::TestDb;
@@ -39,6 +43,8 @@ use uuid::Uuid;
 mod alerts;
 #[path = "routes/evaluate.rs"]
 mod evaluate;
+#[path = "routes/managed.rs"]
+mod managed;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -253,6 +259,8 @@ impl StatementStarts for Starts {
             .map(|s| match s.text.as_str() {
                 "REFUSED" => Err(ApiError::new(ErrorCode::NotReady, "Stopped.")
                     .with_class("KRISHIV_COMPUTE_STOPPED", None)),
+                _ if request.only_running => Err(ApiError::new(ErrorCode::NotReady, "Not run.")
+                    .with_class("KRISHIV_STATEMENT_NOT_RUN", None)),
                 _ => Ok(StatementId::from_uuid(Uuid::now_v7())),
             })
             .collect();
@@ -560,6 +568,42 @@ async fn a_list_pages_by_name_and_keeps_its_filters() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_export_is_a_spec_that_the_projects_check_takes_unchanged() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = app(&f, f.me, &[])?;
+    let queries = make(&app, &f.path("saved-queries"), "revenue", query("SELECT 1")).await?;
+    let boards = make(
+        &app,
+        &f.path("dashboards"),
+        "sales",
+        board("Sales", "revenue"),
+    )
+    .await?;
+    for (kind, uri, address) in [
+        (
+            &DocumentKind::<SavedQuery>::new() as &dyn ProjectKind,
+            format!("{}/{}", f.path("saved-queries"), queries.id()),
+            "saved_query/revenue",
+        ),
+        (
+            &DocumentKind::<Dashboard>::new(),
+            format!("{}/{}", f.path("dashboards"), boards.id()),
+            "dashboard/sales",
+        ),
+    ] {
+        let reply = get(&app, &format!("{uri}/export")).await?;
+        assert_eq!(reply.status, StatusCode::OK, "{}", reply.body);
+        assert_eq!(reply.body["address"], address);
+        let (_, name) = address.split_once('/').ok_or("no name")?;
+        let managed = kind
+            .check(name, &reply.body["spec"])
+            .map_err(|problems| format!("{address}: {problems:?}"))?;
+        assert_eq!(serde_json::to_value(managed)?, reply.body["spec"]);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn another_persons_object_is_absent_and_a_reader_changes_nothing() -> TestResult {
     let f = Fixture::new().await?;
     let mine = app(&f, f.me, &[])?;
@@ -588,7 +632,7 @@ async fn another_persons_object_is_absent_and_a_reader_changes_nothing() -> Test
         let seen = send(&reader, method, path, body, None).await?;
         assert_eq!(seen.status, expected, "{method} {path}: {}", seen.body);
     }
-    for path in ["versions", "versions/1", "diff?from=1"] {
+    for path in ["export", "versions", "versions/1", "diff?from=1"] {
         let absent = get(&stranger, &format!("{uri}/{path}")).await?;
         assert_eq!(absent.status, StatusCode::NOT_FOUND, "{path}");
         assert_eq!(
@@ -677,6 +721,7 @@ async fn another_workspaces_object_is_absent_to_an_admin_too() -> TestResult {
     let uri = format!("{there}/{}", made.id());
     for path in [
         uri.clone(),
+        format!("{uri}/export"),
         format!("{uri}/versions"),
         format!("{uri}/versions/1"),
     ] {
@@ -965,6 +1010,25 @@ async fn a_run_starts_one_statement_a_panel() -> TestResult {
     );
     assert_eq!(statements[2].parameters, Parameters::Named(vec![us]));
 
+    // A run of one version starts nothing once another one is stored.
+    let asked_for = |version: u64| json!({"panels": ["d"], "version": version});
+    let stale = send(&app, "POST", &uri, Some(asked_for(2)), None).await?;
+    assert_eq!(stale.status, StatusCode::PRECONDITION_FAILED);
+    assert!(!f.starts.was_asked());
+    let current = send(&app, "POST", &uri, Some(asked_for(1)), None).await?;
+    assert_eq!(current.status, StatusCode::OK, "{}", current.body);
+    assert_eq!(f.starts.asked().len(), 1);
+
+    // One only for a running compute says so of each panel when it does not run.
+    let only_running = json!({"panels": ["d"], "only_running": true});
+    let run = send(&app, "POST", &uri, Some(only_running), None).await?;
+    assert_eq!(run.status, StatusCode::OK, "{}", run.body);
+    assert_eq!(
+        run.body["panels"][0]["error_class"],
+        "KRISHIV_STATEMENT_NOT_RUN"
+    );
+    assert_eq!(f.starts.asked().len(), 1);
+
     // Only the panels asked for; a text panel starts nothing, and then no compute is asked.
     let only = json!({"panels": ["d"]});
     let run = send(&app, "POST", &uri, Some(only), None).await?;
@@ -1063,6 +1127,35 @@ async fn a_repeated_run_answers_the_statements_it_started() -> TestResult {
     assert_eq!(answers[0], answers[1]);
     assert_ne!(answers[0], answers[2]);
     assert_eq!(f.starts.asked().len(), 2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_over_a_stored_time_range_that_does_not_read_blames_the_document() -> TestResult {
+    let f = Fixture::new().await?;
+    let app = app(&f, f.me, &[])?;
+    let boards = f.path("dashboards");
+    let sql = json!({"type": "sql", "sql": "SELECT 1"});
+    let made = make(&app, &boards, "a", panels(None, &[("p", sql)])).await?;
+    let mut tx = f.db.store.workspace(f.org, f.ws).await?;
+    sqlx::query(
+        "UPDATE dashboards SET document = document || '{\"time_range\": \"whenever\"}' \
+         WHERE org_id = $1 AND workspace_id = $2",
+    )
+    .bind(f.org)
+    .bind(f.ws)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let uri = format!("{boards}/{}:run", made.id());
+    let refused = send(&app, "POST", &uri, Some(json!({})), None).await?;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.body);
+    assert_eq!(refused.body["error"]["details"][0]["field"], "document");
+    assert!(f.starts.asked().is_empty());
+    let given = json!({"time_range": "last_24h"});
+    let run = send(&app, "POST", &uri, Some(given), None).await?;
+    assert_eq!(run.status, StatusCode::OK, "{}", run.body);
     Ok(())
 }
 

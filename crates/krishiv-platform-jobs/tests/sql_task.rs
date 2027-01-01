@@ -10,8 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use krishiv_platform_api::task_session::{
-    EngineAnswer, EngineSession, OpenAnswer, SessionFuture, TaskSession, TaskSessions,
-    TaskStatement,
+    Captured, CapturedColumn, EngineAnswer, EngineSession, OpenAnswer, SessionFuture, TaskSession,
+    TaskSessions, TaskStatement,
 };
 use krishiv_platform_jobs::dispatch::Claim;
 use krishiv_platform_jobs::executor::Executor;
@@ -20,6 +20,7 @@ use krishiv_platform_jobs::model::TaskKind;
 use krishiv_platform_jobs::reaper::{Gone, Reaper, Taken};
 use krishiv_platform_jobs::sql_task::{Left, SqlRunner, SqlTask, Timing};
 use krishiv_platform_jobs::sweeper::Sweeper;
+use krishiv_platform_jobs::task_log::{Chunk, LogFuture, LogKey, LogStore, LogStoreError, Wrote};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PlatformId as _, ServicePrincipalId};
@@ -27,10 +28,13 @@ use serde_json::{Value, json};
 use uuid::Uuid;
 
 mod common;
+#[path = "common/logs.rs"]
+mod logs;
 #[path = "common/run.rs"]
 mod run;
 
 use common::{TestResult, Workspace, assert_counted, exec, texts, uncounted};
+use logs::MemoryLogs;
 use run::{ATTEMPTS, RUN, RUN_EVENTS, after, claim, claim_one, executor, failure, run, sql};
 
 const OTHER: Uuid = Uuid::from_u128(2);
@@ -55,6 +59,8 @@ struct Engine {
     sessions: Vec<TaskSession>,
     never_closes: bool,
     cancel_hangs: bool,
+    /// The statements whose result was asked for.
+    captured: Vec<String>,
 }
 
 #[derive(Default)]
@@ -107,6 +113,9 @@ impl TaskSessions for Fake {
                 let verb = if statement.follow { "follow" } else { "run" };
                 let day = statement.parameters.get("day").map_or("", String::as_str);
                 engine.calls.push(format!("{verb} {}{day}", statement.sql));
+                if statement.capture.is_some() {
+                    engine.captured.push(statement.sql.to_owned());
+                }
                 let answer = match statement.sql {
                     "FAIL" => EngineAnswer::Failed {
                         class: "DIVIDE_BY_ZERO".to_owned(),
@@ -119,6 +128,21 @@ impl TaskSessions for Fake {
                     "RESTART" => {
                         engine.open.clear();
                         EngineAnswer::SessionNotOpen
+                    }
+                    "ROWS" if statement.capture.is_some() => {
+                        EngineAnswer::Captured(Box::new(Captured {
+                            columns: vec![CapturedColumn {
+                                name: "n".to_owned(),
+                                type_name: "bigint".to_owned(),
+                            }],
+                            rows: vec![vec![json!("1")]],
+                            row_count: 1,
+                            bytes: 5,
+                            truncated: false,
+                        }))
+                    }
+                    _ if statement.capture.is_some() => {
+                        EngineAnswer::NotCaptured("why not".to_owned())
                     }
                     _ => EngineAnswer::Done,
                 };
@@ -170,6 +194,107 @@ impl TaskSessions for Fake {
     }
 }
 
+/// A store that takes the log and refuses the output.
+#[derive(Debug, Default)]
+struct NoOutput(MemoryLogs);
+
+impl LogStore for NoOutput {
+    fn chunks<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
+        self.0.chunks(key)
+    }
+
+    fn read<'a>(&'a self, key: &'a LogKey, start: u64) -> LogFuture<'a, Vec<u8>> {
+        self.0.read(key, start)
+    }
+
+    fn write<'a>(&'a self, key: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
+        self.0.write(key, start, body)
+    }
+
+    fn write_output<'a>(&'a self, _: &'a LogKey, _: Vec<u8>) -> LogFuture<'a, Wrote> {
+        Box::pin(async { Err(LogStoreError("refused".into())) })
+    }
+
+    fn read_output<'a>(&'a self, key: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
+        self.0.read_output(key)
+    }
+}
+
+/// Runs the one task of `run` with `logs`; gives what was stored as its output.
+async fn kept(
+    task_of: Value,
+    logs: &dyn LogStore,
+) -> Result<(Option<Value>, Vec<String>, Vec<String>), Box<dyn Error>> {
+    let (db, w) = run(json!([task_of])).await?;
+    let engine = Fake::default();
+    let claim = claim_one(&db).await?;
+    let holder = SqlTask {
+        logs: Some(logs),
+        ..task(&db, &engine)
+    };
+    assert_eq!(holder.run(&claim).await, Left::Ended);
+    let key = LogKey {
+        holder: claim.holder,
+        attempt: claim.attempt.clone(),
+    };
+    let stored = logs.read_output(&key).await.map_err(|e| e.0)?;
+    let mut stored: Option<Value> = stored.map(|b| serde_json::from_slice(&b)).transpose()?;
+    // The object names the principal the attempt ran as.
+    if let Some(object) = stored.as_mut().and_then(Value::as_object_mut) {
+        let run_as = texts(&db, w, "SELECT run_as_principal::text FROM runs").await?;
+        let named = object.remove("run_as");
+        assert_eq!(
+            named.as_ref().and_then(Value::as_str),
+            run_as.first().map(String::as_str)
+        );
+    }
+    let captured = engine.lock().captured.clone();
+    Ok((stored, captured, texts(&db, w, ATTEMPTS).await?))
+}
+
+fn capturing(statements_of: &[&str]) -> Value {
+    let mut task = statements("t", statements_of);
+    task["capture_result"] = json!(true);
+    task
+}
+
+#[tokio::test]
+async fn only_the_last_statement_of_a_task_that_asks_has_its_result_kept() -> TestResult {
+    let (stored, asked, attempts) = kept(capturing(&["A", "ROWS"]), &MemoryLogs::default()).await?;
+    assert_eq!(asked, ["ROWS"]);
+    assert_eq!(attempts, ["t 1 succeeded"]);
+    assert_eq!(
+        stored,
+        Some(json!({
+            "state": "captured",
+            "columns": [{ "name": "n", "type": "bigint" }],
+            "rows": [["1"]],
+            "row_count": 1,
+            "bytes": 5,
+            "truncated": false,
+        }))
+    );
+
+    let (stored, asked, _) = kept(statements("t", &["ROWS"]), &MemoryLogs::default()).await?;
+    assert_eq!((stored, asked), (None, Vec::new()));
+
+    let (stored, _, attempts) = kept(capturing(&["A"]), &MemoryLogs::default()).await?;
+    assert_eq!(attempts, ["t 1 succeeded"]);
+    assert_eq!(
+        stored,
+        Some(json!({ "state": "unavailable", "reason": "why not" }))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_output_that_cannot_be_stored_leaves_the_attempt_succeeded() -> TestResult {
+    let (stored, _, attempts) = kept(capturing(&["ROWS"]), &NoOutput::default()).await?;
+    assert_eq!(stored, None);
+    assert_eq!(attempts, ["t 1 succeeded"]);
+    Ok(())
+}
+
 /// Short times, except the lease: a slow machine must not end a test's hold.
 fn timing() -> Timing {
     Timing {
@@ -184,6 +309,7 @@ fn task<'a>(db: &'a TestDb, engine: &'a Fake) -> SqlTask<'a> {
         executor: executor(db),
         sessions: engine,
         timing: timing(),
+        logs: None,
     }
 }
 
@@ -249,6 +375,7 @@ fn runner(db: &TestDb, engine: &Arc<Fake>) -> SqlRunner {
         sessions: Arc::clone(engine) as Arc<dyn TaskSessions>,
         timing: timing(),
         metrics: Arc::new(Metrics::new()),
+        logs: None,
     }
 }
 
@@ -429,6 +556,52 @@ async fn a_statement_whose_end_is_not_known_gets_no_retry_and_is_named() -> Test
         ]
     );
     assert_eq!(texts(&db, w, RUN).await?, ["failed t"]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_log_has_the_statements_and_why_the_task_failed() -> TestResult {
+    let (db, _) = run(json!([statements("a", &["A", "FAIL", "C"])])).await?;
+    let (engine, logs) = (Fake::default(), logs::MemoryLogs::default());
+    let a = claim_one(&db).await?;
+    let task = SqlTask {
+        logs: Some(&logs),
+        ..task(&db, &engine)
+    };
+    assert_eq!(task.run(&a).await, Left::Ended);
+    let key = LogKey {
+        holder: a.holder,
+        attempt: a.attempt.clone(),
+    };
+    let lines = logs
+        .text(&key)
+        .lines()
+        .map(serde_json::from_str::<Value>)
+        .collect::<Result<Vec<_>, _>>()?;
+    let said: Vec<_> = lines
+        .iter()
+        .map(|l| {
+            let part = |name: &str| l[name].as_str().unwrap_or("-").to_owned();
+            format!(
+                "{} {} {} | {} | {}",
+                part("level"),
+                l["statement"],
+                part("sql"),
+                part("message"),
+                part("error_class")
+            )
+        })
+        .collect();
+    assert_eq!(
+        said,
+        [
+            "info 1 A | the statement starts | -",
+            "info 1 - | the statement finished | -",
+            "info 2 FAIL | the statement starts | -",
+            "error null - | why | DIVIDE_BY_ZERO",
+        ]
+    );
+    assert!(lines[..3].iter().all(|l| l["query_id"].is_string()));
     Ok(())
 }
 

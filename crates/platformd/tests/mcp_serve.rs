@@ -6,6 +6,10 @@
 //! the person signed out everywhere. An agent with a credential of its own gets there without a person, until it is
 //! suspended.
 //!
+//! One test drives the sign-in with the MCP client libraries of LangChain and LlamaIndex (`tests/mcp-clients`), over
+//! plain HTTP on loopback as a local install serves it. It is ignored unless asked for, and needs `uv`:
+//! `cargo nextest run -p platformd --run-ignored only -E 'test(mcp_client_libraries)'`.
+//!
 //! The last test runs a real `SELECT`, on a compute `serve` starts itself. It is ignored unless asked for:
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E 'binary(mcp_serve)'`.
 
@@ -16,9 +20,11 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use krishiv_platform_api::CSRF_HEADER;
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::EngineArtifact;
 use krishiv_platform_computes::local::LocalConfig;
+use krishiv_platform_identity::authority::{Authority, Issued, ListenerNames};
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::session::{self, Origin, Stage};
 use krishiv_platform_outbound::Egress;
@@ -28,17 +34,23 @@ use krishiv_platform_types::{PersonId, PlatformId as _, WorkspaceId};
 use platformd::compute_loop::{Computes, LocalComputes};
 use platformd::compute_specs::MemberEngine;
 use platformd::init::{self, parse_args};
+use platformd::programs_tls::ProgramsTlsConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
+use platformd::settings_file::{JobSettings, MailSettings};
+use rustls::pki_types::pem::PemObject as _;
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
+use tokio_rustls::TlsConnector;
 use uuid::Uuid;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
 const CONSOLE_URL: &str = "https://console.krishiv.test";
+const PROGRAMS_NAME: &str = "platformd-programs";
 /// The address the client registers, and the one it listens on this time (the port may differ).
 const REGISTERED: &str = "http://127.0.0.1/callback";
 const REDIRECT: &str = "http://127.0.0.1:50123/callback";
@@ -81,6 +93,10 @@ struct World {
     db: TestDb,
     base: PathBuf,
     public: SocketAddr,
+    /// The address the console and the MCP routes are reached at.
+    url: String,
+    /// The program-internal TLS listener.
+    programs_tls: SocketAddr,
     stop: oneshot::Sender<()>,
     running: JoinHandle<Result<(), ServeError>>,
     org: Uuid,
@@ -108,15 +124,31 @@ fn config(
         console_url: CONSOLE_URL.to_owned(),
         programs_socket: None,
         compute_internal: None,
+        programs_tls: Some(ProgramsTlsConfig {
+            addr: any,
+            names: ListenerNames::parse(PROGRAMS_NAME)?,
+            root_file: Some(base.join("root.pem")),
+        }),
+        router: None,
+        sandboxes: None,
         authority_dir: Some(base.join("authority")),
+        root_key: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
+        limits: RequestLimits::default(),
+        jobs: JobSettings::default(),
+        mail: MailSettings::default(),
+        compute: Default::default(),
         computes: Some(Computes::Local(LocalComputes {
             engine: MemberEngine {
                 artifact: EngineArtifact::Binary(engine.into()),
                 version: "0.3.1".into(),
                 member_id: false,
                 catalogs: false,
+                access_check: false,
                 statements: false,
+                pipelines: false,
+                metric_views: false,
             },
             local: LocalConfig {
                 root: base.join("computes"),
@@ -130,6 +162,7 @@ fn config(
         })),
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: Some(base.join("mcp-spool")),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })
@@ -137,22 +170,37 @@ fn config(
 
 impl World {
     async fn new(engine: &str, ports: RangeInclusive<u16>) -> Result<Self, Box<dyn Error>> {
+        let any = "127.0.0.1:0".parse()?;
+        Self::at(CONSOLE_URL.to_owned(), any, engine, ports).await
+    }
+
+    /// As [`Self::new`], served on `listen` with `url` as the console's address.
+    async fn at(
+        url: String,
+        listen: SocketAddr,
+        engine: &str,
+        ports: RangeInclusive<u16>,
+    ) -> Result<Self, Box<dyn Error>> {
         let db = TestDb::new().await?;
         let base = std::env::temp_dir().join(format!("platformd-mcp-{}", Uuid::new_v4()));
         std::fs::create_dir(&base)?;
 
         let args = parse_args(["--print-link".to_owned()])?;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
-        init::run(&db.store, &args, CONSOLE_URL, &mut stdout, &mut stderr).await?;
+        init::run(&db.store, &args, &url, &mut stdout, &mut stderr).await?;
         let printed = String::from_utf8(stdout)?;
         let code = printed
             .split_whitespace()
-            .find_map(|word| word.strip_prefix(&format!("{CONSOLE_URL}/setup/")))
+            .find_map(|word| word.strip_prefix(&format!("{url}/setup/")))
             .ok_or("no setup link")?
             .to_owned();
 
-        let started = start(&config(&db, &base, engine, ports)?).await?;
+        let mut config = config(&db, &base, engine, ports)?;
+        config.public = listen;
+        config.console_url.clone_from(&url);
+        let started = start(&config).await?;
         let public = started.public_addr()?;
+        let programs_tls = started.programs_tls_addr()?.ok_or("no programs listener")?;
         let (stop, stopped) = oneshot::channel::<()>();
         let running = tokio::spawn(started.run(async move {
             let _ = stopped.await;
@@ -168,7 +216,8 @@ impl World {
             "/api/v1/auth/setup",
             &[
                 ("content-type", "application/json"),
-                ("origin", CONSOLE_URL),
+                ("origin", url.as_str()),
+                ("host", host_of(&url)),
             ],
             &body.to_string(),
         )
@@ -198,6 +247,8 @@ impl World {
             db,
             base,
             public,
+            url,
+            programs_tls,
             stop,
             running,
             org,
@@ -218,7 +269,8 @@ impl World {
         let csrf = CSRF_HEADER;
         let headers = [
             ("content-type", "application/json"),
-            ("origin", CONSOLE_URL),
+            ("origin", self.url.as_str()),
+            ("host", host_of(&self.url)),
             ("cookie", self.cookie.as_str()),
             (csrf.as_str(), "1"),
         ];
@@ -231,7 +283,10 @@ impl World {
             self.public,
             "POST",
             path,
-            &[("content-type", "application/json")],
+            &[
+                ("content-type", "application/json"),
+                ("host", host_of(&self.url)),
+            ],
             &initialize().to_string(),
         )
         .await?;
@@ -243,9 +298,10 @@ impl World {
             .ok_or_else(|| format!("no metadata address: {challenge}"))?
             .0;
         let path = metadata
-            .strip_prefix(CONSOLE_URL)
+            .strip_prefix(&self.url)
             .ok_or_else(|| format!("another origin: {metadata}"))?;
-        let answer = http(self.public, "GET", path, &[], "").await?;
+        let headers = [("host", host_of(&self.url))];
+        let answer = http(self.public, "GET", path, &headers, "").await?;
         assert_eq!(answer.status, 200, "{}", answer.body);
         let body = answer.json()?;
         Ok(body["resource"].as_str().ok_or("no resource")?.to_owned())
@@ -255,13 +311,16 @@ impl World {
     /// the code for an access token.
     async fn sign_in(&self, path: &str) -> Result<String, Box<dyn Error>> {
         let resource = self.advertised(path).await?;
-        assert_eq!(resource, format!("{CONSOLE_URL}{path}"));
+        assert_eq!(resource, format!("{}{path}", self.url));
         let body = json!({"client_name": "Editor", "redirect_uris": [REGISTERED]});
         let answer = http(
             self.public,
             "POST",
             "/api/v1/auth/clients",
-            &[("content-type", "application/json")],
+            &[
+                ("content-type", "application/json"),
+                ("host", host_of(&self.url)),
+            ],
             &body.to_string(),
         )
         .await?;
@@ -305,7 +364,10 @@ impl World {
                 self.public,
                 "POST",
                 "/api/v1/auth/mcp-token",
-                &[("content-type", "application/x-www-form-urlencoded")],
+                &[
+                    ("content-type", "application/x-www-form-urlencoded"),
+                    ("host", host_of(&self.url)),
+                ],
                 &form,
             )
             .await?;
@@ -450,7 +512,12 @@ fn encode(value: &str) -> String {
         .collect()
 }
 
-/// One request to the console's own host, on a connection of its own.
+/// The `host` header of the console's address.
+fn host_of(url: &str) -> &str {
+    url.split_once("://").map_or(url, |(_, host)| host)
+}
+
+/// One request on a connection of its own, to the console's own host unless `headers` name another.
 async fn http(
     addr: SocketAddr,
     method: &str,
@@ -459,9 +526,12 @@ async fn http(
     body: &str,
 ) -> Result<Answer, Box<dyn Error>> {
     let mut text = format!(
-        "{method} {path} HTTP/1.1\r\nhost: console.krishiv.test\r\nconnection: close\r\ncontent-length: {}\r\n",
+        "{method} {path} HTTP/1.1\r\nconnection: close\r\ncontent-length: {}\r\n",
         body.len()
     );
+    if !headers.iter().any(|(name, _)| *name == "host") {
+        text.push_str("host: console.krishiv.test\r\n");
+    }
     for (name, value) in headers {
         text.push_str(&format!("{name}: {value}\r\n"));
     }
@@ -481,10 +551,127 @@ async fn http(
     })
 }
 
+/// The status of one request over the program listener, trusting `root` and presenting `client` when given; the
+/// body of a `POST` is an empty JSON object.
+async fn programs_status(
+    addr: SocketAddr,
+    root: &str,
+    client: Option<&Issued>,
+    method: &str,
+    path: &str,
+) -> Result<u16, Box<dyn Error>> {
+    let mut roots = rustls::RootCertStore::empty();
+    for cert in CertificateDer::pem_slice_iter(root.as_bytes()) {
+        roots.add(cert?)?;
+    }
+    let provider = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let builder = rustls::ClientConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])?
+        .with_root_certificates(roots);
+    let mut config = match client {
+        Some(issued) => {
+            let chain = CertificateDer::pem_slice_iter(issued.chain_pem.as_bytes())
+                .collect::<Result<Vec<_>, _>>()?;
+            let key = PrivateKeyDer::from_pem_slice(issued.key_pem.as_bytes())?;
+            builder.with_client_auth_cert(chain, key)?
+        }
+        None => builder.with_no_client_auth(),
+    };
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    let stream = TcpStream::connect(addr).await?;
+    let mut stream = TlsConnector::from(std::sync::Arc::new(config))
+        .connect(ServerName::try_from(PROGRAMS_NAME)?, stream)
+        .await?;
+    let (entity, body) = if method == "POST" {
+        (
+            "content-type: application/json\r\ncontent-length: 2\r\n",
+            "{}",
+        )
+    } else {
+        ("", "")
+    };
+    let request = format!(
+        "{method} {path} HTTP/1.1\r\nhost: {PROGRAMS_NAME}\r\nconnection: close\r\n{entity}\r\n{body}"
+    );
+    stream.write_all(request.as_bytes()).await?;
+    let mut head = Vec::new();
+    let mut buf = [0_u8; 1024];
+    while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+        let n = tokio::time::timeout(Duration::from_secs(10), stream.read(&mut buf)).await??;
+        if n == 0 {
+            break;
+        }
+        head.extend_from_slice(&buf[..n]);
+    }
+    let head = String::from_utf8_lossy(&head);
+    Ok(head.split(' ').nth(1).ok_or("no status")?.parse()?)
+}
+
+/// The program listener answers no public or operations route, and the public listener no program route.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_program_listener_and_the_public_listener_share_no_route() -> TestResult {
+    let w = World::new("/nonexistent/krishiv", 21_530..=21_539).await?;
+    // The authority is read after the listener is bound; the root file says when.
+    let root_file = w.base.join("root.pem");
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !tokio::fs::try_exists(&root_file).await? {
+        assert!(Instant::now() < deadline, "no root file");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let root = tokio::fs::read_to_string(&root_file).await?;
+    let authority = Authority::open(
+        &w.base.join("authority"),
+        &w.org.to_string(),
+        std::time::SystemTime::now(),
+    )?;
+    let program = authority.issue_program("platform-mcp", std::time::SystemTime::now())?;
+
+    for path in [
+        "/readyz",
+        "/livez",
+        "/metrics",
+        "/api/v1/auth/setup",
+        "/.well-known/oauth-protected-resource",
+        "/",
+    ] {
+        for client in [None, Some(&program)] {
+            let status = programs_status(w.programs_tls, &root, client, "GET", path).await?;
+            assert_eq!(
+                status,
+                404,
+                "{path}, with a certificate: {}",
+                client.is_some()
+            );
+        }
+    }
+    // The activity route is on the program socket only. The statement route shows that a served one is not a 404.
+    for (path, served) in [
+        ("/internal/v1/mcp/statements", true),
+        ("/internal/v1/mcp/activity", false),
+    ] {
+        let status = programs_status(w.programs_tls, &root, Some(&program), "POST", path).await?;
+        assert_eq!(status != 404, served, "{path}: {status}");
+    }
+    for path in [
+        "/internal/v1/mcp/statements",
+        "/internal/v1/mcp/reads",
+        "/internal/v1/mcp/activity",
+    ] {
+        let json = [("content-type", "application/json")];
+        let answer = http(w.public, "POST", path, &json, "{}").await?;
+        assert_eq!(answer.status, 404, "{path}: {}", answer.body);
+    }
+    w.stop().await
+}
+
 /// No engine is needed: the binary named here does not exist, so the default compute never runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_client_registers_signs_in_and_uses_the_tools_until_the_person_signs_out() -> TestResult {
     let w = World::new("/nonexistent/krishiv", 21_510..=21_519).await?;
+    let metadata = "/.well-known/oauth-authorization-server/auth";
+    let answer = http(w.public, "GET", metadata, &[], "").await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert_eq!(answer.json()?["issuer"], format!("{CONSOLE_URL}/auth"));
 
     // Nobody is signed in yet: the answer says where to begin, and that address is served.
     // `sign_in` follows it.
@@ -576,6 +763,25 @@ async fn a_client_registers_signs_in_and_uses_the_tools_until_the_person_signs_o
         .mcp("/w/default/mcp", &token, Some(&session), list)
         .await?;
     assert_eq!(answer.status, 401, "{}", answer.body);
+
+    // The statement's call reaches the activity table through the spool.
+    let tools: Vec<(String,)> = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let rows: Vec<(String,)> = sqlx::query_as(
+                "SELECT tool FROM agent_activity WHERE org_id = $1 AND workspace_id = $2",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .fetch_all(&mut admin)
+            .await?;
+            if !rows.is_empty() {
+                return Ok::<_, sqlx::Error>(rows);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await??;
+    assert_eq!(tools, [("run_query".to_owned(),)]);
     w.stop().await
 }
 
@@ -607,6 +813,56 @@ async fn an_agent_signs_in_with_its_own_credential_and_uses_the_tools_until_it_i
     let text = answer.tool_text()?;
     assert!(text.contains("KRISHIV_MCP_NO_COMPUTE"), "{text}");
 
+    // A read through a context tool leaves a row of the agent's activity, and no audit record.
+    let audited = "SELECT count(*) FROM audit_records WHERE principal_kind = 'agent'";
+    let before: i64 = sqlx::query_scalar(audited).fetch_one(&mut admin).await?;
+    let search = json!({"jsonrpc": "2.0", "id": 8, "method": "tools/call",
+        "params": {"name": "search_terms", "arguments": {"query": "orders"}}});
+    let answer = w
+        .mcp("/w/default/mcp", token, Some(&session), search.clone())
+        .await?;
+    assert_eq!(answer.status, 200, "{}", answer.body);
+    assert!(
+        answer.json()?["result"]["isError"] != true,
+        "{}",
+        answer.body
+    );
+    tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            let rows: Vec<(String,)> = sqlx::query_as(
+                "SELECT tool FROM agent_activity WHERE org_id = $1 AND workspace_id = $2 \
+                 AND tool = 'search_terms'",
+            )
+            .bind(w.org)
+            .bind(w.ws)
+            .fetch_all(&mut admin)
+            .await?;
+            if !rows.is_empty() {
+                return Ok::<_, sqlx::Error>(());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await??;
+    let after: i64 = sqlx::query_scalar(audited).fetch_one(&mut admin).await?;
+    assert_eq!(after, before);
+
+    // Two calls are made: with a limit of 2 a minute, set now, the next one is refused.
+    sqlx::query(
+        "INSERT INTO agent_workspace_limits (org_id, workspace_id, agent_id, tool_calls_per_minute, set_by) \
+         SELECT org_id, $1, id, 2, id FROM agents WHERE org_id = $2 \
+         ON CONFLICT (org_id, workspace_id, agent_id) DO UPDATE SET tool_calls_per_minute = 2",
+    )
+    .bind(w.ws)
+    .bind(w.org)
+    .execute(&mut admin)
+    .await?;
+    let answer = w
+        .mcp("/w/default/mcp", token, Some(&session), search)
+        .await?;
+    let text = answer.tool_text()?;
+    assert!(text.contains("KRISHIV_AGENT_LIMIT_EXCEEDED"), "{text}");
+
     // Suspended, its token ends at once and its credential buys no other.
     let answer = w.console(&format!("{uri}:suspend"), &json!({})).await?;
     assert_eq!(answer.status, 200, "{}", answer.body);
@@ -628,6 +884,35 @@ fn member_pid(base: &Path, member: Uuid) -> Option<i32> {
     let state = std::fs::read(base.join(format!("computes/{member}/state.json"))).ok()?;
     let state: Value = serde_json::from_slice(&state).ok()?;
     i32::try_from(state["pid"].as_i64()?).ok()
+}
+
+/// INT-P3: each library is given only the workspace's MCP address; it finds where to sign in from what the platform
+/// serves, registers, signs a person in and calls a read tool.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "needs uv (tests/mcp-clients)"]
+async fn mcp_client_libraries_sign_in_and_call_a_read_tool() -> TestResult {
+    // The libraries follow the addresses the platform serves, so the console's address has to be the listener's.
+    let listen = std::net::TcpListener::bind("127.0.0.1:0")?.local_addr()?;
+    let url = format!("http://{listen}");
+    let w = World::at(url, listen, "/nonexistent/krishiv", 21_540..=21_549).await?;
+    let path = "/w/default/mcp";
+    // Waits for the token signer: a library does not try a refused code again.
+    w.sign_in(path).await?;
+
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/mcp-clients");
+    let mut client = tokio::process::Command::new("uv");
+    client
+        .args(["run", "--locked", "--project"])
+        .arg(&project)
+        .arg("python")
+        .arg(project.join("clients.py"))
+        .env("MCP_URL", format!("{}{path}", w.url))
+        .env("CONSOLE_URL", &w.url)
+        .env("SESSION_COOKIE", &w.cookie)
+        .kill_on_drop(true);
+    let status = tokio::time::timeout(Duration::from_secs(300), client.status()).await??;
+    assert!(status.success(), "tests/mcp-clients/clients.py: {status}");
+    w.stop().await
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

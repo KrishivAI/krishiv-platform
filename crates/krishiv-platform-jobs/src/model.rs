@@ -178,17 +178,44 @@ text_enum! {
         Cron => "cron",
         /// `POST …/jobs/{job}:run`.
         Manual => "manual",
+        /// A `job_finished` trigger.
+        JobFinished => "job_finished",
+        /// A `file_arrived` trigger.
+        FileArrived => "file_arrived",
+        /// A step of a backfill.
+        Backfill => "backfill",
     }
 }
 
 text_enum! {
-    /// The task kinds of this bundle. A later release adds notebook, Rust, container and run-job; a kind with no
-    /// executor registered is refused when a job is saved.
+    /// The task kinds of this bundle. A later release adds notebook and Rust; a kind with no executor registered is
+    /// refused when a job is saved.
     TaskKind {
         /// SQL statements over Spark Connect on the run's compute, one session per attempt.
         Sql => "sql",
         /// A Python file in a sandbox of profile `task` (in this bundle if it fits).
         Python => "python",
+        /// An expression the control plane decides; tasks after it branch on the result with `when`. No executor.
+        Condition => "condition",
+        /// Batch loads from a connection into tables.
+        Ingest => "ingest",
+        /// A run of another job of the workspace, which the task waits for ([`crate::run_job_task`]).
+        RunJob => "run_job",
+        /// A nested task run once per item of a list.
+        ForEach => "for_each",
+        /// A command of a container image, pinned by digest, in a sandbox of profile `task`.
+        Container => "container",
+        /// A pipeline's run, carried out by the pipelines module ([`crate::outside_task`]). Only a job that a pipeline
+        /// manages has one.
+        PipelineRefresh => "pipeline_refresh",
+    }
+}
+
+impl TaskKind {
+    /// Whether its task only waits for work that runs elsewhere, and so takes none of the places of running tasks.
+    #[must_use]
+    pub const fn only_waits(self) -> bool {
+        matches!(self, Self::RunJob | Self::PipelineRefresh)
     }
 }
 

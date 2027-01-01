@@ -6,6 +6,11 @@
 //! the location is compared with a final `/`. The comparison is on the **literal key and never percent-decodes**:
 //! `%2F` is three characters of a key, so `name=a%2Fb/` passes and `%2E%2E` is not `..`. A `?` or `#` is refused:
 //! Iceberg's `S3URI` ends the key there, so the checked string would not be the key that is read.
+//!
+//! Hadoop writes a local path with one slash, `file:/x`, and Spark commits its files so. It names the file
+//! `file:///x` and is read as that (`file_url`), for `file` only: no other scheme has an address without `//`.
+
+use std::borrow::Cow;
 
 /// A path a commit brought that does not lie under its table's location (`KRISHIV_COMMIT_PATH_OUTSIDE_TABLE`).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -13,6 +18,22 @@
 pub struct PathOutsideTable {
     /// The path as the commit wrote it.
     pub path: String,
+}
+
+/// A `file` path with one slash or a scheme in upper case as `file:///x`, the one spelling the table's files are
+/// read by and compared in; every other text unchanged. `file://host/x` names a host and stays as it is.
+pub(crate) fn file_url(path: &str) -> Cow<'_, str> {
+    match path.split_once(':') {
+        Some((scheme, rest))
+            if scheme.eq_ignore_ascii_case("file")
+                && rest.starts_with('/')
+                && (!rest.starts_with("//") || rest.starts_with("///")) =>
+        {
+            let path = rest.strip_prefix("//").unwrap_or(rest);
+            Cow::Owned(format!("file://{path}"))
+        }
+        _ => Cow::Borrowed(path),
+    }
 }
 
 /// A normalised storage address: scheme, authority and the segments after it.
@@ -27,6 +48,7 @@ impl Address {
     /// Normalises `raw`, or `None` when it is no address this check accepts. `trailing_slash` allows one final
     /// `/` (a location may carry it; a file path may not).
     fn parse(raw: &str, trailing_slash: bool) -> Option<Self> {
+        let raw = file_url(raw);
         let (scheme, rest) = raw.split_once("://")?;
         if rest.contains(['?', '#']) {
             return None;
@@ -248,6 +270,54 @@ mod tests {
         assert_eq!(l.check("file:///srv/lake/t/42/data/a.parquet"), Ok(()));
         assert!(l.check("file:///srv/lake/t/4/a.parquet").is_err());
         assert!(l.check("file://host/srv/lake/t/42/a.parquet").is_err());
+    }
+
+    #[test]
+    fn hadoops_file_path_with_one_slash_is_the_same_address() {
+        for l in [loc("file:///srv/lake/t/42"), loc("file:/srv/lake/t/42/")] {
+            for inside in [
+                "file:/srv/lake/t/42/data/a.parquet",
+                "FILE:/srv/lake/t/42/data/a.parquet",
+                "file:///srv/lake/t/42/data/a.parquet",
+            ] {
+                assert_eq!(l.check(inside), Ok(()), "{inside}");
+            }
+            assert_eq!(l.check_location("file:/srv/lake/t/42"), Ok(()));
+            for outside in [
+                "file:/srv/lake/t/42",
+                "file:/srv/lake/t/4/a.parquet",
+                "file:/srv/lake/t/421/a.parquet",
+                "file:/srv/lake/t/42/../43/a.parquet",
+                "file:/srv/lake/t/42//a.parquet",
+                "file:/srv/lake/t/42/a?b",
+                "file://srv/lake/t/42/a.parquet",
+                "file:////srv/lake/t/42/a.parquet",
+                "file:srv/lake/t/42/a.parquet",
+                "s3:/srv/lake/t/42/a.parquet",
+                "x:file:/srv/lake/t/42/a.parquet",
+            ] {
+                assert!(l.check(outside).is_err(), "{outside}");
+            }
+        }
+        // Only `file` is written so: a bucket needs its two slashes.
+        assert!(loc("s3://lake/t").check("s3:/lake/t/a").is_err());
+    }
+
+    #[test]
+    fn only_a_file_path_is_respelled() {
+        assert_eq!(file_url("file:/a/b"), "file:///a/b");
+        assert_eq!(file_url("FILE:///a/b"), "file:///a/b");
+        for same in [
+            "file:///a",
+            "file://h/a",
+            "file:a",
+            "s3:/a",
+            "s3://b/file:/a",
+            "/a",
+            "",
+        ] {
+            assert_eq!(file_url(same), same);
+        }
     }
 
     #[test]

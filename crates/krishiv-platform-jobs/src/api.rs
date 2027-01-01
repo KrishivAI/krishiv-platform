@@ -5,9 +5,10 @@
 //! The route entries of the job routes are in [`crate::jobs`], with their handlers; the run routes (`:run`,
 //! `:pause`, `:resume`, `/runs…`) are in [`crate::runs`]. Ids cross as `job_…` and `run_…`; a version is named by its number.
 
+use krishiv_platform_types::Currency;
 use std::collections::BTreeMap;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::definition::JobDefinition;
 use crate::model::{AttemptState, RunState};
@@ -26,6 +27,14 @@ pub struct CreateJob {
     /// checked (A2).
     #[serde(default)]
     pub run_as: Option<String>,
+    /// The team its cost belongs to (`team_…`): one the caller is in, or any for an admin of the workspace. When absent
+    /// or `null`, the workspace's `owner_team.default`; with none and `owner_team.required` on, `400`
+    /// `KRISHIV_OWNER_TEAM_REQUIRED`.
+    #[serde(default)]
+    pub owner_team_id: Option<String>,
+    /// Its cost tags. Each key is one that the organization declared.
+    #[serde(default)]
+    pub cost_tags: BTreeMap<String, String>,
 }
 
 /// `PATCH /jobs/{job}`: the fields sent are changed; a `definition` replaces the whole definition (it is not merged
@@ -45,6 +54,36 @@ pub struct PatchJob {
     /// version, and runs already made keep their principal.
     #[serde(default)]
     pub run_as: Option<String>,
+    /// The team its cost belongs to, as at a create; `null` takes the team away, or gives the default one where
+    /// `owner_team.required` is on. It makes no version, and runs already made keep their team.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub owner_team_id: Option<Option<String>>,
+    /// Cost tags to set, by key; `null` takes one away, and the keys that are not sent stay. It makes no version, and
+    /// runs already made keep their tags.
+    #[serde(default)]
+    pub cost_tags: BTreeMap<String, Option<String>>,
+}
+
+/// Reads a field that is there, so that `null` is not the same as a field that is absent.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
+/// The team a job's cost belongs to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct JobTeam {
+    /// `team_…`.
+    pub id: String,
+    /// Its name today.
+    pub name: String,
 }
 
 /// A principal as a job names it.
@@ -60,7 +99,7 @@ pub struct JobPrincipal {
     pub name: Option<String>,
 }
 
-/// A run in [`Job::recent_runs`].
+/// A run in [`Job::recent_runs`] and [`Job::last_ended_run`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
 pub struct RunBrief {
     /// `run_…`.
@@ -69,6 +108,8 @@ pub struct RunBrief {
     pub state: String,
     /// When it was queued.
     pub queued_at: String,
+    /// When it ended.
+    pub ended_at: Option<String>,
 }
 
 /// A job as the API answers it.
@@ -89,6 +130,12 @@ pub struct Job {
     pub owner: JobPrincipal,
     /// The principal its runs execute as.
     pub run_as: JobPrincipal,
+    /// The team its cost belongs to; absent when it has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[schema(nullable = false)]
+    pub owner_team: Option<JobTeam>,
+    /// Its cost tags, by key. A key that the organization no longer declares can still be here; it does not count.
+    pub cost_tags: BTreeMap<String, String>,
     /// `console`, or the project that manages it.
     pub managed_by: String,
     /// When it was created (RFC 3339).
@@ -97,6 +144,11 @@ pub struct Job {
     pub updated_at: String,
     /// Its last runs, newest first, at most 10. A new run does not change the job's `version`.
     pub recent_runs: Vec<RunBrief>,
+    /// Its run that ended last, a skipped one apart: the one the filters `failing` and `last_result` judge it by. It may
+    /// be older than `recent_runs`; null before a run ended.
+    pub last_ended_run: Option<RunBrief>,
+    /// When its next scheduled run is due (RFC 3339, UTC); null when it is paused or has no schedule.
+    pub next_run_at: Option<String>,
     /// The row's version, also the `ETag`; `PATCH` and `DELETE` take it in `If-Match`.
     pub version: i64,
 }
@@ -190,6 +242,9 @@ pub struct Run {
     pub trigger_kind: String,
     /// The logical fire time of a cron run.
     pub fire_time: Option<String>,
+    /// The ended runs an event trigger started it for (or, `skipped`, whose end was missed); `None` for other
+    /// triggers, and for what a newer release wrote.
+    pub trigger_ref: Option<TriggerRef>,
     /// The parameters it runs with: the definition's defaults with the run's overrides.
     pub parameters: BTreeMap<String, String>,
     /// Who asked for it (a manual run); `None` for a trigger's.
@@ -202,6 +257,43 @@ pub struct Run {
     pub started_at: Option<String>,
     /// When it ended.
     pub ended_at: Option<String>,
+    /// What the run's computes cost, at today's rates, in the smallest unit of the operator's currency: its job
+    /// compute's whole running time, and its queries' share of other computes. It grows until the usage hours are
+    /// final. `None` while a size that ran has no rate, while nothing is charged to the run yet, once its usage hours
+    /// are gone (35 days after it was queued), and in the answer of a change (only `GET /runs` and `GET /runs/{run}`
+    /// work it out).
+    pub cost: Option<i64>,
+    /// What `cost` is in, as three capital letters; null when the operator set no currency.
+    #[schema(value_type = Option<String>)]
+    pub currency: Option<Currency>,
+}
+
+#[expect(
+    clippy::trivially_copy_pass_by_ref,
+    reason = "serde passes a reference"
+)]
+fn is_zero(count: &u64) -> bool {
+    *count == 0
+}
+
+/// What an event trigger's run was started for: the ended runs, or the files. What came while the run had not
+/// started joined it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, utoipa::ToSchema)]
+pub struct TriggerRef {
+    /// `run_…`, at most 100, in the order they ended.
+    pub runs: Vec<String>,
+    /// The files that arrived, as paths in the volume, at most 100 (a `file_arrived` trigger). Only a run's own page
+    /// names them, to who may read the volume.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<String>,
+    /// How many files arrived.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub file_count: u64,
+    /// The time before which events were removed unread (a `skipped` run with the reason `events_removed`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    /// How many more runs or files there were.
+    pub more: u64,
 }
 
 /// One attempt in `GET /runs/{run}/tasks`.
@@ -221,12 +313,39 @@ pub struct Attempt {
     pub state: String,
     /// The engine's query ids of a SQL task, in order.
     pub query_ids: Vec<String>,
+    /// The run that a `run_job` task started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child_run_id: Option<String>,
     /// The error class of a failed attempt.
     pub error_class: Option<String>,
     /// When it started.
     pub started_at: Option<String>,
     /// When it ended.
     pub ended_at: Option<String>,
+}
+
+/// One line of a log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct LogLine {
+    /// The offset after it: where the next line starts.
+    pub offset: u64,
+    /// The line as it was stored, a JSON object as text.
+    pub line: String,
+}
+
+/// `GET /runs/{run}/logs` without `follow`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, utoipa::ToSchema)]
+pub struct LogPage {
+    /// The lines, in the order of the log.
+    pub items: Vec<LogLine>,
+    /// The `after` of the next page.
+    pub next_after: u64,
+    /// The repair pass of the attempt whose log it is.
+    pub repair_pass: u32,
+    /// The attempt in the pass.
+    pub attempt: u32,
+    /// The attempt has ended and no line follows.
+    pub ended: bool,
 }
 
 /// One move in `GET /runs/{run}/events`, the run's timeline.

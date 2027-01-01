@@ -138,10 +138,10 @@ fn items(page: &Value) -> Result<&Vec<Value>, Box<dyn Error>> {
 }
 
 /// The attempts of a page that sent a statement. One that ended `lost` before it did is left out: the platform
-/// repeats it for free, at most [`MAX_LOST`] times for a task in one pass, and the first task of a run has some while
-/// the start of its compute still waits for its turn. No other end is left out.
+/// repeats it for free, at most [`MAX_LOST`] times for a task in one run, its repairs included, and the first task of
+/// a run has some while the start of its compute still waits for its turn. No other end is left out.
 fn sent(page: &Value) -> Result<Vec<&Value>, Box<dyn Error>> {
-    let mut lost: HashMap<(Option<u64>, Option<&str>), u32> = HashMap::new();
+    let mut lost: HashMap<Option<&str>, u32> = HashMap::new();
     let mut sent = Vec::new();
     for attempt in items(page)? {
         let queries = attempt["query_ids"].as_array().ok_or("no query ids")?;
@@ -149,10 +149,7 @@ fn sent(page: &Value) -> Result<Vec<&Value>, Box<dyn Error>> {
             sent.push(attempt);
             continue;
         }
-        let task = (
-            attempt["repair_pass"].as_u64(),
-            attempt["task_key"].as_str(),
-        );
+        let task = attempt["task_key"].as_str();
         let count = lost.entry(task).or_default();
         *count += 1;
         if *count > MAX_LOST {
@@ -166,13 +163,32 @@ fn sql_task(key: &str, statement: &str, after: &[&str]) -> Value {
     json!({ "key": key, "kind": "sql", "statements": [statement], "after": after })
 }
 
-#[test]
-#[ignore = "ID-1: service identities and their tokens (T3)"]
-fn s01_a_service_identity_gets_a_token_the_api_accepts() -> Step {
-    pending(
-        "ID-1",
-        "create a service identity, mint a token, call GET /api/v1/me with it",
-    )
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn s01_a_service_identity_gets_a_token_the_api_accepts() -> Step {
+    let install = Install::start().await?;
+    let (id, token) = install.service_principal("nightly-loader").await?;
+    let me = install
+        .call(&token, Method::GET, "/api/v1/me", None, None)
+        .await?
+        .expect(StatusCode::OK)?;
+    assert_eq!(me["id"], id.as_str(), "{me}");
+    assert_eq!(me["name"], "nightly-loader", "{me}");
+    assert!(me.get("email").is_none(), "a service has no email: {me}");
+
+    // One changed character, and the token is nobody's.
+    let middle = token.len() / 2;
+    let other = if token[middle..].starts_with('a') {
+        "b"
+    } else {
+        "a"
+    };
+    let mut wrong = token.clone();
+    wrong.replace_range(middle..=middle, other);
+    install
+        .call(&wrong, Method::GET, "/api/v1/me", None, None)
+        .await?
+        .expect(StatusCode::UNAUTHORIZED)?;
+    install.stop().await
 }
 
 #[test]
@@ -215,9 +231,10 @@ async fn s03_a_sql_job_with_a_cron_schedule_is_created_through_the_sdk() -> Step
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "JB-1: no route reads a run's log; the run and its history run with a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable() -> Step {
     let install = Install::start_with_engine(21_530..=21_539).await?;
+    install.hidden_volumes().await?;
     let robot = Robot::new(&install).await?;
     let job = robot
         .create(&json!({ "tasks": [sql_task("load", "SELECT 40 + 2 AS answer", &[])] }))
@@ -248,6 +265,23 @@ async fn s04_a_manual_run_succeeds_and_its_history_and_logs_are_readable() -> St
         Some(1),
         "{tasks}"
     );
+
+    let log = robot.get(&format!("/runs/{id}/logs?task=load")).await?;
+    assert_eq!(log["ended"], true, "{log}");
+    assert_eq!(log["attempt"], task["attempt"], "{log}: {tasks}");
+    let lines = items(&log)?
+        .iter()
+        .map(|item| serde_json::from_str::<Value>(item["line"].as_str().unwrap_or_default()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let [started, finished, ..] = lines.as_slice() else {
+        return Err(format!("not a line for the statement's start and end: {log}").into());
+    };
+    assert_eq!(started["sql"], "SELECT 40 + 2 AS answer", "{log}");
+    assert_eq!(started["query_id"], task["query_ids"][0], "{log}");
+    assert_eq!(finished["message"], "the statement finished", "{log}");
+    let rest = format!("/runs/{id}/logs?task=load&after={}", log["next_after"]);
+    let rest = robot.get(&rest).await?;
+    assert!(items(&rest)?.is_empty(), "{rest}");
     install.stop().await
 }
 
@@ -343,20 +377,32 @@ async fn s06_a_job_that_keeps_failing_pauses_itself() -> Step {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "JB-1: the record of a scheduled run names the scheduler, not the service identity; a run by hand runs"]
 async fn s07_every_run_is_audited_as_the_service_identity() -> Step {
-    let install = Install::start().await?;
+    let install = Install::start_without_engine(21_560..=21_569).await?;
     let robot = Robot::new(&install).await?;
     let job = robot
-        .create(&json!({ "tasks": [sql_task("load", "SELECT 1", &[])] }))
+        .create(&json!({
+            "tasks": [sql_task("load", "SELECT 1", &[])],
+            "triggers": [{ "kind": "cron", "expression": "*/10 * * * * *", "time_zone": "UTC" }],
+        }))
         .await?;
     assert_eq!(job["owner"]["id"], robot.id.as_str(), "{job}");
+    // One run by hand, and one the schedule starts. No engine runs here, so the fires after it may be skipped.
+    let scheduled = |record: &Value| record["details"]["actor"] == "scheduler";
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while !robot.audit("job.run").await?.iter().any(scheduled) {
+        if Instant::now() > deadline {
+            return Err("the schedule started no run in 60 s".into());
+        }
+        tokio::time::sleep(Duration::from_millis(500)).await;
+    }
     robot.run().await?;
-    for action in ["job.create", "job.run"] {
-        let records = robot.audit(action).await?;
-        let [record] = records.as_slice() else {
-            return Err(format!("not one {action}: {records:?}").into());
-        };
+    let mut records = robot.audit("job.run").await?;
+    assert!(records.iter().any(|r| !scheduled(r)), "{records:?}");
+    let created = robot.audit("job.create").await?;
+    assert_eq!(created.len(), 1, "{created:?}");
+    records.extend(created);
+    for record in &records {
         assert_eq!(record["principal"]["id"], robot.id.as_str(), "{record}");
         assert_eq!(record["principal"]["kind"], "service", "{record}");
         assert_eq!(record["outcome"], "allowed", "{record}");
@@ -383,7 +429,7 @@ fn s09_terraform_creates_the_job_and_a_second_plan_is_empty() -> Step {
 }
 
 #[test]
-#[ignore = "SD-1: one deprecation end to end (AO1-8)"]
+#[ignore = "no public route is deprecated yet; the headers are tested in krishiv-platform-api/tests/deprecation.rs"]
 fn s10_a_deprecated_route_answers_with_its_deprecation_and_sunset_headers() -> Step {
     pending(
         "SD-1",

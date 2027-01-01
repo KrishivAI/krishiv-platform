@@ -1,0 +1,30 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT compute_id FROM compute_claims WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "compute_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "compute_claims",
+            "name": "compute_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "e1c035caba6f4f8413a8294bcdd32a0af72bac203df2ef5129a89a65a6100520"
+}

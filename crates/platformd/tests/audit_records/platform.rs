@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 
-//! Webhooks and feature flags.
+//! Webhooks, feature flags and backups.
 
+use krishiv_platform_store::roles::Role;
 use krishiv_platform_types::{PlatformId as _, WebhookId};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Area, Run, TestResult, leaves_its_records, stale, to, with};
+use super::{Area, Call, Run, TestResult, leaves_its_records, stale, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "platform",
@@ -22,17 +23,20 @@ fn each_operation_leaves_its_records() -> TestResult {
     leaves_its_records(&AREA, async |run| {
         let (ravi, _) = run.w.ravi().await?;
         webhook(run, ravi).await?;
-        flag(run, ravi).await
+        flag(run, ravi).await?;
+        backups(run).await
     })
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 7] = [
+const OPERATIONS: [&str; 9] = [
+    "create_backup",
     "create_webhook",
     "delete_flag",
     "delete_flag_rule",
     "delete_webhook",
     "set_flag_rule",
+    "update_backup_schedule",
     "update_flag",
     "update_webhook",
 ];
@@ -106,5 +110,30 @@ async fn flag(run: &mut Run<'_>, ravi: Uuid) -> TestResult {
     run.fails("delete_flag", stale("old.flag", Value::Null))
         .await?;
     run.made("delete_flag", to("old.flag")).await?;
+    Ok(())
+}
+
+/// The schedule of the backups, and a backup asked for before and after the host is ready for one.
+async fn backups(run: &mut Run<'_>) -> TestResult {
+    let nightly = || json!({"enabled": false, "cron": "0 2 * * *", "timezone": "UTC", "keep": 7, "target": "nas"});
+    let as_read = Call {
+        extra: "If-Match: \"1\"\r\n",
+        ..with("", nightly())
+    };
+    run.made("update_backup_schedule", as_read).await?;
+    run.fails("update_backup_schedule", stale("", nightly()))
+        .await?;
+    run.fails("create_backup", Call::default()).await?;
+    // As the host's `backup init` and the running worker leave the database.
+    let mut admin = run.w.db.connect_admin().await?;
+    sqlx::query("INSERT INTO install_settings (key, value) VALUES ($1, 'f')")
+        .bind(platformd::backup::db::KEYS_FINGERPRINT_KEY)
+        .execute(&mut admin)
+        .await?;
+    let mut worker =
+        platformd::backup::db::Ledger::connect(&run.w.db.options(Role::CrossOrg)).await?;
+    assert!(worker.lock().await?);
+    run.made("create_backup", Call::default()).await?;
+    drop(worker);
     Ok(())
 }

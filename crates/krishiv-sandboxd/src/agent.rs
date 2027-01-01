@@ -19,8 +19,8 @@ use std::time::Duration;
 
 use krishiv_sandbox_protocol::{
     AgentConfig, ChannelFrame as _, ControlReply, ControlRequest, Credential, DataReply,
-    DataRequest, End, FileName, IdentityFile, Open, PutIdentity, Refusal, RefusalCode,
-    SandboxLimits, Sensitive, Status, UserState, VERSION,
+    DataRequest, End, Endpoints, FileName, IdentityFile, Open, OpenData, PutIdentity, Refusal,
+    RefusalCode, SandboxLimits, Sensitive, Status, UserState, VERSION,
 };
 use rustix::process::DumpableBehavior;
 use sha2::{Digest as _, Sha256};
@@ -30,7 +30,7 @@ use tokio::time::Instant;
 
 use crate::channel::{Reader, Writer, refusal};
 use crate::deadline::{Deadline, now_ms};
-use crate::listen::{Caller, Connection, Listener};
+use crate::listen::{Access, Caller, Connection, Listener};
 use crate::processes::{self, Registry, Running};
 use crate::record::Record;
 use crate::{control, data, enter, files, note, trust};
@@ -54,6 +54,14 @@ const RECORDED: Duration = Duration::from_secs(5);
 
 const LEFT: &str = "some processes do not end";
 const TRUST: &str = "trust.pem";
+const ENDPOINTS: &str = "endpoints.json";
+/// The variables that point clients at [`TRUST`]: OpenSSL's, `requests`', Node's and gRPC's.
+const TRUST_VARIABLES: [&str; 4] = [
+    "SSL_CERT_FILE",
+    "REQUESTS_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
+];
 const VALUES_VARIABLE: &str = "KRISHIV_TASK_VALUES_FILE";
 const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
@@ -165,7 +173,7 @@ async fn connection(agent: Arc<Agent>, caller: Caller, opening: OwnedSemaphorePe
         }
         Ok(Ok(kind)) if DataRequest::KINDS.contains(&kind) => {
             if access.data {
-                data::serve(&agent, &mut reader, writer, opening).await;
+                data::serve(&agent, &mut reader, writer, opening, access).await;
             } else {
                 let reply = DataReply::Refused(wrong_caller());
                 let _ = writer.send(&reply).await;
@@ -234,6 +242,8 @@ pub(crate) struct Agent {
     stops: watch::Sender<Stops>,
     /// One change of the identity directory at a time.
     identity: tokio::sync::Mutex<()>,
+    /// What `endpoints.json` holds. `None` without the file.
+    endpoints: Mutex<Option<Endpoints>>,
     /// What [`Self::values`] answers once the command has ended.
     values: Mutex<Option<Result<Vec<u8>, Refusal>>>,
     operations: Arc<Semaphore>,
@@ -267,6 +277,7 @@ impl Agent {
             }),
             stops: watch::Sender::default(),
             identity: tokio::sync::Mutex::default(),
+            endpoints: Mutex::default(),
             values: Mutex::default(),
             operations: Arc::new(Semaphore::new(OPERATIONS)),
         }
@@ -302,6 +313,23 @@ impl Agent {
         let version = version(open.version)?;
         *held = next;
         Ok(version)
+    }
+
+    /// Checks the first frame of a data connection and answers the version to speak. Who [`Access::proves`] must show
+    /// the control credential. One that is shown must be right in any case.
+    pub(crate) fn admit_data(&self, open: &OpenData, access: Access) -> Result<u16, Refusal> {
+        let valid = match (&open.control, *lock(&self.held)) {
+            (Some(control), Held::Control(expected)) => same(&hash(control), &expected),
+            (Some(_), Held::Bootstrap(_)) => false,
+            (None, _) => !access.proves,
+        };
+        if !valid || open.sandbox != self.config.sandbox {
+            return Err(refusal(
+                RefusalCode::NotAllowed,
+                "the caller may not open this sandbox's data channel",
+            ));
+        }
+        version(open.version)
     }
 
     pub(crate) fn set_deadline(&self, at_ms: i64) {
@@ -348,7 +376,12 @@ impl Agent {
         self.not_stopping()?;
         let first = self.state.borrow().phase == Phase::Waiting;
         let put = with_store(&self.store, put, first)?;
-        files::write_identity(self, put).await?;
+        let endpoints = endpoints_of(&put)?;
+        let written = files::write_identity(self, put).await;
+        if let Some(endpoints) = endpoints {
+            *lock(&self.endpoints) = after_write(endpoints, written.is_ok());
+        }
+        written?;
         if first { self.start() } else { Ok(()) }
     }
 
@@ -461,9 +494,10 @@ impl Agent {
     }
 
     /// Takes a place for one operation of the data channel. It is given back when the returned value is dropped.
-    pub(crate) fn begin(self: &Arc<Self>) -> Result<Operation, Refusal> {
+    /// `early` is an operation that may come before the identity.
+    pub(crate) fn begin(self: &Arc<Self>, early: bool) -> Result<Operation, Refusal> {
         self.not_stopping()?;
-        if self.state.borrow().phase == Phase::Waiting {
+        if !early && self.state.borrow().phase == Phase::Waiting {
             return Err(refusal(
                 RefusalCode::NotReady,
                 "the sandbox has no identity yet",
@@ -485,7 +519,8 @@ impl Agent {
         })
     }
 
-    /// A command as the user code runs: its limits, its variables, its folder.
+    /// A command as the user code runs: its limits, its variables, its folder. The variables for the trust file and,
+    /// with an `endpoints.json`, for the endpoints are the platform's, whatever `env` and the sandbox's own say.
     pub(crate) fn user_command(
         &self,
         argv: &[String],
@@ -503,6 +538,17 @@ impl Agent {
         }
         if let Some(file) = &self.config.values_file {
             command.env(variable(VALUES_VARIABLE), file);
+        }
+        for name in TRUST_VARIABLES {
+            command.env(variable(name), self.config.identity_dir.join(TRUST));
+        }
+        if let Some(endpoints) = &*lock(&self.endpoints) {
+            for (name, value) in endpoints.variables() {
+                match value {
+                    Some(value) => command.env(variable(name), value),
+                    None => command.env_remove(variable(name)),
+                };
+            }
         }
         Ok(command)
     }
@@ -634,6 +680,29 @@ fn with_store(store: &str, mut put: PutIdentity, first: bool) -> Result<PutIdent
     Ok(put)
 }
 
+/// The endpoints after a write that would leave `asked`. A write that failed may have changed the file or not: then no
+/// service has an address, which is better than an old one.
+fn after_write(asked: Option<Endpoints>, written: bool) -> Option<Endpoints> {
+    if written {
+        asked
+    } else {
+        Some(Endpoints::default())
+    }
+}
+
+/// What `put` makes of the endpoints: `None` when it leaves them, `Some(None)` when it removes the file.
+fn endpoints_of(put: &PutIdentity) -> Result<Option<Option<Endpoints>>, Refusal> {
+    // The last one: the files are written in order.
+    let file = put.files.iter().rfind(|f| f.name.as_str() == ENDPOINTS);
+    if let Some(file) = file {
+        let endpoints = Endpoints::decode(file.content.expose())
+            .map_err(|e| refusal(RefusalCode::Invalid, e.to_string()))?;
+        return Ok(Some(Some(endpoints)));
+    }
+    let removed = put.remove.iter().any(|r| r.as_str() == ENDPOINTS);
+    Ok(removed.then_some(None))
+}
+
 #[cfg(test)]
 mod tests {
     #![expect(clippy::unwrap_used, reason = "test code")]
@@ -671,6 +740,22 @@ mod tests {
         let untouched = put(&[("token", "t")], &[]);
         assert_eq!(with_store("S", untouched.clone(), false), Ok(untouched));
         assert!(with_store("S", put(&[("token", "t")], &["token"]), false).is_err());
+    }
+
+    #[test]
+    fn a_failed_write_leaves_no_address() {
+        assert_eq!(after_write(None, false), Some(Endpoints::default()));
+        assert_eq!(after_write(None, true), None);
+    }
+
+    #[test]
+    fn the_endpoints_change_only_with_their_file() {
+        let none = r#"{"version":1,"endpoints":[]}"#;
+        let written = endpoints_of(&put(&[("token", "t"), ("endpoints.json", none)], &[]));
+        assert_eq!(written, Ok(Some(Some(Endpoints::default()))));
+        assert_eq!(endpoints_of(&put(&[("token", "t")], &[])), Ok(None));
+        assert_eq!(endpoints_of(&put(&[], &["endpoints.json"])), Ok(Some(None)));
+        assert!(endpoints_of(&put(&[("endpoints.json", "{}")], &[])).is_err());
     }
 
     #[test]

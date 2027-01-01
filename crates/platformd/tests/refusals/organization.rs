@@ -23,16 +23,19 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_service_token", [403, 403, 403, 201]),
     ("create_team", [403, 403, 403, 201]),
     ("create_trust_rule", [403, 403, 403, 201]),
-    ("create_workspace", [403, 403, 403, 202]),
+    ("create_workspace", [403, 403, 403, 409]),
     ("deactivate_person", [403, 403, 403, 200]),
     ("deactivate_service_principal", [403, 403, 403, 200]),
     ("delete_oidc_provider", [403, 403, 403, 412]),
+    ("delete_org_mail", [403, 403, 403, 412]),
     ("delete_service_principal", [403, 403, 403, 412]),
     ("delete_service_token", [403, 403, 403, 204]),
     ("delete_team", [403, 403, 403, 412]),
     ("delete_trust_rule", [403, 403, 403, 204]),
     ("delete_workspace", [403, 403, 403, 412]),
     ("get_oidc_provider", [403, 403, 403, 200]),
+    ("get_org_mail", [403, 403, 403, 200]),
+    ("get_org_overview", [403, 403, 403, 200]),
     ("get_org_setting", [403, 403, 403, 200]),
     ("get_organization", [200, 200, 200, 200]),
     ("get_organization_quotas", [200, 200, 200, 200]),
@@ -49,19 +52,24 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_team_members", [403, 403, 403, 200]),
     ("list_teams", [403, 403, 403, 200]),
     ("list_trust_rules", [403, 403, 403, 200]),
+    ("list_workspace_quotas", [200, 200, 404, 200]),
     ("list_workspaces", [200, 200, 200, 200]),
     ("reactivate_person", [403, 403, 403, 200]),
     ("reset_person_credentials", [403, 403, 403, 409]),
+    ("reset_person_second_step", [403, 403, 403, 409]),
     ("reactivate_service_principal", [403, 403, 403, 200]),
     ("reinvite_person", [403, 403, 403, 200]),
     ("remove_team_member", [403, 403, 403, 204]),
-    ("restore_workspace", [403, 403, 403, 200]),
+    ("restore_workspace", [403, 403, 403, 409]),
     ("retry_workspace", [403, 403, 403, 409]),
     ("revoke_person_sessions", [403, 403, 403, 204]),
+    ("set_org_mail", [403, 403, 403, 412]),
     ("set_org_setting", [403, 403, 403, 412]),
     ("set_organization_quotas", [403, 403, 403, 412]),
+    ("set_workspace_quota", [403, 403, 404, 412]),
     ("set_workspace_setting", [403, 403, 404, 412]),
     ("test_oidc_provider", [403, 403, 403, 200]),
+    ("test_org_mail", [403, 403, 403, 200]),
     ("update_oidc_provider", [403, 403, 403, 412]),
     ("update_organization", [403, 403, 403, 412]),
     ("update_person", [403, 403, 403, 412]),
@@ -84,7 +92,9 @@ fn trust_rule() -> Value {
 
 /// Makes what the paths of this area name.
 pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
-    w.name("key", "run_code");
+    w.name("key", "schema.personal_quota_bytes");
+    w.name("quota", "personal_storage");
+    w.name("holder", "default");
     let dropped = w
             .plant(
                 "WITH label AS (INSERT INTO endpoint_labels (region, label) VALUES ('eu-1', 'dropped') RETURNING label) \
@@ -155,6 +165,13 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
     .await?;
     w.name("team", &team);
     let _: TeamId = team.parse()?;
+    // No request may reach this address, so the test email is not sent, and no name is looked up.
+    w.plant(
+        "INSERT INTO org_mail (org_id, host, port, encryption, from_address, from_name) \
+         SELECT $1, '127.0.0.1', 587, 'starttls', 'krishiv@example.com', '' \
+         WHERE $2::uuid IS NOT NULL AND $3::uuid IS NOT NULL RETURNING org_id",
+    )
+    .await?;
     w.name("get_org_setting.key", "session.idle_minutes");
     w.name("set_org_setting.key", "session.idle_minutes");
     Ok(())
@@ -163,7 +180,11 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
 /// See [`Area::body`].
 fn body(w: &World, operation: &str) -> Option<Value> {
     Some(match operation {
-        "set_workspace_setting" => json!({"value": true}),
+        "set_workspace_setting" => json!({"value": 1000}),
+        "set_org_mail" => json!({
+            "host": "mail.example.com", "port": 587, "encryption": "starttls",
+            "from_address": "krishiv@example.com",
+        }),
         "set_org_setting" => json!({"value": 60}),
         "add_person" => json!({"name": "New", "email": "new@example.com"}),
         "create_oidc_provider" => json!({
@@ -172,6 +193,7 @@ fn body(w: &World, operation: &str) -> Option<Value> {
         }),
         "update_oidc_provider" => json!({"name": "Renamed"}),
         "set_organization_quotas" => json!({"compute_vcpus": 64}),
+        "set_workspace_quota" => json!({"limit": 1000}),
         "add_team_member" => json!({"principal": w.named["other"]}),
         "create_service_token" => json!({"name": "second"}),
         "create_trust_rule" => trust_rule(),

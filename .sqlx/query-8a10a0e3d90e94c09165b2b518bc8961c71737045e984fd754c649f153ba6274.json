@@ -1,0 +1,35 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "WITH p AS ( INSERT INTO request_budgets AS b (org_id, holder_id, full_at) VALUES ($1, $2, now() + $3::bigint * interval '1 microsecond') ON CONFLICT (org_id, holder_id) DO UPDATE SET full_at = excluded.full_at - now() + CASE WHEN b.full_at > clock_timestamp() + $4::bigint * interval '1 microsecond' THEN clock_timestamp() ELSE greatest(b.full_at, clock_timestamp()) END RETURNING (extract(epoch FROM b.full_at - clock_timestamp()) * 1000000)::bigint AS full_in_us ), o AS ( INSERT INTO request_budgets AS b (org_id, holder_id, full_at) SELECT $1, $1, now() + $5::bigint * interval '1 microsecond' FROM p WHERE p.full_in_us <= $4 ON CONFLICT (org_id, holder_id) DO UPDATE SET full_at = excluded.full_at - now() + CASE WHEN b.full_at > clock_timestamp() + $6::bigint * interval '1 microsecond' THEN clock_timestamp() ELSE greatest(b.full_at, clock_timestamp()) END RETURNING (extract(epoch FROM b.full_at - clock_timestamp()) * 1000000)::bigint AS full_in_us ) SELECT (SELECT full_in_us FROM p) AS \"principal!\", (SELECT full_in_us FROM o) AS organization",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "principal!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 1,
+        "name": "organization",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null,
+      null
+    ]
+  },
+  "hash": "8a10a0e3d90e94c09165b2b518bc8961c71737045e984fd754c649f153ba6274"
+}

@@ -2,8 +2,9 @@
 # Copyright 2026 Krishiv AI
 # The services the database and storage tests need, as ci.yml's `rust` job, the coverage run and the mutation run
 # start them: the job's own Postgres (with pgTAP), MinIO and Keycloak, each in a container on a loopback port. It
-# exports KRISHIV_PLATFORM_TEST_*, PG_CONTAINER, PG_IMAGE, PG_PORT, MINIO_CONTAINER and KEYCLOAK_CONTAINER to the
-# job's environment; the caller removes the containers in an `if: always()` step.
+# exports KRISHIV_PLATFORM_TEST_*, KRISHIV_PG_DUMP, KRISHIV_PG_RESTORE, PG_CONTAINER, PG_IMAGE, PG_PORT,
+# MINIO_CONTAINER and KEYCLOAK_CONTAINER to the job's environment; the caller removes the containers in an
+# `if: always()` step.
 name: test-services
 description: a run-owned Postgres 16 with pgTAP, a MinIO and a Keycloak for the platform tests
 runs:
@@ -84,9 +85,11 @@ runs:
         docker run --rm --entrypoint grep "$image" default_version /usr/share/postgresql/16/extension/pgtap.control
         # fsync off: the data lives for this run only, and each test's DROP DATABASE waits for a checkpoint of all
         # the run's databases (over 50 s, 2 or 3 tests past 60 s, on the lanes' server at load 15; 2026-12-02).
+        # max_connections: four database tests run at once (.config/nextest.toml), each up to a whole platformd with its
+        # pools; Postgres's default of 100 is too few for them.
         # Rootless Docker can pick a host port that is already in use ("bind: address already in use"): try again.
         for try in 1 2 3; do
-          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=ci -p 127.0.0.1::5432 "$image" -c fsync=off >/dev/null && break
+          docker run -d --rm --name "$name" -e POSTGRES_PASSWORD=ci -p 127.0.0.1::5432 "$image" -c fsync=off -c max_connections=400 >/dev/null && break
           [ "$try" -lt 3 ] || exit 1
           docker rm -f "$name" >/dev/null 2>&1 || true
           sleep 2
@@ -99,6 +102,16 @@ runs:
         echo "PG_PORT=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')" >> "$GITHUB_ENV"
         port=$(docker port "$name" 5432/tcp | head -n1 | sed 's/.*://')
         echo "KRISHIV_PLATFORM_TEST_DATABASE_URL=postgres://postgres:ci@127.0.0.1:${port}/postgres" >> "$GITHUB_ENV"
+        # The backup and restore tests' pg_dump and pg_restore: the server's own, so of its version, run in its
+        # container over the local socket. The runner has none.
+        for program in pg_dump pg_restore; do
+          tool="$RUNNER_TEMP/$program"
+          printf '#!/bin/sh\nexec docker exec -i -e PGUSER -e PGDATABASE -e PGPASSWORD -e PGAPPNAME %s %s "$@"\n' \
+            "$name" "$program" > "$tool"
+          chmod 755 "$tool"
+          "$tool" --version
+          echo "KRISHIV_$(tr '[:lower:]' '[:upper:]' <<<"$program")=$tool" >> "$GITHUB_ENV"
+        done
     - name: MinIO for the storage isolation tests (ST-T3)
       # A missing MinIO fails the tests, never skips them (krishiv-platform-ext-tests). The run's own container on
       # a loopback port, data on tmpfs, removed in the last step; Docker was found by the Postgres step.
@@ -145,8 +158,8 @@ runs:
         done
         name="krishiv-platform-ci-keycloak-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
         echo "KEYCLOAK_CONTAINER=$name" >> "$GITHUB_ENV"
-        # Pinned by digest (Keycloak 26.4.7); a bump changes the tag and the digest here.
-        image="quay.io/keycloak/keycloak:26.4@sha256:9409c59bdfb65dbffa20b11e6f18b8abb9281d480c7ca402f51ed3d5977e6007"
+        # Pinned by digest (Keycloak 26.8.3); a bump changes the tag and the digest here.
+        image="quay.io/keycloak/keycloak:26.8.3@sha256:d4b6ba7b426d96b94d4b47d631d6eaa435c86a4857785491522aec92c51bc222"
         # The same port collision as Postgres above: try again.
         for try in 1 2 3; do
           docker run -d --rm --name "$name" -m 1g -p 127.0.0.1::8080 \

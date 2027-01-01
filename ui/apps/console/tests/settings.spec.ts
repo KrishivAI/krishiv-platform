@@ -11,7 +11,7 @@ const SETTINGS_PATH = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/settings/";
 async function open(page: Page, overrides: Overrides = {}) {
   await page.clock.setFixedTime(new Date(NOW));
   const stubs = await stubApi(page, overrides);
-  await page.goto("/w/acme/settings");
+  await page.goto("/w/acme/settings/general");
   await stubs.settled();
   return stubs;
 }
@@ -24,12 +24,14 @@ const save = (page: Page) => page.getByRole("button", { name: "Save changes" }).
 
 test("the settings read as they are, and nothing is to save", async ({ page }) => {
   await open(page);
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Settings");
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("General settings");
   await expect(field(page, "Workspace name")).toHaveValue("acme");
   await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue("cmp-2");
   await expect(field(page, QUOTA)).toHaveValue("100");
-  await expect(page.getByRole("textbox")).toHaveCount(2);
-  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  // Two of the workspace, three numbers of the cleanup settings.
+  await expect(page.getByRole("textbox")).toHaveCount(5);
+  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Discard" })).toHaveCount(0);
 });
 
 test("an admin changes the default compute and a limit: only those are sent, each on its version", async ({ page }) => {
@@ -53,10 +55,12 @@ test("an admin changes the default compute and a limit: only those are sent, eac
 
 test("a rename goes last, on its version, and the address follows it", async ({ page }) => {
   const stubs = await open(page);
+  await expect(page.getByText("Links to this workspace change.")).toHaveCount(0);
   await field(page, "Workspace name").fill("acme-prod");
+  await expect(page.getByText("Links to this workspace change.")).toBeVisible();
   await field(page, QUOTA).fill("1");
   await save(page);
-  await expect(page).toHaveURL(/\/w\/acme-prod\/settings$/);
+  await expect(page).toHaveURL(/\/w\/acme-prod\/settings\/general$/);
   const sent = stubs.sent.filter((s) => s.method === "PUT" || s.method === "PATCH");
   expect(sent.map((s) => [s.path, s.request.postDataJSON()])).toEqual([
     [QUOTA_PATH, { value: 1_000_000_000 }],
@@ -74,6 +78,8 @@ test("a value that cannot be read is said at its field, and nothing is sent", as
   expect(sentTo(stubs, "PUT", SETTINGS_PATH)).toHaveLength(0);
   await page.getByRole("button", { name: "Discard" }).click();
   await expect(field(page, QUOTA)).toHaveValue("100");
+  await expect(field(page, QUOTA)).toBeFocused();
+  await expect(page.getByRole("button", { name: "Discard" })).toHaveCount(0);
 });
 
 test("a setting someone else changed is named with their value, and a second Save replaces it", async ({ page }) => {
@@ -104,7 +110,7 @@ test("a setting someone else set to what is typed here needs no second Save", as
   overrides[`GET ${path}`] = { json: { ...SETTINGS["schema.personal_quota_bytes"], value: 7_000_000_000, version: 5 } };
   await save(page);
   await expect(page.getByRole("status").getByText("Saved.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "Save changes" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Save changes" })).toHaveCount(0);
 });
 
 test("what saved stays saved when another change is refused", async ({ page }) => {
@@ -116,12 +122,12 @@ test("what saved stays saved when another change is refused", async ({ page }) =
   await page.getByRole("combobox", { name: "Default compute" }).selectOption(COMPUTES.items[0]?.id ?? "");
   await field(page, QUOTA).fill("9000");
   await save(page);
-  await expect(page.getByText("Another workspace is called beta.")).toBeVisible();
+  await expect(page.getByText("Another workspace is called beta. Choose another name.")).toBeVisible();
   await expect(field(page, "Workspace name")).toBeFocused();
   await expect(page.getByText("Unsaved changes: 2")).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Default compute" })).toHaveValue(COMPUTES.items[0]?.id ?? "");
   await expect(field(page, QUOTA)).toHaveAttribute("aria-invalid", "true");
-  await expect(page).toHaveURL(/\/w\/acme\/settings$/);
+  await expect(page).toHaveURL(/\/w\/acme\/settings\/general$/);
 });
 
 test("a default compute that is not in the list stays chosen", async ({ page }) => {
@@ -140,8 +146,7 @@ test("anyone whose capability report has no settings entry reads not found, and 
     },
   });
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Not found");
-  // The frame's compute picker reads `compute.default`, which every member may; the page itself asks for nothing.
-  expect(sentTo(stubs, "GET", SETTINGS_PATH).map((s) => s.path)).toEqual([`${SETTINGS_PATH}compute.default`]);
+  expect(sentTo(stubs, "GET", SETTINGS_PATH)).toEqual([]);
   expect(stubs.sent.some((s) => s.path === `/api/v1/org/workspaces/${WORKSPACE.id}`)).toBe(false);
 });
 
@@ -151,7 +156,7 @@ test("a capability report that cannot be read is an error with a retry, not a mi
   };
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page, overrides);
-  await page.goto("/w/acme/settings");
+  await page.goto("/w/acme/settings/general");
   const retry = page.getByRole("main").getByRole("button", { name: /try again/i });
   await expect(retry).toBeVisible({ timeout: 15_000 });
   await expect(page.getByText("Not found")).toHaveCount(0);
@@ -168,7 +173,7 @@ test("a computes list that cannot be read says so with a retry, and the set comp
   };
   await page.clock.setFixedTime(new Date(NOW));
   await stubApi(page, overrides);
-  await page.goto("/w/acme/settings");
+  await page.goto("/w/acme/settings/general");
   const compute = page.getByRole("combobox", { name: "Default compute" });
   await expect(compute).toHaveValue("cmp-2");
   await expect(page.getByText("The list of computes did not load")).toBeVisible({ timeout: 15_000 });

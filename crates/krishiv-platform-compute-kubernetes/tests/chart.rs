@@ -1,22 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! What the `krishiv` chart promises about this crate's kind, checked against its template text (no `helm` here: the
-//! rendered-chart tests run on a cluster):
+//! What the `krishiv` chart promises about this crate's backend, checked against its template text (no `helm` here:
+//! `.github/scripts/k8s-install.sh` installs the chart on a cluster):
 //!
-//! - the CRD revision the chart's preflight needs is this crate's [`crd::CRD_REVISION`];
-//! - the operator's Role has no right on Secrets (the kubelet mounts the Secrets a Pod names) and no wildcard,
-//!   quoted or not, names no Kueue kind (TA2.10 "Kueue: no code"), and its only custom kind is
-//!   `compute.krishiv.ai`;
-//! - the operator's and `platformd`'s Roles and RoleBindings are in the compute namespace, never the release's,
-//!   and bind the service accounts of the release namespace.
+//! - the CRD revision the chart's preflight needs is this crate's [`engine_cluster::CRD_REVISION`], and `platformd`'s
+//!   Role has the rights on `KrishivCluster` it needs;
+//! - the preflight looks for `KrishivCompute` objects an older `platformd` made, by the label only it wrote;
+//! - `platformd`'s Role and RoleBinding are in the compute namespace, never the release's, and bind the service
+//!   account of the release namespace;
 //! - `platformd` runs as its image's user with a read-only root, and its install authority is on a data volume that
-//!   `helm uninstall` keeps and whose modes the kubelet changes only at the first mount.
-//! - member Pods take connections from `platformd`'s Pod only, on the backend's Connect and admin ports.
+//!   `helm uninstall` keeps and whose modes the kubelet changes only at the first mount;
+//! - member Pods take connections from `platformd`'s Pod only, on the backend's Connect and admin ports;
+//! - the chart names its image in one place, `images`, and it is one the release workflow pushes.
 
 use std::path::PathBuf;
 
-use krishiv_platform_compute_kubernetes::backend::{ADMIN_PORT, CONNECT_PORT, MEMBER_LABEL};
-use krishiv_platform_compute_kubernetes::crd;
+use krishiv_platform_compute_kubernetes::backend::{
+    ADMIN_PORT, COMPUTE_LABEL, CONNECT_PORT, MEMBER_LABEL,
+};
+use krishiv_platform_compute_kubernetes::engine_cluster;
 
 fn read(rel: &str) -> Result<String, String> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -25,160 +27,93 @@ fn read(rel: &str) -> Result<String, String> {
     std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))
 }
 
-/// The text between `# operator-rules-begin` and `# operator-rules-end` in the operator template.
-fn operator_rules() -> Result<String, String> {
-    let text = read("charts/krishiv/templates/operator.yaml")?;
-    let (_, rest) = text
-        .split_once("# operator-rules-begin")
-        .ok_or("operator.yaml has no `# operator-rules-begin` line")?;
-    let (rules, _) = rest
-        .split_once("# operator-rules-end")
-        .ok_or("operator.yaml has no `# operator-rules-end` line")?;
-    Ok(rules.to_owned())
-}
-
 #[test]
 fn the_chart_needs_this_crates_crd_revision() -> Result<(), String> {
     let helpers = read("charts/krishiv/templates/_helpers.tpl")?;
     let (_, rest) = helpers
-        .split_once(r#"{{- define "krishiv.crdRevision" -}}"#)
-        .ok_or("_helpers.tpl defines no krishiv.crdRevision")?;
+        .split_once("{{- define \"krishiv.clusterCrdRevision\" -}}")
+        .ok_or("_helpers.tpl defines no krishiv.clusterCrdRevision")?;
     let (value, _) = rest
         .split_once("{{- end }}")
-        .ok_or("krishiv.crdRevision has no end")?;
+        .ok_or("krishiv.clusterCrdRevision has no end")?;
     let value: u32 = value
         .trim()
         .parse()
-        .map_err(|e| format!("krishiv.crdRevision {value:?}: {e}"))?;
-    if value == crd::CRD_REVISION {
-        Ok(())
-    } else {
-        Err(format!(
-            "the chart needs CRD revision {value}, the crate writes {}: change both together",
-            crd::CRD_REVISION
-        ))
-    }
-}
-
-/// The rules without comments, quotes or case, so `'*'`, `*` and `"*"` or `Secrets` and `secrets` read the same.
-fn normalised(rules: &str) -> String {
-    rules
-        .lines()
-        .map(|l| l.split_once('#').map_or(l, |(code, _)| code))
-        .collect::<Vec<_>>()
-        .join("\n")
-        .replace(['"', '\''], "")
-        .to_lowercase()
-}
-
-#[test]
-fn the_operator_has_no_right_on_secrets_and_no_wildcard() -> Result<(), String> {
-    let rules = normalised(&operator_rules()?);
-    for word in ["secret", "*"] {
-        if rules.contains(word) {
-            return Err(format!("the operator's Role names {word}:\n{rules}"));
-        }
+        .map_err(|e| format!("krishiv.clusterCrdRevision {value:?}: {e}"))?;
+    let writes = engine_cluster::CRD_REVISION;
+    if value != writes {
+        return Err(format!(
+            "krishiv.clusterCrdRevision is {value}, the crate writes {writes}: change both together"
+        ));
     }
     Ok(())
 }
 
 #[test]
-fn the_wildcard_check_reads_every_spelling() {
-    for spelling in [
-        "verbs: ['*']",
-        "verbs: [*]",
-        "resources: [\"*\"]",
-        "- *",
-        "resources: [Secrets]",
-        "resources: ['SECRETS']",
+fn platformd_may_write_clusters_and_no_older_compute_kind() -> Result<(), String> {
+    let text = read("charts/krishiv/templates/platformd.yaml")?;
+    let rule = format!(
+        "  - apiGroups: [\"{}\"]\n    resources: [\"krishivclusters\"]\n    verbs: [\"get\", \"list\", \"watch\", \"create\", \"patch\", \"delete\"]",
+        engine_cluster::GROUP
+    );
+    if !text.contains(&rule) {
+        return Err(format!("platformd's Role does not have:\n{rule}"));
+    }
+    if text.contains("krishivcomputes") {
+        return Err("platformd's Role still names krishivcomputes".to_owned());
+    }
+    Ok(())
+}
+
+/// `.github/scripts/k8s-install.sh` checks on a cluster that such an object stops an upgrade.
+#[test]
+fn the_preflight_looks_for_computes_of_an_older_platformd() -> Result<(), String> {
+    let text = read("charts/krishiv/templates/preflight.yaml")?;
+    for part in [
+        "lookup \"compute.krishiv.ai/v1alpha1\" \"KrishivCompute\" $namespace \"\"".to_owned(),
+        format!("hasKey $labels \"{COMPUTE_LABEL}\""),
     ] {
-        let rules = normalised(spelling);
-        assert!(
-            rules.contains('*') || rules.contains("secret"),
-            "{spelling}"
-        );
+        if !text.contains(&part) {
+            return Err(format!("preflight.yaml does not have: {part}"));
+        }
     }
-    assert!(!normalised("verbs: [get] # not * here").contains('*'));
+    // `platformd` wrote its organization's id there, never the chart's `installId`.
+    if text.contains(engine_cluster::INSTALL_LABEL) {
+        return Err("preflight.yaml compares the install label".to_owned());
+    }
+    Ok(())
 }
 
 #[test]
-fn the_operator_reads_only_configmaps_beyond_its_pods_services_and_events() -> Result<(), String> {
-    let rules = normalised(&operator_rules()?);
-    let (_, after) = rules
-        .split_once("resources: [configmaps]")
-        .ok_or("the operator's Role has no configmaps rule")?;
-    let verbs = after
-        .lines()
-        .find(|l| l.contains("verbs:"))
-        .ok_or("the configmaps rule has no verbs")?;
-    if verbs.trim() == "verbs: [get]" {
-        Ok(())
-    } else {
-        Err(format!("configmaps: {verbs} (only get)"))
-    }
-}
-
-#[test]
-fn both_roles_are_in_the_compute_namespace() -> Result<(), String> {
+fn platformds_role_is_in_the_compute_namespace() -> Result<(), String> {
     let want = r#"namespace: {{ include "krishiv.computeNamespace" . }}"#;
-    for file in [
-        "charts/krishiv/templates/operator.yaml",
-        "charts/krishiv/templates/platformd.yaml",
-    ] {
-        let text = read(file)?;
-        let mut found = 0;
-        for doc in text.split("\n---\n") {
-            let kind = doc
-                .lines()
-                .find_map(|l| l.strip_prefix("kind: "))
-                .map(str::trim);
-            if !matches!(kind, Some("Role" | "RoleBinding")) {
-                continue;
-            }
-            found += 1;
-            let (meta, rest) = doc
-                .split_once("metadata:")
-                .and_then(|(_, m)| m.split_once("\n  labels:"))
-                .ok_or_else(|| format!("{file}: a {kind:?} without metadata"))?;
-            if !meta.contains(want) {
-                return Err(format!(
-                    "{file}: a {kind:?} is not in the compute namespace"
-                ));
-            }
-            if kind == Some("RoleBinding") && !rest.contains("namespace: {{ .Release.Namespace }}")
-            {
-                return Err(format!(
-                    "{file}: the RoleBinding's subject is not the release namespace's service account"
-                ));
-            }
+    let text = read("charts/krishiv/templates/platformd.yaml")?;
+    let mut found = 0;
+    for doc in text.split("\n---\n") {
+        let kind = doc
+            .lines()
+            .find_map(|l| l.strip_prefix("kind: "))
+            .map(str::trim);
+        if !matches!(kind, Some("Role" | "RoleBinding")) {
+            continue;
         }
-        if found != 2 {
-            return Err(format!(
-                "{file}: {found} Role and RoleBinding documents, not 2"
-            ));
+        found += 1;
+        let (meta, rest) = doc
+            .split_once("metadata:")
+            .and_then(|(_, m)| m.split_once("\n  labels:"))
+            .ok_or_else(|| format!("a {kind:?} without metadata"))?;
+        if !meta.contains(want) {
+            return Err(format!("a {kind:?} is not in the compute namespace"));
+        }
+        if kind == Some("RoleBinding") && !rest.contains("namespace: {{ .Release.Namespace }}") {
+            return Err(
+                "the RoleBinding's subject is not the release namespace's service account"
+                    .to_owned(),
+            );
         }
     }
-    Ok(())
-}
-
-#[test]
-fn the_operator_names_no_kueue_kind_and_only_its_own_custom_group() -> Result<(), String> {
-    let rules = operator_rules()?;
-    if rules.contains("kueue") {
-        return Err(format!("the operator's Role names a Kueue kind:\n{rules}"));
-    }
-    for line in rules.lines().filter(|l| l.contains("apiGroups:")) {
-        let groups = line
-            .split_once('[')
-            .and_then(|(_, g)| g.split_once(']'))
-            .map(|(g, _)| g)
-            .ok_or_else(|| format!("an apiGroups line not in [..] form: {line}"))?;
-        for group in groups.split(',').map(|g| g.trim().trim_matches('"')) {
-            let allowed = group.is_empty() || group == "events.k8s.io" || group == crd::GROUP;
-            if !allowed {
-                return Err(format!("the operator's Role names the group {group:?}"));
-            }
-        }
+    if found != 2 {
+        return Err(format!("{found} Role and RoleBinding documents, not 2"));
     }
     Ok(())
 }
@@ -237,24 +172,27 @@ fn block<'a>(text: &'a str, header: &str) -> Vec<&'a str> {
 }
 
 #[test]
-fn the_install_authority_is_on_platformds_kept_data_volume() -> Result<(), String> {
+fn the_install_authority_and_the_root_key_are_on_platformds_kept_data_volume() -> Result<(), String>
+{
     let deployment = platformd_deployment()?;
-    let authority = deployment
-        .lines()
-        .skip_while(|l| l.trim() != "- name: KRISHIV_AUTHORITY_DIR")
-        .nth(1)
-        .and_then(|l| l.trim().strip_prefix("value: "))
-        .ok_or("platformd's Deployment sets no KRISHIV_AUTHORITY_DIR")?;
     let data_mount = deployment
         .lines()
         .skip_while(|l| l.trim() != "- name: data")
         .nth(1)
         .and_then(|l| l.trim().strip_prefix("mountPath: "))
         .ok_or("platformd's Deployment mounts no `data` volume")?;
-    if !authority.starts_with(&format!("{data_mount}/")) {
-        return Err(format!(
-            "the authority directory {authority} is not on the data volume ({data_mount})"
-        ));
+    for name in ["KRISHIV_AUTHORITY_DIR", "KRISHIV_ROOT_KEY_FILE"] {
+        let path = deployment
+            .lines()
+            .skip_while(|l| l.trim() != format!("- name: {name}"))
+            .nth(1)
+            .and_then(|l| l.trim().strip_prefix("value: "))
+            .ok_or_else(|| format!("platformd's Deployment sets no {name}"))?;
+        if !path.starts_with(&format!("{data_mount}/")) {
+            return Err(format!(
+                "{name} ({path}) is not on the data volume ({data_mount})"
+            ));
+        }
     }
     let text = read("charts/krishiv/templates/platformd.yaml")?;
     let claim = text
@@ -264,7 +202,7 @@ fn the_install_authority_is_on_platformds_kept_data_volume() -> Result<(), Strin
                 .any(|l| l.trim() == "kind: PersistentVolumeClaim")
         })
         .ok_or("platformd.yaml has no PersistentVolumeClaim")?;
-    // A reinstall over the same database refuses to start without the same authority: uninstall keeps the claim.
+    // A reinstall over the same database refuses to start without the same files: uninstall keeps the claim.
     if !claim
         .lines()
         .any(|l| l.trim() == "helm.sh/resource-policy: keep")
@@ -289,18 +227,12 @@ fn members_take_connections_from_platformd_only() -> Result<(), String> {
         .lines()
         .filter(|l| !l.trim_start().starts_with('#'))
         .collect();
-    let install = format!(
-        r#"      {}: {{{{ include "krishiv.installId" . | quote }}}}"#,
-        crd::INSTALL_LABEL
-    );
     let member = format!("      - {{key: {MEMBER_LABEL}, operator: Exists}}");
     let connect = format!("        - {{protocol: TCP, port: {CONNECT_PORT}}}");
     let admin = format!("        - {{protocol: TCP, port: {ADMIN_PORT}}}");
     // The whole spec: one added peer, port or rule would open the members further.
     let want = [
         "  podSelector:",
-        "    matchLabels:",
-        &install,
         "    matchExpressions:",
         &member,
         r#"  policyTypes: ["Ingress"]"#,
@@ -325,6 +257,67 @@ fn members_take_connections_from_platformd_only() -> Result<(), String> {
     }
     if !text.contains(r#"namespace: {{ include "krishiv.computeNamespace" . }}"#) {
         return Err("the members' NetworkPolicy is not in the compute namespace".to_owned());
+    }
+    Ok(())
+}
+
+/// Images of the chart that no release has yet. One leaves this list in the change that makes the release build it.
+const NOT_RELEASED: [&str; 0] = [];
+
+#[test]
+fn the_charts_images_are_the_releases() -> Result<(), String> {
+    let values = read("charts/krishiv/values.yaml")?;
+    let registry = values
+        .lines()
+        .find_map(|l| l.strip_prefix("  registry: "))
+        .ok_or("values.yaml has no images.registry")?;
+    let helpers = read("charts/krishiv/templates/_helpers.tpl")?;
+    let names: Vec<&str> = helpers
+        .split(r#"include "krishiv.image" (dict "root" . "name" ""#)
+        .skip(1)
+        .filter_map(|rest| rest.split_once('"').map(|(name, _)| name))
+        .collect();
+    if names != ["platformd"] {
+        return Err(format!("the chart's images are {names:?}"));
+    }
+    let release = read(".github/workflows/release.yml")?;
+    for name in names {
+        let repo = format!("_REPO: {registry}/{name}");
+        let released = release.lines().any(|l| l.trim_end().ends_with(&repo));
+        if released == NOT_RELEASED.contains(&name) {
+            return Err(format!(
+                "release.yml has `{repo}`: {released}; keep the chart, the release and NOT_RELEASED equal"
+            ));
+        }
+    }
+    // The default tag is the chart's appVersion, and a release's tag is the workspace version (release.yml checks it).
+    // The chart's own version changes in the same commit (RELEASING.md).
+    let file = "charts/krishiv/Chart.yaml";
+    let chart = read(file)?;
+    for key in ["version", "appVersion"] {
+        let found = chart
+            .lines()
+            .find_map(|l| l.strip_prefix(key)?.strip_prefix(": "))
+            .ok_or_else(|| format!("{file} has no {key}"))?;
+        if found != env!("CARGO_PKG_VERSION") {
+            return Err(format!(
+                "{file}: {key} is {found}, the workspace version is {}: they change in one commit",
+                env!("CARGO_PKG_VERSION")
+            ));
+        }
+    }
+    // An image written out anywhere else in the chart would be a second source.
+    for file in ["platformd", "networkpolicy", "preflight"] {
+        let text = read(&format!("charts/krishiv/templates/{file}.yaml"))?;
+        if let Some(line) = text.lines().find(|l| l.contains("ghcr.io/")) {
+            return Err(format!("{file}.yaml names an image itself: {line}"));
+        }
+    }
+    let written = values.lines().filter(|l| l.contains("ghcr.io/")).count();
+    if written != 1 {
+        return Err(format!(
+            "values.yaml names a registry {written} times: only images.registry may"
+        ));
     }
     Ok(())
 }

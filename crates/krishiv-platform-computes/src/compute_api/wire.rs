@@ -31,9 +31,15 @@ pub struct Compute {
     pub state: String,
     /// A `registered` compute's health word while `unreachable`; null while `running` and for every other backend.
     pub health_reason: Option<String>,
+    /// `records_buffer_full` while a live member's records collector has a full buffer and has stopped reading, so
+    /// records arrive late; null otherwise.
+    pub records_reason: Option<String>,
     /// Why the last member failed, while the state is `failed` or `failed_restarting`; null otherwise and for a
     /// `registered` compute.
     pub last_failure: Option<LastFailure>,
+    /// What the start of a member waits for, while the platform tries it again until its start timeout; null
+    /// otherwise and for a `registered` compute.
+    pub start_waiting: Option<StartWaiting>,
     /// A `registered` compute's trust of the install's root (set at register and by `PATCH`); null for every
     /// other backend.
     pub trusts_install_root: Option<bool>,
@@ -57,6 +63,9 @@ pub struct Compute {
     pub wake: Option<String>,
     /// `stable`, `lts`, `preview`, a minor line or an exact version.
     pub engine_setting: String,
+    /// The version a start runs because this release has none that `engine_setting` names; null when it has one, for
+    /// a registered compute and on an install without an engine of its own.
+    pub engine_fallback: Option<String>,
     /// The exact version of the member that takes new sessions; null with none.
     pub engine_version: Option<String>,
     /// The Spark version the engine answers as.
@@ -203,6 +212,18 @@ pub struct LastFailure {
     pub message: Option<String>,
     /// When (RFC 3339).
     pub at: String,
+}
+
+/// `start_waiting`: why a member's start has not been accepted yet, as the compute's event says it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct StartWaiting {
+    /// A stable word: `local_user_freeing` (a member that ended still holds the user the new one needs) or
+    /// `backend_unavailable` (an open list).
+    pub reason: String,
+    /// What the backend answered.
+    pub message: String,
+    /// Since when it waits for this (RFC 3339).
+    pub since: String,
 }
 
 /// `floor_replace`: the below-floor replace's bound.

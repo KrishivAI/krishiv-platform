@@ -34,9 +34,29 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+/* Both answers are in sight in every row, on a phone too: hiding Reject would favour Approve. */
+.k-grid td.ap-decide {
+  text-align: end;
+  white-space: nowrap;
+}
+.ap-decide .k-btn + .k-btn {
+  margin-inline-start: var(--space-2);
+}
+.ap-outcome .k-callout {
+  margin-bottom: var(--space-4);
+}
 /* A tablet beside the icon rail. */
 @media (min-width: 768px) and (max-width: 1023px) {
   .k-grid td.ap-change {
     min-width: 11rem;
+  }
+  .k-grid td.ap-decide .k-btn {
+    display: flex;
+    justify-content: center;
+    width: 100%;
+  }
+  .k-grid td.ap-decide .k-btn + .k-btn {
+    margin-block-start: var(--space-2);
+    margin-inline-start: 0;
   }
 }

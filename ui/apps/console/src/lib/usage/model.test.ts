@@ -2,12 +2,13 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import {
+  figureOf,
   hourColumns,
+  measuresOf,
+  monthText,
   parseView,
   rangeOf,
-  rangeText,
   rowsOf,
-  timeText,
   tooOld,
   viewSearch,
   type UsageBody,
@@ -26,26 +27,22 @@ const group = (over: Partial<UsageGroup>): UsageGroup => ({
 
 describe("the view in the address", () => {
   it("leaves the defaults out and reads back what it wrote", () => {
-    expect(viewSearch({ period: "30d", by: "person" })).toBe("");
+    expect(viewSearch({ period: "month", by: "person" })).toBe("");
     const view = { period: "last", by: "compute" } as const;
     expect(viewSearch(view)).toBe("?period=last&by=compute");
     expect(parseView(new URLSearchParams(viewSearch(view)))).toEqual(view);
   });
   it("takes the default for a value it does not know", () => {
-    expect(parseView(new URLSearchParams("period=year&by=city"))).toEqual({ period: "30d", by: "person" });
+    expect(parseView(new URLSearchParams("period=year&by=city"))).toEqual({ period: "month", by: "person" });
     expect(parseView(new URLSearchParams("by=tag:Cost-Center")).by).toBe("person");
   });
   it("keeps a cost tag's key", () => {
-    const view = { period: "30d", by: "tag:cost_center" } as const;
+    const view = { period: "month", by: "tag:cost_center" } as const;
     expect(parseView(new URLSearchParams(viewSearch(view)))).toEqual(view);
   });
 });
 
 describe("a period's range", () => {
-  it("counts days back from now", () => {
-    expect(rangeOf("7d", NOW)).toEqual({ from: "2026-01-08T10:30:00.000Z", to: "2026-01-15T10:30:00.000Z" });
-    expect(rangeOf("30d", NOW).from).toBe("2025-12-16T10:30:00.000Z");
-  });
   it("takes whole UTC months, over a year's end too", () => {
     expect(rangeOf("month", NOW)).toEqual({ from: "2026-01-01T00:00:00.000Z", to: "2026-01-15T10:30:00.000Z" });
     expect(rangeOf("last", NOW)).toEqual({ from: "2025-12-01T00:00:00.000Z", to: "2026-01-01T00:00:00.000Z" });
@@ -54,8 +51,8 @@ describe("a period's range", () => {
     const r = rangeOf("month", Date.parse("2026-02-01T00:00:00Z"));
     expect(Date.parse(r.to)).toBeGreaterThan(Date.parse(r.from));
   });
-  it("names the last day inside it, not the exclusive end", () => {
-    expect(rangeText("2025-12-01T00:00:00Z", "2026-01-01T00:00:00Z", "en")).toBe("Dec 1, 2025 to Dec 31, 2025, UTC");
+  it("is named by its month in UTC", () => {
+    expect(monthText("2025-12-01T00:00:00Z", "en")).toBe("December");
   });
 });
 
@@ -65,7 +62,7 @@ describe("a period whose hours are no longer kept", () => {
     expect(tooOld({ period: "last", by: "team" }, NOW)).toBe(true);
     expect(tooOld({ period: "last", by: "tag:cost_center" }, NOW)).toBe(true);
     expect(tooOld({ period: "last", by: "person" }, NOW)).toBe(false);
-    expect(tooOld({ period: "30d", by: "team" }, NOW)).toBe(false);
+    expect(tooOld({ period: "month", by: "team" }, NOW)).toBe(false);
   });
   it("still has them for last month in a month's first days", () => {
     expect(tooOld({ period: "last", by: "team" }, Date.parse("2026-01-03T00:00:00Z"))).toBe(false);
@@ -86,16 +83,8 @@ describe("the columns from compute hours", () => {
   });
 });
 
-describe("times", () => {
-  it("turns to hours from an hour on", () => {
-    expect(timeText(1.4e9, "en")).toBe("1.4 s");
-    expect(timeText(3_599e9, "en")).toBe("1 h 0 min");
-    expect(timeText(11_100e9, "en")).toBe("3 h 5 min");
-  });
-});
-
 describe("the rows", () => {
-  it("come by queries, most first, and say so when a query had no such key", () => {
+  it("come by queries, most first, then the queries without such a key", () => {
     const rows = rowsOf(
       [
         group({ queries: 2, job: "job_1" }),
@@ -105,12 +94,12 @@ describe("the rows", () => {
       "job",
     );
     expect(rows.map((r) => [r.name, r.known])).toEqual([
-      ["Not from a job", false],
       ["job_2", true],
       ["job_1", true],
+      ["Not from a job", false],
     ]);
   });
-  it("show a person's name, the id without one, and what is not a person", () => {
+  it("show a person's name, an unknown one with their id, and what is not a person", () => {
     const rows = rowsOf(
       [
         group({ queries: 3, person: "usr_a", person_name: "Asha Rao", person_kind: "person" }),
@@ -121,8 +110,8 @@ describe("the rows", () => {
     );
     expect(rows.map((r) => [r.name, r.note])).toEqual([
       ["Asha Rao", ""],
-      ["nightly", "Service principal"],
-      ["usr_gone", ""],
+      ["nightly", "Service account"],
+      ["Unknown person", "usr_gone"],
     ]);
   });
   it("keep a tag value that reads like a special row apart from it, and in its place", () => {
@@ -141,7 +130,7 @@ describe("the rows", () => {
     const rows = rowsOf([group({ queries: 9, day: "2026-01-01" }), group({ day: "2026-01-02" })], "day", "en");
     expect(rows.map((r) => r.name)).toEqual(["Jan 2, 2026", "Jan 1, 2026"]);
   });
-  it("come by core hours for a team, with free time and the like last", () => {
+  it("come by core hours for a team, with what is no team last", () => {
     const rows = rowsOf(
       [
         group({ kind: "idle", core_hours: 900 }),
@@ -154,9 +143,9 @@ describe("the rows", () => {
     );
     expect(rows.map((r) => [r.name, r.known])).toEqual([
       ["data-eng", true],
-      ["No team", false],
       ["analytics", true],
-      ["Free compute time", false],
+      ["Compute time without queries", false],
+      ["No team", false],
       ["Not attributed", false],
     ]);
   });
@@ -167,5 +156,17 @@ describe("the rows", () => {
     });
     const tags = rowsOf([group({ kind: "none", tag: null }), group({ queries: 3, tag: "cc-7" })], "tag:cost_center");
     expect(tags.map((r) => r.name)).toEqual(["cc-7", "No value"]);
+  });
+});
+
+describe("the figures", () => {
+  const answer = (totals: object) => ({ totals: group(totals), groups: [] }) as unknown as UsageBody;
+  it("are only those the answer has", () => {
+    expect(measuresOf(answer({}))).toEqual(["queries", "time", "cpu", "read"]);
+    expect(measuresOf(answer({ core_hours: 1, cost: 2 }))).toContain("cost");
+  });
+  it("tell a figure of 0 from one that is not known", () => {
+    expect(figureOf(group({ core_hours: 0 }), "core")).toBe(0);
+    expect(figureOf(group({}), "core")).toBeNull();
   });
 });

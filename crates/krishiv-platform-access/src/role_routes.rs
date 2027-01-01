@@ -481,10 +481,10 @@ async fn keeps_a_way_in(tx: &mut TenantTx, org_id: Uuid, person: Uuid) -> Result
     );
     Err(ApiError::new(
         ErrorCode::Conflict,
-        "The person would be an organization admin with no way to sign in; `details.admins` names them.",
+        format!("{name} has no way to sign in, so they cannot be an organization admin yet."),
     )
     .with_class(ADMINS_WOULD_LOSE_ACCESS, None)
-    .with_hint("Have them enrol a credential the sign-in setting accepts first.")
+    .with_hint("Ask them to add a way to sign in that your organization accepts first.")
     .with_facts(facts))
 }
 

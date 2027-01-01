@@ -1,0 +1,1 @@
+- Internal: a draft of the MCP data tools in the tool vocabulary; no server serves it yet.

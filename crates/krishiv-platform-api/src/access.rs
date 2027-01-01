@@ -12,9 +12,11 @@
 //!
 //! **A bearer token's cap comes first** (Fable 6f0e991 P2 on identity's ID1-3). A request that carries a
 //! [`TokenCap`] is refused `403` with class [`TOKEN_SCOPE`] before the checker runs when the token's scope does
-//! not cover the route (`read`: `GET`s; `run`: those and `run` on a `job`; `write`: all) or the route is outside
-//! its workspace limit (a limited token reaches a route only through a `{ws}` it names, and its holder's own
-//! routes, kind `principal`). The checker then decides with the holder's grants, so a token never gets more than
+//! not cover the route (`read`: `GET`s, and running and cancelling statements; `run`: those and `run` on a `job`;
+//! `write`: all) or the route is outside its workspace limit (a limited token reaches a route only through a `{ws}` it
+//! names, and its holder's own routes, kind `principal`). The statement API holds a token without the scope `write` to
+//! statements that only read: it runs them in a session that only reads, and refuses to cancel one that may write. The
+//! checker then decides with the holder's grants, so a token never gets more than
 //! both allow, and no checker has to remember the cap.
 
 use std::fmt;
@@ -29,10 +31,12 @@ use axum::response::{IntoResponse, Response};
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
 
 use crate::audited::Recorder;
-use crate::caller::{Caller, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
+use crate::caller::{Caller, CallerSession, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
 use crate::denials::Denials;
 use crate::respond::{HttpError, answered_error};
-use crate::route::{Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, Stage};
+use crate::route::{
+    Audit, Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, SESSION_REQUIRED, Stage,
+};
 
 /// The future an [`AccessCheck`] answers with.
 pub type CheckFuture<'a> = Pin<Box<dyn Future<Output = Result<(), ApiError>> + Send + 'a>>;
@@ -109,8 +113,16 @@ pub(crate) async fn stage(
                 .with_class(SECOND_FACTOR_REQUIRED, None)
                 .with_hint("Finish setting up a second sign-in step, then try again.");
                 let recorder = Recorder::of(request.extensions(), request.headers());
+                let audit = entry.audit_of(request.uri());
                 let params = params.map(|p| pairs(&p)).unwrap_or_default();
-                return refuse(denials.as_ref(), &recorder, entry, &params, refused).await;
+                return refuse(
+                    denials.as_ref(),
+                    &recorder,
+                    (entry, audit),
+                    &params,
+                    refused,
+                )
+                .await;
             }
             (Credential::Needs { .. }, Stage::Enrol) => {}
             _ => {
@@ -133,7 +145,7 @@ fn pairs(params: &RawPathParams) -> Vec<(String, String)> {
 async fn refuse(
     denials: Option<&Denials>,
     recorder: &Recorder,
-    entry: &'static RouteEntry,
+    entry: (&'static RouteEntry, Audit),
     params: &[(String, String)],
     refused: ApiError,
 ) -> Response {
@@ -161,8 +173,11 @@ pub(crate) async fn gate(
     next: Next,
 ) -> Response {
     let Some(caller) = request.extensions().get::<Caller>().copied() else {
-        return HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first."))
-            .into_response();
+        return HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+        .into_response();
     };
     let Credential::Needs {
         verb,
@@ -188,18 +203,23 @@ pub(crate) async fn gate(
         }
     };
     let recorder = Recorder::of(request.extensions(), request.headers());
+    let recorded = (gate.entry, gate.entry.audit_of(request.uri()));
     let denials = gate.denials.as_ref();
     if let Some(cap) = request.extensions().get::<TokenCap>()
         && let Some(refused) = capped(cap, gate.entry, verb, resource_kind, &params)
     {
-        return refuse(denials, &recorder, gate.entry, &params, refused).await;
+        return refuse(denials, &recorder, recorded, &params, refused).await;
     }
     let decided = gate
         .check
         .check(&caller, verb, resource_kind, gate.entry, &params)
         .await;
     if let Err(refused) = decided {
-        return refuse(denials, &recorder, gate.entry, &params, refused).await;
+        return refuse(denials, &recorder, recorded, &params, refused).await;
+    }
+    // Here and not only in the handler: a stored answer under an `Idempotency-Key` is sent without the handler.
+    if gate.entry.session_only && request.extensions().get::<CallerSession>().is_none() {
+        return refuse(denials, &recorder, recorded, &params, session_required()).await;
     }
     let response = next.run(request).await;
     let recorded_by_handler =
@@ -211,13 +231,20 @@ pub(crate) async fn gate(
         return response;
     };
     // The handler's own response goes out, with the headers that were put on it.
-    match denials
-        .record(&recorder, gate.entry, &params, &refused)
-        .await
-    {
+    match denials.record(&recorder, recorded, &params, &refused).await {
         Ok(()) => response,
         Err(unrecorded) => HttpError(unrecorded).into_response(),
     }
+}
+
+/// The refusal of a token where only a console session is served.
+#[must_use]
+pub fn session_required() -> ApiError {
+    ApiError::new(
+        ErrorCode::PermissionDenied,
+        "Do this in Krishiv in your browser; a token cannot.",
+    )
+    .with_class(SESSION_REQUIRED, None)
 }
 
 /// Why `cap` does not cover `entry` (its `verb` on `resource_kind`, the path's `params`); `None` when it does. The gate
@@ -230,10 +257,19 @@ pub fn capped(
     resource_kind: &str,
     params: &[(String, String)],
 ) -> Option<ApiError> {
-    let reads = entry.method == Method::Get;
+    // The statement routes ask the workspace, and RUN on the compute in the handler, so they are named here. The
+    // handler reads the cap too: a statement of a token without the scope `write` gets a session that only reads,
+    // and such a token cancels no open statement that may write.
+    let reads = entry.method == Method::Get
+        || matches!(entry.audit, Audit::Action("compute.run" | "query.cancel"));
     let in_scope = match cap.scope {
         CapScope::Write => true,
-        CapScope::Run => reads || (verb == "run" && resource_kind == "job"),
+        CapScope::Run => {
+            reads
+                || (verb == "run" && resource_kind == "job")
+                // The job routes ask the workspace, and RUN on the job in the handler, so they are named here.
+                || matches!(entry.audit, Audit::Action("job.run" | "run.cancel"))
+        }
         CapScope::Read => reads,
     };
     if !in_scope {
@@ -269,7 +305,6 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-    use crate::route::Audit;
 
     const USE_WS: Credential = Credential::Needs {
         verb: "use",
@@ -287,6 +322,24 @@ mod tests {
         "/api/v1/w/{ws}/x",
         USE_WS,
         Audit::Action("x.make"),
+    );
+    static RUN_STATEMENT: RouteEntry = RouteEntry::new(
+        Method::Post,
+        "/api/v1/w/{ws}/statements",
+        USE_WS,
+        Audit::Action("compute.run"),
+    );
+    static CANCEL_STATEMENT: RouteEntry = RouteEntry::new(
+        Method::Post,
+        "/api/v1/w/{ws}/statements/{statement}:cancel",
+        USE_WS,
+        Audit::Action("query.cancel"),
+    );
+    static RUN_JOB: RouteEntry = RouteEntry::new(
+        Method::Post,
+        "/api/v1/w/{ws}/x:run",
+        USE_WS,
+        Audit::Action("job.run"),
     );
     static ORG: RouteEntry = RouteEntry::new(
         Method::Get,
@@ -329,9 +382,42 @@ mod tests {
             )
             .is_none()
         );
+        assert!(
+            capped(
+                &cap(CapScope::Run, &[]),
+                &RUN_JOB,
+                "use",
+                "workspace",
+                &here
+            )
+            .is_none()
+        );
+        assert!(
+            capped(
+                &cap(CapScope::Read, &[]),
+                &RUN_JOB,
+                "use",
+                "workspace",
+                &here
+            )
+            .is_some()
+        );
         assert!(capped(&cap(CapScope::Run, &[]), &POST_WS, "run", "job", &here).is_none());
         assert!(capped(&cap(CapScope::Read, &[]), &POST_WS, "run", "job", &here).is_some());
         assert!(capped(&cap(CapScope::Run, &[]), &POST_WS, "run", "compute", &here).is_some());
+    }
+
+    #[test]
+    fn every_scope_runs_and_cancels_statements_in_the_tokens_workspaces() {
+        let mine = uuid::Uuid::from_u128(7);
+        let other = uuid::Uuid::from_u128(8);
+        for scope in [CapScope::Read, CapScope::Run, CapScope::Write] {
+            let limited = cap(scope, &[mine]);
+            for entry in [&RUN_STATEMENT, &CANCEL_STATEMENT] {
+                assert!(capped(&limited, entry, "use", "workspace", &ws(mine)).is_none());
+                assert!(capped(&limited, entry, "use", "workspace", &ws(other)).is_some());
+            }
+        }
     }
 
     #[test]

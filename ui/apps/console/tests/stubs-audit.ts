@@ -79,7 +79,7 @@ export const AUDIT_FIRST: Entry[] = [
     id: "aud_01jf0a0000000000000000000e",
     at: "2026-11-28T14:02:51.000Z",
     source: "platform",
-    action: "session.create",
+    action: "session.sign_in",
     outcome: "denied",
     principal: null,
     object: null,
@@ -99,7 +99,7 @@ export const AUDIT_FIRST: Entry[] = [
   },
 ];
 
-const AUDIT_SECOND: Entry[] = [
+export const AUDIT_SECOND: Entry[] = [
   {
     id: "aud_01jf0a0000000000000000000g",
     at: "2026-11-28T09:15:00.000Z",
@@ -109,6 +109,21 @@ const AUDIT_SECOND: Entry[] = [
     principal: ASHA,
     object: { kind: "workspace", id: "ws_01jde6x3rgf8xsrbaebxn7q37a", name: "acme" },
     changes: [{ field: "name", from: "acme-dev", to: "acme" }],
+    details: {},
+  },
+];
+
+/** The installation's own records: of no organization, so nobody of one is named. */
+export const INSTALLATION_AUDIT: Entry[] = [
+  {
+    id: "aud_01jf0c0000000000000000000a",
+    at: "2026-11-28T09:00:00.000Z",
+    source: "platform",
+    action: "install_authority.create",
+    outcome: "allowed",
+    principal: null,
+    object: { kind: "install_authority", id: "org_01jde6x3rgf8xsrbaebxn7q30a", name: null },
+    changes: [],
     details: {},
   },
 ];
@@ -183,7 +198,6 @@ const ACTIONS = {
     action("compute.stop"),
     action("grant.create"),
     action("secret.update"),
-    action("session.create"),
     action("session.sign_in"),
     action("table.read"),
     action("team.member_add"),
@@ -196,6 +210,10 @@ const ACTIONS = {
 export function auditAnswer(path: string, params: URLSearchParams): unknown {
   if (path === "/api/v1/audit/actions") return ACTIONS;
   if (path === "/api/v1/org/audit") return { items: ORG_AUDIT, next_page_token: null };
+  if (path === "/api/v1/org/system/audit") return { items: INSTALLATION_AUDIT, next_page_token: null };
+  const record = /^\/api\/v1\/(?:org|org\/system|w\/ws_01jde6x3rgf8xsrbaebxn7q37a)\/audit\/(aud_\w+)$/.exec(path)?.[1];
+  if (record)
+    return [...AUDIT_FIRST, ...AUDIT_SECOND, ...ORG_AUDIT, ...INSTALLATION_AUDIT].find((e) => e.id === record);
   if (path !== "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/audit") return undefined;
   if (params.get("page_token") === "more") return { items: AUDIT_SECOND, next_page_token: null };
   const object = params.get("object_id");

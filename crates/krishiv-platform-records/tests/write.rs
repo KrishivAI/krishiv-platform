@@ -10,10 +10,11 @@ use jiff::Timestamp;
 use krishiv_platform_collector::reader::{Line, Position};
 use krishiv_platform_collector::run::{IngestBatch, Loss};
 use krishiv_platform_records::ingest::{Refusal, Window};
-use krishiv_platform_records::write::{IngestError, Member, Written, ingest};
+use krishiv_platform_records::write::{IngestError, MAX_WORKERS, Member, Written, ingest};
 use krishiv_platform_store::outbox::{APPENDED, query_subject_id};
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{ComputeId, PersonId, PlatformId as _, WorkspaceId};
 use sqlx::postgres::PgListener;
 use sqlx::{Connection, PgConnection, Row};
 use uuid::Uuid;
@@ -147,6 +148,7 @@ fn batch(first: u64, lines: &[String], final_batch: bool) -> IngestBatch {
         final_batch,
         read_through: None,
         lost: None,
+        buffer_full: false,
     }
 }
 
@@ -198,7 +200,7 @@ async fn a_query_in_order_ends_in_one_history_row_with_its_statement() -> TestRe
         ],
     )
     .await?;
-    assert_eq!((w.applied, w.stale), (3, 1), "{w:?}");
+    assert_eq!((w.applied, w.stale), (4, 0), "{w:?}");
     let mut admin = f.db.connect_admin().await?;
     let row = live(&mut admin).await?.ok_or("no live row")?;
     assert_eq!(row.try_get::<String, _>("state")?, "running");
@@ -330,6 +332,24 @@ async fn an_ended_row_takes_only_a_later_end() -> TestResult {
 }
 
 #[tokio::test]
+async fn an_engine_cannot_say_that_a_budget_stopped_a_query() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let end = cancelled(3, t).replace(r#""reason":"user""#, r#""reason":"budget""#);
+    assert!(end.contains("budget"), "{end}");
+    post(&f, 1, &[submitted(1, t - 3000), started(2, t - 2000), end]).await?;
+    let mut admin = f.db.connect_admin().await?;
+    let rows = history(&mut admin).await?;
+    let [h] = rows.as_slice() else {
+        return Err(format!("one row, not {}", rows.len()).into());
+    };
+    assert_eq!(h.try_get::<String, _>("state")?, "cancelled");
+    assert_eq!(h.try_get::<Option<String>, _>("cancel_reason")?, None);
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
 async fn an_engine_end_replaces_the_platforms_end() -> TestResult {
     let f = fixture().await?;
     let t = f.now_ms;
@@ -418,14 +438,23 @@ async fn an_engine_end_keeps_the_source_of_the_platforms_row() -> TestResult {
     Ok(())
 }
 
-/// A compute and a pending statement of `origin` on it, with these compute, session and operation ids.
+/// A compute and a pending statement of `origin` on it, with these compute, session and operation ids; a console
+/// statement is tagged `nightly`. Returns the statement's owner, a person called Asha.
 async fn statement(
     f: &Fixture,
     admin: &mut PgConnection,
     origin: &str,
     [compute, session, operation]: [Uuid; 3],
-) -> TestResult {
+) -> Result<Uuid, Box<dyn Error>> {
     let owner = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         VALUES ($1, $2, 'person', 'Asha', 'asha', 'asha@example.com', 'asha@example.com')",
+    )
+    .bind(f.member.org_id)
+    .bind(owner)
+    .execute(&mut *admin)
+    .await?;
     sqlx::query(
         "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
          backend, spark_version, owner_principal, created_by) \
@@ -440,9 +469,10 @@ async fn statement(
     .await?;
     sqlx::query(
         "INSERT INTO console_statements (org_id, workspace_id, id, owner_principal, origin, jti, compute_id, \
-         session_id, operation_id, idempotency_key, request_hash, state, created_at, expires_at) \
+         session_id, operation_id, idempotency_key, request_hash, state, created_at, expires_at, query_tag) \
          VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 = 'mcp' THEN 'j' END, $6, $7, $8, 'k', \
-         decode(repeat('00', 32), 'hex'), 'pending', now(), now() + interval '1 hour')",
+         decode(repeat('00', 32), 'hex'), 'pending', now(), now() + interval '1 hour', \
+         CASE WHEN $5 = 'console' THEN 'nightly' END)",
     )
     .bind(f.member.org_id)
     .bind(f.member.workspace_id)
@@ -454,18 +484,295 @@ async fn statement(
     .bind(operation)
     .execute(&mut *admin)
     .await?;
+    Ok(owner)
+}
+
+/// `line` as the engine sends it for a query of the platform: its own session `engine-1`, the principal's bare id.
+fn from_engine(line: &str, compute: Uuid, operation: Uuid, principal: Uuid) -> String {
+    line.replace(
+        r#""query_id":"q1""#,
+        &format!(r#""query_id":"{operation}""#),
+    )
+    .replace(r#""session_id":"s1""#, r#""session_id":"engine-1""#)
+    .replace(
+        r#""principal":"p@x""#,
+        &format!(r#""principal":"{principal}""#),
+    )
+    .replace(
+        r#""compute_id":"c1""#,
+        &format!(r#""compute_id":"{compute}""#),
+    )
+}
+
+/// Who and what a stored query row names.
+#[derive(Debug, PartialEq, sqlx::FromRow)]
+struct Named {
+    session_id: String,
+    principal_id: Option<String>,
+    principal_name: Option<String>,
+    principal_kind: Option<String>,
+    actor_id: Option<String>,
+    statement_text: Option<String>,
+    ended_by: Option<String>,
+}
+
+async fn named(
+    admin: &mut PgConnection,
+    table: &str,
+    query: Uuid,
+) -> Result<Vec<Named>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT session_id, principal_id, principal_name, principal_kind, actor_id, statement_text, ended_by \
+         FROM {table} WHERE query_id = $1 ORDER BY session_id"
+    )))
+    .bind(query.to_string())
+    .fetch_all(admin)
+    .await
+}
+
+fn asha(session: Uuid, owner: Uuid) -> Named {
+    Named {
+        session_id: session.to_string(),
+        principal_id: Some(PersonId::from_uuid(owner).to_string()),
+        principal_name: Some("Asha".to_owned()),
+        principal_kind: Some("person".to_owned()),
+        actor_id: None,
+        statement_text: Some("SELECT 1".to_owned()),
+        ended_by: Some("engine".to_owned()),
+    }
+}
+
+/// The engine's events name its own session. They are written under the statement's session and owner, so the query
+/// has one row, whether the platform's end came before them or not.
+#[tokio::test]
+async fn the_engines_events_of_a_statement_make_one_row_under_its_session() -> TestResult {
+    for platform_first in [true, false] {
+        let mut f = fixture().await?;
+        let t = f.now_ms;
+        let ids @ [compute, session, operation] = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+        f.member.compute_id = compute.to_string();
+        let mut admin = f.db.connect_admin().await?;
+        let owner = statement(&f, &mut admin, "console", ids).await?;
+        if platform_first {
+            set_holder(&f, &mut admin).await?;
+            // One end time in both rows, as the platform writes it: the engine's end finds the history row by it.
+            for table in [
+                "query_live (state, seq, state_seq, org_id, workspace_id, compute_id, session_id, query_id, \
+                 principal_id, ended_by, ended_at) SELECT 'ended', 0, 1,",
+                "query_history (state, org_id, workspace_id, compute_id, session_id, query_id, principal_id, \
+                 ended_by, ended_at) SELECT 'finished',",
+            ] {
+                sqlx::query(sqlx::AssertSqlSafe(format!(
+                    "INSERT INTO {table} $1, $2, $3, $4, $5, $6, 'platform', \
+                     to_timestamp($7::bigint / 1000.0)"
+                )))
+                .bind(f.member.org_id)
+                .bind(f.member.workspace_id)
+                .bind(compute.to_string())
+                .bind(session.to_string())
+                .bind(operation.to_string())
+                .bind(PersonId::from_uuid(owner).to_string())
+                .bind(t - 1000)
+                .execute(&mut admin)
+                .await?;
+            }
+        }
+        let of = |line: String| from_engine(&line, compute, operation, owner);
+        let lines = [of(submitted(1, t - 1000)), of(finished(2, t, "succeeded"))];
+        let w = post(&f, 1, &lines).await?;
+        assert_eq!(w.applied, 2, "{w:?}");
+        for table in ["query_live", "query_history"] {
+            assert_eq!(
+                named(&mut admin, table, operation).await?,
+                [asha(session, owner)],
+                "{table}, platform first: {platform_first}"
+            );
+        }
+        let source: Option<String> =
+            sqlx::query_scalar("SELECT tags->>'source' FROM query_history WHERE query_id = $1")
+                .bind(operation.to_string())
+                .fetch_one(&mut admin)
+                .await?;
+        assert_eq!(source.as_deref(), Some("sql_editor"));
+        admin.close().await?;
+    }
+    Ok(())
+}
+
+/// A sample of a statement's run names the engine's session too: it is kept on the one live row, under the
+/// statement's session.
+#[tokio::test]
+async fn a_sample_of_a_statement_is_kept_on_the_row_under_its_session() -> TestResult {
+    let mut f = fixture().await?;
+    let t = f.now_ms;
+    let ids @ [compute, session, operation] = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    f.member.compute_id = compute.to_string();
+    let mut admin = f.db.connect_admin().await?;
+    let owner = statement(&f, &mut admin, "console", ids).await?;
+    let of = |line: String| from_engine(&line, compute, operation, owner);
+    post(
+        &f,
+        1,
+        &[of(submitted(1, t - 3000)), of(started(2, t - 2000))],
+    )
+    .await?;
+    let w = post(&f, 3, &[of(sample(3, t - 1000, "w1", 1, 100))]).await?;
+    assert_eq!((w.applied, w.stale), (1, 0), "{w:?}");
+    let kept: Vec<(String, Option<i64>)> = sqlx::query_as(
+        "SELECT session_id, (progress -> 'w1' ->> 'cpu_ns')::bigint FROM query_live WHERE query_id = $1",
+    )
+    .bind(operation.to_string())
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(kept, [(session.to_string(), Some(100))]);
+    admin.close().await?;
+    Ok(())
+}
+
+/// Another user of the compute sends a query under a statement's operation id: it keeps its own row and names, and
+/// the statement's row is not touched.
+#[tokio::test]
+async fn another_users_query_with_a_statements_id_is_not_written_onto_it() -> TestResult {
+    let mut f = fixture().await?;
+    let t = f.now_ms;
+    let ids @ [compute, _, operation] = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    f.member.compute_id = compute.to_string();
+    let mut admin = f.db.connect_admin().await?;
+    statement(&f, &mut admin, "console", ids).await?;
+    let other = Uuid::new_v4();
+    let of = |line: String| from_engine(&line, compute, operation, other);
+    let lines = [of(submitted(1, t - 1000)), of(finished(2, t, "succeeded"))];
+    post(&f, 1, &lines).await?;
+    let rows = named(&mut admin, "query_history", operation).await?;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].session_id, "engine-1");
+    assert_eq!(rows[0].principal_id, Some(other.to_string()));
+    admin.close().await?;
+    Ok(())
+}
+
+/// The statement is deleted an hour after its end. An event read later is not joined to a row whose owner the ingest
+/// cannot check: it makes a row of its own, with the engine's names.
+#[tokio::test]
+async fn an_event_after_its_statement_is_deleted_makes_its_own_row() -> TestResult {
+    let mut f = fixture().await?;
+    let t = f.now_ms;
+    let ids @ [compute, _, operation] = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    f.member.compute_id = compute.to_string();
+    let mut admin = f.db.connect_admin().await?;
+    let owner = statement(&f, &mut admin, "console", ids).await?;
+    sqlx::query("DELETE FROM console_statements WHERE operation_id = $1")
+        .bind(operation)
+        .execute(&mut admin)
+        .await?;
+    let of = |line: String| from_engine(&line, compute, operation, owner);
+    let lines = [of(submitted(1, t - 1000)), of(finished(2, t, "succeeded"))];
+    post(&f, 1, &lines).await?;
+    let rows = named(&mut admin, "query_history", operation).await?;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].session_id, "engine-1");
+    assert_eq!(rows[0].principal_id, Some(owner.to_string()));
+    admin.close().await?;
+    Ok(())
+}
+
+/// A job's statement: the attempt names the engine's session and the query, and the events fill the row the runner
+/// wrote before the submit, which keeps its job.
+#[tokio::test]
+async fn the_engines_events_of_a_jobs_statement_fill_the_runners_row() -> TestResult {
+    let mut f = fixture().await?;
+    let t = f.now_ms;
+    let ids @ [compute, session, _] = [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()];
+    let (query, run) = (Uuid::new_v4(), Uuid::new_v4());
+    f.member.compute_id = compute.to_string();
+    let mut admin = f.db.connect_admin().await?;
+    let owner = statement(&f, &mut admin, "console", ids).await?;
+    // The job, its version and its task are not under test: their references are not checked here.
+    let mut tx = admin.begin().await?;
+    sqlx::query("SET LOCAL session_replication_role = replica")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO runs (org_id, workspace_id, id, job_id, job_name, job_version_id, state, trigger_kind, \
+         run_as_principal) VALUES ($1, $2, $3, $3, 'j', $3, 'running', 'manual', $4)",
+    )
+    .bind(f.member.org_id)
+    .bind(f.member.workspace_id)
+    .bind(run)
+    .bind(owner)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO task_attempts (org_id, workspace_id, run_id, task_key, repair_pass, attempt, state, task_kind, \
+         job_version_id, compute_id, engine_session_id, engine_server_session_id, engine_member_id, query_ids) \
+         VALUES ($1, $2, $3, 't', 0, 1, 'running', 'sql', $3, $4, $5, 'engine-1', $6, ARRAY[$7])",
+    )
+    .bind(f.member.org_id)
+    .bind(f.member.workspace_id)
+    .bind(run)
+    .bind(compute)
+    .bind(session)
+    .bind(Uuid::new_v4())
+    .bind(query.to_string())
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO query_live (org_id, workspace_id, compute_id, session_id, query_id, state, seq, state_seq, \
+         job_id, job_run_id, task_key) VALUES ($1, $2, $3, $4, $5, 'queued', -1, 1, 'job', 'run', 'task')",
+    )
+    .bind(f.member.org_id)
+    .bind(f.member.workspace_id)
+    .bind(compute.to_string())
+    .bind(session.to_string())
+    .bind(query.to_string())
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+
+    let of = |line: String| from_engine(&line, compute, query, owner);
+    let lines = [of(submitted(1, t - 1000)), of(finished(2, t, "succeeded"))];
+    post(&f, 1, &lines).await?;
+    for table in ["query_live", "query_history"] {
+        assert_eq!(
+            named(&mut admin, table, query).await?,
+            [asha(session, owner)],
+            "{table}"
+        );
+    }
+    let job: Option<String> =
+        sqlx::query_scalar("SELECT job_id FROM query_history WHERE query_id = $1")
+            .bind(query.to_string())
+            .fetch_one(&mut admin)
+            .await?;
+    assert_eq!(job.as_deref(), Some("job"));
+
+    // The same query id from another engine session is not the attempt's: it gets a row of its own.
+    let of = |line: String| of(line).replace("engine-1", "engine-2");
+    let lines = [of(submitted(3, t - 1000)), of(finished(4, t, "succeeded"))];
+    post(&f, 3, &lines).await?;
+    let mut sessions: Vec<String> = named(&mut admin, "query_history", query)
+        .await?
+        .into_iter()
+        .map(|row| row.session_id)
+        .collect();
+    sessions.sort();
+    let mut want = [session.to_string(), "engine-2".to_owned()];
+    want.sort();
+    assert_eq!(sessions, want);
+    admin.close().await?;
     Ok(())
 }
 
 /// The engine's events came first, so the statement's end writes no row: the engine end's row takes its `source`
-/// from the statement whose run the query is, over one a client sent. A query no statement ran keeps the client's.
+/// and its `query_tag` from the statement whose run the query is, over those a client sent. A statement without a tag,
+/// and a query no statement ran, keep the client's.
 #[tokio::test]
 async fn an_engine_end_takes_the_source_of_its_statement() -> TestResult {
-    for (origin, want) in [
-        (Some("console"), "sql_editor"),
-        (Some("mcp"), "agent"),
-        (Some("load"), "other"),
-        (None, "bi_tool"),
+    for (origin, want, tag) in [
+        (Some("console"), "sql_editor", "nightly"),
+        (Some("mcp"), "agent", "theirs"),
+        (Some("load"), "other", "theirs"),
+        (None, "bi_tool", "theirs"),
     ] {
         let mut f = fixture().await?;
         let t = f.now_ms;
@@ -490,7 +797,7 @@ async fn an_engine_end_takes_the_source_of_its_statement() -> TestResult {
             )
             .replace(
                 r#""tags":{"job":"j1"}"#,
-                r#""tags":{"job":"j1","source":"bi_tool"}"#,
+                r#""tags":{"job":"j1","source":"bi_tool","query_tag":"theirs"}"#,
             )
         };
         let w = post(
@@ -507,11 +814,74 @@ async fn an_engine_end_takes_the_source_of_its_statement() -> TestResult {
                 .await?;
         assert_eq!(
             serde_json::from_str::<serde_json::Value>(&text)?,
-            serde_json::json!({"job": "j1", "source": want}),
+            serde_json::json!({"job": "j1", "source": want, "query_tag": tag}),
             "{origin:?}"
         );
         admin.close().await?;
     }
+    Ok(())
+}
+
+/// An engine names its compute `<workspace id>/<compute id>`. Its events fill the row the platform already ended,
+/// and every row keeps the bare compute id.
+#[tokio::test]
+async fn events_under_the_engines_name_fill_the_platforms_ended_row() -> TestResult {
+    let mut f = fixture().await?;
+    let t = f.now_ms;
+    let compute = Uuid::new_v4();
+    f.member.compute_id = compute.to_string();
+    let name = |workspace: Uuid| {
+        format!(
+            "{}/{}",
+            WorkspaceId::from_uuid(workspace),
+            ComputeId::from_uuid(compute)
+        )
+    };
+    let named = |line: String, name: &str| {
+        line.replace(r#""compute_id":"c1""#, &format!(r#""compute_id":"{name}""#))
+    };
+    let own = name(f.member.workspace_id);
+    post(&f, 1, &[named(started(2, t - 2000), &own)]).await?;
+    let mut admin = f.db.connect_admin().await?;
+    platform_end_of_live(&f, &mut admin).await?;
+    let rows = history(&mut admin).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0].try_get::<Option<String>, _>("statement_text")?,
+        None
+    );
+
+    // The same compute id under another workspace is not this member's.
+    let other = named(submitted(1, t - 3000), &name(Uuid::new_v4()));
+    assert!(matches!(
+        post(&f, 2, &[other]).await,
+        Err(IngestError::Refused(Refusal::OtherMember { .. }))
+    ));
+
+    post(
+        &f,
+        2,
+        &[
+            named(submitted(1, t - 3000), &own),
+            named(finished(3, t, "succeeded"), &own),
+        ],
+    )
+    .await?;
+    let rows = history(&mut admin).await?;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(
+        rows[0]
+            .try_get::<Option<String>, _>("statement_text")?
+            .as_deref(),
+        Some("SELECT 1")
+    );
+    let stored: Vec<String> = sqlx::query_scalar(
+        "SELECT compute_id::text FROM query_live UNION ALL SELECT compute_id::text FROM query_history",
+    )
+    .fetch_all(&mut admin)
+    .await?;
+    assert_eq!(stored, [compute.to_string(), compute.to_string()]);
+    admin.close().await?;
     Ok(())
 }
 
@@ -568,7 +938,7 @@ async fn a_late_submitted_fills_the_ended_rows_once() -> TestResult {
 }
 
 #[tokio::test]
-async fn the_final_batch_sets_final_at_once_and_a_refusal_writes_nothing() -> TestResult {
+async fn the_final_batch_sets_final_at_once_and_a_refusal_writes_no_record() -> TestResult {
     let f = fixture().await?;
     let t = f.now_ms;
     ingest(
@@ -1049,6 +1419,7 @@ fn empty(generation: u64, line: u64, read_through: Option<i64>, lost: Option<u64
             generation,
             segments: 1,
         }),
+        buffer_full: false,
     }
 }
 
@@ -1166,12 +1537,20 @@ async fn a_loss_without_a_record_stays_open_until_the_next_one() -> TestResult {
 }
 
 #[tokio::test]
-async fn a_refused_batch_stores_neither_its_read_nor_its_loss() -> TestResult {
+async fn a_refusal_after_a_closed_loss_of_the_same_segment_is_still_marked() -> TestResult {
     let f = fixture().await?;
     let t = f.now_ms;
     let mut admin = f.db.connect_admin().await?;
     send(&f, empty(1, 1, Some(us(t - 8000)), None)).await?;
-    let other = submitted(1, t - 3000).replace(r#""compute_id":"c1""#, r#""compute_id":"c2""#);
+    let first = submitted(1, t - 3000);
+    send(
+        &f,
+        after_loss(3, std::slice::from_ref(&first), Some(us(t - 2000))),
+    )
+    .await?;
+    let closed = gaps(&mut admin).await?;
+    assert!(matches!(closed.as_slice(), [(3, _, Some(_))]), "{closed:?}");
+    let other = first.replace(r#""compute_id":"c1""#, r#""compute_id":"c2""#);
     let refused = send(&f, after_loss(3, &[other], Some(us(t - 1000)))).await;
     assert!(
         matches!(
@@ -1180,8 +1559,46 @@ async fn a_refused_batch_stores_neither_its_read_nor_its_loss() -> TestResult {
         ),
         "{refused:?}"
     );
+    let mut want = closed;
+    want.push((4, Some(us(t - 2000)), None));
+    assert_eq!(gaps(&mut admin).await?, want);
+    admin.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_refused_batch_leaves_the_rest_of_the_member_unread() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    send(&f, empty(1, 1, Some(us(t - 8000)), None)).await?;
+    let other = submitted(1, t - 3000).replace(r#""compute_id":"c1""#, r#""compute_id":"c2""#);
+    let refused = send(
+        &f,
+        after_loss(3, std::slice::from_ref(&other), Some(us(t - 1000))),
+    )
+    .await;
+    assert!(
+        matches!(
+            refused,
+            Err(IngestError::Refused(Refusal::OtherMember { .. }))
+        ),
+        "{refused:?}"
+    );
+    // Neither the batch's read nor its loss is stored; what follows the earlier read is marked unread.
     assert_eq!(read_through(&mut admin).await?, Some(us(t - 8000)));
-    assert!(gaps(&mut admin).await?.is_empty());
+    assert_eq!(gaps(&mut admin).await?, [(3, Some(us(t - 8000)), None)]);
+    // Before the member's first batch: the position row is made, and no line counts as read.
+    sqlx::query("DELETE FROM ingest_positions WHERE member_id = 'm1'")
+        .execute(&mut admin)
+        .await?;
+    send(&f, after_loss(3, &[other], None))
+        .await
+        .err()
+        .ok_or("taken")?;
+    assert_eq!(gaps(&mut admin).await?, [(3, None, None)]);
+    let taken = send(&f, batch(1, &[submitted(1, t)], false)).await?;
+    assert_eq!(taken.counts.duplicates, 0, "{taken:?}");
     admin.close().await?;
     Ok(())
 }
@@ -1358,6 +1775,34 @@ async fn a_stale_event_gives_the_member_too() -> TestResult {
         [run(Some("m1"), None)]
     );
     admin.close().await?;
+    Ok(())
+}
+
+/// A sample, and an end whose state this version does not know, change no state but still say where the query ran.
+#[tokio::test]
+async fn a_sample_and_an_unknown_end_give_the_member_too() -> TestResult {
+    let t = Timestamp::now().as_second() * 1000;
+    for (line, applied, unknown) in [
+        (sample(1, t, "w1", 1, 5), 1, 0),
+        (finished(1, t, "a state of a later version"), 0, 1),
+    ] {
+        let f = fixture().await?;
+        let mut admin = f.db.connect_admin().await?;
+        runner_row(&f, &mut admin).await?;
+        let w = post(&f, 1, std::slice::from_ref(&line)).await?;
+        assert_eq!(
+            (w.applied, w.unknown_state),
+            (applied, unknown),
+            "{line}: {w:?}"
+        );
+        assert_eq!(
+            runs(&mut admin, "query_live").await?,
+            [run(Some("m1"), None)],
+            "{line}"
+        );
+        assert!(runs(&mut admin, "query_history").await?.is_empty());
+        admin.close().await?;
+    }
     Ok(())
 }
 
@@ -1554,5 +1999,214 @@ async fn platform_end_of_live(f: &Fixture, admin: &mut PgConnection) -> TestResu
     )
     .execute(admin)
     .await?;
+    Ok(())
+}
+
+/// A `Progress` of `worker` with the record seq `record` and `cpu` nanoseconds.
+fn sample(seq: u64, ms: i64, worker: &str, record: u64, cpu: i64) -> String {
+    progress(seq, ms)
+        .replace(
+            r#""worker_id":null,"seq":3"#,
+            &format!(r#""worker_id":"{worker}","seq":{record}"#),
+        )
+        .replace(r#""cpu_ns":900"#, &format!(r#""cpu_ns":{cpu}"#))
+}
+
+/// Each worker's `(id, record seq, CPU time)` in the live row of `q1`.
+async fn samples(admin: &mut PgConnection) -> Result<Vec<(String, i64, i64)>, sqlx::Error> {
+    sqlx::query_as(
+        "SELECT w.key, (w.value ->> 'seq')::bigint, (w.value ->> 'cpu_ns')::bigint \
+         FROM query_live, jsonb_each(progress) w WHERE query_id = 'q1' ORDER BY 1",
+    )
+    .fetch_all(admin)
+    .await
+}
+
+/// Whether a worker's sample of `q1` was not kept.
+async fn partial(admin: &mut PgConnection) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT progress_partial FROM query_live WHERE query_id = 'q1'")
+        .fetch_one(admin)
+        .await
+}
+
+#[tokio::test]
+async fn a_running_query_keeps_the_newest_sample_of_each_worker() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let mut admin = f.db.connect_admin().await?;
+    post(&f, 1, &[submitted(1, t - 9000), started(2, t - 8000)]).await?;
+    let state = |row: &sqlx::postgres::PgRow| -> Result<_, sqlx::Error> {
+        Ok((
+            row.try_get::<String, _>("state")?,
+            row.try_get::<i64, _>("seq")?,
+            row.try_get::<i64, _>("state_seq")?,
+        ))
+    };
+    let before = state(&live(&mut admin).await?.ok_or("no live row")?)?;
+
+    // Two workers, the second record of `w1` before its first one.
+    let w = post(
+        &f,
+        3,
+        &[
+            sample(3, t - 7000, "w1", 2, 200),
+            sample(4, t - 7000, "w1", 1, 100),
+            sample(5, t - 7000, "w2", 1, 50),
+        ],
+    )
+    .await?;
+    assert_eq!((w.applied, w.stale), (2, 1), "{w:?}");
+    let first = [("w1".to_owned(), 2, 200), ("w2".to_owned(), 1, 50)];
+    assert_eq!(samples(&mut admin).await?, first);
+
+    // A repeated record changes nothing, a newer one replaces its worker's alone.
+    let w = post(&f, 6, &[sample(6, t - 6000, "w1", 2, 999)]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    assert_eq!(samples(&mut admin).await?, first);
+    let w = post(&f, 7, &[sample(7, t - 5000, "w1", 3, 300)]).await?;
+    assert_eq!((w.applied, w.stale), (1, 0), "{w:?}");
+    let last = [("w1".to_owned(), 3, 300), ("w2".to_owned(), 1, 50)];
+    assert_eq!(samples(&mut admin).await?, last);
+    assert!(!partial(&mut admin).await?);
+
+    // No sample changed the state, the row's seq or the number of its state changes.
+    let after = state(&live(&mut admin).await?.ok_or("no live row")?)?;
+    assert_eq!(after, before);
+
+    // The end empties the samples, and nothing is taken after it.
+    post(&f, 8, &[finished(8, t - 4000, "succeeded")]).await?;
+    let w = post(&f, 9, &[sample(9, t - 3000, "w1", 4, 400)]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    assert!(samples(&mut admin).await?.is_empty());
+    assert_eq!(history(&mut admin).await?.len(), 1);
+    Ok(())
+}
+
+/// The member itself has no worker id: an empty one is the same worker, and a CPU time that was not counted stays null.
+#[tokio::test]
+async fn a_sample_of_the_member_itself_keeps_a_cpu_time_that_was_not_counted() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let first = progress(2, t - 1000).replace(r#""cpu_ns":900"#, r#""cpu_ns":null"#);
+    post(&f, 1, &[started(1, t - 2000), first]).await?;
+    let mut admin = f.db.connect_admin().await?;
+    let sql = "SELECT w.key, (w.value ->> 'seq')::bigint, (w.value ->> 'cpu_ns')::bigint \
+               FROM query_live, jsonb_each(progress) w";
+    let kept: Vec<(String, i64, Option<i64>)> = sqlx::query_as(sql).fetch_all(&mut admin).await?;
+    assert_eq!(kept, [(String::new(), 3, None)]);
+
+    let w = post(&f, 3, &[sample(3, t, "", 4, 70)]).await?;
+    assert_eq!((w.applied, w.stale), (1, 0), "{w:?}");
+    assert_eq!(samples(&mut admin).await?, [(String::new(), 4, 70)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_sample_without_a_live_row_makes_none() -> TestResult {
+    let f = fixture().await?;
+    let w = post(&f, 1, &[progress(1, f.now_ms)]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    let mut admin = f.db.connect_admin().await?;
+    assert!(live(&mut admin).await?.is_none());
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_query_keeps_the_samples_of_its_first_workers_only() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let max = u64::try_from(MAX_WORKERS)?;
+    let mut lines = vec![started(1, t - 2000)];
+    lines.extend((0..max).map(|i| sample(i + 2, t - 1000, &format!("w{i:03}"), 1, 1)));
+    let w = post(&f, 1, &lines).await?;
+    assert_eq!((w.applied, w.stale), (max + 1, 0), "{w:?}");
+    let mut admin = f.db.connect_admin().await?;
+    assert!(!partial(&mut admin).await?);
+
+    // One worker too many: its sample is not kept, and the row says so.
+    let one_more = sample(max + 2, t - 1000, &format!("w{max:03}"), 1, 1);
+    let w = post(&f, max + 2, &[one_more]).await?;
+    assert_eq!((w.applied, w.stale), (0, 1), "{w:?}");
+    assert!(partial(&mut admin).await?);
+    let kept = samples(&mut admin).await?;
+    assert_eq!(kept.len(), usize::try_from(max)?);
+    assert!(kept.iter().all(|(id, ..)| *id != format!("w{max:03}")));
+
+    // A worker that is kept still gets its newer samples.
+    let w = post(&f, max + 3, &[sample(max + 3, t, "w000", 2, 7)]).await?;
+    assert_eq!((w.applied, w.stale), (1, 0), "{w:?}");
+    assert_eq!(
+        samples(&mut admin).await?.first(),
+        Some(&("w000".to_owned(), 2, 7))
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_worker_id_that_is_too_long_is_not_kept() -> TestResult {
+    let f = fixture().await?;
+    let t = f.now_ms;
+    let w = post(
+        &f,
+        1,
+        &[
+            started(1, t - 2000),
+            sample(2, t, &"w".repeat(257), 1, 1),
+            sample(3, t, &"w".repeat(256), 1, 1),
+        ],
+    )
+    .await?;
+    assert_eq!((w.applied, w.stale), (2, 1), "{w:?}");
+    let mut admin = f.db.connect_admin().await?;
+    assert_eq!(samples(&mut admin).await?.len(), 1);
+    assert!(partial(&mut admin).await?);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_full_collector_buffer_is_kept_on_the_member_until_it_drains() -> TestResult {
+    let mut f = fixture().await?;
+    let (compute, member) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut admin = f.db.connect_admin().await?;
+    sqlx::query(
+        "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+         backend, spark_version, owner_principal, created_by) \
+         VALUES ($1, $2, $3, 'etl', 'etl', 'abcdefghijklmnopqrstuvwxyz', 'shared', 'small', 'sql', 'local', '4.1', \
+         $4, $4)",
+    )
+    .bind(f.member.org_id)
+    .bind(f.member.workspace_id)
+    .bind(compute)
+    .bind(Uuid::new_v4())
+    .execute(&mut admin)
+    .await?;
+    sqlx::query(
+        "INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, start_cause, accepts_new) \
+         VALUES ($1, $2, $3, $4, 'small', 'running', 'start', true)",
+    )
+    .bind(f.member.org_id)
+    .bind(f.member.workspace_id)
+    .bind(member)
+    .bind(compute)
+    .execute(&mut admin)
+    .await?;
+    f.member.compute_id = compute.to_string();
+    f.member.member_id = member.to_string();
+
+    for (first, full) in [(1, true), (2, false)] {
+        let line = submitted(first, f.now_ms).replace(
+            r#""compute_id":"c1""#,
+            &format!(r#""compute_id":"{compute}""#),
+        );
+        let mut b = batch(first, &[line], false);
+        b.buffer_full = full;
+        ingest(&f.db.store, &f.member, b, f.window).await?;
+        let kept: bool =
+            sqlx::query_scalar("SELECT records_buffer_full FROM compute_members WHERE id = $1")
+                .bind(member)
+                .fetch_one(&mut admin)
+                .await?;
+        assert_eq!(kept, full);
+    }
     Ok(())
 }

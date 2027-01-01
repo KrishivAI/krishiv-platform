@@ -115,10 +115,10 @@
 {/if}
 
 {#if stopError !== undefined && k?.state !== "stopped"}
-  <ErrorState plain title={m.stopFailed()} error={stopError} onRetry={() => void stop()} />
+  <ErrorState title={m.stopFailed()} error={stopError} onRetry={() => void stop()} />
 {/if}
 {#if kernel.startError !== undefined}
-  <ErrorState plain title={m.startFailed()} error={kernel.startError} onRetry={() => void kernel.ensure()} />
+  <ErrorState title={m.startFailed()} error={kernel.startError} onRetry={() => void kernel.ensure()} />
 {:else if k?.state === "stopped"}
   <div class="k-callout nb-note" role="note">
     <Icon name="info" />

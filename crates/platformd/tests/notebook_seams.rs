@@ -8,6 +8,7 @@ use std::error::Error;
 use std::net::SocketAddr;
 use std::time::Duration;
 
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
@@ -19,6 +20,7 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{FileId, PlatformId, WorkspaceId};
 use platformd::serve::{ServeConfig, start};
+use platformd::settings_file::{JobSettings, MailSettings};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -41,12 +43,22 @@ fn config(db: &TestDb) -> Result<ServeConfig, Box<dyn Error>> {
         forwarded: None,
         console_url: "https://console.krishiv.test".to_owned(),
         programs_socket: None,
+        programs_tls: None,
+        router: None,
         compute_internal: None,
+        sandboxes: None,
         authority_dir: None,
+        root_key: None,
         computes: None,
         storage_root: None,
         samples_dir: None,
+        mcp_spool_dir: None,
         admission: Admission::default(),
+        backup: platformd::backup::targets::BackupSettings::default(),
+        limits: RequestLimits::default(),
+        jobs: JobSettings::default(),
+        mail: MailSettings::default(),
+        compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),
     })

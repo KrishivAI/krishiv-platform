@@ -16,7 +16,8 @@ use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Request, State};
+use axum::extract::{FromRequestParts, Request, State};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
@@ -26,7 +27,7 @@ use krishiv_platform_types::{ApiError, ErrorCode, SupportId};
 use tracing::Instrument;
 
 use crate::trace::{
-    CallerSlot, KEPT_ATTRIBUTE, KEPT_ERROR_BODY, KeptBudget, TraceContext, client_ids, kept,
+    self, CallerSlot, KEPT_ATTRIBUTE, KEPT_ERROR_BODY, KeptBudget, TraceContext, client_ids, kept,
 };
 
 /// `X-Request-Id`: the support id, on every answer.
@@ -38,6 +39,34 @@ pub const CSRF_HEADER: HeaderName = HeaderName::from_static("x-krishiv-csrf");
 
 /// No request is open longer than this, except an event stream.
 pub const REQUEST_DEADLINE: Duration = Duration::from_secs(30);
+
+/// When the request must be answered: [`frame`] ends it then, whatever its handler still does. A handler that does slow
+/// work after its change is committed takes this and stops that work in time ([`AnswerBy::left`]), so an answer that
+/// is given only once is not lost. A request without the frame has [`REQUEST_DEADLINE`] from now.
+#[derive(Debug, Clone, Copy)]
+pub struct AnswerBy(Instant);
+
+impl AnswerBy {
+    /// The time that is left when `room` is kept for the answer itself; zero when there is none.
+    #[must_use]
+    pub fn left(self, room: Duration) -> Duration {
+        self.0
+            .saturating_duration_since(Instant::now())
+            .saturating_sub(room)
+    }
+}
+
+impl<S: Send + Sync> FromRequestParts<S> for AnswerBy {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
+        Ok(parts
+            .extensions
+            .get::<Self>()
+            .copied()
+            .unwrap_or_else(|| Self(Instant::now() + REQUEST_DEADLINE)))
+    }
+}
 
 /// A body is at most this many bytes unless the route says otherwise.
 pub const BODY_LIMIT: usize = 1 << 20;
@@ -507,6 +536,9 @@ async fn framed(
     let path = Some(request.uri().clone());
     let method = request.method().clone();
     let request_id = client.client_request_id.clone();
+    request
+        .extensions_mut()
+        .insert(AnswerBy(arrived + deadline));
     request.extensions_mut().insert(support_id);
     request.extensions_mut().insert(context);
     request.extensions_mut().insert(client);
@@ -514,14 +546,18 @@ async fn framed(
     let response = match refused {
         Some(error) => HttpError(error).into_response(),
         None => {
-            match tokio::time::timeout(deadline, next.run(request).instrument(span.clone())).await {
+            match tokio::time::timeout(
+                deadline,
+                trace::within(context, next.run(request)).instrument(span.clone()),
+            )
+            .await
+            {
                 Ok(response) => response,
                 Err(_) => HttpError(
                     ApiError::new(
                         ErrorCode::Unavailable,
                         "The request took longer than the server allows.",
                     )
-                    .with_hint("Retry later.")
                     .with_cause(
                         Cause::new("the request deadline of ")
                             .duration(deadline)
@@ -697,20 +733,24 @@ fn for_status(status: StatusCode) -> ApiError {
         StatusCode::NOT_FOUND => ApiError::not_found(),
         StatusCode::METHOD_NOT_ALLOWED => ApiError::method_not_allowed(),
         StatusCode::PAYLOAD_TOO_LARGE => ApiError::payload_too_large(),
-        StatusCode::UNAUTHORIZED => ApiError::new(
-            ErrorCode::Unauthenticated,
-            "The request has no valid credential.",
+        StatusCode::UNAUTHORIZED => {
+            ApiError::new(ErrorCode::Unauthenticated, "Sign in to continue.")
+        }
+        StatusCode::FORBIDDEN => ApiError::new(
+            ErrorCode::PermissionDenied,
+            "You do not have access to do this. Ask your admin.",
         ),
-        StatusCode::FORBIDDEN => {
-            ApiError::new(ErrorCode::PermissionDenied, "The caller may not do this.")
-        }
-        StatusCode::TOO_MANY_REQUESTS => {
-            ApiError::new(ErrorCode::RateLimited, "Too many requests.")
-        }
+        StatusCode::TOO_MANY_REQUESTS => ApiError::new(
+            ErrorCode::RateLimited,
+            "Too many requests. Wait a moment, then try again.",
+        ),
         s if s.is_client_error() => {
             ApiError::new(ErrorCode::InvalidRequest, "The request is not valid.")
         }
-        _ => ApiError::new(ErrorCode::Internal, "The server failed to answer."),
+        _ => ApiError::new(
+            ErrorCode::Internal,
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+        ),
     }
 }
 
@@ -737,7 +777,7 @@ fn origin_refusal(
     } else {
         Some(ApiError::new(
             ErrorCode::PermissionDenied,
-            "A browser session's change must come from the console.",
+            "Open Krishiv in your browser and make this change there.",
         ))
     }
 }

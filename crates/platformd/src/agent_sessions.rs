@@ -53,6 +53,7 @@ impl MemberSessions {
             member.id,
             member.address.as_deref(),
             member.backend_ref.as_ref(),
+            member.admin_trust.as_deref(),
         )
         .await?;
         end_sessions(&client, agents, &self.metrics, resume).await

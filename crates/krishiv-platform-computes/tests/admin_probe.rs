@@ -23,7 +23,7 @@ async fn a_ready_member_reporting_its_id_is_that_member_and_a_wrong_id_is_anothe
     let probe = AdminProbe::plain();
     let m = member();
     fake.lock().admin = Admin {
-        revision: 5,
+        revision: 6,
         member_id: m.0.to_string(),
         not_ready: false,
         ..Admin::default()
@@ -59,15 +59,15 @@ async fn not_ready_below_the_floor_without_tls_or_nothing_there_is_unreported() 
     let probe = AdminProbe::plain();
     let m = member();
     fake.lock().admin = Admin {
-        revision: 5,
+        revision: 6,
         member_id: m.0.to_string(),
         not_ready: true,
         ..Admin::default()
     };
     assert_eq!(probe.probe(admin, m).await, None, "not ready");
-    // Below revision 5 the report has no id: without a verified name nothing identifies the member.
+    // Below revision 6 the report has no id: without a verified name nothing identifies the member.
     fake.lock().admin = Admin {
-        revision: 4,
+        revision: 5,
         member_id: String::new(),
         not_ready: false,
         ..Admin::default()

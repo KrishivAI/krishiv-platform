@@ -7,7 +7,7 @@ import { ApiError } from "#lib/api/client.ts";
 import { begin, httpsUrl, otpauthUri, SessionEnded, UnsafeAddress } from "./ceremony";
 import { normalizeUserCode } from "./device-code";
 import { signInError, supportIdOf, waitMinutes } from "./errors";
-import { stageOf } from "./flow";
+import { offered, stageOf } from "./flow";
 import { tooLong, tooShort } from "./password";
 import { innerOptions, PasskeyCancelled, passkeysAvailable } from "./webauthn";
 
@@ -21,6 +21,17 @@ describe("stageOf", () => {
     expect(stageOf({ state: "enrol" })).toEqual({ kind: "enrol" });
     expect(stageOf({ state: "captcha" })).toEqual({ kind: "unknown" });
   });
+  it("carries the steps the person may use, and none when the answer names none", () => {
+    expect(stageOf({ state: "second_step", second_steps: ["totp"] })).toEqual({ kind: "second_step", steps: ["totp"] });
+    expect(stageOf({ state: "second_step", second_steps: [] })).toEqual({ kind: "second_step" });
+  });
+  it("offers the steps named, and both when it is told none it knows", () => {
+    expect(offered(["totp"])).toEqual({ app: true, passkey: false });
+    expect(offered(["passkey"])).toEqual({ app: false, passkey: true });
+    expect(offered(["passkey", "totp"])).toEqual({ app: true, passkey: true });
+    expect(offered(undefined)).toEqual({ app: true, passkey: true });
+    expect(offered(["sms" as never])).toEqual({ app: true, passkey: true });
+  });
 });
 
 describe("signInError", () => {
@@ -33,7 +44,7 @@ describe("signInError", () => {
       "That recovery code did not work. Each code works once: try another one from your list.",
     );
     expect(signInError(err(401), "passkey")).toBe("That passkey was not accepted here. Try again, or use another way.");
-    expect(signInError(err(401), "provider")).toBe(signInError(err(500)));
+    expect(signInError(err(401), "provider")).toBe("That did not work. Try again.");
   });
 
   it("names the wait of a rate limit in whole minutes", () => {
@@ -50,7 +61,9 @@ describe("signInError", () => {
     expect(signInError(err(400), "recovery")).toBe(signInError(err(401), "recovery"));
     expect(signInError(err(400), "passkey")).toBe(signInError(err(401), "passkey"));
     expect(signInError(new PasskeyCancelled())).toBe("The passkey prompt was closed. Try again, or use another way.");
-    expect(signInError(err(503))).toBe("That did not work. Try again.");
+    expect(signInError(err(503))).toBe("This could not be done right now. Try again in a moment.");
+    expect(signInError(err(409))).toBe("That did not work. Try again.");
+    expect(signInError(err(409), "password", undefined, "Sign in instead.")).toBe("Sign in instead.");
     expect(signInError(new TypeError("network"))).toBe("That did not work. Try again.");
   });
 

@@ -1,28 +1,34 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- The second step after a password: a one-time code or a recovery code
-     (`POST /api/v1/auth/totp`), or the person's passkey (`passkey:begin`, the browser, `passkey:finish`). The
-     answer names no list of steps, so the code field is always offered and the passkey button
-     whenever this browser can use one. The field takes a one-time code (digits, a phone's number pad) or, after
-     "Use a recovery code", one of the ten recovery codes (letters and digits, `abcd-efgh-…`, which the server takes in
-     any case, with or without the dashes): someone who lost their phone must be able to type one on a phone.
-     A refused recovery code has its own sentence, and the page says who helps when both are gone. While this
-     release serves no one-time codes (`served.ts`), only the passkey is offered (a browser without passkeys is told
-     to use one that has them), and the foot says how to get back in after a lost passkey. -->
+     (`POST /api/v1/auth/totp`), or the person's passkey (`passkey:begin`, the browser, `passkey:finish`). `steps` is
+     the answer's list of what this person has enrolled: only those are offered, so nobody is asked for a code of an
+     app they never added; without a list both are. The passkey also needs a browser that can use one: a person with a
+     passkey only is told to open such a browser. The field takes a one-time code (digits, a phone's number pad) or,
+     after "Use a recovery code", one of the ten recovery codes (letters and digits, `abcd-efgh-…`, which the server
+     takes in any case, with or without the dashes): someone who lost their phone must be able to type one on a phone.
+     Without an app the field opens only then. A refused recovery code has its own sentence, and the page says who
+     helps when both are gone. -->
 <script lang="ts">
+  import { tick, untrack } from "svelte";
   import { api, body } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/auth.ts";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import AuthHead from "./AuthHead.svelte";
   import { signWithPasskey } from "./ceremony";
   import type { Credential } from "./errors";
   import FormError from "./FormError.svelte";
-  import type { SignIn } from "./flow";
-  import { ONE_TIME_CODES_SERVED } from "./served";
+  import { offered, type SignIn } from "./flow";
+  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "./served";
   import { passkeysAvailable } from "./webauthn";
 
-  let { onStep }: { onStep: (step: SignIn) => void } = $props();
+  let { onStep, steps }: { onStep: (step: SignIn) => void; steps?: readonly string[] } = $props();
 
-  const passkey = passkeysAvailable();
+  // Fixed for the life of the page: a new answer is a new stage.
+  const enrolled = offered(untrack(() => steps));
+  const app = AUTHENTICATOR_APP_SERVED && enrolled.app;
+  const passkey = enrolled.passkey && passkeysAvailable();
   let code = $state("");
   let recovery = $state(false);
   let field: HTMLInputElement | undefined = $state();
@@ -55,7 +61,8 @@
     recovery = !recovery;
     code = "";
     error = undefined;
-    field?.focus();
+    // Without an app the field appears only now.
+    void tick().then(() => field?.focus());
   }
 
   function usePasskey() {
@@ -63,11 +70,8 @@
   }
 </script>
 
-<div>
-  <h1>{m.secondTitle()}</h1>
-  <p class="muted">{m.secondBody()}</p>
-</div>
-{#if !passkey && !ONE_TIME_CODES_SERVED}
+<AuthHead title={m.secondTitle()} lead={m.secondBody()} />
+{#if !passkey && !app}
   <p role="alert">{m.passkeyRequired()}</p>
 {/if}
 {#if passkey}
@@ -75,28 +79,33 @@
     <Icon name="lock" />{m.usePasskey()}
   </button>
 {/if}
-{#if ONE_TIME_CODES_SERVED}<form class="stack" onsubmit={submitCode}>
-    <div class="k-field">
-      <label for="second-code">{recovery ? m.recoveryLabel() : m.codeLabel()}</label>
-      <input
-        id="second-code"
-        class={["k-input", recovery && "mono"]}
-        bind:this={field}
-        bind:value={code}
-        inputmode={recovery ? "text" : "numeric"}
-        autocomplete={recovery ? "off" : "one-time-code"}
-        autocapitalize={recovery ? "none" : undefined}
-        spellcheck={recovery ? false : undefined}
-        placeholder={recovery ? m.recoveryExample() : undefined}
-        required
-      />
-    </div>
-    <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
-      {recovery ? m.useAppCode() : m.useRecovery()}
-    </button>
+{#if app || recovery}<form class="stack" onsubmit={submitCode}>
+    <Field label={recovery ? m.recoveryLabel() : m.codeLabel()} id="second-code">
+      {#snippet control(at)}<input
+          {...at}
+          class={["k-input", recovery && "mono"]}
+          bind:this={field}
+          bind:value={code}
+          inputmode={recovery ? "text" : "numeric"}
+          autocomplete={recovery ? "off" : "one-time-code"}
+          autocapitalize={recovery ? "none" : undefined}
+          spellcheck={recovery ? false : undefined}
+          placeholder={recovery ? m.recoveryExample() : undefined}
+          required
+        />{/snippet}
+    </Field>
+    {#if app && RECOVERY_CODES_SERVED}
+      <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
+        {recovery ? m.useAppCode() : m.useRecovery()}
+      </button>
+    {/if}
     <button class={["k-btn", !passkey && "k-btn--primary"]} disabled={busy}>{m.next()}</button>
-  </form>{/if}
+  </form>{:else if RECOVERY_CODES_SERVED}
+  <button class="k-btn k-btn--ghost auth-switch" type="button" disabled={busy} onclick={switchKind}>
+    {m.useRecoveryCode()}
+  </button>
+{/if}
 {#if error !== undefined}<FormError {error} credential={failedWith} />{/if}
 <div class="auth-foot">
-  <p>{ONE_TIME_CODES_SERVED ? m.noRecovery() : m.recoverHow()}</p>
+  <p>{app ? m.noRecovery() : RECOVERY_CODES_SERVED ? m.noRecoveryPasskey() : m.recoverHow()}</p>
 </div>

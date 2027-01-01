@@ -40,11 +40,14 @@ use sha2::{Digest as _, Sha256};
 use super::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
     Prefix, StorageBackend, StorageError, StoredPart, TargetCondition, UploadedPart, check_caller,
-    check_put_new, check_upload, within_write_timeout,
+    check_put_new, check_put_new_data, check_staged_events, check_upload, within_write_timeout,
 };
 
+mod remove;
 pub mod scratch;
 mod upload;
+
+pub use remove::Removed;
 
 /// The start of a copy's temporary name in the target's folder; `list` skips such names.
 pub const TEMP_PREFIX: &str = ".krishiv-copy-";
@@ -315,6 +318,50 @@ fn walk(
         }
     }
     Ok(())
+}
+
+/// Removes the folder `at` (a key ending in `/`) and all that is in it. As in [`walk`], every folder is opened from
+/// the root without following a link, with an explicit stack, and one past [`MAX_KEY_BYTES`] is refused.
+fn remove_tree(root: &PathBuf, at: &str) -> Result<(), Errno> {
+    // A folder comes twice: first to empty it, then, below its sub-folders on the stack, to remove it.
+    let mut pending = vec![(at.to_owned(), false)];
+    while let Some((at, emptied)) = pending.pop() {
+        let mut parts: Vec<&str> = at.split('/').filter(|p| !p.is_empty()).collect();
+        if emptied {
+            let name = parts.pop().unwrap_or_default();
+            if let Some(above) = open_folder(root, &parts, false)? {
+                unlink(&above, OsStr::new(name), AtFlags::REMOVEDIR)?;
+            }
+            continue;
+        }
+        let Some(dir) = open_folder(root, &parts, false)? else {
+            continue;
+        };
+        pending.push((at.clone(), true));
+        for name in names(&dir)? {
+            let name = OsStr::from_bytes(&name);
+            match file_type(&dir, name)? {
+                Some((FileType::Directory, _)) => {
+                    let sub = format!("{at}{}/", name.to_str().ok_or(Errno::ILSEQ)?);
+                    if sub.len() > MAX_KEY_BYTES {
+                        return Err(Errno::NAMETOOLONG);
+                    }
+                    pending.push((sub, false));
+                }
+                Some(_) => unlink(&dir, name, AtFlags::empty())?,
+                None => {}
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Removes the entry `name` of `dir`; one that is not there is no error.
+fn unlink(dir: &OwnedFd, name: &OsStr, flags: AtFlags) -> Result<(), Errno> {
+    match rustix::fs::unlinkat(dir, name, flags) {
+        Ok(()) | Err(Errno::NOENT) => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 fn list_blocking(root: &PathBuf, prefix: &Prefix) -> Result<Vec<ObjectEntry>, StorageError> {
@@ -875,33 +922,12 @@ async fn blocking<T: Send + 'static>(
         })?
 }
 
-/// The shape of a key [`FolderBackend::put_new_data`] writes: `o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>`,
-/// every segment non-empty, `name` one segment not starting with `.` (so no `.` or `..` and no temporary name).
-/// platformd's `managed::data_key` builds the same shape with UUID segments; change the two together.
-fn check_put_new_data(key: &Prefix) -> Result<(), StorageError> {
-    let parts: Vec<&str> = key.as_str().split('/').collect();
-    let fits = matches!(
-        parts.as_slice(),
-        ["o", org, "w", ws, "c", catalog, "t", table, "data", name]
-            if [org, ws, catalog, table, name].iter().all(|s| !s.is_empty())
-                && !name.starts_with('.')
-    );
-    if fits && !key.is_folder() {
-        Ok(())
-    } else {
-        Err(StorageError::WrongShape {
-            prefix: key.to_string(),
-            expected: "one data file of a catalog table, o/<org>/w/<ws>/c/<catalog>/t/<table>/data/<name>",
-        })
-    }
-}
-
 impl FolderBackend {
     /// Writes `body` at the new key `key`, create-only ([`StorageError::AlreadyExists`] when it is there): the
     /// sample install's copy of one bundle file into a catalog table's `data/` (J6-E2), checked by
-    /// `check_put_new_data`. Folder-only and not on [`StorageBackend`], so no client or compute path reaches it and
-    /// an S3 root has no such write (the sample install on S3 needs its own key). Every component below the root is
-    /// opened with `O_NOFOLLOW`, as for [`StorageBackend::put_new`].
+    /// `check_put_new_data`. Not on [`StorageBackend`], so no client or compute path reaches it; on an S3 root it is
+    /// [`S3Store::put_new_data`](super::s3::S3Store::put_new_data). Every component below the root is opened with
+    /// `O_NOFOLLOW`, as for [`StorageBackend::put_new`].
     ///
     /// # Errors
     /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
@@ -911,20 +937,41 @@ impl FolderBackend {
     }
 
     /// Writes one batch of product-analytics events at the new key `key`, a file directly under
-    /// [`EVENT_STAGING_PREFIX`](crate::EVENT_STAGING_PREFIX), create-only. Folder-only and not on
-    /// [`StorageBackend`], so no client or compute path reaches it.
+    /// [`EVENT_STAGING_PREFIX`](crate::EVENT_STAGING_PREFIX), create-only. Not on [`StorageBackend`], so no client
+    /// or compute path reaches it.
     ///
     /// # Errors
     /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
     pub async fn put_staged_events(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
-        let name = key.as_str().strip_prefix(crate::EVENT_STAGING_PREFIX);
-        if !name.is_some_and(|n| !n.is_empty() && !n.contains('/') && !n.starts_with('.')) {
-            return Err(StorageError::WrongShape {
-                prefix: key.to_string(),
-                expected: "one file of staged events, system/product_events/_staging/<name>",
-            });
-        }
+        check_staged_events(key)?;
         self.write_once(key, body).await
+    }
+
+    /// Writes one chunk of a task log at the new key `key`, create-only ([`StorageError::AlreadyExists`] when it is
+    /// there), as [`S3Store::put_log_chunk`](super::S3Store::put_log_chunk). Not on [`StorageBackend`], so no client
+    /// or compute path reaches it.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for a key of another shape; the store's errors as [`StorageBackend::put_new`].
+    pub async fn put_log_chunk(&self, key: &Prefix, body: Vec<u8>) -> Result<(), StorageError> {
+        super::check_log_chunk(key)?;
+        self.write_once(key, body).await
+    }
+
+    /// Deletes one run's logs, the folder `o/<org>/w/<ws>/v/<volume>/jobs/<run>/` with all that is in it, as
+    /// [`S3Store::remove_run_logs`](super::S3Store::remove_run_logs). A link in it is removed and never followed; a
+    /// missing folder is no error. Not on [`StorageBackend`], so no client or compute path reaches it.
+    ///
+    /// # Errors
+    /// [`StorageError::WrongShape`] for anything but one run's folder; [`StorageError::Io`] when something in it
+    /// cannot be deleted.
+    pub async fn remove_run_logs(&self, folder: &Prefix) -> Result<(), StorageError> {
+        super::check_run_logs(folder)?;
+        let (root, at) = (self.root.clone(), folder.to_string());
+        blocking(folder.as_str(), move || {
+            remove_tree(&root, &at).map_err(errno(&at))
+        })
+        .await
     }
 
     /// A create-only write of a key whose shape the caller has checked.
@@ -1101,6 +1148,16 @@ impl StorageBackend for FolderBackend {
         .await
     }
 
+    /// The folder goes too, with anything else in it; a link in it is removed and never followed.
+    async fn remove_share(&self, folder: &Prefix) -> Result<(), StorageError> {
+        super::check_share_folder(folder)?;
+        let (root, at) = (self.root.clone(), folder.to_string());
+        blocking(folder.as_str(), move || {
+            remove_tree(&root, &at).map_err(errno(&at))
+        })
+        .await
+    }
+
     async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {
         exact(key)?;
         let root = self.root.clone();
@@ -1242,6 +1299,7 @@ impl StorageBackend for FolderBackend {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::storage::{AccessMode, Caller};
 
     /// `make_folder` makes a workspace's folder and its parents, leaves an existing one, refuses an exact key, and
     /// never goes through a symbolic link or a file below the root.
@@ -1370,6 +1428,154 @@ mod tests {
                 .next()
                 .is_none()
         );
+        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn put_log_chunk_writes_only_a_task_logs_chunk_once() -> Result<(), StorageError> {
+        // A test-only scratch folder, created exclusively (0700, failing on an existing name); no security
+        // decision reads it.
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-log-{}", temp_name()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)
+            .map_err(io("root"))?;
+        let store = FolderBackend::new(dir.clone());
+        let key = Prefix::key("o/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000")?;
+        store.put_log_chunk(&key, b"{}\n".to_vec()).await?;
+        assert!(matches!(
+            store.put_log_chunk(&key, b"x".to_vec()).await,
+            Err(StorageError::AlreadyExists { .. })
+        ));
+        assert_eq!(store.read(&key, 16).await?, b"{}\n");
+        for refused in [
+            "o/a/w/b/v/v1/jobs/r1/load/0000000000000000",
+            "o/a/w/b/v/v1/jobs/r1/load/0-1/x/0000000000000000",
+            "o/a/w/b/v/v1/files/r1/load/0-1/0000000000000000",
+            "o/a/w/b/c/c1/jobs/r1/load/0-1/0000000000000000",
+            "x/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000",
+        ] {
+            let k = Prefix::key(refused)?;
+            assert!(
+                matches!(
+                    store.put_log_chunk(&k, Vec::new()).await,
+                    Err(StorageError::WrongShape { .. })
+                ),
+                "{refused}"
+            );
+        }
+        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
+        Ok(())
+    }
+
+    /// A share's pages are written once, read back whole, and removed with their folder; no other share is touched.
+    #[tokio::test]
+    async fn a_share_is_written_once_read_and_removed() -> Result<(), StorageError> {
+        // A test-only scratch folder, created exclusively (0700, failing on an existing name).
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-share-{}", temp_name()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)
+            .map_err(io("root"))?;
+        let store = FolderBackend::new(dir.clone());
+        let request = |share: &str, mode| -> Result<KeyRequest, StorageError> {
+            Ok(KeyRequest {
+                org_id: "a".to_owned(),
+                workspace_id: "b".to_owned(),
+                principal_id: "p".to_owned(),
+                object_id: share.to_owned(),
+                prefix: Prefix::folder(&format!("o/a/w/b/v/v1/shares/{share}"))?,
+                mode,
+                caller: Caller::ResultShare,
+                member_id: None,
+                support_id: "s".to_owned(),
+            })
+        };
+        let page = |share: &str| Prefix::key(&format!("o/a/w/b/v/v1/shares/{share}/page-0.json"));
+        for share in ["s1", "s2"] {
+            let write = request(share, AccessMode::ShareWrite)?;
+            store
+                .put_new(&write, &page(share)?, b"[1]".to_vec())
+                .await?;
+            assert!(matches!(
+                store.put_new(&write, &page(share)?, b"[2]".to_vec()).await,
+                Err(StorageError::AlreadyExists { .. })
+            ));
+        }
+        let read = request("s1", AccessMode::ShareRead)?;
+        assert_eq!(store.read_share(&read, &page("s1")?, 9).await?, b"[1]");
+        assert!(matches!(
+            store.read_share(&read, &page("s2")?, 9).await,
+            Err(StorageError::OutsideKey { .. })
+        ));
+        let shares = Prefix::folder("o/a/w/b/v/v1/shares")?;
+        assert!(matches!(
+            store.remove_share(&shares).await,
+            Err(StorageError::WrongShape { .. })
+        ));
+        for _ in 0..2 {
+            store.remove_share(&read.prefix).await?;
+        }
+        assert!(!dir.join("o/a/w/b/v/v1/shares/s1").exists());
+        assert!(dir.join("o/a/w/b/v/v1/shares/s2/page-0.json").exists());
+        std::fs::remove_dir_all(&dir).map_err(io("root"))?;
+        Ok(())
+    }
+
+    /// The removal of a run's logs takes that run's folder whole, follows no link, and takes no other folder.
+    #[tokio::test]
+    async fn remove_run_logs_takes_one_runs_folder_only() -> Result<(), StorageError> {
+        // A test-only scratch folder, created exclusively (0700, failing on an existing name).
+        // nosemgrep: rust.lang.security.temp-dir.temp-dir
+        let dir = std::env::temp_dir().join(format!("krishiv-unlog-{}", temp_name()));
+        std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+            .create(&dir)
+            .map_err(io("root"))?;
+        let store = FolderBackend::new(dir.clone());
+        let jobs = "o/a/w/b/v/v1/jobs";
+        for chunk in [
+            "r1/load/0-1/0",
+            "r1/load/0-2/0",
+            "r1/send/0-1/0",
+            "r2/load/0-1/0",
+        ] {
+            let key = Prefix::key(&format!("{jobs}/{chunk}"))?;
+            store.put_log_chunk(&key, b"{}\n".to_vec()).await?;
+        }
+        let run = dir.join(jobs).join("r1");
+        std::fs::write(run.join(format!("load/{TEMP_PREFIX}x")), b"half").map_err(io("temp"))?;
+        std::os::unix::fs::symlink(dir.join(jobs).join("r2"), run.join("link"))
+            .map_err(io("link"))?;
+
+        for refused in [
+            "o/a/w/b/v/v1/jobs/",
+            "o/a/w/b/v/v1/",
+            "o/a/w/b/v/v1/files/r1/",
+            "o/a/w/b/c/c1/jobs/r1/",
+            "o/a/w/b/v/v1/jobs/r1/load/",
+        ] {
+            assert!(
+                matches!(
+                    store.remove_run_logs(&Prefix::folder(refused)?).await,
+                    Err(StorageError::WrongShape { .. })
+                ),
+                "{refused}"
+            );
+        }
+        assert!(matches!(
+            store
+                .remove_run_logs(&Prefix::key("o/a/w/b/v/v1/jobs/r1")?)
+                .await,
+            Err(StorageError::WrongShape { .. })
+        ));
+        assert!(run.join("load/0-1/0").exists());
+
+        let folder = Prefix::folder("o/a/w/b/v/v1/jobs/r1/")?;
+        store.remove_run_logs(&folder).await?;
+        assert!(!run.exists());
+        assert!(dir.join(jobs).join("r2/load/0-1/0").exists());
+        store.remove_run_logs(&folder).await?;
         std::fs::remove_dir_all(&dir).map_err(io("root"))?;
         Ok(())
     }

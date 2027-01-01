@@ -28,7 +28,7 @@ use krishiv_platform_identity::token_exchange::JWT_TYPE;
 use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_outbound::{OutboundError, Response};
 use krishiv_platform_testkit::ManualClock;
-use krishiv_platform_types::{OrgId, PersonId, PlatformId as _};
+use krishiv_platform_types::{JobId, OrgId, PersonId, PlatformId as _};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -119,8 +119,38 @@ impl Acme {
         Ok(id)
     }
 
+    /// An empty schema `main.<name>` of Asha's: its id.
+    async fn another_schema(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::now_v7();
+        let mut tx = self
+            .install
+            .db
+            .store
+            .workspace(self.install.org, self.install.workspace)
+            .await?;
+        sqlx::query(
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, $3, $4, $5, $5, $6, $6)",
+        )
+        .bind(self.install.org)
+        .bind(self.install.workspace)
+        .bind(id)
+        .bind(self.catalog)
+        .bind(name)
+        .bind(self.install.person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
     /// A table `main.sales.<name>` of Asha's: its id.
     async fn table(&self, name: &str) -> Result<Uuid, Box<dyn Error>> {
+        self.table_in(self.schema, name).await
+    }
+
+    /// A table `<name>` of Asha's in `schema`: its id.
+    async fn table_in(&self, schema: Uuid, name: &str) -> Result<Uuid, Box<dyn Error>> {
         let id = Uuid::now_v7();
         let mut tx = self
             .install
@@ -136,7 +166,7 @@ impl Acme {
         .bind(self.install.org)
         .bind(self.install.workspace)
         .bind(id)
-        .bind(self.schema)
+        .bind(schema)
         .bind(name)
         .bind(self.install.person)
         .execute(&mut *tx)
@@ -244,6 +274,75 @@ async fn read(acme: &Acme, token: &str, table: Uuid) -> Result<StatusCode, Box<d
     Ok(acme.call(token, Method::GET, &path, None).await?.0)
 }
 
+/// A grant on one job, made through the grants routes, opens that job and no other, and only for its verb.
+#[tokio::test]
+async fn a_grant_on_a_job_opens_that_job() -> Step {
+    let acme = Acme::new().await?;
+    let asha = acme.install.admin.clone();
+    let ravi = acme.person("Ravi").await?;
+    let token = acme.token(ravi).await?;
+    let mut ids = Vec::new();
+    for name in ["shared", "private"] {
+        let body = json!({"name": name, "definition": {
+            "tasks": [{"key": "load", "kind": "sql", "statements": ["SELECT 1"]}]
+        }});
+        let (status, made) = acme.call(&asha, Method::POST, "/jobs", Some(&body)).await?;
+        assert_eq!(status, 201, "{made}");
+        ids.push(made["id"].as_str().ok_or("a job without an id")?.to_owned());
+    }
+    let (status, page) = acme.call(&token, Method::GET, "/jobs", None).await?;
+    assert_eq!(status, 200, "{page}");
+    assert_eq!(page["items"], json!([]), "{page}");
+
+    let wire = PersonId::from_uuid(ravi).to_string();
+    grant(&acme, &asha, &format!("job/{}", ids[0]), "READ", &wire).await?;
+    let (_, page) = acme
+        .call(&token, Method::GET, "/jobs?shared=with_me", None)
+        .await?;
+    let items = page["items"].as_array().ok_or("no items")?;
+    assert_eq!(items.len(), 1, "{page}");
+    assert_eq!(items[0]["name"], "shared", "{page}");
+    let (status, _) = acme
+        .call(&token, Method::GET, "/jobs/private", None)
+        .await?;
+    assert_eq!(status, 404);
+    let (status, _) = acme
+        .call(&token, Method::POST, "/jobs/shared:run", None)
+        .await?;
+    assert_eq!(status, 403);
+    grant(&acme, &asha, &format!("job/{}", ids[0]), "RUN", &wire).await?;
+    let (status, run) = acme
+        .call(&token, Method::POST, "/jobs/shared:run", None)
+        .await?;
+    assert_eq!(status, 202, "{run}");
+
+    // Deleting the job deletes its grants.
+    let id = ids[0].parse::<JobId>()?.as_uuid().to_string();
+    assert!(grants_on(&acme, &id).await? > 0);
+    let (status, gone) = acme
+        .call(&asha, Method::DELETE, "/jobs/shared?cancel_runs=true", None)
+        .await?;
+    assert!(status.is_success(), "{gone}");
+    assert_eq!(grants_on(&acme, &id).await?, 0);
+    acme.stop().await
+}
+
+/// How many grant rows name `object`.
+async fn grants_on(acme: &Acme, object: &str) -> Result<i64, Box<dyn Error>> {
+    let (org, ws) = (acme.install.org, acme.install.workspace);
+    let mut tx = acme.install.db.store.workspace(org, ws).await?;
+    let count = sqlx::query_scalar(
+        "SELECT count(*) FROM grants WHERE org_id = $1 AND workspace_id = $2 AND object_id = $3",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(object)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(count)
+}
+
 #[tokio::test]
 async fn s01_a_tag_is_created() -> Step {
     let acme = Acme::new().await?;
@@ -317,6 +416,32 @@ async fn s03_a_tag_grant_reaches_the_objects() -> Step {
     // Not one without the tag, nor one that has it on a column only.
     assert_eq!(read(&acme, &ravi, untagged).await?, 404);
     assert_eq!(read(&acme, &ravi, by_column).await?, 404);
+    acme.stop().await
+}
+
+/// No step of the journey: `READ` on a container, beside the tags.
+#[tokio::test]
+async fn a_read_grant_on_a_schema_or_catalog_reaches_what_is_added_later() -> Step {
+    let acme = Acme::new().await?;
+    let asha = acme.install.admin.clone();
+    let (ravi_id, ravi) = ravi(&acme, &asha).await?;
+    let hr = acme.another_schema("hr").await?;
+    let orders = acme.table("orders").await?;
+    let payroll = acme.table_in(hr, "payroll").await?;
+    assert_eq!(read(&acme, &ravi, orders).await?, 404);
+
+    let sales = format!("schema/{}", acme.schema);
+    grant(&acme, &asha, &sales, "READ", &ravi_id).await?;
+    let later = acme.table("later").await?;
+    assert_eq!(read(&acme, &ravi, orders).await?, 200);
+    assert_eq!(read(&acme, &ravi, later).await?, 200);
+    // Not a table of another schema, until the catalog of both is granted.
+    assert_eq!(read(&acme, &ravi, payroll).await?, 404);
+    let main = format!("catalog/{}", acme.catalog);
+    grant(&acme, &asha, &main, "READ", &ravi_id).await?;
+    assert_eq!(read(&acme, &ravi, payroll).await?, 200);
+    let bonuses = acme.table_in(hr, "bonuses").await?;
+    assert_eq!(read(&acme, &ravi, bonuses).await?, 200);
     acme.stop().await
 }
 

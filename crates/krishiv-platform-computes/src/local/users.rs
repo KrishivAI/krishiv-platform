@@ -31,7 +31,7 @@ pub const SANDBOX_USERS_FILE: &str = "/etc/krishiv/sandbox-users";
 /// The users file the names are looked up in.
 pub const PASSWD_FILE: &str = "/etc/passwd";
 
-/// Why a range is refused. `platformd` and `krishiv doctor` refuse to start on any of them.
+/// Why a range is refused. `platformd` is to refuse to start on any of them.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RangeError {
     /// The file (or one of its directories) could not be read or is not root's alone.
@@ -168,7 +168,7 @@ impl UserRange {
         self.uids.clone()
     }
 
-    /// The names the file gave, first and last, for messages (`krishiv doctor`, the refusal's text).
+    /// The names the file gave, first and last, for messages (the refusal's text).
     #[must_use]
     pub fn names(&self) -> (&str, &str) {
         (&self.first, &self.last)

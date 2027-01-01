@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform extension points (layer 1). Every extension point is a trait here, with a suite in
+//! Krishiv Data Platform extension points (layer 1). Every extension point is a trait here, with a suite in
 //! `krishiv-platform-ext-tests` that any implementation passes.
 //!
 //! - [`storage`]: the [`StorageBackend`](storage::StorageBackend) trait (key cutting, listing, delete, copy), its
@@ -18,6 +18,6 @@ mod root_key;
 pub mod storage;
 
 pub use event_sink::{
-    EVENT_STAGING_PREFIX, EventSink, EventSinkError, EventWrite, StagingEventSink,
+    EVENT_STAGING_PREFIX, EventSink, EventSinkError, EventStaging, EventWrite, StagingEventSink,
 };
 pub use root_key::{Key32, MAP_AAD_KEY, RootKey, RootKeyError, RootKeyRef, Wrapped, map_aad_value};

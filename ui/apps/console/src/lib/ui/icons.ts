@@ -11,23 +11,8 @@ export const ICONS = {
     ["circle", { cx: "11", cy: "11", r: "7" }],
     ["path", { d: "M20 20l-3.5-3.5" }],
   ],
+  pause: [["path", { d: "M9 6v12M15 6v12" }]],
   plus: [["path", { d: "M12 5v14M5 12h14" }]],
-  help: [
-    ["circle", { cx: "12", cy: "12", r: "9" }],
-    ["path", { d: "M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.2v.1" }],
-  ],
-  sun: [
-    ["circle", { cx: "12", cy: "12", r: "4" }],
-    [
-      "path",
-      { d: "M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" },
-    ],
-  ],
-  moon: [["path", { d: "M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z" }]],
-  monitor: [
-    ["rect", { x: "3", y: "4", width: "18", height: "12", rx: "2" }],
-    ["path", { d: "M8 20h8M12 16v4" }],
-  ],
   cd: [["path", { d: "M6 9l6 6 6-6" }]],
   cr: [["path", { d: "M9 6l6 6-6 6" }]],
   dash: [
@@ -126,6 +111,9 @@ export const ICONS = {
   refresh: [["path", { d: "M20 11a8 8 0 0 0-14.6-4.5M4 4v4h4M4 13a8 8 0 0 0 14.6 4.5M20 20v-4h-4" }]],
   // Drawn for the notebook page on the same grid: a "more" menu and a cell's "clear output".
   more: [["path", { d: "M5 12h.01M12 12h.01M19 12h.01", "stroke-width": "3" }]],
+  /* Six dots: what can be dragged. */
+  dots: [["path", { d: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01", "stroke-width": "3" }]],
+  up: [["path", { d: "M6 15l6-6 6 6" }]],
   erase: [["path", { d: "M8 20h12M5.5 14.5l8-8 5 5-6.5 6.5H9.5z" }]],
 } as const satisfies Record<string, readonly IconElement[]>;
 

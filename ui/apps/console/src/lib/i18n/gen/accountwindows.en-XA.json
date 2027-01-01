@@ -1,0 +1,37 @@
+{
+  "tokenFor": "[Tökéñ för {name} ·····]",
+  "replaceTitle": "[Répláçé thé tökéñ {name} ········]",
+  "replaceBody": "[Yöü gét á ñéw tökéñ thát çáñ dö thé šámé. Thé öld öñé kéépš wörkîñg üñtîl ýöü rémövé ît. ··································]",
+  "tokenName": "[Ñámé ·]",
+  "tokenNameHelp": "[Whéré ýöü wîll üšé ît. ·······]",
+  "canDo": "[Whát ît çáñ dö ····]",
+  "canDoRead": "[Réád öñlý ··]",
+  "canDoRun": "[Réád áñd rüñ jöbš ·····]",
+  "canDoWrite": "[Évérýthîñg îtš rölé állöwš ·········]",
+  "worksFor": "[Wörkš för ··]",
+  "days": {
+    "one": "[{count} dáý ···]",
+    "other": "[{count} dáýš ···]"
+  },
+  "longest": "[Åš löñg áš pöššîblé ······]",
+  "longestLine": {
+    "one": "[Å tökéñ wörkš för át möšt {count} dáý. ··············]",
+    "other": "[Å tökéñ wörkš för át möšt {count} dáýš. ··············]"
+  },
+  "worksWhere": "[Wörkš îñ ··]",
+  "everywhere": "[Évérýwhéré ît háš á rölé ········]",
+  "create": "[Çréáté ·]",
+  "tokenFailed": "[Thé tökéñ wáš ñöt çréátéd ········]",
+  "copyNow": "[Çöpý ît ñöw. Ît îš šhöwñ öñlý öñçé. ············]",
+  "keep": "[Ît wörkš üñtîl {date}. Kéép ît whéré ýöür prögrám kéépš îtš páššwördš. ··························]",
+  "keepAlways": "[Kéép ît whéré ýöür prögrám kéépš îtš páššwördš. ·················]",
+  "oldWorks": "[Thé öld tökéñ štîll wörkš. Rémövé ît öñçé ýöür prögrám üšéš thîš öñé. ··························]",
+  "done": "[Döñé ·]",
+  "connectTitle": "[Çöññéçt {name} ····]",
+  "connectTo": "[Çöññéçt tö ··]",
+  "connectFailed": "[Ît wáš ñöt çöññéçtéd ······]",
+  "connectedTitle": "[{name} îš çöññéçtéd ······]",
+  "moreChoices": "[Möré çhöîçéš ···]",
+  "accepts": "[Whát ît áççéptš ····]",
+  "acceptsFrom": "[Fröm {issuer} ····]"
+}

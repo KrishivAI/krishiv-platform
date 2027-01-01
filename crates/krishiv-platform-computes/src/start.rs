@@ -138,7 +138,7 @@ pub enum AskError {
     /// No such compute in this workspace (or it has no claim row), or, for a stop, it is deleted.
     #[error("no such compute")]
     NotFound,
-    /// A `:restart` of a compute that should not run.
+    /// A `:restart` of a compute that should not run, or a statement that is not to start one.
     #[error("{STOPPED}")]
     NotRunning,
     /// The queue of starts is full (K2.2): the system's refusal, not a cause of the compute's.
@@ -186,6 +186,35 @@ pub async fn wake_next(
         wake(&mut tx, key).await?;
         tx.commit().await?;
     }
+    Ok(())
+}
+
+/// Writes the compute event of a stop that a request asks for, before the row says so: only a compute that was to
+/// run gets one. The caller holds the claim row, which serializes the event numbers. The alert rules read these
+/// events (`compute_stopped`).
+pub(crate) async fn stop_event(
+    tx: &mut sqlx::PgConnection,
+    k: &ComputeKey,
+    reason: StopReason,
+    message: &str,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, seq, reason, message, \
+             actor, at) \
+         SELECT c.org_id, c.workspace_id, $4, c.id, c.name, \
+             (SELECT coalesce(max(seq), 0) + 1 FROM compute_events e \
+              WHERE e.org_id = $1 AND e.workspace_id = $2 AND e.compute_id = $3), \
+             $5, $6, 'platform', statement_timestamp() \
+         FROM computes c WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3 AND c.desired_state = 'running'",
+    )
+    .bind(k.org_id)
+    .bind(k.workspace_id)
+    .bind(k.compute_id)
+    .bind(uuid::Uuid::now_v7())
+    .bind(reason.as_str())
+    .bind(message)
+    .execute(&mut *tx)
+    .await?;
     Ok(())
 }
 
@@ -655,6 +684,7 @@ pub async fn ask_stop_in(
         stop_reason: Some(StopReason::Spec),
         ..causes_of(outside, &row)
     };
+    stop_event(&mut *tx, key, StopReason::Spec, "a stop was asked for").await?;
     sqlx::query!(
         "UPDATE computes SET desired_state = 'stopped', stop_reason = 'Spec', start_refusal = $4, \
              generation = generation + 1, updated_at = now() \

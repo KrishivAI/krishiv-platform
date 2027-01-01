@@ -13,6 +13,7 @@
 <script lang="ts">
   import "#lib/notebooks/notebook.css";
   import { onDestroy, tick, untrack } from "svelte";
+  import { resolve } from "$app/paths";
   import { createQuery } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import ComputePicker from "#lib/computes/ComputePicker.svelte";
@@ -20,7 +21,9 @@
   import Dropdown from "#lib/frame/Dropdown.svelte";
   import { price } from "#lib/computes/model.ts";
   import { pickCompute } from "#lib/computes/picker.ts";
-  import { computeSizesQuery, defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
@@ -89,10 +92,12 @@
   } from "#lib/notebooks/sqlstore.ts";
   import Empty from "#lib/states/Empty.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
+  import { leavesSession } from "#lib/session-over.ts";
   import Refused from "#lib/requests/Refused.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const props: { ws: string; file: string } = $props();
   // Fixed for this page's life: a save or a release that ends after the person left is still this notebook's.
@@ -754,7 +759,7 @@
 
   /** Closing the tab with edits not written yet: the browser asks first, and the save starts meanwhile. */
   function beforeUnload(e: BeforeUnloadEvent): void {
-    if (!saver || saver.stopped || saver.state.kind === "saved") return;
+    if (!saver || saver.stopped || saver.state.kind === "saved" || leavesSession(null)) return;
     e.preventDefault();
     void saver.flush();
   }
@@ -790,25 +795,23 @@
 
 <svelte:window onbeforeunload={beforeUnload} onpagehide={leave} onpageshow={shownAgain} />
 <svelte:head>
-  <title>{title} · {ws} · {frame.productName()}</title>
+  <title>{title} · {inWorkspace(ws)}{frame.productName()}</title>
 </svelte:head>
-<div class="k-page nb-page">
+<div class="k-page">
   {#if loading && !nb}
     <h1 class="sr-only">{m.loading()}</h1>
     <Loading lines={6} />
   {:else if offer}
     <Refused {ws} {offer} />
   {:else if notFound}
-    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" />
+    <Empty title={m.notFoundTitle()} body={m.notFoundBody()} icon="search" heading={1}>
+      {#snippet actions()}<a class="k-btn" href={resolve("/")}>{frame.home()}</a>{/snippet}
+    </Empty>
   {:else if openError !== undefined}
     <h1 class="sr-only">{m.title()}</h1>
     <ErrorState read title={m.openFailed()} error={openError} onRetry={() => void open()} />
   {:else if nb && meta}
-    <div class="k-page-head nb-head">
-      <div>
-        <h1>{title}</h1>
-        <p class="nb-where">{m.inVolume({ path: meta.path, volume: meta.volume })}</p>
-      </div>
+    {#snippet saved()}
       {#if editable || saveState.kind !== "saved"}
         <span class="nb-saved" role="status" aria-live="polite">
           {#if saveState.kind === "saved"}
@@ -822,7 +825,8 @@
           {/if}
         </span>
       {/if}
-    </div>
+    {/snippet}
+    <PageHead {title} lead={m.inVolume({ path: meta.path, volume: meta.volume })} badge={saved} />
 
     {#if saveState.kind === "changed"}
       <div class="k-callout k-callout--warn nb-alert" role="alert">
@@ -944,61 +948,63 @@
           {#if cost}<span class="nb-cost hide-phone">{m.priceLine({ price: cost })}</span>{/if}
           {#if py && (py.kernel || nb.cells.some((c) => c.kind === "python"))}<KernelBar kernel={py} />{/if}
         {/if}
-        {#if editable}
-          <span class="nb-add">
-            <span class="nb-add-label">{m.addCell()}</span>
-            <button type="button" class="k-btn" onclick={() => add("sql")}>{m.addSql()}</button>
-            <button type="button" class="k-btn" onclick={() => add("python")}>{m.addPython()}</button>
-            <button type="button" class="k-btn" onclick={() => add("markdown")}>{m.addMarkdown()}</button>
-          </span>
-        {/if}
-        <Dropdown label={m.more()}>
-          {#snippet button()}<Icon name="more" small />{/snippet}
-          {#snippet items(close)}
-            <button
-              type="button"
-              role="menuitem"
-              onclick={() => {
-                close();
-                void clearOut();
-              }}
-            >
-              {m.clearAll()}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onclick={() => {
-                close();
-                void downloadMine();
-              }}
-            >
-              {m.downloadMine()}
-            </button>
-            <button
-              type="button"
-              role="menuitem"
-              onclick={() => {
-                close();
-                versionsOpen = true;
-              }}
-            >
-              {m.versions()}
-            </button>
-            {#if place}
+        <div class="nb-tools">
+          {#if editable}
+            <span class="nb-add">
+              <span class="nb-add-label">{m.addCell()}</span>
+              <button type="button" class="k-btn" onclick={() => add("sql")}>{m.addSql()}</button>
+              <button type="button" class="k-btn" onclick={() => add("python")}>{m.addPython()}</button>
+              <button type="button" class="k-btn" onclick={() => add("markdown")}>{m.addMarkdown()}</button>
+            </span>
+          {/if}
+          <Dropdown label={m.more()}>
+            {#snippet button()}<Icon name="more" small />{/snippet}
+            {#snippet items(close)}
               <button
                 type="button"
                 role="menuitem"
                 onclick={() => {
                   close();
-                  gitOpen = true;
+                  void clearOut();
                 }}
               >
-                {m.git()}
+                {m.clearAll()}
               </button>
-            {/if}
-          {/snippet}
-        </Dropdown>
+              <button
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  void downloadMine();
+                }}
+              >
+                {m.downloadMine()}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  versionsOpen = true;
+                }}
+              >
+                {m.versions()}
+              </button>
+              {#if place}
+                <button
+                  type="button"
+                  role="menuitem"
+                  onclick={() => {
+                    close();
+                    gitOpen = true;
+                  }}
+                >
+                  {m.git()}
+                </button>
+              {/if}
+            {/snippet}
+          </Dropdown>
+        </div>
       </div>
       {#if moveFailed}
         <p class="k-callout k-callout--warn nb-note" role="alert">

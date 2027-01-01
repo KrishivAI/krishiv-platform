@@ -157,6 +157,8 @@ const BUDGET: &[AuditField] = &[
     plain("forecast"),
     plain("anomaly"),
     plain("destination_ids"),
+    plain("on_exceeded"),
+    plain("include_jobs"),
 ];
 
 /// The change of a name.
@@ -167,8 +169,18 @@ const NAME: &[AuditField] = &[AuditField {
 
 /// The change of a quota.
 const QUOTA: &[AuditField] = &[plain("compute_vcpus")];
+const WORKSPACE_QUOTA: &[AuditField] = &[plain("limit")];
 /// What a person may change of a job; a new definition is a version, in the record's details.
-const JOB: &[AuditField] = &[plain("name"), plain("run_as")];
+const JOB: &[AuditField] = &[
+    plain("name"),
+    plain("run_as"),
+    plain("owner_team_id"),
+    plain("cost_tags"),
+];
+/// What the costs of a new job are charged to.
+const NEW_JOB: &[AuditField] = &[plain("owner_team_id"), plain("cost_tags")];
+/// What a person may change of a pipeline; `files_version` is the number of the version its files are in.
+const PIPELINE: &[AuditField] = &[plain("name"), plain("description"), plain("files_version")];
 
 /// What a person may change of a compute.
 const COMPUTE: &[AuditField] = &[
@@ -196,6 +208,21 @@ const WEBHOOK: &[AuditField] = &[
     plain("owner"),
 ];
 
+/// What may change of a connection: its name, its options as JSON text, and the ids of its secrets by slot. The
+/// values of the secrets are nowhere in a connection.
+const CONNECTION: &[AuditField] = &[plain("name"), plain("options"), plain("secret_refs")];
+
+/// What may change of a storage credential: its name and the cloud identity it names, as JSON text (never a key).
+const STORAGE_CREDENTIAL: &[AuditField] = &[plain("name"), plain("identity")];
+
+/// What may change of an external location.
+const EXTERNAL_LOCATION: &[AuditField] = &[
+    plain("name"),
+    plain("url"),
+    plain("credential_id"),
+    plain("read_only"),
+];
+
 /// What a workspace admin may change of a context item. That its text changed is a detail: the record does not repeat
 /// the text.
 const CONTEXT_ITEM: &[AuditField] = &[
@@ -213,6 +240,15 @@ const ALERT_RULE: &[AuditField] = &[
     plain("for_seconds"),
     plain("enabled"),
     plain("destinations"),
+];
+
+/// What a change of the backup schedule may say.
+const BACKUP_SCHEDULE: &[AuditField] = &[
+    plain("enabled"),
+    plain("cron"),
+    plain("timezone"),
+    plain("keep"),
+    plain("target"),
 ];
 
 /// What a change of a feature flag may say.
@@ -235,6 +271,9 @@ const COMPUTE_POLICY: &[AuditField] = &[
     plain("max_computes"),
     plain("profiles_allowed"),
 ];
+
+/// The mode, and an entry a change added, removed or relabelled.
+const NETWORK_ALLOWLIST: &[AuditField] = &[plain("mode"), plain("entries")];
 
 /// The change of an agent's limits.
 const AGENT_LIMITS: &[AuditField] = &[
@@ -283,6 +322,15 @@ const fn plain(name: &'static str) -> AuditField {
         secret: false,
     }
 }
+
+/// The change of a workspace's or a table's maintenance settings.
+const MAINTENANCE: &[AuditField] = &[
+    plain("expiry_enabled"),
+    plain("expiry_keep_days"),
+    plain("expiry_keep_last"),
+    plain("orphans_enabled"),
+    plain("orphans_older_than_days"),
+];
 
 /// The change of a retention period.
 const RETENTION_DAYS: &[AuditField] = &[AuditField {
@@ -338,13 +386,17 @@ const fn starting(
 
 /// The registry, in order of [`AuditAction::action`]. An action with no operation is made by the platform itself (a
 /// background task, a start-up step or a command on the machine) or by a route outside the API's route table: the
-/// Iceberg REST catalog's table creates and registers (`object.create`, `object.register`) and `table.*`. Its drops,
-/// renames and namespace writes share the actions of the REST API's routes (`object.drop`, `object.rename`,
-/// `schema.*`). The token route (`issue_cli_token`) makes `token.issue` for the device grant and `token.exchange` for
-/// the token-exchange grant; a route names one action, so `token.exchange` names no operation.
+/// Iceberg REST catalog's creates and registers (`object.create`, `object.register`), `table.commit`, `table.read` and
+/// `view.read`. Its drops, renames, view replaces and namespace writes share the actions of the REST API's routes
+/// (`object.drop`, `object.rename`, `object.update`, `schema.*`). The token route
+/// (`issue_cli_token`) makes `token.issue` for the device grant and `token.exchange` for the token-exchange grant; a
+/// route names one action, so `token.exchange` names no operation.
 pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("access.deny", &[]),
     action("access.explain", &["explain_access"]),
+    action("access_request.approve", &["approve_access_request"]),
+    action("access_request.create", &["create_access_request"]),
+    action("access_request.decline", &["decline_access_request"]),
     action("agent.create", &["create_agent"]),
     action("agent.delete", &["delete_agent"]),
     action("agent.resume", &["resume_agent"]),
@@ -379,12 +431,24 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             "audit.search",
             &[
                 "get_audit_record",
+                "get_install_audit_record",
                 "get_org_audit_record",
                 "search_audit",
+                "search_install_audit",
                 "search_org_audit",
             ],
         )
     },
+    action("backfill.cancel", &["cancel_backfill"]),
+    action("backup.create", &["create_backup"]),
+    action("backup.expire", &[]),
+    action("backup.finish", &[]),
+    action("backup.restore", &[]),
+    changing(
+        "backup_schedule.update",
+        &["update_backup_schedule"],
+        BACKUP_SCHEDULE,
+    ),
     action("branch.create", &["create_branch"]),
     action("branch.discard", &["discard_branch"]),
     changing("budget.create", &["create_budget"], BUDGET),
@@ -395,17 +459,34 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("catalog.purge", &["purge_catalog"]),
     action("catalog.undrop", &["undrop_catalog"]),
     action("catalog.update", &["patch_catalog"]),
+    action("cdc_slot.unwatch", &["unwatch_cdc_slot"]),
+    action("cdc_slot.watch", &["watch_cdc_slot"]),
     action("certification.remove", &["remove_certification"]),
     action("certification.set", &["set_certification"]),
     action("client.consent", &["decide_client_consent"]),
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
+    action(
+        "compute.report_token_create",
+        &["create_compute_report_token"],
+    ),
+    action(
+        "compute.report_token_revoke",
+        &["revoke_compute_report_token"],
+    ),
     starting("compute.resize", &["resize_compute"], "compute.resize"),
     starting("compute.restart", &["restart_compute"], "compute.restart"),
     AuditAction {
         records: AuditRecords::DeniedOnly,
-        ..action("compute.run", &["run_statement", "check_compute_access"])
+        ..action(
+            "compute.run",
+            &[
+                "run_statement",
+                "check_compute_access",
+                "renew_session_grant",
+            ],
+        )
     },
     action("compute.session_close", &["close_compute_session"]),
     starting("compute.start", &["start_compute"], "compute.start"),
@@ -426,6 +507,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         &["update_compute_policy"],
         COMPUTE_POLICY,
     ),
+    action("connection.create", &["create_connection"]),
+    action("connection.delete", &["delete_connection"]),
+    changing("connection.update", &["update_connection"], CONNECTION),
     action("context_item.create", &["create_context_item"]),
     action("context_item.delete", &["delete_context_item"]),
     changing(
@@ -454,11 +538,18 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("dashboard.restore", &["restore_dashboard"]),
     action("dashboard.run", &["run_dashboard"]),
     action("dashboard.update", &["update_dashboard"]),
+    action("external_location.create", &["create_external_location"]),
+    action("external_location.delete", &["delete_external_location"]),
+    changing(
+        "external_location.update",
+        &["update_external_location"],
+        EXTERNAL_LOCATION,
+    ),
     action("file.commit", &["complete_file_upload"]),
     action("file.delete", &["delete_file"]),
     AuditAction {
         audited_read: true,
-        ..action("file.download", &["read_file"])
+        ..action("file.download", &["read_file", "authorize_notebook_file"])
     },
     action("file.move", &["move_file"]),
     action("file.restore", &["restore_file"]),
@@ -468,11 +559,25 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("flag.update", &["update_flag"], FLAG),
     changing("flag_rule.delete", &["delete_flag_rule"], FLAG),
     changing("flag_rule.set", &["set_flag_rule"], FLAG),
+    action("git.abort_merge", &["abort_git_merge"]),
+    action("git.checkout", &["checkout_git_branch"]),
+    action("git.clone", &["create_git_copy"]),
+    action("git.commit", &["commit_git_copy"]),
+    action("git.delete", &["delete_git_copy"]),
+    action("git.discard", &["discard_git_changes"]),
+    action("git.pull", &["pull_git_copy"]),
+    action("git.push", &["push_git_copy"]),
+    action("git.resolve", &["resolve_git_conflict"]),
     each("grant.create", &["add_grants"]),
     each("grant.delete", &["remove_grants"]),
     action("install_authority.create", &[]),
-    action("job.create", &["create_job"]),
+    action("job.backfill", &["backfill_job"]),
+    changing("job.create", &["create_job"], NEW_JOB),
     action("job.delete", &["delete_job"]),
+    AuditAction {
+        audited_read: true,
+        ..action("job.output.read", &["get_task_output"])
+    },
     action("job.pause", &["pause_job"]),
     action("job.resume", &["resume_job"]),
     action("job.run", &["run_job"]),
@@ -484,6 +589,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("mcp_statement.run", &["mcp_run_statement"]),
     action("mcp_token.issue", &["issue_mcp_token"]),
     action("me.update", &["update_me"]),
+    changing(
+        "network.allowlist.update",
+        &["put_network_allowlist"],
+        NETWORK_ALLOWLIST,
+    ),
     action("network.connection.refused", &[]),
     action("notebook_session.create", &["create_notebook_session"]),
     action("notebook_session.delete", &["delete_notebook_session"]),
@@ -492,7 +602,8 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "notebook_session.switch_compute",
         &["switch_notebook_compute"],
     ),
-    action("object.create", &[]),
+    action("notice.dismiss", &["dismiss_my_notice"]),
+    action("object.create", &["create_volume"]),
     action("object.drop", &["drop_object"]),
     action("object.purge", &["purge_object"]),
     action("object.register", &[]),
@@ -506,6 +617,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     changing("operation.cancel", &["cancel_operation"], STATE),
     each("org_grant.create", &["add_org_grants"]),
     each("org_grant.delete", &["remove_org_grants"]),
+    action("org_mail.delete", &["delete_org_mail"]),
+    action("org_mail.set", &["set_org_mail"]),
+    action("org_mail.test", &["test_org_mail"]),
     changing("org_operation.cancel", &["cancel_org_operation"], STATE),
     action("org_role_binding.set", &["set_org_role_binding"]),
     action("org_setting.set", &["set_org_setting"]),
@@ -523,9 +637,34 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("person.reactivate", &["reactivate_person"]),
     action("person.reinvite", &["reinvite_person"]),
     action("person.reset_credentials", &["reset_person_credentials"]),
+    action("person.reset_second_step", &["reset_person_second_step"]),
     action("person.update", &["update_person"]),
+    action("pipeline.confirm_stopped", &[]),
+    action("pipeline.create", &["create_pipeline"]),
+    action("pipeline.delete", &["delete_pipeline"]),
+    action(
+        "pipeline.deploy",
+        &["deploy_pipeline", "resume_pipeline_deploy"],
+    ),
+    action("pipeline.pause", &["pause_pipeline"]),
+    action("pipeline.resume", &["resume_pipeline"]),
+    action("pipeline.run", &["run_pipeline"]),
+    action("pipeline.stop", &["stop_pipeline"]),
+    action("pipeline.undelete", &["undelete_pipeline"]),
+    changing(
+        "pipeline.update",
+        &["set_pipeline_triggers", "update_pipeline"],
+        PIPELINE,
+    ),
+    action("pipeline.validate", &["validate_pipeline"]),
     action("policy.create", &["create_tag_policy"]),
     action("policy.delete", &["delete_tag_policy"]),
+    action("program_secret.remove", &[]),
+    action("program_secret.set", &[]),
+    // Written by the apply loop, which no request starts.
+    action("project_deployment.apply_resource", &[]),
+    action("project_deployment.cancel", &["cancel_project_deployment"]),
+    action("project_deployment.create", &["create_project_deployment"]),
     AuditAction {
         audited_read: true,
         ..action(
@@ -533,6 +672,9 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
             &["get_project_deployment_bundle"],
         )
     },
+    action("project_deployment.end", &[]),
+    // Written beside the record of an upload, a plan or a deploy that took the files, so no operation makes it.
+    action("project_deployment.lose_files", &[]),
     action("project_target.create", &["plan_project_deployment"]),
     action("project_target_name.create", &[]),
     action("proposal.accept", &["accept_proposal"]),
@@ -540,8 +682,21 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("proposal.expire", &[]),
     action("proposal.reject", &["reject_proposal"]),
     action("proposal.withdraw", &["withdraw_proposal"]),
+    action("purge.release", &[]),
     action("query.cancel", &["cancel_statement"]),
+    changing("quota.set", &["set_workspace_quota"], WORKSPACE_QUOTA),
     action("records.partition_drop", &[]),
+    AuditAction {
+        audited_read: true,
+        ..action("result.download", &["get_statement_result"])
+    },
+    action("result_share.create", &["create_result_share"]),
+    action("result_share.end", &["end_result_share"]),
+    AuditAction {
+        audited_read: true,
+        ..action("result_share.read", &["read_result_share"])
+    },
+    action("result_share.update", &["change_result_share"]),
     action("retention.apply", &[]),
     changing("retention.delete", &[], RETENTION_DAYS),
     changing("retention.update", &[], RETENTION_DAYS),
@@ -549,6 +704,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("run.cancel", &["cancel_run"]),
     action("run.repair", &["repair_run"]),
     starting("sample.install", &["install_samples"], "sample.install"),
+    starting("sandbox.stop", &["stop_sandbox"], "sandbox.stop"),
     action("saved_query.create", &["create_saved_query"]),
     action("saved_query.delete", &["delete_saved_query"]),
     action("saved_query.restore", &["restore_saved_query"]),
@@ -590,7 +746,20 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         ],
     ),
     action("session.sign_out", &["sign_out"]),
+    action("storage_credential.create", &["create_storage_credential"]),
+    action("storage_credential.delete", &["delete_storage_credential"]),
+    changing(
+        "storage_credential.update",
+        &["update_storage_credential"],
+        STORAGE_CREDENTIAL,
+    ),
     action("table.commit", &[]),
+    starting("table.load", &["load_table"], "table.load"),
+    changing(
+        "table.maintenance.update",
+        &["set_table_maintenance"],
+        MAINTENANCE,
+    ),
     AuditAction {
         records: AuditRecords::DeniedOnly,
         ..action("table.read", &[])
@@ -622,10 +791,19 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("token.device_approve", &["approve_device_request"]),
     action("token.device_deny", &["deny_device_request"]),
     action("token.exchange", &[]),
+    action("token.gateway", &["create_gateway_token"]),
     action("token.issue", &["issue_cli_token"]),
     action("token.statement", &["create_statement_token"]),
     action("trust_rule.create", &["create_trust_rule"]),
     action("trust_rule.delete", &["delete_trust_rule"]),
+    AuditAction {
+        records: AuditRecords::DeniedOnly,
+        ..action("view.read", &[])
+    },
+    AuditAction {
+        records: AuditRecords::DeniedOnly,
+        ..action("volume.credentials", &["get_volume_credentials"])
+    },
     changing("webhook.create", &["create_webhook"], WEBHOOK),
     action("webhook.delete", &["delete_webhook"]),
     changing("webhook.update", &["update_webhook"], WEBHOOK),
@@ -635,6 +813,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         "workspace.create",
     ),
     action("workspace.delete", &["delete_workspace"]),
+    changing(
+        "workspace.maintenance.update",
+        &["set_workspace_maintenance"],
+        MAINTENANCE,
+    ),
     action("workspace.member_add", &["add_member"]),
     action("workspace.member_remove", &["remove_member"]),
     changing("workspace.rename", &["update_workspace"], NAME),
@@ -759,7 +942,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 7);
+        assert_eq!(starts, 9);
     }
 
     #[test]

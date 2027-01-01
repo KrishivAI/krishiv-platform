@@ -43,9 +43,11 @@ pub enum StorageError {
         /// The backend's key mode.
         key_mode: KeyMode,
     },
-    /// A client key asked above volume roots or inside a volume's `.staging/` or `.versions/`
+    /// A client key asked above volume roots, inside a volume's `.staging/` or `.versions/`, or in the backups' folder
     /// ([`super::check_caller`]).
-    #[error("a {mode:?} key on {prefix:?} would reach volumes' .staging/ or .versions/ folders")]
+    #[error(
+        "a {mode:?} key on {prefix:?} would reach a folder only the platform uses (volumes' .staging/ and .versions/, backups)"
+    )]
     ReservedPrefix {
         /// The prefix asked for.
         prefix: String,
@@ -148,6 +150,12 @@ pub enum StorageError {
         /// The key.
         key: String,
     },
+    /// A write's key was not cut within [`WRITE_TIMEOUT`](super::WRITE_TIMEOUT), so nothing was sent to the store.
+    #[error("no key for the storage write of {key:?} was cut in time, so nothing was written")]
+    KeyTimeout {
+        /// The key of the object.
+        key: String,
+    },
     /// A request could not be signed.
     #[error("signing a storage request failed: {reason}")]
     Signing {
@@ -199,6 +207,15 @@ pub enum StorageError {
         len: usize,
         /// The limit.
         max: usize,
+    },
+    /// The path holds `*`, `?` or `${`, which MinIO's policies read as a pattern and have no escape for: a key for it
+    /// would reach other paths.
+    #[error(
+        "no key can be cut for {prefix:?}: the store's policies read `*`, `?` and `${{` as a pattern"
+    )]
+    PatternInPath {
+        /// The prefix the key was asked for.
+        prefix: String,
     },
     /// STS refused the session policy as too large once packed with the session tags
     /// (`PackedPolicyTooLarge`): a refusal like [`StorageError::PolicyTooLarge`], not retried.

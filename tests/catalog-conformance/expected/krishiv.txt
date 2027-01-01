@@ -16,3 +16,4 @@ renameTable
 createTable
 loadTable
 updateTable
+commitTransaction

@@ -13,17 +13,21 @@
 use std::collections::BTreeSet;
 
 use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::audited::record_operation_end;
+use krishiv_platform_api::operation::{self, Outcome, Scope};
 use krishiv_platform_api::sandboxes::{
-    CreateSandbox, SandboxKey, SandboxOwner, SandboxProblem, StopReason,
+    CreateSandbox, RequestedBy, SandboxKey, SandboxOwner, SandboxProblem, StopReason,
 };
 use krishiv_platform_sandbox_backend::{Profile, SandboxRef};
 use krishiv_platform_store::records::audit::{
-    AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable, write_held_record,
-    write_record,
+    AuditRecord, Object, Outcome as AuditOutcome, Party, PrincipalKind, RecordTable,
+    write_held_record, write_record,
 };
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError, TenantTx};
-use krishiv_platform_types::{ComputeId, OrgId, PlatformId, SandboxId, WorkspaceId};
-use krishiv_sandbox_protocol::End;
+use krishiv_platform_types::{
+    ApiError, ComputeId, ErrorCode, OperationId, OrgId, PlatformId, SandboxId, WorkspaceId,
+};
+use krishiv_sandbox_protocol::{End, FileName};
 use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -92,13 +96,13 @@ pub async fn insert(
         r#"INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, compute_id,
                cpu_millis, memory_bytes, disk_bytes, network_policy, state_since, lease_until, last_activity_at,
                idle_limit_s, hard_limit_at, hard_limit_is_deadline, check_at, claim_owner, claim_until, claim_epoch,
-               created_at, updated_at)
+               created_at, updated_at, results)
            VALUES ($1, $2, $3, $4, $5, $6::text::jsonb, $7, $8, $9, $10, $11::text::jsonb,
                to_timestamp($12::bigint / 1000000.0), to_timestamp($13::bigint / 1000000.0),
                to_timestamp($12::bigint / 1000000.0), $14, to_timestamp($15::bigint / 1000000.0), $16,
                to_timestamp($12::bigint / 1000000.0), $17,
                to_timestamp(($12::bigint + $18::bigint) / 1000000.0), 1,
-               to_timestamp($12::bigint / 1000000.0), to_timestamp($12::bigint / 1000000.0))
+               to_timestamp($12::bigint / 1000000.0), to_timestamp($12::bigint / 1000000.0), $19::text::jsonb)
            ON CONFLICT DO NOTHING"#,
         key.org.as_uuid(),
         key.workspace.as_uuid(),
@@ -118,6 +122,7 @@ pub async fn insert(
         new.deadline,
         new.manager,
         micros(CLAIM)?,
+        row::results(&request.results).to_string(),
     )
     .execute(&mut *tx)
     .await?
@@ -141,7 +146,7 @@ pub async fn insert(
         Uuid::now_v7(),
         RecordTable::Workspace,
         "sandbox.create",
-        Outcome::Allowed,
+        AuditOutcome::Allowed,
     );
     record.principal = Some(Party {
         id: &owner_id,
@@ -253,6 +258,26 @@ pub async fn stop(
     now: Timestamp,
 ) -> Result<Changed, StoreError> {
     let mut tx = tenant(store, key).await?;
+    let stopped = stop_in(&mut tx, key, reason, now).await?;
+    if stopped {
+        let id = key.id.to_string();
+        let details = [("reason", row::stop_word(reason))];
+        write_record(&mut tx, &stop_record(&id, &details)).await?;
+    }
+    changed(tx, key, u64::from(stopped)).await
+}
+
+/// Writes that the sandbox is to end, in the caller's transaction, which also writes the audit record. `false`: it
+/// is ending or has ended, and stays as it is.
+///
+/// # Errors
+/// [`StoreError::Database`].
+pub async fn stop_in(
+    tx: &mut PgConnection,
+    key: &SandboxKey,
+    reason: StopReason,
+    now: Timestamp,
+) -> Result<bool, StoreError> {
     let written = sqlx::query!(
         "UPDATE sandboxes SET state = 'stopping', stop_reason = $4,
              state_since = to_timestamp($5::bigint / 1000000.0), check_at = to_timestamp($5::bigint / 1000000.0),
@@ -264,15 +289,94 @@ pub async fn stop(
         row::stop_word(reason),
         now.as_microsecond(),
     )
-    .execute(&mut *tx)
+    .execute(tx)
+    .await?
+    .rows_affected();
+    Ok(written == 1)
+}
+
+/// Locks the sandbox's row in the caller's transaction and reads it. `None`: there is no such sandbox.
+///
+/// # Errors
+/// [`StoreError`].
+pub async fn lock(tx: &mut PgConnection, key: &SandboxKey) -> Result<Option<Row>, StoreError> {
+    sqlx::query!(
+        "SELECT id FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3 FOR UPDATE",
+        key.org.as_uuid(),
+        key.workspace.as_uuid(),
+        key.id.as_uuid(),
+    )
+    .fetch_optional(&mut *tx)
+    .await?;
+    // A statement of its own: it sees what was written while the first one waited for the lock.
+    row::read(tx, key).await
+}
+
+/// Leaves the operation of a person's stop on the row, which the caller has locked. The manager ends it with the
+/// sandbox ([`end_operation`]).
+///
+/// # Errors
+/// [`StoreError::Database`]; [`StoreError::Refused`] when the row names an operation already.
+pub async fn name_operation(
+    tx: &mut PgConnection,
+    key: &SandboxKey,
+    id: OperationId,
+    gone: Option<OperationId>,
+) -> Result<(), StoreError> {
+    let written = sqlx::query!(
+        "UPDATE sandboxes SET operation_id = $4
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND (operation_id IS NULL OR operation_id = $5)",
+        key.org.as_uuid(),
+        key.workspace.as_uuid(),
+        key.id.as_uuid(),
+        id.as_uuid(),
+        gone.map(|gone| gone.as_uuid()),
+    )
+    .execute(tx)
     .await?
     .rows_affected();
     if written == 1 {
-        let id = key.id.to_string();
-        let details = [("reason", row::stop_word(reason))];
-        write_record(&mut tx, &stop_record(&id, &details)).await?;
+        Ok(())
+    } else {
+        Err(StoreError::Refused(
+            "a sandbox already names the operation that stops it".to_owned(),
+        ))
     }
-    changed(tx, key, written).await
+}
+
+/// Ends the operation of a person's stop, with its audit record: the sandbox is destroyed. Under the application
+/// role, in the workspace's own transaction. An operation that has ended, or is gone, stays as it is, so a pass that
+/// was cut short after this may come again.
+///
+/// # Errors
+/// [`StoreError`].
+pub async fn end_operation(
+    store: &Store,
+    key: &SandboxKey,
+    id: OperationId,
+) -> Result<(), StoreError> {
+    let mut tx = tenant(store, key).await?;
+    let scope = Scope::Workspace(key.workspace.as_uuid());
+    let outcome = Outcome::Succeeded(None);
+    let ended = match operation::finish(&mut tx, scope, id, &outcome).await {
+        Ok(ended) => ended,
+        Err(e) if matches!(e.code(), ErrorCode::NotReady | ErrorCode::NotFound) => {
+            tx.rollback().await?;
+            return Ok(());
+        }
+        Err(e) => return Err(refused(&e)),
+    };
+    record_operation_end(&mut tx, scope, &ended, &outcome, None)
+        .await
+        .map_err(|e| refused(&e))?;
+    tx.commit().await
+}
+
+fn refused(error: &ApiError) -> StoreError {
+    StoreError::Refused(format!(
+        "the operation of a sandbox's stop was not ended: {}",
+        error.message()
+    ))
 }
 
 async fn tenant(store: &Store, key: &SandboxKey) -> Result<TenantTx, StoreError> {
@@ -615,6 +719,38 @@ impl Fenced {
         Ok(())
     }
 
+    /// Writes down that the results `names` are kept too.
+    ///
+    /// # Errors
+    /// [`StoreError`].
+    pub async fn kept(&mut self, names: Vec<FileName>) -> Result<(), StoreError> {
+        if names.is_empty() {
+            return Ok(());
+        }
+        let key = self.row.key;
+        let run = match row::parse_requested_by(&self.row.requested_by)? {
+            RequestedBy::Run { run, .. } => Some(run),
+            RequestedBy::Route { attempt, .. } | RequestedBy::Ingest { attempt, .. } => {
+                Some(attempt.run)
+            }
+            RequestedBy::Notebook(_) | RequestedBy::GitOperation { .. } => None,
+        };
+        let words: Vec<String> = names.iter().map(|n| n.as_str().to_owned()).collect();
+        sqlx::query!(
+            "UPDATE sandboxes SET results_kept = results_kept || $4::text[], results_run = $5
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.org.as_uuid(),
+            key.workspace.as_uuid(),
+            key.id.as_uuid(),
+            &words,
+            run.map(|run| run.as_uuid()),
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        self.row.results_kept.extend(names);
+        Ok(())
+    }
+
     /// Moves the sandbox to the state `event` leads to. A stop gets its audit record in the same transaction.
     ///
     /// # Errors
@@ -761,6 +897,17 @@ impl Fenced {
     }
 }
 
+/// Whether the install is held after a restore: nothing that `restore --undo` needs is destroyed then.
+///
+/// # Errors
+/// [`StoreError`]. The caller destroys nothing then either.
+pub async fn held(store: &Store) -> Result<bool, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let held = krishiv_platform_store::restore::held(&mut tx).await?;
+    tx.rollback().await?;
+    Ok(held)
+}
+
 /// Of `ids`, those whose sandbox is not over: what the orphan sweep leaves alone.
 ///
 /// It reads as the cross-organization role with no holder set, and takes the store itself so that no caller can hand
@@ -781,17 +928,53 @@ pub async fn live_of(store: &Store, ids: &[SandboxId]) -> Result<BTreeSet<Sandbo
     Ok(live.into_iter().map(SandboxId::from_uuid).collect())
 }
 
+/// How many sandboxes of this database hold something at a backend, by profile and backend.
+///
+/// # Errors
+/// [`StoreError`].
+pub async fn active(store: &Store) -> Result<Vec<(Profile, String, u64)>, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let rows = sqlx::query!(
+        r#"SELECT profile, backend AS "backend!", count(*) AS "count!" FROM sandboxes
+           WHERE state NOT IN ('destroyed', 'refused') AND backend IS NOT NULL
+           GROUP BY profile, backend"#,
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    rows.into_iter()
+        .map(|r| {
+            Ok((
+                row::parse_profile(&r.profile)?,
+                r.backend,
+                r.count.unsigned_abs(),
+            ))
+        })
+        .collect()
+}
+
 /// Deletes up to `limit` rows that were over before `before`, and answers how many it deleted. A row that still holds
-/// a local user stays. The metered intervals stay.
+/// a local user stays, and so does one that names kept results, until the logs of its run are deleted: the results are
+/// beside them, and only the row tells them from a write that came too late. The metered intervals stay. Nothing is deleted while the
+/// install is held after a restore.
 ///
 /// # Errors
 /// [`StoreError`]; the rows deleted before it stay deleted.
 pub async fn delete_old(store: &Store, before: Timestamp, limit: i64) -> Result<u64, StoreError> {
     let mut tx = store.cross_organization().await?;
+    if krishiv_platform_store::restore::held(&mut tx).await? {
+        tx.rollback().await?;
+        return Ok(0);
+    }
     let old = sqlx::query!(
-        "SELECT org_id, workspace_id, id FROM sandboxes
+        "SELECT org_id, workspace_id, id FROM sandboxes s
          WHERE state IN ('destroyed', 'refused') AND local_uid IS NULL
              AND state_since < to_timestamp($1::bigint / 1000000.0)
+             AND (results_run IS NULL OR NOT EXISTS (
+                 SELECT FROM runs r
+                 WHERE r.org_id = s.org_id AND r.workspace_id = s.workspace_id
+                     AND r.id = s.results_run
+                     AND r.logs_removed_at IS NULL))
          ORDER BY state_since LIMIT $2",
         before.as_microsecond(),
         limit,
@@ -855,7 +1038,7 @@ fn stop_record<'a>(id: &'a str, details: &'a [(&'a str, &'a str)]) -> AuditRecor
         Uuid::now_v7(),
         RecordTable::Workspace,
         "sandbox.stop",
-        Outcome::Allowed,
+        AuditOutcome::Allowed,
     );
     record.object = Some(object(id));
     record.details = details;

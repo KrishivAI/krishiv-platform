@@ -9,3 +9,13 @@
 id = "RUSTSEC-2026-0543"
 effectiveUntil = 2027-03-06T00:00:00Z
 reason = "chrono is locked by a weak feature of serde_with (webauthn-rs) and never built; informational (unmaintained)"
+
+[[IgnoredVulns]]
+# "basic-toml is unmaintained" (informational, every version; no vulnerability is reported, no patched version exists).
+# `age`, which encrypts the backups, brings it: its proc macros i18n-embed-fl and i18n-embed-impl read `i18n.toml` with
+# it, through i18n-config. Unlike chrono above it is built, but only to run in the compiler:
+# `cargo tree -i basic-toml --target all --all-features -e normal,no-proc-macro` prints nothing, so it is in no binary,
+# and the file it reads is the one in age's own source. The newest age (0.13.0) and i18n-config (0.4.8) still need it.
+id = "RUSTSEC-2026-0374"
+effectiveUntil = 2027-03-06T00:00:00Z
+reason = "basic-toml runs only in age's proc macros at compile time, on age's own i18n.toml, and is in no binary; informational (unmaintained)"

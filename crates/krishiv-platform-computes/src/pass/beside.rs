@@ -4,7 +4,7 @@
 //! test and the switch, and the old member serving again when the new one is gone. Each is one fenced transaction,
 //! so a `platformd` restart between two steps only makes the next plan decide again from the rows.
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::StoreError;
 use uuid::Uuid;
 
@@ -43,6 +43,7 @@ where
                 size: snap.compute.size.clone(),
                 start_cause: cause,
                 accepts_new: false,
+                admin_trust: self.specs.admin_trust(),
                 created_at: now,
             },
             None,
@@ -65,7 +66,7 @@ where
         f.commit().await?;
         self.count_wait(waited);
         self.admitted(&claim.key, snap).await;
-        Ok(Step::Next)
+        Ok(Step::Soon(SignedDuration::ZERO))
     }
 
     /// The test of the member started beside, then the switch. A failed test (or none within [`ACTIVITY_BOUND`])

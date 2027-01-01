@@ -17,6 +17,7 @@
 //! A run whose job was deleted has no definition left: no task follows, and it ends `failed` unless it was cancelled.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ops::Range;
 
 use jiff::SignedDuration;
 use krishiv_platform_store::StoreError;
@@ -24,7 +25,8 @@ use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
 
-use crate::definition::JobDefinition;
+use crate::condition::{Expression, Scope};
+use crate::definition::{Items, ItemsValue, JobDefinition, MAX_ITEMS, TaskDefinition, item_key};
 use crate::jobs::KRISHIV_JOB_RUN_AS_NOT_ALLOWED;
 use crate::metrics::{RunEnd, seconds};
 use crate::model::{AttemptState, RunIf, RunState, TaskKind, TriggerKind};
@@ -69,7 +71,7 @@ impl End {
         }
     }
 
-    const fn failure(&self) -> Option<&Failure> {
+    pub(crate) const fn failure(&self) -> Option<&Failure> {
         match self {
             Self::Failed(f) | Self::TimedOut(f) | Self::Lost(f) => Some(f),
             Self::Succeeded | Self::Cancelled => None,
@@ -157,6 +159,15 @@ impl Last {
     }
 }
 
+/// `KRISHIV_JOB_CONDITION_FAILED`: a condition task's expression had no result.
+pub const CONDITION_FAILED: &str = "KRISHIV_JOB_CONDITION_FAILED";
+
+/// `KRISHIV_JOB_FOR_EACH_ITEMS`: a `for_each` task's list is not a list of at most 1,000 strings.
+pub const FOR_EACH_ITEMS: &str = "KRISHIV_JOB_FOR_EACH_ITEMS";
+
+/// The name a condition's result has among its task's values.
+const RESULT: &str = "result";
+
 /// What [`write`] did besides the attempt's end.
 #[derive(Debug, Default)]
 pub(crate) struct Written {
@@ -215,14 +226,14 @@ pub(crate) async fn write<T: HeldTx>(
     };
     let next = match definition
         .as_ref()
-        .and_then(|d| d.tasks.iter().find(|t| t.key == key.task_key))
+        .and_then(|d| d.retry_policy(&key.task_key))
     {
-        Some(task) if !run.cancel && !over && unsettled.is_none() => after_attempt(
+        Some((retries, backoff)) if !run.cancel && !over && unsettled.is_none() => after_attempt(
             end.state(),
-            task.retries,
+            retries,
             failed,
             lost,
-            SignedDuration::from_secs(i64::from(task.retry_backoff_seconds)),
+            SignedDuration::from_secs(i64::from(backoff)),
         ),
         _ => Next::TaskEnds,
     };
@@ -294,18 +305,71 @@ async fn run_level<T: HeldTx>(
     if run.cancel {
         cancel_unstarted(tx, holder, actor, run, &mut last).await?;
     } else if let Some(definition) = definition {
-        for (task, state) in due(definition, run.set.as_deref(), run.pass, &mut last) {
-            let key = AttemptKey {
-                run_id: run.id,
-                task_key: definition.tasks[task].key.clone(),
-                repair_pass: run.pass,
-                attempt: 1,
-            };
-            let kind = definition.tasks[task].kind;
-            insert(tx, holder, run, &key, kind, state, SignedDuration::ZERO).await?;
-            if state.is_final() {
-                let detail = attempt_detail(&key, state);
-                event(tx, holder, actor, run.id, "task_attempt.state", detail).await?;
+        let mut branches = branches(tx, holder, run.id, definition, &last).await?;
+        loop {
+            let mut decided = false;
+            let ready = due(
+                definition,
+                run.set.as_deref(),
+                run.pass,
+                &mut last,
+                &branches,
+            );
+            for (i, mut state) in ready {
+                let task = &definition.tasks[i];
+                let key = AttemptKey {
+                    run_id: run.id,
+                    task_key: task.key.clone(),
+                    repair_pass: run.pass,
+                    attempt: 1,
+                };
+                let mut failure = None;
+                if task.kind == TaskKind::Condition && state == AttemptState::Pending {
+                    match decide(tx, holder, run.id, definition, task, &last).await? {
+                        Ok(result) => {
+                            branches.insert(task.key.clone(), result);
+                            keep_result(tx, holder, run.id, &task.key, result).await?;
+                            state = AttemptState::Succeeded;
+                        }
+                        Err(why) => {
+                            // Not the result an earlier pass had.
+                            branches.remove(&task.key);
+                            failure = Some(why);
+                            state = AttemptState::Failed;
+                        }
+                    }
+                    last.insert(
+                        task.key.clone(),
+                        Last {
+                            pass: run.pass,
+                            state: Some(state),
+                        },
+                    );
+                    decided = true;
+                }
+                insert(
+                    tx,
+                    holder,
+                    run,
+                    &key,
+                    task.kind,
+                    state,
+                    SignedDuration::ZERO,
+                )
+                .await?;
+                let mut detail = attempt_detail(&key, state);
+                if let Some(why) = failure {
+                    fail_condition(tx, holder, &key, &why).await?;
+                    detail["error_class"] = json!(CONDITION_FAILED);
+                }
+                if state.is_final() {
+                    event(tx, holder, actor, run.id, "task_attempt.state", detail).await?;
+                }
+            }
+            decided |= expand(tx, holder, actor, run, definition, &mut last).await?;
+            // What follows a condition decided here, or a `for_each` ended here, is due now.
+            if !decided {
+                break;
             }
         }
     }
@@ -365,11 +429,13 @@ pub(crate) async fn reopen<T: HeldTx>(
         pass: run.pass + 1,
         set: Some(set),
     };
+    let decided = branches(tx, holder, run.id, with.definition, &last).await?;
     let first = due(
         with.definition,
         run.set.as_deref(),
         run.pass,
         &mut last.clone(),
+        &decided,
     );
     if !first.iter().any(|(_, state)| !state.is_final()) {
         return Ok(None);
@@ -377,7 +443,7 @@ pub(crate) async fn reopen<T: HeldTx>(
     // Placed again: the compute it had may be gone, and the version may name another.
     sqlx::query(
         "UPDATE runs SET state = $2, queued_at = now(), started_at = NULL, ended_at = NULL, wait_reason = NULL, \
-                         wait_holder = NULL, cancel_requested_at = NULL, overlap_outcome = NULL, compute_id = NULL, \
+                         logs_removed_at = NULL, wait_holder = NULL, cancel_requested_at = NULL, overlap_outcome = NULL, compute_id = NULL, \
                          compute_rule = NULL, job_version_id = $3, \
                          first_run_as = coalesce(first_run_as, run_as_principal), run_as_principal = $4, \
                          parameters = $5, repair_pass = $6, repair_set = $7 \
@@ -665,6 +731,151 @@ pub(crate) async fn end_refused<T: HeldTx>(
     set_run(tx, holder, actor, id, RunState::Failed, Some(reason)).await
 }
 
+/// What a `for_each` of `len` items does now: the items to start, or its end.
+#[derive(Debug, PartialEq, Eq)]
+struct Step {
+    start: Range<usize>,
+    end: Option<AttemptState>,
+}
+
+/// Items start in order, `concurrency` at once, and one that fails stops no other. `last` holds the items' attempts.
+fn step(
+    key: &str,
+    len: usize,
+    concurrency: usize,
+    pass: u32,
+    last: &HashMap<String, Last>,
+) -> Step {
+    let started: Vec<Last> = (0..len)
+        .map_while(|n| last.get(&item_key(key, n)).filter(|l| l.pass == pass))
+        .copied()
+        .collect();
+    let running = started.iter().filter(|l| !l.is_final()).count();
+    let from = started.len();
+    let to = len.min(from + concurrency.saturating_sub(running));
+    let end = (from == len && running == 0).then(|| {
+        if started.iter().all(|l| l.ended_well()) {
+            AttemptState::Succeeded
+        } else {
+            AttemptState::Failed
+        }
+    });
+    Step {
+        start: from..to,
+        end,
+    }
+}
+
+/// Starts the items that are due of every `for_each` of the pass whose attempt is `pending`, and ends those with none
+/// left. Answers whether one ended.
+async fn expand<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    actor: Actor,
+    run: &LockedRun,
+    definition: &JobDefinition,
+    last: &mut HashMap<String, Last>,
+) -> Result<bool, StoreError> {
+    let mut ended = false;
+    for task in &definition.tasks {
+        let (Some(items), Some(nested)) = (&task.items, &task.task) else {
+            continue;
+        };
+        let open = last
+            .get(&task.key)
+            .is_some_and(|l| l.pass == run.pass && l.state == Some(AttemptState::Pending));
+        if !open {
+            continue;
+        }
+        let len = match items {
+            Items::List(items) => Some(items.len()),
+            Items::Value(from) => {
+                // A task that did not succeed may still hold the values of an earlier pass.
+                let succeeded = last
+                    .get(&from.task)
+                    .is_some_and(|l| l.state == Some(AttemptState::Succeeded));
+                list_value(tx, holder, run.id, from)
+                    .await?
+                    .filter(|v| succeeded && v.len() <= MAX_ITEMS)
+                    .map(|v| v.len())
+            }
+        };
+        let concurrency = task.concurrency.unwrap_or(1) as usize;
+        let step = len.map_or(
+            Step {
+                start: 0..0,
+                end: Some(AttemptState::Failed),
+            },
+            |len| step(&task.key, len, concurrency, run.pass, last),
+        );
+        for n in step.start {
+            let key = AttemptKey {
+                run_id: run.id,
+                task_key: item_key(&task.key, n),
+                repair_pass: run.pass,
+                attempt: 1,
+            };
+            let state = AttemptState::Pending;
+            insert(
+                tx,
+                holder,
+                run,
+                &key,
+                nested.kind,
+                state,
+                SignedDuration::ZERO,
+            )
+            .await?;
+            last.insert(
+                key.task_key,
+                Last {
+                    pass: run.pass,
+                    state: Some(state),
+                },
+            );
+        }
+        let Some(state) = step.end else { continue };
+        let key = AttemptKey {
+            run_id: run.id,
+            task_key: task.key.clone(),
+            repair_pass: run.pass,
+            attempt: 1,
+        };
+        let why = len
+            .is_none()
+            .then_some("the value is not a list of at most 1,000 strings");
+        sqlx::query(
+            "UPDATE task_attempts SET state = $4, error_class = $5, error_message = $6, ended_at = now() \
+             WHERE org_id = $7 AND workspace_id = $8 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+               AND attempt = 1",
+        )
+        .bind(key.run_id)
+        .bind(&key.task_key)
+        .bind(stored(key.repair_pass))
+        .bind(state.as_str())
+        .bind(why.map(|_| FOR_EACH_ITEMS))
+        .bind(why)
+        .bind(holder.org_id)
+        .bind(holder.workspace_id)
+        .execute(&mut **tx)
+        .await?;
+        let mut detail = attempt_detail(&key, state);
+        if why.is_some() {
+            detail["error_class"] = json!(FOR_EACH_ITEMS);
+        }
+        event(tx, holder, actor, run.id, "task_attempt.state", detail).await?;
+        last.insert(
+            key.task_key,
+            Last {
+                pass: run.pass,
+                state: Some(state),
+            },
+        );
+        ended = true;
+    }
+    Ok(ended)
+}
+
 /// The tasks of the pass that get their first attempt now, by index in `definition`, with its state; `last` gets them
 /// too. A task is due when it has no attempt in this pass and every task it follows is final: one of the pass by its
 /// attempt in this pass, another by its last attempt. An attempt that is final at once may make further tasks due.
@@ -673,6 +884,7 @@ fn due(
     set: Option<&[String]>,
     pass: u32,
     last: &mut HashMap<String, Last>,
+    branches: &HashMap<String, bool>,
 ) -> Vec<(usize, AttemptState)> {
     let set: Option<HashSet<&str>> = set.map(|s| s.iter().map(String::as_str).collect());
     let in_pass = |key: &str| set.as_ref().is_none_or(|s| s.contains(key));
@@ -695,7 +907,15 @@ fn due(
                         .and_then(|l| l.state)
                 })
                 .collect();
-            ups.map(|ups| (*i, first_state(task.run_if, &ups)))
+            ups.map(|ups| {
+                let state = match first_state(task.run_if, &ups) {
+                    AttemptState::Pending if !on_branch(task, branches, last) => {
+                        AttemptState::Excluded
+                    }
+                    state => state,
+                };
+                (*i, state)
+            })
         });
         let Some((i, state)) = found else { return out };
         open.remove(&i);
@@ -724,6 +944,202 @@ fn first_state(run_if: RunIf, ups: &[AttemptState]) -> AttemptState {
         RunIf::AllSucceeded if excluded => AttemptState::Excluded,
         RunIf::AllSucceeded => AttemptState::Pending,
     }
+}
+
+/// Whether every condition the task's `when` names succeeded, with the result it asks for. A repair pass may end a
+/// condition without deciding it again, and its earlier result then takes no branch.
+fn on_branch(
+    task: &TaskDefinition,
+    branches: &HashMap<String, bool>,
+    last: &HashMap<String, Last>,
+) -> bool {
+    task.when.iter().all(|(condition, want)| {
+        let state = last.get(condition).and_then(|l| l.state);
+        state == Some(AttemptState::Succeeded) && branches.get(condition) == Some(want)
+    })
+}
+
+/// The results of the run's condition tasks, of those whose last attempt succeeded: a condition a repair pass excluded
+/// or has yet to decide again takes no branch.
+async fn branches<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    run: Uuid,
+    definition: &JobDefinition,
+    last: &HashMap<String, Last>,
+) -> Result<HashMap<String, bool>, StoreError> {
+    if definition.tasks.iter().all(|t| t.when.is_empty()) {
+        return Ok(HashMap::new());
+    }
+    let rows = sqlx::query(
+        "SELECT task_key, value FROM task_values \
+         WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1 AND name = $4",
+    )
+    .bind(run)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .bind(RESULT)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut branches = HashMap::new();
+    for row in rows {
+        let task: String = row.try_get("task_key")?;
+        let succeeded = last
+            .get(&task)
+            .is_some_and(|l| l.state == Some(AttemptState::Succeeded));
+        if let (true, Some(result)) = (succeeded, row.try_get::<Value, _>("value")?.as_bool()) {
+            branches.insert(task, result);
+        }
+    }
+    Ok(branches)
+}
+
+/// What a condition's expression reads.
+struct RunScope<'a> {
+    /// The run's parameters, and the job's defaults for those it does not set.
+    parameters: &'a Value,
+    defaults: &'a JobDefinition,
+    last: &'a HashMap<String, Last>,
+    values: HashMap<String, HashMap<String, Value>>,
+}
+
+impl Scope for RunScope<'_> {
+    fn parameter(&self, name: &str) -> Option<&str> {
+        let set = self.parameters.get(name).and_then(Value::as_str);
+        set.or_else(|| self.defaults.parameters.get(name).map(String::as_str))
+    }
+
+    fn state(&self, task: &str) -> Option<&str> {
+        Some(self.last.get(task)?.state?.as_str())
+    }
+
+    fn value(&self, task: &str, name: &str) -> Option<&Value> {
+        self.values.get(task)?.get(name)
+    }
+}
+
+/// Decides the condition task `task`; the inner error is why it has no result.
+async fn decide<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    run: Uuid,
+    definition: &JobDefinition,
+    task: &TaskDefinition,
+    last: &HashMap<String, Last>,
+) -> Result<Result<bool, String>, StoreError> {
+    let text = task.expression.as_deref().unwrap_or_default();
+    let expression = match Expression::parse(text) {
+        Ok(expression) => expression,
+        Err(e) => return Ok(Err(e.to_string())),
+    };
+    let parameters: Value = sqlx::query_scalar(
+        "SELECT parameters FROM runs WHERE org_id = $2 AND workspace_id = $3 AND id = $1",
+    )
+    .bind(run)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .fetch_one(&mut **tx)
+    .await?;
+    let rows = sqlx::query(
+        "SELECT task_key, name, value FROM task_values \
+         WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1",
+    )
+    .bind(run)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .fetch_all(&mut **tx)
+    .await?;
+    let mut values: HashMap<String, HashMap<String, Value>> = HashMap::new();
+    for row in rows {
+        let task: String = row.try_get("task_key")?;
+        // A task that did not succeed may still hold the values of an earlier pass.
+        let succeeded = last
+            .get(&task)
+            .is_some_and(|l| l.state == Some(AttemptState::Succeeded));
+        if !succeeded {
+            continue;
+        }
+        values
+            .entry(task)
+            .or_default()
+            .insert(row.try_get("name")?, row.try_get("value")?);
+    }
+    let scope = RunScope {
+        parameters: &parameters,
+        defaults: definition,
+        last,
+        values,
+    };
+    Ok(expression.evaluate(&scope).map_err(|e| e.to_string()))
+}
+
+/// Writes a condition's result where `when` and later expressions read it.
+async fn keep_result<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    run: Uuid,
+    task: &str,
+    result: bool,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "INSERT INTO task_values (org_id, workspace_id, run_id, task_key, name, value, attempt) \
+         VALUES ($1, $2, $3, $4, $5, $6, 1) \
+         ON CONFLICT (org_id, workspace_id, run_id, task_key, name) DO UPDATE SET value = excluded.value",
+    )
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .bind(run)
+    .bind(task)
+    .bind(RESULT)
+    .bind(Value::Bool(result))
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Says why the condition's attempt `key` failed. The message holds no value of the run's data.
+async fn fail_condition<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    key: &AttemptKey,
+    why: &str,
+) -> Result<(), StoreError> {
+    sqlx::query(
+        "UPDATE task_attempts SET error_class = $4, error_message = $5 \
+         WHERE org_id = $6 AND workspace_id = $7 AND run_id = $1 AND task_key = $2 AND repair_pass = $3 \
+           AND attempt = 1",
+    )
+    .bind(key.run_id)
+    .bind(&key.task_key)
+    .bind(stored(key.repair_pass))
+    .bind(CONDITION_FAILED)
+    .bind(why)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// The list of strings a task of the run stored under a value's name; `None` when it stored no such list.
+pub(crate) async fn list_value<T: HeldTx>(
+    tx: &mut T,
+    holder: &Holder,
+    run: Uuid,
+    from: &ItemsValue,
+) -> Result<Option<Vec<String>>, StoreError> {
+    let value: Option<Value> = sqlx::query_scalar(
+        "SELECT value FROM task_values \
+         WHERE org_id = $2 AND workspace_id = $3 AND run_id = $1 AND task_key = $4 AND name = $5",
+    )
+    .bind(run)
+    .bind(holder.org_id)
+    .bind(holder.workspace_id)
+    .bind(&from.task)
+    .bind(&from.value)
+    .fetch_optional(&mut **tx)
+    .await?;
+    Ok(value.and_then(|v| serde_json::from_value(v).ok()))
 }
 
 /// The definition of a job version; `None` when the job was deleted.
@@ -933,6 +1349,55 @@ mod tests {
         serde_json::from_value(json!({ "tasks": tasks }))
     }
 
+    #[test]
+    fn a_task_off_the_branch_its_condition_took_is_excluded() -> Result<(), serde_json::Error> {
+        let definition = |key: &str, want: bool| {
+            json!({ "key": key, "kind": "sql", "statements": ["SELECT 1"], "after": ["gate"],
+                    "when": { "gate": want } })
+        };
+        let job: JobDefinition = serde_json::from_value(json!({ "tasks": [
+            { "key": "gate", "kind": "condition", "expression": "true", "after": [] },
+            definition("yes", true),
+            definition("no", false),
+        ] }))?;
+        let gate = Last {
+            pass: 0,
+            state: Some(AttemptState::Succeeded),
+        };
+        let mut last = HashMap::from([("gate".to_owned(), gate)]);
+        let branches = HashMap::from([("gate".to_owned(), true)]);
+        assert_eq!(
+            due(&job, None, 0, &mut last, &branches),
+            [(1, AttemptState::Pending), (2, AttemptState::Excluded)]
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_condition_that_did_not_succeed_takes_no_branch() -> Result<(), serde_json::Error> {
+        let job: JobDefinition = serde_json::from_value(json!({ "tasks": [
+            { "key": "gate", "kind": "condition", "expression": "true", "after": ["load"] },
+            { "key": "yes", "kind": "sql", "statements": ["SELECT 1"], "after": ["gate"],
+              "run_if": "all_done", "when": { "gate": true } },
+            { "key": "load", "kind": "sql", "statements": ["SELECT 1"] },
+        ] }))?;
+        // The result an earlier pass left behind.
+        let branches = HashMap::from([("gate".to_owned(), true)]);
+        for state in [AttemptState::UpstreamFailed, AttemptState::Excluded] {
+            let gate = Last {
+                pass: 1,
+                state: Some(state),
+            };
+            let mut last = HashMap::from([("gate".to_owned(), gate)]);
+            let set = ["gate".to_owned(), "yes".to_owned()];
+            assert_eq!(
+                due(&job, Some(&set), 1, &mut last, &branches),
+                [(1, AttemptState::Excluded)]
+            );
+        }
+        Ok(())
+    }
+
     /// The new attempts as `key state`, given the last attempts as `(key, pass, state)`.
     fn new(
         job: &JobDefinition,
@@ -951,7 +1416,7 @@ mod tests {
                 ((*key).to_owned(), last)
             })
             .collect();
-        due(job, set.as_deref(), pass, &mut last)
+        due(job, set.as_deref(), pass, &mut last, &HashMap::new())
             .into_iter()
             .map(|(i, state)| format!("{} {}", job.tasks[i].key, state.as_str()))
             .collect()
@@ -1003,6 +1468,40 @@ mod tests {
             ["clean pending", "alert excluded"]
         );
         Ok(())
+    }
+
+    #[test]
+    fn a_for_each_starts_items_in_order_and_ends_after_the_last() {
+        use AttemptState::{Failed, Pending, Succeeded};
+        let at = |states: &[AttemptState]| -> HashMap<String, Last> {
+            let items = states.iter().enumerate();
+            items
+                .map(|(n, s)| {
+                    let last = Last {
+                        pass: 0,
+                        state: Some(*s),
+                    };
+                    (item_key("each", n), last)
+                })
+                .collect()
+        };
+        let next = |states: &[AttemptState], len| step("each", len, 2, 0, &at(states));
+        let go = |start| Step { start, end: None };
+        let end = |len, state| Step {
+            start: len..len,
+            end: Some(state),
+        };
+        assert_eq!(next(&[], 3), go(0..2));
+        assert_eq!(next(&[Pending, Pending], 3), go(2..2));
+        assert_eq!(next(&[Failed, Pending], 3), go(2..3));
+        assert_eq!(
+            next(&[Succeeded, Succeeded, Succeeded], 3),
+            end(3, Succeeded)
+        );
+        assert_eq!(next(&[Failed, Succeeded, Succeeded], 3), end(3, Failed));
+        assert_eq!(next(&[], 0), end(0, Succeeded));
+        // An earlier pass's items do not count in the next.
+        assert_eq!(step("each", 1, 2, 1, &at(&[Succeeded])), go(0..1));
     }
 
     #[test]

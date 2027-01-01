@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Operations, home, health, usage, webhooks and feature flags.
+//! Operations, home, health, usage, webhooks, feature flags and backups.
 
 use krishiv_platform_types::{OperationId, PlatformId as _, WebhookId, WorkspaceId};
 use serde_json::{Value, json};
@@ -19,12 +19,16 @@ pub(crate) const AREA: Area = Area {
 const ANSWERS: &[(&str, [u16; 4])] = &[
     ("cancel_operation", [409, 409, 404, 409]),
     ("cancel_org_operation", [403, 403, 403, 409]),
+    ("create_backup", [403, 403, 403, 409]),
     ("create_webhook", [403, 403, 404, 400]),
     ("delete_flag", [403, 403, 403, 404]),
     ("delete_flag_rule", [403, 403, 403, 404]),
     ("delete_webhook", [403, 403, 404, 404]),
+    ("dismiss_onboarding", [204, 204, 404, 204]),
+    ("get_backup_schedule", [403, 403, 403, 200]),
     ("get_flag", [403, 403, 403, 404]),
     ("get_home", [200, 200, 404, 200]),
+    ("get_onboarding", [200, 200, 404, 200]),
     ("get_operation", [200, 200, 404, 200]),
     ("get_org_operation", [403, 403, 403, 200]),
     ("get_system_health", [403, 403, 403, 200]),
@@ -32,11 +36,14 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_webhook", [403, 403, 404, 404]),
     ("get_workspace_flags", [200, 200, 404, 200]),
     ("get_workspace_health", [200, 200, 404, 200]),
+    ("list_backups", [403, 403, 403, 200]),
     ("list_flags", [403, 403, 403, 200]),
     ("list_webhook_deliveries", [403, 403, 404, 404]),
     ("list_webhooks", [403, 403, 404, 200]),
+    ("restore_onboarding", [204, 204, 404, 204]),
     ("send_product_events", [202, 202, 202, 202]),
     ("set_flag_rule", [403, 403, 403, 404]),
+    ("update_backup_schedule", [403, 403, 403, 412]),
     ("update_flag", [403, 403, 403, 404]),
     ("update_webhook", [403, 403, 404, 404]),
 ];
@@ -74,6 +81,9 @@ fn body(_: &World, operation: &str) -> Option<Value> {
             "name": "walk", "url": "https://hooks.example.com/walk", "events": ["compute.started"],
         }),
         "update_webhook" => json!({"name": "renamed"}),
+        "update_backup_schedule" => json!({
+            "enabled": false, "cron": "0 2 * * *", "timezone": "UTC", "keep": 7, "target": "nas",
+        }),
         "update_flag" => json!({"description": "changed"}),
         "set_flag_rule" => json!({"value": true}),
         "send_product_events" => json!({"events": []}),

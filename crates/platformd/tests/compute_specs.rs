@@ -3,11 +3,12 @@
 //! The `local` compute loop's spec resolver and readiness probe over the install authority (J6-A2), without a
 //! database: a member's spec carries a server certificate whose one name is the member's, the program trust and a
 //! token the signer made; the probe, against a TLS fake engine serving that certificate and requiring the program
-//! certificate, identifies the member below the floor by the verified name, reports no member for a revision-5
+//! certificate, identifies the member below the floor by the verified name, reports no member for a revision-6
 //! engine with an empty id, and leaves unreported another member's name, another install's program certificate and
 //! this member's name under another install's root. With the catalogs wired (J6-E4, Postgres), a member declares
 //! its own workspace's live catalogs and `samples`, confined to its managed folder.
 
+use std::collections::BTreeSet;
 use std::error::Error;
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -25,15 +26,16 @@ use krishiv_platform_computes::pass::{Activity, Specs};
 use krishiv_platform_computes::resource_groups;
 use krishiv_platform_computes::settings::{Limits, Profile};
 use krishiv_platform_computes::sizes::SizeList;
-use krishiv_platform_engine_client::TlsMaterial;
 use krishiv_platform_engine_client::fake::{self, Admin};
-use krishiv_platform_identity::authority::{
-    Authority, ISSUER_LIFE, LOCK_WAIT, ProgramCertificate, ROLE_STATEMENTS,
-};
+use krishiv_platform_identity::authority::{Authority, ISSUER_LIFE, LOCK_WAIT, ListenerNames};
 use krishiv_platform_testkit::TestDb;
+use krishiv_platform_types::{AdminTrust, ComputeId, PlatformId as _, WorkspaceId};
+use platformd::compute_internal::METRIC_VIEWS_ROOT;
 use platformd::compute_specs::{
-    CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine, PlatformSpecs,
+    ADMIN_TRUST, COMPUTE_ID_KEY, CatalogWiring, MEMBER_ID_KEY, MemberCredentials, MemberEngine,
+    PlatformSpecs, RESULT_CACHE_KEY, admin_tls,
 };
+use platformd::install_authority::ProgramCertificates;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
@@ -60,41 +62,36 @@ impl MemberCredentials for Fixed {
     }
 }
 
-fn certificate() -> Result<Arc<ProgramCertificate>, Box<dyn Error>> {
+fn certificates() -> Result<ProgramCertificates, Box<dyn Error>> {
     let now = SystemTime::now();
     let authority = Arc::new(Authority::create(&Uuid::new_v4().to_string(), now)?);
-    Ok(Arc::new(ProgramCertificate::new(
-        authority,
-        ROLE_STATEMENTS,
-        now,
-    )?))
+    Ok(ProgramCertificates::new(authority, now)?)
 }
 
-fn probe_of(certificate: &Arc<ProgramCertificate>) -> AdminProbe {
-    let certificate = Arc::clone(certificate);
-    AdminProbe::new(Arc::new(move || {
-        let pair = certificate.current(SystemTime::now()).ok()?;
-        Some(TlsMaterial {
-            ca_pem: certificate.authority().root_pem().to_owned(),
-            cert_pem: pair.chain_pem,
-            key_pem: pair.key_pem,
-            domain: String::new(),
-        })
+fn probe_of(certificates: &ProgramCertificates) -> AdminProbe {
+    let certificates = certificates.clone();
+    AdminProbe::new(Arc::new(move |member| {
+        let tls = admin_tls(&certificates, Some(ADMIN_TRUST), member).ok();
+        Box::pin(async move { tls })
     }))
 }
 
-fn specs(certificate: &Arc<ProgramCertificate>, member_id: bool) -> PlatformSpecs {
+fn specs(certificates: &ProgramCertificates, member_id: bool) -> PlatformSpecs {
     PlatformSpecs::new(
         MemberEngine {
             artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
             version: "0.3.1".into(),
             member_id,
             catalogs: false,
+            access_check: false,
             statements: false,
+            pipelines: false,
+            metric_views: false,
         },
         SizeList::open_default(),
-        Arc::clone(certificate),
+        certificates.clone(),
         Arc::new(Fixed),
+        ListenerNames::default(),
     )
 }
 
@@ -146,6 +143,7 @@ fn member(id: Uuid, address: Option<String>, admin_port: Option<u16>) -> MemberR
         local_uid: None,
         local_uid_freed_at: None,
         local_uid_held_back: false,
+        admin_trust: None,
         created_at: now,
         updated_at: now,
     }
@@ -159,6 +157,77 @@ fn key() -> ComputeKey {
     }
 }
 
+/// The session-open check's settings, all of them with the flag and none without it.
+#[tokio::test]
+async fn a_member_asks_before_it_opens_a_session_only_with_the_flag() -> TestResult {
+    let certificates = certificates()?;
+    // Under either admin trust a member records, none (both) and the manager's alone.
+    for recorded in [None, Some(AdminTrust::Manager)] {
+        let (key, mut row) = (key(), member(Uuid::new_v4(), None, None));
+        row.admin_trust = recorded;
+        let config = async |access_check: bool| -> Result<Vec<(String, String)>, Box<dyn Error>> {
+            let specs = PlatformSpecs::new(
+                MemberEngine {
+                    artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
+                    version: "0.4.0".into(),
+                    member_id: true,
+                    catalogs: false,
+                    access_check,
+                    statements: false,
+                    pipelines: false,
+                    metric_views: false,
+                },
+                SizeList::open_default(),
+                certificates.clone(),
+                Arc::new(Fixed),
+                ListenerNames::default(),
+            );
+            let spec = specs.member_spec(&key, &compute(local::KIND), &row).await?;
+            Ok(spec.engine_config)
+        };
+        let (without, with) = (config(false).await?, config(true).await?);
+        assert!(with.is_sorted(), "{recorded:?}: {with:?}");
+        let added: Vec<(&str, &str)> = with
+            .iter()
+            .filter(|setting| !without.contains(setting))
+            .map(|(name, value)| (name.as_str(), value.as_str()))
+            .collect();
+        assert_eq!(
+            added,
+            [
+                (
+                    "krishiv.auth.program.confirmedRoles",
+                    "krishiv-dataplane/platform-mcp"
+                ),
+                ("krishiv.auth.program.trustedRoles", "platformd/statements"),
+                ("krishiv.platform.accessCheck.tokenFile", "<member-token>"),
+                (
+                    "krishiv.platform.accessCheck.url",
+                    "<compute-internal-url>/internal/compute/v1/access:check"
+                ),
+            ],
+            "{recorded:?}"
+        );
+        assert_eq!(
+            with.len(),
+            without.len() + added.len(),
+            "{recorded:?}: nothing else changes"
+        );
+        // No setting is given twice, and the check's question names the compute.
+        for config in [&without, &with] {
+            let keys: BTreeSet<&str> = config.iter().map(|(k, _)| k.as_str()).collect();
+            assert_eq!(keys.len(), config.len(), "{recorded:?}: {config:?}");
+            assert!(keys.contains(COMPUTE_ID_KEY), "{recorded:?}");
+            // The recorded trust's settings are all there.
+            let trust = recorded.unwrap_or(AdminTrust::Both);
+            for setting in certificates.authority().member_trust(trust).settings {
+                assert!(config.contains(&setting), "{recorded:?}: {setting:?}");
+            }
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
     let image = format!("registry.example/krishiv@sha256:{}", "a".repeat(64));
@@ -168,11 +237,15 @@ async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
             version: "0.3.1".into(),
             member_id: true,
             catalogs: false,
+            access_check: false,
             statements: false,
+            pipelines: false,
+            metric_views: false,
         },
         SizeList::open_default(),
-        certificate()?,
+        certificates()?,
         Arc::new(Fixed),
+        ListenerNames::default(),
     );
     let (key, row) = (key(), member(Uuid::new_v4(), None, None));
     let spec = specs
@@ -189,9 +262,38 @@ async fn an_image_engine_makes_kubernetes_members_only() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_member_named_like_the_program_listener_gets_no_certificate() -> TestResult {
+    let id = Uuid::new_v4();
+    let name = format!("m-{id}");
+    let specs = PlatformSpecs::new(
+        MemberEngine {
+            artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
+            version: "0.3.1".into(),
+            member_id: false,
+            catalogs: false,
+            access_check: false,
+            statements: false,
+            pipelines: false,
+            metric_views: false,
+        },
+        SizeList::open_default(),
+        certificates()?,
+        Arc::new(Fixed),
+        ListenerNames::parse(&name)?,
+    );
+    let row = member(id, None, None);
+    let refused = specs.member_spec(&key(), &compute(local::KIND), &row).await;
+    assert!(
+        matches!(&refused, Err(BackendError::Unavailable { reason }) if reason.contains(&name)),
+        "{refused:?}"
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_token() -> TestResult {
-    let certificate = certificate()?;
-    let specs = specs(&certificate, false);
+    let certificates = certificates()?;
+    let specs = specs(&certificates, false);
     let (key, id) = (key(), Uuid::new_v4());
     let row = member(id, None, None);
     let spec = specs.member_spec(&key, &compute(local::KIND), &row).await?;
@@ -210,18 +312,31 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
         keys.contains(&"krishiv.auth.clientCertificates"),
         "{keys:?}"
     );
+    assert_eq!(keys.iter().filter(|k| **k == COMPUTE_ID_KEY).count(), 1);
+    // The compute's name, which its query events carry: records ingest takes no other.
+    let name = format!(
+        "{}/{}",
+        WorkspaceId::from_uuid(key.workspace_id),
+        ComputeId::from_uuid(key.compute_id)
+    );
+    assert!(
+        spec.engine_config
+            .contains(&(COMPUTE_ID_KEY.to_owned(), name)),
+        "{:?}",
+        spec.engine_config
+    );
     assert!(
         !keys.contains(&MEMBER_ID_KEY),
         "an engine without CM-E1 refuses the key"
     );
     assert_eq!(
         spec.trust.client_ca_pem,
-        certificate
-            .authority()
-            .member_trust(ROLE_STATEMENTS)?
-            .program_ca_pem
+        certificates.authority().program_ca_pem()
     );
-    assert_ne!(spec.trust.client_ca_pem, certificate.authority().root_pem());
+    assert_ne!(
+        spec.trust.client_ca_pem,
+        certificates.authority().root_pem()
+    );
     // The groups of the compute's profile, without its limits: those answer `pending` until the pass sets them.
     assert_eq!(
         spec.resource_groups,
@@ -243,7 +358,7 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
         version
     );
 
-    let with_id = self::specs(&certificate, true)
+    let with_id = self::specs(&certificates, true)
         .member_spec(&key, &compute(local::KIND), &row)
         .await?;
     assert!(
@@ -262,18 +377,42 @@ async fn a_member_spec_carries_its_own_certificate_the_program_trust_and_its_tok
 }
 
 #[tokio::test]
+async fn only_a_sql_computes_members_start_with_the_result_cache_on() -> TestResult {
+    let specs = specs(&certificates()?, false);
+    let row = member(Uuid::new_v4(), None, None);
+    for profile in Profile::ALL {
+        let on = if profile == Profile::Sql {
+            "true"
+        } else {
+            "false"
+        };
+        let compute = ComputeRow {
+            profile,
+            ..compute(local::KIND)
+        };
+        let config = specs
+            .member_spec(&key(), &compute, &row)
+            .await?
+            .engine_config;
+        let set: Vec<&str> = config
+            .iter()
+            .filter(|(k, _)| k == RESULT_CACHE_KEY)
+            .map(|(_, v)| v.as_str())
+            .collect();
+        assert_eq!(set, [on], "{profile:?}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_renewed_authority_changes_a_running_members_trust_version_and_files() -> TestResult {
     let now = SystemTime::now();
     let dir = std::env::temp_dir().join(format!("platformd-specs-{}", Uuid::new_v4()));
     let install = Uuid::new_v4().to_string();
     let (old, _) = Authority::load_or_create(&dir, &install, now - ISSUER_LIFE + 20 * DAY)?;
     let root = old.root_sha256()?;
-    let certificate = Arc::new(ProgramCertificate::new(
-        Arc::new(old),
-        ROLE_STATEMENTS,
-        now,
-    )?);
-    let specs = specs(&certificate, false);
+    let certificates = ProgramCertificates::new(Arc::new(old), now)?;
+    let specs = specs(&certificates, false);
     let (key, row) = (key(), member(Uuid::new_v4(), None, None));
     let before = specs
         .member_trust(&key, &compute(local::KIND), &row)
@@ -286,7 +425,9 @@ async fn a_renewed_authority_changes_a_running_members_trust_version_and_files()
     let (renewed, did) = Authority::renew(&dir, &install, &root, now, LOCK_WAIT)?;
     std::fs::remove_dir_all(&dir)?;
     assert!(did.is_some());
-    certificate.adopt(Arc::new(renewed), now)?;
+    let renewed = Arc::new(renewed);
+    certificates.statements.adopt(Arc::clone(&renewed), now)?;
+    certificates.manager.adopt(renewed, now)?;
     assert_ne!(
         specs
             .trust_version(&key, &compute(local::KIND), &row)
@@ -299,17 +440,73 @@ async fn a_renewed_authority_changes_a_running_members_trust_version_and_files()
         .await?;
     assert_eq!(
         after.client_ca_pem,
-        certificate.authority().program_ca_pem()
+        certificates.authority().program_ca_pem()
     );
     assert_ne!(after.client_ca_pem, before.client_ca_pem);
     assert_ne!(after.certificate_pem, before.certificate_pem);
     Ok(())
 }
 
+#[test]
+fn a_member_is_managed_with_the_certificate_its_row_records() -> TestResult {
+    let certificates = certificates()?;
+    let now = SystemTime::now();
+    let statements = certificates.statements.current(now)?.chain_pem;
+    let manager = certificates.manager.current(now)?.chain_pem;
+    assert_ne!(statements, manager);
+    let specs = specs(&certificates, false);
+    assert_eq!(
+        specs.admin_trust(),
+        Some(AdminTrust::Both),
+        "a new member's row records what its engine is configured with"
+    );
+    let id = MemberId(Uuid::new_v4());
+    for (trust, expected) in [
+        (None, &statements),
+        (Some(AdminTrust::Both), &manager),
+        (Some(AdminTrust::Manager), &manager),
+    ] {
+        let tls = specs.member_tls(id, trust)?;
+        assert_eq!(&tls.cert_pem, expected, "{trust:?}");
+        assert_eq!(tls.domain, local::server_name(id));
+        assert_eq!(tls.ca_pem, certificates.authority().root_pem());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_member_is_configured_with_the_trust_its_row_records() -> TestResult {
+    let certificates = certificates()?;
+    let specs = specs(&certificates, false);
+    // A row without a record is managed with the statements certificate, which only `Both` takes there.
+    for (recorded, configured) in [
+        (None, AdminTrust::Both),
+        (Some(AdminTrust::Both), AdminTrust::Both),
+        (Some(AdminTrust::Manager), AdminTrust::Manager),
+    ] {
+        let mut row = member(Uuid::new_v4(), None, None);
+        row.admin_trust = recorded;
+        let key = key();
+        let spec = specs.member_spec(&key, &compute(local::KIND), &row).await?;
+        let mut expected = certificates.authority().member_trust(configured).settings;
+        let name = format!(
+            "{}/{}",
+            WorkspaceId::from_uuid(key.workspace_id),
+            ComputeId::from_uuid(key.compute_id)
+        );
+        expected.push((COMPUTE_ID_KEY.to_owned(), name));
+        // A compute with the SQL profile starts its sessions with the result cache on (`computes.md` section 8.1).
+        expected.push((RESULT_CACHE_KEY.to_owned(), "true".to_owned()));
+        expected.sort();
+        assert_eq!(spec.engine_config, expected, "{recorded:?}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_another() -> TestResult {
-    let certificate = certificate()?;
-    let specs = specs(&certificate, false);
+    let certificates = certificates()?;
+    let specs = specs(&certificates, false);
     let (key, id) = (key(), Uuid::new_v4());
     let spec = specs
         .member_spec(&key, &compute(local::KIND), &member(id, None, None))
@@ -321,12 +518,12 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
     )
     .await?;
     fake.lock().admin = Admin {
-        revision: 4,
+        revision: 5,
         member_id: String::new(),
         not_ready: false,
         ..Admin::default()
     };
-    let probe = probe_of(&certificate);
+    let probe = probe_of(&certificates);
     assert_eq!(
         probe.probe(admin, MemberId(id)).await,
         Some(Identity {
@@ -341,7 +538,7 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
     );
     // Another install's program certificate and root: the fake refuses the client, and the probe does not trust
     // the server: unreported.
-    let elsewhere = self::certificate()?;
+    let elsewhere = self::certificates()?;
     assert_eq!(
         probe_of(&elsewhere).probe(admin, MemberId(id)).await,
         None,
@@ -349,9 +546,11 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
     );
     // A server certificate with this member's name, issued by another authority: the name alone is not the
     // identity, the install root is.
-    let forged = elsewhere
-        .authority()
-        .issue_member_server(&local::server_name(MemberId(id)), SystemTime::now())?;
+    let forged = elsewhere.authority().issue_member_server(
+        &local::server_name(MemberId(id)),
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        SystemTime::now(),
+    )?;
     let (_forger, forged_admin) = fake::serve_tls(
         &forged.chain_pem,
         &forged.key_pem,
@@ -363,10 +562,10 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         None,
         "this member's name under another root: unreported"
     );
-    // Revision 5 with an empty member id (a CM-E1 engine started without `krishiv.server.memberId`, the flag set
+    // Revision 6 with an empty member id (a CM-E1 engine started without `krishiv.server.memberId`, the flag set
     // `false`): a report of no member, so the start fails as answered wrong.
     fake.lock().admin = Admin {
-        revision: 5,
+        revision: 6,
         member_id: String::new(),
         not_ready: false,
         ..Admin::default()
@@ -375,10 +574,10 @@ async fn the_probe_identifies_the_member_by_its_verified_name_and_refuses_anothe
         probe.probe(admin, MemberId(id)).await,
         Some(Identity { member: None })
     );
-    // From revision 5 the report is the engine's, not the name.
+    // From revision 6 the report is the engine's, not the name.
     let other = Uuid::new_v4();
     fake.lock().admin = Admin {
-        revision: 5,
+        revision: 6,
         member_id: other.to_string(),
         not_ready: false,
         ..Admin::default()
@@ -475,7 +674,7 @@ async fn a_member_declares_its_workspaces_live_catalogs_in_its_managed_folder() 
     std::fs::create_dir_all(&storage)?;
     let workspace_folder = storage.join(format!("o/{org}/w/{ws}"));
     assert!(!workspace_folder.exists());
-    let specs = specs(&certificate()?, false).with_catalogs(
+    let specs = specs(&certificates()?, false).with_catalogs(
         db.store.clone(),
         CatalogWiring {
             iceberg_root: root.to_owned(),
@@ -508,6 +707,15 @@ async fn a_member_declares_its_workspaces_live_catalogs_in_its_managed_folder() 
     assert_eq!(
         get("krishiv.io.local.allowedRoots"),
         Some(format!("{}/o/{org}/w/{ws}/", storage.display()).as_str())
+    );
+    assert_eq!(
+        get("krishiv.pipeline.managedStorageRoot"),
+        None,
+        "an engine that is not said to take it refuses it at start"
+    );
+    assert!(
+        !config.iter().any(|(k, _)| k.contains("metricViewsUrl")),
+        "nor the address of the metric views: {config:?}"
     );
     assert!(
         workspace_folder.is_dir(),
@@ -567,14 +775,18 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
         version: "0.3.2".into(),
         member_id: true,
         catalogs: true,
+        access_check: false,
         statements,
+        pipelines: statements,
+        metric_views: statements,
     };
     let made = |statements| -> Result<PlatformSpecs, Box<dyn Error>> {
         Ok(PlatformSpecs::new(
             engine(statements),
             SizeList::open_default(),
-            certificate()?,
+            certificates()?,
             Arc::new(Fixed),
+            ListenerNames::default(),
         ))
     };
     assert_eq!(
@@ -612,6 +824,16 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
             .find(|(key, _)| key == k)
             .map(|(_, v)| v.as_str())
     };
+    // The folder that the pipeline routes keep the workspace's own pipelines in.
+    assert_eq!(
+        get("krishiv.pipeline.managedStorageRoot"),
+        Some(format!("file://{}/o/{org}/w/{ws}/_pipelines", storage.display()).as_str())
+    );
+    // The listener's metric view routes of this workspace, by its id.
+    assert_eq!(
+        get("krishiv.catalog.main.option.metricViewsUrl"),
+        Some(format!("http://127.0.0.1:7443{METRIC_VIEWS_ROOT}/{ws}").as_str())
+    );
     let assertion = "krishiv.auth.impersonation.assertion";
     assert_eq!(
         get(&format!("{assertion}.issuer")),
@@ -650,7 +872,7 @@ async fn a_database_error_while_the_catalogs_are_read_is_told_without_its_messag
     sqlx::query("ALTER TABLE workspaces RENAME COLUMN name TO renamed")
         .execute(&mut db.connect_admin().await?)
         .await?;
-    let specs = specs(&certificate()?, false).with_catalogs(
+    let specs = specs(&certificates()?, false).with_catalogs(
         db.store.clone(),
         CatalogWiring {
             iceberg_root: "http://127.0.0.1:7443/internal/compute/v1/iceberg/".to_owned(),
@@ -680,7 +902,7 @@ async fn a_database_error_while_the_catalogs_are_read_is_told_without_its_messag
 
 #[tokio::test]
 async fn without_the_wiring_a_member_declares_no_catalog() -> TestResult {
-    let specs = specs(&certificate()?, false);
+    let specs = specs(&certificates()?, false);
     let spec = specs
         .member_spec(
             &key(),
@@ -820,8 +1042,8 @@ async fn a_members_groups_hold_its_workspaces_agents_with_the_limits_in_force_an
     )
     .await?;
 
-    let certificate = certificate()?;
-    let specs = specs(&certificate, false).with_groups(db.store.clone());
+    let certificates = certificates()?;
+    let specs = specs(&certificates, false).with_groups(db.store.clone());
     let key = ComputeKey {
         org_id: org,
         workspace_id: ws,
@@ -945,7 +1167,7 @@ async fn a_members_groups_hold_its_workspaces_agents_with_the_limits_in_force_an
         None
     );
     assert_eq!(
-        self::specs(&certificate, false)
+        self::specs(&certificates, false)
             .resource_groups(&key, &compute(local::KIND), &member(id, None, None))
             .await?,
         None

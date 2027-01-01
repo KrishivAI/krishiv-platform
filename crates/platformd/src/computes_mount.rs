@@ -1,21 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The compute routes' side in `platformd` (CM-T11): [`RoleComputes`], their [`ComputeAccess`] until ID1-6's
-//! decision exists, [`install_rules`], the install's rules for a create and an edit until `platformd.toml` has
+//! The compute routes' side in `platformd` (CM-T11): [`RoleComputes`], their [`ComputeAccess`], [`install_rules`], the install's rules for a create and an edit until `platformd.toml` has
 //! a computes section, and [`SetupComputes`], setup's compute `default`.
 //!
-//! **Privileges by role, fail closed.** A compute's rights are the router's minimal decision ([`RoleCheck`],
+//! **Privileges by role and grant, fail closed.** A compute's rights are the router's minimal decision ([`RoleCheck`],
 //! `decide`'s rule 4) asked for each verb on the `compute` kind in the compute's workspace: the workspace
 //! `admin` holds `USE`, `RUN` and `MANAGE`; `operator` and `viewer` `USE` and `RUN`; a member with no role
-//! `USE`. The compute's owner (`owner_principal`, its creator) holds all three, the grants's setup paragraph
-//! gives a creator, which no table stores before ID1-6. Anyone else gets nothing, so the compute is absent to
-//! them. A store failure refuses the call (`500`), never grants.
+//! `USE`. The compute's owner (`owner_principal`, its creator) holds all three. A grant
+//! of `RUN` or `MANAGE` on the compute or its workspace, to the caller or a team of theirs, adds that right
+//! ([`Held`]). Anyone outside the workspace gets nothing, so the compute is absent to them. A store failure refuses the call (`500`), never grants.
 //!
 //! **Outside causes**: an open install has no plan, spending cap or quota, and no organization certificate rows
 //! (cloud), so those causes never hold; the operations organization is read again at each call.
 //!
-//! **Replaced when:** ID1-6's `decide` (grants, ownership, teams) answers [`ComputeAccess::privileges`]; the cloud's
-//! admin run state and `org_certificates` answer [`ComputeAccess::outside`]; `platformd.toml`'s computes section
+//! **Replaced when:** the cloud's admin run state and `org_certificates` answer [`ComputeAccess::outside`]; `platformd.toml`'s computes section
 //! (sizes, idle maximum, backends) replaces [`install_rules`]. No compute backend runs in `platformd` yet, so a
 //! created compute stays `stopped` until the executor is mounted, and a `:start` or `:restart` answers `202` with
 //! an operation that stays `running` until then (Fable b3a6c1fb3 nit).
@@ -23,16 +21,20 @@
 use std::collections::HashSet;
 
 use krishiv_platform_access::decide::RoleCheck;
+use krishiv_platform_access::purge::purge_grants;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::admission::Admission;
+use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::compute_api::{
     self, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, Privilege,
 };
+use krishiv_platform_computes::engine::EngineCatalog;
 use krishiv_platform_computes::settings::{IdleMaxTooShort, IdleRange, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::Outside;
+use krishiv_platform_computes::wake_route::WakeAccess;
 use krishiv_platform_identity::setup::SetupCompute;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
@@ -40,6 +42,8 @@ use krishiv_platform_types::{
     ApiError, ErrorCode, PersonId, PlatformId, ServicePrincipalId, WorkspaceId,
 };
 use uuid::Uuid;
+
+use crate::compute_grants::Held;
 
 /// The longest idle timeout an open install allows until `platformd.toml` sets its own: a day *(mine)*.
 pub(crate) const IDLE_MAX_SECONDS: u32 = 86_400;
@@ -78,22 +82,24 @@ impl SetupCompute for SetupComputes {
     }
 }
 
-/// The install's rules for a create and an edit: the shipped size list, idle up to [`IDLE_MAX_SECONDS`]
-/// with the shipped per-profile defaults, any engine setting of the right grammar, the one `backend` this install
-/// runs, the bounds of `admission` (the settings file's compute limits), and [`SPARK_VERSION`].
+/// The install's rules for a create and an edit: the install's size list `sizes`, idle up to [`IDLE_MAX_SECONDS`]
+/// with the shipped per-profile defaults, the engine settings `engines` resolves (`None`, with no backend configured: any
+/// of the right grammar), the one `backend` this install runs, the bounds of `admission` (the settings file's compute limits), and [`SPARK_VERSION`].
 ///
 /// # Errors
 /// [`IdleMaxTooShort`] were [`IDLE_MAX_SECONDS`] below the one-minute floor (it is not; the config reader that
 /// replaces the constant refuses such a maximum the same way).
 pub(crate) fn install_rules(
     backend: &str,
+    engines: Option<EngineCatalog>,
     admission: Admission,
+    sizes: SizeList,
 ) -> Result<ComputeRules, IdleMaxTooShort> {
     Ok(ComputeRules {
-        sizes: SizeList::open_default(),
+        sizes,
         idle: IdleRange::up_to(IDLE_MAX_SECONDS)?,
         idle_defaults: WorkspaceDefaults::default(),
-        engines: None,
+        engines,
         backends: vec![backend.to_owned()],
         spark_version: SPARK_VERSION.to_owned(),
         label: krishiv_platform_tenancy::label::new_label,
@@ -101,7 +107,7 @@ pub(crate) fn install_rules(
     })
 }
 
-/// The compute routes' access until ID1-6 (see the module documentation).
+/// The compute routes' access (see the module documentation).
 #[derive(Debug, Clone)]
 pub(crate) struct RoleComputes {
     store: Store,
@@ -193,8 +199,11 @@ impl RoleComputes {
 }
 
 fn failure(e: &StoreError) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
-        .with_cause(krishiv_platform_api::store_cause(e))
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(krishiv_platform_api::store_cause(e))
 }
 
 impl ComputeAccess for RoleComputes {
@@ -221,12 +230,19 @@ impl ComputeAccess for RoleComputes {
             if owned.contains(&compute_id) {
                 return Ok(vec![Privilege::Use, Privilege::Run, Privilege::Manage]);
             }
-            self.beyond_use(caller, workspace_id).await
+            let by_role = self.beyond_use(caller, workspace_id).await?;
+            if by_role.contains(&Privilege::Manage) {
+                return Ok(by_role);
+            }
+            let held = Held::read(&self.store, caller, workspace_id)
+                .await
+                .map_err(|e| failure(&e))?;
+            Ok(held.with(&by_role, compute_id))
         })
     }
 
-    /// The roles are read once for the page (three role checks) and the owners in one statement, whatever the
-    /// number of computes (Fable b3a6c1fb3, nit 4).
+    /// The roles are read once for the page (three role checks), the owners and the grants in one statement each,
+    /// whatever the number of computes (Fable b3a6c1fb3, nit 4).
     fn privileges_of<'a>(
         &'a self,
         caller: &'a Caller,
@@ -242,11 +258,19 @@ impl ComputeAccess for RoleComputes {
                 .owned(caller, workspace_id, compute_ids)
                 .await
                 .map_err(|e| failure(&e))?;
+            let held = if by_role.contains(&Privilege::Manage) {
+                None
+            } else {
+                let read = Held::read(&self.store, caller, workspace_id).await;
+                Some(read.map_err(|e| failure(&e))?)
+            };
             Ok(compute_ids
                 .iter()
                 .map(|id| {
                     if owned.contains(id) {
                         vec![Privilege::Use, Privilege::Run, Privilege::Manage]
+                    } else if let Some(held) = &held {
+                        held.with(&by_role, *id)
                     } else {
                         by_role.clone()
                     }
@@ -297,20 +321,43 @@ impl ComputeAccess for RoleComputes {
         })
     }
 
-    fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+    fn forget<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        org_id: Uuid,
+        workspace_id: Uuid,
+        compute_id: Uuid,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
         Box::pin(async move {
-            let operations = read_operations(&self.store, caller.org_id)
+            purge_grants(&mut *tx, org_id, workspace_id, compute_id)
                 .await
-                .map_err(|e| failure(&e))?;
-            Ok(Outside {
-                plan: false,
-                spending_cap: false,
-                quota: false,
-                org_certificate_issued: true,
-                in_operations_workspace: operations,
-            })
+                .map_err(|e| failure(&e))
         })
     }
+
+    fn outside<'a>(&'a self, caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(async move { outside_of(&self.store, caller.org_id).await })
+    }
+}
+
+impl WakeAccess for RoleComputes {
+    fn outside<'a>(&'a self, compute: &'a ComputeKey) -> BoxFuture<'a, Result<Outside, ApiError>> {
+        Box::pin(outside_of(&self.store, compute.org_id))
+    }
+}
+
+/// The start gate's outside causes for the organization `org_id`.
+async fn outside_of(store: &Store, org_id: Uuid) -> Result<Outside, ApiError> {
+    let operations = read_operations(store, org_id)
+        .await
+        .map_err(|e| failure(&e))?;
+    Ok(Outside {
+        plan: false,
+        spending_cap: false,
+        quota: false,
+        org_certificate_issued: true,
+        in_operations_workspace: operations,
+    })
 }
 
 /// The principal's kind and name, on the organization's pool.
@@ -361,4 +408,24 @@ async fn read_operations(store: &Store, org_id: Uuid) -> Result<bool, StoreError
         .map_err(StoreError::Database)?;
     tx.commit().await?;
     Ok(kind.as_deref() == Some("operations"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krishiv_platform_types::log::Cause;
+
+    #[test]
+    fn a_failure_says_what_to_do_and_keeps_its_cause() {
+        let error = failure(&StoreError::Database(sqlx::Error::RowNotFound));
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+        );
+        assert_eq!(
+            error.cause().map(Cause::as_str),
+            Some("database: no row where one was expected")
+        );
+    }
 }

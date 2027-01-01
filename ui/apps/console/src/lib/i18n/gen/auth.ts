@@ -18,6 +18,7 @@ export const wrongCode = (): string => msg("auth", "wrongCode", "That code did n
 export const rateLimited = (values: { count: number }): string => plural("auth", "rateLimited", {"one":"Too many attempts. Try again in {count} minute.","other":"Too many attempts. Try again in {count} minutes."} as { other: string }, values);
 export const rateLimitedLater = (): string => msg("auth", "rateLimitedLater", "Too many attempts. Try again later.");
 export const failed = (): string => msg("auth", "failed", "That did not work. Try again.");
+export const failedServer = (): string => msg("auth", "failedServer", "This could not be done right now. Try again in a moment.");
 export const passkeyCancelled = (): string => msg("auth", "passkeyCancelled", "The passkey prompt was closed. Try again, or use another way.");
 export const secondTitle = (): string => msg("auth", "secondTitle", "Two-step sign-in");
 export const secondBody = (): string => msg("auth", "secondBody", "Confirm it is you with your second step.");
@@ -25,9 +26,11 @@ export const codeLabel = (): string => msg("auth", "codeLabel", "Code from your 
 export const recoveryLabel = (): string => msg("auth", "recoveryLabel", "Recovery code");
 export const recoveryExample = (): string => msg("auth", "recoveryExample", "abcd-efgh-ijkl-mnop");
 export const useRecovery = (): string => msg("auth", "useRecovery", "Lost your phone? Use a recovery code");
+export const useRecoveryCode = (): string => msg("auth", "useRecoveryCode", "Use a recovery code");
 export const useAppCode = (): string => msg("auth", "useAppCode", "Use a code from your authenticator app");
 export const wrongRecovery = (): string => msg("auth", "wrongRecovery", "That recovery code did not work. Each code works once: try another one from your list.");
 export const noRecovery = (): string => msg("auth", "noRecovery", "No phone and no recovery codes? Ask an admin of your organization to reset your sign-in.");
+export const noRecoveryPasskey = (): string => msg("auth", "noRecoveryPasskey", "No passkey and no recovery codes? Ask an admin of your organization to reset your second step.");
 export const stepAccount = (): string => msg("auth", "stepAccount", "Step 1 of 3: your account");
 export const stepSecond = (): string => msg("auth", "stepSecond", "Step 2 of 3: two-step sign-in");
 export const stepCodes = (): string => msg("auth", "stepCodes", "Step 3 of 3: recovery codes");

@@ -7,6 +7,7 @@
   import { durationText } from "#lib/format.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { monthText } from "#lib/month.ts";
   import { cellValue } from "#lib/notebooks/render.ts";
   import { SHOWN_ROWS, type SqlRun } from "#lib/notebooks/sqlcell.ts";
   import { totalOf, type StoredSql, type StoreNote } from "#lib/notebooks/sqlstore.ts";
@@ -43,6 +44,10 @@
       if (s.state === "pending") return m.queued({ compute: s.compute });
       if (s.state === "running") return s.stage ?? m.running();
       if (s.state === "succeeded") return m.succeeded({ time: durationText(s.elapsed_ms ?? 0, locale()) });
+      if (s.stopped_by_budget) {
+        const { name, month } = s.stopped_by_budget;
+        return m.stoppedByBudget({ name, month: monthText(month, locale()) });
+      }
       return s.state === "cancelled" ? m.cancelled() : m.failed();
     }
     if (stored?.cancelled) return m.cancelled();
@@ -93,7 +98,7 @@
   {#if sessionState}<p class="nb-quiet">{m.sqlNoCarry()}</p>{/if}
   {#if !run && stored?.tooLarge}<p class="k-callout k-callout--warn nb-lost">{m.outputTooLarge()}</p>{/if}
   {#if note !== "not-kept" && run?.error !== undefined && run.statement?.state !== "failed"}
-    <ErrorState plain error={run.error} />
+    <ErrorState error={run.error} />
   {/if}
   {#if table}
     {#if table.rows.length === 0}

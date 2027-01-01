@@ -458,7 +458,7 @@ async fn install_audit_records_is_written_by_the_application_role_and_read_by_th
 }
 
 #[tokio::test]
-async fn the_three_audit_tables_are_declared_and_partitioned_by_day() -> TestResult {
+async fn the_audit_tables_are_declared_and_partitioned_by_day() -> TestResult {
     let db = TestDb::new().await?;
     let mut admin = db.connect_admin().await?;
     let declared: Vec<(String, String, String, String)> = sqlx::query_as(
@@ -470,6 +470,7 @@ async fn the_three_audit_tables_are_declared_and_partitioned_by_day() -> TestRes
     assert_eq!(
         declared,
         [
+            ("agent_activity", "workspace", "event_time", "none"),
             ("audit_records", "workspace", "at", "workspace"),
             ("install_audit_records", "install", "at", "none"),
             ("org_audit_records", "organization", "at", "organization"),
@@ -478,13 +479,14 @@ async fn the_three_audit_tables_are_declared_and_partitioned_by_day() -> TestRes
     );
     let parts: Vec<(String, i64)> = sqlx::query_as(
         "SELECT p.relname::text, count(*) FROM pg_inherits i JOIN pg_class p ON p.oid = i.inhparent \
-         WHERE p.relname IN ('audit_records', 'org_audit_records', 'install_audit_records') GROUP BY 1 ORDER BY 1",
+         WHERE p.relname IN ('agent_activity', 'audit_records', 'org_audit_records', 'install_audit_records') GROUP BY 1 ORDER BY 1",
     )
     .fetch_all(&mut admin)
     .await?;
     assert_eq!(
         parts,
         [
+            ("agent_activity".to_owned(), 17),
             ("audit_records".to_owned(), 17),
             ("install_audit_records".to_owned(), 17),
             ("org_audit_records".to_owned(), 17),

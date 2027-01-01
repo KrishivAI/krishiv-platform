@@ -1,0 +1,249 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT position AS \"position!\", (extract(epoch FROM at) * 1000000)::bigint AS \"at!\",\n                  to_char(at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS \"date!\", kind,\n                  source_kind, source_id, source_text, source_name,\n                  target_kind, target_id, target_text, target_name,\n                  compute_id, session_id, query_id, principal_id, principal_kind, job_id, job_run_id, pipeline_id\n           FROM lineage_events\n           WHERE org_id = $1 AND workspace_id = $2 AND position > $3\n           ORDER BY position\n           LIMIT $4",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "position!",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "position"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "at!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "date!",
+        "type_info": "Text",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 3,
+        "name": "kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "kind"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "source_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "source_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "source_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "source_id"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "source_text",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "source_text"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "source_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "source_name"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "target_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "target_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 9,
+        "name": "target_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "target_id"
+          }
+        }
+      },
+      {
+        "ordinal": 10,
+        "name": "target_text",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "target_text"
+          }
+        }
+      },
+      {
+        "ordinal": 11,
+        "name": "target_name",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "target_name"
+          }
+        }
+      },
+      {
+        "ordinal": 12,
+        "name": "compute_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "compute_id"
+          }
+        }
+      },
+      {
+        "ordinal": 13,
+        "name": "session_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "session_id"
+          }
+        }
+      },
+      {
+        "ordinal": 14,
+        "name": "query_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "query_id"
+          }
+        }
+      },
+      {
+        "ordinal": 15,
+        "name": "principal_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "principal_id"
+          }
+        }
+      },
+      {
+        "ordinal": 16,
+        "name": "principal_kind",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "principal_kind"
+          }
+        }
+      },
+      {
+        "ordinal": 17,
+        "name": "job_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "job_id"
+          }
+        }
+      },
+      {
+        "ordinal": 18,
+        "name": "job_run_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "job_run_id"
+          }
+        }
+      },
+      {
+        "ordinal": 19,
+        "name": "pipeline_id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "lineage_events",
+            "name": "pipeline_id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Int8",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true,
+      null,
+      null,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "5418e8052ce9345cb5e37198036a4a49acafa95aed30e4397e1ba51cbec58430"
+}

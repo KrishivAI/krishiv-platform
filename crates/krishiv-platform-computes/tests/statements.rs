@@ -154,6 +154,8 @@ fn new_statement(k: &ComputeKey, key: &str, hash: u8, created_at: Timestamp) -> 
         operation_id: Uuid::new_v4(),
         idempotency_key: key.to_owned(),
         request_hash: [hash; 32],
+        query_tag: None,
+        may_write: false,
         created_at,
     }
 }
@@ -886,15 +888,25 @@ impl Reattach for Stops {
 #[tokio::test]
 async fn an_mcp_row_left_open_is_ended_and_stopped_after_its_life_and_never_followed() -> TestResult
 {
+    let origin = Origin::Mcp {
+        jti: "j".to_owned(),
+    };
+    left_open_is_ended_after_its_life("mcplife", origin).await
+}
+
+#[tokio::test]
+async fn a_lineage_row_left_open_is_ended_as_an_mcp_row_is() -> TestResult {
+    left_open_is_ended_after_its_life("lineagelife", Origin::Lineage).await
+}
+
+async fn left_open_is_ended_after_its_life(label: &str, origin: Origin) -> TestResult {
     let db = TestDb::new().await?;
-    let k = compute(&db, "mcplife").await?;
+    let k = compute(&db, label).await?;
     let o = owner(&k, Uuid::new_v4());
     let m = member(&db, &k, "running").await?;
     let t0 = at(0)?;
     let mcp = |key: &str| NewStatement {
-        origin: Origin::Mcp {
-            jti: "j".to_owned(),
-        },
+        origin: origin.clone(),
         ..new_statement(&k, key, 1, t0)
     };
     let (waiting, submitting, running, ended) = (
@@ -1370,6 +1382,7 @@ struct History {
     principal_name: Option<String>,
     principal_kind: Option<String>,
     source: Option<String>,
+    query_tag: Option<String>,
     wall_ns: Option<i64>,
 }
 
@@ -1385,7 +1398,7 @@ async fn history_of(
     let mut admin = db.connect_admin().await?;
     let rows: Vec<History> = sqlx::query_as(
         "SELECT state, error_class, ended_by, seq, member_id, compute_name, principal_id, principal_name, \
-                principal_kind, tags->>'source' AS source, wall_ns \
+                principal_kind, tags->>'source' AS source, tags->>'query_tag' AS query_tag, wall_ns \
          FROM query_history WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 AND session_id = $4 \
            AND query_id = $5",
     )
@@ -1438,7 +1451,10 @@ async fn a_statement_end_writes_the_platform_end_of_its_query_once() -> TestResu
     let o = owner(&k, ada);
     let m = member(&db, &k, "running").await?;
     let t0 = at(0)?;
-    let s = new_statement(&k, "h", 1, t0);
+    let s = NewStatement {
+        query_tag: Some("nightly".to_owned()),
+        ..new_statement(&k, "h", 1, t0)
+    };
     statements::insert(&db.store, &o, &s).await?;
     assert!(statements::submitted(&db.store, &o, s.id, m, None, t0).await?);
     let t1 = t0.checked_add(SignedDuration::from_millis(1500))?;
@@ -1457,6 +1473,7 @@ async fn a_statement_end_writes_the_platform_end_of_its_query_once() -> TestResu
             principal_name: Some("Ada".to_owned()),
             principal_kind: Some("person".to_owned()),
             source: Some("sql_editor".to_owned()),
+            query_tag: Some("nightly".to_owned()),
             wall_ns: Some(1_500_000_000),
         }]
     );
@@ -1475,6 +1492,32 @@ async fn a_statement_end_writes_the_platform_end_of_its_query_once() -> TestResu
         0,
         "a finished end queues no diagnosis"
     );
+    Ok(())
+}
+
+/// The look at a view is the platform's own query: its failure is nobody's history and is not diagnosed.
+#[tokio::test]
+async fn the_end_of_the_platforms_own_look_at_a_view_writes_no_history_and_no_diagnosis()
+-> TestResult {
+    let db = TestDb::new().await?;
+    let k = compute(&db, "h2").await?;
+    let o = owner(&k, Uuid::new_v4());
+    let m = member(&db, &k, "running").await?;
+    let t0 = at(0)?;
+    let look = NewStatement {
+        origin: Origin::Lineage,
+        ..new_statement(&k, "f", 1, t0)
+    };
+    statements::insert(&db.store, &o, &look).await?;
+    statements::submitted(&db.store, &o, look.id, m, None, t0).await?;
+    let end = End::Failed {
+        class: "DIVIDE_BY_ZERO".to_owned(),
+        error: None,
+    };
+    assert!(statements::finish(&db.store, &o, look.id, &end, t0).await?);
+    let (rows, live) = history_of(&db, &k, &look).await?;
+    assert!(rows.is_empty() && live.is_none());
+    assert_eq!(due_of(&db, &k, &look).await?, 0);
     Ok(())
 }
 
@@ -1525,9 +1568,13 @@ async fn each_end_writes_its_state_and_an_unsubmitted_row_writes_none() -> TestR
     let (rows, _) = history_of(&db, &k, &mcp).await?;
     assert_eq!(
         rows.iter()
-            .map(|r| (r.state.as_str(), r.source.as_deref()))
+            .map(|r| (
+                r.state.as_str(),
+                r.source.as_deref(),
+                r.query_tag.as_deref()
+            ))
             .collect::<Vec<_>>(),
-        [("cancelled", Some("agent"))]
+        [("cancelled", Some("agent"), None)]
     );
 
     // An answer to the submit ends a pending row that named its member: that query reached the engine.

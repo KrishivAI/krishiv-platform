@@ -3,40 +3,48 @@
 //! `POST /statements` and the task that submits: the row first, then the gate, then the submit to the
 //! serving member, or a wait on the start that gives up `NOT_RUN` before the resubmit window closes.
 
+use std::time::Duration;
+
+use axum::Extension;
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
-use krishiv_platform_api::{ApiJson, Caller, HttpError};
+use krishiv_platform_api::{ApiJson, Caller, CapScope, HttpError, TokenCap, TraceContext, trace};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
+use krishiv_platform_store::cost_tags;
 use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use super::engine::{ActAs, CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
+use super::load::LoadPlace;
 use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
 use super::{
-    Caught, DEFAULT_RUN_WAIT_SECONDS, RunDecision, RunRequest, StatementApi, StatementBody, body,
-    caller, internal, invalid, store_internal, wait, workspace,
+    Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RunDecision, RunRequest, StatementApi,
+    StatementBody, body, caller, internal, invalid, store_internal, wait, workspace,
 };
 use crate::claims::ComputeKey;
 use crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED;
 use crate::refusal::GateRefusal;
 use crate::start::{AskError, AskedStart, Outside};
+use crate::statement_history::keep_error;
 use crate::statements::{
-    self, End, ErrorDetail, Inserted, NewStatement, NotRun, OUTCOME_UNKNOWN,
+    self, End, ErrorDetail, Inserted, NOT_RUN, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, RESUBMIT_WINDOW, Statement, StatementError,
     StatementState, Submitting, Unsubmitted, Waiting,
 };
 
-/// `POST /api/v1/w/{ws}/statements`.
+/// `POST /api/v1/w/{ws}/statements`. A request with `read_only` cannot write; with a token, only the scope `write` lets
+/// the statement write.
 pub(super) async fn run(
     State(api): State<StatementApi>,
     caught: Caught,
     recorder: Recorder,
+    cap: Option<Extension<TokenCap>>,
     path: Result<Path<String>, PathRejection>,
     headers: HeaderMap,
     ApiJson(request): ApiJson<RunRequest>,
@@ -49,10 +57,21 @@ pub(super) async fn run(
         return Err(invalid("The statement's text is empty."));
     }
     let parameters = params::parse(request.wire_parameters().map_err(invalid)?).map_err(invalid)?;
+    if request
+        .query_tag
+        .as_deref()
+        .is_some_and(|tag| !cost_tags::is_value(tag))
+    {
+        return Err(invalid(
+            "The query_tag is 1 to 128 characters, none of them a control character.",
+        ));
+    }
     let key = idempotency_key(&headers)?;
 
     let compute = allowed(&api, &caller, &recorder, workspace_id, &request.compute).await?;
-    let request_hash = request_hash(&request, compute.id);
+    let only_reads =
+        request.read_only || cap.is_some_and(|Extension(cap)| cap.scope != CapScope::Write);
+    let request_hash = request_hash(&request, compute.id, only_reads);
     let row = begin(
         &api,
         &compute,
@@ -63,7 +82,9 @@ pub(super) async fn run(
             catalog: request.catalog,
             schema: request.schema,
             parameters,
-            only_reads: false,
+            query_tag: request.query_tag,
+            only_reads,
+            only_running: false,
         },
     )
     .await?;
@@ -87,6 +108,18 @@ pub(super) struct Allowed {
     outside: Outside,
     /// The caller's statements may write.
     may_write: bool,
+}
+
+impl Allowed {
+    /// The same, for a table load.
+    pub(super) fn load_place(self) -> LoadPlace {
+        LoadPlace {
+            compute_id: self.id,
+            owner: self.owner,
+            outside: self.outside,
+            may_write: self.may_write,
+        }
+    }
 }
 
 /// The compute `name` of the workspace, once the caller's `RUN` on it is decided.
@@ -121,12 +154,12 @@ pub(super) async fn allowed(
         }
         RunDecision::Denied { chain } => {
             return Err(HttpError(ApiError::permission_denied(
-                "You may not run statements on this compute.",
+                "You cannot run queries on this compute. Ask your admin for access to it.",
                 chain,
             )));
         }
     };
-    let outside = api.access.outside(caller).await.map_err(HttpError)?;
+    let outside = api.access.outside(caller.org_id).await.map_err(HttpError)?;
     let owner = Owner {
         org_id: caller.org_id,
         workspace_id,
@@ -156,8 +189,12 @@ pub(super) struct NewRun {
     pub(super) schema: Option<String>,
     /// The text's parameters, checked.
     pub(super) parameters: Parameters,
+    /// The query's tag, checked.
+    pub(super) query_tag: Option<String>,
     /// Whether it only reads, whatever its owner may: its session is then never one that writes.
     pub(super) only_reads: bool,
+    /// Whether it is refused where it would start its compute.
+    pub(super) only_running: bool,
 }
 
 /// Commits the statement's row and hands its submit to a task of its own; the row, or the gate's refusal.
@@ -167,18 +204,19 @@ pub(super) async fn begin(
     run: NewRun,
 ) -> Result<Statement, HttpError> {
     let owner = &allowed.owner;
-    let (workspace_id, compute_id) = (owner.workspace_id, allowed.id);
     // The row first, so a repeat finds it; the gate's refusal then ends it with the refusal's class, which a
     // repeat answers.
     let now = api.clock.now();
     let new = NewStatement {
         id: Uuid::now_v7(),
         origin: Origin::Console,
-        compute_id,
+        compute_id: allowed.id,
         session_id: Uuid::now_v7(),
         operation_id: Uuid::now_v7(),
         idempotency_key: run.key,
         request_hash: run.request_hash,
+        query_tag: run.query_tag,
+        may_write: allowed.may_write && !run.only_reads,
         created_at: now,
     };
     let row = match statements::insert(&api.store, owner, &new).await {
@@ -197,34 +235,74 @@ pub(super) async fn begin(
         Err(StatementError::Store(e)) => return Err(store_internal(e)),
     };
 
+    let text = RunText {
+        text: run.text,
+        catalog: run.catalog,
+        schema: run.schema,
+        parameters: run.parameters,
+        may_write: new.may_write,
+        only_running: run.only_running,
+    };
+    go_on(api, owner, allowed.outside, &row, text, now).await?;
+    Ok(row)
+}
+
+/// What a submit sends.
+pub(super) struct RunText {
+    /// The text.
+    pub(super) text: String,
+    /// The session's current catalog.
+    pub(super) catalog: Option<String>,
+    /// The session's current schema.
+    pub(super) schema: Option<String>,
+    /// The text's parameters, checked.
+    pub(super) parameters: Parameters,
+    /// Whether it may write.
+    pub(super) may_write: bool,
+    /// Whether it is refused where it would start its compute.
+    pub(super) only_running: bool,
+}
+
+/// A committed row's way on: the start gate, then its submit in a task of its own. A refusal ends the row and is the
+/// answer.
+pub(super) async fn go_on(
+    api: &StatementApi,
+    owner: &Owner,
+    outside: Outside,
+    row: &Statement,
+    run: RunText,
+    now: Timestamp,
+) -> Result<(), HttpError> {
     // A repeat submits only while the window has more left than a submit's bound: past that edge it neither
     // asks the gate (which may write a start) nor submits; it answers the row.
     if row.may_submit(now) && submit_edge(row.created_at).is_some_and(|edge| now < edge) {
         let compute = ComputeKey {
             org_id: owner.org_id,
-            workspace_id,
-            compute_id,
+            workspace_id: owner.workspace_id,
+            compute_id: row.compute_id,
         };
-        match statements::start_for_statement(
-            &api.store,
-            &compute,
-            &allowed.outside,
-            &api.admission,
-        )
-        .await
-        {
-            Ok(_) => {
+        let asked = if run.only_running {
+            statements::serves_statements(&api.store, &compute, &outside).await
+        } else {
+            statements::start_for_statement(&api.store, &compute, &outside, &api.admission)
+                .await
+                .map(|_| ())
+        };
+        match asked {
+            Ok(()) => {
+                // The task waits and never asks for a start: a compute that stops now ends the row.
                 let task = Task {
                     api: api.clone(),
                     owner: *owner,
                     compute,
-                    outside: allowed.outside,
+                    outside,
                     row: row.clone(),
                     text: run.text,
                     catalog: run.catalog,
                     schema: run.schema,
                     parameters: run.parameters,
-                    may_write: allowed.may_write && !run.only_reads,
+                    trace: trace::current(),
+                    may_write: run.may_write,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -293,12 +371,21 @@ pub(super) async fn begin(
                 }
             }
             Err(AskError::Store(e)) => return Err(store_internal(e)),
-            // Only a `:restart` answers it.
-            Err(AskError::NotRunning) => return Err(internal(crate::start::STOPPED)),
+            Err(AskError::NotRunning) => {
+                statements::not_run(&api.store, owner, row.id, NotRun::NoMember, now)
+                    .await
+                    .map_err(store_internal)?;
+                return Err(HttpError(
+                    ApiError::new(
+                        ErrorCode::NotReady,
+                        "The compute does not run, and the statement was not to start it: it did not run.",
+                    )
+                    .with_class(NOT_RUN, None),
+                ));
+            }
         }
     }
-
-    Ok(row)
+    Ok(())
 }
 
 /// The request's `Idempotency-Key` (the frame's middleware checked its form), or a fresh one.
@@ -319,10 +406,11 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, HttpError> {
     }
 }
 
-/// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema and the parameters
-/// as sent (only when there are some, so a request without any hashes as it did before parameters were taken).
-/// The wait is not part of it (a repeat may wait another time).
-fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
+/// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema, and the parameters
+/// and the tag as sent (each only when there is one, so a request without any hashes as it did before they were
+/// taken). The wait is not part of it (a repeat may wait another time). That it only reads is, by its `read_only` or its
+/// token's scope: a repeat that may write is another request, never the first one run in the other mode.
+fn request_hash(request: &RunRequest, compute_id: Uuid, only_reads: bool) -> [u8; 32] {
     let mut canonical = serde_json::json!({
         "text": request.text,
         "compute": compute_id.to_string(),
@@ -330,6 +418,9 @@ fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
         "schema": request.schema,
     });
     if let Some(map) = canonical.as_object_mut() {
+        if only_reads {
+            map.insert("only_reads".to_owned(), serde_json::Value::Bool(true));
+        }
         if let Some(named) = request.parameters.as_ref().filter(|p| !p.is_empty()) {
             map.insert(
                 "parameters".to_owned(),
@@ -345,6 +436,9 @@ fn request_hash(request: &RunRequest, compute_id: Uuid) -> [u8; 32] {
                 "positional_parameters".to_owned(),
                 serde_json::Value::Array(positional.clone()),
             );
+        }
+        if let Some(tag) = &request.query_tag {
+            map.insert("query_tag".to_owned(), tag.as_str().into());
         }
     }
     // A map of JSON values always serialises.
@@ -392,6 +486,9 @@ fn submit_edge(created_at: Timestamp) -> Option<Timestamp> {
         .ok()
 }
 
+/// How long a submit waits for older sessions to be released before it opens its own.
+const ROOM_WAIT: Duration = Duration::from_secs(2);
+
 /// One statement's submit, outliving its request.
 struct Task {
     api: StatementApi,
@@ -406,6 +503,8 @@ struct Task {
     catalog: Option<String>,
     schema: Option<String>,
     parameters: Parameters,
+    /// The trace of the request, taken before the task leaves it.
+    trace: Option<TraceContext>,
 }
 
 impl Task {
@@ -449,6 +548,8 @@ impl Task {
                         engine_handle: self.row.engine_handle.clone(),
                         act_as: ActAs::on(act_as_statement, self.row.id, self.row.created_at),
                     };
+                    // Before `mode`, which opens the new statement's session.
+                    self.make_room(&target, act_as_statement).await;
                     if let Some(mode) = self.mode(&target).await {
                         target.mode = mode;
                         self.submit(target).await;
@@ -474,6 +575,48 @@ impl Task {
                 }
             }
         }
+    }
+
+    /// Releases the sessions of the owner's older results on the member ([`KEPT_RESULTS`]). A store error releases
+    /// nothing: the engine then refuses the statement only if the person is at its cap. The releases run in a task of
+    /// their own, waited for at most [`ROOM_WAIT`]: a slow member must not use up the time left to submit.
+    async fn make_room(&self, new: &Target, act_as_statement: bool) {
+        let api = &self.api;
+        let Ok(taken) = statements::take_sessions_beyond(
+            &api.store,
+            &self.owner,
+            new.member_id,
+            KEPT_RESULTS - 1,
+        )
+        .await
+        else {
+            return;
+        };
+        let mut olds = Vec::with_capacity(taken.len());
+        for old in taken {
+            let created =
+                Timestamp::from_microsecond(old.created_us).unwrap_or(self.row.created_at);
+            let target = Target {
+                session_id: old.session_id,
+                operation_id: old.operation_id,
+                mode: if old.writes {
+                    SessionMode::Write
+                } else {
+                    SessionMode::Read
+                },
+                engine_handle: old.engine_handle,
+                act_as: ActAs::on(act_as_statement, old.id, created),
+                ..new.clone()
+            };
+            olds.push(target);
+        }
+        let api = api.clone();
+        let releases = tokio::spawn(async move {
+            for target in olds {
+                release(&api, &target).await;
+            }
+        });
+        let _ = tokio::time::timeout(ROOM_WAIT, releases).await;
     }
 
     /// What the statement's session may do on `target`'s member: it writes when the owner's statements may and the
@@ -531,6 +674,7 @@ impl Task {
             catalog: self.catalog,
             schema: self.schema,
             parameters: self.parameters,
+            trace: self.trace,
         };
         // Not bounded: this task outlives its request, and an answer later than [`SUBMIT_CALL`] (an analysis against a
         // slow catalog) still says how the row goes on. A row that moved on meanwhile is guarded below.
@@ -582,12 +726,10 @@ impl Task {
                 }
             }
             Ok(Submitted::Refused(failure)) => {
-                let end = End::Failed {
-                    error: Some(failure.detail()),
-                    class: failure.class.clone(),
-                };
+                let end = failure.end();
                 // Before the row's end, which a waiting call or a state read answers with it.
                 api.refusals.remember(id, &failure);
+                keep_error(&api.store, owner, id, &failure).await;
                 let ended =
                     statements::end_pending(&api.store, owner, id, &end, now, Unsubmitted::Any)
                         .await;

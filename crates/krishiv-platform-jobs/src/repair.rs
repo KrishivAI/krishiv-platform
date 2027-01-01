@@ -208,6 +208,24 @@ impl Jobs {
             .parse::<JobId>()
             .map_err(|_| internal("a stored job id does not parse"))?
             .as_uuid();
+        // A backfill run's backfill is locked before the job, as the Trigger loop and the job's delete do.
+        let backfill: Option<Uuid> = sqlx::query_scalar(
+            "SELECT backfill_id FROM runs WHERE org_id = $2 AND workspace_id = $3 AND id = $1",
+        )
+        .bind(id)
+        .bind(caller.org_id)
+        .bind(ws)
+        .fetch_optional(&mut **tx)
+        .await
+        .map_err(sql_error)?
+        .flatten();
+        if let Some(backfill) = backfill {
+            sqlx::query("SELECT 1 FROM backfills WHERE id = $1 FOR UPDATE")
+                .bind(backfill)
+                .execute(&mut **tx)
+                .await
+                .map_err(sql_error)?;
+        }
         // The job first, as its delete does: a run opened again never outlives it, and two repairs of a job's runs do not
         // both take its last active place.
         let current = sqlx::query(
@@ -241,7 +259,8 @@ impl Jobs {
         .map_err(sql_error)?;
         let active: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
             "SELECT count(*) FROM runs \
-             WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 AND state IN {ACTIVE}"
+             WHERE org_id = $2 AND workspace_id = $3 AND job_id = $1 AND state IN {ACTIVE} \
+               AND trigger_kind <> 'backfill'"
         )))
         .bind(job)
         .bind(caller.org_id)
@@ -249,7 +268,8 @@ impl Jobs {
         .fetch_one(&mut **tx)
         .await
         .map_err(sql_error)?;
-        if active >= MAX_ACTIVE_RUNS {
+        // Backfill runs have their own limit and do not count here.
+        if backfill.is_none() && active >= MAX_ACTIVE_RUNS {
             return Err(limit(
                 "A job has at most 50 active runs.",
                 "Wait for a run to end, or cancel one.",
@@ -279,7 +299,20 @@ impl Jobs {
                 )
             })?;
         settle_open_sessions(tx, &holder(caller, ws), id, body.accept_unfinished).await?;
-        let run = Self::find_run(tx, id)
+        // The run is active again, so its backfill is not over; a later cancel reaches it.
+        if let Some(backfill) = backfill {
+            sqlx::query(
+                "UPDATE backfills SET ended_at = NULL, force = force AND state = 'stopping', \
+                        state = CASE state WHEN 'finished' THEN 'running' WHEN 'stopped' THEN 'stopping' ELSE state END \
+                 WHERE id = $1",
+            )
+            .bind(backfill)
+            .execute(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+        }
+        let run = self
+            .find_run(tx, id)
             .await?
             .ok_or_else(|| internal("the run just repaired is not found"))?;
         let answer = StoredAnswer::new(
@@ -299,7 +332,7 @@ async fn settle_open_sessions(
     accepted: bool,
 ) -> Result<(), ApiError> {
     let open = "r.org_id = $2 AND r.workspace_id = $3 AND r.id = $1 \
-                AND a.org_id = r.org_id AND a.workspace_id = r.workspace_id AND a.run_id = r.id AND a.repair_pass < r.repair_pass AND a.task_key = ANY(r.repair_set) \
+                AND a.org_id = r.org_id AND a.workspace_id = r.workspace_id AND a.run_id = r.id AND a.repair_pass < r.repair_pass AND split_part(a.task_key, '.', 1) = ANY(r.repair_set) \
                 AND a.engine_session_id IS NOT NULL AND a.session_closed_at IS NULL AND a.close_waived_at IS NULL";
     if accepted {
         sqlx::query(sqlx::AssertSqlSafe(format!(

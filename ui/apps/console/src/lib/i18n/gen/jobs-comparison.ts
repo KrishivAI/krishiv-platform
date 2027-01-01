@@ -35,7 +35,7 @@ export const parameter = (values: { name: string | number }): string => msg("job
 export const notSet = (): string => msg("jobs-comparison", "notSet", "Not set");
 export const tasksTitle = (): string => msg("jobs-comparison", "tasksTitle", "Tasks");
 export const tasksLabel = (): string => msg("jobs-comparison", "tasksLabel", "Tasks of both runs");
-export const onlyDiffer = (): string => msg("jobs-comparison", "onlyDiffer", "Only tasks that differ");
+export const onlyDiffer = (): string => msg("jobs-comparison", "onlyDiffer", "Only what differs");
 export const colCode = (): string => msg("jobs-comparison", "colCode", "Definition");
 export const codeSame = (): string => msg("jobs-comparison", "codeSame", "Same");
 export const codeUnknown = (): string => msg("jobs-comparison", "codeUnknown", "Not known");
@@ -44,10 +44,8 @@ export const notRun = (): string => msg("jobs-comparison", "notRun", "Did not ru
 export const noTasks = (): string => msg("jobs-comparison", "noTasks", "Neither run has started a task.");
 export const noneDiffer = (): string => msg("jobs-comparison", "noneDiffer", "No task differs.");
 export const differCount = (values: { n: string | number; total: string | number }): string => msg("jobs-comparison", "differCount", "{n} of {total} tasks differ.", values);
-export const sameRule = (): string => msg("jobs-comparison", "sameRule", "A task counts as the same when its outcome and definition are the same, and its time is within 10% or less than 1 second apart.");
 export const definitionTitle = (): string => msg("jobs-comparison", "definitionTitle", "Changes of the definition");
 export const fieldTask = (values: { task: string | number }): string => msg("jobs-comparison", "fieldTask", "Task {task}", values);
 export const fieldTaskPart = (values: { task: string | number; part: string | number }): string => msg("jobs-comparison", "fieldTaskPart", "Task {task}: {part}", values);
 export const fieldParameter = (values: { name: string | number }): string => msg("jobs-comparison", "fieldParameter", "Default of parameter {name}", values);
 export const diffLabel = (values: { field: string | number }): string => msg("jobs-comparison", "diffLabel", "Change of {field}", values);
-export const pythonNote = (): string => msg("jobs-comparison", "pythonNote", "A Python task is compared by the name of its file. A change inside the file is not shown.");

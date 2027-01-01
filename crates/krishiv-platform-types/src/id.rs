@@ -62,7 +62,7 @@ pub enum IdError {
         expected: &'static str,
     },
     /// The prefix is right but the body is not 26 characters of the id alphabet, or does not fit 128 bits.
-    #[error("malformed {kind} id")]
+    #[error("this is not a {kind} id")]
     Malformed {
         /// The kind that was expected.
         kind: &'static str,
@@ -293,6 +293,14 @@ ids! {
     ProposalId => "prp", "proposal";
     /// A term, relationship or verified query of a workspace's context (the prefix is ours).
     ContextItemId => "ctx", "context item";
+    /// A connection to an external system.
+    ConnectionId => "con", "connection";
+    /// A replication slot of a connection, recorded so that it can be watched.
+    CdcSlotId => "slot", "replication slot";
+    /// A storage credential: the cloud identity that reaches a customer's storage.
+    StorageCredentialId => "scr", "storage credential";
+    /// An external location: a folder of a customer's storage.
+    ExternalLocationId => "xlc", "external location";
     /// An organization's OIDC provider (the prefix is ours, SH1-1).
     OidcProviderId => "idp", "oidc provider";
     /// One grant row of a workspace or of the organization (the prefix is ours, SH1-1).
@@ -303,6 +311,12 @@ ids! {
     TriggerId => "trg", "job trigger";
     /// A run of a job.
     RunId => "run", "run";
+    /// A pipeline.
+    PipelineId => "pl", "pipeline";
+    /// One kept version of a pipeline.
+    PipelineVersionId => "plv", "pipeline version";
+    /// A run of a pipeline.
+    PipelineUpdateId => "plu", "pipeline run";
     /// A catalog.
     CatalogId => "cat", "catalog";
     /// A table.
@@ -317,6 +331,8 @@ ids! {
     WebhookId => "whk", "webhook";
     /// A statement of the temporary statement routes (the prefix is ours, HQ1-1).
     StatementId => "stmt", "statement";
+    /// A shared query result (the prefix is ours).
+    ResultShareId => "rsh", "result share";
     /// A compute (the prefix is ours, CM-T11).
     ComputeId => "cmp", "compute";
     /// A budget of a workspace (CO-1; the prefix is ours).
@@ -327,6 +343,8 @@ ids! {
     DashboardId => "dash", "dashboard";
     /// An alert on a saved query (the prefix is ours, DB-1); an alert rule of the workspace's health is another kind.
     AlertId => "alert", "alert";
+    /// A backup of a self-hosted install (the prefix is ours).
+    BackupId => "bkp", "backup";
     /// A sandbox: the place a notebook's kernel or a job's task runs in.
     SandboxId => "sbx", "sandbox";
     /// A deployment of a project to a target. The prefix is ours.
@@ -349,8 +367,20 @@ ids! {
     TagAssignmentId => "tga", "tag assignment";
     /// A compute policy of a workspace. The prefix is ours.
     ComputePolicyId => "cpl", "compute policy";
+    /// A token a registered compute reports its queries with. The prefix is ours.
+    ReportTokenId => "crt", "report token";
+    /// A backfill of a job.
+    BackfillId => "bf", "backfill";
     /// A mask or row filter of a governed tag (ID2-4; the prefix is ours).
     TagPolicyId => "tgp", "tag policy";
+    /// A person's copy of a Git repository.
+    GitCopyId => "gcp", "git copy";
+    /// One operation on a Git copy.
+    GitOperationId => "gop", "git operation";
+    /// A person's request for verbs on an object. The prefix is ours.
+    AccessRequestId => "arq", "access request";
+    /// A notice to a person. The prefix is ours.
+    NoticeId => "ntc", "notice";
 }
 
 #[cfg(test)]

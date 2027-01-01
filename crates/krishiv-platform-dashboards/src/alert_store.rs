@@ -13,10 +13,12 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::alert::Alert;
+use crate::alert_events::{self, Subject};
 use crate::document::{DocumentError, check_name};
 use crate::saved_query::SavedQuery;
 use crate::store::{
-    Author, Head, Keep, ListFilter, StoreError, check_note, holds_nul, keep_version, version_of,
+    Author, Head, Keep, ListFilter, StoreError, check_note, check_unmanaged, holds_nul,
+    keep_version, version_of,
 };
 use crate::values::{ParameterProblem, named};
 
@@ -229,6 +231,8 @@ pub async fn create(
 
 /// Saves a document, turns the alert on or off, or both; `false` when there is no such live alert.
 ///
+/// An alert that a project declares is turned on and off here too: whether it is on is no field of a project's.
+///
 /// An evaluation under way keeps its claim: it finds that the alert moved on, and drops its result.
 ///
 /// # Errors
@@ -249,6 +253,9 @@ pub async fn update(
     let Some(mut now) = lock(conn, at, id).await? else {
         return Ok(false);
     };
+    if change.saved.is_some() {
+        check_unmanaged(conn, at, ALERT, id).await?;
+    }
     if if_match.check(now.version).is_err() {
         return Err(StoreError::Stale.into());
     }
@@ -272,6 +279,8 @@ pub async fn update(
             && saved.document.parameters == now.document.parameters
             && saved.document.condition == now.document.condition;
         store_document(conn, at, id, saved, &query, author).await?;
+        // Whoever saved it is who it runs as now.
+        alert_events::close(conn, at, id, Subject::RunAs).await?;
         if !asks_the_same {
             back_to_pending(conn, at, id).await?;
         }
@@ -304,7 +313,7 @@ pub async fn update(
 /// Deletes an alert; `false` when there is no such live one.
 ///
 /// # Errors
-/// [`StoreError::Stale`] and the database's.
+/// [`StoreError::Managed`], [`StoreError::Stale`] and the database's.
 pub async fn delete(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),
@@ -314,6 +323,7 @@ pub async fn delete(
     let Some(now) = lock(conn, at, id).await? else {
         return Ok(false);
     };
+    check_unmanaged(conn, at, ALERT, id).await?;
     if if_match.check(now.version).is_err() {
         return Err(StoreError::Stale.into());
     }
@@ -327,6 +337,9 @@ pub async fn delete(
     .bind(id)
     .execute(&mut *conn)
     .await?;
+    // A deleted alert does not fire.
+    back_to_pending(conn, at, id).await?;
+    alert_events::delete(conn, at, id).await?;
     sqlx::query(
         "UPDATE alert_states SET next_due_at = NULL WHERE org_id = $1 AND workspace_id = $2 AND alert_id = $3",
     )
@@ -380,6 +393,45 @@ pub async fn get(
         .as_ref()
         .map(alert_row)
         .transpose()
+}
+
+/// The current document of a live alert. The transaction's row security limits it to the
+/// workspace.
+pub(crate) async fn live_document(
+    conn: &mut PgConnection,
+    id: Uuid,
+) -> Result<Option<Alert>, StoreError> {
+    let document: Option<String> = sqlx::query_scalar(
+        "SELECT document::text FROM alerts WHERE id = $1 AND deleted_at IS NULL",
+    )
+    .bind(id)
+    .fetch_optional(conn)
+    .await?;
+    Ok(document
+        .map(|document| serde_json::from_str(&document))
+        .transpose()?)
+}
+
+/// The live alert named `name`, in the workspace of the transaction's row security.
+pub(crate) async fn live_id(
+    conn: &mut PgConnection,
+    name: &str,
+) -> Result<Option<Uuid>, StoreError> {
+    Ok(
+        sqlx::query_scalar("SELECT id FROM alerts WHERE name = $1 AND deleted_at IS NULL")
+            .bind(name)
+            .fetch_optional(conn)
+            .await?,
+    )
+}
+
+/// Locks the live alert `id`, in the workspace of the transaction's row security, until the transaction ends.
+pub(crate) async fn lock_by_id(conn: &mut PgConnection, id: Uuid) -> Result<(), StoreError> {
+    sqlx::query("SELECT id FROM alerts WHERE id = $1 AND deleted_at IS NULL FOR UPDATE")
+        .bind(id)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// At most `limit` live alerts in the order of their names.
@@ -711,14 +763,14 @@ async fn store_document(
     Ok(())
 }
 
-/// The state of an alert that has not been evaluated as it is now.
+/// The state of an alert that has not been evaluated as it is now. Its events close.
 async fn back_to_pending(
     conn: &mut PgConnection,
     at: (Uuid, Uuid),
     id: Uuid,
 ) -> Result<(), AlertError> {
     sqlx::query(
-        "UPDATE alert_states SET state = 'pending', holds_since = NULL, \
+        "UPDATE alert_states SET state = 'pending', holds_since = NULL, firing = false, \
                 state_since = CASE WHEN state = 'pending' THEN state_since ELSE now() END \
          WHERE org_id = $1 AND workspace_id = $2 AND alert_id = $3",
     )
@@ -727,6 +779,7 @@ async fn back_to_pending(
     .bind(id)
     .execute(&mut *conn)
     .await?;
+    alert_events::close_all(conn, at, id).await?;
     Ok(())
 }
 

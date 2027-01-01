@@ -5,12 +5,13 @@ import { ApiError } from "#lib/api/client.ts";
 import {
   messageLines,
   nextPageRead,
+  placeOf,
   resultProblem,
-  planLines,
-  tabAfterKey,
+  rowsLine,
   canRun,
   costText,
   cellText,
+  numberText,
   columnWidth,
   dataBytes,
   durationText,
@@ -27,6 +28,8 @@ import {
   shouldReadMore,
   type Statement,
 } from "./model.ts";
+import { downloadHref, downloadName } from "./downloads.ts";
+import { planLines } from "./plan.ts";
 
 const base: Statement = { id: "st1", state: "running", compute: "default", submitted_at: "2026-11-29T10:00:00Z" };
 
@@ -115,10 +118,10 @@ describe("values in the grid", () => {
     expect(isNumeric("array<int>")).toBe(false);
   });
 
-  it("sizes a column by its name, type or a typical value, within bounds", () => {
-    expect(columnWidth({ name: "id", type: "int" })).toBe(108);
-    expect(columnWidth({ name: "x".repeat(100), type: "string" })).toBe(360);
-    expect(columnWidth({ name: "a", type: "timestamp" })).toBe(188);
+  it("sizes a column by its name or a typical value, within bounds", () => {
+    expect(columnWidth({ name: "id", type: "int", nullable: true })).toBe(132);
+    expect(columnWidth({ name: "x".repeat(100), type: "string", nullable: true })).toBe(360);
+    expect(columnWidth({ name: "a", type: "timestamp", nullable: true })).toBe(188);
   });
 });
 
@@ -154,6 +157,16 @@ describe("result pages", () => {
     expect(shouldReadMore({ ...at, lastVisible: 9_850, fetching: true })).toBe(false);
     expect(shouldReadMore({ ...at, lastVisible: 9_850, failed: true })).toBe(false);
     expect(shouldReadMore({ ...at, loaded: HOLD_ROWS, lastVisible: HOLD_ROWS - 1 })).toBe(false);
+  });
+
+  it("counts the rows only when all are read or the engine counted them", () => {
+    const at = { rowCount: null, held: 10_000, ended: false, time: "2.2 s" };
+    expect(rowsLine(at)).toBe("First 10,000 rows in 2.2 s. There may be more.");
+    expect(rowsLine({ ...at, held: 1 })).toBe("First 1 row in 2.2 s. There may be more.");
+    expect(rowsLine({ ...at, held: 0 })).toBe("Done in 2.2 s");
+    expect(rowsLine({ ...at, held: 0, ended: true })).toBe("0 rows in 2.2 s");
+    expect(rowsLine({ ...at, held: 12_000, ended: true })).toBe("12,000 rows in 2.2 s");
+    expect(rowsLine({ ...at, rowCount: 15_000 })).toBe("15,000 rows in 2.2 s");
   });
 
   it("holds at most HOLD_ROWS rows and says when more were left unread", () => {
@@ -221,17 +234,6 @@ describe("the cost of a finished run (UI8)", () => {
   });
   it("shows nothing without a price (open edition)", () => {
     expect(costText({})).toBeNull();
-  });
-});
-
-describe("the result tabs", () => {
-  it("moves with the arrow keys, wrapping, and Home and End go to the ends", () => {
-    expect(tabAfterKey("results", "ArrowRight")).toBe("plan");
-    expect(tabAfterKey("messages", "ArrowRight")).toBe("results");
-    expect(tabAfterKey("results", "ArrowLeft")).toBe("messages");
-    expect(tabAfterKey("plan", "Home")).toBe("results");
-    expect(tabAfterKey("plan", "End")).toBe("messages");
-    expect(tabAfterKey("plan", "Enter")).toBeNull();
   });
 });
 
@@ -348,4 +350,37 @@ describe("reading a result while it runs", () => {
     expect(nextPageRead({ ...at, problem: "gone" })).toBe("none");
     expect(nextPageRead({ ...at, hasNext: false, problem: "wait", lastPageRows: undefined })).toBe("soon");
   });
+});
+
+describe("download", () => {
+  it("asks the rows path for the whole result in the format, names encoded", () => {
+    expect(downloadHref("acme", "st-1", "csv")).toBe("/api/v1/w/acme/statements/st-1/result?download=csv");
+    expect(downloadHref("a b", "st/2", "parquet")).toBe("/api/v1/w/a%20b/statements/st%2F2/result?download=parquet");
+  });
+
+  it("names the file after the query file, or result for a new query", () => {
+    expect(downloadName("q/late devices.sql", "csv")).toBe("late devices.csv");
+    expect(downloadName("Untitled 2.SQL", "parquet")).toBe("Untitled 2.parquet");
+    expect(downloadName("notes.txt", "csv")).toBe("notes.txt.csv");
+    expect(downloadName(undefined, "csv")).toBe("result.csv");
+    expect(downloadName("q/.sql", "csv")).toBe("result.csv");
+  });
+});
+
+it("placeOf takes whole numbers from 1 and nothing else", () => {
+  const at = (q: string) => placeOf(new URLSearchParams(q));
+  expect(at("line=14")).toEqual({ line: 14, column: undefined });
+  expect(at("line=14&column=3")).toEqual({ line: 14, column: 3 });
+  expect(at("line=14&column=x")).toEqual({ line: 14, column: undefined });
+  for (const q of ["", "column=3", "line=0", "line=-1", "line=1.5", "line=1e3", "line=12345678901"])
+    expect(at(q)).toBeUndefined();
+});
+
+it("sets a number's thousands apart without changing a digit, and leaves names of digits whole", () => {
+  expect(numberText("9223372036854775807", "volume")).toBe("9,223,372,036,854,775,807");
+  expect(numberText("-1234567.8901", "price")).toBe("-1,234,567.8901");
+  expect(numberText("999", "volume")).toBe("999");
+  expect(numberText("1e21", "volume")).toBe("1e21");
+  expect(numberText("2026", "trade_year")).toBe("2026");
+  expect(numberText("1204331", "customer_id")).toBe("1204331");
 });

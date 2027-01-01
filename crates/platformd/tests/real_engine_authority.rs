@@ -3,7 +3,9 @@
 //! The install authority against a real `krishiv server` (HQ1-2 a): the member runs with its authority-issued
 //! server certificate and [`MemberTrust::settings`], `platformd`'s program certificate runs a statement as its
 //! owner, and the member's own server leaf is refused as a client (it is not under the program issuing
-//! certificate). Ignored by default (CI has no engine binary); run it with
+//! certificate). The manager certificate is answered on the admin service and acts for nobody, and no Flight SQL is
+//! served. `alerts` has the dashboards and the alerts over such a server. Ignored by default (a pull request's CI has
+//! no engine binary); the nightly `real-engine` job runs it, or by hand
 //! `KRISHIV_PLATFORM_TEST_ENGINE=<krishiv binary> cargo nextest run -p platformd --run-ignored only -E 'binary(real_engine_authority)'`.
 
 use std::error::Error;
@@ -20,13 +22,16 @@ use krishiv_platform_computes::local::server_name;
 use krishiv_platform_computes::statement_api::{
     ConnectEngine, Progress, StatementEngine, Submission, Submitted, Target,
 };
-use krishiv_platform_engine_client::{CERTIFICATE_NAME, TlsMaterial};
+use krishiv_platform_engine_client::{AdminClient, CERTIFICATE_NAME, TlsMaterial};
 use krishiv_platform_identity::authority::{
-    Authority, CLIENT_CA_PATH, ISSUER_LIFE, Issued, LOCK_WAIT, MemberTrust, ProgramCertificate,
-    ROLE_STATEMENTS,
+    AdminTrust, Authority, CLIENT_CA_PATH, ISSUER_LIFE, Issued, LOCK_WAIT, MemberTrust,
+    ROLE_MANAGER, ROLE_STATEMENTS, StatementsCertificate,
 };
 use platformd::program_engine::tls_source;
 use uuid::Uuid;
+
+#[path = "real_engine_authority/alerts.rs"]
+mod alerts;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -40,7 +45,10 @@ const LONG: Duration = Duration::from_secs(20);
 struct Server {
     child: Child,
     dir: PathBuf,
+    /// Spark Connect.
     address: SocketAddr,
+    /// The admin service.
+    admin: SocketAddr,
 }
 
 impl Drop for Server {
@@ -57,14 +65,34 @@ async fn start(
     name: &str,
     now: SystemTime,
 ) -> Result<Server, Box<dyn Error>> {
+    start_with(
+        authority,
+        name,
+        now,
+        authority.member_trust(AdminTrust::Both),
+    )
+    .await
+}
+
+/// As [`start`], with `trust` in place of the start path's.
+async fn start_with(
+    authority: &Authority,
+    name: &str,
+    now: SystemTime,
+    trust: MemberTrust,
+) -> Result<Server, Box<dyn Error>> {
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let dir = std::env::temp_dir().join(format!("krishiv-real-authority-{}", Uuid::new_v4()));
     std::fs::create_dir(&dir)?;
-    let server = authority.issue_member_server(name, now)?;
+    let server = authority.issue_member_server(
+        name,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     let MemberTrust {
         program_ca_pem,
         settings,
-    } = authority.member_trust(ROLE_STATEMENTS)?;
+    } = trust;
     std::fs::write(dir.join("member.pem"), &server.chain_pem)?;
     // The engine refuses a key file that group or others can read.
     std::fs::OpenOptions::new()
@@ -114,6 +142,7 @@ async fn start(
         child,
         dir,
         address: connect,
+        admin,
     };
     for _ in 0..300 {
         if std::net::TcpStream::connect(connect).is_ok() {
@@ -128,14 +157,19 @@ async fn start(
     Err(format!("the server did not listen: {log}").into())
 }
 
-/// A client presenting `cert`, anchored at the authority's root.
-fn engine(authority: &Authority, cert: &Issued) -> ConnectEngine {
-    let tls = TlsMaterial {
+/// `cert` and its key for [`MEMBER`], anchored at the authority's root.
+fn material(authority: &Authority, cert: &Issued) -> TlsMaterial {
+    TlsMaterial {
         ca_pem: authority.root_pem().to_owned(),
         cert_pem: cert.chain_pem.clone(),
         key_pem: cert.key_pem.clone(),
         domain: MEMBER.to_owned(),
-    };
+    }
+}
+
+/// A client presenting `cert`, anchored at the authority's root.
+fn engine(authority: &Authority, cert: &Issued) -> ConnectEngine {
+    let tls = material(authority, cert);
     ConnectEngine::new(Arc::new(move |_| Ok(tls.clone())), Duration::from_secs(1))
 }
 
@@ -208,6 +242,7 @@ fn submission(server: &Server, text: &str) -> Submission {
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     }
 }
 
@@ -248,7 +283,14 @@ async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_cl
     assert!(failed, "assert_true passed for another user");
 
     // A member's server leaf (another issuer, serverAuth only) is refused as a client.
-    let member = engine(&authority, &authority.issue_member_server(MEMBER, now)?);
+    let member = engine(
+        &authority,
+        &authority.issue_member_server(
+            MEMBER,
+            &krishiv_platform_identity::authority::ListenerNames::default(),
+            now,
+        )?,
+    );
     let s = submission(&server, "SELECT 1");
     let seen = member.submit(&s).await;
     assert!(
@@ -258,7 +300,11 @@ async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_cl
     // The cause is the server's refusal of the certificate (a TLS alert), not any other failure; the program
     // certificate, on the same raw connection, gets the server's first bytes.
     let program = authority.issue_program(ROLE_STATEMENTS, now)?;
-    let member = authority.issue_member_server(MEMBER, now)?;
+    let member = authority.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     assert_eq!(handshake(&authority, &program, server.address)?.0, None);
     let (alert, _) = handshake(&authority, &member, server.address)?;
     // A certificate refusal (the engine answers `unsupported_certificate`: serverAuth only, not under its anchor).
@@ -276,6 +322,108 @@ async fn the_authority_s_certificates_run_a_statement_and_a_member_leaf_is_no_cl
     Ok(())
 }
 
+/// The gRPC status a call of `path` with an empty message ends with, `cert` presented.
+async fn status_of(
+    authority: &Authority,
+    cert: &Issued,
+    address: SocketAddr,
+    path: &str,
+) -> Result<Option<tonic::Code>, Box<dyn Error>> {
+    use http_body_util::BodyExt as _;
+    use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
+    use tower::ServiceExt as _;
+    let tls = ClientTlsConfig::new()
+        .ca_certificate(Certificate::from_pem(authority.root_pem()))
+        .identity(Identity::from_pem(&cert.chain_pem, &cert.key_pem))
+        .domain_name(MEMBER);
+    let channel = Endpoint::from_shared(format!("https://{address}"))?
+        .tls_config(tls)?
+        .connect()
+        .await?;
+    // One uncompressed message of no bytes.
+    let message = http_body_util::Full::new(bytes::Bytes::from_static(&[0; 5]));
+    let request = http::Request::post(format!("https://{address}{path}"))
+        .header("content-type", "application/grpc")
+        .header("te", "trailers")
+        .body(tonic::body::Body::new(message))?;
+    let answer = channel.oneshot(request).await?;
+    let code = |h: &http::HeaderMap| {
+        h.get("grpc-status")
+            .map(|code| tonic::Code::from_bytes(code.as_bytes()))
+    };
+    // A refusal has its status in the headers, a stream that ran has it in the trailers.
+    if let Some(refused) = code(answer.headers()) {
+        return Ok(Some(refused));
+    }
+    let body = answer.into_body().collect().await?;
+    Ok(body.trailers().and_then(code))
+}
+
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn the_manager_certificate_manages_the_member_and_acts_for_nobody() -> TestResult {
+    let now = SystemTime::now();
+    let authority = Authority::create("install-test", now)?;
+    let server = start(&authority, MEMBER, now).await?;
+    let manager = authority.issue_program(ROLE_MANAGER, now)?;
+    let statements = authority.issue_program(ROLE_STATEMENTS, now)?;
+
+    // Both certificates are answered on the admin service; a member's own leaf is not.
+    let admin = |cert: &Issued| {
+        AdminClient::connect_lazy(&server.admin.to_string(), Some(&material(&authority, cert)))
+    };
+    for cert in [&manager, &statements] {
+        let client = admin(cert)?;
+        client.version().await?;
+        client.resource_groups().await?;
+    }
+    let leaf = authority.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
+    assert!(admin(&leaf)?.version().await.is_err());
+
+    // The manager acts for nobody: the engine's own refusal, where the statements certificate is accepted.
+    let s = submission(&server, "SELECT 1");
+    let refused = engine(&authority, &manager).submit(&s).await?;
+    assert!(
+        format!("{refused:?}").contains("KRISHIV_AUTH_IMPERSONATION_DENIED")
+            && matches!(refused, Submitted::Refused(_)),
+        "{refused:?}"
+    );
+    let taken = engine(&authority, &statements).submit(&s).await?;
+    assert!(matches!(taken, Submitted::Accepted { .. }), "{taken:?}");
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
+async fn a_member_serves_flight_sql_to_the_clients_it_knows() -> TestResult {
+    let now = SystemTime::now();
+    let authority = Authority::create("install-test", now)?;
+    let server = start(&authority, MEMBER, now).await?;
+    // The same member with Flight SQL off: the call has no service there, so the answer comes from the setting.
+    let mut trust = authority.member_trust(AdminTrust::Both);
+    let (_, enabled) = trust
+        .settings
+        .iter_mut()
+        .find(|(key, _)| key == "krishiv.flightSql.enabled")
+        .ok_or("the member trust does not set Flight SQL")?;
+    "false".clone_into(enabled);
+    let off = start_with(&authority, MEMBER, now, trust).await?;
+    // Both are clients the engine knows, so neither answer is a refused caller.
+    for role in [ROLE_STATEMENTS, ROLE_MANAGER] {
+        let cert = authority.issue_program(role, now)?;
+        let path = "/arrow.flight.protocol.FlightService/ListActions";
+        let status = status_of(&authority, &cert, server.address, path).await?;
+        assert_eq!(status, Some(tonic::Code::Ok), "{role}");
+        let status = status_of(&authority, &cert, off.address, path).await?;
+        assert_eq!(status, Some(tonic::Code::Unimplemented), "{role}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "needs a krishiv binary (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn serve_s_material_runs_a_statement_on_the_member_it_names_and_no_other() -> TestResult {
@@ -284,11 +432,7 @@ async fn serve_s_material_runs_a_statement_on_the_member_it_names_and_no_other()
     let member = Uuid::new_v4();
     // The member's certificate names it as the start path does (`m-<member uuid>`).
     let server = start(&authority, &server_name(MemberId(member)), now).await?;
-    let certificate = Arc::new(ProgramCertificate::new(
-        Arc::clone(&authority),
-        ROLE_STATEMENTS,
-        now,
-    )?);
+    let certificate = Arc::new(StatementsCertificate::new(Arc::clone(&authority), now)?);
     // `serve`'s engine: the program certificate under the install root, the member's name from the target.
     let engine = ConnectEngine::new(tls_source(certificate), Duration::from_secs(1));
     let mut s = submission(&server, "");
@@ -339,6 +483,7 @@ async fn run(engine: &ConnectEngine, target: &Target, text: &str) -> TestResult 
         catalog: None,
         schema: None,
         parameters: Default::default(),
+        trace: None,
     };
     let answer = engine.submit(&submission).await?;
     if !matches!(answer, Submitted::Accepted { .. }) {
@@ -378,7 +523,11 @@ async fn a_running_member_takes_renewed_certificates_and_keeps_its_session() -> 
     let (refused, before) = handshake(&old, &new_leaf, server.address)?;
     assert_eq!(refused, None, "the old anchor takes the new leaf");
 
-    let member = renewed.issue_member_server(MEMBER, now)?;
+    let member = renewed.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     let replace = |name: &str, text: &str| -> std::io::Result<()> {
         // A rename, as the backend does it; the mode is set before the key is in the file.
         let temp = server.dir.join(format!("{name}.new"));
@@ -392,10 +541,7 @@ async fn a_running_member_takes_renewed_certificates_and_keeps_its_session() -> 
     };
     replace("member.pem", &member.chain_pem)?;
     replace("member.key", &member.key_pem)?;
-    replace(
-        "client-ca.pem",
-        &renewed.member_trust(ROLE_STATEMENTS)?.program_ca_pem,
-    )?;
+    replace("client-ca.pem", renewed.program_ca_pem())?;
     let hup = Command::new("kill")
         .args(["-HUP", &server.child.id().to_string()])
         .status()?;

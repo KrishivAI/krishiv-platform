@@ -5,7 +5,7 @@
 //!
 //! - **Idempotent by position.** The member's `ingest_positions` row holds the highest `(generation, line)`
 //!   accepted; a record at or below it, compared generation first, is dropped and counted
-//!   (`krishiv_ingest_duplicate_records_total`), never an error. A record above it is taken even after a gap
+//!   (`krishiv_platform_records_ingest_records_total`, `result="duplicate"`), never an error. A record above it is taken even after a gap
 //!   (gaps are the collector's to count). The new position is the batch's `through`, or the stored one when that
 //!   is higher (a replayed batch moves nothing back).
 //! - **Its own member only.** A `krishiv.event.v1` record that names another compute (its query or its usage) is
@@ -59,6 +59,19 @@ pub struct Window {
     pub today: Date,
     /// The oldest day whose partition is kept; `None` while no partition was ever dropped.
     pub oldest_kept: Option<Date>,
+}
+
+impl Window {
+    /// Whether a record of this time is written; one that is not is counted under its reason.
+    pub(crate) fn takes(&self, ms: i64, counts: &mut IngestCounts) -> bool {
+        match day_of(ms) {
+            None => counts.invalid += 1,
+            Some(day) if self.oldest_kept.is_some_and(|oldest| day < oldest) => counts.too_old += 1,
+            Some(day) if is_ahead(day, self.today) => counts.clock_ahead += 1,
+            Some(_) => return true,
+        }
+        false
+    }
 }
 
 /// One record ingest writes.
@@ -121,15 +134,15 @@ pub enum Refusal {
     },
 }
 
-/// Checks `batch` from the member whose compute is `compute_id`, against the stored position (`None` before the
-/// member's first batch) and the window.
+/// Checks `batch` from the member whose compute has the names `compute_names` (any of them is the caller's), against
+/// the stored position (`None` before the member's first batch) and the window.
 ///
 /// # Errors
 /// [`Refusal`] when nothing of the batch may be written.
 pub fn prepare(
     batch: IngestBatch,
     stored: Option<Position>,
-    compute_id: &str,
+    compute_names: &[&str],
     window: Window,
 ) -> Result<Prepared, Refusal> {
     let mut counts = IngestCounts::default();
@@ -156,7 +169,7 @@ pub fn prepare(
                 continue;
             }
         };
-        if let Some(named) = other_compute(&event, compute_id) {
+        if let Some(named) = other_compute(&event, compute_names) {
             return Err(Refusal::OtherMember {
                 at,
                 named: named.to_owned(),
@@ -166,13 +179,8 @@ pub fn prepare(
             counts.duplicates += 1;
             continue;
         }
-        match day_of(event.emitted_at_ms) {
-            None => counts.invalid += 1,
-            Some(day) if window.oldest_kept.is_some_and(|oldest| day < oldest) => {
-                counts.too_old += 1
-            }
-            Some(day) if is_ahead(day, window.today) => counts.clock_ahead += 1,
-            Some(_) => records.push(Accepted { at, event }),
+        if window.takes(event.emitted_at_ms, &mut counts) {
+            records.push(Accepted { at, event });
         }
     }
     let position = match stored {
@@ -202,9 +210,9 @@ fn count_unread(
     }
 }
 
-/// The compute an event names when it is not `compute_id`: its query's, or its usage record's.
-fn other_compute<'e>(event: &'e QueryEvent, compute_id: &str) -> Option<&'e str> {
-    if event.query.compute_id != compute_id {
+/// The compute an event names when it is none of `compute_names`: its query's, or its usage record's.
+pub(crate) fn other_compute<'e>(event: &'e QueryEvent, compute_names: &[&str]) -> Option<&'e str> {
+    if !compute_names.contains(&event.query.compute_id.as_str()) {
         return Some(&event.query.compute_id);
     }
     let usage = match &event.body {
@@ -213,7 +221,8 @@ fn other_compute<'e>(event: &'e QueryEvent, compute_id: &str) -> Option<&'e str>
         }
         Body::Submitted { .. } | Body::Queued | Body::Started { .. } => return None,
     };
-    (usage.compute_id != compute_id).then_some(usage.compute_id.as_str())
+    let named = usage.compute_id.as_str();
+    (!compute_names.contains(&named)).then_some(named)
 }
 
 /// The UTC day of an event time; `None` when the time is out of range.

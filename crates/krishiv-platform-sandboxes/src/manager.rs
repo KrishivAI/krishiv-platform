@@ -6,18 +6,22 @@
 //! agent with a transaction open. What only this process knows is the start's secrets: a start that its manager does
 //! not finish has failed, and the loop of any manager says so.
 
+mod backends;
+mod counts;
 mod look;
+mod results;
+mod revocations;
 mod start;
 mod sweep;
 
-use std::collections::HashMap;
-use std::fmt;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
-    ComputeRoute, CreateSandbox, LEASE, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, MAX_SOURCE_HOSTS,
+    ComputeRoute, CreateSandbox, HomePath, InputFile, LEASE, MAX_FILE_COUNT, MAX_FILES, MAX_RESULT,
+    MAX_RESULT_COUNT, MAX_RESULTS, MAX_SECRET_FILE_COUNT, MAX_SECRET_FILES, MAX_SOURCE_HOSTS,
     RequestedBy, SandboxFuture, SandboxKey, SandboxService, SandboxView, StopReason,
 };
 use krishiv_platform_api::{store_cause, store_error};
@@ -26,9 +30,10 @@ use krishiv_platform_sandbox_backend::{
     Profile, SandboxSpec,
 };
 use krishiv_platform_store::Store;
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, FieldProblem, SandboxId, Secret};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, FieldProblem, Secret};
 use krishiv_sandbox_protocol::{FileName, IdentityFile, Sensitive};
 use serde_json::Value;
 use tokio::task::JoinSet;
@@ -39,8 +44,12 @@ use crate::backend::AnyBackend;
 use crate::credential::ControlKey;
 use crate::network;
 use crate::row::{Row, STOPPED};
-use crate::seams::{Agents, Identities, IdentityError, IdentityFiles, Settings, WorkspaceSettings};
+use crate::seams::{
+    Agents, Identities, IdentityError, IdentityFiles, Results, Settings, WorkspaceSettings,
+};
 use crate::store::{self, Changed, Inserted, NewRow};
+use backends::Seen;
+use revocations::{Position, Renewals};
 
 /// The longest a session lives, and a task without a deadline.
 pub const DAY_LIMIT: Duration = Duration::from_secs(24 * 60 * 60);
@@ -105,8 +114,12 @@ pub struct Parts {
     pub identities: Arc<dyn Identities>,
     /// The workspaces' settings.
     pub settings: Arc<dyn Settings>,
+    /// Where the files of tasks are kept. Without one they are not, and the log says so.
+    pub results: Option<Arc<dyn Results>>,
     /// The time.
     pub clock: Arc<dyn Clock>,
+    /// The process's metrics.
+    pub metrics: Arc<Metrics>,
     /// The install's key for control credentials.
     pub control_key: ControlKey,
     /// The key's id, which each row records.
@@ -125,39 +138,8 @@ struct Inner {
     id: Uuid,
     since: Timestamp,
     renewals: Renewals,
-}
-
-/// When each running sandbox gets new identity files. Lost with the process: a sandbox not in it gets them at once.
-#[derive(Default)]
-struct Renewals(Mutex<HashMap<SandboxId, (Timestamp, Option<ComputeId>)>>);
-
-impl Renewals {
-    /// Whether `row` needs new files: they are old, or they name another compute.
-    fn due(&self, row: &Row, now: Timestamp) -> bool {
-        self.lock()
-            .get(&row.key.id)
-            .is_none_or(|(at, compute)| *at <= now || *compute != row.compute)
-    }
-
-    fn put(&self, row: &Row, at: Timestamp) {
-        self.lock().insert(row.key.id, (at, row.compute));
-    }
-
-    fn forget(&self, id: SandboxId) {
-        self.lock().remove(&id);
-    }
-
-    fn lock(
-        &self,
-    ) -> std::sync::MutexGuard<'_, HashMap<SandboxId, (Timestamp, Option<ComputeId>)>> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-}
-
-impl fmt::Debug for Renewals {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Renewals({})", self.lock().len())
-    }
+    position: Position,
+    seen: Seen,
 }
 
 /// What only the request has and the start needs.
@@ -167,6 +149,7 @@ struct Work {
     image: Option<Image>,
     settings: WorkspaceSettings,
     secret_files: Vec<IdentityFile>,
+    files: BTreeMap<HomePath, InputFile>,
 }
 
 impl Manager {
@@ -179,6 +162,8 @@ impl Manager {
             id: Uuid::now_v7(),
             since,
             renewals: Renewals::default(),
+            position: Position::default(),
+            seen: Seen::default(),
         }))
     }
 
@@ -193,12 +178,24 @@ impl Manager {
         // Dropped at the end, which stops what is in them: a claim then lapses by itself.
         let mut looks = JoinSet::new();
         let mut sweeps = JoinSet::new();
+        let mut revoking = JoinSet::new();
         loop {
             tokio::select! {
                 () = &mut shutdown => return,
                 Some(done) = looks.join_next() => ended_well(done),
                 Some(done) = sweeps.join_next() => ended_well(done),
-                _ = tick.tick() => self.claim_due(&mut looks).await,
+                Some(done) = revoking.join_next() => ended_well(done),
+                _ = tick.tick() => {
+                    if revoking.is_empty() {
+                        let inner = Arc::clone(&self.0);
+                        revoking.spawn(async move {
+                            if let Err(error) = inner.revocations().await {
+                                tracing::warn!(cause = %store_cause(&error), "the events that take rights away were not all acted on");
+                            }
+                        });
+                    }
+                    self.claim_due(&mut looks).await;
+                }
                 _ = sweep.tick() => {
                     if sweeps.is_empty() {
                         let inner = Arc::clone(&self.0);
@@ -309,6 +306,7 @@ impl Manager {
                             content: Sensitive::new(secret.expose().to_owned()),
                         })
                         .collect(),
+                    files: request.files,
                 };
                 let starter = Arc::clone(inner);
                 tokio::spawn(async move {
@@ -448,6 +446,7 @@ impl Inner {
             egress,
             in_cell_endpoints,
             ingress_from: session.then_some(IngressRole::KernelRelay),
+            manager_files: !request.files.is_empty() || !request.results.is_empty(),
             bootstrap: BootstrapCredential::new(random_hex()?),
             idle_limit: settings
                 .idle_limit
@@ -553,6 +552,60 @@ fn check(request: &CreateSandbox) -> Result<(), ApiError> {
             "secret_files",
             format!("together more than {MAX_SECRET_FILES} bytes"),
         ));
+    }
+    check_files(request)?;
+    check_results(request)
+}
+
+/// Whether files go into and out of a sandbox of this purpose: a job's task only.
+const fn moves_files(requested_by: &RequestedBy) -> bool {
+    matches!(
+        requested_by,
+        RequestedBy::Run { .. } | RequestedBy::Route { .. }
+    )
+}
+
+fn check_files(request: &CreateSandbox) -> Result<(), ApiError> {
+    let files = &request.files;
+    let refused = |problem: String| Err(invalid("files", problem));
+    if !files.is_empty() && !moves_files(&request.requested_by) {
+        return refused("only a job's task has files".to_owned());
+    }
+    if files.len() > MAX_FILE_COUNT {
+        return refused(format!("more than {MAX_FILE_COUNT} files"));
+    }
+    if files.values().map(|file| file.0.len()).sum::<usize>() > MAX_FILES {
+        return refused(format!("together more than {MAX_FILES} bytes"));
+    }
+    for folder in files.keys() {
+        if files.keys().any(|path| folder.is_folder_of(path)) {
+            return refused(format!("{} is a file and a folder", folder.as_str()));
+        }
+    }
+    Ok(())
+}
+
+fn check_results(request: &CreateSandbox) -> Result<(), ApiError> {
+    let results = &request.results;
+    let refused = |problem: String| Err(invalid("results", problem));
+    if !results.is_empty() && !moves_files(&request.requested_by) {
+        return refused("only a job's task has results".to_owned());
+    }
+    if results.len() > MAX_RESULT_COUNT {
+        return refused(format!("more than {MAX_RESULT_COUNT} results"));
+    }
+    if results
+        .iter()
+        .any(|r| r.max_size == 0 || r.max_size > MAX_RESULT)
+    {
+        return refused(format!("a result has 1 to {MAX_RESULT} bytes"));
+    }
+    if results.iter().map(|r| r.max_size).sum::<u64>() > MAX_RESULTS {
+        return refused(format!("together more than {MAX_RESULTS} bytes"));
+    }
+    let names: BTreeSet<_> = results.iter().map(|r| &r.name).collect();
+    if names.len() < results.len() {
+        return refused("two results have the same name".to_owned());
     }
     Ok(())
 }

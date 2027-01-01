@@ -16,13 +16,13 @@ describe("filterByName", () => {
 
 describe("a name", () => {
   it("is required", () => {
-    expect(nameProblem("  ")).toBe("Give the service principal a name.");
+    expect(nameProblem("  ")).toBe("Enter a name.");
     expect(nameProblem("ci")).toBeUndefined();
   });
 
   it("refused with a 409 is another's; any other error is the server's to say", () => {
     expect(nameRefusal(new ApiError(409, undefined, undefined), "ci")).toBe(
-      "There is already a service principal named ci. Pick another name.",
+      "There is already a service account named ci. Pick another name.",
     );
     expect(nameRefusal(new ApiError(400, undefined, undefined), "ci")).toBeUndefined();
     expect(nameRefusal(new Error("offline"), "ci")).toBeUndefined();

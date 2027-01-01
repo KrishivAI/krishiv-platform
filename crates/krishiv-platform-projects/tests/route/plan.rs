@@ -7,11 +7,11 @@ use std::collections::BTreeMap;
 use std::sync::Mutex;
 
 use krishiv_platform_api::project_kind::{
-    KindAction, KindFuture, KindObject, ManagedFields, NeededRight, ProjectKind,
+    KindAction, KindChange, KindFuture, KindObject, ManagedFields, NeededRight, ProjectKind,
 };
 use krishiv_platform_projects::plan::{BUNDLE_GONE, LIVE_PLANS, TARGET_TAKEN};
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::{FieldProblem, ProjectPlanId};
+use krishiv_platform_types::{ErrorCode, FieldProblem, ProjectPlanId};
 use serde_json::json;
 
 use super::*;
@@ -20,7 +20,11 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Schemas {
     objects: Mutex<BTreeMap<String, (Uuid, ManagedFields)>>,
-    blocked: Mutex<bool>,
+    pub(super) blocked: Mutex<bool>,
+    /// The name whose next changes are refused, or fail as an internal error.
+    pub(super) failing: Mutex<Option<(String, ErrorCode)>>,
+    /// Every change made, as `<action> <name>`.
+    pub(super) applied: Mutex<Vec<String>>,
 }
 
 impl Schemas {
@@ -29,6 +33,32 @@ impl Schemas {
         if let Ok(mut objects) = self.objects.lock() {
             objects.insert(name.to_owned(), (id, fields.into_iter().collect()));
         }
+    }
+}
+
+impl Schemas {
+    fn change(&self, change: KindChange<'_>) -> Result<Option<KindObject>, ApiError> {
+        let failing = self.failing.lock().ok().and_then(|f| f.clone());
+        if let Some((name, code)) = failing
+            && name == change.name
+        {
+            return Err(ApiError::new(code, "The fake kind says no."));
+        }
+        if let Ok(mut applied) = self.applied.lock() {
+            applied.push(format!("{:?} {}", change.action, change.name));
+        }
+        let Ok(mut objects) = self.objects.lock() else {
+            return Ok(None);
+        };
+        if change.action == KindAction::Delete {
+            objects.remove(change.name);
+            return Ok(None);
+        }
+        objects.insert(change.name.to_owned(), (change.id, change.fields.clone()));
+        Ok(Some(KindObject {
+            version: format!("v{}", change.fields.len()),
+            fields: change.fields.clone(),
+        }))
     }
 }
 
@@ -83,6 +113,19 @@ impl ProjectKind for Schemas {
         }
         Vec::new()
     }
+
+    fn lock<'a>(&'a self, _: &'a mut TenantTx, _: Uuid) -> KindFuture<'a, ()> {
+        Box::pin(async { Ok(()) })
+    }
+
+    fn apply<'a>(
+        &'a self,
+        _: &'a mut TenantTx,
+        change: KindChange<'a>,
+    ) -> KindFuture<'a, Option<KindObject>> {
+        let answer = self.change(change);
+        Box::pin(async move { answer })
+    }
 }
 
 pub(super) fn app_kinds(
@@ -110,7 +153,7 @@ pub(super) const MAKER_ANN: fn(&World) -> Access = |w| Access {
 };
 
 /// Asks `app` for a plan of `target` in `sales`.
-async fn plan(
+pub(super) async fn plan(
     w: &World,
     app: &Router,
     target: &str,
@@ -129,12 +172,12 @@ async fn plan(
 }
 
 /// The body of a plan of the bundle `tar` with `resources`.
-fn body(tar: &[u8], resources: Value) -> Value {
+pub(super) fn body(tar: &[u8], resources: Value) -> Value {
     json!({"bundle": version(tar), "params": {"env": "prod"}, "resources": resources})
 }
 
 /// How many of each are stored: projects, target names, targets, plans.
-async fn counts(w: &World) -> TestResult<[i64; 4]> {
+pub(super) async fn counts(w: &World) -> TestResult<[i64; 4]> {
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     let mut out = [0; 4];
     for (slot, count) in out.iter_mut().zip([
@@ -149,7 +192,7 @@ async fn counts(w: &World) -> TestResult<[i64; 4]> {
     Ok(out)
 }
 
-async fn actions(w: &World) -> TestResult<Vec<String>> {
+pub(super) async fn actions(w: &World) -> TestResult<Vec<String>> {
     let mut tx = w.db.store.workspace(w.org, w.ws).await?;
     let actions = sqlx::query_scalar("SELECT action FROM audit_records ORDER BY action")
         .fetch_all(&mut *tx)

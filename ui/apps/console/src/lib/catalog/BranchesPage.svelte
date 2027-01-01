@@ -6,11 +6,21 @@
 <script lang="ts">
   import BranchesView from "./BranchesView.svelte";
   import * as b from "#lib/i18n/gen/branches.ts";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   let { ws }: { ws: string } = $props();
+  let creating = $state(false);
 </script>
 
 <div class="k-page">
-  <div class="k-page-head"><h1>{b.title()}</h1></div>
-  {#key ws}<BranchesView {ws} />{/key}
+  <PageHead title={b.title()} lead={b.intro()}>
+    {#snippet help()}
+      <p>{b.rules()}</p>
+      <p>{b.limits()}</p>
+    {/snippet}
+    {#snippet actions()}
+      <button class="k-btn k-btn--primary" type="button" onclick={() => (creating = true)}>{b.newHeading()}</button>
+    {/snippet}
+  </PageHead>
+  {#key ws}<BranchesView {ws} bind:creating />{/key}
 </div>

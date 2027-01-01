@@ -12,8 +12,44 @@
   margin-block: 0;
 }
 
-.al-form {
-  max-width: 880px;
+/* From 1280 px the summary stands beside the fields, below that before the buttons. */
+.al-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: var(--space-4);
+}
+@media (min-width: 1280px) {
+  .al-sides {
+    grid-template-columns: minmax(0, 1fr) var(--w-side);
+  }
+  .al-sum {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+  .al-end {
+    grid-column: 1;
+  }
+}
+/* The condition reads as one line: what, of which column, is, the limit. */
+.al-when {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  align-items: start;
+  gap: var(--space-3);
+}
+.al-sql {
+  max-height: 240px;
+  overflow: auto;
+}
+.al-more > summary {
+  min-height: 44px;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  cursor: pointer;
+}
+.al-more:not([open]) > summary {
+  border-bottom: 0;
 }
 .al-form fieldset {
   border: 0;
@@ -33,7 +69,7 @@
 }
 .al-text p {
   margin: 0;
-  max-width: 72ch;
+  max-width: var(--w-text);
 }
 .al-diff .gap {
   color: var(--muted);
@@ -76,5 +112,5 @@
 }
 /* A notice's box is as wide as the page; its text lines stay readable. */
 .al-note > span {
-  max-width: 72ch;
+  max-width: var(--w-text);
 }

@@ -6,7 +6,7 @@
   import "#lib/ui/ui.css";
   import "../app.css";
   import { afterNavigate, beforeNavigate, goto } from "$app/navigation";
-  import { page } from "$app/state";
+  import { navigating, page } from "$app/state";
   import { QueryClientProvider } from "@tanstack/svelte-query";
   import { enrolHref, loginHref, setOpening } from "#lib/nav.ts";
   import { chunkLoaded } from "#lib/prefs.ts";
@@ -23,7 +23,14 @@
   };
   const queryClient = makeQueryClient(leaveFor(loginHref), leaveFor(enrolHref));
 
-  beforeNavigate(({ to }) => setOpening(to?.url.href));
+  beforeNavigate(({ to, willUnload, complete }) => {
+    // Another site, or closing the tab: no page of this build is being opened.
+    if (willUnload) return;
+    setOpening(to?.url.href);
+    // A navigation the page stopped (unsaved changes) never lands: what it was opening is forgotten. One replaced by
+    // another leaves that other's address.
+    complete.catch(() => setOpening(navigating.to?.url.href));
+  });
   afterNavigate(() => {
     setOpening(undefined);
     // An error page is not a load that worked: the one reload stays used, so a chunk still missing does not loop.

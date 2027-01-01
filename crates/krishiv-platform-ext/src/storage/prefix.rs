@@ -123,6 +123,14 @@ pub enum Place {
     VolumeRoot,
     /// Inside a volume's `.staging/` or `.versions/` folder (the folder itself, a folder in it, or a key in it).
     VolumeReserved(Reserved),
+    /// A workspace's `_staging/` (the folder itself, a folder or a key in it), except one attempt's own folder.
+    LoadStaging,
+    /// One load attempt's own folder, `o/<org>/w/<workspace>/_staging/loads/<operation>/<attempt>/`.
+    LoadAttempt,
+    /// One folder of a workspace volume's `shares/`, `o/<org>/w/<workspace>/v/<volume>/shares/<share>/`: where the
+    /// hidden share volume keeps one result share's pages. The path does not say which volume it is, so a person's
+    /// own volume may have such a folder too, and a client key reaches it as any folder of theirs.
+    ShareFolder,
     /// Anywhere else: tables (`c/<catalog>/t/<id>/`, `users/<principal>/t/<id>/`), folders and files inside a
     /// volume (a user folder named `v/` or `.staging/` deeper in a volume included), paths outside the layout.
     Other,
@@ -136,6 +144,23 @@ pub enum Reserved {
     /// `.versions/`: kept versions, written only by the copy worker and the keeper.
     Versions,
 }
+
+/// The first folder of every backup of the installation, beside the volume layout's `o/`. Whoever can write there can
+/// replace a backup's files and whoever can read there can copy them, so no client key reaches it.
+pub const BACKUPS_FOLDER: &str = "_krishiv_backups";
+
+/// A load attempt's folder, component by component; `None` is an id. The first five are the workspace's
+/// `_staging/`, which no client key reaches.
+const LOAD_ATTEMPT: [Option<&str>; 8] = [
+    Some("o"),
+    None,
+    Some("w"),
+    None,
+    Some("_staging"),
+    Some("loads"),
+    None,
+    None,
+];
 
 /// The three volume shapes, component by component; `None` is an id.
 const VOLUME_LAYOUTS: [&[Option<&str>]; 3] = [
@@ -163,6 +188,13 @@ const VOLUME_LAYOUTS: [&[Option<&str>]; 3] = [
 ];
 
 impl Prefix {
+    /// Whether this path is [`BACKUPS_FOLDER`] itself or in it: only the backup worker reads and writes there.
+    /// [`Prefix::place`] says [`Place::Other`] of it.
+    #[must_use]
+    pub fn is_backups(&self) -> bool {
+        self.0.split('/').next() == Some(BACKUPS_FOLDER)
+    }
+
     /// Where this path, relative to the store's root, sits in the volume layout.
     #[must_use]
     pub fn place(&self) -> Place {
@@ -175,6 +207,14 @@ impl Prefix {
                 .take(upto)
                 .all(|(part, want)| want.is_none_or(|w| *part == w))
         };
+        // `…/_staging` with no `/` is an object of that name, not the folder.
+        if fits(&LOAD_ATTEMPT, 5) && (n > 5 || (n == 5 && self.is_folder())) {
+            return if n == LOAD_ATTEMPT.len() && self.is_folder() && fits(&LOAD_ATTEMPT, n) {
+                Place::LoadAttempt
+            } else {
+                Place::LoadStaging
+            };
+        }
         // The shapes differ at the fifth component (`v`, `c`, `users`), so at most one shape fits a path that
         // reaches it; a shorter path is a folder above all three or none.
         for layout in VOLUME_LAYOUTS {
@@ -198,9 +238,12 @@ impl Prefix {
             }
             // `<volume>/.staging` with no `/` is an object of that name, not the folder.
             let inside = n > len + 1 || self.is_folder();
+            // Read by position, so only in the workspace's own volumes (the first component after `w/<id>` is `v`).
+            let share = parts[4] == "v" && n == len + 2 && self.is_folder();
             return match parts[len] {
                 ".staging" if inside => Place::VolumeReserved(Reserved::Staging),
                 ".versions" if inside => Place::VolumeReserved(Reserved::Versions),
+                "shares" if share => Place::ShareFolder,
                 _ => Place::Other,
             };
         }
@@ -230,6 +273,81 @@ mod tests {
 
     use super::{MAX_PREFIX_BYTES, Prefix};
     use crate::storage::StorageError;
+
+    #[test]
+    fn the_backups_folder_is_known_by_its_first_part() {
+        for (path, want) in [
+            ("_krishiv_backups/", true),
+            ("_krishiv_backups/i/b/", true),
+            ("_krishiv_backups2/", false),
+            ("o/a/w/b/v/vol/_krishiv_backups/", false),
+        ] {
+            assert_eq!(Prefix::folder(path).unwrap().is_backups(), want, "{path}");
+        }
+        for (key, want) in [
+            ("_krishiv_backups/i/b/manifest.json", true),
+            ("_krishiv_backups", true),
+            ("o/a/w/b/v/vol/_krishiv_backups/x", false),
+        ] {
+            assert_eq!(Prefix::key(key).unwrap().is_backups(), want, "{key}");
+        }
+    }
+
+    #[test]
+    fn load_staging_is_a_place_of_its_own() {
+        use super::Place;
+        let folder = |p: &str| Prefix::folder(p).unwrap().place();
+        let key = |p: &str| Prefix::key(p).unwrap().place();
+        assert_eq!(folder("o/a/w/b/_staging/loads/op/1/"), Place::LoadAttempt);
+        for inside in [
+            "o/a/w/b/_staging/",
+            "o/a/w/b/_staging/loads/",
+            "o/a/w/b/_staging/loads/op/",
+            "o/a/w/b/_staging/loads/op/1/deeper/",
+            "o/a/w/b/_staging/other/op/1/",
+        ] {
+            assert_eq!(folder(inside), Place::LoadStaging, "{inside}");
+        }
+        for inside in [
+            "o/a/w/b/_staging/loads/op/1",
+            "o/a/w/b/_staging/loads/op/1/part-0",
+            "o/a/w/b/_staging/f",
+        ] {
+            assert_eq!(key(inside), Place::LoadStaging, "{inside}");
+        }
+        assert_eq!(key("o/a/w/b/_staging"), Place::Other);
+        for elsewhere in [
+            "o/a/w/b/v/vol/_staging/loads/op/1/",
+            "o/a/w/b/c/cat/t/tbl/_staging/",
+            "o/a/w/b/_staging2/loads/op/1/",
+            "_staging/loads/op/1/",
+        ] {
+            assert_eq!(folder(elsewhere), Place::Other, "{elsewhere}");
+        }
+    }
+
+    #[test]
+    fn a_share_folder_is_one_folder_of_a_workspace_volume() {
+        use super::Place;
+        let folder = |p: &str| Prefix::folder(p).unwrap().place();
+        assert_eq!(folder("o/a/w/b/v/vol/shares/s1/"), Place::ShareFolder);
+        for elsewhere in [
+            "o/a/w/b/v/vol/shares/",
+            "o/a/w/b/v/vol/shares/s1/deeper/",
+            "o/a/w/b/v/vol/shared/s1/",
+            "o/a/w/b/v/vol/x/shares/s1/",
+            "o/a/w/b/c/cat/v/vol/shares/s1/",
+            "o/a/w/b/users/p/v/vol/shares/s1/",
+        ] {
+            assert_eq!(folder(elsewhere), Place::Other, "{elsewhere}");
+        }
+        for key in [
+            "o/a/w/b/v/vol/shares/s1",
+            "o/a/w/b/v/vol/shares/s1/page-0.json",
+        ] {
+            assert_eq!(Prefix::key(key).unwrap().place(), Place::Other, "{key}");
+        }
+    }
 
     #[test]
     fn the_volume_layout_is_read_by_position() {

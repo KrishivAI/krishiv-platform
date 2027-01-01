@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The alert document and the module's sections of `krishiv.yaml`: what is refused, and the JSON forms.
+//! The alert document: what is refused, and the JSON forms.
 
 use std::error::Error;
 
 use krishiv_platform_dashboards::alert::{Alert, Condition, OnNoData, Operator, Reduce};
-use krishiv_platform_dashboards::document::DocumentError;
-use krishiv_platform_dashboards::project::ProjectObjects;
 use serde_json::{Value, json};
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -86,22 +84,4 @@ fn who_it_runs_as_and_whether_it_is_on_are_no_fields_of_the_document() {
         assert!(with(field, json!(true)).is_err(), "{field}");
     }
     assert!(with("condition", json!({"type": "any_rows", "column": "n"})).is_err());
-}
-
-#[test]
-fn a_project_names_every_problem_with_its_section() -> TestResult {
-    let project: ProjectObjects = serde_json::from_value(json!({
-        "queries": {"late_orders": {"version": 1, "title": "Late orders", "sql": "SELECT count(*) AS n FROM orders"}},
-        "dashboards": {"Sales": {"version": 1, "title": "Sales"}, "empty": {"version": 1, "title": ""}},
-        "alerts": {"late_orders": late_orders()}
-    }))?;
-    let problems = project.problems();
-    assert_eq!(problems.len(), 2, "{problems:?}");
-    assert_eq!(
-        (problems[0].section, problems[0].name.as_str()),
-        ("dashboards", "Sales")
-    );
-    assert_eq!(problems[1].problem, DocumentError::NoTitle);
-    assert!(serde_json::from_value::<ProjectObjects>(json!({"dashboard": {}})).is_err());
-    Ok(())
 }

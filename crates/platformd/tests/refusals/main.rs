@@ -18,13 +18,16 @@ mod catalog;
 mod computes;
 mod cost;
 mod dashboards;
+mod git;
 mod identity;
 mod jobs;
 mod notebooks;
 mod organization;
+mod pipelines;
 mod platform;
 mod projects;
 mod records;
+mod sandboxes;
 
 use std::collections::BTreeMap;
 use std::error::Error;
@@ -32,6 +35,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
+use krishiv_platform_api::limits::RequestLimits;
 use krishiv_platform_api::{Credential, RouteEntry};
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
@@ -45,6 +49,7 @@ use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PersonId, PlatformId as _, WorkspaceId};
 use platformd::serve::{ServeConfig, ServeError, public_entries, start};
+use platformd::settings_file::{JobSettings, MailSettings};
 use serde_json::Value;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::TcpStream;
@@ -58,14 +63,15 @@ const CONSOLE_URL: &str = "https://console.krishiv.test";
 
 /// The operations of one area. A new operation gets its line in the file of its area.
 struct Area {
-    /// What each operation answers, by its id: a plain member of the workspace, a viewer of it, a person in no workspace,
-    /// and the admin of both the workspace and the organization, whose status shows that the request itself was good. (An
-    /// admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or removed. Their
-    /// 409 is the state of what the walk planted. A 400 or 404 for all four is a route of the caller's own: a passkey or a
-    /// device request that was never begun, and a token that a console session does not have. The volume file routes are
-    /// not mounted in this World, so their 404s are the router's own and prove nothing about access: their refusals, with
-    /// an own-volume positive control, are in `isolation/` (`the_other_organizations_volume_files_are_absent`) and
-    /// `audit_records/`.)
+    /// What each operation answers, by its id: a plain member of the workspace, a viewer of it, a person in no
+    /// workspace, and the admin of both the workspace and the organization, whose status shows that the request itself
+    /// was good. (An admin's 412 is the version the walk sends on purpose, so that nothing it still needs is changed or
+    /// removed. Their 409 is the state of what the walk planted. Their 503 is the log store that this World does not
+    /// have. A 400 or 404 for all four is a route of the caller's own: a passkey or a device request that was never
+    /// begun, and a token that a console session does not have. The volume file routes are not mounted in this World,
+    /// so their 404s are the router's own and prove nothing about access: their refusals, with an own-volume positive
+    /// control, are in `isolation/` (`the_other_organizations_volume_files_are_absent`) and `audit_records/`. Nor are
+    /// the routes of shared results, which need the same store: their refusals are in the catalog's `result_shares`.)
     answers: &'static [(&'static str, [u16; 4])],
     /// The lists that answer these callers (by their place in [`Area::answers`]) with nothing, and the admin with
     /// something.
@@ -83,13 +89,16 @@ const AREAS: &[Area] = &[
     computes::AREA,
     cost::AREA,
     dashboards::AREA,
+    git::AREA,
     identity::AREA,
     jobs::AREA,
     notebooks::AREA,
     organization::AREA,
+    pipelines::AREA,
     platform::AREA,
     projects::AREA,
     records::AREA,
+    sandboxes::AREA,
 ];
 
 /// The served operations that need a caller, by their id.
@@ -121,6 +130,17 @@ struct World {
     calls: AtomicU32,
     /// The value of a path parameter, by `<operation id>.<parameter>` or, for every other operation, by `<parameter>`.
     named: BTreeMap<String, String>,
+}
+
+/// A store for backups besides the install's own; `serve` only shows its name.
+fn nas() -> platformd::backup::targets::Target {
+    platformd::backup::targets::Target {
+        url: "https://nas.invalid".to_owned(),
+        bucket: "backups".to_owned(),
+        region: "us-east-1".to_owned(),
+        credentials_file: "/run/secrets/nas".to_owned(),
+        same_machine: false,
+    }
 }
 
 impl World {
@@ -160,11 +180,24 @@ impl World {
             console_url: CONSOLE_URL.to_owned(),
             programs_socket: None,
             compute_internal: None,
+            programs_tls: None,
+            router: None,
+            sandboxes: None,
             authority_dir: None,
+            root_key: None,
             computes: None,
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings {
+                targets: [("nas".to_owned(), nas())].into(),
+                ..Default::default()
+            },
+            limits: RequestLimits::default(),
+            jobs: JobSettings::default(),
+            mail: MailSettings::default(),
+            compute: Default::default(),
             storage_root: None,
             samples_dir: None,
+            mcp_spool_dir: None,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
         })
@@ -380,8 +413,11 @@ impl World {
         jobs::fill(self, boss).await?;
         projects::fill(self).await?;
         notebooks::fill(self).await?;
+        pipelines::fill(self).await?;
         organization::fill(self, boss).await?;
         agents::fill(self, boss).await?;
+        sandboxes::fill(self).await?;
+        git::fill(self).await?;
         identity::fill(self, token).await?;
         Ok(())
     }
@@ -485,7 +521,10 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     }
     for (id, nothing_for) in AREAS.iter().flat_map(|area| area.empty) {
         for (caller, (status, body)) in answers[id].iter().enumerate() {
-            let nothing = body["items"].as_array().is_some_and(Vec::is_empty);
+            // A list answers its entries as `items`; the Git copies, which are never paged, as `copies`.
+            let nothing = ["items", "copies"]
+                .iter()
+                .any(|key| body[*key].as_array().is_some_and(Vec::is_empty));
             let expects_nothing = nothing_for.contains(&caller);
             if *status == 200 && nothing != expects_nothing && (expects_nothing || caller == 3) {
                 wrong.push(format!("{id}: caller {caller} reads {body}"));

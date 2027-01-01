@@ -1,0 +1,1 @@
+- Internal: the sandbox test image writes no coverage profile, so the docker tests pass under coverage.

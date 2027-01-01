@@ -56,7 +56,7 @@ cp compat.json "$out/compat.json"
 cargo xtask changelog-fold --version "$version" --date "$(date -u +%F)" --out "$out/CHANGELOG.md"
 
 {
-  echo "Krishiv platform $version: release dry run"
+  echo "Krishiv Data Platform $version: release dry run"
   echo "commit $(git rev-parse HEAD)"
   echo "built $(date -u +%FT%TZ)"
   case "$version" in

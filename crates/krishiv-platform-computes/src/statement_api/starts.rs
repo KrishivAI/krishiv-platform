@@ -13,14 +13,14 @@ use krishiv_platform_api::statement_read::{
 use krishiv_platform_api::statement_start::{
     StartFuture, StartStatements, Started, StatementStarts,
 };
-use krishiv_platform_api::{Caller, HttpError};
+use krishiv_platform_api::{Caller, HttpError, trace};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId};
 use tokio::time::Instant;
 use uuid::Uuid;
 
 use super::engine::CONSOLE_PAGE;
-use super::read::{cancel_one, follow, not_succeeded, page_of};
+use super::read::{Cancels, cancel_one, follow, not_succeeded, page_of};
 use super::run::{Allowed, NewRun, allowed, begin};
 use super::{StatementApi, internal};
 use crate::home::DEFAULT_COMPUTE;
@@ -103,7 +103,9 @@ impl StatementApi {
             catalog: None,
             schema: None,
             parameters: request.statement.parameters,
+            query_tag: None,
             only_reads: true,
+            only_running: false,
         };
         let row = begin(self, &compute, run).await.map_err(|e| e.0)?;
         let (owner, id) = (compute.owner, row.id);
@@ -116,15 +118,15 @@ impl StatementApi {
                 let api = self.clone();
                 // Detached: an engine slow to answer the cancel does not hold the answer, and a caller gone does not
                 // stop the cancel.
-                let cancel = tokio::spawn(async move {
-                    if let Err(e) = cancel_one(&api, &owner, id, &recorder).await {
+                let cancel = tokio::spawn(trace::carry(async move {
+                    if let Err(e) = cancel_one(&api, &owner, id, &recorder, Cancels::Any).await {
                         let cause = Cause::new("statement ")
                             .plain(&id.to_string())
                             .words(": ")
                             .plain(e.0.code().as_str());
                         tracing::warn!(cause = %cause, "a statement past its time was not cancelled");
                     }
-                });
+                }));
                 // Past the wait, or when the task failed, there is nothing more to say to the caller.
                 drop(tokio::time::timeout(CANCEL_WAIT, cancel).await);
                 ReadOutcome::TimedOut
@@ -138,7 +140,6 @@ impl StatementApi {
 
     /// The statement's first rows, once it has succeeded. It waits as long as the statement runs.
     async fn rows_of(&self, owner: &Owner, mut row: Statement) -> Result<ReadRows, HttpError> {
-        let id = row.id;
         while matches!(row.state, StatementState::Pending | StatementState::Running) {
             (row, _) = follow(self, owner, row, FOLLOW_FOR).await?;
             // `follow` comes back early from an engine that does not answer.
@@ -149,7 +150,17 @@ impl StatementApi {
         if row.state != StatementState::Succeeded {
             return Err(not_succeeded(&row));
         }
-        let mut page = page_of(self, owner, id, None).await?;
+        self.first_rows(owner, &row).await
+    }
+
+    /// The first rows of a statement that succeeded.
+    pub(super) async fn first_rows(
+        &self,
+        owner: &Owner,
+        row: &Statement,
+    ) -> Result<ReadRows, HttpError> {
+        let (id, origin) = (row.id, &row.origin);
+        let mut page = page_of(self, owner, id, origin, None).await?;
         let columns = page.columns.into_iter().map(|c| c.name).collect();
         let (mut rows, mut bytes) = (Vec::new(), Counted(0));
         // A page can end before its limits, with a next one, when its rows come slowly.
@@ -164,7 +175,7 @@ impl StatementApi {
             if full || bytes.0 >= CONSOLE_PAGE.bytes {
                 break false;
             }
-            page = page_of(self, owner, id, Some(next)).await?;
+            page = page_of(self, owner, id, origin, Some(next)).await?;
         };
         Ok(ReadRows {
             columns,
@@ -196,10 +207,12 @@ impl StatementApi {
                 catalog: None,
                 schema: None,
                 parameters: statement.parameters,
+                query_tag: None,
                 // Another module (a dashboard, a notebook's shared cell) may run SQL that someone else wrote, with
                 // the caller's rights: it only reads, so a reader is never made to write. A caller that must write
                 // gets an argument of its own, never this default.
                 only_reads: true,
+                only_running: request.only_running,
             };
             match begin(self, &compute, run).await {
                 Ok(row) => started.push(Ok(StatementId::from_uuid(row.id))),

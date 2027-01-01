@@ -7,8 +7,6 @@ import {
   definitionOf,
   emptyJobForm,
   emptyTask,
-  jobForm,
-  patchOf,
   problemsUnder,
   removeTask,
   serverProblems,
@@ -16,6 +14,7 @@ import {
   settleKeys,
   type JobFormValues,
 } from "./form";
+import { jobForm, patchOf } from "./saved.ts";
 import type { Job } from "./model";
 
 const JOB: Job = {
@@ -270,9 +269,110 @@ describe("task list edits", () => {
     v.tasks[1]!.after = [];
     expect(definitionOf(v).tasks[1]).not.toHaveProperty("run_if");
   });
+  it("send back a SQL task's capture_result, which the form does not show", () => {
+    const saved = structuredClone(JOB);
+    saved.definition.tasks[0]!.capture_result = true;
+    const v = jobForm(saved);
+    v.tasks[0]!.retries = "2";
+    expect(patchOf(v, saved).definition?.tasks[0]?.capture_result).toBe(true);
+    v.tasks[0]!.kind = "python";
+    expect(definitionOf(v).tasks[0]).not.toHaveProperty("capture_result");
+  });
+  it("send back a run_job task's job and parameters", () => {
+    const saved = structuredClone(JOB);
+    saved.definition.tasks[1] = { key: "child", kind: "run_job", job: "nightly", parameters: { day: "today" } };
+    const v = jobForm(saved);
+    expect(patchOf(v, saved)).toEqual({});
+    expect(definitionOf(v).tasks[1]).toMatchObject({ job: "nightly", parameters: { day: "today" } });
+  });
   it("drop a removed task from every after list", () => {
     const v = form();
     removeTask(v, 0);
     expect(v.tasks.map((t) => [t.key, t.after])).toEqual([["aggregate", []]]);
+  });
+});
+
+describe("a condition task and a task on its branch", () => {
+  const form = (): JobFormValues => ({
+    ...emptyJobForm(),
+    name: "n",
+    tasks: [
+      emptyTask("load"),
+      { ...emptyTask("check"), kind: "condition", expression: "params.a == 'b'", after: ["load"] },
+      { ...emptyTask("full"), statements: ["SELECT 1"], after: ["check"], when: { check: true } },
+    ],
+  });
+
+  it("are sent back with the expression and `when`", () => {
+    const [, check, full] = definitionOf(form()).tasks;
+    expect(check).toMatchObject({ kind: "condition", expression: "params.a == 'b'" });
+    expect(check).not.toHaveProperty("statements");
+    expect(full?.when).toEqual({ check: true });
+  });
+
+  it("come back from a saved job with nothing to send", () => {
+    const saved = structuredClone(JOB);
+    saved.definition = definitionOf(form());
+    const v = jobForm(saved);
+    expect(v.tasks[1]).toMatchObject({ kind: "condition", expression: "params.a == 'b'" });
+    expect(v.tasks[2]?.when).toEqual({ check: true });
+    expect(patchOf(v, saved)).toEqual({});
+  });
+
+  it("keep `when` on a renamed condition and drop it with the dependency", () => {
+    const v = form();
+    v.tasks[1]!.key = "gate";
+    settleKeys(v);
+    expect(definitionOf(v).tasks[2]?.when).toEqual({ gate: true });
+    v.tasks[2]!.after = [];
+    expect(definitionOf(v).tasks[2]).not.toHaveProperty("when");
+  });
+});
+
+describe("an ingest task", () => {
+  const ingest = {
+    source: { connection: "shop_db" },
+    into: "main.shop",
+    streams: [{ table: "public.orders", mode: "full" }],
+  };
+  const job: Job = { ...JOB, definition: { tasks: [{ key: "load_shop", kind: "ingest", ingest }] } };
+
+  it("keeps its kind and its definition through the form", () => {
+    const v = jobForm(job);
+    expect(v.tasks[0]?.kind).toBe("ingest");
+    expect(check(v)).toEqual({});
+    expect(definitionOf(v).tasks[0]).toMatchObject({ kind: "ingest", ingest });
+    expect(patchOf(v, job)).toEqual({});
+  });
+
+  it("drops the definition when the task becomes another kind", () => {
+    const v = jobForm(job);
+    const [task] = v.tasks;
+    if (task) Object.assign(task, { kind: "sql", statements: ["SELECT 1"] });
+    expect(definitionOf(v).tasks[0]).not.toHaveProperty("ingest");
+  });
+
+  it("leaves the server's problems under the definition to be shown above the form", () => {
+    const p = { "/definition/tasks/0/ingest/into": "name the target schema" };
+    expect(unclaimed(p, jobForm(job))).toEqual(Object.entries(p));
+  });
+});
+
+describe("a saved for_each task", () => {
+  it("is sent back with its items, concurrency and nested task", () => {
+    const each = {
+      key: "each",
+      kind: "for_each",
+      after: ["load"],
+      items: { task: "load", value: "days" },
+      concurrency: 4,
+      task: {},
+    };
+    const tasks = [{ key: "load", kind: "sql", statements: ["SELECT 1"] }, each];
+    const job = { ...JOB, definition: { tasks } } as unknown as typeof JOB;
+    const v = jobForm(job);
+    expect(definitionOf(v).tasks[1]).toMatchObject(each);
+    expect(definitionOf(v).tasks[1]).not.toHaveProperty("statements");
+    expect(check(v)).toEqual({});
   });
 });

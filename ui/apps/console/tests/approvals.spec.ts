@@ -5,6 +5,7 @@
 // not shown whole, or past its time; both pages and both dialogs at every screen size, light and dark.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
+import { NOT_LOADED, refuseChunkWith } from "./chunks";
 import { CAPABILITIES, nextPoll, runningClock, stubApi, type Overrides } from "./stubs";
 import { APPLIED, FAILED, LATE, PAYLOAD, PROPOSALS, WAITING_DELETE, WAITING_UPDATE } from "./stubs-proposals";
 import { fitsEverywhere } from "./widths";
@@ -35,21 +36,112 @@ test("the menu leads to what waits, and the lists hold what was decided and what
   await open(page, "/w/acme", {
     [`GET ${W}/me/capabilities`]: { json: { ...CAPABILITIES, pages: [...CAPABILITIES.pages, "approvals"] } },
   });
-  await page.getByRole("link", { name: "Approvals" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Approvals");
+  // The requests are a tab of Activity, apart from Settings: whoever manages one object answers here too.
+  await page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "Activity" }).click();
+  await page.getByRole("navigation", { name: "Activity" }).getByRole("link", { name: "Requests" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Requests");
+  await expect(page).toHaveURL(/\/w\/acme\/access\?tab=requests$/);
+  // The second tab of the same entry: what agents proposed, with how many wait.
+  await page
+    .getByRole("navigation", { name: "Requests" })
+    .getByRole("link", { name: /^Requests/ })
+    .click();
+  await expect(page).toHaveURL(/\/w\/acme\/approvals$/);
   await expect(rows(page, "Waiting")).toHaveCount(2);
   const first = rows(page, "Waiting").first();
   await expect(first).toContainText("update_context_item");
   await expect(first).toContainText("The agent says: Say that orders are counted in euros");
   await expect(first).toContainText("sales-helper");
-  await expect(button(page, "Approve")).toHaveCount(0);
+  await expect(first.getByRole("button")).toHaveText(["Reject", "Approve"]);
 
   await button(page, "Decided").click();
   await expect(rows(page, "Decided")).toHaveCount(3);
+  await expect(rows(page, "Decided").getByRole("button")).toHaveCount(0);
   await expect(rows(page, "Decided").nth(1)).toContainText("Failed");
   await button(page, "Expired").click();
   await expect(rows(page, "Expired")).toHaveCount(1);
   await expect(rows(page, "Expired").getByRole("link")).toHaveAttribute("href", new RegExp(LATE));
+});
+
+test("the dialog's code does not load: the list is there to read, and nothing can be decided before a reload", async ({
+  page,
+}) => {
+  const chunks = await refuseChunkWith(page, "ap-payload");
+  await open(page, LIST);
+  await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
+  expect(chunks.refused).toBeGreaterThan(0);
+  await expect(rows(page, "Waiting")).toHaveCount(2);
+  const buttons = rows(page, "Waiting").getByRole("button");
+  await expect(buttons).toHaveCount(4);
+  for (const b of await buttons.all()) await expect(b).toBeDisabled();
+  chunks.failing = false;
+  await page.getByRole("button", { name: "Reload", exact: true }).click();
+  await expect(buttons.first()).toBeEnabled();
+  await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
+});
+
+test("the list stays in the address: a reload and Back from a proposal open the same one", async ({ page }) => {
+  await open(page, LIST);
+  await expect(page.getByRole("columnheader", { name: "State" })).toHaveCount(0);
+  await button(page, "Decided").click();
+  await expect(page).toHaveURL(/approvals\?list=decided$/);
+  await expect(page.getByRole("columnheader", { name: "State" })).toBeVisible();
+  await page.reload();
+  await expect(rows(page, "Decided")).toHaveCount(3);
+  await rows(page, "Decided").first().getByRole("link").click();
+  await expect(page).toHaveURL(new RegExp(`${LIST}/[^/?]+$`));
+  await page.goBack();
+  await expect(rows(page, "Decided")).toHaveCount(3);
+  await button(page, "Waiting").click();
+  await expect(page).toHaveURL(new RegExp(`${LIST}$`));
+  await page.goto(`${LIST}?list=unknown`);
+  await expect(rows(page, "Waiting")).toHaveCount(2);
+});
+
+test("Approve in a row shows the exact arguments first, and the answer names the operation", async ({ page }) => {
+  const stubs = await open(page, LIST);
+  await button(page, "Approve update_context_item").click();
+  const dialog = page.getByRole("dialog");
+  const shown = dialog.getByRole("region", { name: "The arguments of update_context_item" });
+  await expect(shown).toHaveText(JSON.stringify("arguments" in PAYLOAD ? PAYLOAD.arguments : undefined, null, 2));
+  await expect(dialog).toContainText("as you and with your rights");
+  expect(posts(stubs)).toEqual([]);
+  await dialog.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByRole("status").getByText("Approved, and the change was made.")).toContainText(
+    "update_context_item",
+  );
+  await expect(rows(page, "Waiting")).toHaveCount(1);
+  expect(posts(stubs).map((s) => s.path)).toEqual([`${ONE}:accept`]);
+});
+
+test("a row's Approve stays off while the arguments are loading, unread or not exact; Reject does not", async ({
+  page,
+}) => {
+  const inDialog = (name: string) => page.getByRole("dialog").getByRole("button", { name, exact: true });
+  const payload = { held: "here", arguments: { limit: 2 ** 60 } };
+  const stubs = await open(page, LIST, { [`GET ${ONE}`]: { json: { ...waiting, payload } } });
+  await button(page, "Approve update_context_item").click();
+  await expect(page.getByRole("dialog")).toContainText("it cannot be approved here");
+  await expect(inDialog("Approve")).toBeDisabled();
+  await page.keyboard.press("Escape");
+
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route(`**${W}/proposals/${WAITING_DELETE}`, async (route) => {
+    await held;
+    await route.fulfill({ status: 503, json: ERROR("KRISHIV_X") });
+  });
+  await button(page, "Approve delete_context_item").click();
+  await expect(inDialog("Approve")).toBeDisabled();
+  answer();
+  await expect(inDialog("Approve")).toBeDisabled();
+  await page.keyboard.press("Escape");
+  expect(posts(stubs)).toEqual([]);
+
+  await button(page, "Reject update_context_item").click();
+  await inDialog("Reject").click();
+  await expect(page.getByRole("status")).toContainText("Rejected. The change will not be made.");
+  expect(posts(stubs).map((s) => s.path)).toEqual([`${ONE}:reject`]);
 });
 
 test("a proposal that expires while the page is open leaves the waiting list", async ({ page }) => {
@@ -138,7 +230,7 @@ test("Reject sends one decision and says the change will not be made", async ({ 
   await expect(page.getByText("Rejected. The change will not be made.")).toBeVisible();
   await expect(button(page, "Reject")).toHaveCount(0);
   expect(posts(stubs).map((s) => s.path)).toEqual([`${ONE}:reject`]);
-  await page.getByRole("main").getByRole("link", { name: "Approvals" }).click();
+  await page.getByRole("main").getByRole("link", { name: "Requests" }).click();
   await expect(rows(page, "Waiting")).toHaveCount(1);
 });
 
@@ -251,5 +343,6 @@ for (const name of ["Approve", "Reject"])
     test.setTimeout(120_000);
     await open(page, `${LIST}/${WAITING_UPDATE}`);
     await button(page, name).click();
+    await expect(page.getByRole("dialog").getByRole("region")).toBeVisible();
     await fitsEverywhere(page, page.getByRole("dialog"), { modal: true });
   });

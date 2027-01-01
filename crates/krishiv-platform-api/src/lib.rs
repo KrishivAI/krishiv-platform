@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform API frame (`api.md` sections 1 to 3): the route table as data, mounting handlers only by
+//! Krishiv Data Platform API frame (`api.md` sections 1 to 3): the route table as data, mounting handlers only by
 //! entry, the one `:verb` helper, the support id and the one error shape on every answer, the `Origin` check of a
 //! cookie session, the body limit and the request deadline, `If-Match` and `ETag`, `GET /api/v1/version` and `GET
 //! /api/v1/audit/actions`, the count and duration of every answer the frame writes (a refusal of the
@@ -12,6 +12,7 @@
 //! And what one module asks of another: a sandbox ([`sandboxes`]).
 
 pub mod access;
+pub mod alert_statement;
 pub mod analytics_switch;
 pub mod audited;
 pub mod catalog_names;
@@ -25,7 +26,10 @@ pub mod health;
 pub mod home;
 pub mod housekeeping;
 pub mod idempotency;
+pub mod limits;
 pub mod lineage;
+pub mod member_step;
+pub mod onboarding;
 pub mod operation;
 pub mod operation_routes;
 pub mod page;
@@ -41,6 +45,7 @@ pub mod statement_start;
 pub mod system_health;
 pub mod task_session;
 pub mod usage;
+pub mod volumes;
 pub mod workspace_admin;
 
 pub use krishiv_platform_http::{KeptBudget, TraceContext};
@@ -49,13 +54,13 @@ pub use krishiv_platform_http::{internal, openapi, trace, workspace_token};
 
 pub use db::{database_cause, not_a_workspace_id, store_cause, store_error, time_text};
 pub use krishiv_platform_http::{
-    AnswerCause, ApiForm, ApiJson, ApiQuery, Audit, BODY_LIMIT, CSRF_HEADER, Caller, CallerClient,
-    CallerService, CallerSession, CallerToken, CapScope, ClientIds, Credential,
+    AnswerBy, AnswerCause, ApiForm, ApiJson, ApiQuery, Audit, BODY_LIMIT, CSRF_HEADER, Caller,
+    CallerClient, CallerService, CallerSession, CallerToken, CapScope, ClientIds, Credential,
     DEFAULT_SQL_STATEMENTS, ETag, ErrorLine, ErrorLog, FrameConfig, HttpError, IfMatch, Listener,
-    Method, Metrics, OwnErrors, PathShape, ProtocolErrors, QueryKind, QueryParam, REQUEST_DEADLINE,
-    REQUEST_ID, Restricted, RouteEntry, RouteProblem, RouteTable, SECOND_FACTOR_REQUIRED,
-    STATE_CHANGING_GETS, Stability, Stage, TOKEN_SCOPE, TextParam, TokenCap, VersionField, frame,
-    new_support_id,
+    Method, Metrics, OptionalJson, OwnErrors, PathShape, ProtocolErrors, QueryKind, QueryParam,
+    REQUEST_DEADLINE, REQUEST_ID, Restricted, RouteEntry, RouteProblem, RouteTable,
+    SECOND_FACTOR_REQUIRED, SESSION_REQUIRED, STATE_CHANGING_GETS, Stability, Stage, TOKEN_SCOPE,
+    TextParam, TokenCap, VersionField, frame, new_support_id,
 };
 pub use router::{
     AUDIT_ACTION_LIST, ApiRouter, AuditActionInfo, AuditActions, AuditFieldInfo, Deprecated,

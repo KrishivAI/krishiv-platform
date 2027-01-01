@@ -9,6 +9,9 @@
 //! - **A refusal's record** is written in the call's own transaction, which has changed nothing yet: the check comes
 //!   before any change, so nothing else commits with it. Equal refusals are counted, not written again ([`count_denial`]). When
 //!   the record cannot be written the answer is that failure, not the `403`.
+//! - **A `404` that hides something** is a refusal too and leaves the same record, which names what the caller does not
+//!   see ([`unseen`]). For what is not there the same work is done and rolled back, so that neither the time nor a failure
+//!   to record tells the two apart.
 //! - **Both records name the token** the call was sent with: a refusal by a token's scope may be of a principal who
 //!   holds the privilege.
 //! - **A table's create** is recorded when the table goes live, in the swap's transaction: a stage that never commits is
@@ -26,7 +29,9 @@ use krishiv_platform_store::records::audit::{
 };
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
 use krishiv_platform_store::{StoreError, TenantTx};
-use krishiv_platform_types::{ErrorCode, PersonId, PlatformId, ServicePrincipalId, TagPolicyId};
+use krishiv_platform_types::{
+    ErrorCode, PersonId, PlatformId, ServicePrincipalId, TagPolicyId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -34,6 +39,7 @@ use crate::api::wire::dotted;
 use crate::iceberg::cap::Sent;
 use crate::iceberg::commit::swap::Committer;
 use crate::iceberg::store::{CatalogRow, SchemaRow, TableRow, Writer};
+use crate::iceberg::views::ViewRow;
 
 /// A write of these routes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -50,6 +56,12 @@ pub(crate) enum Act {
     RegisterTable,
     /// A read: only its refusal is recorded.
     LoadTable,
+    CreateView,
+    ReplaceView,
+    DropView,
+    RenameView,
+    /// A read: only its refusal is recorded.
+    LoadView,
 }
 
 impl Act {
@@ -59,12 +71,14 @@ impl Act {
             Self::CreateSchema => "schema.create",
             Self::UpdateSchema => "schema.update",
             Self::DropSchema => "schema.drop",
-            Self::DropTable => "object.drop",
-            Self::RenameTable => "object.rename",
-            Self::CreateTable => "object.create",
+            Self::DropTable | Self::DropView => "object.drop",
+            Self::RenameTable | Self::RenameView => "object.rename",
+            Self::CreateTable | Self::CreateView => "object.create",
             Self::CommitTable => "table.commit",
             Self::RegisterTable => "object.register",
             Self::LoadTable => "table.read",
+            Self::ReplaceView => "object.update",
+            Self::LoadView => "view.read",
         }
     }
 
@@ -73,11 +87,11 @@ impl Act {
     fn event(self) -> Option<&'static str> {
         match self {
             Self::CreateSchema => Some("schema.created"),
-            Self::UpdateSchema => Some("object.altered"),
-            Self::DropSchema | Self::DropTable => Some("object.dropped"),
-            Self::RenameTable => Some("object.renamed"),
-            Self::CreateTable => Some("object.created"),
-            Self::CommitTable | Self::RegisterTable | Self::LoadTable => None,
+            Self::UpdateSchema | Self::ReplaceView => Some("object.altered"),
+            Self::DropSchema | Self::DropTable | Self::DropView => Some("object.dropped"),
+            Self::RenameTable | Self::RenameView => Some("object.renamed"),
+            Self::CreateTable | Self::CreateView => Some("object.created"),
+            Self::CommitTable | Self::RegisterTable | Self::LoadTable | Self::LoadView => None,
         }
     }
 }
@@ -91,6 +105,32 @@ pub(crate) struct Subject {
 }
 
 impl Subject {
+    pub(crate) fn workspace(id: Uuid, name: &str) -> Self {
+        Self {
+            kind: "workspace",
+            id,
+            full_name: name.to_owned(),
+        }
+    }
+
+    /// Stands in for what is not there, in a record that is rolled back. Its id is new each time: with one id for all,
+    /// a caller's concurrent calls would wait for one row of the counts.
+    fn nothing() -> Self {
+        Self {
+            kind: "table",
+            id: Uuid::new_v4(),
+            full_name: "none".to_owned(),
+        }
+    }
+
+    /// Its id as records name it: a workspace's as the API writes it, a securable's as its row's UUID.
+    fn record_id(&self) -> String {
+        match self.kind {
+            "workspace" => WorkspaceId::from_uuid(self.id).to_string(),
+            _ => self.id.to_string(),
+        }
+    }
+
     pub(crate) fn catalog(catalog: &CatalogRow) -> Self {
         Self {
             kind: "catalog",
@@ -112,6 +152,27 @@ impl Subject {
             kind: "table",
             id: table.id,
             full_name: table_name(catalog, schema, &table.name),
+        }
+    }
+
+    pub(crate) fn view(catalog: &CatalogRow, schema: &SchemaRow, view: &ViewRow) -> Self {
+        Self {
+            kind: "view",
+            id: view.id,
+            full_name: table_name(catalog, schema, &view.name),
+        }
+    }
+
+    pub(crate) fn metric_view(
+        catalog: &CatalogRow,
+        schema: &SchemaRow,
+        id: Uuid,
+        name: &str,
+    ) -> Self {
+        Self {
+            kind: "metric_view",
+            id,
+            full_name: table_name(catalog, schema, name),
         }
     }
 
@@ -157,7 +218,7 @@ fn fill<'r>(
     record.support_id = Some(support_id);
 }
 
-/// A table's full name in `schema`.
+/// A table's or view's full name in `schema`.
 pub(crate) fn table_name(catalog: &CatalogRow, schema: &SchemaRow, name: &str) -> String {
     dotted(&[catalog.name.clone(), schema.name.clone(), name.to_owned()])
 }
@@ -283,13 +344,52 @@ pub(crate) async fn denied(
     policies: &[Uuid],
     now: Timestamp,
 ) -> Result<(), StoreError> {
-    let (kind, party) = party(&mut tx, by.writer.principal).await?;
-    let id = subject.id.to_string();
+    let table = RecordTable::Workspace;
+    let why = (privilege, policies);
+    write_denied(&mut tx, table, &by, act, subject, why, now).await?;
+    tx.commit().await
+}
+
+/// The record of a `404` at `now`, committed, when the call asked for `hidden`, which is there and which the caller does
+/// not see. With nothing `hidden` the same is written and rolled back. `tx` has changed nothing; it is a transaction of
+/// the organization, and `table` its table, when the call named no workspace of it.
+pub(crate) async fn unseen(
+    mut tx: TenantTx,
+    table: RecordTable,
+    by: By<'_>,
+    act: Act,
+    hidden: Option<Subject>,
+    privilege: &str,
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let there = hidden.is_some();
+    let subject = hidden.unwrap_or_else(Subject::nothing);
+    let why = (privilege, &[][..]);
+    write_denied(&mut tx, table, &by, act, &subject, why, now).await?;
+    if there {
+        tx.commit().await
+    } else {
+        tx.rollback().await
+    }
+}
+
+/// Counts a refusal and, within the caps, writes its record. It is for want of `privilege`, or made by `policies`.
+async fn write_denied(
+    tx: &mut TenantTx,
+    table: RecordTable,
+    by: &By<'_>,
+    act: Act,
+    subject: &Subject,
+    (privilege, policies): (&str, &[Uuid]),
+    now: Timestamp,
+) -> Result<(), StoreError> {
+    let (kind, party) = party(tx, by.writer.principal).await?;
+    let id = subject.record_id();
     let token = by.token.map(|t| t.0.to_string());
     let reason = ErrorCode::PermissionDenied.as_str();
     let mut record = AuditRecord::new(
         Uuid::new_v4(),
-        RecordTable::Workspace,
+        table,
         act.action(),
         Outcome::Denied {
             chain: None,
@@ -313,22 +413,33 @@ pub(crate) async fn denied(
         record.details = &details;
     }
     by.fill(&mut record, token.as_deref());
-    let denial = Denial::Data {
-        principal_id: &party,
-        action: record.action,
-        object_id: &id,
-        reason_class: reason,
+    let denial = match table {
+        RecordTable::Workspace => Denial::Data {
+            principal_id: &party,
+            action: record.action,
+            object_id: &id,
+            reason_class: reason,
+        },
+        RecordTable::Organization => Denial::OrgData {
+            principal_id: &party,
+            action: record.action,
+            object_id: &id,
+            reason_class: reason,
+        },
     };
     let minute =
         Timestamp::from_second(now.as_second() - now.as_second().rem_euclid(60)).unwrap_or(now);
-    if count_denial(&mut tx, &denial, minute, record.id).await? != Verdict::CountOnly {
-        write_record(&mut tx, &record).await?;
+    if count_denial(tx, &denial, minute, record.id).await? != Verdict::CountOnly {
+        write_record(tx, &record).await?;
     }
-    tx.commit().await
+    Ok(())
 }
 
 /// The kind of the principal `id` and the id a record names it by.
-async fn party(tx: &mut TenantTx, id: Uuid) -> Result<(PrincipalKind, String), StoreError> {
+pub(crate) async fn party(
+    tx: &mut TenantTx,
+    id: Uuid,
+) -> Result<(PrincipalKind, String), StoreError> {
     let kind: Option<String> = sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
         .bind(id)
         .fetch_optional(&mut **tx)
@@ -347,7 +458,7 @@ mod tests {
 
     use super::Act;
 
-    const ALL: [Act; 9] = [
+    const ALL: [Act; 14] = [
         Act::CreateSchema,
         Act::UpdateSchema,
         Act::DropSchema,
@@ -357,6 +468,11 @@ mod tests {
         Act::CommitTable,
         Act::RegisterTable,
         Act::LoadTable,
+        Act::CreateView,
+        Act::ReplaceView,
+        Act::DropView,
+        Act::RenameView,
+        Act::LoadView,
     ];
 
     #[test]
@@ -365,7 +481,7 @@ mod tests {
             let entry = audit_action(act.action());
             let records = entry.map(|e| e.records);
             let expected = match act {
-                Act::LoadTable => AuditRecords::DeniedOnly,
+                Act::LoadTable | Act::LoadView => AuditRecords::DeniedOnly,
                 _ => AuditRecords::One,
             };
             assert_eq!(records, Some(expected), "{act:?}: {}", act.action());

@@ -23,3 +23,17 @@ export function cellText(value: Cell): string | null {
   if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") return String(value);
   return JSON.stringify(value);
 }
+
+/** Columns whose digits are a name, not an amount. */
+const NAMED = /(^|_)(id|key|code|year)$/i;
+
+/**
+ * A number as the grid shows it: its thousands apart, no digit changed (the text is never read as a float). Digits
+ * that name something, such as an id or a year, stay together.
+ */
+export function numberText(text: string, column: string): string {
+  const parts = /^(-?)(\d+)(\.\d+)?$/.exec(text);
+  if (!parts || NAMED.test(column)) return text;
+  const [, sign = "", whole = "", rest = ""] = parts;
+  return sign + whole.replace(/\B(?=(\d{3})+$)/g, ",") + rest;
+}

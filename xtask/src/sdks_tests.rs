@@ -52,6 +52,20 @@ fn a_keyword_field_takes_the_functional_form() -> Result<(), String> {
 }
 
 #[test]
+fn a_field_that_is_no_identifier_takes_the_functional_form() -> Result<(), String> {
+    for field in ["read.only", "read-only", "2nd", ""] {
+        let text =
+            module(json!({"A": {"type": "object", "properties": {field: {"type": "string"}}}}))?;
+        let entry = format!("A = TypedDict(\n    \"A\",\n    {{\n        \"{field}\": ");
+        assert!(text.contains(&entry), "{field}: {text}");
+    }
+    let plain =
+        module(json!({"A": {"type": "object", "properties": {"_r2": {"type": "string"}}}}))?;
+    assert!(plain.contains("    _r2: NotRequired[str]\n"));
+    Ok(())
+}
+
+#[test]
 fn operations_are_listed_in_the_order_of_their_ids() -> Result<(), String> {
     let text = module(json!({}))?;
     assert!(text.ends_with(

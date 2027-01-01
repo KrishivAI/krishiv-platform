@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! Review carry-over for `cargo xtask security-review` (the rule the engine's merge flow calls `mf_review_carried`).
-//! A passed Fable review of commit R also covers a later head H when H is only clean merges of the base branch away
-//! from R:
+//! A passed review (Fable or Opus) of commit R also covers a later head H when H is only clean merges of the base branch
+//! away from R:
 //!
 //! 1. R is H, or R is reached from H through first parents, and the oldest of those commits has R as its first parent;
 //! 2. every commit on that walk is a two-parent merge whose second parent is on the base branch;

@@ -6,14 +6,15 @@
 // where they can be. An edit sends, and checks, only the fields the person changed. The server checks again and
 // its error class (`KRISHIV_COMPUTE_NAME_TAKEN` …) lands on the same field.
 import type { components } from "#lib/api/schema.gen.ts";
-import * as m from "#lib/i18n/gen/computes.ts";
+import * as fm from "#lib/i18n/gen/computes-form.ts";
 import type { Compute } from "./model";
 import { IDLE_DEFAULT } from "./model";
 
 export type ComputeChange = components["schemas"]["ComputeChange"];
 
 export const CHANNELS = ["stable", "lts", "preview"] as const;
-export type Channel = (typeof CHANNELS)[number];
+/** `default` is a new compute's only: it sends no setting. */
+export type Channel = (typeof CHANNELS)[number] | "default";
 
 export type FormValues = {
   name: string;
@@ -31,9 +32,12 @@ export type FieldErrors = Partial<
   Record<"name" | "size" | "pin" | "concurrency" | "memoryGib" | "timeLimitMin", string>
 >;
 
-// computes: 1 to 63 lower-case letters, digits and `-` (a DNS label), so a leading digit is allowed.
-const NAME = /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
-const VERSION = /^\d+\.\d+(?:\.\d+)?$/;
+// computes: a DNS label that begins with a letter: 1 to 63 lower-case letters, digits and inner `-`.
+const NAME = /^[a-z](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
+// computes: `Version::parse`: a minor line, or an exact version with its pre-release (`0.4.0-rc.1`), which a compute of
+// a pre-release install is set to.
+const VERSION =
+  /^\d+\.\d+(?:\.\d+(?:-(?:0|[1-9]\d*|\d*[A-Za-z-][\dA-Za-z-]*)(?:\.(?:0|[1-9]\d*|\d*[A-Za-z-][\dA-Za-z-]*))*)?)?$/;
 const WHOLE = /^[1-9]\d{0,5}$/;
 const DECIMAL = /^\d{1,7}(?:\.\d{1,3})?$/;
 const GIB = 1024 ** 3;
@@ -58,7 +62,7 @@ export function emptyForm(firstSize = ""): FormValues {
     name: "",
     size: firstSize,
     idle: IDLE_DEFAULT,
-    channel: "stable",
+    channel: "default",
     pin: "",
     concurrency: "",
     memoryGib: "",
@@ -90,12 +94,12 @@ export function validate(v: FormValues, editing: boolean, initial?: FormValues):
   const e: FieldErrors = {};
   if (!editing) {
     const name = v.name.trim();
-    if (name === "") e.name = m.nameRequired();
-    else if (!NAME.test(name)) e.name = m.nameInvalid();
-    else if (name === "default") e.name = m.nameReserved();
-    if (v.size === "") e.size = m.sizeRequired();
+    if (name === "") e.name = fm.nameRequired();
+    else if (!NAME.test(name)) e.name = fm.nameInvalid();
+    else if (name === "default") e.name = fm.nameReserved();
+    if (v.size === "") e.size = fm.sizeRequired();
   }
-  if (v.channel === "pin" && !VERSION.test(v.pin.trim())) e.pin = m.pinInvalid();
+  if (v.channel === "pin" && !VERSION.test(v.pin.trim())) e.pin = fm.pinInvalid();
   for (const k of LIMITS) {
     const s = v[k].trim();
     if (s === "" || (initial && s === initial[k].trim())) continue;
@@ -104,15 +108,15 @@ export function validate(v: FormValues, editing: boolean, initial?: FormValues):
     const sent = Math.round(n * f.scale);
     // A value the API's unit cannot hold (0.01 min is 0.6 s) would read back as another number: refused.
     if (!f.pattern.test(s) || !(n > 0) || n > f.max)
-      e[k] = k === "concurrency" ? m.limitInvalid() : m.limitInvalidDecimal();
-    else if (sent < 1 || Number(shown(sent, f.scale)) !== n) e[k] = m.limitWholeSeconds();
+      e[k] = k === "concurrency" ? fm.limitInvalid() : fm.limitInvalidDecimal();
+    else if (sent < 1 || Number(shown(sent, f.scale)) !== n) e[k] = fm.limitWholeSeconds();
   }
   return e;
 }
 
 const num = (s: string, scale: number) => (s.trim() === "" ? null : Math.round(Number(s.trim()) * scale));
 
-/** The body of `POST …/computes`. */
+/** The body of `POST …/computes`. The default engine sends no setting: the server picks the version. */
 export function createBody(v: FormValues): ComputeChange {
   return {
     name: v.name.trim(),
@@ -215,10 +219,10 @@ export function mergeEdit(typed: FormValues, before: Compute, fresh: Compute): M
   return { values, both, taken };
 }
 
-function editable(v: FormValues): Required<Pick<ComputeChange, "idle_timeout" | "engine_setting" | "limits">> {
+function editable(v: FormValues): Pick<ComputeChange, "idle_timeout" | "engine_setting" | "limits"> {
   return {
     idle_timeout: v.idle,
-    engine_setting: v.channel === "pin" ? v.pin.trim() : v.channel,
+    engine_setting: v.channel === "pin" ? v.pin.trim() : v.channel === "default" ? undefined : v.channel,
     limits: {
       concurrency: num(v.concurrency, 1),
       memory_per_query_bytes: num(v.memoryGib, GIB),

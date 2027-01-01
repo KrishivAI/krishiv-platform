@@ -27,7 +27,7 @@
 //! the process's hashing slots, on the blocking pool ([`crate::credential::password::verify_in_slot`]). No pooled
 //! connection or open transaction is held while a call waits for a slot or runs (Fable 585616e P2).
 
-use krishiv_platform_store::{Store, StoreError, TenantTx};
+use krishiv_platform_store::{Store, StoreError, TenantTx, ways_in};
 use krishiv_platform_types::Secret;
 use sha2::Digest as _;
 use sqlx::PgConnection;
@@ -296,7 +296,7 @@ pub(crate) async fn password_allowed(
 /// # Errors
 /// A database refusal.
 pub(crate) async fn methods(conn: &mut PgConnection, org_id: Uuid) -> Result<String, sqlx::Error> {
-    krishiv_platform_store::ways_in::methods(conn, org_id).await
+    ways_in::methods(conn, org_id).await
 }
 
 fn failed(tx: TenantTx, principal_id: Option<Uuid>, failure: Failure) -> Attempt {
@@ -338,7 +338,7 @@ async fn candidate(
     }))
 }
 
-/// The second steps the person has enrolled, in [`SecondStepKind`]'s order.
+/// The second steps the person has enrolled and the organization allows, in [`SecondStepKind`]'s order.
 async fn second_steps(
     conn: &mut PgConnection,
     org_id: Uuid,
@@ -352,11 +352,12 @@ async fn second_steps(
     .bind(principal_id)
     .fetch_one(&mut *conn)
     .await?;
+    let allowed = ways_in::allowed(conn, org_id).await?;
     let mut kinds = Vec::with_capacity(2);
-    if totp {
+    if totp && allowed.totp {
         kinds.push(SecondStepKind::Totp);
     }
-    if passkey {
+    if passkey && allowed.passkey {
         kinds.push(SecondStepKind::Passkey);
     }
     Ok(kinds)
@@ -437,8 +438,8 @@ pub async fn find(conn: &mut PgConnection, text: &str) -> Result<Option<Uuid>, s
 
 /// Counts a wrong second step against the step; the [`MAX_TRIES`]th ends it. Answers whether the step is still
 /// live. The caller commits the transaction although it answers a refusal: a dropped transaction drops the count,
-/// and the step would never end. The tries are per step, and a new password sign-in opens a new step, so a
-/// one-time-code route needs its own limit per person as well (`/auth/totp`, when it is built).
+/// and the step would never end. The tries are per step, and a new password sign-in opens a new step, so the
+/// one-time-code route (`/auth/totp`) also limits per person.
 ///
 /// # Errors
 /// A database refusal.

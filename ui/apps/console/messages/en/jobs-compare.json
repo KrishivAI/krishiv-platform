@@ -1,6 +1,8 @@
 {
   "title": "Compare runs",
-  "intro": "What differs between two runs of {job}. Engine version and cost are not compared.",
+  "sameRule": "A task counts as the same when its outcome and definition are the same, and its time is within 10% or less than 1 second apart.",
+  "pythonNote": "A Python task is compared by the name of its file. A change inside the file is not shown.",
+  "notCompared": "Engine version and cost are not compared.",
   "runA": "Run A",
   "runB": "Run B",
   "choose": "Choose a run",

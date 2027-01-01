@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A holder's tokens: the once-shown secret, the form, the table with Revoke (asks once, names the
-     token). The person's own are `/me/tokens`, a service principal's are on its page: the
+<!-- A holder's tokens: the once-shown secret, the form in a dialog, the table with Revoke in each row's
+     "…" (asks once, names the token). The person's own are `/me/tokens`, a service principal's are on its page: the
      calls and the words that differ are props, and `head` places the heading and the New token button. The scope caps
      the token's grants; the lifetimes offered stop at the organization's longest (`token.max_days`). The secret is
      kept nowhere but here while it is shown: mount this in a `key` block on the holder where it
@@ -13,43 +13,43 @@
   import { ApiError } from "#lib/api/client.ts";
   import { keys } from "#lib/query.ts";
   import { SECRET } from "#lib/api/secret.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
+  import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/tokens.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import {
     canText,
-    type CreatedToken,
     defaultLifetime,
     expiry,
     lastUsedText,
     lifetimeChoices,
-    type NewToken,
     newTokenBody,
     SCOPES,
     scopeWord,
-    type Token,
-    type TokenScope,
-    type TokenSource,
     type TokenTexts,
   } from "#lib/tokens/model.ts";
+  import type { CreatedToken, NewToken, Token, TokenScope, TokenSource } from "#lib/tokens/sources.ts";
+  import Field from "#lib/ui/Field.svelte";
+  import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+
+  const several = $derived(severalWorkspaces() === true);
 
   let {
     source,
     texts,
-    level = 2,
     head,
   }: {
     source: TokenSource;
     texts: TokenTexts;
-    /** The form's heading level: one below the heading `head` shows. */
-    level?: 2 | 3;
-    /** `ready`: `/me` has answered; the lifetimes offered depend on its maximum, so New token waits for it. */
-    head: Snippet<[{ open: () => void; formOpen: boolean; ready: boolean }]>;
+    /** `ready`: `/me` has answered (the lifetimes offered depend on its maximum) and no token is being made: its
+        secret would race a second one. `limit` says the longest lifetime, once it is known. */
+    head: Snippet<[{ open: () => void; ready: boolean; limit: string | undefined }]>;
   } = $props();
 
   const list = createQuery(() => source.query);
@@ -57,6 +57,7 @@
   const me = createQuery(meQuery);
   // The organization's longest lifetime (`token.max_days`); 365 until `/me` answers.
   const max = $derived(me.data?.max_token_lifetime_days ?? 365);
+  const limit = $derived(me.data && texts.maxLine({ count: max }));
   const choices = $derived(lifetimeChoices(max));
   const client = useQueryClient();
   const id = $props.id();
@@ -75,7 +76,6 @@
   let workspace = $state("");
   let days = $state<number | null>(null);
   let nameError = $state("");
-  let nameInput: HTMLInputElement | undefined = $state();
   let created = $state<CreatedToken | undefined>();
   let copied = $state(false);
 
@@ -106,10 +106,10 @@
   function openForm() {
     created = undefined;
     revokedName = "";
+    nameError = "";
     create.reset();
     days = defaultLifetime(max);
     formOpen = true;
-    queueMicrotask(() => nameInput?.focus());
   }
 
   // A later `/me` (a changed organization maximum) can take the chosen lifetime away: fall back to the default.
@@ -124,11 +124,10 @@
     return () => clearInterval(tick);
   });
 
-  function submit(e: SubmitEvent) {
-    e.preventDefault();
+  function submit() {
     if (name.trim() === "") {
       nameError = m.nameRequired();
-      nameInput?.focus();
+      document.getElementById(`${id}-name`)?.focus();
       return;
     }
     nameError = "";
@@ -148,6 +147,7 @@
   // Revoke: asks once, naming the token.
   let revoking = $state<Token | undefined>();
   let revokeOpen = $state(false);
+  const confirm = () => import("#lib/computes/Confirm.svelte");
   let revokedName = $state("");
   let revokeError = $state<{ name: string; error: unknown } | undefined>();
   const revoke = createMutation(() => ({
@@ -175,7 +175,7 @@
   const lifetimeLabel = (d: number | null) => (d === null ? m.orgLongest() : m.days({ count: d }));
 </script>
 
-{@render head({ open: openForm, formOpen, ready: me.data !== undefined })}
+{@render head({ open: openForm, ready: me.data !== undefined && !create.isPending, limit })}
 
 {#if created}
   <div class="k-callout k-callout--ok t-secret" role="status">
@@ -209,59 +209,55 @@
   />
 {/if}
 
-{#if formOpen}
-  <form class="k-card t-form stack" onsubmit={submit} aria-labelledby="{id}-f" novalidate>
-    <svelte:element this={`h${level}`} id="{id}-f">{m.formTitle()}</svelte:element>
-    {#if create.isError}
-      <ErrorState error={create.error} title={m.createFailed({ reason: reason(create.error) })} />
-    {/if}
-    <div class="k-field" class:k-field--error={nameError}>
-      <label for="{id}-name">{m.name()}</label>
-      <input
-        id="{id}-name"
-        class="k-input mono"
-        bind:this={nameInput}
-        bind:value={name}
-        autocomplete="off"
-        spellcheck="false"
-        maxlength="100"
-        aria-invalid={nameError ? "true" : undefined}
-        aria-describedby={nameError ? `${id}-name-e ${id}-name-h` : `${id}-name-h`}
-      />
-      <p class="help" id="{id}-name-h">{m.nameHelp()}</p>
-      {#if nameError}<p class="k-field-msg" id="{id}-name-e">{nameError}</p>{/if}
-    </div>
-    <div class="k-field">
-      <label for="{id}-scope">{m.scope()}</label>
-      <select id="{id}-scope" class="k-select" bind:value={scope} aria-describedby="{id}-scope-h">
-        {#each SCOPES as sc (sc)}<option value={sc}>{scopeWord(sc)}</option>{/each}
-      </select>
-      <p class="help" id="{id}-scope-h">{texts.scopeHelp}</p>
-    </div>
-    <div class="k-field">
-      <label for="{id}-ws">{m.workspace()}</label>
-      <select id="{id}-ws" class="k-select" bind:value={workspace}>
-        <option value="">{texts.allWorkspaces}</option>
-        {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
-      </select>
-    </div>
-    <div class="k-field">
-      <label for="{id}-days">{m.lifetime()}</label>
-      <select id="{id}-days" class="k-select" bind:value={days}>
-        {#each choices as d (d)}<option value={d}>{lifetimeLabel(d)}</option>{/each}
-      </select>
-    </div>
-    <div class="t-form-actions">
-      <button class="k-btn k-btn--primary" disabled={create.isPending}>
-        {create.isPending ? m.creating() : m.create()}
-      </button>
-      <!-- Not while a token is being made: its secret would land after the form closed, or race a second one. -->
-      <button type="button" class="k-btn" disabled={create.isPending} onclick={() => (formOpen = false)}>
-        {m.cancel()}
-      </button>
-    </div>
-  </form>
-{/if}
+<FormDialog
+  bind:open={formOpen}
+  title={m.formTitle()}
+  action={create.isPending ? m.creating() : m.create()}
+  busy={create.isPending}
+  onsubmit={submit}
+>
+  {#if create.isError}
+    <ErrorState error={create.error} title={m.createFailed({ reason: reason(create.error) })} />
+  {/if}
+  <Field label={m.name()} id="{id}-name" help={m.nameHelp()} error={nameError}>
+    {#snippet control(at)}
+      <input class="k-input mono" {...at} bind:value={name} autocomplete="off" spellcheck="false" maxlength="100" />
+    {/snippet}
+  </Field>
+  <Field label={m.scope()} help={texts.scopeHelp}>
+    {#snippet control(at)}
+      <span class="k-select-wrap">
+        <select class="k-select" {...at} bind:value={scope}>
+          {#each SCOPES as sc (sc)}<option value={sc}>{scopeWord(sc)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
+    {/snippet}
+  </Field>
+  {#if several}
+    <Field label={m.workspace()}>
+      {#snippet control(at)}
+        <span class="k-select-wrap">
+          <select class="k-select" {...at} bind:value={workspace}>
+            <option value="">{texts.allWorkspaces}</option>
+            {#each workspaces.data?.items ?? [] as w (w.id)}<option value={w.id}>{w.name}</option>{/each}
+          </select>
+          <Icon name="cd" small />
+        </span>
+      {/snippet}
+    </Field>
+  {/if}
+  <Field label={m.lifetime()} help={limit}>
+    {#snippet control(at)}
+      <span class="k-select-wrap">
+        <select class="k-select" {...at} bind:value={days}>
+          {#each choices as d (d)}<option value={d}>{lifetimeLabel(d)}</option>{/each}
+        </select>
+        <Icon name="cd" small />
+      </span>
+    {/snippet}
+  </Field>
+</FormDialog>
 
 {#if list.isPending}
   <Loading lines={3} />
@@ -272,41 +268,48 @@
 {:else}
   <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
   <div class="k-grid-wrap" tabindex="0" role="region" aria-label={texts.listLabel}>
-    <table class="k-grid k-grid--cards">
+    <table class="k-grid k-grid--rows">
       <thead>
         <tr>
           <th>{m.colName()}</th>
           <th>{m.colCan()}</th>
           <th>{m.colLastUsed()}</th>
           <th>{m.colExpires()}</th>
-          <th><span class="sr-only">{m.colActions()}</span></th>
+          <th class="acts"><span class="sr-only">{m.colActions()}</span></th>
         </tr>
       </thead>
       <tbody>
         {#each items as t (t.id)}
           {@const ends = expiry(t.expires_at, now, date)}
           <tr>
-            <td class="lead" data-label={m.colName()}>
+            <td class="lead">
               {t.name}
               <span class="t-prefix mono">{t.prefix}…</span>
               {#if t.kind === "cli"}<span class="k-badge k-badge--nodot">{m.kindCli()}</span>{/if}
             </td>
-            <td class="t-wrap" data-label={m.colCan()}>{canText(t, names)}</td>
+            <td class="t-wrap">{canText(t, names, several)}</td>
             <td class="t-wrap" data-label={m.colLastUsed()}>{lastUsedText(t, dateTime)}</td>
             <td data-label={m.colExpires()}>
               {#if ends.tone === "plain"}{ends.text}{:else}
                 <span class="k-badge {ends.tone === 'soon' ? 'k-badge--warn' : 'k-badge--err'}">{ends.text}</span>
               {/if}
             </td>
-            <td data-label={m.colActions()}>
-              <button
-                class="k-btn k-btn--sm"
-                aria-label={m.revokeName({ name: t.name })}
-                disabled={revoke.isPending}
-                onclick={() => askRevoke(t)}
-              >
-                {m.revoke()}
-              </button>
+            <td class="acts">
+              <MoreMenu name={t.name}>
+                {#snippet items(close)}
+                  <button
+                    role="menuitem"
+                    class="danger"
+                    disabled={revoke.isPending}
+                    onclick={() => {
+                      close();
+                      askRevoke(t);
+                    }}
+                  >
+                    {m.revoke()}
+                  </button>
+                {/snippet}
+              </MoreMenu>
             </td>
           </tr>
         {/each}
@@ -314,18 +317,22 @@
     </table>
   </div>
 {/if}
-{#if me.data}<p class="sub t-max">{m.maxLine({ count: max })}</p>{/if}
 
 {#if revoking}
   {@const t = revoking}
-  <Confirm
-    bind:open={revokeOpen}
-    title={m.revokeTitle({ name: t.name })}
-    action={m.revoke()}
-    danger
-    busy={revoke.isPending}
-    onconfirm={() => revoke.mutate(t)}
-  >
-    <p>{m.revokeBody()}</p>
-  </Confirm>
+  <!-- Loaded when the question is first asked. -->
+  <Lazy load={confirm}>
+    {#snippet children(Confirm)}
+      <Confirm
+        bind:open={revokeOpen}
+        title={m.revokeTitle({ name: t.name })}
+        action={m.revoke()}
+        danger
+        busy={revoke.isPending}
+        onconfirm={() => revoke.mutate(t)}
+      >
+        <p>{m.revokeBody()}</p>
+      </Confirm>
+    {/snippet}
+  </Lazy>
 {/if}

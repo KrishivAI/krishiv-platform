@@ -2,21 +2,12 @@
 // Copyright 2026 Krishiv AI
 // The Approvals pages' calls. The list has no filter in the API, so the page sorts what it reads into its lists.
 import { api, body } from "#lib/api/client.ts";
+import { proposalsKey } from "#lib/frame/waits.ts";
 import type { Proposal } from "./model.ts";
 
+export { PROPOSAL_EVENTS, proposalsKey } from "#lib/frame/waits.ts";
+
 const PAGE = 100;
-
-/** The changes that move a proposal's state, for the frame's poll. It reads everything about proposals again at every
- * turn, so a new one shows too, though filing one is recorded under another name. */
-export const PROPOSAL_EVENTS = [
-  "proposal.accept",
-  "proposal.apply",
-  "proposal.reject",
-  "proposal.withdraw",
-  "proposal.expire",
-] as const;
-
-export const proposalsKey = (ws: string) => ["w", ws, "proposal"] as const;
 
 export const proposalsQuery = (ws: string) => ({
   queryKey: [...proposalsKey(ws), "list"] as const,

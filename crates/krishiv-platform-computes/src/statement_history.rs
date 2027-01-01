@@ -4,10 +4,11 @@
 //! `console_statements` row final also writes the query's platform end, so the Queries page lists it before the
 //! engine's own events reach the platform.
 //!
-//! The query is the engine's: its key is (`compute_id`, `session_id`, `query_id` = the statement's operation id), the
-//! ids `platformd` chose and sent with the submit. The write is the spec's **platform end**: a `query_live` row `ended`
+//! The row's key is (`compute_id`, `session_id`, `query_id` = the statement's operation id), the ids `platformd` chose
+//! and sent with the submit. The engine keeps the operation id, but its events name its own session: records ingest
+//! finds the statement by the operation id and writes them under this key. The write is the spec's **platform end**: a `query_live` row `ended`
 //! with `ended_by = platform` and `seq` 0, and a `query_history` row with `ended_by = platform`, `seq` null and the
-//! usage columns null. An engine end of the same key that the collector ingests later has a higher `seq`, so it
+//! usage columns null. An engine end of the same query that the collector ingests later has a higher `seq`, so it
 //! replaces the platform's history row by's rule (one row per query, the engine's numbers win). This rests on an engine
 //! end never carrying `seq` 0: the engine's counter starts at 0 per event bus and a query's first event is its
 //! `Submitted`, so its end has `seq` 1 or more. The engine's events after the platform's row are its `Submitted` (which
@@ -27,17 +28,75 @@
 //! What the platform knows of the query: the owner (its principal, kind and name), the compute and its name, the
 //! state and error class, the submit and end times (`wall_ns` between them). `console_statements` holds no statement
 //! text (metadata only), so `statement_text` stays null until the engine's `Submitted` fills it. `tags.source` says
-//! where it came from: `sql_editor` for the console's routes, `agent` for the platform MCP's.
+//! where it came from: `sql_editor` for the console's routes, `agent` for the platform MCP's. `tags.query_tag` is the
+//! tag the request named, when it named one.
 //!
 //! The housekeeping's ends run as the cross-organization role under the row's holder: it inserts `query_live` and
 //! `query_history` content columns by its column grants (migration `records_statement_history`), and reads back only
 //! the live row's key.
 
-use krishiv_platform_store::StoreError;
 use krishiv_platform_store::records::job_query::principal;
+use krishiv_platform_store::{Store, StoreError};
 use serde_json::json;
 use sqlx::PgConnection;
 use uuid::Uuid;
+
+use crate::statement_api::EngineFailure;
+use crate::statements::{Owner, Sqlstate};
+
+/// The bytes kept of an engine's message (`query_errors`' own limit).
+const MESSAGE_BYTES: usize = 16 * 1024;
+
+/// Keeps the engine's message and SQLSTATE of the failure of statement `id` for the query record, which answers
+/// them to `owner` alone. Called before the row's end, so that a read of the failed query finds them. A write that
+/// fails is logged and does not stop the end.
+pub(crate) async fn keep_error(store: &Store, owner: &Owner, id: Uuid, failure: &EngineFailure) {
+    let sqlstate = failure.sqlstate.as_ref().map(Sqlstate::as_str);
+    if let Err(error) = insert_error(store, owner, id, sqlstate, &stored(&failure.message)).await {
+        tracing::warn!(cause = %error, "a failed statement's engine message was not kept");
+    }
+}
+
+/// One row under the query's key, for an open statement of `owner` that reached a member. Not for a `lineage`, `check`
+/// or `alert` row: nobody waits for an alert's answer, and its message can quote a value.
+async fn insert_error(
+    store: &Store,
+    owner: &Owner,
+    id: Uuid,
+    sqlstate: Option<&str>,
+    message: &str,
+) -> Result<(), StoreError> {
+    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
+    sqlx::query(
+        "INSERT INTO query_errors (org_id, workspace_id, compute_id, session_id, query_id, owner_principal, \
+             error_sqlstate, error_message) \
+         SELECT org_id, workspace_id, compute_id::text, session_id::text, operation_id::text, owner_principal, \
+             $5, $6 \
+         FROM console_statements \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND owner_principal = $4 \
+           AND state IN ('pending', 'running') AND member_id IS NOT NULL \
+           AND origin NOT IN ('lineage', 'check', 'alert')",
+    )
+    .bind(owner.org_id)
+    .bind(owner.workspace_id)
+    .bind(id)
+    .bind(owner.principal)
+    .bind(sqlstate)
+    .bind(message)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// `message` as the table takes it: without the piece of the statement's text it quotes (which the stored statement
+/// text may mask), U+0000, which Postgres text refuses, as U+FFFD, and a long one cut at a character's end.
+fn stored(message: &str) -> String {
+    let message = message.split("\n== SQL").next().unwrap_or(message);
+    let mut text = message.trim_end().replace('\0', "\u{fffd}");
+    text.truncate(text.floor_char_boundary(MESSAGE_BYTES));
+    text
+}
 
 /// One ended statement, as the history write reads it.
 #[derive(sqlx::FromRow)]
@@ -49,6 +108,7 @@ struct Ended {
     member_id: Uuid,
     owner_principal: Uuid,
     origin: String,
+    query_tag: Option<String>,
     state: String,
     error_class: Option<String>,
     submitted_us: i64,
@@ -73,8 +133,8 @@ fn history_state(state: &str) -> Option<&'static str> {
 fn source(origin: &str) -> &'static str {
     match origin {
         "mcp" => "agent",
-        // A table load: no client of the list ran it.
-        "load" => "other",
+        // A table load, an alert's evaluation, or the platform's look at a view: no client of the list ran it.
+        "load" | "alert" | "lineage" | "check" => "other",
         _ => "sql_editor",
     }
 }
@@ -92,12 +152,13 @@ pub(crate) enum Ends<'a> {
     Classed(&'a [Classed]),
 }
 
-/// The ended rows' read, with `$class` as its error class column: final, with a member, among `$3`.
+/// The ended rows' read, with `$class` as its error class column: final, with a member, among `$3`. The
+/// platform's own look at a view (`lineage`) is no query of a user: it gets no history row, and so no diagnosis.
 macro_rules! select_ended {
     ($class:literal) => {
         concat!(
             "SELECT s.id, s.compute_id, s.session_id, s.operation_id, s.member_id AS member_id, \
-                    s.owner_principal, s.origin, s.state, ",
+                    s.owner_principal, s.origin, s.query_tag, s.state, ",
             $class,
             ", (extract(epoch FROM coalesce(s.submitted_at, s.created_at)) * 1000000)::bigint AS submitted_us, \
                 (extract(epoch FROM s.submitted_at) * 1000000)::bigint AS started_us, \
@@ -110,6 +171,7 @@ macro_rules! select_ended {
              WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.id = ANY($3) \
                AND s.member_id IS NOT NULL AND s.finished_at IS NOT NULL \
                AND s.state IN ('succeeded', 'failed', 'cancelled') \
+               AND s.origin NOT IN ('lineage', 'check') \
              ORDER BY s.id"
         )
     };
@@ -176,7 +238,10 @@ pub(crate) async fn record_ends(
             .saturating_sub(e.submitted_us)
             .max(0)
             .saturating_mul(1000);
-        let tags = json!({ "source": source(&e.origin) });
+        let mut tags = json!({ "source": source(&e.origin) });
+        if let Some(tag) = e.query_tag {
+            tags["query_tag"] = tag.into();
+        }
         // The diagnosis queue's part takes the key from the live part and the state from the bind value: the
         // cross-organization role may not read the history row's `state`. Due 2 minutes after the end, or now.
         let written_now: i64 = sqlx::query_scalar(
@@ -232,6 +297,17 @@ pub(crate) async fn record_ends(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stored_message_has_no_statement_quote_or_nul_and_is_cut_at_a_character() {
+        assert_eq!(super::stored("a\0b"), "a\u{fffd}b");
+        assert_eq!(
+            super::stored("bad name.\n== SQL (line 1) ==\nSELECT 'x'"),
+            "bad name."
+        );
+        let kept = super::stored(&format!("a{}", "é".repeat(super::MESSAGE_BYTES)));
+        assert_eq!(kept.len(), super::MESSAGE_BYTES - 1);
+    }
+
     use super::*;
 
     #[test]
@@ -247,6 +323,8 @@ mod tests {
     fn the_console_is_the_sql_editor_the_mcp_an_agent_and_a_load_no_client() {
         assert_eq!(source("console"), "sql_editor");
         assert_eq!(source("load"), "other");
+        assert_eq!(source("lineage"), "other");
+        assert_eq!(source("alert"), "other");
         assert_eq!(source("mcp"), "agent");
     }
 }

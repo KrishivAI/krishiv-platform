@@ -14,10 +14,22 @@
 //!   live and the history row their start. Any other record is counted as stale.
 //!
 //! A live row without a member (the platform wrote it before the submit) gets this one from the first record that
-//! finds it, a stale one too; a query never leaves the member it has. A `Progress` sets no member.
+//! finds it, a stale one, a `Progress` and an end of unknown state too; a query never leaves the member it has.
+//!
+//! **A query the platform submitted** (a console, MCP or load statement, a job's statement): the engine's events name
+//! the engine's own session and the bare id of the user, while the platform's rows name the session `platformd` chose
+//! and the principal as `usr_…` or `sp_…`. `submitted_by_platform` finds the statement or the job attempt by the
+//! query id the platform gave, and the record is then written under the platform's session, principal, name and kind,
+//! so the two sides share one row. `delegated_by` is `platformd`'s own service identity there, not an actor, and is
+//! left out. A record whose statement is gone (expired) keeps the engine's names.
 //!
 //! The history row's statement text, times and "who" columns come from the live row inside `query_history_end`.
-//! `Progress` writes nothing (the usage fold is O9b's).
+//!
+//! **A running query's samples** (CO-1): a `Progress` keeps its worker's counters in `query_live.progress`, one entry
+//! per worker, the one with the highest record `seq`. It makes no row, changes no state and sends no event, and it is
+//! counted `stale` when it changes nothing: no live row, an ended one, an older or repeated sample, or a worker past
+//! the first [`MAX_WORKERS`]. A worker whose sample is not kept sets `progress_partial`: the sum of the others is too
+//! low to share a member's hour by.
 //!
 //! Every text value is bound with U+0000 replaced by U+FFFD (neither `text` nor `jsonb` holds it, and a user's
 //! statement may carry it), and each record runs under a savepoint: a value the database still refuses (class 22, or a
@@ -42,6 +54,10 @@
 //! one. A loss sent again changes nothing. One loss can have two rows (an empty batch names it, then its first line
 //! comes in a later segment): the same record closes both.
 //!
+//! **A refused batch.** A batch refused whole is refused for good, so its collector reads no further. The refusal
+//! writes an open `ingest_gaps` row from the stored `read_through` (and the member's position row, before its first
+//! batch): the stretch counts as not read, not as idle.
+//!
 //! **`query.state`** (the note's item 2): each record that changes the live row's state raises
 //! `query_live.state_seq` by one under the row's lock and appends one event in the same transaction
 //! ([`outbox::append_holder`]), its `seq` that counter, so a query's events are 1, 2, 3 with no hole. An insert
@@ -55,17 +71,22 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 
 use jiff::Timestamp;
+use krishiv_platform_api::workspace_token::compute_name;
 use krishiv_platform_collector::event::{Body, QueryEvent, UsageRecord};
 use krishiv_platform_collector::reader::Position;
 use krishiv_platform_collector::run::IngestBatch;
 use krishiv_platform_store::outbox::{self, NewEvent, query_subject_id};
+use krishiv_platform_store::records::job_query::principal;
 use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_types::{ComputeId, PlatformId as _, WorkspaceId};
 use serde_json::{Map, Value, json};
 use sqlx::Row;
 use uuid::Uuid;
 
+use crate::claim::{BY_COMPUTE, Claim};
 use crate::ingest::{Accepted, IngestCounts, Prepared, Refusal, Window, prepare};
 use crate::queries::STATEMENT_SOURCE;
+use krishiv_platform_store::cost_tags::QUERY_TAG;
 
 /// The `ingest_positions.stream` of the engine's event file.
 pub const EVENTS_STREAM: &str = "events";
@@ -77,10 +98,21 @@ pub struct Member {
     pub org_id: Uuid,
     /// The compute's workspace.
     pub workspace_id: Uuid,
-    /// The compute.
+    /// The compute, as its rows hold it: the bare UUID. The engine's events name it by `Member::engine_name`.
     pub compute_id: String,
     /// The member.
     pub member_id: String,
+}
+
+impl Member {
+    /// The name the compute has at its engine; `None` when `compute_id` is no UUID.
+    fn engine_name(&self) -> Option<String> {
+        let compute = self.compute_id.parse().ok()?;
+        Some(compute_name(
+            WorkspaceId::from_uuid(self.workspace_id),
+            ComputeId::from_uuid(compute),
+        ))
+    }
 }
 
 /// What a batch's transaction did.
@@ -90,8 +122,8 @@ pub struct Written {
     pub counts: IngestCounts,
     /// Records that changed a live or history row.
     pub applied: u64,
-    /// Records the seq or ended rule refused, a replayed `Submitted` and `Progress`: state, times and history stay as they
-    /// were. One that finds a live row without a member still sets it.
+    /// Records the seq or ended rule refused, a replayed `Submitted` and a `Progress` that changed nothing: state, times
+    /// and history stay as they were. One that finds a live row without a member still sets it.
     pub stale: u64,
     /// A fill or a replace that found no history row, or a record for a key whose live row housekeeping deleted
     /// (`records_late_total`).
@@ -104,6 +136,14 @@ pub struct Written {
     pub rejected: u64,
     /// `query.state` events appended (one per state change).
     pub events: u64,
+    /// A claim's records left out because its compute already has as many live queries as it may.
+    pub not_taken: u64,
+    /// Rows a claim added to the live and history tables.
+    pub rows: u64,
+    /// The live rows a claim opened, less those it ended.
+    pub open: i64,
+    /// The batch said its collector's buffer is full.
+    pub buffer_full: bool,
 }
 
 /// How long an `ended` live row is kept after its `ended_at`: a record for a key with no live row emitted before
@@ -133,7 +173,7 @@ impl From<sqlx::Error> for IngestError {
 /// Checks and writes one batch of `member`'s, in one transaction.
 ///
 /// # Errors
-/// [`IngestError::Refused`] when the batch is refused whole (nothing written); the database otherwise.
+/// [`IngestError::Refused`] when the batch is refused whole (only its gap is written); the database otherwise.
 pub async fn ingest(
     store: &Store,
     member: &Member,
@@ -145,38 +185,28 @@ pub async fn ingest(
     let stored = stored_position(&mut tx, member).await?;
     let (position, read_before) =
         stored.map_or((None, None), |s| (Some(s.position), s.read_through));
-    let prepared = match prepare(batch, position, &member.compute_id, window) {
+    let through = batch.through.generation;
+    let buffer_full = batch.buffer_full;
+    let engine_name = member.engine_name();
+    let names: Vec<&str> = std::iter::once(member.compute_id.as_str())
+        .chain(engine_name.as_deref())
+        .collect();
+    let prepared = match prepare(batch, position, &names, window) {
         Ok(p) => p,
         Err(refusal) => {
-            tx.rollback().await?;
+            mark_refused(&mut tx, member, through, read_before).await?;
+            tx.commit().await?;
             return Err(refusal.into());
         }
     };
     let mut written = Written {
         counts: prepared.counts,
+        buffer_full,
         ..Written::default()
     };
     let now_ms = Timestamp::now().as_millisecond();
     for record in &prepared.records {
-        sqlx::query("SAVEPOINT ingest_record")
-            .execute(&mut *tx)
-            .await?;
-        let before = written;
-        match apply(&mut tx, member, &record.event, now_ms, &mut written).await {
-            Ok(()) => {
-                sqlx::query("RELEASE SAVEPOINT ingest_record")
-                    .execute(&mut *tx)
-                    .await?;
-            }
-            Err(IngestError::Store(StoreError::Database(e))) if refused_value(&e) => {
-                sqlx::query("ROLLBACK TO SAVEPOINT ingest_record")
-                    .execute(&mut *tx)
-                    .await?;
-                written = before;
-                written.rejected += 1;
-            }
-            Err(e) => return Err(e),
-        }
+        apply_alone(&mut tx, member, None, &record.event, now_ms, &mut written).await?;
     }
     put_position(&mut tx, member, &prepared).await?;
     if let Some(generation) = prepared.lost_before {
@@ -189,8 +219,42 @@ pub async fn ingest(
         // One wake-up for the batch's `query.state` events.
         outbox::wake_relay(&mut tx).await?;
     }
+    // Last, so that the member's row is locked only until the commit, and only when the flag changes.
+    mark_buffer_full(&mut tx, member, buffer_full).await?;
     tx.commit().await?;
     Ok(written)
+}
+
+/// Applies one record under a savepoint: values the database refuses roll back that record alone, and are counted.
+pub(crate) async fn apply_alone(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    claim: Option<&Claim>,
+    event: &QueryEvent,
+    now_ms: i64,
+    written: &mut Written,
+) -> Result<(), IngestError> {
+    sqlx::query("SAVEPOINT ingest_record")
+        .execute(&mut **tx)
+        .await?;
+    let before = *written;
+    match apply(tx, member, claim, event, now_ms, written).await {
+        Ok(()) => {
+            sqlx::query("RELEASE SAVEPOINT ingest_record")
+                .execute(&mut **tx)
+                .await?;
+            Ok(())
+        }
+        Err(IngestError::Store(StoreError::Database(e))) if refused_value(&e) => {
+            sqlx::query("ROLLBACK TO SAVEPOINT ingest_record")
+                .execute(&mut **tx)
+                .await?;
+            *written = before;
+            written.rejected += 1;
+            Ok(())
+        }
+        Err(e) => Err(e),
+    }
 }
 
 /// Whether the database refused a record's values (data exception class 22, or a `CHECK` violation 23514): that
@@ -216,7 +280,7 @@ fn scrub(v: Value) -> Value {
 }
 
 /// `s` with U+0000 replaced by U+FFFD.
-fn scrub_str(s: &str) -> Cow<'_, str> {
+pub(crate) fn scrub_str(s: &str) -> Cow<'_, str> {
     if s.contains('\0') {
         Cow::Owned(s.replace('\0', "\u{FFFD}"))
     } else {
@@ -225,7 +289,7 @@ fn scrub_str(s: &str) -> Cow<'_, str> {
 }
 
 /// Sets the member's holder, local to the transaction.
-async fn hold(tx: &mut CrossOrgTx, member: &Member) -> Result<(), sqlx::Error> {
+pub(crate) async fn hold(tx: &mut CrossOrgTx, member: &Member) -> Result<(), sqlx::Error> {
     sqlx::query(
         "SELECT set_config('krishiv.org_id', $1, true), set_config('krishiv.workspace_id', $2, true)",
     )
@@ -299,15 +363,65 @@ async fn put_position(
     Ok(())
 }
 
-/// Writes the unread stretch before segment `generation`, from `read_before` (the stored `read_through` before this
-/// batch); it stays open until [`close_gaps`]. Keeps the row of a loss sent before.
-async fn open_gap(
+/// Records on the member whether its collector's buffer is full ([`IngestBatch::buffer_full`]).
+async fn mark_buffer_full(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    full: bool,
+) -> Result<(), sqlx::Error> {
+    // A member id that is not a UUID has no `compute_members` row.
+    let Ok(id) = member.member_id.parse::<Uuid>() else {
+        return Ok(());
+    };
+    sqlx::query(
+        "UPDATE compute_members SET records_buffer_full = $4 \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND records_buffer_full <> $4",
+    )
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(id)
+    .bind(full)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Marks that nothing of the member is read from here on: an open gap, after the member's position row (the start of
+/// the file before its first batch, which no line is at or below). That row has no `read_through` and is not final, so the job
+/// sweeper waits its full wait for the member's events, as for one that is behind, not as for one with no reader.
+async fn mark_refused(
     tx: &mut CrossOrgTx,
     member: &Member,
     generation: u64,
     read_before: Option<String>,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
+        "INSERT INTO ingest_positions (org_id, compute_id, member_id, stream, position) \
+         VALUES ($1, $2, $3, $4, $5) ON CONFLICT DO NOTHING",
+    )
+    .bind(member.org_id)
+    .bind(&member.compute_id)
+    .bind(&member.member_id)
+    .bind(EVENTS_STREAM)
+    .bind(json!({"generation": 0, "line": 0}))
+    .execute(&mut **tx)
+    .await?;
+    if !open_gap(tx, member, generation, read_before.clone()).await? {
+        // A loss sent before holds this segment's row, which may be closed: the stretch goes under the next one.
+        open_gap(tx, member, generation.saturating_add(1), read_before).await?;
+    }
+    Ok(())
+}
+
+/// Writes the unread stretch before segment `generation`, from `read_before` (the stored `read_through` before this
+/// batch); it stays open until [`close_gaps`]. Keeps the row of a loss sent before, and answers `false` when there is one.
+async fn open_gap(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    generation: u64,
+    read_before: Option<String>,
+) -> Result<bool, sqlx::Error> {
+    let written = sqlx::query(
         "INSERT INTO ingest_gaps (org_id, compute_id, member_id, stream, generation, lost_from) \
          VALUES ($1, $2, $3, $4, $5, $6::timestamptz) ON CONFLICT DO NOTHING",
     )
@@ -319,7 +433,7 @@ async fn open_gap(
     .bind(read_before)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(written.rows_affected() > 0)
 }
 
 /// Ends the member's open stretches at the time of `first`, the batch's first record.
@@ -368,6 +482,8 @@ pub(crate) struct Live {
     pub(crate) started: bool,
     /// Whether the query's member is known: a row the platform wrote before the submit has none.
     pub(crate) member: bool,
+    /// Whether it is a claim: the compute reported it, the platform did not see it.
+    pub(crate) claimed: bool,
 }
 
 /// What one record does to its query's rows.
@@ -397,7 +513,7 @@ pub(crate) enum Step {
     Stale,
 }
 
-/// The live state a record sets, `None` for `Progress`.
+/// The live state a record sets, `None` for `Progress`, which sets none.
 fn live_state(body: &Body) -> Option<&'static str> {
     match body {
         Body::Submitted { .. } | Body::Queued => Some("queued"),
@@ -453,13 +569,16 @@ pub(crate) fn history_state(body: &Body) -> Option<&'static str> {
 /// When the run began, from the engine's end record; `None` for a query that never ran. The engine sets `queued_ns`
 /// when a query starts (0 if it did not wait). Without it the record's window begins at the submission.
 fn run_start(body: &Body) -> Option<String> {
+    run_start_ms(body).and_then(at)
+}
+
+/// [`run_start`] in milliseconds.
+pub(crate) fn run_start_ms(body: &Body) -> Option<i64> {
     let (Body::Finished { usage, .. } | Body::Cancelled { usage, .. }) = body else {
         return None;
     };
     usage.queued_ns?;
-    Some(usage.window_start_ms)
-        .filter(|ms| *ms > 0)
-        .and_then(at)
+    Some(usage.window_start_ms).filter(|ms| *ms > 0)
 }
 
 /// The event's time as RFC 3339 text for a `timestamptz`; `None` outside jiff's range.
@@ -474,30 +593,84 @@ const KEY: &str =
 const LIVE_KEY: &str = "query_live.org_id = $1 AND query_live.workspace_id = $2 AND query_live.compute_id = $3 \
      AND query_live.session_id = $4 AND query_live.query_id = $5";
 
+/// The platform's own names of a query it submitted.
+struct Submission {
+    session_id: String,
+    /// The principal's id, name and kind; `None` when the principal is gone.
+    principal: Option<(String, String, &'static str)>,
+}
+
+/// The statement or the job attempt that sent this query to the engine, `None` for a query of a client's own session.
+/// Both are found by the id the platform gave the query and only for the principal it ran as: another user of the
+/// compute can send a query under the same id, and must not write onto that row. An attempt's engine session, which
+/// the engine chose, must match too.
+///
+/// A statement is deleted an hour after its end. An event read later than that finds none and is written under the
+/// engine's session, next to the platform's ended row: this role may not read whose that row is, and an owner that is
+/// not checked must not be written over.
+async fn submitted_by_platform(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+) -> Result<Option<Submission>, sqlx::Error> {
+    let found = sqlx::query(
+        "SELECT q.session_id, q.principal, p.kind, p.name FROM ( \
+             SELECT s.session_id::text AS session_id, s.owner_principal AS principal FROM console_statements s \
+             WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.compute_id::text = $3 \
+               AND s.operation_id::text = $5 AND s.owner_principal::text = $6 \
+             UNION ALL \
+             SELECT a.engine_session_id::text, r.run_as_principal FROM task_attempts a \
+             JOIN runs r ON r.org_id = a.org_id AND r.workspace_id = a.workspace_id AND r.id = a.run_id \
+             WHERE a.org_id = $1 AND a.workspace_id = $2 AND a.compute_id::text = $3 \
+               AND a.engine_server_session_id = $4 AND $5 = ANY(a.query_ids) AND a.engine_session_id IS NOT NULL \
+               AND r.run_as_principal::text = $6 \
+         ) q LEFT JOIN principals p ON p.org_id = $1 AND p.id = q.principal LIMIT 1",
+    )
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(&*scrub_str(&event.query.principal))
+    .fetch_optional(&mut **tx)
+    .await?;
+    let Some(row) = found else {
+        return Ok(None);
+    };
+    let kind: Option<String> = row.try_get("kind")?;
+    let name: Option<String> = row.try_get("name")?;
+    Ok(Some(Submission {
+        session_id: row.try_get("session_id")?,
+        principal: principal(kind.as_deref(), row.try_get("principal")?)
+            .zip(name)
+            .map(|((id, kind), name)| (id, name, kind)),
+    }))
+}
+
 /// Applies one record.
 async fn apply(
     tx: &mut CrossOrgTx,
     member: &Member,
+    claim: Option<&Claim>,
     event: &QueryEvent,
     now_ms: i64,
     written: &mut Written,
 ) -> Result<(), IngestError> {
-    let Some(state) = live_state(&event.body) else {
-        written.stale += 1;
-        return Ok(());
-    };
-    let end = state == "ended";
-    let history = if end {
-        let Some(h) = history_state(&event.body) else {
-            written.unknown_state += 1;
-            return Ok(());
-        };
-        Some(h)
-    } else {
-        None
-    };
-    let seq = i64::try_from(event.seq).unwrap_or(i64::MAX);
-    let emitted = at(event.emitted_at_ms);
+    let mut event = Cow::Borrowed(event);
+    let mut who = None;
+    // A claim never speaks for a query the platform submitted.
+    if claim.is_none()
+        && let Some(found) = submitted_by_platform(tx, member, &event).await?
+    {
+        let query = &mut event.to_mut().query;
+        query.session_id = found.session_id;
+        query.delegated_by = None;
+        if let Some((id, name, kind)) = found.principal {
+            query.principal = id;
+            who = Some(json!({"principal_name": name, "principal_kind": kind}));
+        }
+    }
+    let (event, who) = (&*event, who.as_ref());
     let (session_id, query_id) = (
         scrub_str(&event.query.session_id),
         scrub_str(&event.query.query_id),
@@ -505,7 +678,7 @@ async fn apply(
     let live = sqlx::query(sqlx::AssertSqlSafe(format!(
         "SELECT state, seq, ended_at::text AS ended_at, submitted_seen, state_seq, \
          ended_by IS NOT DISTINCT FROM 'platform' AS platform_ended, started_at IS NOT NULL AS started, \
-         member_id IS NOT NULL AS member FROM query_live WHERE {KEY} FOR UPDATE"
+         member_id IS NOT NULL AS member, reported_by = 'compute' AS claimed FROM query_live WHERE {KEY} FOR UPDATE"
     )))
     .bind(member.org_id)
     .bind(member.workspace_id)
@@ -524,9 +697,38 @@ async fn apply(
             platform_ended: r.try_get("platform_ended")?,
             started: r.try_get("started")?,
             member: r.try_get("member")?,
+            claimed: r.try_get("claimed")?,
         })
     })
     .transpose()?;
+    if claim.is_some() && live.as_ref().is_some_and(|l| !l.claimed) {
+        // A claim changes nothing the platform saw itself.
+        written.stale += 1;
+        return Ok(());
+    }
+    if live.as_ref().is_some_and(|l| !l.member) {
+        set_member(tx, member, event).await?;
+    }
+    let Some(state) = live_state(&event.body) else {
+        // `decide` has no step for it: a sample changes neither the state nor the row's `seq`.
+        let running = live.as_ref().is_some_and(|l| l.state != "ended");
+        if running && set_progress(tx, member, event).await? {
+            written.applied += 1;
+        } else {
+            written.stale += 1;
+        }
+        return Ok(());
+    };
+    let end = state == "ended";
+    let history = if end {
+        let Some(h) = history_state(&event.body) else {
+            written.unknown_state += 1;
+            return Ok(());
+        };
+        Some(h)
+    } else {
+        None
+    };
     if live.is_none() && event.emitted_at_ms < now_ms.saturating_sub(LIVE_KEPT_MS) {
         // Housekeeping deleted the row (or it never was): a late record, not a new query.
         written.late += 1;
@@ -535,16 +737,31 @@ async fn apply(
         }
         return Ok(());
     }
-    if live.as_ref().is_some_and(|l| !l.member) {
-        set_member(tx, member, event).await?;
+    if !end && live.is_none() && claim.is_some_and(|c| written.open >= c.live_left) {
+        written.not_taken += 1;
+        return Ok(());
     }
+    let seq = event_seq(event);
+    let emitted = at(event.emitted_at_ms);
     let submitted = matches!(event.body, Body::Submitted { .. });
     let step = decide(live.as_ref(), state, seq, submitted);
     let mut cols = live_columns(event, state, seq, emitted.as_deref());
+    if claim.is_some() {
+        // The key columns give a claim's principal, and it has no actor.
+        cols.retain(|(c, _)| !matches!(*c, "principal_id" | "actor_id"));
+    }
+    if let (true, Some(who)) = (submitted, who) {
+        cols.push(("principal_name", who["principal_name"].clone()));
+        cols.push(("principal_kind", who["principal_kind"].clone()));
+    }
     // The end record's start, only where none was read: the history functions prefer what the end gives.
     let start = run_start(&event.body).filter(|_| live.as_ref().is_none_or(|l| !l.started));
     if let Some(start) = &start {
         cols.push(("started_at", json!(start)));
+    }
+    if end && live.is_some() {
+        // The end's exact usage replaces the samples.
+        cols.push(("progress", Value::Null));
     }
     let start = start.as_deref();
     let shown = event_state(&event.body, state);
@@ -558,15 +775,26 @@ async fn apply(
         Step::Insert => {
             cols.push(("state_seq", json!(1)));
             changed = Some(1);
-            let mut all = key_columns(member, event);
+            let mut all = key_columns(member, claim, event);
             all.extend(cols);
             insert_live(tx, &all).await?;
-            if let (Some(h), Some(before)) = (history, emitted.as_deref()) {
+            if claim.is_some() {
+                written.rows += 1;
+                written.open += i64::from(!end);
+            } else if let (Some(h), Some(before)) = (history, emitted.as_deref()) {
                 // An end with no live row: housekeeping may have deleted the row the platform ended, more than 8
                 // days before, and left the platform's history row (P3).
                 if let Some(old) = platform_end(tx, member, event, before).await? {
-                    let row =
-                        history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
+                    let row = history_row(
+                        tx,
+                        member,
+                        claim,
+                        (event, who),
+                        h,
+                        emitted.as_deref(),
+                        start,
+                    )
+                    .await?;
                     // `None`: the row went between the two calls (its day dropped); the end is inserted below.
                     if let Some(replaced) = rewrite(tx, member, event, &old, &row, true).await? {
                         written.late += 1;
@@ -591,6 +819,9 @@ async fn apply(
                 changed = Some(next);
             }
             update_live(tx, member, event, &cols).await?;
+            if claim.is_some() && end {
+                written.open -= 1;
+            }
         }
         Step::Replace { ref old_ended_at } => {
             // Only an end replaces, and an end's state was checked above.
@@ -602,13 +833,23 @@ async fn apply(
             };
             // The row stays ended; the engine's end and seq replace the platform's (or the lower engine end).
             update_live(tx, member, event, &cols).await?;
-            let row = history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
+            let row = history_row(
+                tx,
+                member,
+                claim,
+                (event, who),
+                h,
+                emitted.as_deref(),
+                start,
+            )
+            .await?;
             let replaced = rewrite(tx, member, event, old_ended_at, &row, true).await?;
             if replaced.is_none() {
                 // The old row is gone (its day dropped, or none was written): the engine's row is inserted from
                 // the live row, now ended at this end, so the query is never lost from both tables.
                 history_end(tx, member, event, &row).await?;
                 written.late += 1;
+                written.rows += u64::from(claim.is_some());
             }
             // The row stays `ended`: the change is in the final state, which only the rewrite saw.
             if replaced.as_deref() != Some(h) {
@@ -662,8 +903,18 @@ async fn apply(
         }
     }
     if let Some(h) = history {
-        let row = history_row(tx, member, event, h, seq, emitted.as_deref(), start).await?;
+        let row = history_row(
+            tx,
+            member,
+            claim,
+            (event, who),
+            h,
+            emitted.as_deref(),
+            start,
+        )
+        .await?;
         history_end(tx, member, event, &row).await?;
+        written.rows += u64::from(claim.is_some());
     }
     if let Some(next) = changed {
         state_event(tx, member, event, next, shown).await?;
@@ -700,6 +951,80 @@ async fn set_member(
     .execute(&mut **tx)
     .await?;
     Ok(())
+}
+
+/// The workers of one query whose samples are kept, so that a member cannot grow a row without end.
+pub const MAX_WORKERS: i64 = 64;
+
+/// The longest worker id a sample is kept for, in bytes.
+const MAX_WORKER_ID: usize = 256;
+
+/// Keeps a `Progress` as its worker's sample when it is newer than the one there; whether it was kept. A worker that
+/// has none and gets none marks the row's samples as partial.
+///
+/// A sample counts from the query's start, so one that is lost, or comes before the query's row, is made good by its
+/// worker's next one; until then the sum is too low. A worker that starts again under the same id counts its samples
+/// from the beginning, and they are stale until they pass the number of the one kept.
+async fn set_progress(
+    tx: &mut CrossOrgTx,
+    member: &Member,
+    event: &QueryEvent,
+) -> Result<bool, sqlx::Error> {
+    let Body::Progress { usage, .. } = &event.body else {
+        return Ok(false);
+    };
+    let worker = scrub_str(usage.record_id.worker_id.as_deref().unwrap_or_default());
+    let seq = i64::try_from(usage.record_id.seq).unwrap_or(i64::MAX);
+    let sample = json!({
+        "seq": seq,
+        "at_ms": event.emitted_at_ms,
+        "wall_ns": usage.wall_ns,
+        "cpu_ns": usage.cpu_ns,
+        "bytes_scanned": usage.bytes_scanned,
+        "bytes_written": usage.bytes_written,
+        "spill_bytes": usage.spill_bytes,
+        "peak_memory_bytes": usage.peak_memory_bytes,
+    });
+    let max_workers = if worker.len() > MAX_WORKER_ID {
+        0
+    } else {
+        MAX_WORKERS
+    };
+    let done = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE query_live \
+         SET progress = coalesce(progress, '{{}}'::jsonb) || jsonb_build_object($6::text, $7::jsonb), \
+             updated_at = now() \
+         WHERE {KEY} AND state <> 'ended' \
+           AND CASE WHEN progress ? $6 THEN (progress -> $6 ->> 'seq')::bigint < $8 \
+                    ELSE (SELECT count(*) FROM jsonb_object_keys(coalesce(progress, '{{}}'::jsonb))) < $9 END"
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(&*worker)
+    .bind(sample)
+    .bind(seq)
+    .bind(max_workers)
+    .execute(&mut **tx)
+    .await?;
+    if done.rows_affected() > 0 {
+        return Ok(true);
+    }
+    sqlx::query(sqlx::AssertSqlSafe(format!(
+        "UPDATE query_live SET progress_partial = true, updated_at = now() \
+         WHERE {KEY} AND state <> 'ended' AND NOT progress_partial AND NOT coalesce(progress ? $6, false)"
+    )))
+    .bind(member.org_id)
+    .bind(member.workspace_id)
+    .bind(&member.compute_id)
+    .bind(&*scrub_str(&event.query.session_id))
+    .bind(&*scrub_str(&event.query.query_id))
+    .bind(&*worker)
+    .execute(&mut **tx)
+    .await?;
+    Ok(false)
 }
 
 /// Raises the live row's `state_seq` by one (the row is locked by this transaction) and answers it.
@@ -761,8 +1086,10 @@ async fn state_event(
 }
 
 /// The live columns a `Submitted` sets, and the fill fills.
-const SUBMITTED_COLUMNS: [&str; 5] = [
+const SUBMITTED_COLUMNS: [&str; 7] = [
     "principal_id",
+    "principal_name",
+    "principal_kind",
     "actor_id",
     "statement_class",
     "statement_text",
@@ -771,15 +1098,30 @@ const SUBMITTED_COLUMNS: [&str; 5] = [
 
 type Columns = Vec<(&'static str, Value)>;
 
-fn key_columns(member: &Member, event: &QueryEvent) -> Columns {
-    vec![
+/// The event's `seq` as the tables hold it.
+fn event_seq(event: &QueryEvent) -> i64 {
+    i64::try_from(event.seq).unwrap_or(i64::MAX)
+}
+
+fn key_columns(member: &Member, claim: Option<&Claim>, event: &QueryEvent) -> Columns {
+    let mut cols = vec![
         ("org_id", json!(member.org_id)),
         ("workspace_id", json!(member.workspace_id)),
         ("compute_id", json!(member.compute_id)),
         ("session_id", json!(event.query.session_id)),
         ("query_id", json!(event.query.query_id)),
         ("member_id", json!(member.member_id)),
-    ]
+    ];
+    if let Some(claim) = claim {
+        cols.extend([
+            ("reported_by", json!(BY_COMPUTE)),
+            ("claimed_tags", json!(event.query.tags)),
+            ("principal_id", json!(event.query.principal)),
+            ("principal_name", json!(claim.compute_name)),
+            ("principal_kind", json!("service")),
+        ]);
+    }
+    cols
 }
 
 /// The live columns a record sets besides the key: never one it does not carry, so an update reads no content.
@@ -893,16 +1235,16 @@ async fn fill_live(
     Ok(done.rows_affected() > 0)
 }
 
-/// The `source` of the console or MCP statement whose run is this query (the words `computes` writes at a statement's
-/// end), `None` when no statement ran it. The engine's events can come before that end, which then writes no history
-/// row, so the engine end's row takes the source from the statement itself.
-async fn statement_source(
+/// The `source` and the `query_tag` of the console or MCP statement whose run is this query (what `computes` writes at
+/// a statement's end), `None` when no statement ran it. The engine's events can come before that end, which then
+/// writes no history row, so the engine end's row takes both from the statement itself.
+async fn statement_tags(
     tx: &mut CrossOrgTx,
     member: &Member,
     event: &QueryEvent,
-) -> Result<Option<String>, sqlx::Error> {
-    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT {STATEMENT_SOURCE} FROM console_statements s \
+) -> Result<Option<(String, Option<String>)>, sqlx::Error> {
+    sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT {STATEMENT_SOURCE}, s.query_tag FROM console_statements s \
          WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.compute_id::text = $3 \
            AND s.session_id::text = $4 AND s.operation_id::text = $5 LIMIT 1"
     )))
@@ -916,34 +1258,50 @@ async fn statement_source(
 }
 
 /// The history columns an end event gives (no key; `query_history_end` fills the rest from the live row). Its `tags`
-/// are the event's, with the statement's `source` over a client's ([`statement_source`]). `start` is the run's start
-/// when the live row had none ([`run_start`]).
+/// are the event's, with the statement's `source` and `query_tag` over a client's ([`statement_tags`]). `who` is the
+/// principal's name and kind for a query the platform submitted. `start` is the run's start when the live row had none
+/// ([`run_start`]). A claim's tags are no tags of the platform's: they stand in `claimed_tags`, and no statement of the
+/// platform's can have run it.
 async fn history_row(
     tx: &mut CrossOrgTx,
     member: &Member,
-    event: &QueryEvent,
+    claim: Option<&Claim>,
+    (event, who): (&QueryEvent, Option<&Value>),
     state: &str,
-    seq: i64,
     emitted: Option<&str>,
     start: Option<&str>,
 ) -> Result<Value, sqlx::Error> {
     let q = &event.query;
     let mut tags = q.tags.clone();
-    if let Some(source) = statement_source(tx, member, event).await? {
+    if claim.is_some() {
+        tags.clear();
+    } else if let Some((source, query_tag)) = statement_tags(tx, member, event).await? {
         tags.insert("source".to_owned(), source);
+        if let Some(tag) = query_tag {
+            tags.insert(QUERY_TAG.to_owned(), tag);
+        }
     }
     let mut row = json!({
         "started_at": start,
         "ended_at": emitted,
         "member_id": member.member_id,
         "state": state,
-        "seq": seq,
+        "seq": event_seq(event),
         "ended_by": "engine",
         "principal_id": q.principal,
         "actor_id": q.delegated_by,
         "trace_id": q.trace_id,
         "tags": tags,
     });
+    if claim.is_some()
+        && let Value::Object(row) = &mut row
+    {
+        row.insert("reported_by".to_owned(), json!(BY_COMPUTE));
+        row.insert("claimed_tags".to_owned(), json!(q.tags));
+    }
+    if let (Value::Object(row), Some(Value::Object(who))) = (&mut row, who) {
+        row.extend(who.clone());
+    }
     let (usage, more) = match &event.body {
         Body::Finished {
             usage,
@@ -962,7 +1320,7 @@ async fn history_row(
         Body::Cancelled { reason, usage } => (
             usage,
             json!({
-                "cancel_reason": reason,
+                "cancel_reason": engine_reason(reason),
                 "statement_class": usage.statement_class,
                 "result_cache_hit": usage.result_cache_hit,
             }),
@@ -976,6 +1334,17 @@ async fn history_row(
         row.extend(usage);
     }
     Ok(scrub(row))
+}
+
+/// The reason of an engine's cancel. Only the platform says that a budget ended a statement, so an engine's own
+/// `budget` is no reason here.
+fn engine_reason<T: serde::Serialize>(reason: &T) -> Value {
+    let reason = json!(reason);
+    if reason == "budget" {
+        Value::Null
+    } else {
+        reason
+    }
 }
 
 fn usage_columns(u: &UsageRecord) -> Value {
@@ -1078,6 +1447,7 @@ mod tests {
             platform_ended: false,
             started: true,
             member: true,
+            claimed: false,
         }
     }
 

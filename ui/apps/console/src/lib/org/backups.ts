@@ -91,6 +91,37 @@ export function parseKeep(text: string): number | undefined {
   return n >= 1 && n <= MOST_KEPT ? n : undefined;
 }
 
+/** How the backups stand, from the newest ones. */
+export interface Standing {
+  /** The newest complete one. */
+  last?: Backup;
+  /** The one asked for and not ended yet. */
+  open?: Backup;
+  /** The newest that ended, when it failed. */
+  failed?: Backup;
+  /** How many failed after `last`. */
+  failures: number;
+  /** When a restore was last tried with one of them. */
+  tried?: string;
+}
+export function standingOf(backups: readonly Backup[]): Standing {
+  const at = backups.findIndex((b) => b.state === "complete");
+  const last = backups[at];
+  const since = (last ? backups.slice(0, at) : backups).filter((b) => b.state === "failed");
+  const open = backups.find(isOpen);
+  const tried = backups
+    .flatMap((b) => b.verified_at ?? [])
+    .sort()
+    .at(-1);
+  return {
+    failures: since.length,
+    ...(last && { last }),
+    ...(open && { open }),
+    ...(since[0] && { failed: since[0] }),
+    ...(tried !== undefined && { tried }),
+  };
+}
+
 /** The schedule's fields as the form holds them. */
 export interface ScheduleEdit {
   enabled: boolean;
@@ -128,9 +159,12 @@ export function refusedField(error: ApiError): ScheduleField | undefined {
   return (named as ScheduleField | undefined) ?? "cron";
 }
 
-export const SET_UP_COMMAND = "krishiv-host backup init KIT_FILE";
+export const SET_UP_COMMAND = "bin/krishiv-host backup init KIT_FILE";
+/** After a restore the install is held until one of these ends the hold. */
+export const RELEASE_COMMAND = "bin/krishiv-host restore release";
+export const UNDO_COMMAND = "bin/krishiv-host restore --undo";
 /** The commands that restore a backup. A dry run restores into a database of its own and changes nothing. */
 export function restoreCommands(id: string | undefined): { attempt: string; run: string } {
-  const run = `krishiv-host restore ${id ?? "BACKUP_ID"} --kit KIT_FILE`;
+  const run = `bin/krishiv-host restore ${id ?? "BACKUP_ID"} --kit KIT_FILE`;
   return { attempt: `${run} --dry-run`, run };
 }

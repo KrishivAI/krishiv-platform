@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use serde_json::{Map, Value, json};
 use utoipa::openapi::RefOr;
-use utoipa::openapi::schema::Schema;
+use utoipa::openapi::schema::{AdditionalProperties, Schema};
 use utoipa::{PartialSchema, ToSchema};
 
 use crate::respond::{CSRF_HEADER, REQUEST_ID};
@@ -82,6 +82,29 @@ pub fn schema<T: ToSchema>(schemas: &mut Schemas) -> RefOr<Schema> {
         schemas.add(name, schema);
     }
     schemas.add(T::name().into_owned(), T::schema());
+    RefOr::Ref(utoipa::openapi::Ref::from_schema_name(T::name()))
+}
+
+/// A [`SchemaFn`] of a request's body `T`, with the forms of a tagged enum closed (`additionalProperties: false`),
+/// as serde reads them under `deny_unknown_fields`: a derived schema leaves them open.
+///
+/// For requests only. An answer keeps [`schema`], because a later release may add a form, and a client must not fail
+/// on one it does not know.
+pub fn request_schema<T: ToSchema>(schemas: &mut Schemas) -> RefOr<Schema> {
+    let mut all = Vec::new();
+    T::schemas(&mut all);
+    all.push((T::name().into_owned(), T::schema()));
+    for (name, mut schema) in all {
+        if let RefOr::T(Schema::OneOf(forms)) = &mut schema {
+            for form in &mut forms.items {
+                if let RefOr::T(Schema::Object(object)) = form {
+                    object.additional_properties =
+                        Some(Box::new(AdditionalProperties::FreeForm(false)));
+                }
+            }
+        }
+        schemas.add(name, schema);
+    }
     RefOr::Ref(utoipa::openapi::Ref::from_schema_name(T::name()))
 }
 
@@ -177,8 +200,8 @@ impl Surface {
 
     fn title(self) -> &'static str {
         match self {
-            Self::Public => "Krishiv Platform API",
-            Self::Internal => "Krishiv Platform internal API (not published)",
+            Self::Public => "Krishiv Data Platform API",
+            Self::Internal => "Krishiv Data Platform internal API (not published)",
         }
     }
 }
@@ -236,7 +259,9 @@ pub fn document(table: &RouteTable, surface: Surface) -> Result<Value, Vec<DocPr
         }
         let mut statuses = BTreeSet::new();
         for answer in doc.answers {
-            if !(100..=599).contains(&answer.status) || !statuses.insert(answer.status) {
+            // One status may have a JSON body and a file: two media types of one answer.
+            let kind = (answer.status, answer.bytes);
+            if !(100..=599).contains(&answer.status) || !statuses.insert(kind) {
                 problem(format!(
                     "answer status {} is invalid or repeated",
                     answer.status
@@ -395,9 +420,14 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         }));
     }
     if entry.version_field.is_some() && changes_one(entry.method, entry.path) {
+        let without = if entry.version_required {
+            "Without it the change is refused (`400`)."
+        } else {
+            "Without it the last write wins."
+        };
         parameters.push(json!({
-            "name": "If-Match", "in": "header", "required": false,
-            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "name": "If-Match", "in": "header", "required": entry.version_required,
+            "description": format!("The `ETag` the change is based on; a stale one is `412`. {without}"),
             "schema": {"type": "string", "pattern": IF_MATCH_PATTERN},
         }));
     }
@@ -432,7 +462,13 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
         if let Some(media_type) = answer.bytes {
             response["content"] = bytes_content(media_type);
         }
-        responses.insert(answer.status.to_string(), response);
+        match responses.get_mut(&answer.status.to_string()) {
+            // Another media type of a status already there: its text and its content join the first one's.
+            Some(first) => join_answer(first, answer.description, &response),
+            None => {
+                responses.insert(answer.status.to_string(), response);
+            }
+        }
     }
     let (says, error) = match entry.errors {
         Some(own) => (
@@ -501,6 +537,18 @@ fn operation(entry: &RouteEntry, doc: &Doc, error: &Value, schemas: &mut Schemas
     operation
 }
 
+/// Adds `other`, an answer of the same status in another media type, to the answer `first`.
+fn join_answer(first: &mut Value, description: &str, other: &Value) {
+    if let Some(text) = first.get("description").and_then(Value::as_str) {
+        first["description"] = json!(format!("{text} {description}"));
+    }
+    if let Some(more) = other.get("content").and_then(Value::as_object) {
+        for (media_type, content) in more {
+            first["content"][media_type] = content.clone();
+        }
+    }
+}
+
 /// The `content` of a body of bytes.
 fn bytes_content(media_type: &str) -> Value {
     let schema = json!({"schema": {"type": "string", "format": "binary"}});
@@ -539,7 +587,10 @@ fn id_pattern(name: &str) -> Option<&'static str> {
     match name {
         "dashboard" => Some("^dash_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         "op" => Some("^op_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
+        "pipeline" => Some("^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         "saved_query" => Some("^sqry_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
+        "share" => Some("^rsh_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
+        "update" => Some("^plu_[0-7][0-9a-hjkmnp-tv-z]{25}$"),
         _ => None,
     }
 }
@@ -721,7 +772,26 @@ fn close_enum(map: &mut Map<String, Value>, known: &BTreeMap<String, Value>) {
 mod tests {
     use serde_json::{Value, json};
 
-    use super::{Method, OPEN_MARK, changes_one, mark_open};
+    use super::{
+        Method, OPEN_MARK, SchemaFn, Schemas, bytes_content, changes_one, join_answer, mark_open,
+        request_schema, schema,
+    };
+
+    #[test]
+    fn two_answers_of_one_status_are_one_with_both_media_types() {
+        let mut first =
+            json!({"description": "A page.", "content": {"application/json": {"schema": {}}}});
+        let file = json!({"description": "A file.", "content": bytes_content("text/csv")});
+        join_answer(&mut first, "A file.", &file);
+        let file = json!({"type": "string", "format": "binary"});
+        assert_eq!(
+            first,
+            json!({"description": "A page. A file.", "content": {
+                "application/json": {"schema": {}},
+                "text/csv": {"schema": file},
+            }})
+        );
+    }
 
     #[test]
     fn a_restore_takes_if_match_and_a_create_does_not() {
@@ -761,6 +831,40 @@ mod tests {
                 }},
             }},
         })
+    }
+
+    #[derive(utoipa::ToSchema)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    #[expect(dead_code, reason = "only its schema is read")]
+    enum Form {
+        One { a: String },
+        Two {},
+    }
+
+    #[derive(utoipa::ToSchema)]
+    #[expect(dead_code, reason = "only its schema is read")]
+    struct Body {
+        form: Form,
+    }
+
+    #[test]
+    fn a_request_closes_each_form_of_a_tagged_enum_and_an_answer_does_not() {
+        for (closed, write) in [
+            (Some(false), request_schema::<Body> as SchemaFn),
+            (None, schema::<Body>),
+        ] {
+            let mut schemas = Schemas::default();
+            write(&mut schemas);
+            let form = json!(&schemas.by_name["Form"]);
+            assert_eq!(form["oneOf"].as_array().map(Vec::len), Some(2), "{form}");
+            for one in [&form["oneOf"][0], &form["oneOf"][1]] {
+                assert_eq!(
+                    one.get("additionalProperties").and_then(Value::as_bool),
+                    closed,
+                    "{one}"
+                );
+            }
+        }
     }
 
     #[test]

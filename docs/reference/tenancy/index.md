@@ -1,5 +1,5 @@
 ---
-description: "Organizations and workspaces in the Krishiv Platform: what each owns, the naming rules, and deleting and restoring a workspace."
+description: "Organizations and workspaces in the Krishiv Data Platform: what each owns, the naming rules, and deleting and restoring a workspace."
 ---
 
 # Organizations and workspaces
@@ -31,6 +31,32 @@ to at most one workspace, taken from `{ws}` in `/api/v1/w/{ws}/...`.
 | `POST /api/v1/org/workspaces/{ws}:restore`, `:retry` | Restore a deleted workspace; retry creating the first workspace, `default`. |
 | `GET`, `PUT /api/v1/w/{ws}/settings/{key}` | A workspace's settings. |
 
+## Personal storage quota
+
+A workspace can limit how much each person and service principal stores in their personal schemas. The quota is
+`personal_storage`, in bytes, counted over all of the holder's personal schemas in the workspace.
+
+A holder's limit is the first of these that is set:
+
+1. the holder's own limit;
+2. the workspace's default, the holder `default`;
+3. the workspace setting `schema.personal_quota_bytes` (100 GB unless changed).
+
+A limit of `null` means no limit. A table commit or file change that adds bytes and would take the holder over
+the limit is refused with `403 quota_exceeded`. Lowering a limit below what is used deletes nothing, and changes
+that add no bytes still go through.
+
+| Route | |
+|---|---|
+| `GET /api/v1/w/{ws}/quotas` | The default and your own quota. An organization admin or the workspace's admin sees every holder's. |
+| `PUT /api/v1/w/{ws}/quotas/personal_storage/{holder}` | Sets a limit: `{"limit": 5000000000}` or `{"limit": null}`. `{holder}` is a `usr_` or `sp_` id, or `default`. Organization or workspace admin. Audited as `quota.set`. |
+
+Each quota shows its `limit`, what is used (`in_use`) and a `state`: `ok`, `warned` from 80% of the limit, or
+`exceeded` at the limit. No notice is sent when the state changes. The default has no use and no state.
+
+The `ETag` is the quota's version, `"0"` for a holder with no limit of its own. Send it as
+[`If-Match`](../api/index.md#versions-etag-and-if-match) so that two admins do not overwrite each other.
+
 ## Naming rules
 
 These rules apply to the names of workspaces, computes, jobs, pipelines, connections, teams, service principals
@@ -60,6 +86,10 @@ Names made before these rules stay as they are and keep working. The rules apply
 
 ## Creating, deleting and restoring a workspace
 
+Only an install with the enterprise features holds more than one workspace. Without them, a create or a restore
+that would make a second one answers `409 conflict`, and another name does not help. Workspaces that already exist
+stay readable.
+
 **Create.** `POST /api/v1/org/workspaces` answers `202` with an [operation](../api/index.md). The workspace is
 `creating` until it is ready, and then `active`. A workspace that is still being created refuses other requests
 with `409 not_ready`. If creation still fails after 10 minutes *(design)*, the operation fails, the workspace is
@@ -68,8 +98,9 @@ removed, but stays `creating` with the error until the setting at fault is corre
 runs its steps again.
 
 **Delete.** `DELETE /api/v1/org/workspaces/{ws}` answers `204`. The workspace disappears from every read at once.
-Its computes drain and its schedules stop. Only an organization admin can still see it, by its id, with its
-`deleted_at` and `purge_at` times.
+Its computes drain and its schedules stop. Only an organization admin can still see it, by its id or in the
+list `GET /api/v1/org/workspaces?state=deleting`, with its `deleted_at` and `purge_at` times. Anyone else gets an
+empty list there.
 
 **Restore.** `POST /api/v1/org/workspaces/{ws}:restore` brings it back until the grace period ends: 7 days
 *(design)*. The name was free while the workspace was deleted. If another workspace took it, restore answers
@@ -80,7 +111,7 @@ its rows. The job runs every hour.
 
 - A legal hold keeps the whole workspace until it is lifted. A compute or sandbox that still runs keeps it until
   that stops, and then until its hours of usage are final, which takes up to two days.
-- The removal of files is not built yet. Tables, volumes and other objects with files are kept, together with
-  their schemas and catalogs. So are the records of saved notebook outputs.
+- The removal of the files of a deleted workspace is not built yet. Tables, volumes and other objects with files
+  are kept, together with their schemas and catalogs. So are the records of saved notebook outputs.
 - Audit and usage records are kept, and so is the workspace's own entry, which only an organization admin can
   see. In the open edition audit records are kept for 90 days by default.

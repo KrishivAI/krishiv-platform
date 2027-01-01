@@ -6,12 +6,10 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("tablestats", { "en-XA": () => import("./tablestats.en-XA.json") });
 
-export const title = (): string => msg("tablestats", "title", "Freshness and size");
-export const lastData = (): string => msg("tablestats", "lastData", "Last data change");
-export const lastDataNone = (): string => msg("tablestats", "lastDataNone", "None in the recorded statistics");
-export const lastDataOlder = (): string => msg("tablestats", "lastDataOlder", "None in the statistics read so far");
+export const historyPlatform = (): string => msg("tablestats", "historyPlatform", "the platform");
+export const tabHealth = (): string => msg("tablestats", "tabHealth", "Health");
+export const title = (): string => msg("tablestats", "title", "Rows over time");
 export const rows = (): string => msg("tablestats", "rows", "Rows");
-export const size = (): string => msg("tablestats", "size", "Data files");
 export const sizeUnknown = (): string => msg("tablestats", "sizeUnknown", "Unknown: the last commit did not record it");
 export const rowsMissing = (): string => msg("tablestats", "rowsMissing", "Unknown: the last commit did not record it");
 export const rowsDeletes = (): string => msg("tablestats", "rowsDeletes", "Unknown: the table has delete files, and rows they remove are still in the recorded total");
@@ -26,3 +24,4 @@ export const deleted = (values: { count: number }): string => plural("tablestats
 export const forward = (): string => msg("tablestats", "forward", "Moved forward to this snapshot");
 export const rollback = (): string => msg("tablestats", "rollback", "Rolled back to this snapshot");
 export const inconsistent = (): string => msg("tablestats", "inconsistent", "Row counts do not add up");
+export const appended = (values: { count: number }): string => plural("tablestats", "appended", {"one":"{count} row added","other":"{count} rows added"} as { other: string }, values);

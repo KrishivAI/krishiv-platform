@@ -1,2 +1,2 @@
-- Internal: Table from a file previews and loads through the table-loads route; no page leads to it until the server
-  answers that route.
+- Added: **Load data** in the console, from **+ New** or a file's row in a volume. You choose a CSV, JSON or Parquet file,
+  check its first rows and set its columns on one page, then make a table of the file or add its rows to one.

@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The module that calls the API with `fetch` (ESLint refuses `fetch` and `EventSource` outside it, `data-plane.ts`
-// and `part.ts`). It adds the CSRF
+// The module that calls the API with `fetch` (ESLint refuses `fetch` and `EventSource` outside it, `data-plane.ts`,
+// `part.ts` and `stream.ts`). It adds the CSRF
 // header a cookie session needs, an `Idempotency-Key` on the operations in `idempotent.gen.ts`, and turns the
 // error object into one typed error.
 import createClient, { type Middleware } from "openapi-fetch";
 import { IDEMPOTENT_OPERATIONS } from "./idempotent.gen";
 import type { components, paths } from "./schema.gen";
+import { publicId } from "./public-id";
 import { type Named, WorkspaceIds } from "./workspace-ids";
 
 export type ErrorObject = components["schemas"]["ErrorObject"];
@@ -62,7 +63,7 @@ function isErrorObject(v: unknown): v is ErrorObject {
 
 const consoleMiddleware = (ids: WorkspaceIds): Middleware => ({
   async onRequest({ request: built, schemaPath }) {
-    const request = await withWorkspaceId(built, ids);
+    const request = await withServerIds(built, ids);
     request.headers.set("X-Krishiv-Csrf", "1");
     // A key the caller gives is kept: a retry of a write whose answer was lost sends the key of its first try.
     const keyed = MUTATING.has(request.method) && IDEMPOTENT_OPERATIONS.has(`${request.method} ${schemaPath}`);
@@ -83,10 +84,17 @@ const consoleMiddleware = (ids: WorkspaceIds): Middleware => ({
   },
 });
 
-/** `request` with the workspace's id in its path. A request's URL cannot change, so a new one takes its parts. */
-async function withWorkspaceId(request: Request, ids: WorkspaceIds): Promise<Request> {
+/** The volume of a files route: the catalog answers a volume's stored UUID, and these routes take its public id. */
+const VOLUME = /^(\/api\/v1\/w\/[^/]+\/volumes\/)([^/:]+)/;
+
+/**
+ * `request` with the ids the server takes in its path: the workspace's for its name, and a volume's public one. A
+ * request's URL cannot change, so a new one takes its parts.
+ */
+async function withServerIds(request: Request, ids: WorkspaceIds): Promise<Request> {
   const url = new URL(request.url);
-  const path = await ids.inPath(url.pathname);
+  const named = await ids.inPath(url.pathname);
+  const path = named.replace(VOLUME, (_, before: string, volume: string) => before + publicId("vol", volume));
   if (path === url.pathname) return request;
   url.pathname = path;
   // The body as bytes: a stream would need `duplex`, which HTTP/1 does not carry.
@@ -166,4 +174,12 @@ export function body<T>(answer: { data?: T; response: Response }): T {
  */
 export function ifMatch(version: number): { "If-Match": string } {
   return { "If-Match": `"${version}"` };
+}
+
+/** Whether the console's server answers at all, whatever it answers, within three seconds. */
+export function serverAnswers(): Promise<boolean> {
+  return fetch("/", { method: "HEAD", cache: "no-store", signal: AbortSignal.timeout(3000) }).then(
+    () => true,
+    () => false,
+  );
 }

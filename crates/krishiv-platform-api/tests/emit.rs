@@ -20,6 +20,7 @@ use krishiv_platform_api::{
     HttpError, Listener, Method, Metrics, RouteEntry, RouteTable,
 };
 use krishiv_platform_ext::{EventSink, EventWrite};
+use krishiv_platform_http::route::READ_POINTS;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::events::ProductEvent;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
@@ -194,6 +195,11 @@ async fn beacon(app: &Router, events: Value) -> Result<StatusCode, Box<dyn Error
 
 fn page_view() -> Value {
     json!({ "event": "console.page_view", "route": "/w/{ws}/dashboards" })
+}
+
+#[test]
+fn a_batch_of_events_costs_the_points_of_a_read() {
+    assert_eq!(PRODUCT_EVENTS.request_points, READ_POINTS);
 }
 
 #[tokio::test]

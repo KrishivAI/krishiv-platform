@@ -6,20 +6,24 @@ import { msg, plural, register } from "../runtime.svelte";
 
 register("device", { "en-XA": () => import("./device.en-XA.json") });
 
-export const title = (): string => msg("device", "title", "Confirm krishiv login");
+export const title = (): string => msg("device", "title", "Confirm the sign-in from your terminal");
 export const signedInAs = (values: { name: string | number }): string => msg("device", "signedInAs", "Signed in as {name}", values);
 export const codeLabel = (): string => msg("device", "codeLabel", "Code shown in your terminal");
 export const codeHelp = (): string => msg("device", "codeHelp", "Check it matches the code in your terminal.");
 export const next = (): string => msg("device", "next", "Continue");
-export const from = (values: { host: string | number; address: string | number; time: string | number }): string => msg("device", "from", "From {host}, address {address}, at {time}.", values);
-export const fromPlace = (values: { host: string | number; address: string | number; place: string | number; time: string | number }): string => msg("device", "fromPlace", "From {host}, address {address}, near {place}, at {time}.", values);
+export const host = (): string => msg("device", "host", "Computer");
+export const address = (): string => msg("device", "address", "Network address");
+export const place = (): string => msg("device", "place", "Near");
+export const time = (): string => msg("device", "time", "Asked at");
 export const confirm = (): string => msg("device", "confirm", "Confirm sign-in");
 export const deny = (): string => msg("device", "deny", "Deny, this was not me");
-export const denyNote = (): string => msg("device", "denyNote", "Denying ends the request and records it in the audit log; your admin can see it.");
+export const denyNote = (): string => msg("device", "denyNote", "Denying ends the request. Your admin can see it in the audit log.");
 export const confirmedTitle = (): string => msg("device", "confirmedTitle", "Confirmed");
 export const confirmedBody = (): string => msg("device", "confirmedBody", "Go back to your terminal. You can close this tab.");
 export const deniedTitle = (): string => msg("device", "deniedTitle", "Denied");
 export const deniedBody = (): string => msg("device", "deniedBody", "The terminal was not signed in. Your admin can see the request in the audit log.");
 export const expiredTitle = (): string => msg("device", "expiredTitle", "This code has expired or was already used");
 export const expiredBody = (): string => msg("device", "expiredBody", "Run “krishiv login” again in your terminal for a new code.");
+export const unknownCode = (): string => msg("device", "unknownCode", "No sign-in request has this code. Check the code in your terminal and type it again.");
+export const anotherCode = (): string => msg("device", "anotherCode", "Use another code");
 export const loading = (): string => msg("device", "loading", "Looking up the request…");

@@ -40,15 +40,16 @@
 //!    (subject `grant`, the row's id, sequence 1: a row is removed once) and one `grant.changed` event for the call
 //!    (subject `workspace_permissions`, the workspace, its sequence the new permission version). Rule 8's cache
 //!    drops the workspace's decisions on either.
+//! 8. **When a row was added**: one `share.received` notice to each person the new rows reach who is a member of the
+//!    workspace (a team's row reaches its members there), however many rows reach them, and none to the person who
+//!    grants ([`notices::members_reached`]). Another end, a remove and a lapse tell nobody.
 //!
 //! [`crate::expiry`] removes the lapsed rows of objects nobody writes to, with the same helpers.
-//!
-//! **Not here yet:** the `share.received` notices of the adds (row "A share's notice"): the store has no notices
-//! table (`api.md` section 1a) yet; they are written here, in this transaction, once it has.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use jiff::Timestamp;
+use krishiv_platform_store::notices::{self, NewNotice};
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Object, Outcome, RecordTable, write_record,
@@ -57,6 +58,7 @@ use krishiv_platform_store::{StoreError, TenantTx};
 use uuid::Uuid;
 
 use crate::decision::{Kind, Verb, never_an_agents};
+use crate::foreign::ForeignObject;
 
 /// One grant row of an object: a verb (with its kind for `CREATE`) held by a grantee.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -118,13 +120,16 @@ impl From<Entry> for Add {
 /// One call of [`grant_write`].
 #[derive(Debug, Clone, Copy)]
 pub struct GrantWrite<'a> {
+    /// The organization, the caller's transaction's.
+    pub org: Uuid,
     /// The workspace, the caller's transaction's.
     pub workspace: Uuid,
     /// The object's kind.
     pub kind: Kind,
     /// The object's id (`grants.object_id`).
     pub object_id: &'a str,
-    /// The object's id as the API names it, for the audit records: a refused or failed call's record has no other.
+    /// The object's id as the API names it, for the notices and the audit records: a refused or failed call's record
+    /// has no other.
     pub object_wire: &'a str,
     /// The rows to add, or to give another end.
     pub adds: &'a [Add],
@@ -242,7 +247,7 @@ pub async fn grant_write(
     let (adds, removes) = rows_asked(call)?;
     refuse_agents(tx, call.kind, &adds, &removes).await?;
     refuse_past_ends(tx, &adds).await?;
-    match lock_securable(tx, call.kind, call.object_id).await? {
+    match lock_securable(tx, (call.org, call.workspace), call.kind, call.object_id).await? {
         Securable::Gone => {
             return Err(WriteError::Gone {
                 kind: call.kind,
@@ -335,6 +340,7 @@ pub async fn grant_write(
     }
     let actor = if changed { call.actor } else { EXPIRY_ACTOR };
     changed_event(tx, &on, actor, permission_version, version).await?;
+    share_notices(tx, call, &changes).await?;
 
     let of = |what: What| {
         let mut entries: Vec<Entry> = changes
@@ -353,6 +359,32 @@ pub async fn grant_write(
         updated: of(What::Updated),
         removed: of(What::Removed),
     }))
+}
+
+/// Step 8: tells the people the added rows reach.
+async fn share_notices(
+    tx: &mut TenantTx,
+    call: &GrantWrite<'_>,
+    changes: &[Change],
+) -> Result<(), StoreError> {
+    let grantees: Vec<Uuid> = changes
+        .iter()
+        .filter(|c| c.what == What::Added)
+        .map(|c| c.entry.grantee)
+        .collect();
+    if grantees.is_empty() {
+        return Ok(());
+    }
+    let mut people = notices::members_reached(tx, call.workspace, &grantees).await?;
+    people.retain(|person| *person != call.granted_by);
+    let notice = NewNotice {
+        kind: notices::Kind::ShareReceived,
+        workspace: Some(call.workspace),
+        subject_kind: call.kind.word(),
+        subject_id: call.object_wire,
+        actor: call.actor,
+    };
+    notices::write(tx, &notice, &people).await
 }
 
 /// Step 1's checks that need no database: the adds with their ends, and the removes.
@@ -628,21 +660,26 @@ pub(crate) enum Securable {
     Gone,
 }
 
-/// Step 2: the catalog securable `object_id`, its row share-locked to the caller's commit against a drop and the
-/// purge. A secret has no trash, but its row is one of `objects` and its drop deletes the row and its grants, so it is
-/// locked as the others are. A tag has no trash either; its row is locked against its `DELETE` and against a `PATCH`
-/// that takes the named value away.
+/// Step 2: the catalog securable `object_id` of the workspace, its row share-locked to the caller's commit against a
+/// drop and the purge. A secret has no trash, but its row is one of `objects` and its drop deletes the row and its
+/// grants, so it is locked as the others are; so are those of a connection, a storage credential and an external
+/// location, whose deletes are as final. A tag has no trash either; its row is locked against its `DELETE` and against
+/// a `PATCH` that takes the named value away. A schema or table of a foreign catalog
+/// has no row, so its catalog's row is locked: no grant lands under a catalog that has been dropped.
 pub(crate) async fn lock_securable(
     tx: &mut TenantTx,
+    (org, workspace): (Uuid, Uuid),
     kind: Kind,
     object_id: &str,
 ) -> Result<Securable, StoreError> {
     let sql = match kind {
-        Kind::Tag => return lock_tag(tx, object_id).await,
+        Kind::Tag => return lock_tag(tx, (org, workspace), object_id).await,
         Kind::Catalog | Kind::ForeignCatalog => {
-            "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 FOR SHARE"
+            "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
         }
-        Kind::Schema => "SELECT deleted_at IS NOT NULL FROM schemas WHERE id = $1 FOR SHARE",
+        Kind::Schema => {
+            "SELECT deleted_at IS NOT NULL FROM schemas WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
         Kind::Table
         | Kind::View
         | Kind::MetricView
@@ -650,11 +687,20 @@ pub(crate) async fn lock_securable(
         | Kind::StreamingTable
         | Kind::Volume
         | Kind::Function
-        | Kind::Secret => "SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1 FOR SHARE",
+        | Kind::Secret
+        | Kind::VolumePath => {
+            "SELECT deleted_at IS NOT NULL FROM objects WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
+        Kind::Connection => {
+            "SELECT false FROM connections WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
+        Kind::StorageCredential => {
+            "SELECT false FROM storage_credentials WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
+        Kind::ExternalLocation => {
+            "SELECT false FROM external_locations WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE"
+        }
         Kind::Workspace
-        | Kind::Connection
-        | Kind::StorageCredential
-        | Kind::ExternalLocation
         | Kind::Compute
         | Kind::Job
         | Kind::Pipeline
@@ -664,11 +710,34 @@ pub(crate) async fn lock_securable(
         | Kind::Project
         | Kind::Branch => return Ok(Securable::NoTrash),
     };
-    let Ok(id) = Uuid::parse_str(object_id) else {
-        return Ok(Securable::NoTrash);
+    // A folder of a volume has no row of its own: its volume's is locked.
+    let object_id = match kind {
+        Kind::VolumePath => object_id
+            .split_once('/')
+            .map_or(object_id, |(volume, _)| volume),
+        _ => object_id,
+    };
+    let (sql, id) = match Uuid::parse_str(object_id) {
+        Ok(id) => (sql, id),
+        // A volume's paths are under a row that no drop of a foreign catalog touches.
+        Err(_) if matches!(kind, Kind::Volume | Kind::VolumePath) || !object_id.contains('/') => {
+            return Ok(Securable::NoTrash);
+        }
+        Err(_) => match (kind, ForeignObject::parse(object_id)) {
+            (Kind::Schema, Some(object)) if object.table.is_none() => {
+                (LOCK_FOREIGN_CATALOG, object.catalog)
+            }
+            (Kind::Table, Some(object)) if object.table.is_some() => {
+                (LOCK_FOREIGN_CATALOG, object.catalog)
+            }
+            // Any other path names no object, and its grant would be written without a lock.
+            _ => return Ok(Securable::Gone),
+        },
     };
     let dropped: Option<bool> = sqlx::query_scalar(sql)
         .bind(id)
+        .bind(org)
+        .bind(workspace)
         .fetch_optional(&mut **tx)
         .await?;
     Ok(match dropped {
@@ -678,8 +747,16 @@ pub(crate) async fn lock_securable(
     })
 }
 
+/// The catalog's lock for a path ([`ForeignObject`]): a managed catalog has none.
+const LOCK_FOREIGN_CATALOG: &str = "SELECT deleted_at IS NOT NULL FROM catalogs WHERE id = $1 AND org_id = $2 AND workspace_id = $3 \
+     AND kind = 'foreign' FOR SHARE";
+
 /// [`lock_securable`] of a tag (`<uuid>`) or of one of its values (`<uuid>=<value>`).
-async fn lock_tag(tx: &mut TenantTx, object_id: &str) -> Result<Securable, StoreError> {
+async fn lock_tag(
+    tx: &mut TenantTx,
+    (org, workspace): (Uuid, Uuid),
+    object_id: &str,
+) -> Result<Securable, StoreError> {
     let (tag, value) = match object_id.split_once('=') {
         Some((tag, value)) => (tag, Some(value)),
         None => (object_id, None),
@@ -688,8 +765,10 @@ async fn lock_tag(tx: &mut TenantTx, object_id: &str) -> Result<Securable, Store
         return Ok(Securable::NoTrash);
     };
     let values: Option<Vec<String>> =
-        sqlx::query_scalar("SELECT allowed_values FROM tags WHERE id = $1 FOR SHARE")
+        sqlx::query_scalar("SELECT allowed_values FROM tags WHERE id = $1 AND org_id = $2 AND workspace_id = $3 FOR SHARE")
             .bind(id)
+            .bind(org)
+            .bind(workspace)
             .fetch_optional(&mut **tx)
             .await?;
     Ok(match (values, value) {
@@ -941,7 +1020,7 @@ pub(crate) async fn tag_event(
 }
 
 /// One outbox event, its subject's type, id and sequence in `subject`.
-async fn event(
+pub(crate) async fn event(
     tx: &mut TenantTx,
     workspace: Uuid,
     actor: &str,

@@ -37,6 +37,7 @@ pub(crate) fn verdict(s: &Snapshot, router_on: bool, should_run: bool) -> Verdic
     let wanted = Wanted {
         size: s.compute.size.clone(),
         engine_version: engine.unwrap_or(ANY).to_owned(),
+        admin_trust: s.wanted_trust,
     };
     let seats: Vec<Seat> = s
         .members
@@ -46,11 +47,7 @@ pub(crate) fn verdict(s: &Snapshot, router_on: bool, should_run: bool) -> Verdic
         .collect();
     let old = seats
         .iter()
-        .find(|m| {
-            m.serves()
-                && (m.size != wanted.size
-                    || m.engine_version != Some(wanted.engine_version.clone()))
-        })
+        .find(|m| m.serves() && !m.is_wanted(&wanted))
         .map(|m| m.id);
     let step = replace::decide(
         &wanted,
@@ -79,6 +76,7 @@ fn seat(m: &MemberRow, engine: Option<&str>) -> Seat {
         accepts_new: m.accepts_new,
         size: m.size.clone(),
         engine_version: version,
+        admin_trust: m.admin_trust,
         beside: m.start_cause == StartCause::Upgrade,
     }
 }
@@ -94,6 +92,7 @@ fn attempt_failed(s: &Snapshot, old: Uuid) -> bool {
             && m.start_cause == StartCause::Upgrade
             && m.created_at > old.created_at
             && m.size == s.compute.size
+            && m.admin_trust >= s.wanted_trust
             && m.engine_version
                 .as_deref()
                 .is_none_or(|v| s.wanted_engine.as_deref().is_none_or(|w| w == v))

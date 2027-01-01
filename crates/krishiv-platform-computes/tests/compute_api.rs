@@ -30,6 +30,7 @@ use krishiv_platform_computes::compute_api::{
     self, AdminMember, ComputeAccess, ComputeApi, ComputePrincipal, ComputeRules, JobRefused,
     MOST_JOB_COMPUTES, MemberAdmin, NewJobCompute, Privilege, SetupCompute, Started,
 };
+use krishiv_platform_computes::engine::{EngineCatalog, Version};
 use krishiv_platform_computes::operations::{self, EndAnswer};
 use krishiv_platform_computes::refusal::{GateRefusal, StartRefusal};
 use krishiv_platform_computes::resource_groups::{self, MemberGroups};
@@ -44,7 +45,9 @@ use krishiv_platform_store::queue::housekeeping::BoxFuture;
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
-use krishiv_platform_types::{ApiError, ComputeId, OperationId, PersonId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ComputeId, OperationId, PersonId, PlatformId, ReportTokenId, WorkspaceId,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -811,6 +814,67 @@ async fn a_failed_compute_says_why() -> TestResult {
     Ok(())
 }
 
+/// A compute whose start is put off says what it waits for while that is its member's newest event, and no longer
+/// once the start went on.
+#[tokio::test]
+async fn a_start_that_is_put_off_says_what_it_waits_for() -> TestResult {
+    let w = World::new().await?;
+    let id = w.compute("etl", "shared", 'e').await?;
+    let uri = format!("{}/etl", w.base());
+    assert_eq!(w.read(&uri).await?.2["start_waiting"], Value::Null);
+    w.exec(
+        "UPDATE computes SET desired_state = 'running', stop_reason = NULL \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    w.exec(
+        "WITH m AS (INSERT INTO compute_members (org_id, workspace_id, id, compute_id, size, state, \
+             start_cause, accepts_new) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'small', 'pending', 'start', true) RETURNING id) \
+         INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, member_id, seq, reason, \
+             message, actor, at) \
+         SELECT $1, $2, gen_random_uuid(), $3, 'etl', m.id, n.seq, n.reason, n.message, 'platform', \
+             '2026-12-12T13:05:00Z' \
+         FROM m, (VALUES (1, 'MemberCreated', 'member created (start)'), \
+             (2, 'MemberStartWaiting', 'the backend is unavailable: ports taken')) n (seq, reason, message)",
+        id,
+    )
+    .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["state"], "starting", "{c}");
+    assert_eq!(
+        c["start_waiting"],
+        json!({"reason": "backend_unavailable", "message": "the backend is unavailable: ports taken",
+               "since": "2026-12-12T13:05:00Z"})
+    );
+    let (_, _, list) = w.read(&w.base()).await?;
+    assert_eq!(list["items"][0]["start_waiting"], c["start_waiting"]);
+
+    let word = |word: &str| {
+        format!(
+            "UPDATE compute_members SET {word} WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3"
+        )
+    };
+    w.exec(&word("state_reason = 'local_user_freeing'"), id)
+        .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["start_waiting"]["reason"], "local_user_freeing", "{c}");
+
+    w.exec(
+        "INSERT INTO compute_events (org_id, workspace_id, id, compute_id, compute_name, member_id, seq, reason, \
+             message, actor, at) \
+         SELECT org_id, workspace_id, gen_random_uuid(), compute_id, 'etl', id, 3, 'MemberStarting', \
+             'start accepted', 'platform', now() \
+         FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (_, _, c) = w.read(&uri).await?;
+    assert_eq!(c["start_waiting"], Value::Null, "{c}");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_registered_compute_is_running_only_while_its_check_is_fresh() -> TestResult {
     let w = World::new().await?;
@@ -888,6 +952,7 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         "state",
         "health_reason",
         "last_failure",
+        "start_waiting",
         // : a registered compute's trust and its rotation mark, shown on its page (Fable b3a6c1fb3,
         // nit 3).
         "trusts_install_root",
@@ -900,7 +965,10 @@ fn the_schema_names_the_specs_fields() -> TestResult {
         "enforcement",
         "statements",
         "wake",
+        // OP1-e: why query records arrive late, while a member's collector buffer is full.
+        "records_reason",
         "engine_setting",
+        "engine_fallback",
         "engine_version",
         "spark_version",
         "idle_timeout",
@@ -1870,6 +1938,93 @@ async fn a_registered_patch_keeps_or_resets_its_check_and_reads_back_its_trust()
         .await?;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{answer}");
     assert_eq!(field(&answer), "trusts_install_root");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_create_and_an_edit_refuse_an_engine_the_install_does_not_have() -> TestResult {
+    let w = World::with(ComputeRules {
+        engines: Some(EngineCatalog::installed(Version::parse("0.3.1")?)),
+        ..rules()?
+    })
+    .await?;
+    for (name, setting) in [("a", "stable"), ("b", "0.3"), ("c", "0.3.1")] {
+        let body = serde_json::json!({ "name": name, "size": "S", "engine_setting": setting });
+        let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+        assert_eq!(status, StatusCode::CREATED, "{setting}: {made}");
+    }
+    let one = format!("{}/a", w.base());
+    for setting in ["lts", "preview", "0.4", "0.3.0"] {
+        let create = serde_json::json!({ "name": "d", "size": "S", "engine_setting": setting });
+        let edit = serde_json::json!({ "engine_setting": setting });
+        for (method, uri, body) in [("POST", &w.base(), &create), ("PATCH", &one, &edit)] {
+            let (status, _, answer) = w.json(method, uri, body, None).await?;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{method} {setting}: {answer}"
+            );
+            assert_eq!(class(&answer), "KRISHIV_COMPUTE_ENGINE_VERSION_NOT_ALLOWED");
+            assert!(
+                answer.to_string().contains("0.3.1"),
+                "names what it has: {answer}"
+            );
+        }
+    }
+    let (_, _, kept) = w.call("GET", &one, Some(w.principal), None).await?;
+    assert_eq!(kept["engine_setting"], "stable");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_new_compute_stays_on_the_shipped_line_only_on_a_new_install() -> TestResult {
+    let shipped = |v: &str| -> Result<ComputeRules, Box<dyn Error>> {
+        Ok(ComputeRules {
+            engines: Some(EngineCatalog::installed(Version::parse(v)?)),
+            ..rules()?
+        })
+    };
+    let mark = "INSERT INTO install_settings (key, value) VALUES ('computes.new_engine', 'line')";
+    for (version, new_install, setting) in [
+        ("0.3.1", false, "stable"),
+        ("0.3.1", true, "0.3"),
+        ("0.4.0-rc.1", true, "0.4.0-rc.1"),
+    ] {
+        let w = World::with(shipped(version)?).await?;
+        if new_install {
+            let mut tx = w.db.store.cross_organization().await?;
+            sqlx::query(mark).execute(&mut *tx).await?;
+            tx.commit().await?;
+        }
+        let body = serde_json::json!({ "name": "a", "size": "S" });
+        let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        assert_eq!(made["engine_setting"], setting, "{version}");
+        assert_eq!(made["engine_fallback"], serde_json::Value::Null, "{made}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_compute_set_to_a_version_the_release_lost_says_what_it_runs() -> TestResult {
+    let w = World::with(ComputeRules {
+        engines: Some(EngineCatalog::installed(Version::parse("0.5.1")?)),
+        ..rules()?
+    })
+    .await?;
+    let body = serde_json::json!({ "name": "a", "size": "S", "engine_setting": "0.5" });
+    let (status, _, made) = w.json("POST", &w.base(), &body, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    // As a release with engine 0.4 left it.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE computes SET engine_setting = '0.4'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let one = format!("{}/a", w.base());
+    let (_, _, seen) = w.call("GET", &one, Some(w.principal), None).await?;
+    assert_eq!(seen["engine_setting"], "0.4");
+    assert_eq!(seen["engine_fallback"], "0.5.1");
     Ok(())
 }
 
@@ -3909,6 +4064,50 @@ mod engine_views {
         Ok(())
     }
 
+    /// The reason and the actor of each session's end that was said.
+    async fn closes(w: &World) -> Result<Vec<(String, Value)>, Box<dyn Error>> {
+        let mut admin = w.db.connect_admin().await?;
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT data->>'reason', actor::text FROM outbox WHERE workspace_id = $1 \
+             AND type = 'session.changed' AND data->>'state' = 'closed' ORDER BY id",
+        )
+        .bind(w.ws)
+        .fetch_all(&mut admin)
+        .await?;
+        rows.into_iter()
+            .map(|(reason, actor)| Ok((reason, serde_json::from_str(&actor)?)))
+            .collect()
+    }
+
+    /// `session.changed` says `closed_by` in the transaction of a close that succeeds, and nothing when it fails.
+    #[tokio::test]
+    async fn a_close_says_who_closed_the_session() -> TestResult {
+        const SESSION: &str = "a-session-with-a-grant-1";
+        let w = World::new().await?;
+        let id = w.compute("etl", "shared", 'e').await?;
+        w.running_member(id, ENDPOINTS).await?;
+        w.exec(
+            "INSERT INTO session_grants (org_id, workspace_id, member_id, session_id, id_sha256, principal_id) \
+             SELECT org_id, workspace_id, id, 'a-session-with-a-grant-1', decode(repeat('00', 32), 'hex'), \
+             gen_random_uuid() FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+            id,
+        )
+        .await?;
+        let uri = format!("{}/etl/sessions/{SESSION}:close", w.base());
+        // Nothing answers for the member yet.
+        let (status, _, body) = w.post(&uri).await?;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+        assert_eq!(closes(&w).await?, []);
+
+        let fake = w.engine.serve().await?;
+        fake.lock().admin_sessions = vec![session(SESSION, AGENT, 1_766_000_100, 0)];
+        let (status, _, body) = w.post(&uri).await?;
+        assert!(status.is_success(), "{status}: {body}");
+        let by = json!({ "principal_id": w.principal.to_string() });
+        assert_eq!(closes(&w).await?, [("closed_by".to_owned(), by)]);
+        Ok(())
+    }
+
     #[tokio::test]
     async fn a_close_that_fails_leaves_its_record() -> TestResult {
         let w = World::new().await?;
@@ -4358,7 +4557,7 @@ impl StatementAccess for NoRun {
         Box::pin(async { Ok(()) })
     }
 
-    fn outside<'a>(&'a self, _caller: &'a Caller) -> BoxFuture<'a, Result<Outside, ApiError>> {
+    fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(async {
             Ok(Outside {
                 plan: false,
@@ -4561,5 +4760,165 @@ async fn a_compute_of_kind_job_a_person_made_is_left_alone() -> TestResult {
             .is_none(),
         "no job names a job compute"
     );
+    Ok(())
+}
+
+/// `name` as a registered compute.
+async fn registered(w: &World, name: &str, label: char) -> Result<Uuid, Box<dyn Error>> {
+    let id = w.compute(name, "shared", label).await?;
+    w.exec(
+        "UPDATE computes SET backend = 'registered', url = 'sc://spark.example:15002/;use_ssl=true' \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        id,
+    )
+    .await?;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn report_tokens_are_made_listed_and_revoked() -> TestResult {
+    let w = World::new().await?;
+    let id = registered(&w, "ext", 'x').await?;
+    let tokens = format!("{}/ext/report-tokens", w.base());
+    let none = serde_json::json!({});
+
+    let (status, _, made) = w.json("POST", &tokens, &none, None).await?;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let secret = made["secret"].as_str().ok_or("the token's text")?;
+    assert!(secret.starts_with("krpt_"), "{secret}");
+    let (_, _, second) = w.json("POST", &tokens, &none, None).await?;
+
+    w.exec(
+        "INSERT INTO compute_report_state (org_id, workspace_id, compute_id, day, rows_today, not_taken, \
+         hour_started_at, last_report_at) \
+         VALUES ($1, $2, $3, (now() AT TIME ZONE 'UTC')::date, 7, 2, now(), '2026-12-24T10:00:00Z')",
+        id,
+    )
+    .await?;
+    w.exec(
+        "INSERT INTO compute_report_positions (org_id, workspace_id, compute_id, ring, segment, byte_offset, gaps, \
+         lost_bytes) VALUES ($1, $2, $3, 'r1', 0, 9, 1, 30), ($1, $2, $3, 'r2', 0, 9, 2, 12)",
+        id,
+    )
+    .await?;
+    let (status, _, listed) = w.read(&tokens).await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(
+        listed["items"],
+        serde_json::json!([second["token"], made["token"]]),
+        "the newest first"
+    );
+    assert!(!listed.to_string().contains("krpt_"), "{listed}");
+    let reports = &listed["reports"];
+    assert_eq!(
+        (&reports["taken_today"], &reports["not_taken_today"]),
+        (&serde_json::json!(7), &serde_json::json!(2))
+    );
+    assert_eq!(
+        (&reports["gaps"], &reports["lost_bytes"]),
+        (&serde_json::json!(3), &serde_json::json!(42))
+    );
+    let path = reports["path"].as_str().ok_or("the address")?;
+    assert!(path.ends_with("/events:report"), "{path}");
+
+    // Yesterday's counts are not today's.
+    w.exec(
+        "UPDATE compute_report_state SET day = day - 1 \
+         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
+        id,
+    )
+    .await?;
+    let (_, _, listed) = w.read(&tokens).await?;
+    assert_eq!(listed["reports"]["taken_today"], 0);
+    assert_eq!(listed["reports"]["not_taken_today"], 0);
+
+    let first = made["token"]["id"].as_str().ok_or("the token's id")?;
+    let (status, _, body) = w
+        .call(
+            "DELETE",
+            &format!("{tokens}/{first}"),
+            Some(w.principal),
+            None,
+        )
+        .await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let (_, _, listed) = w.read(&tokens).await?;
+    assert_eq!(listed["items"], serde_json::json!([second["token"]]));
+
+    let (short, all) = audit(&w).await?;
+    assert_eq!(
+        short.iter().map(|r| &r[0]).collect::<Vec<_>>(),
+        [
+            "compute.report_token_create",
+            "compute.report_token_create",
+            "compute.report_token_revoke"
+        ]
+    );
+    assert!(
+        !serde_json::to_string(&all)?.contains(secret),
+        "no record has the text"
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_live_report_token_is_listed_before_any_number_of_newer_expired_ones() -> TestResult {
+    let w = World::new().await?;
+    let id = registered(&w, "ext", 'x').await?;
+    let live = Uuid::from_u128(1);
+    // 0 is the live token, the oldest; 1..=100 are newer, a full list of them, and expired.
+    w.exec(
+        "INSERT INTO compute_report_tokens (org_id, workspace_id, compute_id, id, token_hash, created_by, created_at, \
+         expires_at) \
+         SELECT $1, $2, $3, lpad(to_hex(i + 1), 32, '0')::uuid, sha256(convert_to(i::text, 'UTF8')), $3, \
+                now() - interval '2 days' + i * interval '1 second', \
+                CASE WHEN i > 0 THEN now() - interval '1 hour' END \
+         FROM generate_series(0, 100) AS i",
+        id,
+    )
+    .await?;
+    let (status, _, listed) = w.read(&format!("{}/ext/report-tokens", w.base())).await?;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    let items = listed["items"].as_array().ok_or("the items")?;
+    assert_eq!(items.len(), 100);
+    assert_eq!(items[0]["id"], ReportTokenId::from_uuid(live).to_string());
+    Ok(())
+}
+
+#[tokio::test]
+async fn report_tokens_are_for_a_manager_of_a_registered_compute() -> TestResult {
+    let w = World::new().await?;
+    let id = registered(&w, "ext", 'x').await?;
+    w.compute("etl", "shared", 'e').await?;
+    let tokens = format!("{}/ext/report-tokens", w.base());
+    let none = serde_json::json!({});
+
+    let managed = format!("{}/etl/report-tokens", w.base());
+    let (status, _, body) = w.json("POST", &managed, &none, None).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+
+    // Three may be live at once.
+    let mut last = String::new();
+    for _ in 0..3 {
+        let (status, _, body) = w.json("POST", &tokens, &none, None).await?;
+        assert_eq!(status, StatusCode::CREATED, "{body}");
+        last = body["token"]["id"].as_str().ok_or("an id")?.to_owned();
+    }
+    let (status, _, body) = w.json("POST", &tokens, &none, None).await?;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    let past = serde_json::json!({"expires_at": "2020-01-01T00:00:00Z"});
+    let (status, _, body) = w.json("POST", &tokens, &past, None).await?;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+
+    w.access.set(id, vec![Privilege::Run, Privilege::Use]);
+    for (method, uri) in [
+        ("GET", tokens.clone()),
+        ("POST", tokens.clone()),
+        ("DELETE", format!("{tokens}/{last}")),
+    ] {
+        let body = (method == "POST").then_some(&none);
+        let (status, _, body) = w.send(method, &uri, Some(w.principal), None, body).await?;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{method}: {body}");
+    }
     Ok(())
 }

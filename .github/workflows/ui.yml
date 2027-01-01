@@ -4,22 +4,27 @@
 # this file or licensing.toml (the npm licence list) changed (`changes` output `ui`; nightly always). Types, lint,
 # format, unit tests, the generated files, two reproducible builds, the built-file scan and budgets on the runner (job
 # `ui`); the Playwright run (policy, U6 page gates, screenshots) in the pinned Playwright image, with no network, in
-# jobs `e2e` (three shards) and `e2e-timing` after them. `e2e` runs with input `full`: the merge queue,
-# nightly and a pull request labelled `run-full-ci`; `e2e-timing` on a schedule or a dispatch only. vps2 only for
-# nightly; a pull request and the merge queue run on GitHub-hosted runners. No concurrency group of its
-# own: ci.yml's governs the run that calls this one.
+# jobs `e2e` (three shards) and `e2e-timing` after them. `e2e` runs with input `e2e`: the merge queue,
+# nightly and a ready pull request into `release/*`, no other pull request; `e2e-timing` on a schedule or a dispatch
+# only. vps2 only for nightly; a pull request and the merge queue run on GitHub-hosted runners. No concurrency group of its
+# own: ci.yml's governs the run that calls this one. On a draft pull request (`full` is false) job `ui` stops after
+# the unit tests: no builds, no built-file checks.
 name: ui
 
 on:
   workflow_call:
     inputs:
       full:
-        description: run the Playwright e2e shards (the merge queue, main, nightly, `run-full-ci`)
+        description: run the builds and the built-file checks (a ready pull request, the merge queue, nightly)
+        type: boolean
+        required: true
+      e2e:
+        description: run the Playwright e2e shards (the merge queue, nightly, a ready pull request into release/*)
         type: boolean
         required: true
     outputs:
       e2e:
-        description: the e2e shards' result (`success`, `skipped`, ...); ci.yml's gates-ready requires success with `full`
+        description: the e2e shards' result (`success`, `skipped`, ...); ci.yml's gates-ready requires success with input `e2e`
         value: ${{ jobs.e2e.result }}
 
 permissions:
@@ -27,7 +32,7 @@ permissions:
 
 jobs:
   ui:
-    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     defaults:
       run:
@@ -61,21 +66,24 @@ jobs:
           pnpm check
           pnpm test:unit
       - name: Two builds of one commit are identical (TA5.2)
+        if: inputs.full
         run: ./scripts/check-reproducible.sh
       - name: Build (the files the checks and Playwright read)
+        if: inputs.full
         run: pnpm build
       - name: Built files and budgets (U5, U6)
+        if: inputs.full
         run: pnpm check:built
 
   e2e:
     # The whole suite in one job outgrew the 30 min limit: 865 tests were cancelled at ~460 (run 47765714839).
     # Three shards, each with its own limit; label `vps2` matches all three platform runners (the release one too),
     # so a nightly run fills them for about 10 min, as the one job could take any of them before. `--fully-parallel`
-    # lets a shard split a spec file (u6.spec.ts alone is a third of the suite); every test opens its own page and
-    # stubs, so the order is free.
+    # lets a shard split a spec file (the page gates, `u6-*.spec.ts`, are a third of the suite); every test opens its own
+    # page and stubs, so the order is free.
     needs: ui
-    if: inputs.full
-    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    if: inputs.e2e
+    runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -109,6 +117,10 @@ jobs:
       - name: Git panel tests (a build with the panel on)
         if: matrix.shard == 1
         run: ./scripts/e2e-container.sh -c playwright.git.config.ts
+      # The example pages of the shared parts are in no other build (scripts/parts.js fails one that holds them).
+      - name: Shared parts tests (a build of their example pages)
+        if: matrix.shard == 1
+        run: ./scripts/e2e-container.sh -c playwright.parts.config.ts
       # A cancelled or timed-out job kills the docker client, not the container; stop it before the next job
       # checks out into this workspace. Only once checkout has put the script here (a failed checkout would add a
       # second red step).
@@ -128,7 +140,7 @@ jobs:
     needs: e2e
     # Timing on a loaded queue runner is noise: a schedule (nightly) or a dispatch only.
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    runs-on: ${{ github.event_name != 'pull_request' && github.event_name != 'merge_group' && fromJSON('["self-hosted","vps2"]') || 'ubuntu-latest' }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:
       run:

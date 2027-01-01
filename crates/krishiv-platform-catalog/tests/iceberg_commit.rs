@@ -186,6 +186,7 @@ impl Ws {
             support_id: "sup".to_owned(),
             write_started: Instant::now(),
             tables,
+            unchanged: Vec::new(),
         }
     }
 

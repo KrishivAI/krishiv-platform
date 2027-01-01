@@ -31,7 +31,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use krishiv_platform_api::task_session::{
-    EngineAnswer, OpenAnswer, TaskSession, TaskSessions, TaskStatement,
+    Capture, EngineAnswer, OpenAnswer, TaskSession, TaskSessions, TaskStatement,
 };
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
@@ -45,8 +45,10 @@ use crate::held::{Held, Stop};
 use crate::loops::{RunnerFuture, TaskRunner};
 use crate::model::TaskKind;
 use crate::outcome::{End, Failure};
+use crate::output::Output;
 use crate::reaper::Work;
 use crate::scheduler::{Holder, LEASE, RENEW_EVERY};
+use crate::task_log::{Line, LogKey, LogStore, TaskLog};
 
 /// The engine no longer has the attempt's session.
 pub const SESSION_LOST: &str = "KRISHIV_JOB_SESSION_LOST";
@@ -56,6 +58,12 @@ pub const OUTCOME_UNKNOWN: &str = "KRISHIV_JOB_STATEMENT_OUTCOME_UNKNOWN";
 pub const TASK_TIMEOUT: &str = "KRISHIV_JOB_TASK_TIMEOUT";
 /// An attempt's timeout when its task names none.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(3600);
+
+/// What is kept of the last statement's result when the task asks for it.
+const CAPTURE: Capture = Capture {
+    max_rows: 100,
+    max_bytes: 1 << 20,
+};
 
 /// How often and how long an attempt is held.
 #[derive(Debug, Clone, Copy)]
@@ -101,20 +109,32 @@ pub struct SqlTask<'a> {
     pub sessions: &'a dyn TaskSessions,
     /// The lease's times.
     pub timing: Timing,
+    /// Where the attempt's log goes; none is kept without it.
+    pub logs: Option<&'a dyn LogStore>,
 }
 
 impl SqlTask<'_> {
     /// Runs the attempt of `claim` from its first statement with no recorded outcome.
     pub async fn run(&self, claim: &Claim) -> Left {
+        let key = LogKey {
+            holder: claim.holder,
+            attempt: claim.attempt.clone(),
+        };
+        let log = TaskLog::new(self.logs, key);
         let mut attempt = Attempt {
             task: self,
+            log: &log,
             claim,
             held: Held::new(self.executor, claim, self.timing),
             session: None,
             in_flight: None,
         };
-        match attempt.statements().await {
-            Stop::End(end, statement) => attempt.end(&end, statement.as_ref()).await,
+        match log.beside(attempt.statements()).await {
+            Stop::End(end, statement) => {
+                // Not longer than a part of the lease: the end is written while the attempt is still this copy's.
+                log.close(&end, self.timing.lease / 4).await;
+                attempt.end(&end, statement.as_ref()).await
+            }
             Stop::Left(left) => left,
         }
     }
@@ -131,6 +151,8 @@ pub struct SqlRunner {
     pub sessions: Arc<dyn TaskSessions>,
     /// The lease's times.
     pub timing: Timing,
+    /// Where the attempts' logs go; none is kept without it.
+    pub logs: Option<Arc<dyn LogStore>>,
     /// Counts the runs that end and the leases this copy loses.
     pub metrics: Arc<Metrics>,
 }
@@ -165,6 +187,7 @@ impl TaskRunner for SqlRunner {
                 executor: self.executor(),
                 sessions: &*self.sessions,
                 timing: self.timing,
+                logs: self.logs.as_deref(),
             };
             match task.run(claim).await {
                 Left::Ended => {}
@@ -215,6 +238,7 @@ impl TaskRunner for SqlRunner {
 /// One attempt while this copy drives it.
 struct Attempt<'a> {
     task: &'a SqlTask<'a>,
+    log: &'a TaskLog<'a>,
     claim: &'a Claim,
     held: Held<'a>,
     session: Option<TaskSession>,
@@ -293,6 +317,21 @@ impl Attempt<'_> {
             };
             self.held.hold(Some(&statement)).await?;
             self.in_flight = Some(statement.query_id.clone());
+            let line = Line {
+                level: "info",
+                message: if sent.load(Ordering::Relaxed) {
+                    "the statement was sent before; its query is followed"
+                } else {
+                    "the statement starts"
+                },
+                statement: Some(index + 1),
+                query_id: Some(&statement.query_id),
+                sql: Some(sql),
+                error_class: None,
+            };
+            self.log.line(&line);
+            let last = index + 1 == started.statements.len();
+            let capture = (last && started.capture_result).then_some(CAPTURE);
             let answer = self
                 .engine(
                     || {
@@ -301,6 +340,7 @@ impl Attempt<'_> {
                             sql,
                             parameters: &started.parameters,
                             follow: sent.swap(true, Ordering::Relaxed),
+                            capture,
                         };
                         sessions.run(&session, text)
                     },
@@ -308,8 +348,10 @@ impl Attempt<'_> {
                 )
                 .await?;
             self.in_flight = None;
-            match answer {
-                EngineAnswer::Done => {}
+            let output = match answer {
+                EngineAnswer::Done => None,
+                EngineAnswer::Captured(kept) => Some(Output::Captured(*kept)),
+                EngineAnswer::NotCaptured(reason) => Some(Output::Unavailable { reason }),
                 EngineAnswer::Failed { class, message } => {
                     let failed = Statement {
                         error_class: Some(class.clone()),
@@ -330,8 +372,16 @@ impl Attempt<'_> {
                 EngineAnswer::SessionNotOpen | EngineAnswer::NoAnswer => {
                     return Err(lost(index + 1, index).into());
                 }
+            };
+            self.log.line(&Line {
+                message: "the statement finished",
+                sql: None,
+                ..line
+            });
+            if let Some(output) = output {
+                self.keep(output, started.run_as).await?;
             }
-            if index + 1 == started.statements.len() {
+            if last {
                 return Err(Stop::End(End::Succeeded, Some(statement)));
             }
             match self
@@ -344,6 +394,26 @@ impl Attempt<'_> {
             }
         }
         Err(End::Succeeded.into())
+    }
+
+    /// Stores the attempt's output, before the commit that ends it. What cannot be stored is not tried again: the
+    /// attempt ends by its statement, and the output is then not there.
+    async fn keep(&mut self, output: Output, run_as: Uuid) -> Result<(), Stop> {
+        let Some(logs) = self.task.logs else {
+            return Ok(());
+        };
+        let key = LogKey {
+            holder: self.claim.holder,
+            attempt: self.claim.attempt.clone(),
+        };
+        let limit = self.task.timing.close;
+        let body = output.stored(run_as);
+        // The store logs what failed.
+        let _ = self
+            .held
+            .renewing(timeout(limit, logs.write_output(&key, body)))
+            .await?;
+        Ok(())
     }
 
     /// An engine call, made again while `silent` says that it got no answer.

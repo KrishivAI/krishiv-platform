@@ -1,0 +1,14 @@
+{
+  "heldTitle": "[Ñöt šávéd, šö thîš táb štáýš ··········]",
+  "heldBody": "[Yöür çháñgéš tö {name} áré ñöt šávéd. Šávé thém ágáîñ ör áš á çöpý, ör léávé áñd löšé thém. ···································]",
+  "heldSlowTitle": "[Štîll šávîñg, šö thîš táb štáýš ···········]",
+  "heldSlowBody": "[Yöür çháñgéš tö {name} áré štîll béîñg wrîttéñ. Thé táb mövéš öñ öñçé théý áré šávéd, ör léávé áñd löšé thém. ··········································]",
+  "leaveUnsaved": "[Léávé wîthöüt šávîñg ······]",
+  "changedTitle": "[Çháñgéd šîñçé ýöü öpéñéd ît ·········]",
+  "changedBody": "[Šöméöñé šávéd {name} áftér ýöü öpéñéd ît. Yöür téxt îš štîll héré áñd îš ñöt šávéd övér théîrš. ····································]",
+  "openTheirs": "[Öpéñ théîr véršîöñ ······]",
+  "saveCopy": "[Šávé mîñé áš á çöpý ······]",
+  "managedTitle": "[Å pröjéçt máñágéš thîš qüérý ··········]",
+  "managedBody": "[Ît çháñgéš öñlý îñ thát pröjéçt, šö ýöür çháñgéš áré ñöt šávéd héré. Šávé thém áš á çöpý tö kéép thém. ·······································]",
+  "dropMine": "[Dröp mý çháñgéš ····]"
+}

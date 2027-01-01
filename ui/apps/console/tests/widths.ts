@@ -25,7 +25,20 @@ function partProblems(part: Locator): Promise<string[]> {
     const out: string[] = [];
     const wide = document.documentElement;
     if (wide.scrollWidth > wide.clientWidth) out.push(`scrolls sideways: ${wide.scrollWidth} > ${wide.clientWidth}`);
-    const texts: { el: Element; r: DOMRect }[] = [];
+    const texts: { el: Element; r: DOMRect; row: Element | null | undefined; seen: DOMRect }[] = [];
+    // A long form's buttons stay at the bottom of the window and it scrolls under them (FormPage, the job form): no fault.
+    // At the end of the page the bar ends with its form, and lies over nothing.
+    // A page's main button on a phone stands in a bar above the menu, and the page ends above it.
+    // So does a page over its bar of buttons on a phone (PageHead's `bar`), until the page is at its end.
+    const pinned = (el: Element) => {
+      if (el.closest(".o-bar")) return true;
+      const head = el.closest(".actions--bar");
+      if (head && getComputedStyle(head).position === "fixed")
+        return wide.scrollHeight - wide.scrollTop > wide.clientHeight + 1;
+      const bar = el.closest(".k-formpage-actions, .jb-actions");
+      const form = bar?.closest("form");
+      return !!bar && !!form && form.getBoundingClientRect().bottom > bar.getBoundingClientRect().bottom + 1;
+    };
     /** The top and bottom of `el` that show beside `other`: a part that scrolls hides the rest from what is outside it. */
     const shown = (el: Element, r: DOMRect, other: Element) => {
       let { top, bottom } = r;
@@ -41,7 +54,10 @@ function partProblems(part: Locator): Promise<string[]> {
       const r = el.getBoundingClientRect();
       if (!el.checkVisibility({ visibilityProperty: true }) || (r.width <= 1 && r.height <= 1)) continue;
       const name = `${el.tagName} "${el.textContent?.trim().slice(0, 40)}"`;
-      if (r.left < -0.5 || r.right > wide.clientWidth + 0.5) out.push(`off-screen: ${name} ${r.left}-${r.right}`);
+      // A page's tabs scroll sideways in their row; the row itself must be on the screen.
+      const strip = el.parentElement?.closest(".k-page-tabs");
+      if (!strip && (r.left < -0.5 || r.right > wide.clientWidth + 0.5))
+        out.push(`off-screen: ${name} ${r.left}-${r.right}`);
       const s = getComputedStyle(el);
       const clips = (o: string) => o === "hidden" || o === "clip";
       if (
@@ -50,14 +66,22 @@ function partProblems(part: Locator): Promise<string[]> {
       )
         out.push(`clipped: ${name}`);
       if ([...el.childNodes].some((n) => n.nodeType === Node.TEXT_NODE && n.textContent?.trim())) {
+        // A tab that its row has scrolled out of sight lies over nothing.
+        // Two tabs of one row can be scrolled into sight together, so they are compared as they are laid out.
+        const row = strip?.getBoundingClientRect();
+        const left = Math.max(r.left, row?.left ?? r.left);
+        const right = Math.min(r.right, row?.right ?? r.right);
+        const seen = new DOMRect(left, r.top, Math.max(0, right - left), r.height);
         for (const t of texts) {
-          if (t.el.contains(el)) continue;
-          if (t.r.left >= r.right - 0.5 || r.left >= t.r.right - 0.5) continue;
+          if (t.el.contains(el) || pinned(t.el) !== pinned(el)) continue;
+          const sameRow = strip && t.row === strip;
+          const [p, q] = sameRow ? [t.r, r] : [t.seen, seen];
+          if (!p.width || !q.width || p.left >= q.right - 0.5 || q.left >= p.right - 0.5) continue;
           const [a, b] = [shown(t.el, t.r, el), shown(el, r, t.el)];
           if (Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5)
             out.push(`overlap: "${t.el.textContent?.trim().slice(0, 30)}" / ${name}`);
         }
-        texts.push({ el, r });
+        texts.push({ el, r, row: strip, seen });
       }
     }
     return out;
@@ -76,7 +100,8 @@ export async function fitsEverywhere(page: Page, part: Locator, { modal = false,
       const at = `${colorScheme} ${width}x${height}`;
       await page.setViewportSize({ width, height });
       await expect(part, at).toBeVisible();
-      expect(await partProblems(part), at).toEqual([]);
+      // The columns of some pages are chosen in script, which redraws just after the size changes; a real fault stays.
+      await expect.poll(() => partProblems(part), { message: at, timeout: 2000 }).toEqual([]);
       if (modal) {
         const box = await part.boundingBox();
         expect(box, at).not.toBeNull();

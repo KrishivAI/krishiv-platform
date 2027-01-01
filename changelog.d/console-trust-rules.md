@@ -1,0 +1,1 @@
+- Added: a service principal's page in the console has its trust rules: sign in from a CI job or a Kubernetes workload without a stored secret.

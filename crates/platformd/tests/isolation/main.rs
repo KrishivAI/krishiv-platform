@@ -8,9 +8,9 @@
 //! the other organization, while the caller's own answer shows its own (a list that answers nothing passes no
 //! test). The routes are taken from [`platformd::entries`], not hand-listed: an entry this suite does not classify
 //! fails [`every_get_route_is_classified`], and a route classified as not served yet fails it once this suite's
-//! [`served`] lists the module that mounts it. A module with a mount list of its own (people and teams) is
-//! seen only when [`served`] and [`app`] add it: the suite moves to `platformd`'s own router when it has one. The
-//! pre-sign-in routes name no organization, so they are classified and not tested by side, except
+//! [`served`] lists the module that mounts it. A module with a mount list of its own (the organization's quotas and
+//! workspaces) is seen only when [`served`] and [`app`] add it: the suite moves to `platformd`'s own router when it
+//! has one. The pre-sign-in routes name no organization, so they are classified and not tested by side, except
 //! `GET /api/v1/auth/methods`, called once with both organizations in the database.
 //!
 //! Each area of the platform has a file here with the classes of its routes and its own tests, so a new route changes
@@ -22,6 +22,7 @@ use std::sync::Arc;
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use krishiv_platform_access::access_request_routes::mount_access_requests;
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::capabilities::{Capabilities, mount_capabilities};
 use krishiv_platform_access::certification_routes::{CertificationRoutes, mount_certifications};
@@ -38,6 +39,8 @@ use krishiv_platform_access::tag_routes::{TagRoutes, mount_tags};
 use krishiv_platform_access::workspace_admin::LockedManage;
 use krishiv_platform_api::health::{Health, mount_health};
 use krishiv_platform_api::home::{Home, mount_home};
+use krishiv_platform_api::limits::mount_limits;
+use krishiv_platform_api::onboarding::mount_onboarding;
 use krishiv_platform_api::operation::{ResourceRef, Scope};
 use krishiv_platform_api::operation_routes::{Operations, mount_operations};
 use krishiv_platform_api::usage::{Usage, mount_usage};
@@ -47,30 +50,42 @@ use krishiv_platform_api::{
 use krishiv_platform_catalog::api::branch_routes::mount_branches;
 use krishiv_platform_catalog::api::browse::mount_browse;
 use krishiv_platform_catalog::api::trash_routes;
+use krishiv_platform_catalog::connections::Connections;
+use krishiv_platform_catalog::connections::routes::mount_connections;
 use krishiv_platform_catalog::context::routes::mount_context;
 use krishiv_platform_catalog::iceberg::commit::route::{CommitFacts, Commits, TableFiles};
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::store::TableRow;
+use krishiv_platform_catalog::storage::Storage;
+use krishiv_platform_catalog::storage::credentials::mount_storage_credentials;
+use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_cost::budgets::Budgets;
 use krishiv_platform_cost::watch::Sizes;
 use krishiv_platform_identity::authn::authenticate;
+use krishiv_platform_identity::org::Edition;
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_identity::token::{Expiry, NewRow};
 use krishiv_platform_identity::{
     TokenKind, TokenScope, agent_limits, agent_routes, device, mcp_sign_in, oidc_provider_routes,
-    own, routes, token, workspace_member_routes,
+    overview, own, people_routes, routes, service_principal_routes, team_routes, token,
+    workspace_member_routes,
 };
 use krishiv_platform_jobs::jobs::Jobs;
+use krishiv_platform_jobs::logs::{FollowLimits, RunLogs};
 use krishiv_platform_projects::room::Limits;
 use krishiv_platform_projects::routes::{Projects, mount_projects, project_entries};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_telemetry::metrics::Metrics;
-use krishiv_platform_testkit::TestDb;
+use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{
     OperationId, OrgId, PersonId, PlatformId, ServicePrincipalId, TeamId, TokenId, WorkspaceId,
 };
 use platformd::catalog_objects::with_catalog_objects;
+use platformd::connection_access::{ConnectionGrants, ConnectionResolver, with_connections};
+use platformd::storage_access::{
+    CredentialResolver, LocationResolver, StorageGrants, with_storage,
+};
 use serde_json::{Value, json};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -81,13 +96,16 @@ mod catalog;
 mod computes;
 mod cost;
 mod dashboards;
+mod git;
 mod identity;
 mod jobs;
 mod notebooks;
 mod organization;
+mod pipelines;
 mod platform;
 mod projects;
 mod records;
+mod sandboxes;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -101,7 +119,8 @@ enum Class {
     WorkspaceFigures,
     /// Under `/api/v1/org/`: the caller's organization; the answer holds nothing of the other one.
     Org,
-    /// `/api/v1/me` and under it: the caller's own; the answer holds nothing of the other organization.
+    /// `/api/v1/me` and under it, and the caller's request limits: the caller's own; the answer holds nothing of the
+    /// other organization.
     Me,
     /// Before sign-in: names no organization (an install serves one; `tenancy.md` section 1), or the install's
     /// own (`/api/v1/version`).
@@ -117,6 +136,9 @@ enum Class {
     /// An OIDC provider by id: the other organization's is absent, to a read and to a change
     /// ([`organization::the_other_organizations_oidc_providers_are_absent`]).
     Provider,
+    /// A person, a team or a service principal by id, and under it: the other organization's is absent, to a read and
+    /// to a change ([`organization::the_other_organizations_principals_are_absent`]).
+    Principal,
     /// An agent by id, and under it: the other organization's is absent, to a read and to a change
     /// ([`agents::the_other_organizations_agents_are_absent`]).
     Agent,
@@ -154,13 +176,16 @@ const AREAS: &[&[(&str, Class)]] = &[
     computes::CLASSES,
     cost::CLASSES,
     dashboards::CLASSES,
+    git::CLASSES,
     identity::CLASSES,
     jobs::CLASSES,
     notebooks::CLASSES,
     organization::CLASSES,
+    pipelines::CLASSES,
     platform::CLASSES,
     projects::CLASSES,
     records::CLASSES,
+    sandboxes::CLASSES,
 ];
 
 /// Every class of [`AREAS`].
@@ -174,7 +199,11 @@ fn served() -> Vec<&'static RouteEntry> {
     let mut entries = frame_entries();
     entries.extend(routes::entries());
     entries.extend(own::entries());
+    entries.extend(overview::entries());
     entries.extend(oidc_provider_routes::entries());
+    entries.extend(people_routes::entries());
+    entries.extend(team_routes::entries());
+    entries.extend(service_principal_routes::entries());
     entries.extend(agent_routes::entries());
     entries.extend(agent_limits::entries());
     entries.extend(workspace_member_routes::entries());
@@ -182,6 +211,8 @@ fn served() -> Vec<&'static RouteEntry> {
     entries.extend(krishiv_platform_cost::entries());
     entries.extend(krishiv_platform_catalog::api::entries());
     entries.extend(krishiv_platform_catalog::context::routes::entries());
+    entries.extend(krishiv_platform_catalog::connections::routes::entries());
+    entries.extend(krishiv_platform_catalog::storage::entries());
     entries.extend(krishiv_platform_jobs::entries());
     entries.extend(project_entries());
     entries
@@ -196,6 +227,9 @@ fn public_gets() -> Vec<&'static RouteEntry> {
 
 /// Where the registered MCP clients are answered.
 const CLIENT_REDIRECT: &str = "http://127.0.0.1/callback";
+
+/// The time the cost routes read. The seeded hours are of this day, so a month that ends during the run changes nothing.
+const COST_NOW: &str = "2026-12-15T12:00:00Z";
 
 /// One organization of the test: a workspace, an admin (workspace admin and organization admin), a team the admin
 /// is in, a service principal that is a member, a session of the admin, and the admin's token.
@@ -216,6 +250,16 @@ struct Side {
     table: Uuid,
     /// A branch of that table.
     branch: Uuid,
+    /// The side's own number, which its answers without an id are told by: the data files of the table's commit and
+    /// the days its workspace keeps snapshots. The table keeps them one day more. Its workspace ran as many hours
+    /// today.
+    figure: i64,
+    /// A connection of the workspace, and a replication slot watched on it.
+    connection: Uuid,
+    slot: Uuid,
+    /// A storage credential of the workspace, and the external location on it.
+    storage_credential: Uuid,
+    location: Uuid,
     token: String,
     token_id: String,
     /// The user code of a pending device sign-in request of the organization.
@@ -252,6 +296,10 @@ impl Side {
             self.schema,
             self.table,
             self.branch,
+            self.connection,
+            self.slot,
+            self.storage_credential,
+            self.location,
         ] {
             out.push(id.hyphenated().to_string());
             out.push(id.simple().to_string());
@@ -389,7 +437,16 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         &[org, ws, admin],
     )
     .await?;
-    let [catalog, schema, table, branch] = std::array::from_fn(|_| Uuid::new_v4());
+    let [
+        catalog,
+        schema,
+        table,
+        branch,
+        connection,
+        slot,
+        storage_credential,
+        location,
+    ] = std::array::from_fn(|_| Uuid::new_v4());
     for (sql, ids) in [
         (
             "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, owner_id, created_by) \
@@ -418,15 +475,63 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             vec![table],
         ),
         (
-            "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
-                                             operation) \
-             VALUES ($1, $2, $4, 1, 1, 2, $4::text)",
+            "INSERT INTO table_quality_state (org_id, workspace_id, table_id, base_count, late_after_at) \
+             VALUES ($1, $2, $4, 1, now())",
+            vec![table],
+        ),
+        (
+            "INSERT INTO table_loads (org_id, workspace_id, table_id, first_at, last_at, commits, operations) \
+             VALUES ($1, $2, $4, now(), now(), 1, ARRAY[$4::text])",
+            vec![table],
+        ),
+        (
+            "INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, \
+                                       subject_id, figures) \
+             VALUES ($1, $2, $4::uuid::text, 'Late', 'table_late', now(), 'table', $4::uuid::text, \
+                     jsonb_build_object('last_commit_at', $4::uuid::text))",
+            vec![table],
+        ),
+        (
+            "INSERT INTO table_scan_stats (org_id, workspace_id, table_id, day, scans) \
+             VALUES ($1, $2, $4, current_date, 1)",
             vec![table],
         ),
         (
             "INSERT INTO branches (org_id, workspace_id, id, name, name_key, scope, table_id, created_by, expires_at) \
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
+        ),
+        // So `GET .../access-requests` has a row of its own to show.
+        (
+            "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
+             VALUES ($1, $2, gen_random_uuid(), $3, 'table', $4::text, '{SELECT}')",
+            vec![table],
+        ),
+        (
+            "INSERT INTO connections (org_id, workspace_id, id, name, name_key, kind, options, owner_id, \
+                                      database_identity, created_by) \
+             VALUES ($1, $2, $4, 'shop', 'shop', 'postgres', \
+                     jsonb_build_object('host', $4::text, 'database', 'shop', 'user', 'reader'), $3, \
+                     'address:' || $4::text, $3)",
+            vec![connection],
+        ),
+        (
+            "INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
+             VALUES ($1, $2, $4, $5, 'shop', 'watched', 'created', $3)",
+            vec![slot, connection],
+        ),
+        (
+            "INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
+                                              created_by) \
+             VALUES ($1, $2, $4, 'lake', 'lake', 'aws', \
+                     jsonb_build_object('role_arn', 'arn:aws:iam::123456789012:role/' || $4::text), $3, $3)",
+            vec![storage_credential],
+        ),
+        (
+            "INSERT INTO external_locations (org_id, workspace_id, id, name, name_key, url, credential_id, owner_id, \
+                                             created_by) \
+             VALUES ($1, $2, $4, 'landing', 'landing', 's3://acme-data/' || $4::text, $5, $3, $3)",
+            vec![location, storage_credential],
         ),
         (
             "INSERT INTO certifications (org_id, workspace_id, object_type, object_id, status, note, certified_by) \
@@ -438,6 +543,50 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         binds.extend(ids);
         exec(db, org, Some(ws), sql, &binds).await?;
     }
+    let figure = if name == "alpha" { 111 } else { 222 };
+    let mut tx = db.store.workspace(org, ws).await?;
+    sqlx::query(
+        "INSERT INTO table_commit_stats (org_id, workspace_id, table_id, seq, snapshot_id, format_version, \
+                                         operation, total_data_files) \
+         VALUES ($1, $2, $3, 1, 1, 2, $3::text, $4)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .bind(figure)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_policies (org_id, workspace_id, id, object_id, object_kind, expiry_keep_days) \
+         VALUES ($1, $2, gen_random_uuid(), NULL, NULL, $4), ($1, $2, gen_random_uuid(), $3, 'table', $4 + 1)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .bind(i32::try_from(figure)?)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO maintenance_runs (org_id, workspace_id, id, table_id, kind, not_before) \
+         VALUES ($1, $2, gen_random_uuid(), $3, 'expiry', now())",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(table)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO usage_day_sums (org_id, workspace_id, dimension, value, day, compute_size, size_cores, \
+                                     quantity_us, final_us) \
+         VALUES ($1, $2, 'workspace', '', ($4::timestamptz AT TIME ZONE 'UTC')::date, 'small', 4, $3, $3)",
+    )
+    .bind(org)
+    .bind(ws)
+    .bind(figure * 3_600_000_000)
+    .bind(COST_NOW)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     // A live session of the admin, so `GET /api/v1/me/sessions` has a row of its own to show.
     exec(
         db,
@@ -454,6 +603,15 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         org,
         None,
         "INSERT INTO credentials (org_id, id, principal_id, kind, secret) VALUES ($1, $2, $3, 'password', '\\x00')",
+        &[org, credential, admin],
+    )
+    .await?;
+    exec(
+        db,
+        org,
+        None,
+        "INSERT INTO notices (org_id, id, principal_id, kind, subject_kind, subject_id) \
+         VALUES ($1, gen_random_uuid(), $3, 'credential.enrolled', 'credential', $2::uuid::text)",
         &[org, credential, admin],
     )
     .await?;
@@ -525,6 +683,11 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         schema,
         table,
         branch,
+        figure,
+        connection,
+        slot,
+        storage_credential,
+        location,
         token: made.text.expose().to_owned(),
         token_id: made.id.to_string(),
         user_code: device.user_code.expose().to_owned(),
@@ -562,7 +725,10 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let api = AuthApi::new(db.store.clone(), "krishiv.example.com", "0.1.0")
         .with_workspace_admin(Arc::new(LockedManage));
     let table = RouteTable::new(served()).map_err(|p| format!("the table is valid: {p:?}"))?;
-    let check = DecisionCheck::new(db.store.clone(), Arc::new(Cache::default()));
+    let check = DecisionCheck::new(db.store.clone(), Arc::new(Cache::default()))
+        .with("connection", Arc::new(ConnectionResolver))
+        .with("storage_credential", Arc::new(CredentialResolver))
+        .with("external_location", Arc::new(LocationResolver));
     let router = ApiRouter::<AuthApi>::new(table, Listener::Public)
         .access(Arc::new(check))
         .authenticate(axum::middleware::from_fn_with_state(
@@ -572,19 +738,35 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_operations(router, &Operations::new(db.store.clone()))?;
     // The health page with no part: `unavailable`, `200` for the caller's own workspace.
     let router = mount_health(router, &Health::new(db.store.clone()))?;
+    let router = mount_onboarding(router, &db.store)?;
+    let router = mount_limits(router)?;
     let router = mount_home(router, &Home::new(db.store.clone()))?
         .mount_version()?
         .mount_audit_actions()?
         .mount_product_events()?;
     let router = oidc_provider_routes::mount(own::mount(routes::mount(router)?)?)?;
+    let router = people_routes::mount(router)?;
+    let router = team_routes::mount(router)?;
+    let router = service_principal_routes::mount(router)?;
     let router = agent_limits::mount(agent_routes::mount(router)?)?;
+    let router = overview::mount(
+        router,
+        overview::Install {
+            edition: Edition::Open,
+            version: "0.2.0".to_owned(),
+            health: None,
+        },
+    )?;
     let router = workspace_member_routes::mount(router)?;
-    let grants = with_catalog_objects(GrantRoutes::new(db.store.clone()));
+    let grants = with_storage(with_connections(with_catalog_objects(GrantRoutes::new(
+        db.store.clone(),
+    ))));
     let router = mount_shared(
         mount_explain(mount_grants(router, &grants)?, &grants)?,
         &grants,
     )?;
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
+    let router = mount_access_requests(router, &grants)?;
     let router = mount_tags(router, &TagRoutes::new(db.store.clone()))?;
     let router = mount_tag_assignments(
         router,
@@ -610,11 +792,13 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_usage(router, &usage)?;
     let budgets = Budgets::new(
         db.store.clone(),
-        Arc::new(SystemClock),
+        Arc::new(ManualClock::at(COST_NOW.parse()?)),
         Arc::new(RoleCheck::new(db.store.clone())),
         Sizes {
             cores: [("small".to_owned(), 4)].into(),
-            rates: [].into(),
+            // One unit an hour: a side's cost is the hours it is seeded with.
+            rates: [("small".to_owned(), 1)].into(),
+            steps: Vec::new(),
         },
     );
     let router = krishiv_platform_cost::mount(router, &budgets)?;
@@ -624,12 +808,25 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_browse(router, &browse)?;
     let router = mount_branches(router, &platformd::trash::branch_routes(db.store.clone()))?;
     let router = mount_context(router, &platformd::context_items(db.store.clone()))?;
+    let connections = Connections::new(db.store.clone(), Arc::new(ConnectionGrants));
+    let router = mount_connections(router, &connections)?;
+    let storage = Storage::new(db.store.clone(), Arc::new(StorageGrants), None);
+    let router = mount_storage_credentials(router, &storage)?;
+    let router = mount_external_locations(router, &storage)?;
     let jobs = Jobs::new(
         db.store.clone(),
         Arc::new(RoleCheck::new(db.store.clone())),
         Arc::new(Metrics::new()),
     );
-    let router = krishiv_platform_jobs::mount(router, &jobs)?;
+    let router = krishiv_platform_jobs::mount(
+        router,
+        &jobs,
+        &RunLogs::new(
+            jobs.clone(),
+            Some(Arc::new(jobs::HolderLogs)),
+            FollowLimits::default(),
+        ),
+    )?;
     let projects = Projects::new(
         db.store.clone(),
         Arc::new(RoleCheck::new(db.store.clone())),
@@ -740,6 +937,14 @@ impl World {
             .uri(uri)
             .header(header::AUTHORIZATION, format!("Bearer {}", who.token))
             .header("Idempotency-Key", Uuid::new_v4().to_string());
+        let versioned = [
+            "/connections/",
+            "/storage-credentials/",
+            "/external-locations/",
+        ];
+        if versioned.iter().any(|p| uri.contains(p)) && method != "GET" {
+            request = request.header(header::IF_MATCH, "\"1\"");
+        }
         let body = match body {
             Some(b) => {
                 request = request.header(header::CONTENT_TYPE, "application/json");
@@ -809,15 +1014,44 @@ fn workspace_queries(path: &str, ws: &str) -> Vec<String> {
     }
 }
 
-/// The [`Class::Workspace`] routes whose answer names no object at all, so it cannot show one of the caller's own: the
-/// capabilities are kinds, pages and verbs.
+/// The routes whose answer names no object at all, so it cannot show one of the caller's own: the capabilities are
+/// kinds, pages and verbs.
 const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/me/capabilities",
+    // The settings are numbers and flags, each with where it comes from.
+    "/api/v1/w/{ws}/maintenance",
+    "/api/v1/w/{ws}/tables/{id}/maintenance",
+    // The grades and figures of the table the path names.
+    "/api/v1/w/{ws}/tables/{id}/health",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
     // The world sets no default compute: the settings name no object.
     "/api/v1/w/{ws}/settings/agents",
 ];
+
+/// An answer of [`NAMES_NO_OBJECT`] shows no id of the other side, and the caller's own number where it has one.
+fn assert_own_figures(path: &str, answer: &Value, me: &Side, other: &Side, what: &str) {
+    assert!(leaks(answer, other).is_empty(), "{what}: {answer}");
+    let shown = match path {
+        "/api/v1/w/{ws}/maintenance" => {
+            let days = &answer["snapshot_expiry"]["keep_days"];
+            vec![(&days["value"], me.figure)]
+        }
+        "/api/v1/w/{ws}/tables/{id}/maintenance" => {
+            let days = &answer["snapshot_expiry"]["keep_days"];
+            vec![
+                (&days["value"], me.figure + 1),
+                (&days["inherited"], me.figure),
+            ]
+        }
+        "/api/v1/w/{ws}/tables/{id}/health" => vec![(&answer["data_files"], me.figure)],
+        "/api/v1/w/{ws}/usage/forecast" => vec![(&answer["spent"], me.figure)],
+        _ => Vec::new(),
+    };
+    for (number, own) in shown {
+        assert_eq!(number, &json!(own), "{what}: {answer}");
+    }
+}
 
 /// The other side's ids the answer shows are none, and the caller's own ids it shows are some.
 fn assert_own_only(answer: &Value, me: &Side, other: &Side, what: &str) {
@@ -879,7 +1113,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                 let uri = |ws: &str| {
                     format!(
                         "{}{}",
-                        entry.path.replace("{ws}", ws),
+                        entry.path.replace("{ws}", ws).replace("{kind}", "postgres"),
                         workspace_queries(entry.path, ws)[i]
                     )
                 };
@@ -892,7 +1126,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
                 );
                 let what = format!("GET {} own", uri(&me.ws_id()));
                 if class == Some(Class::WorkspaceFigures) || NAMES_NO_OBJECT.contains(&entry.path) {
-                    assert!(leaks(&own, other).is_empty(), "{what}: {own}");
+                    assert_own_figures(entry.path, &own, me, other, &what);
                 } else {
                     assert_own_only(&own, me, other, &what);
                 }
@@ -924,8 +1158,8 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 17, "the workspace GETs served");
-    assert_eq!(figures, 1, "the workspace GETs of figures served");
+    assert_eq!(tested, 25, "the workspace GETs served");
+    assert_eq!(figures, 5, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");
     for (me, other) in w.pairs() {
@@ -1083,10 +1317,15 @@ async fn org_and_own_lists_show_nothing_of_the_other_organization() -> TestResul
             };
             let (status, answer) = w.send(me, "GET", &uri, None).await?;
             assert_eq!(status, StatusCode::OK, "GET {uri}: {answer}");
-            assert_own_only(&answer, me, other, &format!("GET {uri}"));
+            if entry.path == "/api/v1/limits" {
+                // It names nobody: figures only.
+                assert!(leaks(&answer, other).is_empty(), "GET {uri}: {answer}");
+            } else {
+                assert_own_only(&answer, me, other, &format!("GET {uri}"));
+            }
         }
     }
-    assert_eq!(tested, 9, "the organization and own GETs served");
+    assert_eq!(tested, 15, "the organization and own GETs served");
     for (me, other) in w.pairs() {
         // The other side's team, by id, in the organization's grants.
         let theirs = format!(

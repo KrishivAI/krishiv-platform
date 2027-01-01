@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# The `pg_dump` and `pg_restore` of the platformd image (pg-dump-layer.sh), which the backup worker and `platformd
+# restore` run. `base` is the official postgres image it is taken from, by digest (amd64 and arm64): the bookworm one,
+# because platformd's own base is bookworm too and has the same glibc. Its major version is the one of our server
+# (postgres-packages.txt); the script stops when they differ. Every other line is a package and the pattern of the
+# files taken from it; its license comes along. libc6 and libssl3 are not here: the platformd base has them. A base
+# bump that makes pg_dump need another library stops the build with the library's name: add its package.
+base postgres@sha256:13549a9e842d6c688c77087e518976f54fa998fb961eeb642e9f86ff0af27caa
+libcom-err2 usr/lib/*-linux-gnu/libcom_err.so.*
+libffi8 usr/lib/*-linux-gnu/libffi.so.*
+libgmp10 usr/lib/*-linux-gnu/libgmp.so.*
+libgnutls30 usr/lib/*-linux-gnu/libgnutls.so.*
+libgssapi-krb5-2 usr/lib/*-linux-gnu/libgssapi_krb5.so.*
+libhogweed6 usr/lib/*-linux-gnu/libhogweed.so.*
+libidn2-0 usr/lib/*-linux-gnu/libidn2.so.*
+libk5crypto3 usr/lib/*-linux-gnu/libk5crypto.so.*
+libkeyutils1 usr/lib/*-linux-gnu/libkeyutils.so.*
+libkrb5-3 usr/lib/*-linux-gnu/libkrb5.so.*
+libkrb5support0 usr/lib/*-linux-gnu/libkrb5support.so.*
+libldap-2.5-0 usr/lib/*-linux-gnu/lib*-2.5.so.*
+liblz4-1 usr/lib/*-linux-gnu/liblz4.so.*
+libnettle8 usr/lib/*-linux-gnu/libnettle.so.*
+libp11-kit0 usr/lib/*-linux-gnu/libp11-kit.so.*
+libpq5 usr/lib/*-linux-gnu/libpq.so.*
+libsasl2-2 usr/lib/*-linux-gnu/libsasl2.so.*
+libtasn1-6 usr/lib/*-linux-gnu/libtasn1.so.*
+libunistring2 usr/lib/*-linux-gnu/libunistring.so.*
+libzstd1 usr/lib/*-linux-gnu/libzstd.so.*
+postgresql-client-16 usr/lib/postgresql/16/bin/pg_@(dump|restore)
+zlib1g usr/lib/*-linux-gnu/libz.so.*

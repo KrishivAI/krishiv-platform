@@ -14,7 +14,7 @@
 //! unrouted path) is written in the specification's body (`frame_error`), and the root takes a bearer credential only
 //! (the frame drops a cookie). Their gate is [`GrantGate`], over the caller's grants (J6-E3): a caller sees and may
 //! what `decide` gives it, and a caller who does not see the workspace gets an absent warehouse. Their commits
-//! (`updateTable`, `createTable`) run over the managed folder ([`crate::managed`]) when `KRISHIV_STORAGE_ROOT` is set,
+//! (`updateTable`, `createTable`) run over the managed storage ([`crate::managed`]) when `KRISHIV_STORAGE_ROOT` is set,
 //! else over [`NoCommits`]: refused before any read or write.
 //!
 //! `serve`'s authenticator wraps the Iceberg router too: it is inside the frame.
@@ -49,6 +49,7 @@ use krishiv_platform_computes::compute_api::ComputeApi;
 use krishiv_platform_computes::statement_api::{StatementApi, StatementEngine};
 use krishiv_platform_identity::routes::AuthApi;
 use krishiv_platform_records::queries::{ManagedComputes, ManagedFuture};
+use krishiv_platform_sandboxes::sandbox_api::SandboxApi;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::flags::REGISTRY;
@@ -59,13 +60,14 @@ use crate::grant_gate::GrantGate;
 use crate::statement_access::DecisionStatements;
 use crate::webhook_routes::Webhooks;
 
-/// What the public router's handlers share: the store (tenancy, operations), the statement routes' state and
-/// the compute routes' (see `computes_mount`).
+/// What the public router's handlers share: the store (tenancy, operations), the statement routes' state, the
+/// compute routes' (`computes_mount`) and the sandbox routes' (`sandboxes_mount`).
 #[derive(Debug, Clone)]
 pub struct PublicState {
     store: Store,
     statements: StatementApi,
     computes: ComputeApi,
+    sandboxes: SandboxApi,
     auth: AuthApi,
     webhooks: Webhooks,
     flags: Flags,
@@ -77,6 +79,7 @@ impl PublicState {
         store: Store,
         auth: AuthApi,
         computes: ComputeApi,
+        sandboxes: SandboxApi,
         engine: Arc<dyn StatementEngine>,
         webhooks: Webhooks,
     ) -> Self {
@@ -95,6 +98,7 @@ impl PublicState {
             store,
             statements,
             computes,
+            sandboxes,
             auth,
             webhooks,
         }
@@ -141,6 +145,12 @@ impl FromRef<PublicState> for Flags {
 impl FromRef<PublicState> for ComputeApi {
     fn from_ref(state: &PublicState) -> Self {
         state.computes.clone()
+    }
+}
+
+impl FromRef<PublicState> for SandboxApi {
+    fn from_ref(state: &PublicState) -> Self {
+        state.sandboxes.clone()
     }
 }
 

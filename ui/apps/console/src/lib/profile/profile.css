@@ -1,14 +1,15 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* My profile: one column of sections, each a card; facts as a two-column list. */
-.p-page {
-  max-width: 60rem;
-}
+/* My profile: sections, each a card, side by side where they fit (.k-flow); facts as a two-column list. */
 .p-section {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   margin-block-end: var(--space-4);
+}
+/* `display` above would show the panel of a tab that is not open. */
+.p-section[hidden] {
+  display: none;
 }
 .p-section h2 {
   margin: 0;
@@ -19,6 +20,12 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
+}
+/* A term or a heading with its help. */
+.p-term {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
 }
 .p-facts {
   display: grid;
@@ -66,16 +73,10 @@
   padding: 0;
   list-style: none;
 }
-/* Between the cards (under 768 px) and 1280 px the sessions table must fit beside the menu: when a session
+/* Between the rows of a phone (under 768 px) and 1280 px the sessions table must fit beside the menu: when a session
    opened goes first (its last activity stays). */
 @media (min-width: 768px) and (max-width: 1279px) {
   .k-grid .p-opened {
-    display: none;
-  }
-}
-/* This browser's session has no action: as a card (under 768 px) it has no empty "Actions" row. */
-@media (max-width: 767px) {
-  .k-grid td.p-none {
     display: none;
   }
 }

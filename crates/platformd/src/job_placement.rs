@@ -76,7 +76,7 @@ impl JobPlacement {
                 .await?;
             return Ok(Placement::NotAllowed { holder: no_run });
         }
-        let outside = self.access.outside(&caller).await?;
+        let outside = self.access.outside(run.org_id).await?;
         let made = self
             .computes
             .start_made_job_compute(
@@ -156,7 +156,7 @@ impl JobPlacement {
             workspace_id: run.workspace_id,
             compute_id,
         };
-        let outside = self.access.outside(caller).await?;
+        let outside = self.access.outside(run.org_id).await?;
         let started = self.computes.start_for_job(&key, &outside).await?;
         Ok(placement(started, NAMED, name))
     }

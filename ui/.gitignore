@@ -1,6 +1,8 @@
 node_modules/
 .svelte-kit/
+.svelte-kit-parts/
 build/
 build-git/
+build-parts/
 test-results/
 playwright-report/

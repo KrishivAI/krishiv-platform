@@ -34,6 +34,7 @@ const IDS: Ids<'static> = Ids {
     mode: SessionMode::Read,
     assertion: None,
     observed: None,
+    traceparent: None,
 };
 
 async fn ids_of(stream: tonic::codec::Streaming<ExecutePlanResponse>) -> Vec<Result<String, Code>> {
@@ -48,6 +49,20 @@ fn refused(r: Result<impl std::fmt::Debug, CallError>) -> Result<EngineError, Bo
         Err(CallError::Engine(e)) => Ok(e),
         other => Err(format!("expected an engine error, got {other:?}").into()),
     }
+}
+
+/// The engine reads the trace from the call's metadata; a call no request waits for carries none, and a value that is
+/// no header value costs the trace, never the statement.
+#[tokio::test]
+async fn a_submit_carries_the_trace_of_its_request() -> TestResult {
+    let (fake, client) = serve().await?;
+    let sent = "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0b1902b7-01";
+    for traceparent in [Some(sent), None, Some("not\na header")] {
+        let ids = Ids { traceparent, ..IDS };
+        drop(client.execute_sql(ids, "SELECT 1", true).await?);
+    }
+    assert_eq!(fake.lock().traces, [Some(sent.to_owned()), None, None]);
+    Ok(())
 }
 
 #[tokio::test]
@@ -466,8 +481,8 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
     let (fake, address) = fake::serve().await?;
     let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
     fake.lock().admin = fake::Admin {
-        revision: 4,
-        member_id: "ignored below 5".into(),
+        revision: 5,
+        member_id: "ignored below 6".into(),
         not_ready: true,
         ..fake::Admin::default()
     };
@@ -476,12 +491,12 @@ async fn the_admin_calls_read_readiness_the_member_id_by_revision_and_running_qu
         admin.version().await?,
         Version {
             version: "0.3.1".into(),
-            admin_v1_revision: 4,
+            admin_v1_revision: 5,
             member_id: None,
         }
     );
     fake.lock().admin = fake::Admin {
-        revision: 5,
+        revision: 6,
         member_id: String::new(),
         not_ready: false,
         ..fake::Admin::default()

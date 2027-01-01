@@ -3,16 +3,23 @@
 // The sample data: the operation that installs it, read until it ends, and the query to try on it.
 import { api, ApiError, body } from "./api/client";
 import type { components } from "./api/schema.gen";
-import { keys } from "./query";
+import { frameKeys as keys } from "./frame-query";
+import type { Capabilities } from "./session";
 
 /** A first query on the sample data, for the SQL editor. */
 export const SAMPLE_QUERY =
   "SELECT l_returnflag, l_linestatus, count(*) AS line_items, round(sum(l_extendedprice), 2) AS revenue\n" +
   "FROM samples.tpch.lineitem\nGROUP BY 1, 2\nORDER BY 1, 2";
 
+/** Whether the caller may load the sample data, which makes a catalog. Only a report that says no hides the button. */
+export const sampleRefused = (caps: Capabilities | undefined): boolean => caps?.refused.includes("catalog") ?? false;
+
 export type Operation = components["schemas"]["Operation"];
 
 const ENDED: ReadonlySet<string> = new Set(["succeeded", "failed", "cancelled"]);
+/** Over: in a state that ends an operation, or, in a state this console does not know, with its end time set. */
+const ended = (op: Operation | undefined): boolean =>
+  op !== undefined && (ENDED.has(op.state) || Boolean(op.finished_at));
 
 /** An operation the console started, read every 2 s until it ends; off until `started` is there. */
 export const operationQuery = (ws: string, started: Operation | undefined) => ({
@@ -21,7 +28,7 @@ export const operationQuery = (ws: string, started: Operation | undefined) => ({
     body(await api.GET("/api/v1/w/{ws}/operations/{op}", { params: { path: { ws, op: started?.id ?? "" } } })),
   enabled: started !== undefined,
   refetchInterval: (query: { state: { data?: Operation; status: string } }) =>
-    query.state.status === "error" || ENDED.has(query.state.data?.state ?? "") ? false : 2_000,
+    query.state.status === "error" || ended(query.state.data) ? false : 2_000,
 });
 
 /**
@@ -67,9 +74,9 @@ export function sampleInstallState(
       : "failed";
   }
   if (!install.data) return loaded.isPending ? "checking" : loaded.data ? "present" : "absent";
-  const state = operation.data?.state ?? install.data.state;
-  if (state === "succeeded") return "installed";
-  if (ENDED.has(state)) return "failed";
-  // The install may still run: only its operation could not be read.
-  return operation.isError ? "unknown" : "installing";
+  const op = operation.data ?? install.data;
+  if (op.state === "succeeded") return "installed";
+  if (ENDED.has(op.state)) return "failed";
+  // It ended in a state not known here, or it may still run and only its operation could not be read.
+  return ended(op) || operation.isError ? "unknown" : "installing";
 }

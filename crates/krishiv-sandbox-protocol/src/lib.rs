@@ -8,18 +8,21 @@
 //!   sandbox's content: the values a task leaves behind ([`ControlReply::Values`]), at most [`MAX_VALUES`] bytes and
 //!   only when asked for. Whoever asks treats them as untrusted input.
 //! - The **data channel** belongs to the data-plane role that uses the sandbox: a command with its input and output,
-//!   and files ([`DataRequest`], [`DataReply`]). One connection carries one operation.
+//!   and files ([`DataRequest`], [`DataReply`]). One connection carries one operation. A task has no such role. There
+//!   the sandbox manager may be let in, for the files the command starts with and those it leaves.
 //!
 //! The two sets of frames share no kind byte, so a content operation sent on the control channel (or the reverse)
 //! does not decode: it is [`FrameError::WrongChannel`], whatever the credential was.
 //!
-//! [`AgentConfig`] is what the agent is started with.
+//! [`AgentConfig`] is what the agent is started with, and [`Endpoints`] the one file of the identity directory whose
+//! content the agent reads.
 //!
 //! This crate does no I/O: [`encode`] makes the bytes, [`decode`] reads the first frame of a buffer. Who is on the
 //! other side (certificates, the credential of [`Open`]) is checked by the callers.
 
 mod config;
 mod end_record;
+mod endpoints;
 mod frame;
 mod message;
 
@@ -31,6 +34,7 @@ pub use config::{
     check_argv, check_env,
 };
 pub use end_record::EndRecord;
+pub use endpoints::{Endpoints, EndpointsError, ServiceEndpoint, ServiceKind};
 pub use frame::{ChannelFrame, FrameError, HEADER_LEN, decode, encode};
 pub use message::{
     Bytes, ControlReply, ControlRequest, Credential, DataReply, DataRequest, End, Entry, EntryKind,

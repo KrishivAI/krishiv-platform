@@ -21,6 +21,7 @@ use uuid::Uuid;
 
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::store::{CatalogRow, SchemaRow, TableRow};
+use crate::iceberg::views::ViewRow;
 
 /// The kinds a `CREATE` verb names on this surface.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -29,6 +30,8 @@ pub enum Kind {
     Schema,
     /// `CREATE TABLE`, on a schema.
     Table,
+    /// `CREATE VIEW`, on a schema.
+    View,
 }
 
 /// A verb of the access model that a route asks for.
@@ -67,6 +70,43 @@ pub enum Object<'a> {
         /// The table.
         table: &'a TableRow,
     },
+    /// A view in its schema.
+    View {
+        /// The catalog.
+        catalog: &'a CatalogRow,
+        /// The schema.
+        schema: &'a SchemaRow,
+        /// The view.
+        view: &'a ViewRow,
+    },
+    /// A metric view.
+    MetricView {
+        /// Its catalog.
+        catalog: &'a CatalogRow,
+        /// Its schema.
+        schema: &'a SchemaRow,
+        /// Its object id.
+        id: uuid::Uuid,
+        /// Its owner.
+        owner_id: uuid::Uuid,
+    },
+}
+
+/// Which rows a list below one object reads ([`View::children`]). It may be too wide, never too narrow: the list
+/// puts it in its statement, and [`View::sees`] still decides each row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Children {
+    /// Every row.
+    All,
+    /// Only the rows with one of these ids, and those `owner` owns.
+    Only {
+        /// The ids.
+        ids: Vec<Uuid>,
+        /// The caller; `None` for an agent, which sees nothing for owning it.
+        owner: Option<Uuid>,
+    },
+    /// No row: the caller sees nothing below the object.
+    None,
 }
 
 /// The caller's access in one workspace, for one request.
@@ -77,6 +117,18 @@ pub trait View: Send + Sync {
 
     /// Whether the caller holds `verb` on the object (`MANAGE` covers the verbs below it, rule 3).
     fn may(&self, verb: Verb, object: Object<'_>) -> bool;
+
+    /// Which rows a list of a catalog's schemas or of a schema's tables reads, so that a caller who sees three
+    /// tables of a hundred thousand is not answered from the first thousand names. It never leaves out a row the
+    /// caller sees; an implementation that cannot tell answers [`Children::All`].
+    fn children(&self, _parent: Object<'_>) -> Children {
+        Children::All
+    }
+
+    /// [`View::children`] for a list of a schema's views.
+    fn views(&self, _schema: Object<'_>) -> Children {
+        Children::All
+    }
 
     /// The workspace's permission version the view was read at: a load's `ETag` covers it, so a grant change
     /// ends every `304`.
@@ -109,6 +161,15 @@ pub trait Gate: Send + Sync {
         &'a self,
         tx: &'a mut TenantTx,
         caller: &'a Caller,
+        workspace_id: Uuid,
+        object: Object<'a>,
+    ) -> PolicedFuture<'a>;
+
+    /// The row filters and column masks on the object, whoever reads it: also those that except the caller's teams.
+    /// For a copy of the object, which has none of them.
+    fn protected<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
         workspace_id: Uuid,
         object: Object<'a>,
     ) -> PolicedFuture<'a>;

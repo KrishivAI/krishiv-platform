@@ -2,8 +2,15 @@
   "components": {
     "schemas": {
       "AccessAnswer": {
-        "description": "The answer: `reason` when not allowed; `principal` and `actor` when a `program` session is.",
+        "description": "The answer: `reason` when not allowed; `principal` and `actor` when a `program` session is. With a grant asked for\nor renewed, `principal` whenever it is known, and `actor`, `delegated_by` and `acting_app` as sent.",
         "properties": {
+          "acting_app": {
+            "description": "The app the session is for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "actor": {
             "description": "The OAuth client acting for it.",
             "type": [
@@ -14,6 +21,24 @@
           "allowed": {
             "description": "Whether the session may open.",
             "type": "boolean"
+          },
+          "delegated_by": {
+            "description": "The certificate's name that acted for the subject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/SessionGrant",
+                "description": "The session's grant, when it was asked for or renewed and the session is allowed."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "principal": {
             "oneOf": [
@@ -53,7 +78,7 @@
         "x-krishiv-open": true
       },
       "AccessPrincipal": {
-        "description": "The principal of a `program` session.",
+        "description": "The principal of a session.",
         "properties": {
           "groups": {
             "description": "Its groups; none yet.",
@@ -92,7 +117,7 @@
             "type": "string"
           },
           "sha256": {
-            "description": "The certificate's SHA-256 fingerprint.",
+            "description": "The certificate's SHA-256 fingerprint: 64 hexadecimal digits.",
             "type": "string"
           }
         },
@@ -110,7 +135,9 @@
               "unknown_subject",
               "token_not_live",
               "actor_mismatch",
-              "program_not_allowed"
+              "program_not_allowed",
+              "deactivated",
+              "unknown_grant"
             ],
             "type": "string"
           },
@@ -125,6 +152,13 @@
         "additionalProperties": false,
         "description": "One session about to open. `actor`, `jti` and `program` are present exactly when `kind` is `program`.",
         "properties": {
+          "acting_app": {
+            "description": "The app the session is for, recorded with the grant; it decides nothing.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "actor": {
             "description": "The OAuth client acting for the subject.",
             "type": [
@@ -143,8 +177,12 @@
               "null"
             ]
           },
+          "grant": {
+            "description": "Whether the compute asks for a grant of the session.",
+            "type": "boolean"
+          },
           "jti": {
-            "description": "The id of the token the program verified.",
+            "description": "The id of the token the program verified: 1 to 256 characters, no control character.",
             "type": [
               "string",
               "null"
@@ -166,7 +204,7 @@
             ]
           },
           "session_id": {
-            "description": "The session about to open.",
+            "description": "The session about to open: 1 to 256 characters, no control character.",
             "type": "string"
           },
           "subject": {
@@ -222,6 +260,101 @@
         ],
         "type": "string",
         "x-krishiv-open": true
+      },
+      "ActivityRequest": {
+        "additionalProperties": false,
+        "description": "The rows of one workspace to write. Its `Debug` leaves the rows out: content stays out of logs.",
+        "properties": {
+          "org_id": {
+            "description": "The organization.",
+            "type": "string"
+          },
+          "rows": {
+            "description": "The rows, as `system.ai.agent_activity` names their fields.",
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "workspace_id": {
+            "description": "The workspace.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "org_id",
+          "workspace_id",
+          "rows"
+        ],
+        "type": "object"
+      },
+      "ActivityWritten": {
+        "description": "How many rows were new.",
+        "properties": {
+          "written": {
+            "description": "Rows written; a row delivered before is not counted.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "written"
+        ],
+        "type": "object"
+      },
+      "AuthorizeNotebookFile": {
+        "description": "`POST /internal/v1/notebook-files:authorize`.",
+        "properties": {
+          "file_id": {
+            "description": "The notebook's file.",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "The person's ticket for the notebook, as the relay was given it.",
+            "type": "string"
+          },
+          "verb": {
+            "$ref": "#/components/schemas/NotebookFileVerb",
+            "description": "What is asked for."
+          }
+        },
+        "required": [
+          "file_id",
+          "verb",
+          "ticket"
+        ],
+        "type": "object"
+      },
+      "CloseRequest": {
+        "additionalProperties": false,
+        "description": "One session's end.",
+        "properties": {
+          "compute_id": {
+            "description": "The calling compute: `<workspace>/<compute>`.",
+            "type": "string"
+          },
+          "grant_id": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/Secret",
+                "description": "The grant the compute holds, if any; the session's grant ends whichever it is."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "session_id": {
+            "description": "The session.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compute_id",
+          "session_id"
+        ],
+        "type": "object"
       },
       "ErrorBody": {
         "description": "The error object on the wire. Absent fields are left out.",
@@ -291,7 +424,7 @@
         "x-krishiv-open": true
       },
       "ErrorDetails": {
-        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict`, what it names.",
+        "description": "The `details` of an error: field problems for `invalid_request`; for `quota_exceeded` and `rate_limited`, the\nfacts PL5 lists (their fields are fixed by the limits row, not here); for a `conflict` or a `422`, what it names.",
         "oneOf": [
           {
             "description": "For `invalid_request`.",
@@ -302,7 +435,7 @@
           },
           {
             "additionalProperties": {},
-            "description": "For `quota_exceeded`, `rate_limited` and `conflict`.",
+            "description": "For `quota_exceeded`, `rate_limited`, `conflict`, `permission_denied` and a `422 invalid_request`.",
             "propertyNames": {
               "type": "string"
             },
@@ -338,6 +471,119 @@
         "required": [
           "field",
           "problem"
+        ],
+        "type": "object"
+      },
+      "GatewayTokenAnswer": {
+        "description": "The token.",
+        "properties": {
+          "expires_in_seconds": {
+            "description": "How long it lives from this answer.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "token": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The bearer token for the AI gateway."
+          }
+        },
+        "required": [
+          "token",
+          "expires_in_seconds"
+        ],
+        "type": "object"
+      },
+      "GatewayTokenRequest": {
+        "additionalProperties": false,
+        "description": "The session, its grant and the query the token is for.",
+        "properties": {
+          "compute_id": {
+            "description": "The calling member's compute, `<workspace id>/<compute id>`.",
+            "type": "string"
+          },
+          "grant_id": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The grant's id."
+          },
+          "lifetime_seconds": {
+            "description": "How long the token is wanted for, at least 1; the token may live shorter.",
+            "format": "int32",
+            "minimum": 1,
+            "type": "integer"
+          },
+          "query_id": {
+            "description": "The query that calls the gateway, for the record: 1 to 128 visible ASCII characters.",
+            "type": "string"
+          },
+          "session_id": {
+            "description": "The session the grant was opened for.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "compute_id",
+          "session_id",
+          "grant_id",
+          "query_id",
+          "lifetime_seconds"
+        ],
+        "type": "object"
+      },
+      "GrantSubject": {
+        "additionalProperties": false,
+        "description": "The principal a session runs as.",
+        "properties": {
+          "name": {
+            "description": "The principal's id.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
+      "NotebookFileRead": {
+        "description": "Where the notebook's bytes are read.",
+        "properties": {
+          "url": {
+            "description": "`GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "type": "object"
+      },
+      "NotebookFileVerb": {
+        "description": "What the relay asks to do with a notebook's bytes.",
+        "enum": [
+          "read"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "NotebookTicketKeys": {
+        "description": "The keys notebook tickets verify against (RFC 7517).",
+        "properties": {
+          "keys": {
+            "description": "Each a P-256 public key: `kid`, `kty`, `crv`, `x`, `y`, `alg` `ES256`, `use` `sig`.",
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "propertyNames": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "keys"
         ],
         "type": "object"
       },
@@ -416,6 +662,87 @@
       "Read": {
         "description": "One read, with its arguments.",
         "oneOf": [
+          {
+            "description": "The catalogs the principal sees.",
+            "properties": {
+              "tool": {
+                "enum": [
+                  "list_catalogs"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The tables and views of one schema.",
+            "properties": {
+              "namespace": {
+                "description": "`schema` or `catalog.schema`; without it the default schema.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool": {
+                "enum": [
+                  "list_tables"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The tables and views whose name matches.",
+            "properties": {
+              "pattern": {
+                "description": "`*` matches any text.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "search_tables"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "pattern",
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "The columns of one table or view.",
+            "properties": {
+              "table": {
+                "description": "`table`, `schema.table` or `catalog.schema.table`.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "describe_table"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "table",
+              "tool"
+            ],
+            "type": "object"
+          },
           {
             "description": "The queries the principal may see, newest first.",
             "properties": {
@@ -611,6 +938,59 @@
               "tool"
             ],
             "type": "object"
+          },
+          {
+            "description": "The pipelines the principal may read, a page at a time.",
+            "properties": {
+              "limit": {
+                "description": "Most items to return.",
+                "format": "int32",
+                "minimum": 0,
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "page_token": {
+                "description": "The `next_page_token` of the previous answer.",
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "tool": {
+                "enum": [
+                  "list_pipelines"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "tool"
+            ],
+            "type": "object"
+          },
+          {
+            "description": "One pipeline.",
+            "properties": {
+              "pipeline": {
+                "description": "The pipeline's id or name.",
+                "type": "string"
+              },
+              "tool": {
+                "enum": [
+                  "get_pipeline"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              }
+            },
+            "required": [
+              "pipeline",
+              "tool"
+            ],
+            "type": "object"
           }
         ]
       },
@@ -666,6 +1046,90 @@
         ],
         "type": "object"
       },
+      "RenewRequest": {
+        "additionalProperties": false,
+        "description": "One session's renewal. `delegated_by`, `actor` and `acting_app` are as they were at the open.",
+        "properties": {
+          "acting_app": {
+            "description": "The app the session was opened for.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "description": "The OAuth client acting for the subject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "compute_id": {
+            "description": "The calling compute: `<workspace>/<compute>`.",
+            "type": "string"
+          },
+          "delegated_by": {
+            "description": "The certificate's name that acted for the subject.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grant_id": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The grant to renew."
+          },
+          "session_id": {
+            "description": "The session.",
+            "type": "string"
+          },
+          "subject": {
+            "$ref": "#/components/schemas/GrantSubject",
+            "description": "Who the session runs as."
+          }
+        },
+        "required": [
+          "compute_id",
+          "session_id",
+          "grant_id",
+          "subject"
+        ],
+        "type": "object"
+      },
+      "Secret": {
+        "format": "password",
+        "type": "string"
+      },
+      "SessionGrant": {
+        "description": "A grant, as its member gets it.",
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The grant's id: 43 characters. It proves the session, so it is never logged."
+          },
+          "lifetime_seconds": {
+            "description": "How long it lives from this answer.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "lifetime_seconds"
+        ],
+        "type": "object"
+      },
+      "StatementForm": {
+        "description": "What a statement's answer is for.",
+        "enum": [
+          "explain",
+          "explain_analyze",
+          "sample"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "StatementRequest": {
         "additionalProperties": false,
         "description": "One statement for the internal route (its body). Its `Debug` leaves the statement out: content\nstays out of logs.",
@@ -683,6 +1147,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "form": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/StatementForm",
+                "description": "What the answer is for, when it is not `run_query`'s text. A `platformd` that does not know the field\nrefuses the request, so nothing runs as something else."
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "jti": {
@@ -745,6 +1220,9 @@
       "StatementText": {
         "description": "The route's answer: rows rendered as text by `platformd` (not part of the contract), cuts\nsaid in words. The role puts the data-framing sentence first. An answer, so unknown fields are ignored: a\nnewer `platformd` may add one (structured content, say) without breaking a role of the previous image.",
         "properties": {
+          "result": {
+            "description": "The same rows in the engine's result shape, for a request with a [`StatementForm`]."
+          },
           "text": {
             "description": "The rendering.",
             "type": "string"
@@ -767,7 +1245,7 @@
       "identifier": "Apache-2.0",
       "name": "Apache-2.0"
     },
-    "title": "Krishiv Platform internal API (not published)",
+    "title": "Krishiv Data Platform internal API (not published)",
     "version": "v1"
   },
   "openapi": "3.1.0",
@@ -831,6 +1309,248 @@
             "compute"
           ],
           "object": "itself"
+        }
+      }
+    },
+    "/internal/compute/v1/identity/gateway-token": {
+      "post": {
+        "operationId": "create_gateway_token",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GatewayTokenRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GatewayTokenAnswer"
+                }
+              }
+            },
+            "description": "The token, and how long it lives. A 403 is final and names its reason in `details.reason`; a 409 asks for a renewal of the grant.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Exchange the grant of a session open on the calling compute for a token of the AI gateway.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "compute"
+          ],
+          "object": "itself"
+        }
+      }
+    },
+    "/internal/compute/v1/session-grants:close": {
+      "post": {
+        "operationId": "close_session_grant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The session has no grant; also when it never had one.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "End the grant of a session of the calling compute.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "compute"
+          ],
+          "object": "itself"
+        }
+      }
+    },
+    "/internal/compute/v1/session-grants:renew": {
+      "post": {
+        "operationId": "renew_session_grant",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenewRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessAnswer"
+                }
+              }
+            },
+            "description": "Whether the session may stay open, with its grant; when not, why.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Renew the grant of a session open on the calling compute.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "compute"
+          ],
+          "object": "itself"
+        }
+      }
+    },
+    "/internal/v1/mcp/activity": {
+      "post": {
+        "operationId": "mcp_write_activity",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ActivityRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityWritten"
+                }
+              }
+            },
+            "description": "How many rows were new.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Writes the platform MCP's records of its tool calls to system.ai.agent_activity.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:platform-mcp",
+            "program:platformd:platform-mcp"
+          ],
+          "object": "checked by the handler: the caller is the platform MCP's program, which serves every workspace; the write takes a row only when the workspace and its principal are the organization's"
         }
       }
     },
@@ -1020,6 +1740,122 @@
             "program:platformd:platform-mcp"
           ],
           "object": "checked by the handler: the principal, client and jti the platform MCP verified hold a live mcp_token_ids row of the workspace"
+        }
+      }
+    },
+    "/internal/v1/notebook-files:authorize": {
+      "post": {
+        "operationId": "authorize_notebook_file",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthorizeNotebookFile"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookFileRead"
+                }
+              }
+            },
+            "description": "Where to read the notebook, for 5 minutes.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "A short-lived URL of one notebook's bytes, for the person whose ticket the relay holds.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:relay",
+            "program:platformd:platform-mcp"
+          ],
+          "object": "checked by the handler: the notebook of the ticket, for the ticket's person"
+        }
+      }
+    },
+    "/internal/v1/notebook-ticket-keys": {
+      "get": {
+        "operationId": "notebook_ticket_keys",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NotebookTicketKeys"
+                }
+              }
+            },
+            "description": "The key that signs, and the next and previous ones if there are any.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The public keys notebook tickets are signed with, as a JSON Web Key Set.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:relay",
+            "program:platformd:platform-mcp"
+          ],
+          "object": "checked by the handler: public keys, the same for every organization"
         }
       }
     }

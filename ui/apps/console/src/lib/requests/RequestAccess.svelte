@@ -46,7 +46,7 @@
   }
 </script>
 
-<section class="ask" aria-labelledby="{id}-t">
+<section class="ask k-measure" aria-labelledby="{id}-t">
   {#if ask.isSuccess}
     <!-- The form and its focused button are gone: the answer takes the focus, which also reads it out. -->
     <svelte:element this={`h${heading}`} id="{id}-t" tabindex="-1" {@attach (node: HTMLElement) => node.focus()}>
@@ -56,7 +56,7 @@
     <p>{m.sentBody({ level: levelWord(ask.variables), name: offer.name })}</p>
   {:else}
     <svelte:element this={`h${heading}`} id="{id}-t" class="title">{m.title({ name: offer.name })}</svelte:element>
-    <p class="muted">{m.ownedBy({ owner: offer.owner, ws })}</p>
+    <p class="muted">{m.ownedBy({ owner: offer.owner })}</p>
     <form class="k-panel stack" onsubmit={submit} novalidate>
       <div class="k-field">
         <label for="{id}-l">{m.ask()}</label>
@@ -100,7 +100,6 @@
   .ask {
     display: grid;
     gap: var(--space-3);
-    max-width: 36rem;
   }
   .title {
     overflow-wrap: anywhere;

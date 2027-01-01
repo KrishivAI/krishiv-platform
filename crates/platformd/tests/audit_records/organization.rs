@@ -27,7 +27,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 35] = [
+const OPERATIONS: [&str; 40] = [
     "add_person",
     "add_team_member",
     "cancel_org_operation",
@@ -40,6 +40,7 @@ const OPERATIONS: [&str; 35] = [
     "deactivate_person",
     "deactivate_service_principal",
     "delete_oidc_provider",
+    "delete_org_mail",
     "delete_service_principal",
     "delete_service_token",
     "delete_team",
@@ -50,13 +51,17 @@ const OPERATIONS: [&str; 35] = [
     "reinvite_person",
     "remove_team_member",
     "reset_person_credentials",
+    "reset_person_second_step",
     "restore_workspace",
     "retry_workspace",
     "revoke_person_sessions",
+    "set_org_mail",
     "set_org_setting",
     "set_organization_quotas",
+    "set_workspace_quota",
     "set_workspace_setting",
     "test_oidc_provider",
+    "test_org_mail",
     "update_oidc_provider",
     "update_organization",
     "update_person",
@@ -70,7 +75,7 @@ const OPERATIONS: [&str; 35] = [
 const WITHOUT_ALLOWED: [&str; 2] = ["cancel_org_operation", "retry_workspace"];
 
 /// No failing call here, and why.
-const WITHOUT_FAILED: [&str; 7] = [
+const WITHOUT_FAILED: [&str; 8] = [
     // `404` for a service principal that is not there; else only an error of ours.
     "deactivate_service_principal",
     // `404` for a token that is not the service principal's; else only an error of ours.
@@ -85,6 +90,8 @@ const WITHOUT_FAILED: [&str; 7] = [
     "revoke_person_sessions",
     // `404` for a provider that is not there; else only an error of ours: a check that does not pass is its answer.
     "test_oidc_provider",
+    // As `test_oidc_provider`: an email that is not sent is its answer.
+    "test_org_mail",
 ];
 
 /// The organization, its identity providers and its workspaces.
@@ -103,6 +110,16 @@ async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
         stale("session.idle_minutes", json!({"value": 30})),
     )
     .await?;
+    // No request may reach this address, so the test email is not sent, and no name is looked up.
+    let mail = || {
+        json!({"host": "127.0.0.1", "port": 587, "encryption": "starttls",
+               "from_address": "krishiv@example.com"})
+    };
+    run.made("set_org_mail", with("", mail())).await?;
+    run.fails("set_org_mail", stale("", mail())).await?;
+    run.made("test_org_mail", to("")).await?;
+    run.fails("delete_org_mail", stale("", Value::Null)).await?;
+    run.made("delete_org_mail", to("")).await?;
     run.made(
         "set_organization_quotas",
         with("", json!({"compute_vcpus": 64})),
@@ -135,27 +152,29 @@ async fn settings(run: &mut Run<'_>, home: &str) -> TestResult {
     run.fails("delete_oidc_provider", stale(&provider, Value::Null))
         .await?;
     run.made("delete_oidc_provider", to(&provider)).await?;
-    let making = run
-        .made("create_workspace", with("", json!({"name": "sales"})))
-        .await?;
-    // The making of a workspace cannot be cancelled.
-    run.fails("cancel_org_operation", to(&text(&making, "id")?))
-        .await?;
-    run.fails("create_workspace", with("", json!({"name": "Sales"})))
-        .await?;
     run.made("update_workspace", with(home, json!({"name": "first"})))
         .await?;
     run.fails("update_workspace", stale(home, json!({"name": "second"})))
         .await?;
     run.fails("retry_workspace", to(home)).await?;
     run.made(
+        "set_workspace_quota",
+        with("personal_storage/default", json!({"limit": 1000})),
+    )
+    .await?;
+    run.fails(
+        "set_workspace_quota",
+        stale("personal_storage/default", json!({"limit": 5})),
+    )
+    .await?;
+    run.made(
         "set_workspace_setting",
-        with("run_code", json!({"value": true})),
+        with("schema.personal_quota_bytes", json!({"value": 1000})),
     )
     .await?;
     run.fails(
         "set_workspace_setting",
-        stale("run_code", json!({"value": false})),
+        stale("schema.personal_quota_bytes", json!({"value": 2000})),
     )
     .await?;
     Ok(())
@@ -187,8 +206,19 @@ async fn people(run: &mut Run<'_>) -> TestResult {
         .bind(run.w.org)
         .execute(&mut *tx)
         .await?;
+    // A reset of the second step needs a password to keep.
+    sqlx::query(
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+         SELECT org_id, gen_random_uuid(), id, 'password', '\\x00' FROM principals \
+         WHERE org_id = $1 AND email_key = 'ben@example.com'",
+    )
+    .bind(run.w.org)
+    .execute(&mut *tx)
+    .await?;
     tx.commit().await?;
     run.fails("reset_person_credentials", to(&caller)).await?;
+    run.fails("reset_person_second_step", to(&caller)).await?;
+    run.made("reset_person_second_step", to(&person)).await?;
     run.made("reset_person_credentials", to(&person)).await?;
     run.made("deactivate_person", with(&person, json!({})))
         .await?;
@@ -270,9 +300,18 @@ async fn last(run: &mut Run<'_>, home: &str) -> TestResult {
     run.fails("delete_workspace", stale(home, Value::Null))
         .await?;
     run.made("delete_workspace", to(home)).await?;
-    // Its old name was free, and another workspace took the one it would come back under.
-    run.fails("restore_workspace", with(home, json!({"name": "sales"})))
-        .await?;
     run.made("restore_workspace", to(home)).await?;
+    // The open build holds one workspace: another is made only while none is live.
+    run.made("delete_workspace", to(home)).await?;
+    let making = run
+        .made("create_workspace", with("", json!({"name": "sales"})))
+        .await?;
+    // The making of a workspace cannot be cancelled.
+    run.fails("cancel_org_operation", to(&text(&making, "id")?))
+        .await?;
+    run.fails("create_workspace", with("", json!({"name": "Sales"})))
+        .await?;
+    // The old one cannot come back beside it.
+    run.fails_with(409, "restore_workspace", to(home)).await?;
     Ok(())
 }

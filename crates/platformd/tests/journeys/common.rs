@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 //! What every journey step shares: an install with an admin, a running `serve`, and requests to it.
 
+use std::collections::BTreeMap;
 use std::error::Error;
 use std::net::SocketAddr;
 use std::ops::RangeInclusive;
@@ -11,10 +12,16 @@ use std::time::{Duration, Instant};
 use axum::body::Body;
 use axum::http::{HeaderMap, HeaderName, Method, Request, StatusCode, header};
 use hyper_util::rt::TokioIo;
-use krishiv_platform_catalog::iceberg::store::{Writer, create_managed_catalog};
+use krishiv_platform_api::limits::RequestLimits;
+use krishiv_platform_catalog::iceberg::store::{
+    SchemaRow, Writer, create_managed_catalog, create_schema,
+};
+use krishiv_platform_catalog::volumes::create::create_workspace_volumes;
+use krishiv_platform_catalog::volumes::hidden::WORKSPACE_SCHEMA;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::EngineArtifact;
 use krishiv_platform_computes::local::LocalConfig;
+use krishiv_platform_identity::authority::ListenerNames;
 use krishiv_platform_identity::secret_ref::EnvOrFile;
 use krishiv_platform_identity::setup::{SetupRequest, redeem};
 use krishiv_platform_identity::token::{self, Expiry, NewRow};
@@ -26,8 +33,11 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{PlatformId as _, VolumeId, WorkspaceId};
 use platformd::compute_loop::{Computes, LocalComputes};
 use platformd::compute_specs::MemberEngine;
+use platformd::managed::StorageRoot;
 use platformd::object_store::ObjectStoreConfig;
+use platformd::programs_tls::ProgramsTlsConfig;
 use platformd::serve::{ServeConfig, ServeError, start};
+use platformd::settings_file::{ComputeSettings, JobSettings, MailSettings};
 use serde_json::{Value, json};
 use tokio::net::TcpStream;
 use tokio::runtime::Handle;
@@ -96,7 +106,9 @@ impl ComputeFiles {
 
 impl Drop for ComputeFiles {
     fn drop(&mut self) {
-        let members = self.members();
+        // The id of a member that ended unrecorded can be another process's by now.
+        let mut members = self.members();
+        members.retain(|pid| runs(*pid));
         for pid in &members {
             signal("-TERM", *pid);
         }
@@ -166,7 +178,10 @@ fn local_computes(
             version: "0.3.1".into(),
             member_id: false,
             catalogs: false,
+            access_check: false,
             statements: false,
+            pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -212,7 +227,20 @@ impl Install {
     ) -> Result<Self, Box<dyn Error>> {
         let engine = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")
             .map_err(|e| format!("KRISHIV_PLATFORM_TEST_ENGINE: {e}"))?;
-        Self::configured(None, Some((engine, ports))).await
+        Self::configured(None, Some((engine, ports)), ComputeSettings::default()).await
+    }
+
+    /// [`Install::start_with_engine`] with an engine binary that is not there: the scheduler starts runs, and no compute
+    /// of theirs starts.
+    pub(crate) async fn start_without_engine(
+        ports: RangeInclusive<u16>,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::configured(
+            None,
+            Some(("/nonexistent/krishiv".to_owned(), ports)),
+            ComputeSettings::default(),
+        )
+        .await
     }
 
     /// [`Install::start`] with an object store. The test's store is on loopback, which serves a console opened on this
@@ -220,12 +248,18 @@ impl Install {
     pub(crate) async fn start_with(
         object_store: Option<ObjectStoreConfig>,
     ) -> Result<Self, Box<dyn Error>> {
-        Self::configured(object_store, None).await
+        Self::configured(object_store, None, ComputeSettings::default()).await
+    }
+
+    /// [`Install::start`] with this `[compute]` section.
+    pub(crate) async fn start_priced(compute: ComputeSettings) -> Result<Self, Box<dyn Error>> {
+        Self::configured(None, None, compute).await
     }
 
     async fn configured(
         object_store: Option<ObjectStoreConfig>,
         engine: Option<(String, RangeInclusive<u16>)>,
+        compute: ComputeSettings,
     ) -> Result<Self, Box<dyn Error>> {
         let origin = if object_store.is_some() {
             "http://localhost:8470"
@@ -277,7 +311,23 @@ impl Install {
             }
             None => (None, None),
         };
+        // The runs' logs lie in it.
+        let storage_root = files
+            .as_ref()
+            .map(|files| StorageRoot::parse(&format!("file://{}/volumes", files.0.display())))
+            .transpose()?;
         let any: SocketAddr = "127.0.0.1:0".parse()?;
+        // The MCP endpoint is served only with the listener a compute's programs use.
+        let programs_tls = files
+            .as_ref()
+            .map(|files| {
+                ListenerNames::parse("platformd-programs").map(|names| ProgramsTlsConfig {
+                    addr: any,
+                    names,
+                    root_file: Some(files.0.join("root.pem")),
+                })
+            })
+            .transpose()?;
         let started = start(&ServeConfig {
             app: db.options(Role::App),
             cross_org: db.options(Role::CrossOrg),
@@ -290,12 +340,22 @@ impl Install {
             forwarded: None,
             console_url: origin.to_owned(),
             programs_socket: None,
+            mcp_spool_dir: None,
             compute_internal: None,
+            programs_tls,
+            router: None,
+            sandboxes: None,
             authority_dir: files.as_ref().map(|files| files.0.join("authority")),
+            root_key: None,
             computes,
-            storage_root: None,
+            storage_root,
             samples_dir: None,
             admission: Admission::default(),
+            backup: platformd::backup::targets::BackupSettings::default(),
+            limits: RequestLimits::default(),
+            jobs: JobSettings::default(),
+            mail: MailSettings::default(),
+            compute,
             egress: Egress::default(),
             oidc_secrets: EnvOrFile::env_only(),
         })
@@ -406,6 +466,48 @@ impl Install {
         ))
     }
 
+    /// Makes the workspace's hidden volumes, as rows (its creation does not make them yet): its runs' logs lie in one.
+    pub(crate) async fn hidden_volumes(&self) -> Step {
+        let writer = Writer {
+            org_id: self.org,
+            workspace_id: self.workspace,
+            principal: self.person,
+        };
+        let mut tx = self.db.store.workspace(self.org, self.workspace).await?;
+        let main = create_managed_catalog(&mut tx, writer, "main").await?;
+        let shown = create_schema(&mut tx, writer, &main, "raw", BTreeMap::new()).await?;
+        let catalog_id: Uuid = sqlx::query_scalar(
+            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, owner_id, created_by) \
+             VALUES ($1, $2, gen_random_uuid(), 'system', 'system', 'system', 'system', $3, $3) RETURNING id",
+        )
+        .bind(self.org)
+        .bind(self.workspace)
+        .bind(self.person)
+        .fetch_one(&mut *tx)
+        .await?;
+        let id: Uuid = sqlx::query_scalar(
+            "INSERT INTO schemas (org_id, workspace_id, id, catalog_id, name, name_key, owner_id, created_by) \
+             VALUES ($1, $2, gen_random_uuid(), $3, $4, $4, $5, $5) RETURNING id",
+        )
+        .bind(self.org)
+        .bind(self.workspace)
+        .bind(catalog_id)
+        .bind(WORKSPACE_SCHEMA)
+        .bind(self.person)
+        .fetch_one(&mut *tx)
+        .await?;
+        let hidden = SchemaRow {
+            id,
+            catalog_id,
+            name: WORKSPACE_SCHEMA.to_owned(),
+            name_key: WORKSPACE_SCHEMA.to_owned(),
+            ..shown
+        };
+        create_workspace_volumes(&mut tx, writer, &hidden).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Stops `serve`.
     pub(crate) async fn stop(mut self) -> Step {
         drop(self.serving.stop.take());
@@ -475,7 +577,8 @@ impl Install {
             .await
     }
 
-    async fn exchange(
+    /// A request with `with` as further headers; a `Host` among them takes the place of `localhost`.
+    pub(crate) async fn exchange(
         &self,
         method: Method,
         path: &str,
@@ -483,13 +586,17 @@ impl Install {
         body: Body,
         with: &[(HeaderName, &str)],
     ) -> Result<Answer, Box<dyn Error>> {
+        let host = with
+            .iter()
+            .find(|(name, _)| *name == header::HOST)
+            .map_or("localhost", |(_, value)| *value);
         let mut request = Request::builder()
             .method(method)
             .uri(path)
-            .header(header::HOST, "localhost")
+            .header(header::HOST, host)
             .header(header::CONTENT_TYPE, content_type)
             .header("Idempotency-Key", Uuid::new_v4().to_string());
-        for (name, value) in with {
+        for (name, value) in with.iter().filter(|(name, _)| *name != header::HOST) {
             request = request.header(name, *value);
         }
         let request = request.body(body)?;
@@ -505,7 +612,9 @@ impl Install {
         let body = if bytes.is_empty() {
             Value::Null
         } else {
-            serde_json::from_slice(&bytes)?
+            // A refusal of the MCP endpoint is plain text.
+            serde_json::from_slice(&bytes)
+                .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
         };
         Ok(Answer {
             status,

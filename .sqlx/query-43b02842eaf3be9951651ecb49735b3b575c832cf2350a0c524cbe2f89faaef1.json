@@ -1,0 +1,29 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT id FROM computes\n         WHERE org_id = $1 AND workspace_id = $2 AND desired_state = 'running' AND deleted_at IS NULL\n           AND workload IS NULL\n         ORDER BY created_at, id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "id",
+        "type_info": "Uuid",
+        "origin": {
+          "Table": {
+            "table": "computes",
+            "name": "id"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "43b02842eaf3be9951651ecb49735b3b575c832cf2350a0c524cbe2f89faaef1"
+}

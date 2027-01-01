@@ -1,6 +1,9 @@
 {
   "title": "[Pröjéçtš ··]",
-  "intro": "[Whát pröjéçtš déplöýéd tö {ws}, öñé röw för éáçh tárgét ýöü máý üšé. ··························]",
+  "listHelp": "[Öñé röw för éáçh tárgét ýöü máý üšé. Öñ šömé tárgétš éáçh péršöñ háš á déplöýméñt öf théîr öwñ: thé röw théñ šhöwš ýöürš. ···············································]",
+  "perPersonHelp": "[Éáçh péršöñ háš théîr öwñ déplöýméñt öf thîš tárgét. Déplöýîñg ît çháñgéš öñlý ýöürš. ································]",
+  "views": "[Pártš öf {target} ·····]",
+  "runAs": "[Jöbš rüñ áš ···]",
   "listLabel": "[Lîšt öf pröjéçtš áñd théîr tárgétš ············]",
   "colTarget": "[Tárgét ·]",
   "colOwner": "[Öwñér ·]",
@@ -27,7 +30,6 @@
   "notFoundTitle": "[Ñö šüçh tárgét ····]",
   "notFoundBody": "[Ît döéš ñöt éxîšt, ör ýöü çáññöt üšé ît. ··············]",
   "backToList": "[Åll pröjéçtš ···]",
-  "headOwner": "[Öwñér: {who} ···]",
   "personRow": "[Yöü áré löökîñg át {who}'š déplöýméñtš öf thîš tárgét. ····················]",
   "personOwn": "[Šhöw ýöürš ··]",
   "notOwn": "[Yöü hávé ñöt déplöýéd thîš tárgét ýét. Éáçh péršöñ háš théîr öwñ. ························]",
@@ -36,7 +38,6 @@
   "inactive": "[{who} îš ñö löñgér áçtîvé: thé rüñš öf théšé jöbš máý fáîl. Déplöý ágáîñ áš šöméöñé whö îš. ···································]",
   "historyTitle": "[Déplöýméñtš ···]",
   "historyLabel": "[Déplöýméñtš öf thîš tárgét, ñéwéšt fîršt ··············]",
-  "historyEmpty": "[Ñö déplöýméñtš ýét. ······]",
   "historyShown": {
     "one": "[{count} déplöýméñt šhöwñ ········]",
     "other": "[{count} déplöýméñtš šhöwñ ········]"
@@ -48,7 +49,6 @@
   "colTook": "[Töök ·]",
   "isCurrent": "[Çürréñt ·]",
   "isRollback": "[Röllbáçk ··]",
-  "peopleTitle": "[Péöplé wîth théîr öwñ déplöýméñt ···········]",
   "peopleLabel": "[Péöplé whö hávé déplöýéd thîš tárgét ·············]",
   "peopleMore": "[Öñlý thé fîršt {shown} péöplé áré lîštéd. ···············]",
   "colPerson": "[Péršöñ ·]",
@@ -62,7 +62,5 @@
   "stateUnknown": "[Üñkñöwñ ·]",
   "crumbJobs": "[Jöbš ·]",
   "notDeployedByYou": "[Yöü hávé ñöt déplöýéd ît ········]",
-  "currentBy": "[Déplöýéd bý {who}, {time} ········]",
-  "currentRunAs": "[Jöbš rüñ áš {who} ·····]",
   "seeDrift": "[Çháñgéš öütšîdé thé pröjéçt ·········]"
 }

@@ -16,18 +16,22 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as em from "#lib/i18n/gen/jobs-edit.ts";
-  import { jobForm, patchOf, type JobFormValues } from "#lib/jobs/form.ts";
-  import JobForm from "#lib/jobs/JobForm.svelte";
+  import * as ep from "#lib/i18n/gen/jobs-edit-page.ts";
+  import type { JobFormValues } from "#lib/jobs/form.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
   import type { Job } from "#lib/jobs/model.ts";
   import { jobQuery } from "#lib/jobs/queries.ts";
+  import { jobForm, patchOf } from "#lib/jobs/saved.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
 
   const ws = $derived(page.params.ws ?? "");
   const name = $derived(page.params.job ?? "");
@@ -93,26 +97,20 @@
   const missing = $derived(job.error instanceof ApiError && job.error.status === 404);
   // The address holds the id: the name shows once the job is read.
   const shown = $derived(base?.name ?? name);
-  const title = $derived(em.editTitle({ name: shown }));
+  const title = $derived(ep.editTitle({ name: shown }));
 </script>
 
-<svelte:head><title>{title} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{title} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{em.crumb()}</a>
-    <span aria-hidden="true">/</span>
-    <a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{shown}</a>
-    <span aria-hidden="true">/</span>
-    <span>{em.editJob()}</span>
-  </nav>
-  <div class="k-page-head">
-    <div>
-      <h1>{missing ? em.notFoundTitle() : title}</h1>
-      {#if base && !isManaged(base)}
-        <p class="sub">{em.editSub({ next: base.current_version + 1, current: base.current_version })}</p>
-      {/if}
-    </div>
-  </div>
+  <PageHead
+    title={missing ? em.notFoundTitle() : title}
+    crumbs={[
+      { href: resolve("/(app)/w/[ws]/jobs", { ws }), label: em.crumb() },
+      { href: resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name }), label: shown },
+    ]}
+    lead={base && !isManaged(base) ? ep.editSub({ next: base.current_version + 1 }) : undefined}
+    help={base && !isManaged(base) ? ep.editRunAs({ who: base.run_as.name ?? base.run_as.id }) : undefined}
+  />
   {#if missing}
     <Empty title={em.notFoundTitle()} body={em.notFoundBody()} icon="search" />
   {:else if job.isError}
@@ -122,28 +120,35 @@
   {:else}
     {@const before = base}
     {#if conflict !== undefined}
-      <p class="k-callout k-callout--warn" role="alert">{em.editConflict({ current: conflict })}</p>
+      <p class="k-callout k-callout--warn" role="alert">{ep.editConflict({ current: conflict })}</p>
     {/if}
     {#if isManaged(before)}
       <p class="k-callout">
         {em.managedNote()}
-        <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{em.managedLink()}</a>
+        <a href={resolve("/(app)/w/[ws]/projects", { ws })}>{ep.managedLink()}</a>
       </p>
     {/if}
-    <fieldset class="jb-readonly" disabled={isManaged(before)}>
-      <JobForm
-        bind:values
-        {ws}
-        editing={true}
-        busy={save.isPending}
-        error={conflict !== undefined || askOpen ? null : save.error}
-        onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
-      >
-        {#snippet cancel()}
-          <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{em.cancelEdit()}</a>
-        {/snippet}
-      </JobForm>
-    </fieldset>
+    <Lazy load={() => import("#lib/jobs/JobForm.svelte")} loading={Loading}>
+      {#snippet children(Form)}
+        {#if values}
+          <!-- Inside Lazy: the Reload button of a form that did not load stays usable for a managed job. -->
+          <fieldset class="jb-readonly" disabled={isManaged(before)}>
+            <Form
+              bind:values
+              {ws}
+              editing={true}
+              busy={save.isPending}
+              error={conflict !== undefined || askOpen ? null : save.error}
+              onsubmit={async () => values && save.mutateAsync({ v: $state.snapshot(values), before })}
+            >
+              {#snippet cancel()}
+                <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: name })}>{em.cancelEdit()}</a>
+              {/snippet}
+            </Form>
+          </fieldset>
+        {/if}
+      {/snippet}
+    </Lazy>
   {/if}
 </div>
 

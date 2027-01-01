@@ -2,109 +2,158 @@
 // Copyright 2026 Krishiv AI
 // Written by `cargo xtask idempotency` from openapi.json and api/openapi.stub.json. Do not edit.
 
+// By method, the paths after `/api/v1/`, one on a line.
+const PATHS = {
+  POST: `
+me/client-consent
+me/credentials/passkey:begin
+me/credentials/passkey:finish
+me/credentials/recovery:regenerate
+me/credentials/totp:begin
+me/credentials/{credential}:rename
+me/device-requests/{user_code}:approve
+me/device-requests/{user_code}:deny
+me/notices/{notice}:dismiss
+me/product-events
+me/sessions:revoke-all
+me/tokens
+org/agents
+org/agents/{agent}/credentials
+org/agents/{agent}:resume
+org/agents/{agent}:suspend
+org/agents/{agent}:transfer
+org/grants
+org/mail:test
+org/oidc-providers
+org/oidc-providers/{provider}:test
+org/operations/{op}:cancel
+org/people
+org/people/{person}/sessions:revoke-all
+org/people/{person}:deactivate
+org/people/{person}:reactivate
+org/people/{person}:reinvite
+org/people/{person}:reset-credentials
+org/people/{person}:reset-second-step
+org/service-principals
+org/service-principals/{service_principal}/tokens
+org/service-principals/{service_principal}/trust-rules
+org/service-principals/{service_principal}:deactivate
+org/service-principals/{service_principal}:reactivate
+org/system/backups
+org/teams
+org/teams/{team}/members
+org/workspaces
+org/workspaces/{ws}:restore
+org/workspaces/{ws}:retry
+w/{ws}/access-requests
+w/{ws}/access-requests/{request}:approve
+w/{ws}/access-requests/{request}:decline
+w/{ws}/access:explain
+w/{ws}/agents
+w/{ws}/alert-rules
+w/{ws}/alerts
+w/{ws}/alerts/{alert}:evaluate
+w/{ws}/backfills/{backfill}:cancel
+w/{ws}/branches
+w/{ws}/budgets
+w/{ws}/catalogs
+w/{ws}/catalogs/{cat}/schemas
+w/{ws}/catalogs/{cat}:purge
+w/{ws}/catalogs/{cat}:undrop
+w/{ws}/compute-policies
+w/{ws}/computes
+w/{ws}/computes/{compute}/report-tokens
+w/{ws}/computes/{compute}/sessions/{session}:close
+w/{ws}/computes/{compute}/statement-tokens
+w/{ws}/computes/{compute}/tokens
+w/{ws}/computes/{compute}:resize
+w/{ws}/computes/{compute}:restart
+w/{ws}/computes/{compute}:start
+w/{ws}/computes/{compute}:stop
+w/{ws}/connections
+w/{ws}/connections/{con}/slots
+w/{ws}/connections/{con}:cdc-script
+w/{ws}/context
+w/{ws}/dashboards
+w/{ws}/dashboards/{dashboard}:restore
+w/{ws}/dashboards/{dashboard}:run
+w/{ws}/external-locations
+w/{ws}/git-copies
+w/{ws}/git-copies/{copy}:abort-merge
+w/{ws}/git-copies/{copy}:checkout
+w/{ws}/git-copies/{copy}:commit
+w/{ws}/git-copies/{copy}:discard
+w/{ws}/git-copies/{copy}:pull
+w/{ws}/git-copies/{copy}:push
+w/{ws}/git-copies/{copy}:resolve
+w/{ws}/git-copies/{copy}:status
+w/{ws}/grants
+w/{ws}/job-definitions/check
+w/{ws}/jobs
+w/{ws}/jobs/{job}:backfill
+w/{ws}/jobs/{job}:pause
+w/{ws}/jobs/{job}:resume
+w/{ws}/jobs/{job}:run
+w/{ws}/members
+w/{ws}/network/allowlist:test
+w/{ws}/notebook-sessions
+w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop
+w/{ws}/notebook-tickets
+w/{ws}/objects/{id}:purge
+w/{ws}/objects/{id}:rename
+w/{ws}/objects/{id}:undrop
+w/{ws}/onboarding:dismiss
+w/{ws}/onboarding:restore
+w/{ws}/operations/{op}:cancel
+w/{ws}/pipelines
+w/{ws}/pipelines/{pipeline}:deploy
+w/{ws}/pipelines/{pipeline}:pause
+w/{ws}/pipelines/{pipeline}:resume
+w/{ws}/pipelines/{pipeline}:resume-deploy
+w/{ws}/pipelines/{pipeline}:run
+w/{ws}/pipelines/{pipeline}:stop
+w/{ws}/pipelines/{pipeline}:undelete
+w/{ws}/pipelines/{pipeline}:validate
+w/{ws}/projects/{project}/targets/{target}/deployments
+w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel
+w/{ws}/projects/{project}/targets/{target}/deployments:plan
+w/{ws}/projects:suffix
+w/{ws}/proposals/{proposal}:accept
+w/{ws}/proposals/{proposal}:reject
+w/{ws}/proposals/{proposal}:withdraw
+w/{ws}/result-shares
+w/{ws}/runs/{run}:cancel
+w/{ws}/runs/{run}:repair
+w/{ws}/runs/{run}:replay
+w/{ws}/samples:install
+w/{ws}/sandboxes/{sandbox}:stop
+w/{ws}/saved-queries
+w/{ws}/saved-queries/{saved_query}:restore
+w/{ws}/schemas/{sch}/volumes
+w/{ws}/schemas/{sch}:purge
+w/{ws}/schemas/{sch}:undrop
+w/{ws}/statements
+w/{ws}/statements/{statement}:cancel
+w/{ws}/storage-credentials
+w/{ws}/table-loads
+w/{ws}/tags
+w/{ws}/tags/{tag}/policies
+w/{ws}/volumes/{vol}/files/{path}:move
+w/{ws}/volumes/{vol}/files/{path}:restore
+w/{ws}/volumes/{vol}/files:abort
+w/{ws}/volumes/{vol}/files:complete
+w/{ws}/volumes/{vol}/files:upload
+w/{ws}/volumes/{vol}:credentials
+w/{ws}/webhooks
+`,
+};
+
 /** The operations that take an `Idempotency-Key`, less those whose request body holds a secret. */
-export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set([
-  "POST /api/v1/me/client-consent",
-  "POST /api/v1/me/credentials/passkey:begin",
-  "POST /api/v1/me/credentials/passkey:finish",
-  "POST /api/v1/me/credentials/recovery:regenerate",
-  "POST /api/v1/me/credentials/totp:begin",
-  "POST /api/v1/me/credentials/{credential}:rename",
-  "POST /api/v1/me/device-requests/{user_code}:approve",
-  "POST /api/v1/me/device-requests/{user_code}:deny",
-  "POST /api/v1/me/product-events",
-  "POST /api/v1/me/sessions:revoke-all",
-  "POST /api/v1/me/tokens",
-  "POST /api/v1/org/agents",
-  "POST /api/v1/org/agents/{agent}/credentials",
-  "POST /api/v1/org/agents/{agent}:resume",
-  "POST /api/v1/org/agents/{agent}:suspend",
-  "POST /api/v1/org/agents/{agent}:transfer",
-  "POST /api/v1/org/grants",
-  "POST /api/v1/org/oidc-providers",
-  "POST /api/v1/org/oidc-providers/{provider}:test",
-  "POST /api/v1/org/operations/{op}:cancel",
-  "POST /api/v1/org/people",
-  "POST /api/v1/org/people/{person}/sessions:revoke-all",
-  "POST /api/v1/org/people/{person}:deactivate",
-  "POST /api/v1/org/people/{person}:reactivate",
-  "POST /api/v1/org/people/{person}:reinvite",
-  "POST /api/v1/org/people/{person}:reset-credentials",
-  "POST /api/v1/org/service-principals",
-  "POST /api/v1/org/service-principals/{service_principal}/tokens",
-  "POST /api/v1/org/service-principals/{service_principal}/trust-rules",
-  "POST /api/v1/org/service-principals/{service_principal}:deactivate",
-  "POST /api/v1/org/service-principals/{service_principal}:reactivate",
-  "POST /api/v1/org/system/backups",
-  "POST /api/v1/org/teams",
-  "POST /api/v1/org/teams/{team}/members",
-  "POST /api/v1/org/workspaces",
-  "POST /api/v1/org/workspaces/{ws}:restore",
-  "POST /api/v1/org/workspaces/{ws}:retry",
-  "POST /api/v1/w/{ws}/access-requests",
-  "POST /api/v1/w/{ws}/access-requests/{request}:approve",
-  "POST /api/v1/w/{ws}/access-requests/{request}:decline",
-  "POST /api/v1/w/{ws}/access:explain",
-  "POST /api/v1/w/{ws}/agents",
-  "POST /api/v1/w/{ws}/alert-rules",
-  "POST /api/v1/w/{ws}/alerts",
-  "POST /api/v1/w/{ws}/alerts/{alert}:evaluate",
-  "POST /api/v1/w/{ws}/branches",
-  "POST /api/v1/w/{ws}/budgets",
-  "POST /api/v1/w/{ws}/catalogs",
-  "POST /api/v1/w/{ws}/catalogs/{cat}/schemas",
-  "POST /api/v1/w/{ws}/catalogs/{cat}:purge",
-  "POST /api/v1/w/{ws}/catalogs/{cat}:undrop",
-  "POST /api/v1/w/{ws}/compute-policies",
-  "POST /api/v1/w/{ws}/computes",
-  "POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}:close",
-  "POST /api/v1/w/{ws}/computes/{compute}/statement-tokens",
-  "POST /api/v1/w/{ws}/computes/{compute}/tokens",
-  "POST /api/v1/w/{ws}/computes/{compute}:resize",
-  "POST /api/v1/w/{ws}/computes/{compute}:restart",
-  "POST /api/v1/w/{ws}/computes/{compute}:start",
-  "POST /api/v1/w/{ws}/computes/{compute}:stop",
-  "POST /api/v1/w/{ws}/connections",
-  "POST /api/v1/w/{ws}/context",
-  "POST /api/v1/w/{ws}/dashboards",
-  "POST /api/v1/w/{ws}/dashboards/{dashboard}:restore",
-  "POST /api/v1/w/{ws}/dashboards/{dashboard}:run",
-  "POST /api/v1/w/{ws}/grants",
-  "POST /api/v1/w/{ws}/jobs",
-  "POST /api/v1/w/{ws}/jobs/{job}:backfill",
-  "POST /api/v1/w/{ws}/jobs/{job}:pause",
-  "POST /api/v1/w/{ws}/jobs/{job}:resume",
-  "POST /api/v1/w/{ws}/jobs/{job}:run",
-  "POST /api/v1/w/{ws}/members",
-  "POST /api/v1/w/{ws}/notebook-sessions",
-  "POST /api/v1/w/{ws}/notebook-sessions/{session}/kernels/{kernel}:stop",
-  "POST /api/v1/w/{ws}/notebook-tickets",
-  "POST /api/v1/w/{ws}/objects/{id}:purge",
-  "POST /api/v1/w/{ws}/objects/{id}:rename",
-  "POST /api/v1/w/{ws}/objects/{id}:undrop",
-  "POST /api/v1/w/{ws}/operations/{op}:cancel",
-  "POST /api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan",
-  "POST /api/v1/w/{ws}/projects:suffix",
-  "POST /api/v1/w/{ws}/proposals/{proposal}:accept",
-  "POST /api/v1/w/{ws}/proposals/{proposal}:reject",
-  "POST /api/v1/w/{ws}/proposals/{proposal}:withdraw",
-  "POST /api/v1/w/{ws}/runs/{run}:cancel",
-  "POST /api/v1/w/{ws}/runs/{run}:repair",
-  "POST /api/v1/w/{ws}/runs/{run}:replay",
-  "POST /api/v1/w/{ws}/samples:install",
-  "POST /api/v1/w/{ws}/saved-queries",
-  "POST /api/v1/w/{ws}/saved-queries/{saved_query}:restore",
-  "POST /api/v1/w/{ws}/schemas/{sch}:purge",
-  "POST /api/v1/w/{ws}/schemas/{sch}:undrop",
-  "POST /api/v1/w/{ws}/statements",
-  "POST /api/v1/w/{ws}/statements/{statement}:cancel",
-  "POST /api/v1/w/{ws}/table-loads",
-  "POST /api/v1/w/{ws}/tags",
-  "POST /api/v1/w/{ws}/tags/{tag}/policies",
-  "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:move",
-  "POST /api/v1/w/{ws}/volumes/{vol}/files/{path}:restore",
-  "POST /api/v1/w/{ws}/volumes/{vol}/files:abort",
-  "POST /api/v1/w/{ws}/volumes/{vol}/files:complete",
-  "POST /api/v1/w/{ws}/volumes/{vol}/files:upload",
-  "POST /api/v1/w/{ws}/webhooks",
-]);
+export const IDEMPOTENT_OPERATIONS: ReadonlySet<string> = new Set(
+  Object.entries(PATHS).flatMap(([method, paths]) =>
+    paths
+      .trim()
+      .split("\n")
+      .map((path) => `${method} /api/v1/${path}`),
+  ),
+);

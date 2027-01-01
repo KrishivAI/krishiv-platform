@@ -70,7 +70,7 @@ fn held_by() -> String {
         "(SELECT o.id FROM runs o \
           WHERE r.overlap_outcome = 'queued' AND r.state IN ('queued', 'waiting') \
             AND o.org_id = r.org_id AND o.workspace_id = r.workspace_id AND o.job_id = r.job_id \
-            AND o.state IN {ACTIVE} AND (o.queued_at, o.id) < (r.queued_at, r.id) \
+            AND o.trigger_kind <> 'backfill' AND o.state IN {ACTIVE} AND (o.queued_at, o.id) < (r.queued_at, r.id) \
           ORDER BY o.queued_at, o.id LIMIT 1)"
     )
 }
@@ -430,7 +430,7 @@ impl Dispatch<'_> {
         let ready = lock_attempts(&mut tx, holder, &runs, now).await?;
         let mut running: i64 =
             sqlx::query_scalar(
-                "SELECT count(*) FROM task_attempts WHERE org_id = $1 AND workspace_id = $2 AND state = 'running'",
+                "SELECT count(*) FROM task_attempts WHERE org_id = $1 AND workspace_id = $2 AND state = 'running' AND task_kind NOT IN ('run_job', 'pipeline_refresh')",
             )
             .bind(holder.org_id)
             .bind(holder.workspace_id)
@@ -469,7 +469,9 @@ impl Dispatch<'_> {
                 wait(&mut tx, holder, key, run, WaitReason::Overlap, &by).await?;
                 continue;
             }
-            if running >= self.workspace_running {
+            // The tasks of the run that a `run_job` task waits for count themselves.
+            let counts = !kind.only_waits();
+            if counts && running >= self.workspace_running {
                 made.capped = true;
                 let reason = WaitReason::Concurrency;
                 wait(&mut tx, holder, key, run, reason, WORKSPACE_CAP).await?;
@@ -504,7 +506,7 @@ impl Dispatch<'_> {
             let (claim, waited) = lease(&mut tx, self.copy, claim).await?;
             made.claimed.push(claim);
             made.waited.push(waited);
-            running += 1;
+            running += i64::from(counts);
         }
         tx.commit().await?;
         Ok(made)
@@ -679,7 +681,8 @@ async fn lease(
     claim: Claim,
 ) -> Result<(Claim, Duration), StoreError> {
     let key = &claim.attempt;
-    // An attempt written with its run was due when the run was: at its fire time, when it has one.
+    // An attempt written with its run was due when the run was: at its fire time, when it has one. A backfill
+    // run's fire time is the start of its step, not when it was due.
     let row = sqlx::query(
         "UPDATE task_attempts SET state = $5, wait_reason = NULL, lease_owner = $6, lease_epoch = lease_epoch + 1, \
                                   lease_expires_at = clock_timestamp() + make_interval(secs => $7), \
@@ -688,7 +691,8 @@ async fn lease(
            AND attempt = $4 \
          RETURNING lease_epoch, (SELECT extract(epoch FROM clock_timestamp() - \
                 CASE WHEN task_attempts.repair_pass = 0 AND task_attempts.attempt = 1 \
-                          AND task_attempts.not_before = r.queued_at THEN coalesce(r.fire_time, r.queued_at) \
+                          AND task_attempts.not_before = r.queued_at AND r.trigger_kind <> 'backfill' \
+                     THEN coalesce(r.fire_time, r.queued_at) \
                      ELSE coalesce(task_attempts.not_before, r.queued_at) END)::float8 \
             FROM runs r WHERE r.org_id = task_attempts.org_id AND r.workspace_id = task_attempts.workspace_id \
                           AND r.id = task_attempts.run_id) AS waited",

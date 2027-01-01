@@ -30,18 +30,25 @@ dbg_macro = "deny"
 todo = "deny"
 
 # Every dependency is declared here, `default-features = false`. The engine
-# comes in as one pinned git revision, added with the first crate that needs
-# it, together with the `engine-pins` check that will refuse a second one.
+# is not a dependency: `engine-version.toml` pins the released binary that the
+# platform starts, and nightly's `real-engine` job tests against that one.
 [workspace.dependencies]
+# The one cipher of the secrets' store (krishiv-platform-secrets).
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc", "zeroize"] }
+# Encrypts a backup on its way out (the age format, streaming). Without its default `legacy` feature the only key type
+# is the hybrid of ML-KEM-768 and X25519; no ring, no openssl.
+age = { version = "=0.13.0", default-features = false }
 # Password hashing: argon2id, OWASP minimum read 2026-11-30. Result pages of the statement path: Arrow IPC
 # from the member's Spark Connect, read into JSON rows. At the engine's Arrow major (krishiv-engine's
 # workspace).
 arrow-array = { version = "60.2.0", default-features = false }
 arrow-ipc = { version = "60.2.0", default-features = false }
 arrow-schema = { version = "60.2.0", default-features = false }
+# A result downloaded as a file (`GET …/statements/{id}/result?download=parquet`).
+parquet = { version = "60.2.0", default-features = false, features = ["arrow", "snap"] }
 argon2 = { version = "0.6.0", default-features = false, features = ["alloc", "getrandom", "password-hash"] }
 axum = { version = "0.8.9", default-features = false }
-base64 = { version = "0.22.1", default-features = false, features = ["alloc"] }
+base64 = { version = "0.23.1", default-features = false, features = ["alloc"] }
 bollard = { version = "0.22.0", default-features = false, features = ["pipe"] }
 getrandom = { version = "0.4.3", default-features = false }
 http-body = { version = "1.0", default-features = false }
@@ -51,6 +58,18 @@ http-body-util = { version = "0.1.5", default-features = false }
 # webpki roots; all were in the lock through axum, sqlx and tonic.
 hyper = { version = "1.13", default-features = false }
 hyper-util = { version = "0.1.21", default-features = false }
+# The mail sender (krishiv-platform-mail): the SMTP exchange over a connection the outbound check opened; the crate writes
+# the message itself, so the `builder` feature and its four dependencies stay out.
+# rustls over aws-lc-rs: never `ring`, `rustls-tls` or `tokio1-rustls-tls` (ring), and never `tracing`, which logs every
+# line written, the AUTH line and the message with its sign-in link among them.
+lettre = { version = "0.11.27", default-features = false, features = [
+  "aws-lc-rs",
+  "smtp-transport",
+  "tokio1",
+  "tokio1-rustls",
+  "webpki-roots",
+] }
+log = { version = "0.4", default-features = false }
 tokio-rustls = { version = "0.26.6", default-features = false }
 webpki-roots = { version = "1.0.12", default-features = false }
 # The names in a certificate that rustls has already checked; the version rustls itself uses.
@@ -58,6 +77,7 @@ webpki = { package = "rustls-webpki", version = "0.103.17", default-features = f
 # The same roots as whole certificates: what the sandbox agent writes into a trust bundle for user code.
 webpki-root-certs = { version = "1.0.12", default-features = false }
 bytes = { version = "1.12", default-features = false }
+cel = { version = "0.16.1", default-features = false }
 # JWS verification of an ID token: RS256 and ES256, no jsonwebtoken, no ring; already in the lock via rustls.
 aws-lc-rs = { version = "1.19", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 # `tzdb-bundle-always`: a result page shows a timestamp in its IANA zone even in an image without zoneinfo
@@ -68,30 +88,30 @@ jiff = { version = "0.2.38", default-features = false, features = [
   "tzdb-bundle-always",
   "tzdb-zoneinfo",
 ] }
-# The kubernetes backend and operator only (rustls with aws-lc, no ring).
+# The kubernetes backend only (rustls with aws-lc, no ring).
 # k8s-openapi at the earliest Kubernetes it supports (1.33).
 k8s-openapi = { version = "0.29.0", default-features = false, features = ["std", "v1_33", "schemars"] }
 kube = { version = "5.3.0", default-features = false, features = [
   "client",
   "rustls-tls",
   "aws-lc-rs",
-  "runtime",
   "derive",
 ] }
-# `krishiv-operator fetch`, and tar also in the `docker` sandbox backend (walls in xtask/layers.toml): exact pins. ruzstd is
-# pure Rust (no C zstd); tar without xattr.
-ruzstd = { version = "=0.9.1", default-features = false, features = ["std"] }
+# The `docker` sandbox backend only (wall in xtask/layers.toml): an exact pin, without xattr.
 tar = { version = "=0.4.47", default-features = false }
 krishiv-notebook-format = { path = "crates/krishiv-notebook-format" }
 krishiv-platform-agent = { path = "crates/krishiv-platform-agent" }
 krishiv-platform-access = { path = "crates/krishiv-platform-access" }
 krishiv-platform-api = { path = "crates/krishiv-platform-api" }
 krishiv-platform-http = { path = "crates/krishiv-platform-http" }
+krishiv-platform-mail = { path = "crates/krishiv-platform-mail" }
 krishiv-platform-outbound = { path = "crates/krishiv-platform-outbound" }
 krishiv-platform-ext = { path = "crates/krishiv-platform-ext" }
 krishiv-platform-ext-tests = { path = "crates/krishiv-platform-ext-tests" }
 krishiv-platform-backend-common = { path = "crates/krishiv-platform-backend-common" }
 krishiv-platform-catalog = { path = "crates/krishiv-platform-catalog" }
+krishiv-platform-cdc-setup = { path = "crates/krishiv-platform-cdc-setup" }
+krishiv-platform-backup = { path = "crates/krishiv-platform-backup" }
 krishiv-platform-collector = { path = "crates/krishiv-platform-collector" }
 krishiv-platform-compute-backend = { path = "crates/krishiv-platform-compute-backend" }
 krishiv-platform-logring = { path = "crates/krishiv-platform-logring" }
@@ -101,13 +121,17 @@ krishiv-platform-computes = { path = "crates/krishiv-platform-computes" }
 krishiv-platform-cost = { path = "crates/krishiv-platform-cost" }
 krishiv-platform-egress = { path = "crates/krishiv-platform-egress" }
 krishiv-platform-engine-client = { path = "crates/krishiv-platform-engine-client" }
+krishiv-platform-external-postgres = { path = "crates/krishiv-platform-external-postgres" }
 krishiv-platform-identity = { path = "crates/krishiv-platform-identity" }
 krishiv-platform-jobs = { path = "crates/krishiv-platform-jobs" }
+krishiv-platform-loads = { path = "crates/krishiv-platform-loads" }
 krishiv-platform-kernel-relay = { path = "crates/krishiv-platform-kernel-relay" }
 krishiv-platform-mcp = { path = "crates/krishiv-platform-mcp" }
 krishiv-platform-mcp-vocabulary = { path = "crates/krishiv-platform-mcp-vocabulary" }
 krishiv-platform-dashboards = { path = "crates/krishiv-platform-dashboards" }
+krishiv-platform-git = { path = "crates/krishiv-platform-git" }
 krishiv-platform-notebooks = { path = "crates/krishiv-platform-notebooks" }
+krishiv-platform-pipelines = { path = "crates/krishiv-platform-pipelines" }
 krishiv-platform-projects = { path = "crates/krishiv-platform-projects" }
 krishiv-platform-records = { path = "crates/krishiv-platform-records" }
 krishiv-platform-secrets = { path = "crates/krishiv-platform-secrets" }
@@ -120,6 +144,7 @@ krishiv-platform-store = { path = "crates/krishiv-platform-store" }
 krishiv-platform-telemetry = { path = "crates/krishiv-platform-telemetry" }
 krishiv-platform-tenancy = { path = "crates/krishiv-platform-tenancy" }
 krishiv-platform-testkit = { path = "crates/krishiv-platform-testkit" }
+krishiv-router = { path = "crates/krishiv-router" }
 krishiv-platform-types = { path = "crates/krishiv-platform-types" }
 krishiv-sandbox-protocol = { path = "crates/krishiv-sandbox-protocol" }
 krishiv-sandboxd = { path = "crates/krishiv-sandboxd" }
@@ -149,6 +174,9 @@ sqlx = { version = "0.9.1", default-features = false, features = [
 ] }
 thiserror = { version = "2.0", default-features = false }
 tokio = { version = "1.53", default-features = false }
+# The customer's Postgres, never ours (that is sqlx): only krishiv-platform-external-postgres may depend on it
+# (xtask/layers.toml), which puts a guard in front of it. Without `runtime` the driver cannot open a socket itself.
+tokio-postgres = { version = "0.7.19", default-features = false }
 tower = { version = "0.5.3", default-features = false }
 # The one name fold (`krishiv-platform-types::names`, NFC on both sides of the lower case).
 unicode-normalization = { version = "0.1.26", default-features = false, features = ["std"] }
@@ -159,11 +187,11 @@ tracing-subscriber = { version = "0.3.23", default-features = false, features = 
 uuid = { version = "1.28", default-features = false }
 # Passkeys (ID1-2): no ring, no OpenSSL in its tree. The challenge state is kept in Postgres between begin and
 # finish, which needs `danger-allow-state-serialisation` (the state is never sent to the client); `conditional-ui`
-# is the passkey-alone sign-in (discoverable credentials, no address typed). Pinned exactly: a move off 0.6.2
+# is the passkey-alone sign-in (discoverable credentials, no address typed). Pinned exactly: a move off 0.6.3
 # needs a read of both serialised forms we store (the ceremony states in `passkey_ceremonies.state` and `Passkey`
 # in `credentials.secret`, whose `cred.counter` the second step reads) and of the `residentKey` the registration
 # options ask for (identity's `credential/passkey.rs` overrides it).
-webauthn-rs = { version = "=0.6.2", default-features = false, features = [
+webauthn-rs = { version = "=0.6.3", default-features = false, features = [
   "conditional-ui",
   "danger-allow-state-serialisation",
 ] }
@@ -184,7 +212,7 @@ flate2 = { version = "1.1", default-features = false, features = ["rust_backend"
 utoipa = { version = "6.0", default-features = false, features = ["macros"] }
 socket2 = { version = "0.6.5", default-features = false }
 serde = { version = "1.0.229", default-features = false, features = ["std", "derive"] }
-# JSON Schema of the KrishivCompute CRD (TA2.6), the version kube derives against.
+# JSON Schema of the KrishivCluster type, the version kube derives against.
 schemars = { version = "1.2.3", default-features = false, features = ["derive", "std"] }
 serde_json = { version = "1.0.154", default-features = false, features = ["std"] }
 # Test-only scratch directories (unique names; 0700 set by the caller), never std::env::temp_dir() names (semgrep temp-dir).
@@ -200,13 +228,15 @@ rustix = { version = "1.1", default-features = false, features = [
   "thread",
 ] }
 sha2 = { version = "0.11", default-features = false }
+# The YAML of a pipeline's project file.
+serde-saphyr = { version = "2.2.0", default-features = false, features = ["deserialize"] }
 # query.state's subject id is a UUIDv5 (`uuid::Builder::from_sha1_bytes`): the RustCrypto hash already in the lock, not
 # uuid's `v5` feature (a second SHA-1 crate).
 sha1 = { version = "0.11", default-features = false }
 # Wipes key material on drop (already in the tree through p256).
 zeroize = { version = "1.9", default-features = false, features = ["alloc"] }
 hmac = { version = "0.13", default-features = false }
-toml = { version = "0.9", default-features = false, features = ["std", "parse", "serde"] }
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
 # The statement path's Spark Connect client (krishiv-platform-engine-client; the engine's pins): gRPC over rustls
 # with aws-lc-rs, hand-written prost messages and codec (no prost derive, no tonic-prost: both pull anyhow).
 http = { version = "1.4", default-features = false }

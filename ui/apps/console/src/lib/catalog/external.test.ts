@@ -2,54 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "#lib/api/client.ts";
-import {
-  catalogNameOk,
-  connectionBody,
-  connectionProblems,
-  needsCompute,
-  schemaNames,
-  testConnection,
-  type ConnectionForm,
-} from "./external.ts";
-
-const GOOD: ConnectionForm = {
-  name: " crm_pg ",
-  host: "db.example.com",
-  port: "5432",
-  database: "app",
-  user: "reader",
-  secret: "main.app.crm_pw",
-};
-
-describe("the connection form", () => {
-  it("accepts a whole form and sends it trimmed, the password as a secret's name", () => {
-    expect(connectionProblems(GOOD)).toEqual([]);
-    expect(connectionBody(GOOD)).toEqual({
-      name: "crm_pg",
-      kind: "postgres",
-      options: { host: "db.example.com", port: 5432, database: "app", user: "reader" },
-      secret_ref: "main.app.crm_pw",
-    });
-  });
-
-  it("names each field that is missing, in the form's order", () => {
-    const empty = { name: "", host: " ", port: "", database: "", user: "", secret: "" };
-    expect(connectionProblems(empty)).toEqual(["name", "host", "port", "database", "user", "secret"]);
-  });
-
-  it.each(["postgres://u:pw@db.example.com/app", "u@db.example.com", "db.example.com:5432", "db example", "db?x=1"])(
-    "refuses %s as a host: it may hold a password, or a port of its own",
-    (host) => expect(connectionProblems({ ...GOOD, host })).toEqual(["host"]),
-  );
-
-  it.each(["10.0.0.4", "::1", "2001:db8::4"])("takes %s as a host", (host) =>
-    expect(connectionProblems({ ...GOOD, host })).toEqual([]),
-  );
-
-  it.each(["0", "65536", "54x", "-1", "5432.5"])("refuses port %s", (port) =>
-    expect(connectionProblems({ ...GOOD, port })).toEqual(["port"]),
-  );
-});
+import { catalogNameOk, nameTaken, needsCompute, schemaNames, testConnection } from "./external.ts";
 
 it("reads schema names between commas, each once, none empty", () => {
   expect(schemaNames(" public, sales,,public ,")).toEqual(["public", "sales"]);
@@ -67,6 +20,15 @@ it("offers a compute only when the server says none answered", () => {
   expect(needsCompute(error(409, "not_ready"))).toBe(true);
   expect(needsCompute(error(409, "conflict"))).toBe(false);
   expect(needsCompute(new Error("not_ready"))).toBe(false);
+});
+
+it("says a name is taken only for that refusal", () => {
+  const error = (status: number, code: string) =>
+    new ApiError(status, { code, message: code, support_id: "s" } as never);
+  expect(nameTaken(error(409, "conflict"))).toBe(true);
+  expect(nameTaken(error(409, "not_ready"))).toBe(false);
+  expect(nameTaken(error(400, "conflict"))).toBe(false);
+  expect(nameTaken(null)).toBe(false);
 });
 
 describe("waiting for a test", () => {

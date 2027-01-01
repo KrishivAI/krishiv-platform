@@ -522,11 +522,7 @@ pub(crate) async fn member_of(
     let name: Option<(String,)> = sqlx::query_as(
         "SELECT w.name FROM workspaces w JOIN principals p ON p.org_id = w.org_id \
          WHERE w.org_id = $1 AND w.id = $2 AND w.deleted_at IS NULL AND p.id = $3 AND p.state = 'active' \
-         AND EXISTS (SELECT 1 FROM workspace_members m WHERE m.org_id = w.org_id AND m.workspace_id = w.id \
-           AND (m.principal_id = p.id OR EXISTS (SELECT 1 FROM team_members t \
-             JOIN principals tm ON tm.org_id = t.org_id AND tm.id = t.team_id \
-             WHERE t.org_id = p.org_id AND t.team_id = m.principal_id AND t.principal_id = p.id \
-             AND tm.state = 'active')))",
+         AND EXISTS (SELECT 1 FROM workspace_memberships_of(w.id, p.id))",
     )
     .bind(org_id)
     .bind(workspace.as_uuid())

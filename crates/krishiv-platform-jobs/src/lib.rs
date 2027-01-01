@@ -11,25 +11,42 @@
 //! the journey tests, `#[ignore]` until their step lands.
 
 pub mod api;
+pub mod backfill;
+pub mod charge;
+pub mod check;
+pub mod condition;
+mod cost;
 pub mod cron;
 pub mod definition;
 pub mod dispatch;
+mod errors;
 pub mod executor;
+pub mod feed;
 pub mod fires;
+pub mod granted;
 mod held;
+pub mod ingest_loads;
 pub mod jobs;
+pub mod logs;
 pub mod loops;
+pub mod managed;
 mod metrics;
 pub mod model;
+mod new_run;
 pub mod outcome;
-pub mod python_task;
+pub mod output;
+pub mod outside_task;
 pub mod reaper;
 mod record;
 pub mod repair;
+pub mod run_job_task;
+pub mod run_tasks;
 pub mod runs;
+pub mod sandbox_task;
 pub mod scheduler;
 pub mod sql_task;
 pub mod sweeper;
+pub mod task_log;
 pub mod trigger;
 
 use krishiv_platform_store::owned::OwnedKind;
@@ -51,7 +68,11 @@ use krishiv_platform_api::{ApiRouter, MountError, RouteEntry};
 pub fn entries() -> Vec<&'static RouteEntry> {
     let mut entries = jobs::job_entries();
     entries.extend(runs::run_entries());
+    entries.extend(run_tasks::run_tasks_entries());
+    entries.extend(check::check_entries());
     entries.extend(fires::fire_entries());
+    entries.extend(backfill::backfill_entries());
+    entries.extend(logs::log_entries());
     entries
 }
 
@@ -59,11 +80,19 @@ pub fn entries() -> Vec<&'static RouteEntry> {
 ///
 /// # Errors
 /// [`MountError`] as [`ApiRouter::mount`].
-pub fn mount<S>(router: ApiRouter<S>, jobs: &jobs::Jobs) -> Result<ApiRouter<S>, MountError>
+pub fn mount<S>(
+    router: ApiRouter<S>,
+    jobs: &jobs::Jobs,
+    logs: &logs::RunLogs,
+) -> Result<ApiRouter<S>, MountError>
 where
     S: Clone + Send + Sync + 'static,
 {
     let router = jobs::mount_jobs(router, jobs)?;
     let router = runs::mount_runs(router, jobs)?;
-    fires::mount_fires(router, jobs)
+    let router = run_tasks::mount_run_tasks(router, jobs)?;
+    let router = check::mount_check(router)?;
+    let router = fires::mount_fires(router, jobs)?;
+    let router = backfill::mount_backfills(router, jobs)?;
+    logs::mount_logs(router, logs)
 }

@@ -3,8 +3,8 @@
 // The organization's agents: the list, making one, its owner, suspending and resuming, its credentials.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { nextPoll, runningClock, NOW, stubApi, type Overrides } from "./stubs";
-import { AGENTS, CREDENTIALS, LOADER, MADE_SECRET, SALES, TRIAGE } from "./stubs-agents";
+import { nextPoll, runningClock, NOW, stubApi, WORKSPACE, type Overrides } from "./stubs";
+import { AGENTS, CREDENTIALS, LOADER, MADE, MADE_SECRET, SALES, TRIAGE } from "./stubs-agents";
 import { fitsEverywhere } from "./widths";
 
 const LIST = "/api/v1/org/agents";
@@ -28,55 +28,38 @@ const refused = (status: number, errorClass: string, message = "refused") => ({
   status,
   json: { error: { code: "conflict", class: errorClass, message, support_id: "stub-409" } },
 });
-const rows = (page: Page) => page.getByRole("region", { name: "Agents" }).locator("tbody tr");
+/** The window of a new service account, for an AI agent. */
+async function newAgent(page: Page) {
+  await page.getByRole("button", { name: "New" }).click();
+  const dialog = page.getByRole("dialog", { name: "New service account" });
+  await dialog.getByRole("radio", { name: "An AI agent" }).check();
+  return dialog;
+}
 
-test("the list says who answers for each agent and what it is for, and opens one", async ({ page }) => {
-  await open(page, "/org/agents");
-  await expect(page.getByText("3 agents in the organization.")).toBeVisible();
-  await expect(rows(page)).toHaveCount(3);
-  const triage = rows(page).filter({ hasText: "ticket-triage" });
-  await expect(triage).toContainText("analytics");
-  await expect(triage).toContainText("Sorts support tickets by product");
-  await expect(triage).toContainText("Suspended");
-  await page.getByRole("link", { name: "sales-helper" }).click();
-  await expect(page.getByRole("heading", { level: 1 })).toHaveText("sales-helper");
-});
-
-test("search and state work together, and one press clears both", async ({ page }) => {
-  await open(page, "/org/agents");
-  await page.getByRole("searchbox", { name: "Find an agent" }).fill("DATA-ENG");
-  await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page)).toContainText("loader");
-  await page.getByRole("button", { name: /^Suspended/ }).click();
-  await expect(page.getByText("No agent matches.")).toBeVisible();
-  await page.getByRole("button", { name: "Clear the filters" }).click();
-  await expect(rows(page)).toHaveCount(3);
-});
-
-test("an organization without agents says so; a person who may not see them is told", async ({ page }) => {
-  const overrides: Overrides = { [`GET ${LIST}`]: { json: { items: [], next_page_token: null } } };
-  await open(page, "/org/agents", overrides);
-  await expect(page.getByText("No agents yet")).toBeVisible();
-  overrides[`GET ${LIST}`] = { status: 403, json: ERROR("forbidden") };
-  await page.reload();
-  await expect(page.getByText("Only organization admins manage agents")).toBeVisible();
-  await expect(page.getByRole("button", { name: "New agent" })).toHaveCount(0);
-});
+/** Presses `action` in the "More actions" menu of `name`. */
+async function choose(page: Page, name: string, action: string) {
+  await page.getByRole("button", { name: `More actions: ${name}` }).click();
+  await page.getByRole("menuitem", { name: action, exact: true }).click();
+}
 
 test("a new agent needs a name, an owner and a purpose; it is made once and opened", async ({ page }) => {
-  const stubs = await open(page, "/org/agents");
-  await page.getByRole("button", { name: "New agent" }).click();
-  await page.getByRole("button", { name: "Make agent" }).click();
-  await expect(page.getByText("Give the agent a name.")).toBeVisible();
-  await expect(page.getByText("Pick the person or team that answers for the agent.")).toBeVisible();
-  await expect(page.getByText("Say what the agent is for.")).toBeVisible();
-  await expect(page.getByRole("textbox", { name: "Name" })).toBeFocused();
+  const stubs = await open(page, "/org/service-principals", {
+    [`GET ${LIST}/${MADE}`]: { json: { ...AGENTS[0], id: MADE, name: "forecaster" } },
+    [`GET ${LIST}/${MADE}/credentials`]: { json: { items: [] } },
+  });
+  const dialog = await newAgent(page);
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByText("Enter a name.")).toBeVisible();
+  await expect(dialog.getByText("Pick the person or team that answers for the agent.")).toBeVisible();
+  await expect(dialog.getByText("Say what the agent is for.")).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Name" })).toBeFocused();
+  await fitsEverywhere(page, dialog, { modal: true });
   expect(sentTo(stubs, "POST", LIST)).toHaveLength(0);
 
-  await page.getByRole("textbox", { name: "Name" }).fill(" forecaster ");
-  await page.getByRole("combobox", { name: "Owner" }).selectOption({ label: "data-eng" });
-  await page.getByRole("textbox", { name: "Purpose" }).fill("Forecasts demand");
-  await page.getByRole("button", { name: "Make agent" }).click();
+  await dialog.getByRole("textbox", { name: "Name" }).fill(" forecaster ");
+  await dialog.getByRole("combobox", { name: "Owner" }).selectOption({ label: "data-eng" });
+  await dialog.getByRole("textbox", { name: "Purpose" }).fill("Forecasts demand");
+  await dialog.getByRole("button", { name: "Create" }).click();
   await expect(page).toHaveURL(/\/org\/agents\/sp_/);
   await expect(page.getByRole("heading", { name: "forecaster", level: 1 })).toBeVisible();
   const sent = sentTo(stubs, "POST", LIST);
@@ -90,19 +73,19 @@ test("a new agent needs a name, an owner and a purpose; it is made once and open
 });
 
 test("a name that is taken keeps what was typed", async ({ page }) => {
-  await open(page, "/org/agents", { [`POST ${LIST}`]: refused(409, "KRISHIV_AGENT_NAME_TAKEN") });
-  await page.getByRole("button", { name: "New agent" }).click();
-  await page.getByRole("textbox", { name: "Name" }).fill("loader");
-  await page.getByRole("combobox", { name: "Owner" }).selectOption({ label: "Priya Shah" });
-  await page.getByRole("textbox", { name: "Purpose" }).fill("Loads");
-  await page.getByRole("button", { name: "Make agent" }).click();
-  await expect(page.getByRole("alert")).toContainText("There is already an agent named loader. Pick another name.");
-  await expect(page.getByRole("textbox", { name: "Purpose" })).toHaveValue("Loads");
+  await open(page, "/org/service-principals", { [`POST ${LIST}`]: refused(409, "KRISHIV_AGENT_NAME_TAKEN") });
+  const dialog = await newAgent(page);
+  await dialog.getByRole("textbox", { name: "Name" }).fill("loader");
+  await dialog.getByRole("combobox", { name: "Owner" }).selectOption({ label: "Priya Shah" });
+  await dialog.getByRole("textbox", { name: "Purpose" }).fill("Loads");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByText("Another service account has this name. Choose another one.")).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Purpose" })).toHaveValue("Loads");
 });
 
 test("a change sends the version read and only the purpose and the software", async ({ page }) => {
   const stubs = await open(page, PAGE);
-  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("button", { name: "Change what it does" }).click();
   await expect(page.getByRole("textbox", { name: "Purpose" })).toHaveValue(SALES_AGENT?.purpose ?? "");
   await page.getByRole("textbox", { name: "Purpose" }).fill("Answers questions about returns");
   await page.getByRole("button", { name: "Save" }).click();
@@ -119,7 +102,7 @@ test("a change over another's shows what it is now, keeps what was typed and sav
   const key = `PATCH ${LIST}/${SALES}`;
   const overrides: Overrides = { [key]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, PAGE, overrides);
-  await page.getByRole("button", { name: "Change", exact: true }).click();
+  await page.getByRole("button", { name: "Change what it does" }).click();
   await page.getByRole("textbox", { name: "Purpose" }).fill("Mine");
   overrides[`GET ${LIST}/${SALES}`] = { json: { ...SALES_AGENT, purpose: "Theirs", version: 9 } };
   await page.getByRole("button", { name: "Save" }).click();
@@ -137,15 +120,15 @@ test("a change over another's shows what it is now, keeps what was typed and sav
 
 test("a new owner is another one, and the credentials are read again because they have ended", async ({ page }) => {
   const stubs = await open(page, PAGE);
-  await page.getByRole("button", { name: "Change owner" }).click();
-  const form = page.getByRole("form", { name: "Change the owner" });
+  await page.getByRole("button", { name: "Change who answers for it" }).click();
+  const form = page.getByRole("dialog", { name: "Change who answers for it" });
   await form.getByRole("combobox", { name: "Owner" }).selectOption({ label: "Priya Shah" });
-  await form.getByRole("button", { name: "Change owner" }).click();
+  await form.getByRole("button", { name: "Change owner", exact: true }).click();
   await expect(form.getByText("Priya Shah already answers for this agent. Pick someone else.")).toBeVisible();
   expect(sentTo(stubs, "POST", `${LIST}/${SALES}:transfer`)).toHaveLength(0);
   const reads = sentTo(stubs, "GET", `${LIST}/${SALES}/credentials`).length;
   await form.getByRole("combobox", { name: "Owner" }).selectOption({ label: "data-eng" });
-  await form.getByRole("button", { name: "Change owner" }).click();
+  await form.getByRole("button", { name: "Change owner", exact: true }).click();
   await expect(page.getByText("data-eng now answers for sales-helper. Its credentials have ended.")).toBeVisible();
   expect(sentTo(stubs, "POST", `${LIST}/${SALES}:transfer`)[0]?.request.postDataJSON()).toEqual({
     owner: { kind: "team", id: DATA_ENG },
@@ -157,11 +140,11 @@ test("suspending asks first, and sends the reason only when there is one", async
   const stubs = await open(page, PAGE);
   const path = `${LIST}/${SALES}:suspend`;
   const dialog = page.getByRole("dialog", { name: "Suspend sales-helper?" });
-  await page.getByRole("button", { name: "Suspend" }).click();
+  await page.getByRole("button", { name: "Suspend", exact: true }).click();
   await fitsEverywhere(page, dialog, { modal: true });
   await dialog.getByRole("button", { name: "Cancel" }).click();
   expect(sentTo(stubs, "POST", path)).toHaveLength(0);
-  await page.getByRole("button", { name: "Suspend" }).click();
+  await page.getByRole("button", { name: "Suspend", exact: true }).click();
   await dialog.getByRole("button", { name: "Suspend" }).click();
   await expect(page.getByText("sales-helper is suspended.")).toBeVisible();
   expect(sentTo(stubs, "POST", path)[0]?.request.postDataJSON()).toEqual({});
@@ -169,10 +152,10 @@ test("suspending asks first, and sends the reason only when there is one", async
 
 test("an agent an admin suspended says who and why, and is resumed with one press", async ({ page }) => {
   const stubs = await open(page, `/org/agents/${TRIAGE}`);
-  await expect(page.getByText("Suspended by an organization admin.")).toBeVisible();
+  await expect(page.getByText(/^Suspended by an organization admin\./)).toBeVisible();
   await expect(page.getByText("Reason: Reads far more tables than it needs")).toBeVisible();
-  await page.getByRole("button", { name: "Resume" }).click();
-  await expect(page.getByText("ticket-triage is active again.")).toBeVisible();
+  await page.getByRole("button", { name: "Undo" }).click();
+  await expect(page.getByText("ticket-triage works again.")).toBeVisible();
   expect(sentTo(stubs, "POST", `${LIST}/${TRIAGE}:resume`)).toHaveLength(1);
 });
 
@@ -180,9 +163,9 @@ test("an agent nobody can answer for is not resumed, and the page says what to d
   await open(page, `/org/agents/${TRIAGE}`, {
     [`POST ${LIST}/${TRIAGE}:resume`]: refused(409, "KRISHIV_AGENT_NO_OWNER"),
   });
-  await page.getByRole("button", { name: "Resume" }).click();
+  await page.getByRole("button", { name: "Undo" }).click();
   await expect(page.getByRole("alert")).toContainText("Change the owner first.");
-  await expect(page.getByText("Suspended by an organization admin.")).toBeVisible();
+  await expect(page.getByText(/^Suspended by an organization admin\./)).toBeVisible();
 });
 
 test("a delete sends the version read and goes back to the list; a stale one says so", async ({ page }) => {
@@ -190,22 +173,22 @@ test("a delete sends the version read and goes back to the list; a stale one say
   const overrides: Overrides = { [key]: { status: 412, json: ERROR("precondition_failed") } };
   const stubs = await open(page, PAGE, overrides);
   const dialog = page.getByRole("dialog", { name: "Delete the agent sales-helper?" });
-  await page.getByRole("button", { name: "Delete", exact: true }).first().click();
+  await choose(page, "sales-helper", "Delete");
   await fitsEverywhere(page, dialog, { modal: true });
   await dialog.getByRole("button", { name: "Delete" }).click();
   await expect(page.getByRole("alert")).toContainText("Someone else changed sales-helper since you opened it.");
   delete overrides[key];
-  await page.getByRole("button", { name: "Delete", exact: true }).first().click();
+  await choose(page, "sales-helper", "Delete");
   await dialog.getByRole("button", { name: "Delete" }).click();
-  await expect(page).toHaveURL("/org/agents");
+  await expect(page).toHaveURL("/org/service-principals");
   expect(sentTo(stubs, "DELETE", `${LIST}/${SALES}`).at(-1)?.request.headers()["if-match"]).toBe('"3"');
 });
 
 test("a new credential shows its secret once; after Done it is nowhere on the page", async ({ page }) => {
   const stubs = await open(page, PAGE);
   await page.getByRole("button", { name: "New credential" }).click();
-  await page.getByRole("button", { name: "Make credential" }).click();
-  await expect(page.getByText("Copy the secret now: we cannot show it again.")).toBeVisible();
+  await page.getByRole("button", { name: "Create credential" }).click();
+  await expect(page.getByText("The credential is created. Copy the secret now. It is shown only once.")).toBeVisible();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);
   const sent = sentTo(stubs, "POST", `${LIST}/${SALES}/credentials`);
   expect(sent).toHaveLength(1);
@@ -223,11 +206,11 @@ test("a read that fails while the secret is shown does not take it away", async 
   await page.goto(PAGE);
   await stubs.settled();
   await page.getByRole("button", { name: "New credential" }).click();
-  await page.getByRole("button", { name: "Make credential" }).click();
+  await page.getByRole("button", { name: "Create credential" }).click();
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);
   overrides[`GET ${LIST}/${SALES}`] = { status: 400, json: ERROR("invalid") };
   await nextPoll(page);
-  await expect(page.getByRole("alert")).toBeVisible();
+  await expect(page.locator("main [role=alert]")).toHaveCount(1);
   await expect(page.getByRole("textbox", { name: "Client secret" })).toHaveValue(MADE_SECRET);
 });
 
@@ -235,9 +218,13 @@ test("two credentials are as many as an agent has; deleting one makes room", asy
   const overrides: Overrides = {};
   const stubs = await open(page, `/org/agents/${LOADER}`, overrides);
   const [first, second] = CREDENTIALS[LOADER] ?? [];
-  await expect(page.getByText("The agent has 2 live credentials already.")).toBeVisible();
+  await expect(
+    page.getByText(
+      "The agent has 2 live credentials already. Delete the one that is no longer used, then create the new one.",
+    ),
+  ).toBeVisible();
   await expect(page.getByRole("button", { name: "New credential" })).toHaveCount(0);
-  await page.getByRole("button", { name: `Delete the credential ${first?.client_id}` }).click();
+  await choose(page, first?.client_id ?? "", "Delete");
   overrides[`GET ${LIST}/${LOADER}/credentials`] = { json: { items: [second], next_page_token: null } };
   const dialog = page.getByRole("dialog", { name: "Delete this credential?" });
   await fitsEverywhere(page, dialog, { modal: true });
@@ -247,9 +234,34 @@ test("two credentials are as many as an agent has; deleting one makes room", asy
   await expect(page.getByRole("button", { name: "New credential" })).toBeVisible();
 });
 
-test("the history link opens the audit log at this agent", async ({ page }) => {
+test("an agent's access is linked only where the workspace has it as a member", async ({ page }) => {
+  const acme = `/api/v1/w/${WORKSPACE.id}`;
+  const agent = { id: SALES, kind: "agent", name: "sales-helper" };
+  const members: { json: { items: object[] } } = { json: { items: [] } };
+  const overrides: Overrides = {
+    "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } },
+    [`GET ${acme}/role-bindings`]: {
+      json: { items: [{ id: SALES, principal: agent, name: agent.name, roles: ["viewer"] }] },
+    },
+    [`GET ${acme}/members`]: members,
+  };
+  const stubs = await open(page, PAGE, overrides);
+  const uses = page.getByRole("list", { name: "Can use" });
+  await expect(uses).toContainText("See what it can use");
+  await expect(uses.getByRole("link")).toHaveCount(0);
+
+  members.json.items.push({ id: SALES, principal: agent, name: agent.name, added_at: NOW });
+  await page.reload();
+  await stubs.settled();
+  await expect(uses.getByRole("link", { name: "See what it can use" })).toHaveAttribute(
+    "href",
+    `/w/acme/access/${SALES}`,
+  );
+});
+
+test("History in the menu opens the audit log at this agent", async ({ page }) => {
   await open(page, PAGE);
-  await page.getByRole("link", { name: "Open in the audit log" }).click();
+  await choose(page, "sales-helper", "History");
   await expect(page).toHaveURL(new RegExp(`/org/audit\\?object_kind=agent&object_id=${SALES}`));
 });
 

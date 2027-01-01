@@ -19,9 +19,11 @@
 //! 3. **Roles** are rights on the workspace (access model section 5): `viewer` holds `USE` on the workspace and on its catalogs (not foreign
 //!    catalogs, and no schema: the "why can't I?" example of section 7) and `RUN` on its computes; `operator` that and `CREATE CATALOG`,
 //!    `CREATE COMPUTE`, `CREATE JOB` on the workspace and `RUN` on its jobs; `admin` `MANAGE` on the workspace, which flows to everything in
-//!    it. A workspace member with no role holds `USE` on the workspace only. **A person's own role counts only while it is a member**: a
-//!    `role_bindings` row bound to a person with no `workspace_members` row gives nothing (a team's role still gives it to the team's
-//!    members, as the spec allows); a service principal or an agent has no membership and holds its own roles as they are. *(The reading of
+//!    it. A workspace member with no role holds `USE` on the workspace only, and so does everyone in an active team
+//!    that is a member. **A person's own role counts only while it is a member itself**: a `role_bindings` row bound to
+//!    a person with no `workspace_members` row of its own gives nothing, also when a team of it is a member (a team's
+//!    role still gives it to the team's members, as the spec allows). A deactivated team gives nothing at all. A
+//!    service principal or an agent needs no membership and holds its own roles as they are. *(The reading of
 //!    "shared catalog" and "shared compute" as every catalog and every compute of the workspace is mine)*
 //! 4. **Ownership** (an `owner_id` column, the principal itself) is `MANAGE` on the owned node, which flows.
 //! 5. **`MANAGE` covers every verb below it** (rule 3 of section 4), **with two exceptions** (access model
@@ -82,6 +84,8 @@ pub enum Kind {
     StreamingTable,
     /// A volume.
     Volume,
+    /// A folder of a volume, by its path: a child of the volume, or of a folder above it.
+    VolumePath,
     /// A function.
     Function,
     /// A secret.
@@ -115,7 +119,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in declaration order.
-    pub const ALL: [Kind; 24] = [
+    pub const ALL: [Kind; 25] = [
         Kind::Workspace,
         Kind::Catalog,
         Kind::ForeignCatalog,
@@ -126,6 +130,7 @@ impl Kind {
         Kind::MaterializedView,
         Kind::StreamingTable,
         Kind::Volume,
+        Kind::VolumePath,
         Kind::Function,
         Kind::Secret,
         Kind::Connection,
@@ -156,6 +161,7 @@ impl Kind {
             Kind::MaterializedView => "materialized_view",
             Kind::StreamingTable => "streaming_table",
             Kind::Volume => "volume",
+            Kind::VolumePath => "volume_path",
             Kind::Function => "function",
             Kind::Secret => "secret",
             Kind::Connection => "connection",
@@ -205,6 +211,7 @@ impl Kind {
                     | Kind::MaterializedView
                     | Kind::StreamingTable
                     | Kind::Volume
+                    | Kind::VolumePath
                     | Kind::Secret
                     | Kind::Job
                     | Kind::Pipeline
@@ -219,6 +226,7 @@ impl Kind {
                 Kind::Table
                     | Kind::StreamingTable
                     | Kind::Volume
+                    | Kind::VolumePath
                     | Kind::Job
                     | Kind::Pipeline
                     | Kind::Alert
@@ -346,29 +354,33 @@ pub struct Subject {
     pub id: Uuid,
     /// Its state.
     pub state: State,
-    /// The teams it is in.
+    /// The active teams it is in: a deactivated one gives nothing.
     pub teams: Vec<Uuid>,
     /// It holds `org_admin` in the workspace's organization.
     pub org_admin: bool,
-    /// It is a member of the workspace (`workspace_members`).
+    /// It is a member of the workspace (`workspace_members`), itself or through one of `teams`.
     pub member: bool,
+    /// It is a member itself: what a person's own roles need (rule 3). Never `true` with `member` `false`.
+    pub own_member: bool,
     /// The workspace roles bound to it or to one of its teams: the role and the holder it is bound to.
     pub roles: Vec<(Role, Uuid)>,
     /// Its kind is `agent` (rule 8).
     pub agent: bool,
-    /// Its kind is `person`: a role bound to the person itself counts only while it is a member (rule 3).
+    /// Its kind is `person`: a role bound to the person itself counts only while it is a member itself (rule 3).
     pub person: bool,
 }
 
 impl Subject {
-    /// What rule 8 leaves of an agent: no team, no organization admin, its own `viewer` role only.
+    /// What rule 8 leaves of an agent: no team (nor a membership through one), no organization admin, its own `viewer`
+    /// role only.
     fn as_agent(&self) -> Subject {
         Subject {
             id: self.id,
             state: self.state,
             teams: Vec::new(),
             org_admin: false,
-            member: self.member,
+            member: self.own_member,
+            own_member: self.own_member,
             roles: self
                 .roles
                 .iter()
@@ -380,7 +392,7 @@ impl Subject {
         }
     }
 
-    /// Rule 3's membership half: a person who is not a member keeps the roles of its teams only.
+    /// Rule 3's membership half: a person who is not a member itself keeps the roles of its teams only.
     fn without_own_roles(&self) -> Subject {
         Subject {
             roles: self
@@ -413,6 +425,17 @@ pub struct Node {
     pub id: String,
     /// Its owner (`owner_id`), if it has one.
     pub owner: Option<Uuid>,
+}
+
+/// The [`Kind::VolumePath`] nodes of `path` inside the volume `volume` (its id), outermost first: one for every
+/// folder the path goes through, the path's own folder too when it ends with `/`. A grant on a folder is a row on
+/// its node, so it reaches everything below by the same rule as any other parent.
+pub fn folder_nodes(volume: &str, path: &str) -> impl Iterator<Item = Node> {
+    path.match_indices('/').map(move |(slash, _)| Node {
+        kind: Kind::VolumePath,
+        id: format!("{volume}/{}", &path[..=slash]),
+        owner: None,
+    })
 }
 
 /// A grant row on a node of the path.
@@ -563,7 +586,7 @@ pub fn decide(subject: &Subject, path: &[Node], grants: &[GrantRow], verb: Verb)
     let subject = if subject.agent {
         narrowed = subject.as_agent();
         &narrowed
-    } else if subject.person && !subject.member {
+    } else if subject.person && !subject.own_member {
         narrowed = subject.without_own_roles();
         &narrowed
     } else {
@@ -571,7 +594,11 @@ pub fn decide(subject: &Subject, path: &[Node], grants: &[GrantRow], verb: Verb)
     };
     let held = Held::new(subject, path, grants);
     let mut chain = Vec::with_capacity(path.len());
-    for above in 0..object {
+    for (above, node) in path.iter().enumerate().take(object) {
+        // A volume and its folders are not entered with `USE`: a grant on a folder needs none on them.
+        if matches!(node.kind, Kind::Volume | Kind::VolumePath) {
+            continue;
+        }
         match held.source(above, Verb::Use) {
             Some(link) => chain.push(link),
             None => {

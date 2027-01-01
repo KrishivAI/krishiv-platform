@@ -11,6 +11,7 @@ use krishiv_platform_computes::backend::EngineArtifact;
 use platformd::compute_loop::{LOCAL_ENGINE_VERSION, LOCAL_LOG_WRITER, LocalComputes};
 use platformd::config::DATABASE_URL_FILE;
 use platformd::managed::STORAGE_ROOT;
+use platformd::root_key::ROOT_KEY_FILE;
 use platformd::serve::{AUTHORITY_DIR, LISTEN_COMPUTE_INTERNAL, check_compute_internal};
 
 /// The `platformd` service's environment in deploy/compose/compose.yml.
@@ -71,6 +72,8 @@ fn compose_sets_what_the_default_compute_needs() -> Result<(), Box<dyn Error>> {
     let volume = Path::new("/var/lib/krishiv");
     let authority = vars.get(AUTHORITY_DIR).ok_or("no authority folder")?;
     assert!(Path::new(authority).starts_with(volume));
+    let root_key = vars.get(ROOT_KEY_FILE).ok_or("no root key file")?;
+    assert!(Path::new(root_key).starts_with(volume));
     assert!(computes.local.root.starts_with(volume));
     assert!(
         vars.get(STORAGE_ROOT)

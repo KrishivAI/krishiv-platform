@@ -52,17 +52,12 @@
 }
 .k-dd-menu {
   position: absolute;
+  right: 0;
   top: calc(100% + 4px);
   z-index: var(--z-pop, 50);
   max-width: min(320px, calc(100vw - 16px));
 }
-.k-dd-menu.end {
-  right: 0;
-}
-.k-dd-menu.start {
-  left: 0;
-}
-.k-menu [role="menuitemradio"] {
+.k-menu :is([role="menuitemradio"], [role="menuitemcheckbox"]) {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -85,11 +80,11 @@
   background: var(--surface-2);
   color: var(--text);
 }
-.k-menu [role="menuitemradio"][aria-checked="true"] {
+.k-menu :is([role="menuitemradio"], [role="menuitemcheckbox"])[aria-checked="true"] {
   color: var(--text);
   font-weight: 600;
 }
-.k-menu [role="menuitemradio"][aria-checked="true"]::after {
+.k-menu :is([role="menuitemradio"], [role="menuitemcheckbox"])[aria-checked="true"]::after {
   content: "✓";
   margin-left: auto;
 }
@@ -114,47 +109,14 @@ dialog.k-palette::backdrop {
   display: grid;
   gap: var(--space-3);
   padding: var(--space-4) 0;
-  max-width: 56ch;
+  max-width: var(--w-text);
 }
 .k-form {
   display: grid;
   gap: var(--space-4);
 }
-.k-codes {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-2);
-  font: var(--t-data);
-  font-family: var(--font-mono);
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.k-secret {
-  font-family: var(--font-mono);
-  overflow-wrap: anywhere;
-}
 
 /* Overrides of the copied components that U6's gate needs. */
-/* The closed drawer is hidden, not only moved off-screen: its links must not take Tab focus while closed. */
-@media (max-width: 767px) {
-  .k-app:not([data-nav="open"]) .k-nav {
-    visibility: hidden;
-    transition:
-      transform var(--dur-2) var(--ease),
-      visibility 0s linear var(--dur-2);
-  }
-}
-/* 1024-1279 px: the search box is 200 px, too narrow for its label, which would be cut short; it shows the icon
-   and the key, as under 1024 px (the label stays its accessible name). */
-@media (max-width: 1279px) {
-  .k-search .ph {
-    display: none;
-  }
-  .k-search {
-    width: auto;
-  }
-}
 /* The initials are drawn, not text: the button's name is the person's full name (WCAG 2.5.3 label in name). */
 .k-avatar::before {
   content: attr(data-initials);
@@ -233,7 +195,20 @@ dialog.k-palette::backdrop {
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
-.auth-list {
+/* What a program or a terminal asks for, one fact a row. */
+.auth-asked {
+  display: grid;
+  gap: 12px;
   margin: 0;
+}
+.auth-asked dt {
+  font-weight: 600;
+}
+.auth-asked dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.auth-list {
+  margin: var(--space-1) 0 0;
   padding-left: 20px;
 }

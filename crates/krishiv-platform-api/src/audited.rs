@@ -23,8 +23,8 @@ use krishiv_platform_store::records::audit::{
 };
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::{
-    ApiError, ComputeId, ErrorCode, PersonId, PlatformId, ServicePrincipalId, SupportId,
-    audit_action,
+    ApiError, ComputeId, ErrorCode, PersonId, PlatformId, ServicePrincipalId, StatementId,
+    SupportId, audit_action,
 };
 
 use uuid::Uuid;
@@ -43,6 +43,8 @@ pub struct Recorder {
     address: Option<IpAddr>,
     user_agent: Option<String>,
     support: Option<String>,
+    session: Option<String>,
+    query: Option<String>,
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Recorder {
@@ -251,6 +253,76 @@ pub async fn record_operation_end(
     .await
 }
 
+/// Records that a budget cancelled the statement `id` of the compute `compute`: `query.cancel`, by the platform's
+/// budget itself and not by a person. `budget` and `month` name the budget (its id) and the month (`2026-12`)
+/// that was used up; `owner` is the principal the statement ran for.
+///
+/// # Errors
+/// [`ErrorCode::Internal`] when the record cannot be written.
+pub async fn record_budget_cancel(
+    tx: &mut TenantTx,
+    id: Uuid,
+    compute: Uuid,
+    owner: Uuid,
+    (budget, month): (&str, &str),
+) -> Result<(), ApiError> {
+    let id = StatementId::from_uuid(id).to_string();
+    let compute = ComputeId::from_uuid(compute).to_string();
+    let (_, owner) = party(tx, owner).await?;
+    let mut record = AuditRecord::new(
+        Uuid::new_v4(),
+        RecordTable::Workspace,
+        "query.cancel",
+        Outcome::Allowed,
+    );
+    record.principal = Some(Party {
+        id: "krishiv-budget",
+        name: Some("Budget"),
+        kind: PrincipalKind::Service,
+    });
+    write(
+        tx,
+        record,
+        &Changed {
+            table: RecordTable::Workspace,
+            object: Object {
+                kind: StatementId::KIND.name,
+                id: Some(&id),
+                name: None,
+            },
+            changes: &[],
+            details: &[
+                ("budget_id", budget),
+                ("month", month),
+                ("owner", &owner),
+                ("reason", "budget"),
+            ],
+            compute_id: Some(&compute),
+        },
+    )
+    .await
+}
+
+/// Writes the record of `action` that work without a request finished for the principal `by`, in the work's transaction.
+///
+/// # Errors
+/// The principal is not in the organization, or the row cannot be written.
+pub async fn record_for(
+    tx: &mut TenantTx,
+    by: Uuid,
+    action: &str,
+    on: &Changed<'_>,
+) -> Result<(), ApiError> {
+    let (kind, principal) = party(tx, by).await?;
+    let mut record = AuditRecord::new(Uuid::new_v4(), on.table, action, Outcome::Allowed);
+    record.principal = Some(Party {
+        id: &principal,
+        name: None,
+        kind,
+    });
+    write(tx, record, on).await
+}
+
 /// The kind of the principal `id`, read from its row, and the id a record names it by.
 pub(crate) async fn party(
     tx: &mut TenantTx,
@@ -318,6 +390,8 @@ impl Recorder {
                 .and_then(|v| v.to_str().ok())
                 .map(str::to_owned),
             support: extensions.get::<SupportId>().map(ToString::to_string),
+            session: None,
+            query: None,
         }
     }
 
@@ -326,6 +400,20 @@ impl Recorder {
     #[must_use]
     pub const fn by(mut self, caller: Caller) -> Self {
         self.caller = Some(caller);
+        self
+    }
+
+    /// The request's support id, for a log line written after the answer began.
+    #[must_use]
+    pub fn support(&self) -> Option<&str> {
+        self.support.as_deref()
+    }
+
+    /// This recorder for a statement: its records name the engine session and the query it ran as.
+    #[must_use]
+    pub fn ran(mut self, session: Option<String>, query: Option<String>) -> Self {
+        self.session = session;
+        self.query = query;
         self
     }
 
@@ -346,6 +434,12 @@ impl Recorder {
         record.client_ip = self.address;
         record.user_agent = self.user_agent.as_deref();
         record.support_id = self.support.as_deref();
+        if self.session.is_some() {
+            record.session_id = self.session.as_deref();
+        }
+        if self.query.is_some() {
+            record.query_id = self.query.as_deref();
+        }
     }
 
     /// Writes the record of `entry`'s action on `changed`, allowed, in `tx`: the change's own transaction, before its
@@ -371,7 +465,7 @@ impl Recorder {
         changed: &Changed<'_>,
     ) -> Result<(), HttpError> {
         let (Audit::Action(action) | Audit::AuditedRead(action), Some(caller)) =
-            (entry.audit, self.caller)
+            (entry.makes(), self.caller)
         else {
             return Err(HttpError(
                 ApiError::new(ErrorCode::Internal, INTERNAL_MESSAGE)

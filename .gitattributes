@@ -1,0 +1,17 @@
+# How `.github/scripts/sync-main.sh` merges main into a branch. Git and GitHub know none of these drivers by
+# themselves: a plain `git merge` still merges these files as text.
+
+# Written by a command: main's side is taken, then the file is generated again from the merged code. The files of
+# generated.toml belong here too; the script reads them from there.
+/Cargo.lock                                    merge=krishiv-generated
+/openapi.json                                  merge=krishiv-generated
+/openapi.internal.json                         merge=krishiv-generated
+/.sqlx/*                                       merge=krishiv-generated
+/ui/apps/console/src/lib/api/schema.gen.ts     merge=krishiv-generated
+/ui/apps/console/src/lib/i18n/gen/**           merge=krishiv-generated
+/sdks/typescript/src/schema.gen.ts             merge=krishiv-generated
+
+# Written by hand, one object of many keys: merged key by key (`merge-json.py`), so two branches that add a key at
+# the same place do not conflict.
+/ui/apps/console/api/openapi.stub.json         merge=krishiv-json
+/ui/apps/console/messages/en/*.json            merge=krishiv-json

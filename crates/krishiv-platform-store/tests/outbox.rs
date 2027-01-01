@@ -330,6 +330,67 @@ async fn a_relay_that_lost_its_lease_mid_pass_reports_lost_and_stamps_in_batches
 }
 
 #[tokio::test]
+async fn many_events_are_appended_in_one_statement_or_none_of_them() -> TestResult {
+    let s = setup().await?;
+    let mut other_schema = event(None, Uuid::new_v4(), 7);
+    other_schema.schema = 3;
+    let sent = [event(Some(s.a1), Uuid::new_v4(), 1), other_schema];
+    let mut tx = s.db.store.workspace(s.a, s.a1).await?;
+    outbox::append_all(&mut tx, &[]).await?;
+    outbox::append_all(&mut tx, &sent).await?;
+    tx.commit().await?;
+
+    // One of them names another workspace than the transaction's: none is written.
+    let mut tx = s.db.store.workspace(s.a, s.a1).await?;
+    let refused = [
+        event(Some(s.a1), Uuid::new_v4(), 1),
+        event(Some(s.a2), Uuid::new_v4(), 1),
+    ];
+    assert!(matches!(
+        outbox::append_all(&mut tx, &refused).await,
+        Err(StoreError::Refused(_))
+    ));
+    drop(tx);
+
+    relay_of(&s, 1000).pass().await?;
+    let mut got = events(read(&s, s.a, 0, Scope::Workspace(s.a1)).await?)?;
+    got.sort_by_key(|e| e.seq);
+    let got: Vec<_> = got
+        .iter()
+        .map(|e| (e.id, e.subject_id, e.seq, e.schema))
+        .collect();
+    let wanted: Vec<_> = sent
+        .iter()
+        .map(|e| (e.id, e.subject_id, e.seq, e.schema))
+        .collect();
+    assert_eq!(got, wanted);
+    Ok(())
+}
+
+/// A notice's event is its person's: neither the workspace's readers nor the organization's get it.
+#[tokio::test]
+async fn a_notices_event_is_left_out_of_what_a_reader_gets() -> TestResult {
+    let s = setup().await?;
+    let of_a_notice = |ws| NewEvent {
+        subject_type: "notice".into(),
+        ..event(ws, Uuid::new_v4(), 1)
+    };
+    let plain = event(Some(s.a1), Uuid::new_v4(), 1);
+    append(&s, s.a, Some(s.a1), &of_a_notice(Some(s.a1))).await?;
+    append(&s, s.a, None, &of_a_notice(None)).await?;
+    append(&s, s.a, Some(s.a1), &plain).await?;
+    relay_of(&s, 1000).pass().await?;
+    for (scope, wanted) in [
+        (Scope::Workspace(s.a1), vec![plain.id]),
+        (Scope::Organization, vec![]),
+    ] {
+        let got = events(read(&s, s.a, 0, scope).await?)?;
+        assert_eq!(got.iter().map(|e| e.id).collect::<Vec<_>>(), wanted);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_reader_sees_its_own_scope_and_an_append_names_only_its_own_workspace() -> TestResult {
     let s = setup().await?;
     let subject = Uuid::new_v4();
@@ -791,9 +852,11 @@ fn the_outbox_removal_is_store_work() {
         [
             "store.setup_links_expired",
             "store.sign_in_expired",
+            "store.session_grants_expired",
             "store.outbox_aged",
             "store.webhook_deliveries_aged",
-            "store.table_commit_stats_aged"
+            "store.table_commit_stats_aged",
+            "store.table_scan_stats_aged"
         ]
     );
 }
@@ -909,6 +972,64 @@ async fn a_burst_of_appends_is_stamped_in_one_pass_not_one_per_append() -> TestR
     Ok(())
 }
 
+/// Runs a relay of one row a batch over `rows` waiting rows until `enough` rows are stamped or `stop_first`, and
+/// answers the outbox passes' rows and whether each left more. The tick is an hour and nothing is appended while it
+/// runs, so only a pass that left rows can start the next.
+async fn drain(s: &Setup, stop_first: bool) -> Result<Vec<(u64, bool)>, Box<dyn Error>> {
+    let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+    let mut stop = Some(stop);
+    if stop_first && let Some(stop) = stop.take() {
+        let _ = stop.send(());
+    }
+    let passes = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = passes.clone();
+    let run = relay_of(s, 1).run(
+        async {
+            let _ = stopped.await;
+        },
+        move |table, pass| {
+            let Ok(Pass::Stamped { rows, more, .. }) = pass else {
+                return;
+            };
+            if table != relay::Table::Outbox {
+                return;
+            }
+            if let Ok(mut v) = seen.lock() {
+                v.push((rows, more));
+            }
+            if !more && let Some(stop) = stop.take() {
+                let _ = stop.send(());
+            }
+        },
+    );
+    tokio::time::timeout(Duration::from_secs(60), run).await?;
+    let passes = passes.lock().map_err(|_| "poisoned")?.clone();
+    Ok(passes)
+}
+
+#[tokio::test]
+async fn a_backlog_is_stamped_in_bounded_passes_that_follow_at_once_and_a_stop_comes_between()
+-> TestResult {
+    let s = setup().await?;
+    let limit = relay::OUTBOX_BATCHES;
+    for n in 0..2 * limit + 3 {
+        append(
+            &s,
+            s.a,
+            None,
+            &event(None, Uuid::new_v4(), i64::try_from(n)? + 1),
+        )
+        .await?;
+    }
+    // Told to stop: the pass it is in ends at its limit, and the rest of the backlog is left.
+    assert_eq!(drain(&s, true).await?, [(limit, true)]);
+    // Another process's relay takes over after the lease, and goes on to the end without a tick.
+    s.clock.advance(LEASE * 2);
+    assert_eq!(drain(&s, false).await?, [(limit, true), (3, false)]);
+    assert!(positions(&s).await?.iter().all(|r| r.1.is_some()));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_read_outside_its_workspace_or_past_the_newest_event_is_refused_or_reloads() -> TestResult
 {
@@ -1002,6 +1123,12 @@ async fn an_endpoint_is_sent_its_own_workspaces_asked_types_only_and_records_wha
     append(&s, s.a, Some(s.a2), &event(Some(s.a2), Uuid::new_v4(), 1)).await?;
     append(&s, s.a, None, &event(None, Uuid::new_v4(), 1)).await?;
     append(&s, s.b, Some(s.b1), &event(Some(s.b1), Uuid::new_v4(), 1)).await?;
+    // A person's notice, of a type the endpoint asks for: it is that person's only.
+    let notice = NewEvent {
+        subject_type: "notice".into(),
+        ..event(Some(s.a1), Uuid::new_v4(), 1)
+    };
+    append(&s, s.a, Some(s.a1), &notice).await?;
     append(&s, s.a, Some(s.a1), &mine_too).await?;
     relay_of(&s, 100).pass().await?;
 

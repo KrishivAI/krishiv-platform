@@ -1,15 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Workspace access: the members with their role here; adding a person as viewer, found by any workspace admin's
-// search of the organization; changing a role, one's own only after asking; removing a member; an object's grants,
-// granting and removing; explaining why a viewer cannot write a table; "not found" for anyone who is not a workspace
-// admin.
+// Workspace access: the people and the groups with their role here, found by the server a page at a time; adding a
+// person as viewer, found by any workspace admin's search of the organization; changing a role, one's own only after
+// asking; removing a member; who can reach an object, what is missing and giving it; the object's grants, giving and
+// removing; "not found" for anyone who is not a workspace admin.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { CAPABILITIES, ME, NIGHTLY, NOW, PEOPLE, stubApi, TEAMS, WS_MEMBERS, type Overrides, GRANTS } from "./stubs";
+import {
+  CAPABILITIES,
+  GRANTS,
+  ME,
+  NIGHTLY,
+  NOW,
+  PEOPLE,
+  stubApi,
+  TEAMS,
+  THROUGH_TEAM,
+  WS_MEMBERS,
+  type Overrides,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const OBJECT = "table/main.ops.readings";
+/** The same object as the page says it. */
+const NAMED = "table main.ops.readings";
 const PRIYA = PEOPLE.items[3];
 const PLATFORM = TEAMS.items[3];
 const id = (name: string) => WS_MEMBERS.items.find((x) => x.name === name)?.id ?? "";
@@ -23,38 +37,96 @@ async function open(page: Page, query = "", overrides: Overrides = {}) {
 }
 const sentTo = (stubs: Awaited<ReturnType<typeof open>>, method: string, path: string) =>
   stubs.sent.filter((s) => s.method === method && s.path === path);
+const EXPLAIN_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain";
 const GRANTS_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants";
-const members = (page: Page) => page.getByRole("region", { name: "Members of acme" });
+const MEMBERS_API = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members";
+const tab = (page: Page, name: string) => page.getByRole("navigation", { name: "Access" }).getByRole("link", { name });
+const members = (page: Page) => page.getByRole("region", { name: "Members of this workspace" });
+const groups = (page: Page) => page.getByRole("region", { name: "Groups of this workspace" });
+const giveDialog = (page: Page) => page.getByRole("dialog", { name: /^Give access to/ });
+const addDialog = (page: Page) => page.getByRole("dialog", { name: "Add people" });
+/** Opens a member's menu and asks to remove them. */
+async function askRemove(page: Page, name: string) {
+  await page.getByRole("button", { name: `More actions: ${name}` }).click();
+  await page.getByRole("menuitem", { name: "Remove from this workspace" }).click();
+}
 
-test("Members lists who is in the workspace with their role, and an organization admin read-only", async ({ page }) => {
-  await open(page);
+test("People and Groups list who is in the workspace with their role, and an organization admin read-only", async ({
+  page,
+}) => {
+  const stubs = await open(page);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Access");
   const rows = members(page).getByRole("row");
-  await expect(rows).toHaveCount(8);
-  await expect(page.getByRole("combobox", { name: "Role of data-eng" })).toHaveValue("operator");
+  await expect(rows).toHaveCount(6);
   await expect(page.getByRole("combobox", { name: "Role of ci-deploy" })).toHaveValue("");
   const dana = rows.filter({ hasText: "Dana Ito" });
   await expect(dana.getByRole("cell")).toHaveText(["Dana Ito", "Person", "Organization admin", ""]);
-  await expect(page.getByRole("tab", { name: "Members" })).toContainText("6");
-  await page.getByRole("searchbox", { name: "Find a member" }).fill("LENA");
+  await expect(tab(page, "People")).toHaveAttribute("aria-current", "page");
+
+  const search = page.getByRole("searchbox", { name: "Find by name or address" });
+  await search.fill("LENA");
   await expect(rows).toHaveCount(2);
-  await page.getByRole("searchbox", { name: "Find a member" }).fill("nobody");
-  await expect(page.getByText("No member matches")).toBeVisible();
+  const asked = sentTo(stubs, "GET", MEMBERS_API).map((s) => new URL(s.request.url()).searchParams.get("q"));
+  expect(asked).toContain("LENA");
+  await search.fill("nobody");
+  await expect(page.getByText("Nobody matches")).toBeVisible();
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await expect(rows).toHaveCount(6);
+
+  await tab(page, "Groups").click();
+  await expect(page).toHaveURL(/\?tab=groups$/);
+  await expect(groups(page).getByRole("row")).toHaveCount(3);
+  await expect(page.getByRole("combobox", { name: "Role of data-eng" })).toHaveValue("operator");
 });
 
-/** Opens Add members, searches and picks the match whose label starts with `name`. */
+test("who is in only through a group is listed with the group and its role, and has nothing to change here", async ({
+  page,
+}) => {
+  const json = { items: [...WS_MEMBERS.items, THROUGH_TEAM] };
+  const stubs = await open(page, "", { [`GET ${MEMBERS_API}`]: { json } });
+  const row = members(page).getByRole("row").filter({ hasText: "Priya Shah" });
+  await expect(row.getByRole("cell").nth(2)).toHaveText(/^Operator\s+through data-eng$/);
+  await expect(row.getByRole("combobox")).toHaveCount(0);
+  await expect(row.getByRole("button")).toHaveCount(0);
+  const asked = sentTo(stubs, "GET", MEMBERS_API).map((s) => new URL(s.request.url()).searchParams);
+  expect(asked.some((q) => q.get("include") === "team_members")).toBe(true);
+  await row.getByRole("link", { name: "Priya Shah" }).click();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
+});
+
+test("a long list is read a page at a time; a page that fails keeps what is shown", async ({ page }) => {
+  const [first, ...rest] = WS_MEMBERS.items.filter((x) => x.principal.kind === "person");
+  const overrides: Overrides = { [`GET ${MEMBERS_API}`]: { json: { items: [first], next_page_token: "p2" } } };
+  const stubs = await open(page, "", overrides);
+  const rows = members(page).getByRole("row");
+  await expect(rows.filter({ hasText: "Asha Rao" })).toBeVisible();
+  await expect(rows.filter({ hasText: "Lena Fischer" })).toHaveCount(0);
+  overrides[`GET ${MEMBERS_API}`] = { status: 409, json: ERROR("conflict") };
+  await page.getByRole("button", { name: "Show more" }).click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(rows.filter({ hasText: "Asha Rao" })).toBeVisible();
+  overrides[`GET ${MEMBERS_API}`] = { json: { items: rest } };
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(rows.filter({ hasText: "Lena Fischer" })).toBeVisible();
+  await expect(rows.filter({ hasText: "Asha Rao" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  const tokens = sentTo(stubs, "GET", MEMBERS_API).map((s) => new URL(s.request.url()).searchParams.get("page_token"));
+  expect(tokens).toContain("p2");
+});
+
+/** Opens Add people, searches and picks the match whose label starts with `name`. */
 async function find(page: Page, text: string, name: string) {
-  await page.getByRole("button", { name: "Add members" }).click();
-  await page.getByRole("searchbox", { name: "Person, team or service principal" }).fill(text);
+  await page.getByRole("button", { name: "Add people" }).click();
+  await page.getByRole("searchbox", { name: "Person, team or service account" }).fill(text);
   await page.getByRole("radio", { name }).check();
 }
-const add = (page: Page) => page.getByRole("button", { name: "Add", exact: true }).click();
+const add = (page: Page) => addDialog(page).getByRole("button", { name: "Add", exact: true }).click();
 
 test("a person is added as viewer: the membership, then the role", async ({ page }) => {
   // Any workspace admin searches the organization; the people list, an organization admin's, is not asked for.
   const stubs = await open(page, "", { "GET /api/v1/me": { json: { ...ME, organization_admin: false } } });
-  await page.getByRole("button", { name: "Add members" }).click();
-  const who = page.getByRole("searchbox", { name: "Person, team or service principal" });
+  await page.getByRole("button", { name: "Add people" }).click();
+  const who = page.getByRole("searchbox", { name: "Person, team or service account" });
   await expect(who).toBeFocused();
   await add(page);
   await expect(page.getByText("Choose who to add.")).toBeVisible();
@@ -91,8 +163,8 @@ test("a service principal is found and added; a member, an invited person and an
   page,
 }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Add members" }).click();
-  const who = page.getByRole("searchbox", { name: "Person, team or service principal" });
+  await page.getByRole("button", { name: "Add people" }).click();
+  const who = page.getByRole("searchbox", { name: "Person, team or service account" });
   for (const text of ["asha", "meera", "on-call"]) {
     await who.fill(text);
     await expect(page.getByRole("status").getByText("No match that is not already a member here.")).toBeVisible();
@@ -100,7 +172,7 @@ test("a service principal is found and added; a member, an invited person and an
     await expect(page.getByText("No match that is not already a member here.")).toBeHidden();
   }
   await who.fill("night");
-  await page.getByRole("radio", { name: "nightly-load Service principal" }).check();
+  await page.getByRole("radio", { name: "nightly-load Service account" }).check();
   await add(page);
   await expect(page.getByRole("status").getByText("nightly-load is a member now.")).toBeVisible();
   const added = sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members");
@@ -111,8 +183,8 @@ test("a full answer says it is cut off, and a search that fails can be tried aga
   const many = Array.from({ length: 20 }, (_, i) => ({ id: `team_many${i}`, kind: "team", name: `many-${i}` }));
   const overrides: Overrides = { "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals": { json: { items: many } } };
   await open(page, "", overrides);
-  await page.getByRole("button", { name: "Add members" }).click();
-  const who = page.getByRole("searchbox", { name: "Person, team or service principal" });
+  await page.getByRole("button", { name: "Add people" }).click();
+  const who = page.getByRole("searchbox", { name: "Person, team or service account" });
   await who.fill("many");
   await expect(page.getByText("20 found among the first 20 matches; type more to narrow them.")).toBeVisible();
   overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/principals"] = { status: 403, json: ERROR("admin_only") };
@@ -143,12 +215,13 @@ test("a role that was not set after the membership is said, and so is a person a
 });
 
 test("a role is changed at once, one's own only after asking", async ({ page }) => {
-  const stubs = await open(page);
+  const stubs = await open(page, "?tab=groups");
   await page.getByRole("combobox", { name: "Role of data-eng" }).selectOption("admin");
   await expect(page.getByRole("status").getByText("data-eng: Admin.")).toBeVisible();
   const bound = sentTo(stubs, "PUT", `/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${id("data-eng")}`);
   expect(bound.map((s) => s.request.postDataJSON())).toEqual([{ roles: ["admin"] }]);
 
+  await tab(page, "People").click();
   const own = page.getByRole("combobox", { name: "Role of Asha Rao" });
   await own.selectOption("viewer");
   const dialog = page.getByRole("dialog", { name: "Change your own role?" });
@@ -191,7 +264,7 @@ test("a change right after Escape asks again, before the dialog's close event ha
 });
 
 test("a role the server refuses stays as it was and says why", async ({ page }) => {
-  await open(page, "", {
+  await open(page, "?tab=groups", {
     [`PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/${id("data-eng")}`]: {
       status: 409,
       json: ERROR("conflict"),
@@ -205,7 +278,7 @@ test("a role the server refuses stays as it was and says why", async ({ page }) 
 
 test("Remove asks, then ends the membership; a refusal says why", async ({ page }) => {
   const stubs = await open(page);
-  await page.getByRole("button", { name: "Remove Lena Fischer from acme" }).click();
+  await askRemove(page, "Lena Fischer");
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("status").getByText("Lena Fischer is no longer a member.")).toBeVisible();
   expect(sentTo(stubs, "DELETE", `/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members/${id("Lena Fischer")}`)).toHaveLength(
@@ -218,45 +291,47 @@ test("Remove asks, then ends the membership; a refusal says why", async ({ page 
       json: ERROR("conflict"),
     },
   });
-  await page.getByRole("button", { name: "Remove Lena Fischer from acme" }).click();
+  await askRemove(page, "Lena Fischer");
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
   await expect(page.getByText(/Lena Fischer was not removed/)).toBeVisible();
 });
 
-test("Grants shows an object's rows with their source, the owner and the warnings; only a direct row is removable", async ({
+test("an object's grants show their source, the owner and the warnings; only a direct row is removable", async ({
   page,
 }) => {
   const stubs = await open(page);
-  await page.getByRole("tab", { name: "Grants" }).click();
-  await expect(page.getByText("Pick an object")).toBeVisible();
-  const object = page.getByRole("textbox", { name: "Object" });
-  await object.fill("readings");
-  await page.getByRole("button", { name: "Show grants" }).click();
-  await expect(page.getByText("Enter an object as kind/id.")).toBeVisible();
-  await object.fill(OBJECT);
-  await page.getByRole("button", { name: "Show grants" }).click();
-  const rows = page.getByRole("region", { name: `Grants on ${OBJECT}` }).getByRole("row");
+  await tab(page, "Who can reach what").click();
+  const object = page.getByRole("textbox", { name: "On" });
+  await object.fill("main..readings");
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText("Enter the object's name, for example main.ops.readings.")).toBeVisible();
+  await object.fill("main.ops.readings"); // the kind may be left out
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page).toHaveURL(/object=table(\/|%2F)main\.ops\.readings/);
+  const rows = page.getByRole("region", { name: `Grants on ${NAMED}` }).getByRole("row");
   await expect(rows).toHaveCount(4);
   await expect(rows.nth(1).getByRole("cell")).toHaveText([
     "data-eng",
-    "WRITE",
+    "write",
     "This object",
     /Dec 31, 2026, 5:00\sPM/,
     "Remove",
   ]);
   await expect(rows.nth(2).getByRole("cell")).toHaveText([
     "analytics",
-    "READ",
-    "Inherited from schema/main.ops",
+    "read",
+    "Inherited from schema main.ops",
     "No end",
     "",
   ]);
-  await expect(rows.nth(3).getByRole("cell")).toHaveText(["Asha Rao", "MANAGE", "Role Admin", "No end", ""]);
+  await expect(rows.nth(3).getByRole("cell")).toHaveText(["Asha Rao", "manage", "Role Admin", "No end", ""]);
   await expect(page.getByText("Owned by Asha Rao.")).toBeVisible();
-  await expect(page.getByText(/data-eng lacks USE on a parent/)).toBeVisible();
-  await expect(page).toHaveURL(/tab=grants&object=/);
+  await expect(page.getByText(/data-eng also needs use on schema main\.ops/)).toBeVisible();
+  await expect(page).toHaveURL(/tab=reach&object=/);
+  // Asked about anyone, the grants are the whole answer: no question is recorded.
+  expect(sentTo(stubs, "POST", EXPLAIN_API)).toEqual([]);
 
-  await page.getByRole("combobox", { name: "Held by" }).selectOption(id("analytics"));
+  await page.getByRole("combobox", { name: "Show grants held by" }).selectOption(id("analytics"));
   await expect
     .poll(() =>
       sentTo(stubs, "GET", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants").map((s) =>
@@ -265,9 +340,9 @@ test("Grants shows an object's rows with their source, the owner and the warning
     )
     .toEqual([null, id("analytics")]);
 
-  await page.getByRole("button", { name: "Remove WRITE from data-eng" }).click();
+  await page.getByRole("button", { name: "Remove write from data-eng" }).click();
   await page.getByRole("dialog").getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByRole("status").getByText("Removed WRITE from data-eng.")).toBeVisible();
+  await expect(page.getByRole("status").getByText("Removed write from data-eng.")).toBeVisible();
   const gone = sentTo(stubs, "DELETE", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants");
   expect(gone.map((s) => s.request.postDataJSON())).toEqual([
     { object: OBJECT, grantee: id("data-eng"), verbs: ["WRITE"] },
@@ -275,16 +350,20 @@ test("Grants shows an object's rows with their source, the owner and the warning
 });
 
 test("a verb is granted to a member; CREATE asks for the kind it creates", async ({ page }) => {
-  const stubs = await open(page, `?tab=grants&object=${OBJECT}`);
-  await page.getByRole("button", { name: "Grant", exact: true }).click();
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`);
+  await page.getByRole("button", { name: "Give access" }).click();
+  const dialog = giveDialog(page);
+  const give = dialog.getByRole("button", { name: "Give access" });
+  await give.click();
   await expect(page.getByText("Choose who gets the grant.")).toBeVisible();
-  await page.getByRole("combobox", { name: "Grant to" }).selectOption(id("Meera Kapoor"));
-  await page.getByRole("combobox", { name: "Verb" }).selectOption("CREATE");
-  await page.getByRole("button", { name: "Grant", exact: true }).click();
+  await dialog.getByRole("combobox", { name: "Grant to" }).selectOption(id("Meera Kapoor"));
+  await dialog.getByRole("combobox", { name: "Verb" }).selectOption("CREATE");
+  await give.click();
   await expect(page.getByText("Enter the kind of object it creates.")).toBeVisible();
   await page.getByRole("textbox", { name: "What it creates" }).fill("table");
-  await page.getByRole("button", { name: "Grant", exact: true }).click();
+  await give.click();
   await expect(page.getByRole("status").getByText("Granted CREATE table to Meera Kapoor.")).toBeVisible();
+  await expect(dialog).toBeHidden();
   const sent = sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants");
   expect(sent.map((s) => s.request.postDataJSON())).toEqual([
     { object: OBJECT, grantee: id("Meera Kapoor"), verbs: ["CREATE"], kind: "table" },
@@ -295,13 +374,18 @@ test("a verb is granted to a member; CREATE asks for the kind it creates", async
 test("a grant is given with an end; MANAGE has none, and an end the row keeps is said", async ({ page }) => {
   const data = structuredClone(GRANTS);
   const answer = { json: data };
-  const stubs = await open(page, `?tab=grants&object=${OBJECT}`, { [`POST ${GRANTS_API}`]: answer });
-  const end = page.getByLabel("Ends (optional)");
-  const give = page.getByRole("button", { name: "Grant", exact: true });
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`, { [`POST ${GRANTS_API}`]: answer });
+  const dialog = giveDialog(page);
+  const end = dialog.getByLabel("Ends (optional)");
+  const give = dialog.getByRole("button", { name: "Give access" });
+  const ask = async (verb: string) => {
+    await page.getByRole("button", { name: "Give access" }).click();
+    await dialog.getByRole("combobox", { name: "Grant to" }).selectOption(id("data-eng"));
+    await dialog.getByRole("combobox", { name: "Verb" }).selectOption(verb);
+  };
   const sent = () => sentTo(stubs, "POST", GRANTS_API).map((s) => s.request.postDataJSON());
+  await ask("WRITE");
   await expect(end).toHaveAccessibleDescription(/^Time zone UTC\. Leave empty for no end/);
-  await page.getByRole("combobox", { name: "Grant to" }).selectOption(id("data-eng"));
-  await page.getByRole("combobox", { name: "Verb" }).selectOption("WRITE");
 
   // The time it is now is not in the future.
   await end.fill("2026-11-28T17:41");
@@ -318,40 +402,43 @@ test("a grant is given with an end; MANAGE has none, and an end the row keeps is
   const given = { object: OBJECT, grantee: id("data-eng"), verbs: ["WRITE"] };
   await end.fill("2026-12-31T17:00");
   await give.click();
-  await expect(page.getByRole("status")).toHaveText(/^Granted WRITE to data-eng until Dec 31, 2026, 5:00\sPM\.$/);
-  await expect(end).toHaveValue("");
+  await expect(page.getByRole("status")).toHaveText(/^Granted write to data-eng until Dec 31, 2026, 5:00\sPM\.$/);
+  await expect(dialog).toBeHidden();
   expect(sent()).toEqual([{ ...given, expires_at: "2026-12-31T17:00:00.000Z" }]);
 
   // Without an end none is sent; the row keeps the one it had, and the answer says which.
   for (const row of data.items) if (row.expires_at) row.expires_at = "2027-01-15T08:00:00Z";
+  await ask("WRITE");
+  await expect(end).toHaveValue(""); // each opening starts empty
   await give.click();
-  await expect(page.getByRole("status")).toHaveText(/^Granted WRITE to data-eng until Jan 15, 2027, 8:00\sAM\.$/);
+  await expect(page.getByRole("status")).toHaveText(/^Granted write to data-eng until Jan 15, 2027, 8:00\sAM\.$/);
   expect(sent()[1]).toEqual(given);
 
+  await ask("WRITE");
   await end.fill("2026-12-31T17:00");
-  await page.getByRole("combobox", { name: "Verb" }).selectOption("MANAGE");
+  await dialog.getByRole("combobox", { name: "Verb" }).selectOption("MANAGE");
   await expect(end).toHaveCount(0);
   await give.click();
-  await expect(page.getByRole("status")).toHaveText("Granted MANAGE to data-eng.");
+  await expect(page.getByRole("status")).toHaveText("Granted manage to data-eng.");
   expect(sent()[2]).toEqual({ ...given, verbs: ["MANAGE"] });
 });
 
 test("a direct grant's end is changed or taken away; a refusal says why", async ({ page }) => {
   const overrides: Overrides = {};
-  const stubs = await open(page, `?tab=grants&object=${OBJECT}`, overrides);
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`, overrides);
   const dialog = page.getByRole("dialog");
   const end = dialog.getByLabel("Ends (optional)");
   const save = dialog.getByRole("button", { name: "Save" });
-  const ask = () => page.getByRole("button", { name: "Change end of WRITE for data-eng" }).click();
+  const ask = () => page.getByRole("button", { name: "Change end of write for data-eng" }).click();
   const sent = () => sentTo(stubs, "POST", GRANTS_API).map((s) => s.request.postDataJSON().expires_at);
   // Only the direct row has one to change.
   await expect(page.getByRole("button", { name: /^Change end/ })).toHaveCount(1);
 
   await ask();
-  await expect(dialog).toContainText("When does WRITE for data-eng end?");
+  await expect(dialog).toContainText("When does write for data-eng end?");
   await expect(end).toHaveValue("2026-12-31T17:00");
   await save.click();
-  await expect(page.getByRole("status")).toHaveText(/^WRITE for data-eng ends Dec 31, 2026, 5:00\sPM\.$/);
+  await expect(page.getByRole("status")).toHaveText(/^The end of write for data-eng is now Dec 31, 2026, 5:00\sPM\.$/);
 
   await ask();
   await end.fill("2026-11-01T09:00");
@@ -366,14 +453,14 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   expect(sent()).toHaveLength(1);
   await end.fill("2026-12-05T09:30");
   await save.click();
-  await expect(page.getByRole("status")).toHaveText(/^WRITE for data-eng ends Dec 5, 2026, 9:30\sAM\.$/);
+  await expect(page.getByRole("status")).toHaveText(/^The end of write for data-eng is now Dec 5, 2026, 9:30\sAM\.$/);
 
   await ask();
   // Opened again, it shows the row's end, not what was typed before.
   await expect(end).toHaveValue("2026-12-31T17:00");
   await end.fill("");
   await save.click();
-  await expect(page.getByRole("status")).toHaveText("WRITE for data-eng has no end now.");
+  await expect(page.getByRole("status")).toHaveText("There is no end to write for data-eng now.");
   // Saved as it was, the end keeps its seconds.
   expect(sent()).toEqual(["2026-12-31T17:00:30Z", "2026-12-05T09:30:00.000Z", null]);
 
@@ -381,14 +468,14 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   await ask();
   await save.click();
   await expect(dialog).toBeHidden();
-  await expect(page.getByText(/^The end of WRITE for data-eng was not changed: /)).toBeVisible();
+  await expect(page.getByText(/^The end of write for data-eng was not changed\. /)).toBeVisible();
 });
 
 test("an end is not set on a grant that was removed, or ended, while the dialog was open", async ({ page }) => {
   const overrides: Overrides = {};
-  const stubs = await open(page, `?tab=grants&object=${OBJECT}`, overrides);
-  const rows = page.getByRole("region", { name: `Grants on ${OBJECT}` }).getByRole("row");
-  const change = page.getByRole("button", { name: "Change end of WRITE for data-eng" });
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`, overrides);
+  const rows = page.getByRole("region", { name: `Grants on ${NAMED}` }).getByRole("row");
+  const change = page.getByRole("button", { name: "Change end of write for data-eng" });
   const save = page.getByRole("dialog").getByRole("button", { name: "Save" });
   const posts = () => sentTo(stubs, "POST", GRANTS_API);
 
@@ -396,7 +483,7 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await change.click();
   overrides[`GET ${GRANTS_API}`] = { status: 409, json: ERROR("conflict") };
   await save.click();
-  await expect(page.getByText(/^The end of WRITE for data-eng was not changed: /)).toBeVisible();
+  await expect(page.getByText(/^The end of write for data-eng was not changed\. /)).toBeVisible();
   expect(posts()).toEqual([]);
   delete overrides[`GET ${GRANTS_API}`];
   await page.reload();
@@ -408,7 +495,7 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
     json: { ...GRANTS, items: [{ ...first, expires_at: "2026-11-28T17:40:00Z" }, ...rest] },
   };
   await save.click();
-  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of WRITE");
+  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of write");
   await expect(rows.nth(1)).toContainText("Ended");
   expect(posts()).toEqual([]);
   delete overrides[`GET ${GRANTS_API}`];
@@ -417,7 +504,7 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await change.click();
   overrides[`GET ${GRANTS_API}`] = { json: { ...GRANTS, items: rest } };
   await save.click();
-  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of WRITE");
+  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of write");
   await expect(page.getByRole("dialog")).toBeHidden();
   await expect(rows).toHaveCount(3);
   await expect(rows.filter({ hasText: "data-eng" })).toHaveCount(0);
@@ -425,42 +512,81 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   expect(posts()).toEqual([]);
 
   // The next grant takes the sentence away.
-  await page.getByRole("combobox", { name: "Grant to" }).selectOption(id("data-eng"));
-  await page.getByRole("button", { name: "Grant", exact: true }).click();
-  await expect(page.getByRole("status")).toContainText("Granted READ to data-eng");
+  await page.getByRole("button", { name: "Give access" }).click();
+  await giveDialog(page).getByRole("combobox", { name: "Grant to" }).selectOption(id("data-eng"));
+  await giveDialog(page).getByRole("button", { name: "Give access" }).click();
+  await expect(page.getByRole("status")).toContainText("Granted read to data-eng");
   await expect(page.getByText("no longer has the grant")).toHaveCount(0);
 });
 
-test("an object that is not there is said so", async ({ page }) => {
-  await open(page, "?tab=grants&object=table/main.ops.none");
-  await expect(page.getByText("There is no object table/main.ops.none, or you cannot see it.")).toBeVisible();
+test("Back to another object shows that object's name and grants", async ({ page }) => {
+  await open(page, `?tab=reach&object=${OBJECT}`);
+  const field = page.getByRole("textbox", { name: "On" });
+  await expect(field).toHaveValue(OBJECT);
+  // Another address of the same page, as a link gives it: the page stays, only its query changes.
+  await page.evaluate(() => {
+    const link = document.createElement("a");
+    link.href = `${location.pathname}?tab=reach&object=table/main.ops.none`;
+    link.textContent = "another object";
+    document.querySelector("main")?.append(link);
+  });
+  await page.getByRole("link", { name: "another object" }).click();
+  await expect(field).toHaveValue("table/main.ops.none");
+  await expect(page.getByText("There is no table main.ops.none, or you cannot see it.")).toBeVisible();
+  await page.goBack();
+  await expect(field).toHaveValue(OBJECT);
+  await expect(page.getByText("There is no table main.ops.none")).toHaveCount(0);
 });
 
-test("Explain says why a viewer cannot write a table, and hands the grant to Grants", async ({ page }) => {
-  const stubs = await open(page, "?tab=explain");
-  await page.getByRole("button", { name: "Explain" }).click();
-  await expect(page.getByText("Choose who to ask about.")).toBeVisible();
+test("an object that is not there is said so", async ({ page }) => {
+  await open(page, "?tab=reach&object=table/main.ops.none");
+  await expect(page.getByText("There is no table main.ops.none, or you cannot see it.")).toBeVisible();
+});
+
+test("a grant that needs use above it offers that grant, ready to give", async ({ page }) => {
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`);
+  const offer = page.getByRole("button", { name: "Give use on schema main.ops" });
+  await expect(offer).toBeVisible();
+  await fitsEverywhere(page, page.getByRole("main"));
+  await offer.click();
+  const dialog = page.getByRole("dialog", { name: "Give access to schema main.ops" });
+  await expect(dialog.getByRole("combobox", { name: "Grant to" })).toHaveValue(id("data-eng"));
+  await expect(dialog.getByRole("combobox", { name: "Verb" })).toHaveValue("USE");
+  await dialog.getByRole("button", { name: "Give access" }).click();
+  await expect(page.getByRole("status")).toContainText("Granted use to data-eng");
+  expect(sentTo(stubs, "POST", GRANTS_API).map((s) => s.request.postDataJSON())).toEqual([
+    { object: "schema/main.ops", grantee: id("data-eng"), verbs: ["USE"] },
+  ]);
+});
+
+test("a check says why a viewer cannot write a table, and gives what is missing", async ({ page }) => {
+  const stubs = await open(page, "?tab=reach");
+  await expect(page.getByRole("combobox", { name: "Do" })).toBeDisabled(); // anyone: there is no verb to ask about
   await page.getByRole("combobox", { name: "Who" }).selectOption(id("Meera Kapoor"));
   await page.getByRole("combobox", { name: "Do" }).selectOption("WRITE");
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
-  await page.getByRole("button", { name: "Explain" }).click();
-  await expect(page.getByText(`No: Meera Kapoor lacks WRITE on ${OBJECT}.`)).toBeVisible();
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText(`Meera Kapoor cannot write ${NAMED}: write on ${NAMED} is missing.`)).toBeVisible();
   await expect(page.getByRole("list", { name: "How it was decided" }).getByRole("listitem")).toHaveText([
-    "READ on schema/main.ops, through team analytics",
-    `WRITE on ${OBJECT} is missing`,
+    "read on schema main.ops, through team analytics",
+    `write on ${NAMED} is missing`,
   ]);
   const asked = sentTo(stubs, "POST", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain");
   expect(asked.map((s) => s.request.postDataJSON())).toEqual([
     { principal: id("Meera Kapoor"), verb: "WRITE", object: OBJECT },
   ]);
-  await page.getByRole("button", { name: `Grant WRITE on ${OBJECT}` }).click();
-  await expect(page.getByRole("tab", { name: "Grants" })).toHaveAttribute("aria-selected", "true");
-  await expect(page.getByRole("combobox", { name: "Grant to" })).toHaveValue(id("Meera Kapoor"));
-  await expect(page.getByRole("combobox", { name: "Verb" })).toHaveValue("WRITE");
+  await page.getByRole("button", { name: `Give write on ${NAMED}` }).click();
+  const dialog = giveDialog(page);
+  await expect(dialog.getByRole("combobox", { name: "Grant to" })).toHaveValue(id("Meera Kapoor"));
+  await expect(dialog.getByRole("combobox", { name: "Verb" })).toHaveValue("WRITE");
+  await dialog.getByRole("button", { name: "Give access" }).click();
+  await expect(page.getByRole("status").getByText("Granted write to Meera Kapoor.")).toBeVisible();
+  // The same question is asked again, so the answer on the page is the new one.
+  await expect.poll(() => sentTo(stubs, "POST", EXPLAIN_API).length).toBe(2);
 });
 
-test("a missing USE on the parent is what Explain names and grants", async ({ page }) => {
-  await open(page, "?tab=explain", {
+test("a missing use on the parent is what a check names and gives", async ({ page }) => {
+  await open(page, "?tab=reach", {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": {
       json: {
         allowed: false,
@@ -474,59 +600,62 @@ test("a missing USE on the parent is what Explain names and grants", async ({ pa
   });
   await page.getByRole("combobox", { name: "Who" }).selectOption(id("Meera Kapoor"));
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
-  await page.getByRole("button", { name: "Explain" }).click();
-  await expect(page.getByText("No: Meera Kapoor lacks USE on schema/main.ops.")).toBeVisible();
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText(`Meera Kapoor cannot read ${NAMED}: use on schema main.ops is missing.`)).toBeVisible();
   await expect(page.getByRole("list", { name: "How it was decided" }).getByRole("listitem").first()).toHaveText(
-    /^READ on table\/main\.ops\.readings, granted directly, until Dec 31, 2026, 5:00\sPM$/,
+    /^read on table main\.ops\.readings, granted directly, until Dec 31, 2026, 5:00\sPM$/,
   );
-  await page.getByRole("button", { name: "Grant USE on schema/main.ops" }).click();
-  await expect(page.getByRole("combobox", { name: "Grant to" })).toHaveValue(id("Meera Kapoor"));
-  await expect(page.getByRole("combobox", { name: "Verb" })).toHaveValue("USE");
-  await expect(page).toHaveURL(/object=schema(\/|%2F)main\.ops/);
+  // The answer's own button; the warning over the grants below has one for data-eng.
+  await page.getByRole("button", { name: "Give use on schema main.ops" }).first().click();
+  const dialog = page.getByRole("dialog", { name: "Give access to schema main.ops" });
+  await expect(dialog.getByRole("combobox", { name: "Grant to" })).toHaveValue(id("Meera Kapoor"));
+  await expect(dialog.getByRole("combobox", { name: "Verb" })).toHaveValue("USE");
 });
 
 test("a tab whose code does not load says so without reloading the page, and offers a reload", async ({ page }) => {
   const isChunk = (url: URL) => url.pathname.startsWith("/_app/immutable/") && url.pathname.endsWith(".js");
   const loaded = new Set<string>();
   let failing = false;
-  let refused = 0;
+  const refused: string[] = [];
   await page.route(isChunk, async (route) => {
     const path = new URL(route.request().url()).pathname;
     if (!failing) loaded.add(path);
     if (loaded.has(path)) return route.continue();
-    refused++;
+    refused.push(path);
     return route.abort();
   });
   await open(page);
-  await expect(page.getByRole("tab", { name: "Explain" })).toBeVisible();
+  await expect(tab(page, "Who can reach what")).toBeVisible();
   failing = true;
-  await page.getByRole("tab", { name: "Explain" }).click();
+  await tab(page, "Who can reach what").click();
   await expect(page.getByRole("heading", { name: "This part of the page did not load" })).toBeVisible();
-  expect(refused).toBe(1);
+  // Each file of the tab is asked for once: no retry behind the reader's back.
+  expect(refused.length).toBeGreaterThan(0);
+  expect(refused.filter((path, i) => refused.indexOf(path) !== i)).toEqual([]);
   failing = false;
   await page.getByRole("main").getByRole("button", { name: "Reload" }).click();
   await expect(page.getByRole("combobox", { name: "Who" })).toBeVisible();
 });
 
-test("Explain says yes with the chain, and a deactivated principal's state without a grant to add", async ({
+test("a check says yes with the chain, and a deactivated principal's state without a grant to add", async ({
   page,
 }) => {
-  await open(page, "?tab=explain");
+  await open(page, "?tab=reach");
   await page.getByRole("combobox", { name: "Who" }).selectOption(id("Meera Kapoor"));
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
-  await page.getByRole("button", { name: "Explain" }).click();
-  await expect(page.getByText(`Yes: Meera Kapoor may READ on ${OBJECT}.`)).toBeVisible();
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText(`Meera Kapoor can read ${NAMED}.`)).toBeVisible();
   await page.unrouteAll();
-  await open(page, "?tab=explain", {
+  await open(page, "?tab=reach", {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/access:explain": {
       json: { allowed: false, chain: [], state: "deactivated" },
     },
   });
   await page.getByRole("combobox", { name: "Who" }).selectOption(id("Lena Fischer"));
   await page.getByRole("textbox", { name: "On" }).fill(OBJECT);
-  await page.getByRole("button", { name: "Explain" }).click();
-  await expect(page.getByText("No: Lena Fischer is deactivated, so nothing is allowed.")).toBeVisible();
-  await expect(page.getByRole("button", { name: /^Grant READ/ })).toHaveCount(0);
+  await page.getByRole("button", { name: "Check" }).click();
+  await expect(page.getByText("Lena Fischer is deactivated, so nothing is allowed.")).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Give read/ })).toHaveCount(0);
 });
 
 test("anyone whose capability report has no access entry reads not found, and nothing is asked", async ({ page }) => {
@@ -542,7 +671,7 @@ test("anyone whose capability report has no access entry reads not found, and no
 test("people added to acme from People show here when the page is next open, without waiting for it to go stale", async ({
   page,
 }) => {
-  // Add people sends the workspace's id; this page caches by the name its links use: both are dropped.
+  // Invite sends the workspace's id; this page caches by the name its links use: both are dropped.
   const overrides: Overrides = {
     "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members": { status: 201, json: {} },
     "PUT /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/role-bindings/usr_anaexamplecom": { json: { roles: ["viewer"] } },
@@ -552,19 +681,24 @@ test("people added to acme from People show here when the page is next open, wit
   await expect(members(page).getByRole("row", { name: /ana@example\.com/ })).toHaveCount(0);
   const reads = () => sentTo(stubs, "GET", "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members").length;
   const before = reads();
-  await page.getByRole("button", { name: "acme. Change workspace or organization" }).click();
-  await page.getByRole("menuitem", { name: "Admin" }).click();
+  await page.getByRole("button", { name: "Signed in as Asha Rao. Profile and sign out" }).click();
+  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/settings$/);
+  await page.getByRole("main").getByRole("link", { name: "People", exact: true }).click();
   await expect(page).toHaveURL(/\/org\/people$/);
-  await page.getByRole("button", { name: "Add people" }).click();
-  await page.getByLabel("People, one per line").fill("ana@example.com");
-  await page.locator("form").getByLabel("Workspace", { exact: true }).selectOption({ label: "acme" });
-  await page.getByRole("button", { name: "Add 1 person" }).click();
+  await page.getByRole("button", { name: "Invite", exact: true }).click();
+  const invite = page.getByRole("dialog", { name: "Invite people" });
+  await invite.getByLabel("Email").fill("ana@example.com");
+  await invite.getByLabel("Workspace", { exact: true }).selectOption({ label: "acme" });
+  await invite.getByRole("button", { name: "Make the invitation" }).click();
   await expect(page.getByLabel("Invitation link for ana")).toBeVisible();
   const ana = { id: "usr_anaexamplecom", name: "ana", email: "ana@example.com" };
   const row = { ...ana, principal: { id: ana.id, kind: "person", name: ana.name }, added_at: NOW };
   overrides["GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/members"] = {
     json: { ...WS_MEMBERS, items: [...WS_MEMBERS.items, row] },
   };
+  await page.goBack();
+  await expect(page).toHaveURL(/\/w\/acme\/settings$/);
   await page.goBack();
   await expect(page).toHaveURL(/\/w\/acme\/access$/);
   await expect.poll(reads).toBeGreaterThan(before);

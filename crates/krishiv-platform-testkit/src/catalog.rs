@@ -35,8 +35,8 @@
 //! - a function not owned by the migration owner, or whose `search_path` is not exactly `pg_catalog, public,
 //!   pg_temp`; one that
 //!   is `SECURITY DEFINER` and not on [`DEFINER_FUNCTIONS`] (matched by signature), or whose `EXECUTE` holders
-//!   differ from its entry, or an entry with no function; any other function of ours that a role may execute; a
-//!   leakproof one;
+//!   differ from its entry, or an entry with no function; the same for the plain functions of [`INVOKER_HELPERS`];
+//!   any other function of ours that a role may execute; a leakproof one;
 //! - a policy `TO` a role other than the application and cross-organization roles (but the position role's pair on
 //!   a table of [`POSITIONED`], the policies of [`INSTALL_POLICIES`] and [`OWNER_POLICIES`], and the owner's
 //!   [`OWNER_READ_POLICY`] on a table of [`OWNER_READ`]);
@@ -162,6 +162,45 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         row_security: false,
         grants: &[(APP, "SELECT")],
     },
+    // Backups are of the whole install. The application role asks for one by hand and edits the schedule; the backup
+    // worker, as the cross-organization role, does the rest.
+    InstallWide {
+        table: "backup_schedule",
+        row_security: false,
+        grants: &[
+            (APP, "SELECT"),
+            (APP, "UPDATE (enabled)"),
+            (APP, "UPDATE (cron)"),
+            (APP, "UPDATE (timezone)"),
+            (APP, "UPDATE (keep)"),
+            (APP, "UPDATE (target)"),
+            (APP, "UPDATE (next_at)"),
+            (APP, "UPDATE (version)"),
+            (APP, "UPDATE (updated_at)"),
+            (APP, "UPDATE (updated_by)"),
+            (XORG, "SELECT"),
+            (XORG, "UPDATE (next_at)"),
+        ],
+    },
+    InstallWide {
+        table: "backups",
+        row_security: false,
+        grants: &[
+            (APP, "SELECT"),
+            (APP, "INSERT (id)"),
+            (APP, "INSERT (target)"),
+            (APP, "INSERT (requested_by)"),
+            (XORG, "SELECT"),
+            (XORG, "INSERT"),
+            (XORG, "UPDATE"),
+            (XORG, "DELETE"),
+        ],
+    },
+    InstallWide {
+        table: "restore_epoch",
+        row_security: false,
+        grants: &[(APP, "SELECT"), (XORG, "SELECT")],
+    },
     InstallWide {
         table: "relay_lease",
         row_security: false,
@@ -210,7 +249,7 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
     InstallWide {
         table: "lineage_writers",
         row_security: false,
-        grants: &[(APP, "INSERT"), (APP, "SELECT")],
+        grants: &[(APP, "INSERT"), (APP, "SELECT"), (XORG, "INSERT")],
     },
     // The router table's version (`tenancy.md` section 5's row `router_table_version`; `router.md` section 4): one
     // number, taken by the application role's state changes and the reconcile loop's (CM-T4); its step is held by
@@ -236,6 +275,16 @@ pub const INSTALL_WIDE: &[InstallWide] = &[
         grants: &[
             (APP, "INSERT (<content>)"),
             (XORG, "SELECT"),
+            // The backup worker's entries.
+            (XORG, "INSERT (action)"),
+            (XORG, "INSERT (at)"),
+            (XORG, "INSERT (details)"),
+            (XORG, "INSERT (id)"),
+            (XORG, "INSERT (object_id)"),
+            (XORG, "INSERT (object_kind)"),
+            (XORG, "INSERT (outcome)"),
+            (XORG, "INSERT (reason_class)"),
+            (XORG, "INSERT (source)"),
             (POSITION, "SELECT (at)"),
             (POSITION, "SELECT (insert_order)"),
             (POSITION, "SELECT (position)"),
@@ -267,12 +316,21 @@ pub type ListedPolicy = (
 );
 
 /// The policies of each install-wide table, exactly (`tenancy.md` section 5); a table not named here has none.
-/// `install_audit_records` has five: the application role's and the migration owner's insert-only (the second for
-/// `install_denial_sweep()`'s summaries), the cross-organization role's select-only, and the relay's pair.
+/// `install_audit_records` has six: the application role's and the migration owner's insert-only (the second for
+/// `install_denial_sweep()`'s summaries), the cross-organization role's select-only and its insert of the backup
+/// worker's three actions, and the relay's pair.
 pub const INSTALL_POLICIES: &[(&str, &[ListedPolicy])] = &[(
     "install_audit_records",
     &[
         ("app_insert", "a", APP, "", "true"),
+        (
+            "backup_worker_insert",
+            "a",
+            XORG,
+            "",
+            "((source = 'platform'::text) AND (action = ANY (ARRAY['backup.expire'::text, 'backup.finish'::text, \
+             'backup.restore'::text])))",
+        ),
         ("cross_org_read", "r", XORG, "true", ""),
         ("owner_insert", "a", OWNER, "", "true"),
         ("position_read", "r", POSITION, "true", ""),
@@ -296,7 +354,10 @@ pub const ORDINARY_WORKSPACE_ID: &[&str] = &["outbox", "oauth_consents"];
 /// security applies to it): each has, besides the helper's two, exactly [`OWNER_READ_POLICY`]. No other table has a
 /// policy for the owner but `install_audit_records`'s insert and those of [`OWNER_POLICIES`].
 pub const OWNER_READ: &[&str] = &[
-    // `org_running_vcpus()` sums the organization's running computes across its workspaces.
+    // `compute_report_token_find()` looks a delivery's token up by its hash, before there is an organization.
+    "compute_report_tokens",
+    // `org_running_vcpus()` sums the organization's running computes across its workspaces, and
+    // `compute_report_token_find()` reads whether a token's compute is a live registered one.
     "computes",
     "legal_holds",
     "org_audit_exports",
@@ -367,13 +428,17 @@ pub const POSITIONED: &[&str] = &[
     "audit_records",
     "org_audit_records",
     "install_audit_records",
+    "agent_activity",
     "lineage_events",
 ];
 
 /// The tenant tables whose rows the application role keeps as they were written, with the only columns it may update:
 /// it may not delete from one (`vended_keys`: the record of a key is not edited, its
-/// hand-outs are counted on it, and it leaves with its month).
-pub const APP_KEEPS: &[(&str, &[&str])] = &[("vended_keys", &["handouts", "last_handed_at"])];
+/// hand-outs are counted on it, and it leaves with its month; `audit_digests`: a digest is written once).
+pub const APP_KEEPS: &[(&str, &[&str])] = &[
+    ("audit_digests", &["files"]),
+    ("vended_keys", &["handouts", "last_handed_at"]),
+];
 
 /// The tables partitioned by range on purpose without a row in `records_partitioned_tables`: that list's partitions
 /// are days and its drop follows an export's position. `vended_keys` has months, its own two functions.
@@ -385,6 +450,7 @@ pub const POSITION_SELECT: &[(&str, &str)] = &[
     ("query_history", "ended_at"),
     ("audit_records", "at"),
     ("org_audit_records", "at"),
+    ("agent_activity", "event_time"),
     ("lineage_events", "day"),
 ];
 
@@ -450,6 +516,7 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
         columns: &[
             "cancel_requested_at",
             "overlap_outcome",
+            "trigger_ref",
             "state",
             "wait_reason",
             "wait_holder",
@@ -458,7 +525,7 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "compute_rule",
             "started_at",
         ],
-        why: "the Trigger loop: overlap replace; Dispatch: the run starts or waits",
+        why: "the Trigger loop: overlap replace, an event joining a queued run; Dispatch: the run starts or waits",
     },
     XorgColumnGrant {
         table: "task_attempts",
@@ -511,9 +578,11 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "seq",
             "submitted_seen",
             "state_seq",
+            "reported_by",
+            "claimed_tags",
         ],
         why: "the ingest loop's upsert and the statement housekeeping's platform end of a statement's query, every \
-              column but updated_at (AU-T2, J6-D)",
+              column but updated_at and a running query's samples (AU-T2, J6-D)",
     },
     XorgColumnGrant {
         table: "query_live",
@@ -541,9 +610,13 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "updated_at",
             "submitted_seen",
             "state_seq",
+            "progress",
+            "progress_partial",
+            "reported_by",
+            "claimed_tags",
         ],
-        why: "the upsert's update, the late Submitted's and Started's fills, and the member of a row that has none; never \
-              the key (audit section 4, AU-T2, CO-1)",
+        why: "the upsert's update, the late Submitted's and Started's fills, the member of a row that has none and a running \
+              query's samples; never the key (audit section 4, AU-T2, CO-1)",
     },
     XorgColumnGrant {
         table: "ingest_positions",
@@ -587,10 +660,19 @@ pub const XORG_COLUMN_GRANTS: &[XorgColumnGrant] = &[
             "claim_owner",
             "claim_until",
             "claim_epoch",
+            "results_kept",
+            "results_run",
             "version",
             "updated_at",
         ],
         why: "the sandbox manager's claim and the fenced writes of a pass (sandboxes.md sections 3.1, 3.2, 10)",
+    },
+    XorgColumnGrant {
+        table: "alert_states",
+        privilege: "SELECT",
+        columns: &["firing"],
+        why: "the alert evaluator's count of the alerts that fire, a yes or no and never the state, a number or an \
+              identity of a person (T12, DB1-c)",
     },
 ];
 
@@ -612,6 +694,24 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         ],
     ),
     ("alert_evaluations", &["org_id", "workspace_id"]),
+    // The end of a gone member's sessions and of the grants long not renewed, and their `session.changed`: never a
+    // grant's hash or whom it acts for.
+    (
+        "session_grants",
+        &[
+            "org_id",
+            "workspace_id",
+            "member_id",
+            "id",
+            "version",
+            "session_id",
+            "principal_id",
+            "renewed_at",
+            "closed_at",
+        ],
+    ),
+    // That an organization has a mail server, never the server, the user name or the sealed password.
+    ("org_mail", &["org_id"]),
     // The key columns and the wrapped data key, never the value (`ct`, `value_nonce`): the rewrap batch and the
     // retire step (the secrets' store note, sections 3, 5, 7.2).
     (
@@ -624,6 +724,19 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "org_key_version",
             "dk_nonce",
             "dk",
+        ],
+    ),
+    // Whether a delivery's token is still live, under the lock of its batch; never the hash (CO-1).
+    (
+        "compute_report_tokens",
+        &[
+            "org_id",
+            "workspace_id",
+            "compute_id",
+            "id",
+            "last_used_at",
+            "expires_at",
+            "revoked_at",
         ],
     ),
     // With its row key's identifiers: the ingest loop's replace deletes a row by its key (audit section 4).
@@ -660,6 +773,12 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "member_id",
             // Whether a start was read: a late `Started` and the end record fill only a missing one (CO-1).
             "started_at",
+            // The samples there are: a worker's older one is not written over its newer one (CO-1).
+            "progress",
+            "progress_partial",
+            // The count of a compute's own live rows, and the sweep of those that never ended (CO-1).
+            "reported_by",
+            "updated_at",
         ],
     ),
     // The split's job finds the hours that are not final; housekeeping deletes by the hour (CO-1).
@@ -687,8 +806,25 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         "budget_alerts",
         &["org_id", "workspace_id", "budget_id", "month"],
     ),
+    // `statements.budget_stop` finds the budgets that stop queries now (CO-1).
+    (
+        "budget_stops",
+        &[
+            "org_id",
+            "workspace_id",
+            "budget_id",
+            "confirmed_at",
+            "valid_until",
+        ],
+    ),
+    // The retention delete ages a tool call's row by `event_time`; the relay stamps its position (AM-T8).
+    (
+        "agent_activity",
+        &["org_id", "workspace_id", "event_time", "position"],
+    ),
     // The retention delete ages a diagnosis by `ended_at` (OP-1 piece 6).
     ("query_diagnoses", &["org_id", "workspace_id", "ended_at"]),
+    ("query_errors", &["org_id", "workspace_id", "recorded_at"]),
     // The retention delete ages an event by its day and ends its batch at a row's number (LI-1a); the purge's `WHERE`
     // on the other two.
     (
@@ -697,6 +833,11 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     ),
     ("lineage_edges", &["org_id", "workspace_id"]),
     ("lineage_view_edges", &["org_id", "workspace_id"]),
+    // The lineage loop's search for views that are due.
+    (
+        "lineage_views",
+        &["org_id", "workspace_id", "view_id", "next_attempt_at"],
+    ),
     // The diagnosis task's search for workspaces with due rows; `tries` puts a workspace whose rows keep failing
     // behind the others.
     (
@@ -712,12 +853,26 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     // other two.
     ("alert_rules", &["org_id", "workspace_id", "enabled"]),
     ("alert_rule_state", &["org_id", "workspace_id"]),
-    ("alert_events", &["org_id", "workspace_id"]),
+    // The table rules' search for events closed 30 days ago, and the trigger of a table that goes.
+    (
+        "alert_events",
+        &[
+            "org_id",
+            "workspace_id",
+            "rule_id",
+            "subject_kind",
+            "resolved_at",
+        ],
+    ),
+    // The purge's `WHERE` and the trigger's.
+    ("table_loads", &["org_id", "workspace_id", "table_id"]),
     (
         "audit_records",
         &["org_id", "workspace_id", "at", "position"],
     ),
     ("org_audit_records", &["org_id", "at", "position"]),
+    // The daily job writes and reads a digest in its organization's transaction; the purge of one finds them.
+    ("audit_digests", &["org_id"]),
     ("vended_keys", &["org_id", "at"]),
     ("credentials", &["org_id", "id", "principal_id", "kind"]),
     ("oidc_providers", &["org_id", "id"]),
@@ -731,6 +886,17 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
     (
         "notebook_kernels",
         &["org_id", "workspace_id", "session_id", "state", "since"],
+    ),
+    (
+        "git_operations",
+        &[
+            "org_id",
+            "workspace_id",
+            "state",
+            "started_at",
+            "ended_at",
+            "put_back_pending",
+        ],
     ),
     (
         "passkey_ceremonies",
@@ -797,7 +963,29 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "owner_principal",
             "updated_at",
             "writes",
+            "cancel_marked_at",
+            "cancel_recorded_at",
+            "cancel_copied_at",
+            "query_tag",
         ],
+    ),
+    // The sweep of shared results: never a title, a column name or whose share it is.
+    (
+        "result_shares",
+        &[
+            "org_id",
+            "workspace_id",
+            "id",
+            "state",
+            "created_at",
+            "ends_at",
+            "ended_at",
+            "files_removed_at",
+        ],
+    ),
+    (
+        "result_share_people",
+        &["org_id", "workspace_id", "share_id"],
     ),
 ];
 
@@ -846,6 +1034,13 @@ pub const CROSS_ORG_UNIQUE: &[CrossOrgUnique] = &[
         columns: &["id"],
         predicate: None,
     },
+    // A compute's delivery names no organization: its token's hash finds it.
+    CrossOrgUnique {
+        table: "compute_report_tokens",
+        index: "compute_report_tokens_hash",
+        columns: &["token_hash"],
+        predicate: None,
+    },
 ];
 
 /// The foreign keys from a tenant table to an install-wide one.
@@ -863,12 +1058,23 @@ pub const DEFINER_TRIGGERS: &[&str] = &[
     "usage_late_record()",
 ];
 
+/// The functions that run with their caller's rights and that trigger functions or the platform's own statements call,
+/// by signature, and the one role that may execute each. A trigger function runs as the writer, so the writer needs
+/// `EXECUTE` on what it calls; the function gives the role nothing that its own grants and the row policies don't.
+pub const INVOKER_HELPERS: &[(&str, &str)] = &[
+    ("active_teams_of(uuid)", APP),
+    ("workspace_memberships_of(uuid,uuid)", APP),
+    ("lineage_mark_name(uuid,uuid,text,text,text)", APP),
+    ("lineage_mark_views(uuid,uuid,uuid[],text)", APP),
+];
+
 /// The `SECURITY DEFINER` functions, by signature as Postgres prints it, and the one role that may execute each.
 pub const DEFINER_FUNCTIONS: &[(&str, &str)] = &[
     ("grants_lapse(text,text)", APP),
     ("setup_link_redeem(bytea)", APP),
     ("setup_link_peek(bytea)", APP),
     ("org_running_vcpus(uuid)", APP),
+    ("compute_report_token_find(bytea)", APP),
     (
         "signing_key_put(text,text,bytea,text,timestamp with time zone,timestamp with time zone)",
         XORG,
@@ -1608,6 +1814,14 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
                     ));
                 }
             }
+            None if let Some((listed, role)) = INVOKER_HELPERS.iter().find(|(n, _)| *n == name) => {
+                seen.insert(*listed);
+                if definer || holders != [(*role).to_owned()] {
+                    found.push(format!(
+                        "{name}: definer {definer}, EXECUTE {holders:?}; the list says its caller's rights, {role} only"
+                    ));
+                }
+            }
             None if definer => found.push(format!("{name}: SECURITY DEFINER and not on the list")),
             None if !holders.is_empty() => {
                 found.push(format!("{name}: EXECUTE held by {holders:?}"));
@@ -1615,16 +1829,20 @@ async fn functions(conn: &mut PgConnection, found: &mut Vec<String>) -> Result<(
             None => {}
         }
     }
-    let functions = DEFINER_FUNCTIONS.iter().map(|(listed, _)| listed);
+    let functions = DEFINER_FUNCTIONS
+        .iter()
+        .chain(INVOKER_HELPERS)
+        .map(|(listed, _)| listed);
     for listed in functions.chain(DEFINER_TRIGGERS) {
         if !seen.contains(listed) {
-            found.push(format!("{listed}: a listed definer function is missing"));
+            found.push(format!("{listed}: a listed function is missing"));
         }
     }
     Ok(())
 }
 
-/// Policies `TO` any role but the two; memberships and attributes of the five; `CREATE` on schema `public`.
+/// Policies `TO` any role but the two; memberships and attributes of the five; the backup role's rule; `CREATE` on
+/// schema `public`.
 async fn policies_and_roles(
     conn: &mut PgConnection,
     found: &mut Vec<String>,
@@ -1680,10 +1898,16 @@ async fn policies_and_roles(
     }
     // No role but the migration owner may create in schema public (finding 2; the first migration revokes it).
     let creators = sqlx::query_scalar::<_, String>(
-        "SELECT r.name FROM unnest($1::text[]) AS r(name) \
-         WHERE r.name <> 'krishiv_platform_owner' AND has_schema_privilege(r.name, 'public', 'CREATE') ORDER BY 1",
+        "SELECT r.rolname::text FROM pg_roles r WHERE r.rolname = ANY ($1) \
+         AND r.rolname <> 'krishiv_platform_owner' AND has_schema_privilege(r.oid, 'public', 'CREATE') ORDER BY 1",
     )
-    .bind(Role::ALL.map(Role::name).to_vec())
+    .bind(
+        Role::ALL
+            .into_iter()
+            .chain([Role::Backup])
+            .map(Role::name)
+            .collect::<Vec<_>>(),
+    )
     .fetch_all(&mut *conn)
     .await?;
     for r in creators {

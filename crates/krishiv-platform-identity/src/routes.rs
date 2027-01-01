@@ -26,6 +26,8 @@ use axum::http::header::{SET_COOKIE, USER_AGENT};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::{IntoResponse, Response};
 use jiff::Timestamp;
+use krishiv_platform_api::catalog_names::{CatalogNames, WorkspaceMade};
+use krishiv_platform_api::member_step::MemberStep;
 use krishiv_platform_api::workspace_admin::WorkspaceAdmin;
 use krishiv_platform_api::{ApiJson, ApiRouter, Audit, HttpError, MountError, RouteEntry};
 use krishiv_platform_store::clock::{Clock, SystemClock};
@@ -46,9 +48,11 @@ use crate::auth::{self, KeySet, PasswordSignIn, Setup, SetupLink, SignIn, SignIn
 use crate::compute_token::{ComputeRun, SignerSlot};
 use crate::credential::passkey::Party as PasskeyParty;
 use crate::credential::password as pw;
+use crate::credential::totp::SeedSealer;
 use crate::exchange_keys::{ExchangeKeys, NoExchangeKeys};
 use crate::oidc_callback;
 use crate::oidc_sign_in::{self, NoOidcClient, OidcClient};
+use crate::org_mail::OrgMailer;
 use crate::session::{self, Origin, Stage};
 use crate::setup::{self, Redemption, SetupCompute, SetupError, SetupRequest};
 use crate::sign_in::{self, Outcome, SignInError};
@@ -86,11 +90,15 @@ pub struct AuthApi {
     oidc: Arc<dyn OidcClient>,
     clock: Arc<dyn Clock>,
     passkeys: Option<Arc<PasskeyParty>>,
+    seed_sealer: Option<Arc<dyn SeedSealer>>,
+    mailer: Option<Arc<OrgMailer>>,
     setup_compute: Option<Arc<dyn SetupCompute>>,
+    catalog: Option<Arc<dyn CatalogNames>>,
     mcp_signer: McpSigner,
     compute_tokens: Option<(Arc<dyn ComputeRun>, SignerSlot)>,
     statement_tokens: Option<(Arc<dyn StatementCompute>, SignerSlot)>,
     workspace_admin: Option<Arc<dyn WorkspaceAdmin>>,
+    member_step: Option<Arc<dyn MemberStep>>,
     owned: Arc<Vec<OwnedKind>>,
 }
 
@@ -114,11 +122,15 @@ impl AuthApi {
             oidc: Arc::new(NoOidcClient),
             clock: Arc::new(SystemClock),
             passkeys: None,
+            seed_sealer: None,
+            mailer: None,
             setup_compute: None,
+            catalog: None,
             mcp_signer: McpSigner::default(),
             compute_tokens: None,
             statement_tokens: None,
             workspace_admin: None,
+            member_step: None,
             owned: Arc::new(Vec::new()),
         }
     }
@@ -128,6 +140,14 @@ impl AuthApi {
     #[must_use]
     pub fn with_setup_compute(mut self, maker: Arc<dyn SetupCompute>) -> Self {
         self.setup_compute = Some(maker);
+        self
+    }
+
+    /// The same state with the catalog, which gives the workspace setup makes its default catalogs; without one,
+    /// it gets none here.
+    #[must_use]
+    pub fn with_catalog(mut self, catalog: Arc<dyn CatalogNames>) -> Self {
+        self.catalog = Some(catalog);
         self
     }
 
@@ -164,6 +184,19 @@ impl AuthApi {
         self.workspace_admin.as_ref()
     }
 
+    /// The same state with what a workspace member gets in the transaction that adds them ([`MemberStep`]); without
+    /// one, an add makes the membership alone.
+    #[must_use]
+    pub fn with_member_step(mut self, step: Arc<dyn MemberStep>) -> Self {
+        self.member_step = Some(step);
+        self
+    }
+
+    /// The step of [`Self::with_member_step`].
+    pub(crate) fn member_step(&self) -> Option<&Arc<dyn MemberStep>> {
+        self.member_step.as_ref()
+    }
+
     /// The same state with the kinds of object a principal owns, as the modules register them
     /// ([`krishiv_platform_store::owned`]): `GET /org/people/{p}/owned` lists them and `:deactivate`'s
     /// `reassign_to` moves them. Without any the list is empty and a reassign moves nothing.
@@ -187,6 +220,21 @@ impl AuthApi {
     #[must_use]
     pub fn with_passkeys(mut self, party: PasskeyParty) -> Self {
         self.passkeys = Some(Arc::new(party));
+        self
+    }
+
+    /// The same state with what seals authenticator app seeds; without it the authenticator routes answer `503`.
+    #[must_use]
+    pub fn with_seed_sealer(mut self, sealer: Arc<dyn SeedSealer>) -> Self {
+        self.seed_sealer = Some(sealer);
+        self
+    }
+
+    /// The same state with what sends the organization's emails; without it the mail server's routes answer `503`
+    /// and an invitation is only a link.
+    #[must_use]
+    pub fn with_mailer(mut self, mailer: OrgMailer) -> Self {
+        self.mailer = Some(Arc::new(mailer));
         self
     }
 
@@ -350,6 +398,16 @@ impl AuthApi {
         self.oidc.as_ref()
     }
 
+    /// What seals an authenticator app's seed, when the install has a root key.
+    pub(crate) fn seed_sealer(&self) -> Option<&dyn SeedSealer> {
+        self.seed_sealer.as_deref()
+    }
+
+    /// What sends the organization's emails.
+    pub(crate) fn mailer(&self) -> Option<&OrgMailer> {
+        self.mailer.as_deref()
+    }
+
     /// The passkey relying party, when the install has one.
     pub(crate) fn passkeys(&self) -> Option<&PasskeyParty> {
         self.passkeys.as_deref()
@@ -495,6 +553,17 @@ async fn setup(
         .await
         .map_err(setup_refusal)?;
     let mut tx = redeemed.tx;
+    if let (Redemption::Setup, Some(workspace_id), Some(catalog)) =
+        (redeemed.kind, redeemed.workspace_id, &api.catalog)
+    {
+        let made = WorkspaceMade {
+            org_id: redeemed.org_id,
+            workspace_id,
+            name: setup::DEFAULT_WORKSPACE,
+            owner_id: redeemed.principal_id,
+        };
+        catalog.made(&mut tx, made).await.map_err(HttpError)?;
+    }
     if let (Redemption::Setup, Some(workspace_id), Some(maker)) =
         (redeemed.kind, redeemed.workspace_id, &api.setup_compute)
     {
@@ -759,12 +828,17 @@ fn setup_refusal(error: SetupError) -> HttpError {
         SetupError::Invalid {
             field: name,
             problem,
-        } => field(name, problem, &format!("The {name} is refused.")),
-        SetupError::Password(problem) => field("password", problem, "The password is refused."),
+        } => field(name, problem, &format!("The {name} is not accepted.")),
+        SetupError::Password(problem) => {
+            field("password", problem, "The password is not accepted.")
+        }
         // D 6: the address is an active person's; the page says to use their own sign-in or a reset.
         SetupError::AddressTaken => HttpError(
-            ApiError::new(ErrorCode::Conflict, "The address is already a person's.")
-                .with_hint("Sign in as that person, or use another address."),
+            ApiError::new(
+                ErrorCode::Conflict,
+                "Someone already uses this email address.",
+            )
+            .with_hint("Sign in with it, or use another address."),
         ),
         SetupError::Conflict(cause) => HttpError(
             ApiError::new(ErrorCode::Conflict, "This setup link cannot be used.")
@@ -892,7 +966,7 @@ fn sign_in_refusal(error: SignInError) -> HttpError {
         SignInError::PasswordSignInOff => HttpError(
             ApiError::new(
                 ErrorCode::PermissionDenied,
-                "This organization signs in without a password.",
+                "Your organization does not sign in with a password. Use the other way to sign in.",
             )
             .with_class(PASSWORD_SIGN_IN_OFF, None),
         ),
@@ -919,9 +993,11 @@ pub(crate) fn store_failure(error: &StoreError) -> HttpError {
     };
     if unreachable {
         HttpError(
-            ApiError::new(ErrorCode::Unavailable, "The database cannot be reached.")
-                .with_hint("Retry later.")
-                .with_cause(krishiv_platform_api::store_cause(error)),
+            ApiError::new(
+                ErrorCode::Unavailable,
+                "Krishiv is not available right now. Try again in a minute.",
+            )
+            .with_cause(krishiv_platform_api::store_cause(error)),
         )
     } else if crossed {
         HttpError(
@@ -939,6 +1015,28 @@ pub(crate) fn store_failure(error: &StoreError) -> HttpError {
 
 pub(crate) fn internal(cause: impl Into<Cause>) -> HttpError {
     HttpError(
-        ApiError::new(ErrorCode::Internal, "Something went wrong on our side.").with_cause(cause),
+        ApiError::new(ErrorCode::Internal, "This did not finish. Try again. If it keeps happening, send the support id to your admin.").with_cause(cause),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_database_that_cannot_be_reached_is_unavailable() {
+        for error in [
+            sqlx::Error::PoolTimedOut,
+            sqlx::Error::PoolClosed,
+            sqlx::Error::Io(std::io::ErrorKind::ConnectionRefused.into()),
+        ] {
+            let error = store_failure(&StoreError::Database(error)).0;
+            assert_eq!(error.code(), ErrorCode::Unavailable);
+            assert_eq!(
+                error.message(),
+                "Krishiv is not available right now. Try again in a minute."
+            );
+            assert!(error.cause().is_some());
+        }
+    }
 }

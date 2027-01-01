@@ -5,6 +5,9 @@
 // the catalog's and the jobs pages' keys are in `catalog/keys.ts` and `jobs/keys.ts`.
 import { frameKeys } from "./frame-query";
 
+/** The compute and the session a query ran in, by their ids. */
+export type QueryAt = { compute: string; session: string };
+
 export const keys = {
   ...frameKeys,
   authMethods: () => ["auth", "methods"] as const,
@@ -37,7 +40,10 @@ export const keys = {
   servicePrincipalAll: () => ["org", "service_principal"] as const,
   servicePrincipals: () => ["org", "service_principal", "list"] as const,
   servicePrincipal: (id: string) => ["org", "service_principal", "one", id] as const,
+  /** Under `servicePrincipalAll`: read again when the service principal changes. */
+  servicePrincipalRoles: (id: string) => ["org", "service_principal", "roles", id] as const,
   serviceTokens: (id: string) => ["org", "token", id] as const,
+  trustRules: (id: string) => ["org", "trust_rule", id] as const,
   // Agents: the list and each agent sit under the events' subject `agent`, the credentials of one
   // under `agent_credential`.
   agentAll: () => ["org", "agent"] as const,
@@ -53,8 +59,6 @@ export const keys = {
   systemHealth: () => ["org", "system", "health"] as const,
   orgSettings: () => ["org", "setting", "list"] as const,
   analyticsSettings: () => ["org", "setting", "analytics"] as const,
-  /** Whether the sample data is there: under `object`, so a change of the catalog asks again. */
-  sampleLoaded: (ws: string) => ["w", ws, "object", "sample"] as const,
   // The access page's keys: members, the roles bound to them, and grants by object.
   accessMembers: (ws: string) => ["w", ws, "workspace_member", "list"] as const,
   /** The picker's answer for Add members: what it finds follows no event. */
@@ -65,18 +69,22 @@ export const keys = {
   grants: (ws: string, object: string, grantee: string) => ["w", ws, "grant", object, grantee] as const,
   /** Whether the caller holds MANAGE on an object (its own `access:explain`): under `grant`, so a change reads it again. */
   manages: (ws: string, object: string) => ["w", ws, "grant", object, "~manage"] as const,
+  /** Whether the caller may read an object's rows, asked and kept the same way. */
+  reads: (ws: string, object: string) => ["w", ws, "grant", object, "~read"] as const,
   // `workspace_setting` and `workspace`: the subject types of `workspace_setting.set` and
   // `workspace.renamed`, for the settings page.
+  agentSettings: (ws: string) => ["w", ws, "agent_settings"] as const,
   settings: (ws: string) => ["w", ws, "workspace_setting", "list"] as const,
   workspaceOne: (ws: string) => ["w", ws, "workspace", "one"] as const,
   health: (ws: string) => ["w", ws, "health"] as const,
+  failureCauses: (ws: string) => ["w", ws, "failure-causes"] as const,
   // `statement` is the subject type of `statement.state`: the event refreshes the statement's state.
   statement: (ws: string, id: string) => ["w", ws, "statement", id] as const,
   // The rows are under their own root so a state event never reads the pages again (a page read is not free).
   statementResult: (ws: string, id: string) => ["w", ws, "statement-result", id] as const,
   // A query record (B2): the Query page and the SQL editor's Plan tab read the same answer and keep the served
   // record itself here (each views it on its own), so either can fill the cache for the other.
-  query: (ws: string, id: string, at?: { compute: string; session: string }) =>
+  query: (ws: string, id: string, at?: QueryAt) =>
     ["w", ws, "query", id, at?.compute ?? "", at?.session ?? ""] as const,
   /** Every query read of a workspace (the lists and the records), for a cancel or a run that changes them. */
   queryAll: (ws: string) => ["w", ws, "query"] as const,

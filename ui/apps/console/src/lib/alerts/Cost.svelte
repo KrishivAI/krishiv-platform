@@ -7,11 +7,18 @@
   import "./alerts.css";
   import { createQuery } from "@tanstack/svelte-query";
   import { minutesText } from "#lib/computes/model.ts";
-  import { computeSizesQuery, computesQuery } from "#lib/computes/queries.ts";
+  import { computesQuery } from "#lib/computes/queries.ts";
+  import { computeSizesQuery } from "#lib/computes/sizes.ts";
   import { price } from "#lib/computes/state.ts";
   import * as m from "#lib/i18n/gen/alerts-detail.ts";
 
-  let { ws, compute, every }: { ws: string; compute: string | null; every: number | undefined } = $props();
+  // `on`: the alert is evaluated on its schedule. One that is off keeps no compute running.
+  let {
+    ws,
+    compute,
+    every,
+    on = true,
+  }: { ws: string; compute: string | null; every: number | undefined; on?: boolean } = $props();
 
   const computes = createQuery(() => ({ ...computesQuery(ws), enabled: compute !== null }));
   const sizes = createQuery(() => ({ ...computeSizesQuery(ws), enabled: compute !== null }));
@@ -27,12 +34,11 @@
       {#if hourly}{m.costPrice({ price: hourly })}{/if}
       {#if idle === null}
         {m.costNever()}
-      {:else if every !== undefined && every <= idle}
+      {:else if on && every !== undefined && every <= idle}
         {m.costKeeps({ idle: minutesText(Math.round(idle), true) })}
       {:else if every !== undefined}
         {m.costStops({ idle: minutesText(Math.round(idle), true) })}
       {/if}
     </p>
   {/if}
-  <p>{m.costRefused()}</p>
 </div>

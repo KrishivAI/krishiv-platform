@@ -7,4 +7,6 @@
   let { children } = $props();
 </script>
 
-<AreaFrame area={{ kind: "me" }}>{@render children()}</AreaFrame>
+<AreaFrame area={{ kind: "me" }}>
+  {@render children()}
+</AreaFrame>

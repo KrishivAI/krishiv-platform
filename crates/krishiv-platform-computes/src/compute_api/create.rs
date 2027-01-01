@@ -35,6 +35,7 @@ use krishiv_platform_api::audited::{Attempt, Recorder};
 use krishiv_platform_api::idempotency::{self, IdempotentRequest, StoredAnswer};
 use krishiv_platform_api::{Caller, HttpError};
 use krishiv_platform_store::TenantTx;
+use krishiv_platform_store::install::new_computes_take_line;
 use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, PlatformId, WorkspaceId};
 use serde::{Deserialize, Deserializer};
 use utoipa::ToSchema;
@@ -47,7 +48,7 @@ use super::wire::{Compute, Privilege};
 use super::{ComputeApi, ComputeRules, caller, during, internal, invalid, object_body};
 use crate::auto::{Auto, Bounds, Knob, Mode};
 use crate::claims::ComputeKey;
-use crate::engine::{EngineError, EngineSetting};
+use crate::engine::{Channel, EngineError, EngineSetting};
 use crate::refusal::KRISHIV_COMPUTE_WORKLOAD_NOT_ALLOWED;
 use crate::registered_url::{normalise_connect_url, normalise_flight_sql_url};
 use crate::settings::{IdleRule, KRISHIV_COMPUTE_LIMIT_INVALID, Limits, Profile};
@@ -81,7 +82,8 @@ pub struct ComputeCreate {
     /// A backend the install offers; by default the install's first.
     #[serde(default)]
     pub backend: Option<String>,
-    /// `stable` (the default), `lts`, `preview`, a minor line or an exact version.
+    /// `stable`, `lts`, `preview`, a minor line or an exact version. Absent: the minor line of the engine this release
+    /// ships (its exact version when that is a pre-release); `stable` on an install made before 0.2.
     #[serde(default)]
     pub engine_setting: Option<String>,
     /// Seconds, or `null` for always on; absent takes the workspace's default for the profile.
@@ -130,7 +132,8 @@ struct Checked {
     profile: Profile,
     backend: String,
     size: String,
-    engine_setting: String,
+    /// `None` takes the install's default ([`default_engine`]).
+    engine_setting: Option<String>,
     idle_timeout: Option<i32>,
     limits: serde_json::Value,
     auto: Auto,
@@ -195,11 +198,39 @@ pub(super) fn engine_setting(rules: &ComputeRules, text: &str) -> Result<String,
             refused_field(
                 e.error_class(),
                 "engine_setting",
-                format!("The engine setting is not allowed: {e}."),
+                format!(
+                    "The engine setting is not allowed: {e}. Allowed here: {}.",
+                    engines
+                        .allowed()
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
             )
         })?;
     }
     Ok(setting.to_string())
+}
+
+/// The setting of a new compute that names no engine: what stays on the shipped engine
+/// ([`EngineSetting::staying_on`]), worked out now and not stored for the install; `stable` on an install made before
+/// 0.2 ([`new_computes_take_line`]) or when the install has no engine list.
+pub(super) async fn default_engine(
+    tx: &mut TenantTx,
+    rules: &ComputeRules,
+) -> Result<String, HttpError> {
+    let installed = rules
+        .engines
+        .as_ref()
+        .and_then(|e| e.channel(Channel::Stable));
+    let setting = match installed {
+        Some(installed) if new_computes_take_line(tx).await.map_err(internal)? => {
+            EngineSetting::staying_on(installed)
+        }
+        _ => EngineSetting::default(),
+    };
+    engine_setting(rules, &setting.to_string())
 }
 
 /// The `idle_timeout` column for `profile`: `given` absent takes the default, `Some(None)` is always on.
@@ -420,7 +451,12 @@ fn check(api: &ComputeApi, body: ComputeCreate) -> Result<Checked, HttpError> {
         .map_err(|e| refused_field(e.error_class(), "size", format!("{e}.")))?
         .name
         .clone();
-    let engine_setting = engine_setting(rules, body.engine_setting.as_deref().unwrap_or("stable"))?;
+    let engine_setting = match body.engine_setting.as_deref() {
+        Some(text) => Some(engine_setting(rules, text)?),
+        // The platform starts no engine for it.
+        None if registered => Some(EngineSetting::default().to_string()),
+        None => None,
+    };
     let idle_timeout = if registered {
         registered_idle(body.idle_timeout)?
     } else {
@@ -583,6 +619,10 @@ async fn insert_in(
         },
     )
     .await?;
+    let engine = match c.engine_setting {
+        Some(setting) => setting,
+        None => default_engine(tx, &api.rules).await?,
+    };
     let row = sqlx::query_as!(
         Row,
         "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
@@ -605,7 +645,7 @@ async fn insert_in(
         c.size,
         c.profile.as_str(),
         c.backend,
-        c.engine_setting,
+        engine,
         api.rules.spark_version,
         c.idle_timeout,
         c.limits,
@@ -636,7 +676,7 @@ async fn insert_in(
     };
     record(recorder, tx, &super::CREATE, &key, &[], &[]).await?;
     let rights = vec![Privilege::Use, Privilege::Run, Privilege::Manage];
-    let compute: Compute = wire_new(row, rights, owner)?;
+    let compute: Compute = wire_new(&api.rules, row, rights, owner)?;
     let body = serde_json::to_value(&compute).map_err(internal)?;
     let location = format!(
         "/api/v1/w/{}/computes/{}",

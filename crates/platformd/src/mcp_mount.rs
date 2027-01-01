@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The platform MCP on the public listener: `/w/{workspace}/mcp`, `/w/{workspace}/mcp/c/{compute}` and the
-//! protected-resource metadata, beside the API's router and in a frame of its own.
+//! The platform MCP on the public listener: `/w/{workspace}/mcp`, `/w/{workspace}/mcp/c/{compute}`, the
+//! protected-resource metadata and the authorization server's metadata, beside the API's router and in a frame of
+//! its own.
 //!
 //! The role never touches the store or an engine. Its tokens are checked by [`McpTokens`], and a statement or a read goes
 //! to a program-internal route as a request with this process's program identity, through the same router the
@@ -15,20 +16,26 @@ use axum::body::{Body, to_bytes};
 use axum::extract::{ConnectInfo, Request};
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::internal::UnixPeer;
 use krishiv_platform_api::{FrameConfig, protocol_app};
+use krishiv_platform_identity::auth::{AUTHORIZE, CLIENTS, MCP_TOKEN};
 use krishiv_platform_identity::verifier::PlatformKeys;
+use krishiv_platform_mcp::activity::ACTIVITY;
 use krishiv_platform_mcp::internal::STATEMENTS;
 use krishiv_platform_mcp::proposals::PROPOSALS;
 use krishiv_platform_mcp::reads::READS;
+use krishiv_platform_mcp::spool::{ActivitySink, Spool};
 use krishiv_platform_mcp::{
-    ConfigError, McpConfig, McpService, ProposeRequest, ReadAnswer, ReadRequest, StatementRequest,
-    StatementRoute, StatementText, Vocabulary,
+    ActivityRequest, ActivityWritten, ConfigError, McpConfig, McpService, ProposeRequest,
+    ReadAnswer, ReadRequest, StatementRequest, StatementRoute, StatementText, Vocabulary,
 };
 use krishiv_platform_store::Store;
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::{ApiError, ErrorCode, ErrorEnvelope, SupportId};
 use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
 use tower::ServiceExt as _;
 
 use crate::mcp_tokens::McpTokens;
@@ -36,13 +43,21 @@ use crate::serve::log;
 
 /// The paths of the MCP, with their request deadlines: a tool call may wait for a statement, whose own deadline on
 /// the internal route (45 s) ends first, so the caller reads its error and not the frame's.
-const ROOTS: [(&str, Option<Duration>); 2] = [
+const ROOTS: [(&str, Option<Duration>); 3] = [
     ("/w", Some(Duration::from_secs(50))),
     ("/.well-known/oauth-protected-resource", None),
+    (AUTHORIZATION_SERVER_METADATA, None),
 ];
+
+/// Where a client reads how to sign in (RFC 8414 section 3.1): the issuer [`config`] names is the console's origin
+/// with the path `/auth`, which goes after the well-known part.
+const AUTHORIZATION_SERVER_METADATA: &str = "/.well-known/oauth-authorization-server/auth";
 
 /// The largest answer read from the internal route. Statements are cut far below it; it bounds a fault.
 const ANSWER_LIMIT: usize = 16 * 1024 * 1024;
+
+/// How often the spooled tool calls are sent to the store.
+const DELIVERY_PAUSE: Duration = Duration::from_secs(5);
 
 /// The role's configuration for the install at `console_url`: the console, the sign-in routes and the MCP share that
 /// origin.
@@ -50,6 +65,27 @@ fn config(console_url: &str) -> Result<McpConfig, ConfigError> {
     let mut config = McpConfig::new(console_url, &format!("{console_url}/auth"))?;
     config.serve_run_query = true;
     Ok(config)
+}
+
+/// The route of the authorization server's metadata. A standard MCP client reads it after the protected-resource
+/// metadata, and can neither register nor sign in without it.
+fn authorization_server(console_url: &str, issuer: &str) -> Router {
+    let origin = console_url.trim_end_matches('/');
+    let body = json!({
+        "issuer": issuer,
+        "authorization_endpoint": format!("{origin}{}", AUTHORIZE.path),
+        "token_endpoint": format!("{origin}{}", MCP_TOKEN.path),
+        "registration_endpoint": format!("{origin}{}", CLIENTS.path),
+        "response_types_supported": ["code"],
+        "grant_types_supported": ["authorization_code", "refresh_token", "client_credentials"],
+        "code_challenge_methods_supported": ["S256"],
+        // A registered client has no secret; an agent sends its credential's secret in the form.
+        "token_endpoint_auth_methods_supported": ["none", "client_secret_post"],
+    });
+    Router::new().route(
+        AUTHORIZATION_SERVER_METADATA,
+        get(move || std::future::ready(axum::Json(body))),
+    )
 }
 
 /// The default workspace's MCP address, for `platformd status`; `None` when `serve` mounts no MCP, because the
@@ -60,7 +96,7 @@ pub(crate) fn address(console_url: &str) -> Option<String> {
         .then(|| format!("{console_url}/w/default/mcp"))
 }
 
-/// The internal statement and read routes, called inside this process.
+/// The internal statement, read and activity routes, called inside this process.
 struct InProcess {
     programs: Router,
 }
@@ -126,6 +162,53 @@ impl StatementRoute for InProcess {
     }
 }
 
+impl ActivitySink for InProcess {
+    fn deliver(
+        &self,
+        org_id: String,
+        workspace_id: String,
+        rows: Vec<Value>,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send {
+        let body = serde_json::to_vec(&ActivityRequest {
+            org_id,
+            workspace_id,
+            rows,
+        });
+        let call = Self::call::<ActivityWritten>(self.programs.clone(), ACTIVITY.path, body);
+        async move { call.await.map(|_| ()) }
+    }
+}
+
+/// Sends the spooled tool calls to the activity route until `stop` ends, then once more. A delivery that fails keeps
+/// its rows, so the next turn or the next start sends them. With no spool it only waits for `stop`.
+pub(crate) async fn deliver_activity(
+    activity: Option<(Arc<Spool>, Router)>,
+    stop: impl Future<Output = ()> + Send,
+) {
+    let Some((spool, programs)) = activity else {
+        return stop.await;
+    };
+    let sink = InProcess { programs };
+    let mut stop = std::pin::pin!(stop);
+    loop {
+        let stopped = tokio::select! {
+            () = &mut stop => true,
+            () = tokio::time::sleep(DELIVERY_PAUSE) => false,
+        };
+        let mut now = Timestamp::now();
+        if stopped {
+            // Refusals are counted by the minute: the last turn takes the minute that has not ended.
+            now = now.checked_add(SignedDuration::from_mins(1)).unwrap_or(now);
+        }
+        if let Err(e) = spool.deliver(&sink, now).await {
+            log("mcp_activity_failed", e.message());
+        }
+        if stopped {
+            return;
+        }
+    }
+}
+
 fn failed() -> ApiError {
     ApiError::new(ErrorCode::Internal, "The call could not be run.")
 }
@@ -141,7 +224,8 @@ fn write_error(error: &ApiError, support_id: SupportId) -> Response {
 }
 
 /// The MCP's router, to merge into the public one; `None`, with a log line, when the install's address cannot carry
-/// it ([`address`]) or the tool list does not load. `programs` is the program-internal router.
+/// it ([`address`]) or the tool list does not load. `programs` is the program-internal router; without `spool`, no
+/// tool call is recorded.
 pub(crate) fn router(
     console_url: &str,
     keys: PlatformKeys,
@@ -149,6 +233,7 @@ pub(crate) fn router(
     clock: Arc<dyn Clock>,
     programs: Router,
     frame: FrameConfig,
+    spool: Option<Arc<Spool>>,
 ) -> Option<Router> {
     let config = match config(console_url) {
         Ok(config) => config,
@@ -164,13 +249,23 @@ pub(crate) fn router(
             return None;
         }
     };
+    let metadata = authorization_server(console_url, &config.authorization_server);
     let service = McpService::new(
         config,
         vocabulary,
         McpTokens::new(keys, store, clock),
         InProcess { programs },
     );
-    Some(protocol_app(service.router(), &ROOTS, write_error, frame))
+    let service = match spool {
+        Some(spool) => service.with_activity(spool),
+        None => service,
+    };
+    Some(protocol_app(
+        service.router().merge(metadata),
+        &ROOTS,
+        write_error,
+        frame,
+    ))
 }
 
 #[cfg(test)]
@@ -182,7 +277,6 @@ mod tests {
 
     use axum::Json;
     use axum::routing::post;
-    use serde_json::json;
 
     use super::*;
 
@@ -208,6 +302,41 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn the_sign_in_metadata_names_the_issuer_and_the_three_endpoints() {
+        let console = "http://localhost:8470";
+        let issuer = config(console).expect("a config").authorization_server;
+        let app = protocol_app(
+            authorization_server(console, &issuer),
+            &ROOTS,
+            write_error,
+            FrameConfig::default(),
+        );
+        let request = Request::get("/.well-known/oauth-authorization-server/auth")
+            .body(Body::empty())
+            .expect("a request");
+        let answer = app.oneshot(request).await.expect("an answer");
+        assert_eq!(answer.status(), StatusCode::OK);
+        let body = to_bytes(answer.into_body(), ANSWER_LIMIT)
+            .await
+            .expect("a body");
+        let body: Value = serde_json::from_slice(&body).expect("JSON");
+        assert_eq!(body["issuer"], "http://localhost:8470/auth");
+        assert_eq!(
+            body["authorization_endpoint"],
+            "http://localhost:8470/api/v1/auth/authorize"
+        );
+        assert_eq!(
+            body["token_endpoint"],
+            "http://localhost:8470/api/v1/auth/mcp-token"
+        );
+        assert_eq!(
+            body["registration_endpoint"],
+            "http://localhost:8470/api/v1/auth/clients"
+        );
+        assert_eq!(body["code_challenge_methods_supported"], json!(["S256"]));
+    }
+
+    #[tokio::test]
     async fn a_statement_carries_this_process_s_identity_and_its_answer_comes_back() {
         let programs = Router::new().route(
             STATEMENTS.path,
@@ -215,7 +344,10 @@ mod tests {
                 |ConnectInfo(peer): ConnectInfo<UnixPeer>,
                  Json(request): Json<StatementRequest>| async move {
                     assert_eq!(peer.uid, Some(rustix::process::geteuid().as_raw()));
-                    Json(StatementText { text: request.sql })
+                    Json(StatementText {
+                        text: request.sql,
+                        result: None,
+                    })
                 },
             ),
         );
@@ -254,7 +386,10 @@ mod tests {
             post(|| async {
                 // The internal route's own deadline.
                 tokio::time::sleep(Duration::from_secs(45)).await;
-                Json(StatementText { text: TEXT.into() })
+                Json(StatementText {
+                    text: TEXT.into(),
+                    result: None,
+                })
             }),
         );
         let role = Arc::new(InProcess { programs });

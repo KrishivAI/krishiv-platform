@@ -7,12 +7,12 @@
   import { createQuery } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
   import { ApiError } from "#lib/api/client.ts";
-  import { savedQueryQuery } from "#lib/dashboards/edit-queries.ts";
+  import { savedQueryQuery } from "#lib/dashboards/saved.ts";
   import * as m from "#lib/i18n/gen/alerts-detail.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Cost from "./Cost.svelte";
-  import { readQuery } from "./document.ts";
+  import { readQuery } from "./query.ts";
   import { queryVersionQuery } from "./queries.ts";
   import SqlDiff from "./SqlDiff.svelte";
 
@@ -22,7 +22,8 @@
     version,
     changed,
     every,
-  }: { ws: string; name: string; version: number; changed: boolean; every: number } = $props();
+    on,
+  }: { ws: string; name: string; version: number; changed: boolean; every: number; on: boolean } = $props();
   const query = createQuery(() => savedQueryQuery(ws, name));
   const copy = createQuery(() => ({
     ...queryVersionQuery(ws, query.data?.id ?? "", version),
@@ -63,6 +64,6 @@
 {#if text}
   <section class="k-panel" aria-labelledby="al-cost">
     <div class="k-panel-head"><h2 id="al-cost">{m.costTitle()}</h2></div>
-    <div class="k-panel-body"><Cost {ws} compute={text.compute} {every} /></div>
+    <div class="k-panel-body"><Cost {ws} compute={text.compute} {every} {on} /></div>
   </section>
 {/if}

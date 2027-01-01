@@ -1,14 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The shapes of the alerts' routes: alerts with their evaluations. `alert_routes` holds the handlers. Nothing evaluates
-//! a saved alert on its schedule yet, only `:evaluate` does when a person asks: the console says so on its alert pages.
+//! The shapes of the alerts' routes: alerts with their evaluations. `alert_routes` holds the handlers.
 
-use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
+use krishiv_platform_api::openapi::{Answer, Doc, page_of, request_schema, schema};
 use krishiv_platform_api::{Audit, Credential, Method, RouteEntry, VersionField};
 use serde::{Deserialize, Serialize};
 
 use crate::alert::Alert;
-use crate::api::{ObjectAuthor, ObjectPrivilege, request};
+use crate::api::{ObjectAuthor, ObjectExport, ObjectPrivilege};
 use crate::routes::WORKSPACE_USE;
 
 /// `POST /alerts`.
@@ -138,9 +137,9 @@ pub static CREATE_ALERT: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "create_alert",
     summary: "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the \
-              query the body names (another is current: `409`). Alerts are not evaluated on their \
-              schedule yet, only by `:evaluate`.",
-    request: Some(request::<CreateAlert>),
+              query the body names (another is current: `409`). The server \
+              evaluates an enabled alert every `every_minutes`.",
+    request: Some(request_schema::<CreateAlert>),
     answers: &[Answer::json(201, "The alert.", schema::<AlertObject>)],
 });
 
@@ -160,6 +159,25 @@ pub static GET_ALERT: RouteEntry = RouteEntry::new(
     answers: &[Answer::json(200, "The alert.", schema::<AlertObject>)],
 });
 
+/// `GET /api/v1/w/{ws}/alerts/{alert}/export`.
+pub static EXPORT_ALERT: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/alerts/{alert}/export",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "export_alert",
+    summary: "One alert as a `krishiv.yaml` project writes it: its address and its spec.",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The address and the spec.",
+        schema::<ObjectExport>,
+    )],
+});
+
 /// `PATCH /api/v1/w/{ws}/alerts/{alert}`.
 pub static UPDATE_ALERT: RouteEntry = RouteEntry::new(
     Method::Patch,
@@ -173,8 +191,8 @@ pub static UPDATE_ALERT: RouteEntry = RouteEntry::new(
     operation_id: "update_alert",
     summary: "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. \
               `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is \
-              current: `409`).",
-    request: Some(request::<UpdateAlert>),
+              current: `409`). A new document for an alert that a project declares is `409` too.",
+    request: Some(request_schema::<UpdateAlert>),
     answers: &[Answer::json(200, "The alert.", schema::<AlertObject>)],
 });
 
@@ -189,7 +207,7 @@ pub static DELETE_ALERT: RouteEntry = RouteEntry::new(
 .versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "delete_alert",
-    summary: "Deletes an alert. `If-Match` takes the `version`.",
+    summary: "Deletes an alert. `If-Match` takes the `version`. One that a project declares is `409`.",
     request: None,
     answers: &[Answer::empty(204, "Deleted.")],
 });
@@ -206,7 +224,7 @@ pub static EVALUATE_ALERT: RouteEntry = RouteEntry::new(
     operation_id: "evaluate_alert",
     summary: "Evaluates the alert once as the caller and answers the result; its state stays and nothing is sent. \
               The query has 25 seconds and `for_seconds` is not waited for. While the alert is being evaluated, \
-              or four of the workspace are: `429`.",
+              or four of the workspace are: `429`, which leaves no audit record.",
     request: None,
     answers: &[Answer::json(
         200,
@@ -242,6 +260,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &LIST_ALERTS,
         &CREATE_ALERT,
         &GET_ALERT,
+        &EXPORT_ALERT,
         &UPDATE_ALERT,
         &DELETE_ALERT,
         &EVALUATE_ALERT,

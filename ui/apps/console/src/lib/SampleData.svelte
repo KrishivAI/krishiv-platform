@@ -1,18 +1,34 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The sample-data button, on Home and on the agent setup page. The install's own operation says how it goes; a `409` without a class of its own means the sample is
-     there already, and so does the look at the catalog when the page opens: the button is only there without it. -->
+<!-- The sample-data button, on Home and on the agent setup page. On Home (`brief`) it stands beside the main button, and
+     what it says takes the row below. The install's own operation says how it goes; a `409` without a class of its own means the sample is
+     there already, and so does the look at the catalog when the page opens: the button is only there without it, and
+     only for a person who may create a catalog. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import * as m from "#lib/i18n/gen/onboarding.ts";
-  import { operationQuery, SAMPLE_QUERY, sampleInstallState, sampleLoadedQuery } from "#lib/sample.ts";
-  import { keys } from "#lib/query.ts";
+  import * as m from "#lib/i18n/gen/sample.ts";
+  import { operationQuery, SAMPLE_QUERY, sampleInstallState, sampleLoadedQuery, sampleRefused } from "#lib/sample.ts";
+  import { frameKeys as keys } from "#lib/frame-query.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
-  let { ws, editor }: { ws: string; /** The SQL editor's address. */ editor: string } = $props();
+  let {
+    ws,
+    editor,
+    quiet = false,
+    brief = false,
+  }: {
+    ws: string;
+    /** The SQL editor's address. */
+    editor: string;
+    /** The page has a main button of its own. */
+    quiet?: boolean;
+    /** Among Home's other buttons, in a row that wraps: Home has the styles. */
+    brief?: boolean;
+  } = $props();
 
   const client = useQueryClient();
   const install = createMutation(() => ({
@@ -23,6 +39,12 @@
   const operation = createQuery(() => operationQuery(ws, install.data));
   const loaded = createQuery(() => sampleLoadedQuery(ws));
   const state = $derived(sampleInstallState(install, operation, loaded));
+  // Home draws this once the report is settled. Asking again on mount after a failed report would make it pending, take
+  // this off the page and start over.
+  const caps = createQuery(() => ({ ...capabilitiesQuery(ws), retryOnMount: false }));
+  // The first answer is waited for, so the button does not come and go; a report that failed hides nothing.
+  const asking = $derived(caps.isPending && caps.failureCount === 0);
+  const refused = $derived(state === "absent" && sampleRefused(caps.data));
   // Kept for the next visit, whose own look at the catalog starts from it.
   $effect(() => {
     if (state === "installed") client.setQueryData(keys.sampleLoaded(ws), true);
@@ -31,25 +53,36 @@
   const failure = $derived(install.error ?? new ApiError(0, operation.data?.error ?? undefined));
 </script>
 
-<section class="stack">
-  {#if state === "checking"}
+<section class={brief ? "brief" : "stack"}>
+  {#if state === "checking" || (state === "absent" && asking)}
     <Loading lines={1} />
   {:else if state === "installing"}
     <p role="status" aria-busy="true">{m.sampleInstalling()}</p>
   {:else if state === "installed" || state === "present"}
     <p role="status"><Icon name="check" small /> {state === "installed" ? m.sampleInstalled() : m.samplePresent()}</p>
     <p>{m.sampleQuery()}</p>
-    <pre class="k-code">{SAMPLE_QUERY}</pre>
+    <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
+    <pre class="k-code" tabindex="0" role="region" aria-label={m.sampleQuery()}>{SAMPLE_QUERY}</pre>
+  {:else if refused}
+    <p class="help">{m.sampleNoRight()}</p>
   {:else}
     {#if state === "failed"}<ErrorState error={failure} title={m.sampleFailed()} />{/if}
-    {#if state === "unknown"}<ErrorState error={operation.error} title={m.sampleUnknown()} />{/if}
-    <div>
-      <button class="k-btn k-btn--primary" onclick={() => install.mutate()}>
-        {state === "absent" ? m.sampleLoad() : m.sampleRetry()}
+    {#if state === "unknown"}<ErrorState
+        error={operation.error ?? failure}
+        title={operation.error ? m.sampleUnknown() : m.sampleEndUnknown()}
+      />{/if}
+    <div class="go">
+      <button class={["k-btn", !quiet && "k-btn--primary"]} onclick={() => install.mutate()}>
+        {state === "absent" ? (brief ? m.sampleUse() : m.sampleLoad()) : m.sampleRetry()}
       </button>
     </div>
   {/if}
-  <p class="help">{m.sampleNote()}</p>
-  <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- consolePath (nav.ts) made the address -->
-  <p><a href={editor}>{m.queryEditor()}</a></p>
+  {#if !brief || !refused}
+    <p class="help">{m.sampleNote()}</p>
+    <p class="help">{m.sampleLegal()}</p>
+  {/if}
+  {#if !brief || state === "installed" || state === "present"}
+    <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- consolePath (nav.ts) made the address -->
+    <p><a href={editor}>{m.queryEditor()}</a></p>
+  {/if}
 </section>

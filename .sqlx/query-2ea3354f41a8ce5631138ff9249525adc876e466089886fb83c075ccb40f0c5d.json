@@ -1,0 +1,31 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE compute_members SET local_uid_freed_at = to_timestamp($4::bigint / 1000000.0), local_uid_held_back = false, generation = generation + 1 WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state IN ('stopped', 'failed') AND backend_ref IS NULL AND local_uid_held_back AND local_uid_freed_at IS NULL RETURNING local_uid AS \"local_uid!\"",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "local_uid!",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "compute_members",
+            "name": "local_uid"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Uuid",
+        "Uuid",
+        "Int8"
+      ]
+    },
+    "nullable": [
+      true
+    ]
+  },
+  "hash": "2ea3354f41a8ce5631138ff9249525adc876e466089886fb83c075ccb40f0c5d"
+}

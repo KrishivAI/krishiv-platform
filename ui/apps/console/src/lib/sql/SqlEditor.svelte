@@ -11,6 +11,7 @@
     EditorSelection,
     EditorState,
     Prec,
+    RangeSet,
     StateEffect,
     StateField,
     Transaction,
@@ -20,6 +21,7 @@
     Decoration,
     drawSelection,
     EditorView,
+    gutterLineClass,
     highlightSpecialChars,
     keymap,
     lineNumbers,
@@ -28,11 +30,14 @@
   import { tags } from "@lezer/highlight";
   import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
   import { untrack } from "svelte";
+  import { failedNumber } from "./failed-number.ts";
 
   let {
     initial,
     label,
     readOnly = false,
+    plain = false,
+    grow = false,
     onRun,
     onChange,
     onSelection,
@@ -40,6 +45,10 @@
     initial: string;
     label: string;
     readOnly?: boolean;
+    /** Text that is not SQL: no SQL colours and no word list. */
+    plain?: boolean;
+    /** The SQL page's look: on the page's own ground, as high as its text (to a limit), with long lines wrapped. */
+    grow?: boolean;
     onRun?: () => void;
     onChange?: (text: string) => void;
     /** Whether some text is selected now (Run becomes "Run selection"). */
@@ -56,7 +65,7 @@
   // Undo history: emptied when a file's text replaces the editor's.
   const undo = new Compartment();
 
-  // The failed line: one line decoration, cleared by the next edit or the next run.
+  // The failed line: a quiet ground and a red number, cleared by the next edit or the next run.
   const markLine = StateEffect.define<number | null>();
   const errorLine = StateField.define<DecorationSet>({
     create: () => Decoration.none,
@@ -69,20 +78,33 @@
       }
       return tr.docChanged ? Decoration.none : deco.map(tr.changes);
     },
-    provide: (f) => EditorView.decorations.from(f),
+    provide: (f) => [
+      EditorView.decorations.from(f),
+      gutterLineClass.from(f, (deco) => {
+        const line = deco.iter();
+        return line.value ? RangeSet.of([failedNumber.range(line.from)]) : RangeSet.empty;
+      }),
+    ],
   });
 
+  const ground = untrack(() => (grow ? "var(--bg)" : "var(--bg-subtle)"));
   const theme = EditorView.theme({
-    "&": { color: "var(--syn-base)", backgroundColor: "var(--bg-subtle)", height: "100%", fontSize: "13.5px" },
+    "&": {
+      color: "var(--syn-base)",
+      backgroundColor: ground,
+      ...(untrack(() => grow) ? { maxHeight: "60dvh" } : { height: "100%" }),
+      fontSize: "var(--editor-size)",
+    },
     ".cm-scroller": { fontFamily: "var(--font-mono)", lineHeight: "22px", overflow: "auto" },
     ".cm-content": { caretColor: "var(--text)", padding: "10px 0" },
     ".cm-line": { padding: "0 14px" },
     ".cm-gutters": {
-      backgroundColor: "var(--bg-subtle)",
+      backgroundColor: ground,
       color: "var(--muted)",
-      borderRight: "1px solid var(--border)",
+      borderRight: untrack(() => grow) ? "0" : "1px solid var(--border)",
     },
-    ".cm-lineNumbers .cm-gutterElement": { padding: "0 10px 0 14px" },
+    ".cm-lineNumbers .cm-gutterElement": { padding: untrack(() => grow) ? "0 6px 0 16px" : "0 10px 0 14px" },
+    ...(untrack(() => grow) ? { ".cm-content, .cm-gutter": { minHeight: "160px" } } : {}),
     // `:focus-within`, not `.cm-focused` (set a moment after the focus): the ring shows the instant Tab lands.
     "&:focus-within, &.cm-focused": { outline: "2px solid var(--focus)", outlineOffset: "-2px" },
     ".cm-cursor": { borderLeftColor: "var(--text)" },
@@ -90,12 +112,13 @@
       backgroundColor: "color-mix(in srgb, var(--accent) 28%, transparent)",
     },
     // CodeMirror's wavy line is an SVG `data:` image, which `img-src` refuses: a text decoration instead.
-    ".cm-k-error": { backgroundColor: "var(--err-bg)", boxShadow: "inset 3px 0 0 var(--err)" },
+    ".cm-k-error": { backgroundColor: "var(--surface-2)" },
+    ".cm-lineNumbers .cm-k-error-n": { color: "var(--err)", fontWeight: "600" },
   });
 
   // Without a style of its own CodeMirror falls back to colours chosen for a white page.
   const highlight = HighlightStyle.define([
-    { tag: tags.keyword, color: "var(--syn-kw)", fontWeight: "600" },
+    { tag: tags.keyword, color: "var(--syn-kw)" },
     { tag: [tags.string, tags.special(tags.string)], color: "var(--syn-str)" },
     { tag: [tags.number, tags.bool, tags.null], color: "var(--syn-num)" },
     { tag: [tags.function(tags.variableName), tags.standard(tags.name)], color: "var(--syn-fn)" },
@@ -111,6 +134,7 @@
       drawSelection(),
       keymap.of([...defaultKeymap, ...historyKeymap]),
       lineNumbers(),
+      untrack(() => grow) ? EditorView.lineWrapping : [],
       theme,
       syntaxHighlighting(highlight),
       language.of([]),
@@ -147,7 +171,7 @@
     if (!host) return;
     const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
     const mount = document.createElement("div");
-    mount.style.height = "100%"; // CSSOM: page rules do not reach into the shadow root
+    if (!untrack(() => grow)) mount.style.height = "100%"; // CSSOM: page rules do not reach into the shadow root
     root.replaceChildren(mount);
     const v = new EditorView({
       parent: mount,
@@ -167,7 +191,7 @@
 
   $effect(() => {
     const v = view;
-    if (!v) return;
+    if (!v || untrack(() => plain)) return;
     let live = true;
     void import("./assist.ts").then((a) => {
       if (live) v.dispatch({ effects: language.reconfigure(a.sqlSupport()) });
@@ -233,9 +257,29 @@
     view.focus();
   }
 
+  /**
+   * Puts `insert` in place of a part of the text (a correction the person pressed) as one undo step, then focuses the
+   * editor after it. `from` and `to` count from `start`, a 0-based line and column.
+   */
+  export function correct(
+    start: { line: number; column: number },
+    { from, to, insert }: { from: number; to: number; insert: string },
+  ): void {
+    if (!view || view.state.readOnly || start.line >= view.state.doc.lines) return;
+    const base = view.state.doc.line(start.line + 1).from + start.column;
+    if (base + to > view.state.doc.length) return;
+    view.dispatch({
+      changes: { from: base + from, to: base + to, insert },
+      selection: EditorSelection.cursor(base + from + insert.length),
+      scrollIntoView: true,
+      userEvent: "input",
+    });
+    view.focus();
+  }
+
   export function focus(): void {
     view?.focus();
   }
 </script>
 
-<div class="sqlx-ed" bind:this={host}></div>
+<div class={["sqlx-ed", grow && "sqlx-ed--grow"]} bind:this={host}></div>

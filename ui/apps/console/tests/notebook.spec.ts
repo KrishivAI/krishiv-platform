@@ -159,7 +159,7 @@ async function open(
 }
 
 /** The header's save state (the kernel's state is a status of its own). */
-const saveState = (page: Page) => page.locator(".nb-head").getByRole("status");
+const saveState = (page: Page) => page.locator(".k-page-head").getByRole("status");
 const cells = (page: Page) => page.getByRole("list", { name: "Cells" }).getByRole("listitem");
 
 test("the notebook opens from the relay with an edit ticket and never the cookie", async ({ page }) => {
@@ -497,7 +497,8 @@ test("a missing notebook says so", async ({ page }) => {
       route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", class: "not_found", message: "no" } } }),
   );
   await page.goto(`/w/acme/notebooks/${FILE}`);
-  await expect(page.getByRole("heading", { name: "Notebook not found" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Notebook not found" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Go to the start page" })).toHaveAttribute("href", "/");
 });
 
 /** The panel and the old version are not addresses of their own, so U6's axe pass cannot reach them: checked here. */
@@ -738,6 +739,27 @@ test("closing the tab with unsaved edits asks first; with none it does not", asy
   await page.close({ runBeforeUnload: true });
   await closed;
   expect(asked).toHaveLength(1);
+});
+
+test("signing out with unsaved edits asks once, and then nothing holds the page", async ({ page }) => {
+  await open(page);
+  // The save that begins does not end, so the edits are unsaved until the page is left.
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${FILE}`,
+    (route: Route) => (route.request().method() === "PUT" ? undefined : route.fallback()),
+  );
+  const asked: string[] = [];
+  page.on("dialog", (d) => {
+    asked.push(d.type());
+    // The browser's own question is answered with Stay.
+    void (d.type() === "confirm" ? d.accept() : d.dismiss());
+  });
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.insertText("x");
+  await page.getByRole("button", { name: /^Signed in as Asha Rao/ }).click();
+  await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(asked).toEqual(["confirm"]);
 });
 
 test("a link from one notebook to another opens the other, and saves neither over the other", async ({ page }) => {

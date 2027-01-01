@@ -27,6 +27,9 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("diff_saved_query_versions", [404, 404, 404, 404]),
     // The alert's saved query names a compute that its user stopped.
     ("evaluate_alert", [404, 404, 404, 409]),
+    ("export_alert", [404, 404, 404, 200]),
+    ("export_dashboard", [404, 404, 404, 404]),
+    ("export_saved_query", [404, 404, 404, 404]),
     ("get_alert", [404, 404, 404, 200]),
     ("get_dashboard", [404, 404, 404, 404]),
     ("get_dashboard_version", [404, 404, 404, 404]),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! Krishiv Platform access module (O4). Today its route table and the request and answer types (SH1-1: shapes before handlers):
+//! Krishiv Data Platform access module (O4). Today its route table and the request and answer types (SH1-1: shapes before handlers):
 //! a workspace's grants and the organization's (two tables, `grants` and `org_grants`), the role bindings of both,
 //! `access:explain` and the shared lists. [`decide::RoleCheck`] is the minimal decision of `platformd serve` (ID1-6a: roles
 //! only); [`decision::decide`] is the full decision over what the store read (ID1-6 part 1: grants, teams, roles, ownership, the
@@ -11,12 +11,16 @@
 //! serves `/org/grants` and holds the one writer of `org_grants`; [`workspace_admin`] gives the identity
 //! module's member routes the same decision under the same locks. [`run_as`] decides whether work may run as a principal
 //! (`USE` on a service principal), and [`capabilities`] reports the caller's console pages and creatable kinds in a
+//! workspace. [`access_requests`] and [`access_request_routes`] let a person ask for verbs on an object and whoever
+//! manages it answer.
 //! workspace. [`certification_routes`] marks a table or a view certified or deprecated ([`certifications`]).
 //!
 //! **One shape for both scopes.** `GET`, `POST` and `DELETE` of `…/grants` take and answer the same types on the
 //! workspace and on the organization; `POST` adds the verbs of [`grants::GrantChange`] and `DELETE` removes them, so the
 //! share dialog sends only the verbs that differ (section 6a: no level route).
 
+pub mod access_request_routes;
+pub mod access_requests;
 pub mod cache;
 pub mod capabilities;
 pub mod certification_routes;
@@ -26,6 +30,7 @@ pub mod decide;
 pub mod decision;
 pub mod expiry;
 pub mod explain;
+pub mod foreign;
 pub mod grant_read;
 pub mod grant_routes;
 pub mod grants;
@@ -54,6 +59,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     entries.extend(roles::entries());
     entries.extend(capabilities::entries());
     entries.extend(tags::entries());
+    entries.extend(access_requests::entries());
     entries.extend(certifications::entries());
     entries
 }

@@ -195,16 +195,15 @@ async fn bindings(tx: &mut TenantTx, workspace: Uuid) -> Result<Vec<(Uuid, Role)
         .collect()
 }
 
-/// The teams `principal` is in.
+/// The active teams `principal` is in, none for an agent: those whose rows count for it.
 ///
 /// # Errors
 /// The read's.
 pub async fn teams_of(tx: &mut TenantTx, principal: Uuid) -> Result<Vec<Uuid>, StoreError> {
-    let read: Vec<(Uuid,)> =
-        sqlx::query_as("SELECT team_id FROM team_members WHERE principal_id = $1")
-            .bind(principal)
-            .fetch_all(&mut **tx)
-            .await?;
+    let read: Vec<(Uuid,)> = sqlx::query_as("SELECT team_id FROM active_teams_of($1)")
+        .bind(principal)
+        .fetch_all(&mut **tx)
+        .await?;
     Ok(read.into_iter().map(|(t,)| t).collect())
 }
 
@@ -343,7 +342,11 @@ pub async fn object_grants(
     }
     if last > 0 {
         // The grant on a value gives the same without a right on the tag above it.
-        let above = if kind == Kind::Tag { 1 } else { last };
+        let mut above = if kind == Kind::Tag { 1 } else { last };
+        // Nor are volumes and folders entered with `USE`: what has to be seen is the object above them.
+        while above > 0 && matches!(path[above - 1].node.kind, Kind::Volume | Kind::VolumePath) {
+            above -= 1;
+        }
         let parent: Vec<Node> = path[..above].iter().map(|n| n.node.clone()).collect();
         let grantees: BTreeSet<Uuid> = direct
             .iter()

@@ -486,6 +486,81 @@ async fn a_person_without_membership_and_an_agents_operator_role_give_nothing() 
     Ok(())
 }
 
+/// A team's membership lets everyone in the team enter the workspace and no more, and its role is theirs, member of
+/// the workspace or not, for as long as they are in it and it is active; an agent gets nothing by either, and nobody
+/// gets anything in another workspace.
+#[tokio::test]
+async fn a_teams_role_counts_for_its_people_and_never_for_an_agent() -> TestResult {
+    let w = world().await?;
+    let db = &w._db;
+    let (team, ana, agent) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) VALUES \
+         ($1, $2, 'team', 'crew', 'crew', NULL, NULL), \
+         ($1, $3, 'person', 'ana', 'ana', 'ana@example.com', 'ana@example.com'), \
+         ($1, $4, 'agent', 'bot', 'bot', NULL, NULL)",
+        &[w.org, team, ana, agent],
+    )
+    .await?;
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO team_members (org_id, team_id, principal_id) VALUES ($1, $2, $3), ($1, $2, $4)",
+        &[w.org, team, ana, agent],
+    )
+    .await?;
+    // The team is a member and holds no role: its people enter the workspace, as in the full decision.
+    member(db, w.org, w.ws, team).await?;
+    let (ok, forbidden, hidden) = (StatusCode::OK, StatusCode::FORBIDDEN, StatusCode::NOT_FOUND);
+    assert_eq!(w.status(&WS_USE, w.ws, person(ana)).await?, ok);
+    for entry in [&RUN_COMPUTE, &WS_MANAGE] {
+        let status = w.status(entry, w.ws, person(ana)).await?;
+        assert_eq!(status, forbidden, "a member with no role: {}", entry.path);
+    }
+    assert_eq!(w.status(&WS_USE, w.other_ws, person(ana)).await?, hidden);
+    assert_eq!(w.status(&WS_USE, w.ws, person(agent)).await?, hidden);
+    for (held, run, manage) in [("viewer", ok, forbidden), ("admin", ok, ok)] {
+        role(db, w.org, w.ws, team, held).await?;
+        assert_eq!(w.status(&WS_USE, w.ws, person(ana)).await?, ok, "{held}");
+        assert_eq!(w.status(&RUN_COMPUTE, w.ws, person(ana)).await?, run);
+        assert_eq!(w.status(&WS_MANAGE, w.ws, person(ana)).await?, manage);
+        assert_eq!(w.status(&WS_USE, w.other_ws, person(ana)).await?, hidden);
+        for entry in [&WS_USE, &RUN_COMPUTE, &WS_MANAGE] {
+            let status = w.status(entry, w.ws, person(agent)).await?;
+            assert_eq!(status, hidden, "an agent, {held}: {}", entry.path);
+        }
+    }
+    // A deactivated team gives nothing.
+    for (state, status) in [
+        (
+            "UPDATE principals SET state = 'deactivated' WHERE org_id = $1 AND id = $2",
+            hidden,
+        ),
+        (
+            "UPDATE principals SET state = 'active' WHERE org_id = $1 AND id = $2",
+            ok,
+        ),
+    ] {
+        exec(db, w.org, None, state, &[w.org, team]).await?;
+        assert_eq!(w.status(&WS_USE, w.ws, person(ana)).await?, status);
+    }
+    // Out of the team, out of the workspace.
+    exec(
+        db,
+        w.org,
+        None,
+        "DELETE FROM team_members WHERE org_id = $1 AND team_id = $2 AND principal_id = $3",
+        &[w.org, team, ana],
+    )
+    .await?;
+    assert_eq!(w.status(&WS_USE, w.ws, person(ana)).await?, hidden);
+    Ok(())
+}
+
 #[tokio::test]
 async fn the_organization_admin_manages_without_a_data_right() -> TestResult {
     let w = world().await?;
@@ -928,5 +1003,55 @@ async fn holds_answers_the_workspace_rule_without_a_decision() -> TestResult {
     // A question about what one holds is a read: no audit record and no denial count (section 4 rule 6).
     let after: i64 = sqlx::query_scalar(written).fetch_one(&mut admin_db).await?;
     assert_eq!(after, before);
+    Ok(())
+}
+
+/// The questions the pipelines routes ask about a pipeline of someone else: only the workspace's admin role holds
+/// them by role. The owner of a pipeline is let through before the question.
+#[tokio::test]
+async fn only_a_workspace_admin_holds_a_verb_on_a_pipeline() -> TestResult {
+    let w = world().await?;
+    let db = &w._db;
+    let check = RoleCheck::new(db.store.clone());
+    let mut people = Vec::new();
+    for who in ["admin", "operator", "viewer"] {
+        let id = principal(db, w.org, "active").await?;
+        member(db, w.org, w.ws, id).await?;
+        role(db, w.org, w.ws, id, who).await?;
+        people.push((who, id));
+    }
+    let plain = principal(db, w.org, "active").await?;
+    member(db, w.org, w.ws, plain).await?;
+    people.push(("member", plain));
+    let org_admin = principal(db, w.org, "active").await?;
+    exec(
+        db,
+        w.org,
+        None,
+        "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
+        &[w.org, org_admin],
+    )
+    .await?;
+    people.push(("organization admin", org_admin));
+    people.push(("stranger", principal(db, w.org, "active").await?));
+    let gone = principal(db, w.org, "deactivated").await?;
+    role(db, w.org, w.ws, gone, "admin").await?;
+    people.push(("deactivated admin", gone));
+    for (who, principal_id) in people {
+        let caller = Caller {
+            org_id: w.org,
+            principal_id,
+        };
+        for verb in ["read", "write", "manage"] {
+            for (ws, here) in [(w.ws, true), (w.other_ws, false)] {
+                let at = [("ws".to_owned(), WorkspaceId::from_uuid(ws).to_string())];
+                assert_eq!(
+                    check.holds(&caller, verb, "pipeline", &at).await?,
+                    who == "admin" && here,
+                    "{who} {verb}, in the workspace: {here}"
+                );
+            }
+        }
+    }
     Ok(())
 }

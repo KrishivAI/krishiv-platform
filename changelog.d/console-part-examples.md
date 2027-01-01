@@ -1,0 +1,1 @@
+- Internal: example pages of the shared console parts, in test builds only.

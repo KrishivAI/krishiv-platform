@@ -18,13 +18,13 @@ use super::{Inner, Work, after};
 use crate::backend::within;
 use crate::cause;
 use crate::due::START_LIMIT;
-use crate::row::{FAILED, LIMIT, NO_BACKEND, Row, TIMEOUT, problem};
+use crate::row::{FAILED, HOST_UNREACHABLE, LIMIT, NO_BACKEND, Row, TIMEOUT, problem};
 use crate::seams::{AgentError, IdentityError, IdentityFiles};
 use crate::state::Event;
 use crate::store::{self, Admitted, Claim, Fenced};
 
 /// How long a backend may take to say what it can do.
-const CAPS_LIMIT: Duration = Duration::from_secs(5);
+pub(super) const CAPS_LIMIT: Duration = Duration::from_secs(5);
 /// The pause between two tries of a start's step.
 const RETRY: Duration = Duration::from_millis(200);
 /// When the loop looks at a sandbox again that is well.
@@ -99,9 +99,11 @@ impl Inner {
             return self.release(fenced).await;
         }
         fenced.take(Event::Accepted).await?;
-        let row = fenced.commit().await?;
+        // The files are built from this row: a renewal is recorded with what it says, not with a later change.
+        let built_from = fenced.commit().await?;
 
-        let given = self.give_identity(&row, &sandbox, &work).await;
+        let epoch = self.renewals.epoch();
+        let given = self.give_identity(&built_from, &sandbox, &work).await;
         let Some(mut fenced) = self.fence(claim).await? else {
             return Ok(());
         };
@@ -113,8 +115,9 @@ impl Inner {
                 fenced.take(Event::Ready).await?;
                 fenced.open_interval().await?;
                 let look_at = after(self.now(), LOOK_EVERY);
-                fenced.finish(look_at).await?;
-                self.renewals.put(&row, renew_at);
+                let row = fenced.finish(look_at).await?;
+                self.count_start(&row);
+                self.renewals.put(&built_from, renew_at, epoch);
                 Ok(())
             }
             Err(NoIdentity::Refused) => {
@@ -176,8 +179,10 @@ impl Inner {
             image: work.image.as_ref().map(Image::kind),
             egress: &spec.egress,
             lifetime: Duration::try_from(lifetime).unwrap_or_default(),
+            manager_files: spec.manager_files,
         };
-        let why = match choose(&self.parts.config.policy, &need, &candidates) {
+        let policy = self.parts.config.policy.raised(work.settings.min_isolation);
+        let why = match choose(&policy, &need, &candidates) {
             Ok(chosen) => {
                 let (index, _, caps) = &answers[chosen];
                 let own = match caps.image {
@@ -230,8 +235,10 @@ impl Inner {
         let mut last = Cause::new("agent: no answer");
         let tries = async {
             let mut bootstrap = true;
+            let mut sent = 0;
             loop {
-                match self.try_identity(row, sandbox, work, bootstrap).await {
+                let tried = self.try_identity(row, sandbox, work, bootstrap, &mut sent);
+                match tried.await {
                     Ok(renew_at) => return Ok(renew_at),
                     Err(TryError::Refused) => return Err(NoIdentity::Refused),
                     // The agent took the bootstrap credential before, and its answer was lost: it knows the control
@@ -267,6 +274,7 @@ impl Inner {
         sandbox: &SandboxRef,
         work: &Work,
         bootstrap: bool,
+        sent: &mut usize,
     ) -> Result<Timestamp, TryError> {
         let control = self.parts.control_key.credential(row.key.id);
         let credential = if bootstrap {
@@ -280,15 +288,20 @@ impl Inner {
         let mut agent = self
             .parts
             .agents
-            .connect(&sandbox.channel, credential)
+            .connect(&sandbox.channel, row.key.id, credential)
+            .await
+            .map_err(TryError::Agent)?;
+        // The owner can have lost the access while the sandbox was made. Then the files do not go in either.
+        if work.files.len() > *sent {
+            let checked = self.parts.identities.check(row).await;
+            checked.map_err(TryError::identity)?;
+        }
+        // Before the identity files, which let the code start.
+        self.put_files(row, sandbox, work, sent)
             .await
             .map_err(TryError::Agent)?;
         // After the connection, so that the files are fresh and the owner's access is checked as late as can be.
-        let files = match self.identity(row).await {
-            Ok(files) => files,
-            Err(IdentityError::Refused) => return Err(TryError::Refused),
-            Err(error) => return Err(TryError::Identity(error)),
-        };
+        let files = self.identity(row).await.map_err(TryError::identity)?;
         let renew_at = files.renew_at;
         let mut put = put_identity(files);
         put.files.extend(work.secret_files.iter().cloned());
@@ -308,6 +321,15 @@ enum TryError {
     Identity(IdentityError),
 }
 
+impl TryError {
+    fn identity(error: IdentityError) -> Self {
+        match error {
+            IdentityError::Refused => Self::Refused,
+            error => Self::Identity(error),
+        }
+    }
+}
+
 /// The message that writes `files`.
 pub(super) fn put_identity(files: IdentityFiles) -> PutIdentity {
     PutIdentity {
@@ -320,7 +342,9 @@ pub(super) fn put_identity(files: IdentityFiles) -> PutIdentity {
     }
 }
 
-/// What the owner reads. The backend's own words can name hosts and paths of the install: they are for the log.
+/// What the owner reads. The backend's own words can name hosts and paths of the install: they are for the log. Only
+/// the closed port is told in the backend's words: it occurs on a single-person install, whose one person has to run
+/// the command in it.
 fn create_problem(error: &SandboxError) -> SandboxProblem {
     match error {
         SandboxError::LimitReached { .. } => problem(
@@ -331,6 +355,7 @@ fn create_problem(error: &SandboxError) -> SandboxProblem {
             TIMEOUT,
             "the sandbox backend did not make the sandbox in time",
         ),
+        SandboxError::HostUnreachable { reason } => problem(HOST_UNREACHABLE, reason),
         _ => problem(FAILED, "the sandbox backend could not make the sandbox"),
     }
 }

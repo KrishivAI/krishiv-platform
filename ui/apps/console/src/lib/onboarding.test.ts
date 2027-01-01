@@ -19,7 +19,12 @@ const NAMES: StepName[] = ["installed", "organization", "mcp_connected", "data_c
 function state(done: number, dismissed = false): Onboarding {
   return {
     workspace_id: "w-1",
-    steps: NAMES.map((step, i) => ({ step, done: i < done, at: i < done ? "2026-12-02T10:00:00Z" : null })),
+    steps: NAMES.map((step, i) => ({
+      step,
+      done: i < done,
+      at: i < done ? "2026-12-02T10:00:00Z" : null,
+      from: "test",
+    })),
     sample: { state: "absent", operation: null },
     dismissed,
   };
@@ -104,7 +109,7 @@ describe("knownSteps", () => {
   it("skips a step this console does not know, in the list, the count and the rules", () => {
     const withUnknown = (done: number): Onboarding => {
       const s = state(done);
-      return { ...s, steps: [...s.steps, { step: "future_step" as StepName, done: false, at: null }] };
+      return { ...s, steps: [...s.steps, { step: "future_step" as StepName, done: false, at: null, from: "test" }] };
     };
     expect(knownSteps(withUnknown(2)).map((x) => x.step)).toEqual(NAMES);
     expect(finished(withUnknown(5))).toBe(true);

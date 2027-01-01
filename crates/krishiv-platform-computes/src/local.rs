@@ -4,10 +4,10 @@
 //!
 //! Two forms, by [`LocalConfig::cgroup`]. **Without a delegated cgroup** (`None`: the compose form, `platformd`
 //! inside its container, and a run by hand) it declares `limits_enforced = false` and `survives_platformd_restart =
-//! false`, and the compute page and `krishiv doctor` say so. **With one** (`Some`: `platformd` under systemd with
-//! `Delegate=yes` and `KillMode=process`) each member runs in a cgroup of its own with the size's limits, is ended
-//! by `cgroup.kill`, outlives a `platformd` restart and is adopted after it (`local/cgroup.rs`): `limits_enforced =
-//! true`, `survives_platformd_restart = true`. Neither form separates customer code yet. **With
+//! false`; `platformd doctor` warns that the limits are not enforced. **With one** (`Some`: `platformd` under
+//! systemd with `Delegate=yes` and `KillMode=process`) each member runs in a cgroup of its own with the size's
+//! limits, is ended by `cgroup.kill`, outlives a `platformd` restart and is adopted after it (`local/cgroup.rs`):
+//! `limits_enforced = true`, `survives_platformd_restart = true`. Neither form separates customer code yet. **With
 //! `compute.local_users`** (`local/users.rs`) a member whose spec has a [`run_as`](MemberSpec::run_as) user is
 //! spawned through the `krishiv-launch` helper ([`LocalConfig::local_users`], `local/launch.rs`), which changes to
 //! that user and empties the capability sets before the exec (in the cgroup form it also moves itself in, in place
@@ -86,9 +86,9 @@ use uuid::Uuid;
 
 use crate::backend::{
     BackendCaps, BackendError, BackendRef, CLIENT_CA_PATH, COMPUTE_INTERNAL_URL, ClientEndpoints,
-    ComputeBackend, EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec,
+    ComputeBackend, DRAIN_KEY, EngineArtifact, InstallId, MEMBER_TOKEN_PATH, MemberId, MemberSpec,
     MemberToken, Observed, ObservedState, TrustMaterial, WriterLost, check_client_ca,
-    check_compute_internal,
+    check_compute_internal, drain_setting,
 };
 use krishiv_platform_backend_common::tree::remove_tree;
 
@@ -96,6 +96,8 @@ mod acl;
 pub mod admin_probe;
 mod as_user;
 mod cgroup;
+
+pub use krishiv_platform_backend_common::cgroup::{SubtreeFault, inspect_subtree};
 mod errors;
 pub mod events;
 mod files;
@@ -501,7 +503,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
         }
     }
 
-    /// What the sweep at [`LocalBackend::new`] removed and could not remove (for `krishiv doctor`).
+    /// What the sweep at [`LocalBackend::new`] removed and could not remove.
     #[must_use]
     pub fn start_sweep(&self) -> &Sweep {
         &self.start_sweep
@@ -1184,6 +1186,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
             ),
             format!("{}={}", events::MAX_BYTES_KEY, events::MAX_BYTES),
             format!("{}={}", events::MAX_FILES_KEY, events::MAX_FILES),
+            drain_setting(),
         ] {
             args.push("--conf".to_owned());
             args.push(setting);
@@ -1216,6 +1219,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
                     events::PATH_KEY,
                     events::MAX_BYTES_KEY,
                     events::MAX_FILES_KEY,
+                    DRAIN_KEY,
                 ]
                 .contains(&key)
         };
@@ -1284,7 +1288,7 @@ impl<P: ReadyProbe> LocalBackend<P> {
             .flatten()
     }
 
-    /// The member's pid, while it runs: for the failure tests and `krishiv doctor`.
+    /// The member's pid, while it runs: for the failure tests.
     ///
     /// # Errors
     /// As [`observe`](ComputeBackend::observe).

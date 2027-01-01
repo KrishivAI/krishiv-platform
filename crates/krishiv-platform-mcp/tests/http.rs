@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use krishiv_platform_mcp::{
-    McpConfig, McpService, ProposeRequest, Read, ReadAnswer, ReadRequest, StatementRequest,
-    StatementRoute, StatementText, TokenRefused, TokenVerifier, VerifiedToken, Vocabulary,
-    mcp_audience,
+    DataTools, McpConfig, McpService, ProposeRequest, Read, ReadAnswer, ReadRequest, StatementForm,
+    StatementRequest, StatementRoute, StatementText, TokenRefused, TokenVerifier, VerifiedToken,
+    Vocabulary, mcp_audience,
 };
 use krishiv_platform_types::{ApiError, ErrorCode, PrincipalKind, PrincipalRef};
 use serde_json::{Value, json};
@@ -22,7 +22,8 @@ const FRAMING: &str =
 /// The `Host` of the install the harness serves.
 const HOST: &str = "localhost:8470";
 
-/// Tokens by bearer text: `alice`, `bob` (two people of `ws_1`), `other-ws`, `wrong-aud`, `ws-aud`.
+/// Tokens by bearer text: `alice`, `bob` (two people of `ws_1`), `other-ws`, `wrong-aud`, `ws-aud`,
+/// `metadata-only` and `data-off` (`alice` under those `mcp_data_tools` settings).
 #[derive(Clone)]
 struct FakeVerifier;
 
@@ -47,6 +48,8 @@ fn token(person: &str, workspace: &str, audience: String) -> VerifiedToken {
         client_id: "cli_claude".into(),
         jti: format!("jti-{person}"),
         audience,
+        data_tools: DataTools::On,
+        calls_per_minute: 60,
     }
 }
 
@@ -56,11 +59,23 @@ impl TokenVerifier for FakeVerifier {
             "alice" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_1"))),
             "agent" => Ok(token("agt_1", "ws_1", mcp_audience("ws_1"))),
             "bob" => Ok(token("usr_bob", "ws_1", mcp_audience("ws_1"))),
+            "two-a-minute" => Ok(VerifiedToken {
+                calls_per_minute: 2,
+                ..token("agt_1", "ws_1", mcp_audience("ws_1"))
+            }),
             "other-ws" => Ok(token("usr_alice", "ws_2", mcp_audience("ws_2"))),
             "ws-aud" => Ok(token("usr_alice", "ws_1", "krishiv:ws:ws_1".into())),
             "wrong-aud" => Ok(token("usr_alice", "ws_1", mcp_audience("ws_2"))),
             "unchecked" => Err(TokenRefused::Unavailable),
             "switched-off" => Err(TokenRefused::Off),
+            "metadata-only" | "data-off" => Ok(VerifiedToken {
+                data_tools: if bearer == "data-off" {
+                    DataTools::Off
+                } else {
+                    DataTools::MetadataOnly
+                },
+                ..token("usr_alice", "ws_1", mcp_audience("ws_1"))
+            }),
             _ => Err(TokenRefused::Invalid),
         }
     }
@@ -76,6 +91,7 @@ struct FakeRoute {
 impl StatementRoute for FakeRoute {
     async fn run(&self, request: StatementRequest) -> Result<StatementText, ApiError> {
         let sql = request.sql.clone();
+        let form = request.form;
         if let Ok(mut seen) = self.seen.lock() {
             seen.push(request);
         }
@@ -96,6 +112,14 @@ impl StatementRoute for FakeRoute {
         }
         Ok(StatementText {
             text: "x\n-\n1\n(1 row)".into(),
+            result: form.map(|form| match form {
+                StatementForm::Sample => json!({
+                    "query_id": "q2", "columns": [{"name": "id", "type": "string"}], "rows": [["1"]]
+                }),
+                StatementForm::Explain | StatementForm::ExplainAnalyze => json!({
+                    "query_id": "q1", "columns": [{"name": "plan", "type": "string"}], "rows": [["Scan"]]
+                }),
+            }),
         })
     }
 
@@ -112,7 +136,7 @@ impl StatementRoute for FakeRoute {
         let result = json!({
             "proposal": "prp_1",
             "state": "open",
-            "url": "/workspaces/w/proposals/prp_1",
+            "url": "/w/ws_1/approvals/prp_1",
             "expires_at": "2027-01-01T00:00:00Z",
         });
         if let Ok(mut proposed) = self.proposed.lock() {
@@ -156,9 +180,25 @@ impl StatementRoute for FakeRoute {
                 "relationships": [], "terms": [], "truncated": false
             }),
             Read::ListVerifiedQueries { .. } => json!({
-                "verified_queries": [], "next_page_token": null
+                "verified_queries": [{"question": "Ann's orders?", "sql": "SELECT 1 WHERE n = 'Ann'"}],
+                "next_page_token": null
             }),
             Read::SearchTerms { .. } => json!({"terms": [], "next_page_token": null}),
+            Read::ListCatalogs {} => json!({"catalogs": ["workspace"], "complete": true}),
+            Read::ListTables { .. } | Read::SearchTables { .. } => json!({"rows": []}),
+            Read::DescribeTable { .. } => json!({
+                "schema": {"columns": [], "rows": [["id", "bigint"]]},
+                "sample": null
+            }),
+            Read::ListPipelines { .. } => json!({"pipelines": [], "next_page_token": null}),
+            Read::GetPipeline { .. } => json!({
+                "id": "pl_1", "name": "nightly", "description": "", "storage": "pl_1",
+                "managed_by": "console", "current_version": 1,
+                "owner": {"kind": "user", "id": "usr_alice"},
+                "run_as": {"kind": "user", "id": "usr_alice"},
+                "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z",
+                "version": 1
+            }),
         };
         Ok(ReadAnswer {
             result: result.as_object().cloned().unwrap_or_default(),
@@ -514,18 +554,29 @@ async fn tools_list_serves_the_vocabulary_with_the_platform_note() {
     assert_eq!(
         names,
         [
+            "describe_table",
+            "explain",
+            "explain_analyze",
             "get_compute",
+            "get_pipeline",
             "get_table_context",
+            "list_catalogs",
             "list_computes",
+            "list_pipelines",
+            "list_tables",
             "list_verified_queries",
             "propose_change",
             "query_history",
             "run_query",
+            "search_tables",
             "search_terms",
             "server_status"
         ]
     );
-    let run_query = &tools[6];
+    let run_query = tools
+        .iter()
+        .find(|t| t["name"] == "run_query")
+        .unwrap_or_else(|| unreachable!("run_query is listed"));
     let description = run_query["description"].as_str().unwrap_or_default();
     assert!(description.contains(FRAMING));
     assert!(description.contains("no statement is refused as heavy"));
@@ -624,12 +675,20 @@ async fn server_status_answers_rule_5() {
     assert_eq!(
         preview,
         [
+            "describe_table",
+            "explain",
+            "explain_analyze",
             "get_compute",
+            "get_pipeline",
             "get_table_context",
+            "list_catalogs",
             "list_computes",
+            "list_pipelines",
+            "list_tables",
             "list_verified_queries",
             "propose_change",
             "query_history",
+            "search_tables",
             "search_terms"
         ]
     );
@@ -733,6 +792,40 @@ async fn a_secret_in_an_argument_is_refused_unechoed_and_never_run() {
 }
 
 #[tokio::test]
+async fn a_call_over_the_minute_s_limit_is_refused_and_never_run() {
+    let h = harness(true);
+    let session = open(&h.app, "two-a-minute", "/w/default/mcp").await;
+    let mut answers = Vec::new();
+    for name in ["search_terms", "run_query", "run_query"] {
+        let arguments = if name == "run_query" {
+            json!({"sql": "SELECT 1"})
+        } else {
+            json!({"query": "orders"})
+        };
+        let answer = send(
+            &h.app,
+            "POST",
+            "/w/default/mcp",
+            Some("two-a-minute"),
+            Some(&session),
+            call(name, arguments),
+        )
+        .await;
+        assert_eq!(answer.status, StatusCode::OK, "{:?}", answer.body);
+        answers.push(answer);
+    }
+    let over = &answers[2].body;
+    assert_eq!(over["result"]["isError"], true, "{over}");
+    assert!(
+        tool_text(over).contains("KRISHIV_AGENT_LIMIT_EXCEEDED"),
+        "{over}"
+    );
+    assert!(tool_text(over).contains("Call again in"), "{over}");
+    assert_eq!(h.route.reads.lock().map(|r| r.len()).unwrap_or_default(), 1);
+    assert_eq!(h.route.seen.lock().map(|r| r.len()).unwrap_or_default(), 1);
+}
+
+#[tokio::test]
 async fn route_refusals_are_tool_errors_with_their_class() {
     let h = harness(true);
     let session = open(&h.app, "alice", "/w/default/mcp").await;
@@ -779,6 +872,21 @@ async fn each_read_tool_reaches_the_route_as_the_token_s_person() {
             Read::ListComputes {
                 limit: None,
                 page_token: None,
+            },
+        ),
+        (
+            "list_pipelines",
+            json!({}),
+            Read::ListPipelines {
+                limit: None,
+                page_token: None,
+            },
+        ),
+        (
+            "get_pipeline",
+            json!({"pipeline": "nightly"}),
+            Read::GetPipeline {
+                pipeline: "nightly".into(),
             },
         ),
         (
@@ -860,6 +968,11 @@ async fn a_wrong_argument_or_an_absent_compute_is_the_tool_s_error() {
         ("get_table_context", json!({}), "table"),
         ("list_verified_queries", json!({"kind": "term"}), "kind"),
         ("search_terms", json!({"limit": 5}), "query"),
+        (
+            "describe_table",
+            json!({"table": "main.s.t", "sample_rows": 21}),
+            "sample_rows",
+        ),
     ] {
         let answer = send(
             &h.app,
@@ -1352,4 +1465,218 @@ async fn a_proposal_with_a_revoked_token_is_401() {
     let h = harness(true);
     let answer = propose_as(&h, "agent", json!({"kind": "api", "summary": "revoked"})).await;
     assert_eq!(answer.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn explain_and_a_sample_go_to_the_statement_route_in_their_form() {
+    let h = harness(true);
+    let session = open(&h.app, "alice", "/w/default/mcp").await;
+    let rpc = |body| {
+        send(
+            &h.app,
+            "POST",
+            "/w/default/mcp",
+            Some("alice"),
+            Some(&session),
+            body,
+        )
+    };
+
+    let explained = rpc(call("explain", json!({"sql": "SELECT * FROM t"}))).await;
+    let content = &explained.body["result"]["structuredContent"];
+    assert_eq!(content["rows"], json!([["Scan"]]), "{}", explained.raw);
+    assert!(content.get("untrusted").is_none(), "{}", explained.raw);
+    let analyzed = rpc(call(
+        "explain_analyze",
+        json!({"sql": "SELECT 2", "allow_heavy": true}),
+    ))
+    .await;
+    let content = &analyzed.body["result"]["structuredContent"];
+    assert_eq!(content["untrusted"], true, "{}", analyzed.raw);
+
+    let sampled = rpc(call(
+        "describe_table",
+        json!({"table": "main.`s``x`.t", "sample_rows": 2}),
+    ))
+    .await;
+    let sample = &sampled.body["result"]["structuredContent"]["sample"];
+    assert_eq!(
+        sample["columns"],
+        json!([{"name": "id", "type": "bigint"}]),
+        "{}",
+        sampled.raw
+    );
+    assert_eq!(sample["rows"], json!([["1"]]));
+
+    let seen = h.route.seen.lock().map(|s| s.clone()).unwrap_or_default();
+    let ran: Vec<_> = seen.iter().map(|r| (r.form, r.sql.as_str())).collect();
+    assert_eq!(
+        ran,
+        [
+            (Some(StatementForm::Explain), "SELECT * FROM t"),
+            (Some(StatementForm::ExplainAnalyze), "SELECT 2"),
+            (
+                Some(StatementForm::Sample),
+                "SELECT * FROM `main`.`s``x`.`t` LIMIT 2"
+            ),
+        ]
+    );
+    assert_eq!(seen[2].max_rows, Some(2));
+
+    for (tool, arguments, named) in [
+        ("explain", json!({}), "sql"),
+        (
+            "explain",
+            json!({"sql": "SELECT 1", "allow_heavy": true}),
+            "allow_heavy",
+        ),
+        (
+            "explain_analyze",
+            json!({"sql": "SELECT 1", "max_rows": 1}),
+            "max_rows",
+        ),
+        (
+            "describe_table",
+            json!({"table": "t; DROP TABLE t", "sample_rows": 1}),
+            "not a table's name",
+        ),
+    ] {
+        let refused = rpc(call(tool, arguments)).await;
+        assert_eq!(refused.body["result"]["isError"], true, "{}", refused.raw);
+        assert!(refused.raw.contains(named), "{tool}: {}", refused.raw);
+    }
+    assert_eq!(h.route.seen.lock().map(|s| s.len()).ok(), Some(3));
+}
+
+/// `mcp_data_tools`, per value: what the list shows, what `server_status` reports and what a direct
+/// call of a data tool does.
+#[tokio::test]
+async fn the_data_tools_setting_limits_the_list_and_a_direct_call() {
+    for (bearer, setting, run_query, query_history) in [
+        ("alice", "on", true, true),
+        ("metadata-only", "metadata_only", false, true),
+        ("data-off", "off", false, false),
+    ] {
+        let h = harness(true);
+        let session = open(&h.app, bearer, "/w/default/mcp").await;
+        let rpc = |body| {
+            send(
+                &h.app,
+                "POST",
+                "/w/default/mcp",
+                Some(bearer),
+                Some(&session),
+                body,
+            )
+        };
+
+        let list = rpc(json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})).await;
+        let names: Vec<&str> = list.body["result"]["tools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        let mut expected = vec![
+            "describe_table",
+            "explain",
+            "explain_analyze",
+            "get_compute",
+            "get_pipeline",
+            "get_table_context",
+            "list_catalogs",
+            "list_computes",
+            "list_pipelines",
+            "list_tables",
+            "list_verified_queries",
+            "propose_change",
+            "query_history",
+            "run_query",
+            "search_tables",
+            "search_terms",
+            "server_status",
+        ];
+        expected.retain(|n| {
+            // `run_query` and `explain_analyze` return data; the data group is off with `off`.
+            (run_query || !["run_query", "explain_analyze"].contains(n))
+                && (query_history
+                    || ![
+                        "query_history",
+                        "describe_table",
+                        "explain",
+                        "list_catalogs",
+                        "list_tables",
+                        "search_tables",
+                    ]
+                    .contains(n))
+        });
+        assert_eq!(names, expected, "{setting}");
+
+        let status = rpc(call("server_status", json!({}))).await;
+        let preview: Vec<&str> = status.body["result"]["structuredContent"]["previewTools"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        expected.retain(|n| *n != "run_query" && *n != "server_status");
+        assert_eq!(preview, expected, "{setting}");
+
+        for (tool, arguments, served) in [
+            ("run_query", json!({"sql": "SELECT 1"}), run_query),
+            ("query_history", json!({}), query_history),
+            ("explain", json!({"sql": "SELECT 1"}), query_history),
+            ("explain_analyze", json!({"sql": "SELECT 1"}), run_query),
+            ("list_computes", json!({}), true),
+        ] {
+            let answer = rpc(call(tool, arguments)).await;
+            assert_eq!(
+                answer.body["result"]["isError"], !served,
+                "{setting} {tool}: {}",
+                answer.raw
+            );
+            assert_eq!(
+                answer.raw.contains("KRISHIV_MCP_TOOL_DISABLED"),
+                !served,
+                "{setting} {tool}: {}",
+                answer.raw
+            );
+        }
+        let ran = h.route.seen.lock().map(|s| s.len()).unwrap_or_default();
+        let statements = 2 * usize::from(run_query) + usize::from(query_history);
+        assert_eq!(ran, statements, "{setting}");
+        let reads = h.route.reads.lock().map(|r| r.len()).unwrap_or_default();
+        assert_eq!(reads, 1 + usize::from(query_history), "{setting}");
+
+        let verified = rpc(call("list_verified_queries", json!({}))).await;
+        let sql = if setting == "on" {
+            "SELECT 1 WHERE n = 'Ann'"
+        } else {
+            "SELECT ? WHERE n = ?"
+        };
+        let content = &verified.body["result"]["structuredContent"];
+        assert_eq!(content["verified_queries"][0]["sql"], sql, "{setting}");
+        assert_eq!(verified.raw.contains("'Ann'"), setting == "on", "{setting}");
+
+        if setting == "metadata_only" {
+            let sampled = rpc(call(
+                "describe_table",
+                json!({"table": "main.s.t", "sample_rows": 1}),
+            ))
+            .await;
+            assert_eq!(sampled.body["result"]["isError"], true, "{}", sampled.raw);
+            assert!(sampled.raw.contains("sample_rows"), "{}", sampled.raw);
+            let after = h.route.reads.lock().map(|r| r.len()).unwrap_or_default();
+            assert_eq!(after, reads + 1, "only `list_verified_queries` since");
+            let none = rpc(call(
+                "describe_table",
+                json!({"table": "main.s.t", "sample_rows": 0}),
+            ))
+            .await;
+            assert_eq!(none.body["result"]["isError"], false, "{}", none.raw);
+        }
+
+        let unknown = rpc(call("no_such_tool", json!({}))).await;
+        assert_eq!(unknown.body["error"]["code"], -32602, "{setting}");
+    }
 }

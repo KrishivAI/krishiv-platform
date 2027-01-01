@@ -53,10 +53,14 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
         ("volume_path", format!("{volume}/raw/")),
         ("volume_path", format!("{volume}/raw/2026/")),
         ("tag", format!("{volume}=email")),
+        // A foreign catalog's schema and table, as its purge names them.
+        ("schema", format!("{volume}/Sales%2FEU")),
+        ("table", format!("{volume}/Sales%2FEU/orders")),
         // Not under the volume: another one's, and an id that only begins with the same text.
         ("volume", kept.to_string()),
         ("volume_path", format!("{kept}/{volume}/")),
         ("volume_path", format!("{volume}x/")),
+        ("table", format!("{kept}/Sales%2FEU/orders")),
     ];
     for workspace in [ws, other] {
         let mut tx = db.store.workspace(org, workspace).await?;
@@ -83,6 +87,17 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
             .bind(object_id)
             .execute(&mut *tx)
             .await?;
+            sqlx::query(
+                "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
+                 VALUES ($1, $2, gen_random_uuid(), $3, $4, $5, ARRAY['READ'])",
+            )
+            .bind(org)
+            .bind(workspace)
+            .bind(person)
+            .bind(object_type)
+            .bind(object_id)
+            .execute(&mut *tx)
+            .await?;
         }
         tx.commit().await?;
     }
@@ -91,7 +106,7 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
     purge_grants(&mut tx, org, ws, volume).await?;
     tx.commit().await?;
 
-    let mut left: Vec<String> = rows[4..].iter().map(|(_, id)| id.clone()).collect();
+    let mut left: Vec<String> = rows[6..].iter().map(|(_, id)| id.clone()).collect();
     left.sort();
     let mut all: Vec<String> = rows.iter().map(|(_, id)| id.clone()).collect();
     all.sort();
@@ -100,6 +115,7 @@ async fn a_purged_securable_loses_its_grants_and_those_of_its_paths_only()
         for sql in [
             "SELECT object_id FROM grants WHERE workspace_id = $1",
             "SELECT object_id FROM grant_versions WHERE workspace_id = $1",
+            "SELECT object_id FROM access_requests WHERE workspace_id = $1",
         ] {
             let mut ids: Vec<String> = sqlx::query_scalar(sql)
                 .bind(workspace)

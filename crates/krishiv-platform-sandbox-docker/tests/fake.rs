@@ -28,6 +28,11 @@ use krishiv_platform_types::{OrgId, PlatformId as _, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{End, EndRecord, Sensitive};
 use uuid::Uuid;
 
+#[path = "fake/doctor.rs"]
+mod doctor;
+#[path = "fake/reach.rs"]
+mod reach;
+
 const DIGEST: &str = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HOST_KERNEL: &str = "7.0.0-host";
 const NO_QUOTA: &str = "quota size requested but no quota support";
@@ -52,7 +57,11 @@ struct State {
     prints: Option<(i64, String)>,
     /// What the check of the firewall prints; `None` for one that never ends.
     dials: Option<(i64, String)>,
+    /// What a container prints that asks for this machine's address.
+    host: Option<(i64, String)>,
     pools_used_up: bool,
+    /// So many networks there can be; `None` for no limit.
+    most_networks: Option<usize>,
     /// Its volumes are on a file system with quotas.
     quota: bool,
     no_gateway: bool,
@@ -70,6 +79,8 @@ impl State {
         let made = self.created.iter().rev().find(|spec| spec.name == name);
         if made.is_some_and(dials) {
             self.dials.clone()
+        } else if made.is_some_and(asks_for_host) {
+            self.host.clone()
         } else {
             self.prints.clone()
         }
@@ -79,6 +90,11 @@ impl State {
 /// It is the check of the firewall.
 fn dials(spec: &ContainerSpec) -> bool {
     spec.argv.get(1).is_some_and(|word| word == "dial")
+}
+
+/// It asks for this machine's address.
+fn asks_for_host(spec: &ContainerSpec) -> bool {
+    spec.argv.first().is_some_and(|word| word == "getent")
 }
 
 /// What the program in the proxy's container does, without the network.
@@ -212,7 +228,8 @@ impl Engine for Fake {
 
     async fn create_network(&self, spec: &NetworkSpec) -> Result<(), EngineError> {
         let mut state = self.state();
-        if state.pools_used_up {
+        let full = |most| state.networks.len() >= most;
+        if state.pools_used_up || state.most_networks.is_some_and(full) {
             return Err(EngineError::PoolsUsedUp(
                 "no address pool is left".to_owned(),
             ));
@@ -489,6 +506,7 @@ fn config() -> DockerConfig {
         socket: PathBuf::from("/var/run/docker.sock"),
         proxy: None,
         wall_ports: Vec::new(),
+        host_ports: None,
     }
 }
 
@@ -515,6 +533,7 @@ fn spec(config: &DockerConfig) -> SandboxSpec {
         egress: Egress::DenyAll,
         in_cell_endpoints: Vec::new(),
         ingress_from: Some(IngressRole::KernelRelay),
+        manager_files: false,
         bootstrap: BootstrapCredential::new("the-bootstrap-credential".to_owned()),
         idle_limit: Some(Duration::from_secs(3_600)),
         hard_limit_at: Timestamp::from_second(hard_limit).unwrap_or(Timestamp::MAX),
@@ -797,6 +816,64 @@ async fn a_link_in_the_image_under_a_mount_or_an_own_path_is_refused() {
         assert!(fake.is_empty(), "nothing is left for {link}");
         assert!(fake.state().uploads.is_empty(), "no key reached {link}");
     }
+}
+
+/// The manager reaches the data channel of a task whose files it moves, and of no other sandbox.
+#[tokio::test]
+async fn only_a_task_with_files_lets_the_manager_at_its_data_channel() {
+    let fake = engine();
+    let mut config = config();
+    let relay = "spiffe://install/relay";
+    config.callers.data = Some(relay.to_owned());
+    let backend = open(&fake, &config).await;
+    let manager = config.callers.control.clone();
+    for (manager_files, ingress_from, data) in [
+        (true, None, Some(manager)),
+        (false, None, None),
+        (
+            false,
+            Some(IngressRole::KernelRelay),
+            Some(relay.to_owned()),
+        ),
+    ] {
+        let mut spec = spec(&config);
+        spec.profile = if ingress_from.is_some() {
+            Profile::Session
+        } else {
+            Profile::Task
+        };
+        spec.command = ingress_from.is_none().then(|| vec!["true".to_owned()]);
+        spec.ingress_from = ingress_from;
+        spec.manager_files = manager_files;
+        backend.create(&spec).await.expect("a sandbox");
+        let name = format!("krishiv-sbx-{}", spec.id.as_uuid().simple());
+        let files = fake.state().uploads.get(&name).cloned().expect("an upload");
+        let files = String::from_utf8_lossy(&files).into_owned();
+        let shown = data.map_or("null".to_owned(), |data| format!("\"{data}\""));
+        assert!(
+            files.contains(&format!("\"data\":{shown}")),
+            "{manager_files}: {files}"
+        );
+    }
+}
+
+/// The agent tells callers apart by name, so an ingress with the manager's name would control the session.
+#[tokio::test]
+async fn a_session_whose_ingress_has_the_managers_name_is_refused() {
+    let fake = engine();
+    let mut config = config();
+    config.callers.data = Some(config.callers.control.clone());
+    let backend = open(&fake, &config).await;
+    let mut spec = spec(&config);
+    spec.profile = Profile::Session;
+    spec.command = None;
+    spec.ingress_from = Some(IngressRole::KernelRelay);
+    refused(
+        backend.create(&spec).await,
+        "has the name of the caller that controls sandboxes",
+    );
+    assert!(fake.is_empty(), "nothing is left");
+    assert!(fake.state().uploads.is_empty(), "no key was handed out");
 }
 
 #[tokio::test]

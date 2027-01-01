@@ -1,0 +1,23 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p AS \"p!\" FROM (SELECT nextval('agent_activity_position') AS p FROM generate_series(1, $1::bigint)) s ORDER BY p",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "p!",
+        "type_info": "Int8",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Int8"
+      ]
+    },
+    "nullable": [
+      null
+    ]
+  },
+  "hash": "5d006a2d39ec1cdfd73f3e5db192968b69fd50872a2953a5aa39fe674ff5d0be"
+}

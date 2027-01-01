@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Table from a file: the parts of the load request (`POST table-loads`), the column types the page offers, and the
+// Load data: the parts of the load request (`POST table-loads`), the column types the page offers, and the
 // check of the first 1,000 rows against a chosen type. No DOM, no calls. The page writes no SQL: it names the file,
 // how it is read, and each column's type, and the server loads it. Nothing is coerced silently: a type that turns
 // sampled values into NULL is a choice the person makes, sent as that column's `misfit`.
 import type { components } from "../api/schema.gen.ts";
 
 type Schemas = components["schemas"];
-export type LoadFormat = Schemas["TableLoadFormat"];
-export type LoadColumn = Schemas["TableLoadColumn"];
+export type LoadFormat = Schemas["LoadFormat"];
+export type LoadColumn = Schemas["LoadColumn"];
 
 /** Rows the preview reads. */
 export const PREVIEW_ROWS = 1000;

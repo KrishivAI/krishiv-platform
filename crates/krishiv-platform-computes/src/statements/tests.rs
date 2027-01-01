@@ -37,6 +37,7 @@ fn a_repeat_may_submit_only_while_pending_inside_the_window() -> Result<(), jiff
         state: StatementState::Pending,
         error_class: None,
         error: None,
+        cancel_detail: None,
         created_at: at,
         submitted_at: None,
         finished_at: None,
@@ -90,13 +91,13 @@ impl Reattach for Slow {
     fn release(&self, _removed: Vec<HeldOperation>) {}
 }
 
-fn pending_rows(n: usize, mcp: bool) -> Vec<HeldOperation> {
+fn pending_rows(n: usize, one_call: bool) -> Vec<HeldOperation> {
     (0..n)
         .map(|_| HeldOperation {
             org_id: Uuid::nil(),
             workspace_id: Uuid::nil(),
             id: Uuid::nil(),
-            mcp,
+            one_call,
             compute_id: Uuid::nil(),
             member_id: Some(Uuid::nil()),
             session_id: Uuid::nil(),

@@ -1,5 +1,5 @@
 ---
-description: "Start a Krishiv Platform job from Airflow, Dagster, Prefect or any other orchestrator: sign in, start a run safely, follow it to its end and cancel it."
+description: "Start a Krishiv Data Platform job from Airflow, Dagster, Prefect or any other orchestrator: sign in, start a run safely, follow it to its end and cancel it."
 ---
 
 # Run jobs from an orchestrator
@@ -15,8 +15,8 @@ orchestrator only starts a run, waits for it and, if asked, cancels it.
 1. An organization admin makes a service principal for the orchestrator.
 2. An admin of the workspace adds it as a member with the workspace role `admin`. The job routes do not read grants
    yet, only roles and the job's owner: `operator` can start a run but cannot read one of a job it does not own.
-3. Give the tool a credential with the scope `write`, limited to that workspace. A `run` token cannot start or
-   cancel a run yet: it gets `403` `KRISHIV_TOKEN_SCOPE`. It is one of:
+3. Give the tool a credential with the scope `run`, limited to that workspace. It reads, and starts and cancels
+   job runs; repairing a run needs `write`. It is one of:
    - a [service token](../reference/identity/tokens.md), kept in the tool's secret store;
    - in GitHub Actions, GitLab CI or Kubernetes, a
      [token exchange](../reference/identity/tokens.md#exchanging-a-workloads-token), which needs no stored secret.
@@ -67,8 +67,8 @@ once `ended_at` is set. Never treat it as success.
 A run that someone repairs in Krishiv opens again with the same id. A tool that already stopped does not see that.
 
 Show the run's state and its id or console link in the orchestrator. Task errors are at
-`GET /api/v1/w/{ws}/runs/{run}/tasks`; logs stay in Krishiv. Give the orchestrator's task its own time limit, so a
-run that stays `queued` does not wait for ever.
+`GET /api/v1/w/{ws}/runs/{run}/tasks`, and the log of a task at `GET /api/v1/w/{ws}/runs/{run}/logs?task={key}`. Give
+the orchestrator's task its own time limit, so a run that stays `queued` does not wait for ever.
 
 ## Cancel a run
 
@@ -93,6 +93,19 @@ The [API overview](../reference/api/index.md) has the error shape.
 | `401`, `403`, `404` | Stop: check the token, its scope and workspace, the role and the job's name. |
 | `422` `idempotency_mismatch` | Stop: the key was used before for a different request. |
 
+## Test your tool against a throwaway install
+
+The repository's `deploy/compose/` has two scripts that exercise these routes; they need `curl`, `jq` and `python3`,
+and the first also Docker Compose on the install's host.
+**Never point the first at a real install:** it claims a new install's setup link and makes an admin.
+
+1. Install with [Compose](../reference/install.md).
+2. `JOB_TOKEN_FILE=job-token deploy/compose/scan-token.sh <install folder>` makes a service principal, a small SQL
+   job `job-check`, and a `run` token in `job-token` (the workspace id in `job-token.workspace`). Add the Compose project name after
+   the folder if it is not `krishiv`. The script also prints the admin's `write` token; keep it out of shared logs.
+3. `TOKEN="$(cat job-token)" WORKSPACE="$(cat job-token.workspace)" deploy/compose/job-check.sh` starts a run, sends
+   the request again, follows the run and cancels it. With an engine older than 0.4.0, add `EXPECT=failed`.
+
 ## Not supported yet
 
-Starting backfills and triggers from the orchestrator, and reading logs through it.
+Starting backfills and triggers from the orchestrator.

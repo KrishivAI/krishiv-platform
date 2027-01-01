@@ -210,6 +210,34 @@ impl EngineSetting {
     }
 }
 
+impl EngineSetting {
+    /// The setting of a new compute that stays on the engine it was made with: `installed`'s minor line, which its
+    /// patch releases match too, or exactly a pre-release, which no line matches.
+    #[must_use]
+    pub fn staying_on(installed: &Version) -> Self {
+        if installed.pre.is_some() {
+            Self::Exact(installed.clone())
+        } else {
+            Self::Line {
+                major: installed.major,
+                minor: installed.minor,
+            }
+        }
+    }
+}
+
+/// Whether a release whose one engine is `shipped` has the version `setting` names. A member starts on the shipped
+/// engine either way; when this is `false`, the compute says so. A text that is no setting or no version is not met.
+#[must_use]
+pub fn meets(shipped: &str, setting: &str) -> bool {
+    match (Version::parse(shipped), EngineSetting::parse(setting)) {
+        (Ok(shipped), Ok(setting)) => EngineCatalog::installed(shipped)
+            .resolve(&setting, None)
+            .is_ok(),
+        _ => shipped == setting,
+    }
+}
+
 impl fmt::Display for EngineSetting {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -291,6 +319,16 @@ impl EngineCatalog {
             }
         }
         Ok(Self { allowed, channels })
+    }
+
+    /// The catalog of an install that has one engine and no list: `installed` alone, which `stable` points at. `lts`
+    /// and `preview` point nowhere, so they are refused.
+    #[must_use]
+    pub fn installed(installed: Version) -> Self {
+        Self {
+            allowed: BTreeSet::from([installed.clone()]),
+            channels: BTreeMap::from([(Channel::Stable, installed)]),
+        }
     }
 
     /// The allowed versions, oldest first (`krishiv platform engine list`).
@@ -490,6 +528,51 @@ mod tests {
             err.error_class(),
             KRISHIV_COMPUTE_ENGINE_VERSION_NOT_ALLOWED
         );
+        Ok(())
+    }
+
+    #[test]
+    fn a_new_compute_stays_on_the_line_or_on_the_exact_pre_release() -> TestResult {
+        for (installed, setting) in [
+            ("0.4.0", "0.4"),
+            ("1.12.3", "1.12"),
+            ("0.5.0-rc.1", "0.5.0-rc.1"),
+        ] {
+            let stays = EngineSetting::staying_on(&v(installed)?);
+            assert_eq!(stays.to_string(), setting);
+            assert!(meets(installed, setting), "{installed}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn a_release_meets_stable_its_line_and_its_version_only() {
+        for setting in ["stable", "0.5", "0.5.1"] {
+            assert!(meets("0.5.1", setting), "{setting}");
+        }
+        for setting in ["0.4", "0.5.0", "lts", "preview", "nonsense"] {
+            assert!(!meets("0.5.1", setting), "{setting}");
+        }
+        // A line never matches a pre-release.
+        assert!(!meets("0.5.0-rc.1", "0.5"));
+        assert!(meets("0.5.0-rc.1", "stable"));
+    }
+
+    #[test]
+    fn an_installed_engine_is_what_stable_its_line_and_its_version_resolve_to() -> TestResult {
+        let c = EngineCatalog::installed(v("0.3.1")?);
+        for named in ["stable", "0.3", "0.3.1"] {
+            assert_eq!(
+                c.resolve(&EngineSetting::parse(named)?, None),
+                Ok(v("0.3.1")?)
+            );
+        }
+        for other in ["lts", "preview", "0.4", "0.3.0"] {
+            assert!(
+                c.resolve(&EngineSetting::parse(other)?, None).is_err(),
+                "{other}"
+            );
+        }
         Ok(())
     }
 

@@ -25,10 +25,11 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_identity::authn::authenticate;
 use krishiv_platform_identity::credential::passkey::Party;
+use krishiv_platform_identity::password_change::{ChangeError, change};
 use krishiv_platform_identity::people_routes::{
     self, ADMINS_WOULD_LOSE_ACCESS, DEACTIVATE_SELF, LAST_ADMIN, PERSON_EMAIL_TAKEN,
     PERSON_NOT_ACTIVE, PERSON_NOT_PENDING, REASSIGN_INACTIVE, REASSIGN_KIND, REASSIGN_NOT_MEMBER,
-    REASSIGN_SELF, REASSIGN_UNKNOWN, RESET_OIDC_ONLY, RESET_SELF,
+    REASSIGN_SELF, REASSIGN_UNKNOWN, RESET_NO_PASSWORD, RESET_OIDC_ONLY, RESET_SELF,
 };
 use krishiv_platform_identity::routes;
 use krishiv_platform_identity::routes::AuthApi;
@@ -1243,6 +1244,50 @@ async fn act(w: &World, write: &str, person: &str, verb: &str) -> Result<Answer,
     .await
 }
 
+/// A shared result of `$3` in the workspace `$2`.
+const SHARE: &str = "INSERT INTO result_shares (org_id, workspace_id, id, sharer, statement_id, title, ends_at) \
+     VALUES ($1, $2, gen_random_uuid(), $3, gen_random_uuid(), 't', now() + interval '1 day')";
+/// `$3` on the list of every share in the workspace `$2`.
+const SHARED_WITH: &str = "INSERT INTO result_share_people (org_id, workspace_id, share_id, principal) \
+     SELECT org_id, workspace_id, id, $3 FROM result_shares WHERE org_id = $1 AND workspace_id = $2";
+/// `$3` as a member of the workspace `$2`, added by `$4`.
+const JOIN: &str = "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+     VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING";
+const LIVE_SHARES: &str = "SELECT count(*) FROM result_shares \
+     WHERE org_id = $1 AND sharer = $2 AND state IN ('copying', 'ready')";
+const GONE_SHARES: &str = "SELECT count(*) FROM result_shares \
+     WHERE org_id = $1 AND sharer = $2 AND state = 'ended' AND end_reason = 'sharer_gone'";
+
+#[tokio::test]
+async fn a_deactivate_ends_the_persons_shared_results_in_every_workspace_for_good() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let spaces = [w.workspace("sales").await?, w.workspace("ops").await?];
+    let bo = active_bo(&w, &write, spaces[0]).await?;
+    let other = principal(&w, "person", "active", "cy").await?;
+    let reader = principal(&w, "person", "active", "di").await?;
+    for ws in spaces {
+        for member in [bo, other, reader] {
+            w.exec(Some(ws), JOIN, &[w.org, ws, member, reader]).await?;
+        }
+        for sharer in [bo, other] {
+            w.exec(Some(ws), SHARE, &[w.org, ws, sharer]).await?;
+        }
+        w.exec(Some(ws), SHARED_WITH, &[w.org, ws, reader]).await?;
+    }
+    let id = PersonId::from_uuid(bo).to_string();
+    for verb in ["deactivate", "reactivate"] {
+        let answer = act(&w, &write, &id, verb).await?;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.body);
+        for ws in spaces {
+            assert_eq!(w.count(Some(ws), LIVE_SHARES, bo).await?, 0, "{verb}");
+            assert_eq!(w.count(Some(ws), GONE_SHARES, bo).await?, 1, "{verb}");
+            assert_eq!(w.count(Some(ws), LIVE_SHARES, other).await?, 1, "{verb}");
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_person_who_never_accepted_is_reactivated_as_pending() -> TestResult {
     let w = World::new().await?;
@@ -1814,6 +1859,87 @@ async fn a_reset_code_sets_a_new_password_for_an_active_person() -> TestResult {
     Ok(())
 }
 
+/// The link of a second-step reset ends with a password change, and so does an `enrol` session; a change refused for
+/// a wrong current password leaves both.
+#[tokio::test]
+async fn a_password_change_ends_an_open_reset_link() -> TestResult {
+    const CHANGED: &str = "another good long password";
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo Li", "bo@example.com").await?;
+    let first = text(&added.body, "/invitation/code")?.to_owned();
+    let person = text(&added.body, "/person/id")?.to_owned();
+    let bo = person.parse::<PersonId>()?.as_uuid();
+    let done = accept(&w, &first, json!({"password": NEW_PASSWORD})).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+
+    let path = format!("{BASE}/{person}:reset-second-step");
+    let reset = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    let code = text(&reset.body, "/code")?.to_owned();
+    let mut tx = w.db.store.organization(w.org).await?;
+    let this = session::open(&mut tx, w.org, bo, Stage::Full, &Origin::default()).await?;
+    session::open(&mut tx, w.org, bo, Stage::Enrol, &Origin::default()).await?;
+    tx.commit().await?;
+
+    let wrong = change(&w.db.store, w.org, bo, this.id, "not the password", CHANGED).await;
+    assert!(
+        matches!(wrong, Err(ChangeError::WrongPassword)),
+        "{wrong:?}"
+    );
+    assert_eq!(read(&w, &code).await?.status, StatusCode::OK);
+    assert_eq!(w.count(None, SESSIONS, bo).await?, 2);
+
+    let changed = change(&w.db.store, w.org, bo, this.id, NEW_PASSWORD, CHANGED).await?;
+    changed.tx.commit().await?;
+    assert_eq!(read(&w, &code).await?.status, StatusCode::NOT_FOUND);
+    for password in [NEW_PASSWORD, CHANGED] {
+        let answer = accept(&w, &code, json!({ "password": password })).await?;
+        assert_eq!(answer.status, StatusCode::NOT_FOUND, "{}", answer.body);
+        assert!(answer.cookie.is_none());
+    }
+    assert_eq!(w.count(None, SESSIONS, bo).await?, 1, "this session stays");
+    Ok(())
+}
+
+/// The session is gone before the change writes, as when a reset commits while the passwords are hashed: the password
+/// and the reset's own link stay.
+#[tokio::test]
+async fn a_password_change_of_an_ended_session_changes_nothing() -> TestResult {
+    const CHANGED: &str = "another good long password";
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let added = add(&w, &write, "Bo Li", "bo@example.com").await?;
+    let first = text(&added.body, "/invitation/code")?.to_owned();
+    let person = text(&added.body, "/person/id")?.to_owned();
+    let bo = person.parse::<PersonId>()?.as_uuid();
+    let done = accept(&w, &first, json!({"password": NEW_PASSWORD})).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let mut tx = w.db.store.organization(w.org).await?;
+    let gone = session::open(&mut tx, w.org, bo, Stage::Full, &Origin::default()).await?;
+    tx.commit().await?;
+
+    let path = format!("{BASE}/{person}:reset-second-step");
+    let reset = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    let code = text(&reset.body, "/code")?.to_owned();
+    assert_eq!(w.count(None, SESSIONS, bo).await?, 0, "the reset ended it");
+
+    let refused = change(&w.db.store, w.org, bo, gone.id, NEW_PASSWORD, CHANGED).await;
+    assert!(
+        matches!(refused, Err(ChangeError::SessionEnded)),
+        "{refused:?}"
+    );
+    assert_eq!(read(&w, &code).await?.status, StatusCode::OK);
+    // The old password is still the person's: a change from a live session takes it.
+    let mut tx = w.db.store.organization(w.org).await?;
+    let live = session::open(&mut tx, w.org, bo, Stage::Full, &Origin::default()).await?;
+    tx.commit().await?;
+    let changed = change(&w.db.store, w.org, bo, live.id, NEW_PASSWORD, CHANGED).await?;
+    changed.tx.commit().await?;
+    Ok(())
+}
+
 /// An unknown, a malformed and an expired code, and the code of a person deactivated since, answer alike; so does a
 /// request without a password, which must not tell a live code from a dead one by its answer's shape.
 #[tokio::test]
@@ -1897,5 +2023,217 @@ async fn accepts_are_limited_per_client_address() -> TestResult {
         StatusCode::TOO_MANY_REQUESTS
     );
     assert_eq!(post("192.0.2.8:40000").await?, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// Bo, who accepted an invitation with [`NEW_PASSWORD`], whose enrolment window is closed, and who then has an
+/// authenticator app; Bo's principal id.
+async fn bo_with_password_and_app(w: &World, write: &str) -> Result<Uuid, Box<dyn Error>> {
+    let added = add(w, write, "Bo", "bo@example.com").await?;
+    let code = text(&added.body, "/invitation/code")?;
+    let done = accept(w, code, json!({"password": NEW_PASSWORD})).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
+    let mut tx = w.db.store.organization(w.org).await?;
+    let bo: Uuid = sqlx::query_scalar(
+        "SELECT id FROM principals WHERE org_id = $1 AND email_key = 'bo@example.com'",
+    )
+    .bind(w.org)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    for sql in [
+        "UPDATE principals SET enrol_until = NULL WHERE org_id = $1 AND id = $2",
+        "DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2",
+        "INSERT INTO credentials (org_id, id, principal_id, kind, secret) \
+         VALUES ($1, gen_random_uuid(), $2, 'totp', uuid_send(gen_random_uuid()))",
+    ] {
+        w.exec(None, sql, &[w.org, bo]).await?;
+    }
+    Ok(bo)
+}
+
+#[tokio::test]
+async fn a_second_step_reset_keeps_the_password_and_the_tokens() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let ws = w.workspace("sales").await?;
+    let bo = bo_with_password_and_app(&w, &write).await?;
+    w.exec(
+        None,
+        "INSERT INTO sessions (org_id, id, hash, principal_id, expires_at) \
+         VALUES ($1, gen_random_uuid(), uuid_send(gen_random_uuid()), $2, now() + interval '1 hour')",
+        &[w.org, bo],
+    )
+    .await?;
+    w.token_of(bo, TokenKind::Personal, TokenScope::Read)
+        .await?;
+    w.token_of(bo, TokenKind::Cli, TokenScope::Read).await?;
+    w.exec(
+        Some(ws),
+        "INSERT INTO mcp_token_ids (org_id, workspace_id, jti, principal_id, client_id, expires_at) \
+         VALUES ($1, $2, gen_random_uuid()::text, $3, 'client', now() + interval '1 hour')",
+        &[w.org, ws, bo],
+    )
+    .await?;
+    w.exec(
+        None,
+        "INSERT INTO device_requests (org_id, id, device_hash, user_hash, client_name, expires_at, state, \
+         principal_id, decided_at) VALUES ($1, gen_random_uuid(), sha256('d'), sha256('u'), 'cli', \
+         now() + interval '10 minutes', 'approved', $2, now())",
+        &[w.org, bo],
+    )
+    .await?;
+
+    let path = format!("{BASE}/{}:reset-second-step", PersonId::from_uuid(bo));
+    let reset = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    let code = text(&reset.body, "/code")?.to_owned();
+    assert_eq!(w.count(None, CREDENTIALS, bo).await?, 1, "the password");
+    assert_eq!(w.count(None, SESSIONS, bo).await?, 0);
+    let approved = "SELECT count(*) FROM device_requests WHERE org_id = $1 AND principal_id = $2 \
+                    AND state = 'approved'";
+    assert_eq!(w.count(None, approved, bo).await?, 0);
+    assert_eq!(w.count(None, PERSONAL, bo).await?, 1);
+    assert_eq!(w.count(None, CLI, bo).await?, 1);
+    assert_eq!(w.count(Some(ws), MCP, bo).await?, 1);
+
+    // The code alone does nothing, and a wrong password leaves it unused.
+    let wrong = accept(&w, &code, json!({"password": "not the password at all"})).await?;
+    assert_eq!(wrong.status, StatusCode::BAD_REQUEST, "{}", wrong.body);
+    let pending = read(&w, &code).await?;
+    assert_eq!(pending.status, StatusCode::OK);
+    assert_eq!(pending.body["keeps_password"], true, "{}", pending.body);
+    let mut tx = w.db.store.organization(w.org).await?;
+    let denied: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM org_audit_records WHERE action = 'person.accept' AND outcome = 'denied' \
+         AND reason_class = 'wrong_password'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(denied, 1);
+
+    let right = accept(&w, &code, json!({"password": NEW_PASSWORD})).await?;
+    assert_eq!(right.status, StatusCode::OK, "{}", right.body);
+    assert_eq!(right.body, json!({"state": "enrol"}));
+    let (state, _, window, passwords) = person_row(&w, "bo@example.com").await?;
+    assert_eq!((state.as_str(), window, passwords), ("active", true, 1));
+    assert_eq!(read(&w, &code).await?.status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_step_reset_refuses_the_caller_others_and_a_person_without_a_password()
+-> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let bo = bo_with_password_and_app(&w, &write).await?;
+    let reset = |id: Uuid| format!("{BASE}/{}:reset-second-step", PersonId::from_uuid(id));
+
+    let mut tx = w.db.store.organization(w.org).await?;
+    let opened = session::open(&mut tx, w.org, bo, Stage::Full, &Origin::default()).await?;
+    tx.commit().await?;
+    let not_admin = w
+        .call(opened.text.expose(), "POST", &reset(w.asha), None, None)
+        .await?;
+    assert_eq!(
+        not_admin.status,
+        StatusCode::FORBIDDEN,
+        "{}",
+        not_admin.body
+    );
+
+    let own = w.call(&write, "POST", &reset(w.asha), None, None).await?;
+    assert_eq!(own.status, StatusCode::BAD_REQUEST, "{}", own.body);
+    assert_eq!(class(&own.body), Some(RESET_SELF));
+
+    let missing = w
+        .call(&write, "POST", &reset(Uuid::new_v4()), None, None)
+        .await?;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND, "{}", missing.body);
+
+    w.exec(
+        None,
+        "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.methods', '\"oidc_only\"') \
+         ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
+        &[w.org],
+    )
+    .await?;
+    let oidc = w.call(&write, "POST", &reset(bo), None, None).await?;
+    assert_eq!(oidc.status, StatusCode::CONFLICT, "{}", oidc.body);
+    assert_eq!(class(&oidc.body), Some(RESET_OIDC_ONLY));
+    w.exec(
+        None,
+        "UPDATE org_settings SET value = '\"passkey_only\"' WHERE org_id = $1 AND key = 'sign_in.methods'",
+        &[w.org],
+    )
+    .await?;
+    let passkeys = w.call(&write, "POST", &reset(bo), None, None).await?;
+    assert_eq!(class(&passkeys.body), Some(RESET_NO_PASSWORD));
+    assert!(
+        passkeys
+            .body
+            .to_string()
+            .contains("does not sign in with passwords"),
+        "{}",
+        passkeys.body
+    );
+    w.exec(
+        None,
+        "DELETE FROM org_settings WHERE org_id = $1 AND key = 'sign_in.methods'",
+        &[w.org],
+    )
+    .await?;
+
+    w.exec(
+        None,
+        "DELETE FROM credentials WHERE org_id = $1 AND principal_id = $2 AND kind = 'password'",
+        &[w.org, bo],
+    )
+    .await?;
+    let no_password = w.call(&write, "POST", &reset(bo), None, None).await?;
+    assert_eq!(
+        no_password.status,
+        StatusCode::CONFLICT,
+        "{}",
+        no_password.body
+    );
+    assert_eq!(class(&no_password.body), Some(RESET_NO_PASSWORD));
+    assert_eq!(w.count(None, CREDENTIALS, bo).await?, 1, "nothing changed");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_second_step_the_organization_no_longer_allows_does_not_sign_in() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let bo = bo_with_password_and_app(&w, &write).await?;
+    let person = format!("{BASE}/{}", PersonId::from_uuid(bo));
+    let password = || json!({"email": "bo@example.com", "password": NEW_PASSWORD});
+
+    let before = w
+        .call("", "POST", "/api/v1/auth/password", None, Some(password()))
+        .await?;
+    assert_eq!(before.status, StatusCode::OK, "{}", before.body);
+    assert_eq!(text(&before.body, "/state")?, "second_step");
+
+    w.exec(
+        None,
+        "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.second_steps', '[\"passkey\"]') \
+         ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
+        &[w.org],
+    )
+    .await?;
+    let after = w
+        .call("", "POST", "/api/v1/auth/password", None, Some(password()))
+        .await?;
+    assert_eq!(after.status, StatusCode::UNAUTHORIZED, "{}", after.body);
+    let shown = w.call(&write, "GET", &person, None, None).await?;
+    assert_eq!(
+        shown.body.pointer("/needs_reset"),
+        Some(&json!(true)),
+        "{}",
+        shown.body
+    );
     Ok(())
 }

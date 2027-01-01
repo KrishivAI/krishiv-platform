@@ -35,6 +35,14 @@ use crate::retry::Backoff;
 /// The most lines in one post.
 pub const DEFAULT_BATCH_LINES: usize = 500;
 
+/// The most bytes of lines in one post, as they are on the wire. The route takes 1 MiB; the rest is the envelope's.
+pub const MAX_BATCH_BYTES: usize = 1_000_000;
+
+/// A line's size in the body, with its comma.
+fn wire_len(line: &Line) -> usize {
+    serde_json::to_vec(line).map_or(usize::MAX, |v| v.len().saturating_add(1))
+}
+
 /// The least time between two empty batches that only say how far the file was read: a minute, in microseconds.
 pub const READ_THROUGH_EVERY_US: i64 = 60_000_000;
 
@@ -64,6 +72,10 @@ pub struct IngestBatch {
     /// What was lost between the batch before this one and this one's first line (its end, when it has no line).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost: Option<Loss>,
+    /// The buffer is full and reading has stopped: the member shows `records_buffer_full`. It stays set while
+    /// the backlog refills the buffer after each accepted batch; a batch without it clears the member.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub buffer_full: bool,
 }
 
 /// Why a post was not accepted.
@@ -117,7 +129,7 @@ pub struct Counts {
     pub lost_segments: u64,
     /// Accepted lines of an engine event major this collector does not know (a "Partial" compute).
     pub partial_lines: u64,
-    /// Accepted lines that are not an engine event, or a v1 line that does not parse.
+    /// Accepted lines that are not an engine event, a v1 line that does not parse, or a line too long to post.
     pub invalid_lines: u64,
     /// Times the buffer became full and reading stopped (`krishiv_collector_buffer_full`).
     pub buffer_full: u64,
@@ -251,12 +263,20 @@ impl<P: Post> Collector<P> {
         }
     }
 
-    /// The oldest lines that go in one batch: up to the limit, and not past a loss.
+    /// The oldest lines that go in one batch: up to the line and byte limits, and not past a loss. A line that is
+    /// over the byte limit by itself goes alone and is left out of the records.
     fn next_lines(&self) -> io::Result<Vec<Line>> {
         let mut lines = self.buffer.peek(self.batch_lines)?;
         if let Some(loss) = lines.iter().skip(1).position(|l| l.lost_before > 0) {
             lines.truncate(loss + 1);
         }
+        let mut bytes = 0_usize;
+        let fit = lines.iter().take_while(|l| {
+            bytes = bytes.saturating_add(wire_len(l));
+            bytes <= MAX_BATCH_BYTES
+        });
+        let fit = fit.count().max(1);
+        lines.truncate(fit);
         Ok(lines)
     }
 
@@ -297,6 +317,11 @@ impl<P: Post> Collector<P> {
         let records = lines
             .into_iter()
             .filter(|l| match parse_line(&l.text) {
+                // No post can carry it: counted, and passed by the position.
+                _ if wire_len(l) > MAX_BATCH_BYTES => {
+                    invalid += 1;
+                    false
+                }
                 Ok(Parsed::V1(_)) => true,
                 Ok(Parsed::Partial { .. }) => {
                     partial += 1;
@@ -314,6 +339,7 @@ impl<P: Post> Collector<P> {
             final_batch,
             read_through,
             lost,
+            buffer_full: self.buffer.is_full(),
         };
         match self.post.post(&batch) {
             Ok(()) => {

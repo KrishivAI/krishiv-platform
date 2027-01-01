@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+// The pictures of the jobs and run pages: see `page-pictures.ts`.
+import { CAPABILITIES_CREATE_JOB, COMPARE_PAGE, COMPUTES, NOW } from "./stubs";
+import { PIPELINES, RUNNING } from "./stubs-pipelines";
+import { pagePictures } from "./page-pictures";
+
+const CAN_CREATE = {
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_JOB },
+};
+
+pagePictures([
+  { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW, overrides: CAN_CREATE },
+  { name: "pipelines", path: "/w/acme/pipelines", ready: "Pipelines", at: NOW },
+  { name: "pipeline", path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", at: NOW },
+  { name: "pipeline-run", path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, at: NOW },
+  {
+    name: "pipeline-run-continuous",
+    path: "/w/acme/pipelines/pl_orders/runs/run_4",
+    ready: /^Run of/,
+    at: NOW,
+    overrides: {
+      [`GET ${PIPELINES}/pl_orders/updates/run_4`]: {
+        json: {
+          ...RUNNING,
+          continuous: true,
+          restarts_last_hour: 2,
+          compute_id: "cmp-2",
+          state: "waiting",
+          wait_reason: "compute_unreachable",
+        },
+      },
+      "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/cmp-2": {
+        json: COMPUTES.items.find((c) => c.id === "cmp-2"),
+      },
+    },
+  },
+  { name: "pipeline-runs", path: "/w/acme/pipelines/pl_orders?tab=runs", ready: "orders_daily", at: NOW },
+  {
+    name: "pipeline-schedule",
+    path: "/w/acme/pipelines/pl_orders?tab=schedule",
+    ready: "orders_daily",
+    at: NOW,
+    reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
+  },
+  {
+    name: "pipeline-dataset",
+    path: "/w/acme/pipelines/pl_orders?dataset=main.sales.orders_by_day",
+    ready: "orders_daily",
+    at: NOW,
+  },
+  { name: "pipeline-run-graph", path: "/w/acme/pipelines/pl_orders/runs/run_3?tab=graph", ready: /^Run of/, at: NOW },
+  { name: "pipeline-run-events", path: "/w/acme/pipelines/pl_orders/runs/run_3?tab=events", ready: /^Run of/, at: NOW },
+  { name: "pipeline-versions", path: "/w/acme/pipelines/pl_orders?tab=versions", ready: "orders_daily", at: NOW },
+  { name: "pipeline-version", path: "/w/acme/pipelines/pl_orders?version=3", ready: "orders_daily", at: NOW },
+  { name: "pipeline-settings", path: "/w/acme/pipelines/pl_orders?tab=settings", ready: "orders_daily", at: NOW },
+  {
+    name: "pipeline-edit",
+    path: "/w/acme/pipelines/pl_orders/edit",
+    ready: "orders_daily",
+    at: NOW,
+    part: ".cm-content",
+  },
+  { name: "job", path: "/w/acme/jobs/daily_device_stats", ready: "daily_device_stats", at: NOW },
+  { name: "run", path: "/w/acme/jobs/daily_device_stats/runs/run_212", ready: "Run run_212", at: NOW },
+  {
+    name: "job-compare",
+    path: "/w/acme/jobs/daily_device_stats/compare?a=run_211&b=run_212",
+    ready: "Compare runs",
+    at: NOW,
+    part: ".jc-pick",
+    overrides: COMPARE_PAGE,
+  },
+  { name: "job-new", path: "/w/acme/jobs/new", ready: "New job", at: NOW },
+  { name: "jobs-schedule", path: "/w/acme/jobs/schedule", ready: "Schedule", at: NOW },
+  {
+    name: "job-edit",
+    path: "/w/acme/jobs/daily_device_stats/edit",
+    ready: "Edit daily_device_stats",
+    at: NOW,
+    // The schedule's next five runs are asked for a moment after the form shows.
+    reads: ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview"],
+  },
+]);

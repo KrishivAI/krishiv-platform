@@ -1,10 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Job, `/w/{ws}/jobs/{job}`: the header with the
-     last run, the schedule, who it runs as and the version, Run now and Pause or Resume; tabs Runs (`GET …/runs?job=`,
-     read again while a run moves), Tasks, Triggers, Versions and Code (the definition, with Copy and Download from
-     the page's own data). Backfill and the progress of open backfills show once the server has them (`served.ts`).
-     Share comes later. -->
+<!-- Job, `/w/{ws}/jobs/{job}`: the title with Run now, Share and the "…" menu (Edit, Backfill, Pause or Resume); the
+     facts (last and next run, compute, who it runs as, version); tabs Runs (`GET …/runs?job=`, read again while a run
+     moves), Tasks, Access and Settings (triggers, versions, the definition). Backfill and the progress of open backfills show
+     once the server has them (`served.ts`). -->
 <script lang="ts">
   import "#lib/computes/computes.css";
   import "#lib/queries/queries.css";
@@ -13,32 +12,29 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
-  import { badgeClass } from "#lib/computes/model.ts";
-  import { durationText } from "#lib/format.ts";
+  import { badgeClass } from "#lib/computes/badge.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/jobs.ts";
+  import * as share from "#lib/i18n/gen/share-tab.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { isManaged } from "#lib/jobs/managed.ts";
-  import {
-    definitionText,
-    lastRun,
-    nextRun,
-    principalText,
-    runStateView,
-    runTook,
-    triggerKindText,
-    triggerText,
-    type Job,
-    type Run,
-  } from "#lib/jobs/model.ts";
-  import { jobFiresQuery, jobQuery, jobRunsQuery, jobVersionsQuery } from "#lib/jobs/queries.ts";
-  import { LIVE_POLL_MS, startedText } from "#lib/queries/model.ts";
+  import { lastRun, nextRun, principalText, runStateView, type Job, type Run } from "#lib/jobs/model.ts";
+  import { jobFiresQuery, jobQuery, jobRunsQuery } from "#lib/jobs/queries.ts";
+  import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
   import { jobKeys } from "#lib/jobs/keys.ts";
   import { BACKFILL_SERVED } from "#lib/jobs/served.ts";
+  import { loadPart } from "#lib/nav.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
+  import { computeText } from "#lib/jobs/compute-choice.ts";
   import Loading from "#lib/states/Loading.svelte";
+  import Facts from "#lib/ui/Facts.svelte";
+  import MoreMenu from "#lib/ui/MoreMenu.svelte";
+  import PageHead from "#lib/ui/PageHead.svelte";
+  import Tabs from "#lib/ui/Tabs.svelte";
+  import { openTab } from "#lib/ui/tabs.ts";
 
   const ws = $derived(page.params.ws ?? "");
   const name = $derived(page.params.job ?? "");
@@ -59,37 +55,21 @@
   const runList = $derived(runs.data?.pages.flatMap((p) => p.items) ?? []);
 
   const shareActions = () => import("#lib/share/ShareActions.svelte");
+  // The first tab: its code is asked for with the page, not after the runs are read.
+  const jobRuns = () => import("#lib/jobs/JobRuns.svelte");
+  void loadPart(jobRuns).catch(() => undefined);
+  const jobTab = () => import("#lib/jobs/JobTab.svelte");
+  const accessTab = () => import("#lib/share/AccessTab.svelte");
+  const runValues = () => import("#lib/jobs/RunValues.svelte");
   const backfill = () => import("#lib/jobs/Backfill.svelte");
   const backfills = () => import("#lib/jobs/Backfills.svelte");
   let backfilled = $state<number | undefined>();
+  // The dialog's code is loaded at the first press. Each press mounts it anew, so one after a failed load tries again.
+  let backfillPresses = $state(0);
+  let backfillOpen = $state(false);
 
-  const TABS = ["runs", "tasks", "triggers", "versions", "code"] as const;
-  type Tab = (typeof TABS)[number];
-  let tab = $state<Tab>("runs");
-  const tabEls: Partial<Record<Tab, HTMLButtonElement>> = {};
-  const tabName: Record<Tab, () => string> = {
-    runs: m.tabRuns,
-    tasks: m.tabTasks,
-    triggers: m.tabTriggers,
-    versions: m.tabVersions,
-    code: m.tabCode,
-  };
-  const versions = createInfiniteQuery(() => jobVersionsQuery(ws, name, tab === "versions"));
-
-  function onTabKey(e: KeyboardEvent) {
-    const i = TABS.indexOf(tab);
-    const to: Record<string, Tab | undefined> = {
-      ArrowRight: TABS[(i + 1) % TABS.length],
-      ArrowLeft: TABS[(i + TABS.length - 1) % TABS.length],
-      Home: TABS[0],
-      End: TABS[TABS.length - 1],
-    };
-    const next = to[e.key];
-    if (!next) return;
-    e.preventDefault();
-    tab = next;
-    tabEls[next]?.focus();
-  }
+  const tab = $derived(openTab(page.url, ["runs", "tasks", "access", "settings"]));
+  const last = $derived(runList[0] ?? (j ? lastRun(j) : undefined));
 
   const loc = $derived(locale());
   let now = $state(Date.now());
@@ -98,10 +78,14 @@
     return () => clearInterval(timer);
   });
   const time = (iso: string | null | undefined) => (iso ? startedText(iso, now, loc) : m.noValue());
-  const took = (r: Run) => {
-    const ms = runTook(r, now);
-    return ms === undefined ? m.noValue() : durationText(ms, loc);
-  };
+  const nextText = $derived(next?.kind === "at" ? time(next.at) : next?.kind === "far" ? m.headNextFar() : m.noValue());
+  const facts = (job: Job) => [
+    { label: m.colLast(), value: lastResult },
+    { label: m.colNext(), value: nextText },
+    { label: m.factCompute(), value: computeText(job.definition.compute ?? "auto") },
+    { label: m.factRunsAs(), value: principalText(job.run_as) },
+    { label: m.colVersion(), value: String(job.current_version) },
+  ];
 
   // Run now (an Idempotency-Key, the client adds it) and Pause or Resume; each says what failed.
   type Verb = "run" | "pause" | "resume";
@@ -156,29 +140,79 @@
   }));
   const failedTitle = (verb: Verb) =>
     verb === "run" ? m.runFailed() : verb === "pause" ? m.pauseFailed() : m.resumeFailed();
-
-  let copied = $state(false);
-  async function copy(text: string) {
-    await navigator.clipboard.writeText(text);
-    copied = true;
-  }
-  function download(job: Job) {
-    const url = URL.createObjectURL(new Blob([definitionText(job)], { type: "application/json" }));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${job.name}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
 </script>
 
-<svelte:head><title>{j?.name ?? name} · {m.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{j?.name ?? name} · {m.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
+{#snippet badge()}
+  {#if j?.paused}<span class="k-badge">{m.paused()}</span>{/if}
+  {#if j && isManaged(j)}<span class="k-badge">{m.managed()}</span>{/if}
+{/snippet}
+
+{#snippet lastResult()}
+  {#if last}
+    {@const v = runStateView(last.state)}
+    <span class={badgeClass(v.tone)}>{v.word}</span>
+  {:else}{m.noValue()}{/if}
+{/snippet}
+
+{#snippet actions()}
+  {#if j}
+    <button class="k-btn k-btn--primary" disabled={act.isPending} onclick={() => runNow(j)}>
+      {m.runNow()}
+    </button>
+    <Lazy load={shareActions}>
+      {#snippet children(ShareActions)}
+        <ShareActions {ws} object={`job/${j.id}`} name={j.name} />
+      {/snippet}
+    </Lazy>
+    <MoreMenu name={j.name}>
+      {#snippet items(close)}
+        <a role="menuitem" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })} onclick={close}>
+          {m.editJob()}
+        </a>
+        {#if BACKFILL_SERVED}
+          <button
+            role="menuitem"
+            onclick={() => {
+              close();
+              backfillPresses++;
+              backfillOpen = true;
+            }}
+          >
+            {m.backfill()}
+          </button>
+        {/if}
+        <button
+          role="menuitem"
+          disabled={act.isPending}
+          onclick={() => {
+            close();
+            act.mutate(j.paused ? "resume" : "pause");
+          }}
+        >
+          {j.paused ? m.resume() : m.pause()}
+        </button>
+      {/snippet}
+    </MoreMenu>
+  {/if}
+{/snippet}
+
 <div class="k-page">
-  <nav class="qy-crumb" aria-label={frame.productName()}>
-    <a href={resolve("/(app)/w/[ws]/jobs", { ws })}>{m.crumb()}</a>
-    <span aria-hidden="true">/</span>
-    <span>{j?.name ?? name}</span>
-  </nav>
+  <PageHead
+    title={missing ? m.notFoundTitle() : (j?.name ?? name)}
+    back={{ href: resolve("/(app)/w/[ws]/jobs", { ws }), label: m.crumb() }}
+    {badge}
+    {actions}
+  />
+  {#if j && backfillPresses > 0}
+    {#key backfillPresses}
+      <Lazy load={backfill}>
+        {#snippet children(Backfill)}
+          <Backfill bind:open={backfillOpen} {ws} job={j} onstarted={(n) => (backfilled = n)} />
+        {/snippet}
+      </Lazy>
+    {/key}
+  {/if}
 
   {#if job.isPending}
     <Loading lines={6} />
@@ -191,62 +225,21 @@
   {:else if job.isError}
     <ErrorState read error={job.error} onRetry={() => job.refetch()} />
   {:else if j}
-    {@const last = runList[0] ?? lastRun(j)}
-    <div class="k-page-head">
-      <div>
-        <h1>{j.name}</h1>
-        <p class="sub qy-head-line">
-          {#if j.paused}<span class="k-badge">{m.paused()}</span>{/if}
-          {#if isManaged(j)}<span class="k-badge">{m.managed()}</span>{/if}
-          {#if last}
-            {@const v = runStateView(last.state)}
-            <span class={badgeClass(v.tone)}>{v.word}</span>
-          {/if}
-          <span>{m.headRunsAs({ who: principalText(j.run_as) })}</span>
-          <span>{m.headVersion({ n: j.current_version })}</span>
-          {#if next?.kind === "at"}<span>{m.headNext({ time: time(next.at) })}</span>
-          {:else if next?.kind === "far"}<span>{m.headNextFar()}</span>{/if}
-        </p>
-      </div>
-      <div class="actions">
-        <button class="k-btn k-btn--primary" disabled={act.isPending} onclick={() => runNow(j)}>
-          {m.runNow()}
-        </button>
-        {#if j.paused}
-          <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate("resume")}>{m.resume()}</button>
-        {:else}
-          <button class="k-btn" disabled={act.isPending} onclick={() => act.mutate("pause")}>{m.pause()}</button>
-        {/if}
-        <a class="k-btn" href={resolve("/(app)/w/[ws]/jobs/[job]/edit", { ws, job: j.id })}>{m.editJob()}</a>
-        <Lazy load={shareActions}>
-          {#snippet children(ShareActions)}
-            <ShareActions {ws} object={`job/${j.id}`} name={j.name} />
-          {/snippet}
-        </Lazy>
-        {#if BACKFILL_SERVED}
-          <Lazy load={backfill}>
-            {#snippet children(Backfill)}
-              <Backfill {ws} job={j} onstarted={(n) => (backfilled = n)} />
-            {/snippet}
-          </Lazy>
-        {/if}
-      </div>
-    </div>
+    <Facts items={facts(j)} />
     {#if given}
-      {@const values = given}
-      <form
-        class="k-panel k-panel-body stack jb-form"
-        aria-label={m.runParamsForm()}
-        onsubmit={(e) => {
-          e.preventDefault();
-          act.mutate("run");
-        }}
-      >
-        {#each Object.keys(values) as k (k)}
-          <label class="k-field"><code>{k}</code><input class="k-input mono" bind:value={values[k]} /></label>
-        {/each}
-        <div><button class="k-btn k-btn--primary" disabled={act.isPending}>{m.startRun()}</button></div>
-      </form>
+      {@const defaults = given}
+      <Lazy load={runValues}>
+        {#snippet children(RunValues)}
+          <RunValues
+            {defaults}
+            busy={act.isPending}
+            onrun={(values) => {
+              given = values;
+              act.mutate("run");
+            }}
+          />
+        {/snippet}
+      </Lazy>
     {/if}
     <div role="status">
       {#if queued}<p class="k-callout">{m.runQueued({ run: queued })}</p>{/if}
@@ -264,159 +257,52 @@
       </Lazy>
     {/if}
 
-    <div class="k-tabs jb-tabs" role="tablist" aria-label={m.tabsLabel()} tabindex="-1" onkeydown={onTabKey}>
-      {#each TABS as t (t)}
-        <button
-          bind:this={tabEls[t]}
-          id="jb-tab-{t}"
-          role="tab"
-          class="k-tab"
-          aria-selected={tab === t}
-          aria-controls="jb-panel-{t}"
-          tabindex={tab === t ? 0 : -1}
-          onclick={() => (tab = t)}
-        >
-          {tabName[t]()}
-        </button>
-      {/each}
-    </div>
+    <Tabs
+      tabs={[
+        { id: "runs", label: m.tabRuns() },
+        { id: "tasks", label: m.tabTasks() },
+        { id: "access", label: share.access() },
+        { id: "settings", label: m.tabSettings() },
+      ]}
+      current={tab}
+      label={m.tabsLabel()}
+    />
 
-    <div id="jb-panel-{tab}" role="tabpanel" aria-labelledby="jb-tab-{tab}" class="qy-panel">
+    <div class="qy-panel">
       {#if tab === "runs"}
         {#if runs.isPending}
           <Loading lines={4} />
         {:else if runs.isError}
           <ErrorState read error={runs.error} onRetry={() => runs.refetch()} />
-        {:else if runList.length === 0}
-          <Empty title={m.noRunsTitle()} body={m.noRunsBody()} icon="jobs" />
         {:else}
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.runsLabel()}>
-            <table class="k-grid k-grid--cards">
-              <thead>
-                <tr>
-                  <th>{m.colRun()}</th>
-                  <th>{m.colState()}</th>
-                  <th>{m.colTrigger()}</th>
-                  <th>{m.colQueued()}</th>
-                  <th>{m.colTook()}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {#each runList as r (r.id)}
-                  {@const v = runStateView(r.state)}
-                  <tr>
-                    <td class="lead" data-label={m.colRun()}>
-                      <a href={resolve("/(app)/w/[ws]/jobs/[job]/runs/[run]", { ws, job: j.id, run: r.id })}>{r.id}</a>
-                    </td>
-                    <td data-label={m.colState()}><span class={badgeClass(v.tone)}>{v.word}</span></td>
-                    <td data-label={m.colTrigger()}>{triggerKindText(r.trigger_kind)}</td>
-                    <td data-label={m.colQueued()}>{time(r.queued_at)}</td>
-                    <td data-label={m.colTook()}>{took(r)}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-            {#if runs.hasNextPage}
-              <div class="k-grid-foot">
-                <button class="k-btn k-btn--sm" disabled={runs.isFetchingNextPage} onclick={() => runs.fetchNextPage()}>
-                  {m.showMore()}
-                </button>
-              </div>
-            {/if}
-          </div>
+          <Lazy load={jobRuns} loading={Loading}>
+            {#snippet children(JobRuns)}
+              <JobRuns
+                {ws}
+                job={j.id}
+                runs={runList}
+                tasks={j.definition.tasks.map((task) => task.key)}
+                {now}
+                more={runs.hasNextPage
+                  ? { busy: runs.isFetchingNextPage, read: () => void runs.fetchNextPage() }
+                  : undefined}
+              />
+            {/snippet}
+          </Lazy>
         {/if}
-      {:else if tab === "tasks"}
-        <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-        <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.tasksLabel()}>
-          <table class="k-grid k-grid--cards">
-            <thead>
-              <tr>
-                <th>{m.colTask()}</th>
-                <th>{m.colKind()}</th>
-                <th>{m.colAfter()}</th>
-                <th>{m.colRetries()}</th>
-                <th>{m.colTimeout()}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {#each j.definition.tasks as t (t.key)}
-                <tr>
-                  <td class="lead" data-label={m.colTask()}>
-                    <span class="jb-name">{t.key}</span>
-                    {#if t.kind === "python" && t.file}<span class="jb-quiet">{t.file}</span>{/if}
-                    {#if t.kind === "sql"}
-                      <span class="jb-quiet">{m.statementsLine({ count: t.statements?.length ?? 0 })}</span>
-                    {/if}
-                  </td>
-                  <td data-label={m.colKind()}>
-                    {t.kind === "sql" ? m.kindSql() : t.kind === "python" ? m.kindPython() : t.kind}
-                  </td>
-                  <td data-label={m.colAfter()}>{t.after?.length ? t.after.join(", ") : m.noValue()}</td>
-                  <td data-label={m.colRetries()}>{t.retries ?? 0}</td>
-                  <td data-label={m.colTimeout()}>
-                    {t.timeout_seconds ? durationText(t.timeout_seconds * 1000, loc) : m.noValue()}
-                  </td>
-                </tr>
-              {/each}
-            </tbody>
-          </table>
-        </div>
-      {:else if tab === "triggers"}
-        {#if j.paused}<p class="k-callout k-callout--warn">{m.pausedNote()}</p>{/if}
-        {#if (j.definition.triggers ?? []).length === 0}
-          <p class="jb-quiet">{m.noTriggers()}</p>
-        {:else}
-          <ul class="jb-triggers">
-            {#each j.definition.triggers ?? [] as t, i (i)}<li>{triggerText(t)}</li>{/each}
-          </ul>
-        {/if}
-      {:else if tab === "versions"}
-        {#if versions.isPending}
-          <Loading lines={3} />
-        {:else if versions.isError}
-          <ErrorState read error={versions.error} onRetry={() => versions.refetch()} />
-        {:else if versions.data}
-          <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-          <div class="k-grid-wrap" tabindex="0" role="region" aria-label={m.versionsLabel()}>
-            <table class="k-grid k-grid--cards">
-              <thead>
-                <tr><th>{m.colVersion()}</th><th>{m.colCreated()}</th><th>{m.colBy()}</th></tr>
-              </thead>
-              <tbody>
-                {#each versions.data.pages.flatMap((p) => p.items) as v (v.number)}
-                  <tr>
-                    <td class="lead" data-label={m.colVersion()}>
-                      {v.number}
-                      {#if v.number === j.current_version}<span class="k-badge">{m.current()}</span>{/if}
-                    </td>
-                    <td data-label={m.colCreated()}>{time(v.created_at)}</td>
-                    <td data-label={m.colBy()}>{principalText(v.created_by)}</td>
-                  </tr>
-                {/each}
-              </tbody>
-            </table>
-            {#if versions.hasNextPage}
-              <div class="k-grid-foot">
-                <button
-                  class="k-btn k-btn--sm"
-                  disabled={versions.isFetchingNextPage}
-                  onclick={() => versions.fetchNextPage()}
-                >
-                  {m.showMore()}
-                </button>
-              </div>
-            {/if}
-          </div>
-        {/if}
+      {:else if tab === "access"}
+        <Lazy load={accessTab} loading={Loading}>
+          {#snippet children(AccessTab)}
+            <AccessTab {ws} object="job/{j.id}" name={j.name} />
+          {/snippet}
+        </Lazy>
       {:else}
-        <div class="jb-code-actions">
-          <button class="k-btn k-btn--sm" onclick={() => copy(definitionText(j))}>
-            {copied ? m.copied() : m.copy()}
-          </button>
-          <button class="k-btn k-btn--sm" onclick={() => download(j)}>{m.download()}</button>
-        </div>
-        <pre class="jb-code" aria-label={m.codeLabel()}>{definitionText(j)}</pre>
+        {@const other = tab === "tasks" ? "tasks" : "settings"}
+        <Lazy load={jobTab} loading={Loading}>
+          {#snippet children(JobTab)}
+            <JobTab {ws} {name} job={j} tab={other} {now} />
+          {/snippet}
+        </Lazy>
       {/if}
     </div>
   {/if}

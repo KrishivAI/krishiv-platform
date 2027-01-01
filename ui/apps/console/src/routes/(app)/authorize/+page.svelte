@@ -10,11 +10,13 @@
   import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { api, body } from "#lib/api/client.ts";
   import AuthCard from "#lib/auth/AuthCard.svelte";
+  import AuthHead from "#lib/auth/AuthHead.svelte";
   import FormError from "#lib/auth/FormError.svelte";
+  import { workspacesShown } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/authorize.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { keys } from "#lib/query.ts";
-  import { meQuery } from "#lib/session.ts";
+  import { meQuery, workspacesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -35,6 +37,10 @@
   }
 
   const me = createQuery(meQuery);
+  // The only workspace has no name on any page. The answer waits for the list: where there are several, nobody allows a
+  // client before they read which one it is for.
+  const workspaces = createQuery(workspacesQuery);
+  const named = $derived(workspacesShown(workspaces));
   const consent = createQuery(() => ({
     queryKey: keys.clientConsent(JSON.stringify(request)),
     queryFn: async () => body(await api.GET("/api/v1/me/client-consent", { params: { query: request } })),
@@ -61,17 +67,14 @@
     <h1>{outcome === "allowed" ? m.allowedTitle() : m.deniedTitle()}</h1>
     <p role="status">{m.returning()}</p>
   {:else}
-    <div>
-      <h1>{m.title()}</h1>
-      {#if me.data}<p class="muted">{m.signedInAs({ name: me.data.name })}</p>{/if}
-    </div>
-    {#if consent.isPending}
+    <AuthHead title={m.title()} lead={me.data && m.signedInAs({ name: me.data.name })} />
+    {#if consent.isPending || (consent.isSuccess && named === undefined)}
       <Loading stage={m.loading()} />
     {:else if consent.isError}
       <ErrorState error={consent.error} onRetry={() => consent.refetch()} />
     {:else}
       {@const asked = consent.data}
-      <dl class="asked">
+      <dl class="auth-asked">
         <div>
           <dt>{m.client()}</dt>
           <dd>
@@ -80,10 +83,12 @@
             <p class="help">{m.unverifiedHelp()}</p>
           </dd>
         </div>
-        <div>
-          <dt>{m.workspace()}</dt>
-          <dd><bdi>{asked.workspace_name}</bdi></dd>
-        </div>
+        {#if named}
+          <div>
+            <dt>{m.workspace()}</dt>
+            <dd><bdi>{asked.workspace_name}</bdi></dd>
+          </div>
+        {/if}
         <div>
           <dt>{m.redirect()}</dt>
           <dd>
@@ -92,7 +97,14 @@
           </dd>
         </div>
       </dl>
-      <p>{m.scope()}</p>
+      <div>
+        <p>{m.scope()}</p>
+        <ul class="auth-list">
+          <li>{m.scopeQuery()}</li>
+          <li>{m.scopeLimit()}</li>
+          <li>{m.scopeEnd()}</li>
+        </ul>
+      </div>
       <button
         class="k-btn k-btn--primary k-btn--lg"
         type="button"
@@ -109,18 +121,3 @@
   {/if}
   {#snippet foot()}<p>{m.denyNote()}</p>{/snippet}
 </AuthCard>
-
-<style>
-  .asked {
-    display: grid;
-    gap: 12px;
-    margin: 0;
-  }
-  .asked dt {
-    font-weight: 600;
-  }
-  .asked dd {
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
-</style>

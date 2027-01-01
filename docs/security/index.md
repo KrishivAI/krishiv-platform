@@ -16,8 +16,9 @@ with the organization's OIDC provider. Only an organization administrator adds p
 cannot be deactivated. Deactivating a person ends their sessions.
 [Signing in and principals](../reference/identity/index.md) has the details.
 
-> **Draft.** An invitation code cannot be used yet. A person you add gets in by signing in with the organization's OIDC
-> provider.
+A person you add gets in with an invitation link, which works once and lasts 7 days, or by signing in with the
+organization's OIDC provider. The link can also go out by email, through your organization's own mail server. See
+[Add people](../console/admin.md#add-people).
 
 ## Tokens
 
@@ -25,10 +26,10 @@ Scripts and drivers use a token, never a password. A token is shown once and onl
 an end date at most 365 days away, and you can revoke it. Give each program its own, with the smallest scope that
 works. See [Tokens and drivers](../reference/identity/tokens.md).
 
-An MCP client works as the person who signed in to it, with that person's grants.
+A person's MCP client works as the person who signed in to it, with that person's grants.
 
-> **Draft.** An agent will be a principal of its own, with an owner and a switch that suspends it. An administrator can
-> make one now, but it cannot sign in yet. See [Agents](../agents/index.md).
+An agent is a principal of its own, with an owner and a switch that suspends it. It signs in with a credential and
+works with its own grants. See [Agents](../agents/index.md).
 
 ## Isolation
 
@@ -57,6 +58,24 @@ own reverse proxy with TLS in front: see [Behind a reverse proxy](../reference/r
 The platform records actions with who did them, on what and with which result. Refused requests are recorded too.
 Administrators read all records, others their own, under **Audit** or over the API at `/api/v1/w/{workspace}/audit`.
 When someone reads another person's record, that leaves a record as well.
+
+The **Audit** page opens with the last 24 hours. You can search by person, action, outcome and time, and under **More
+filters** by object and by agent or service. A change in the form does nothing until you choose **Search**. One search
+covers at most 31 days. An action is a whole name, or a start that ends in a dot: `grant.` finds the grants that were
+added or removed in the workspace. Open a record to see what changed, how the request was decided and which program
+sent it. The address of the page holds the search, so you can share it as a link.
+
+Records of a workspace and of the organization are kept for 90 days by default; see
+[Retention and deletion](../operations/retention-and-deletion.md).
+
+On the cloud plans the platform also takes a SHA-256 digest of each UTC day's audit records, for each workspace
+and for the organization, from one hour after the day ends. The organization's digest covers its own records,
+the workspaces' digests and its digest of the day before, so a later change to one day does not match any digest
+after it. An organization admin reads them with `GET /api/v1/org/audit/digests/{day}` (`YYYY-MM-DD`); a day with
+no digest answers `404`. Keep a copy outside the platform to have something to compare with: the digests are
+stored in the same database as the records. A record that arrives after its day was digested is not in that
+day's digest, and the digest does not say which records it covers: a count of the day's records taken later can
+then be higher than the digest's, and the hash cannot be recomputed from them. Days before the first digest of an organization have none. The open edition takes no digests.
 
 ## Hardening list
 

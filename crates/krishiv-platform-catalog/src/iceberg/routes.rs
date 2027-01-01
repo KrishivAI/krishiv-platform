@@ -13,7 +13,7 @@
 //!
 //! **Verbs:** a list or a load needs only visibility; a namespace create `CREATE SCHEMA` on the catalog; a
 //! properties update and the drops `MANAGE` on the object; a rename `MANAGE` on the table and `CREATE TABLE` on
-//! the target namespace; a commit `WRITE` on the table.
+//! the target namespace; a commit `WRITE` on the table. Those of the views are in [`crate::iceberg::views`].
 //!
 //! **Not here yet, and each is owed before `platformd` mounts this router** (it mounts it once its [`Gate`]
 //! exists over the decision function, ID1-6):
@@ -23,8 +23,9 @@
 //!   of a schema whose `personal_of` is not the caller (AU-T4b's writer);
 //! - the request metrics, which read [`IcebergState::truncated_lists`] (OBS-A).
 //!
-//! Every write of a namespace or a table leaves an audit record and an event, and its refusal a record, as a load's
-//! refusal does (`trace.rs`).
+//! Every write of a namespace, a table or a view leaves an audit record and an event, and its refusal a record, as a load's
+//! refusal does (`trace.rs`). So does a `404` of theirs that hides something (`Want`); a list, a `HEAD`, `getConfig` and
+//! a namespace's load leave none.
 //!
 //! Later rows: a table's register; keys (CT-T3b). A commit is [`crate::iceberg::commit::route`], a load
 //! [`crate::iceberg::load`], a create [`crate::iceberg::create_table`].
@@ -38,20 +39,21 @@ use std::time::Duration;
 
 use axum::extract::connect_info::ConnectInfo;
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{FromRequestParts, Path, Query, Request, State};
+use axum::extract::{DefaultBodyLimit, FromRequestParts, Path, Query, Request, State};
 use axum::http::Extensions;
-use axum::http::header::USER_AGENT;
+use axum::http::header::{RETRY_AFTER, USER_AGENT};
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use krishiv_platform_api::internal::{InternalCaller, TokenKind};
 use krishiv_platform_api::{
     Caller, CallerClient, CallerToken, ErrorLine, ErrorLog, REQUEST_ID, TokenCap, database_cause,
     new_support_id, store_cause,
 };
-use krishiv_platform_store::records::audit::Client;
+use krishiv_platform_store::records::audit::{Client, RecordTable};
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
@@ -61,21 +63,27 @@ use uuid::Uuid;
 
 use crate::branches::store::BranchKey;
 use crate::branches::{self, Branch, BranchScope, BranchState, BranchTable};
+use crate::iceberg::address::CatalogRef;
 use crate::iceberg::address::{
-    PageToken, Prefix, Warehouse, namespace_from_levels, namespace_from_path, page_size,
+    PageToken, Prefix, Warehouse, existing_namespace, levels_of_table, namespace_from_levels,
+    namespace_of_table, page_size,
 };
 use crate::iceberg::cap::{Cap, Sent};
 use crate::iceberg::commit::route::{
     CHECK_WITHIN, CommitLimits, Commits, WRITE_WITHIN, update_table,
 };
 use crate::iceberg::commit::swap::COMMIT_WITHIN;
+use crate::iceberg::commit::transaction::commit_transaction;
 use crate::iceberg::create_table::create_table;
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::gate::{Gate, Kind, Object, Verb, View};
+use crate::iceberg::keys::load_credentials;
 use crate::iceberg::load::load_table;
+use crate::iceberg::metrics::{MAX_REPORT, report_metrics};
 use crate::iceberg::register::register_table;
 use crate::iceberg::store::{self, CatalogRow, SchemaRow, TableRow, Writer};
 use crate::iceberg::trace::{self, Act, Subject};
+use crate::iceberg::views;
 use crate::iceberg::wire::{
     CreateNamespaceRequest, ErrorModel, ErrorResponse, ListNamespacesResponse, ListTablesResponse,
     NamespaceResponse, RenameTableRequest, TableIdentifier, UpdateNamespacePropertiesRequest,
@@ -212,7 +220,7 @@ impl IcebergState {
     }
 
     /// Counts and logs a list the rounds' bound ended with no visible row.
-    fn truncated(&self, list: &'static str, scope: uuid::Uuid, support_id: SupportId) {
+    pub(crate) fn truncated(&self, list: &'static str, scope: uuid::Uuid, support_id: SupportId) {
         self.truncated_lists.fetch_add(1, Ordering::Relaxed);
         (self.notices)(&Notice {
             event: "iceberg.list_truncated",
@@ -247,7 +255,7 @@ impl IcebergState {
             Err(error) => error,
         };
         let status = error.status();
-        if status >= 500 || matches!(error, IcebergError::ObjectStore(_)) {
+        if status >= 500 || matches!(error.root(), IcebergError::ObjectStore(_)) {
             let cause = log_cause(&error);
             (self.failures)(&ErrorLine {
                 support_id: support_id.to_owned(),
@@ -263,6 +271,12 @@ impl IcebergState {
         if let Ok(value) = HeaderValue::from_str(support_id) {
             response.headers_mut().insert(REQUEST_ID, value);
         }
+        if let Some(wait) = error.retry_after() {
+            let seconds = wait.as_secs() + u64::from(wait.subsec_nanos() > 0);
+            response
+                .headers_mut()
+                .insert(RETRY_AFTER, HeaderValue::from(seconds.max(1)));
+        }
         response
     }
 }
@@ -271,10 +285,11 @@ impl IcebergState {
 /// store's message only its length (its text can name a key, and a key such as `payroll.parquet` has an id's form).
 pub(crate) fn log_cause(error: &IcebergError) -> Cause {
     let cause = Cause::new("").words(error.kind());
-    match error {
+    match error.root() {
         IcebergError::Store(e) => cause.words(": ").cause(&database_cause(e)),
         IcebergError::Transaction(e) => cause.words(": ").cause(&store_cause(e)),
         IcebergError::ObjectStore(message) => cause.words(": object store: ").length_of(message),
+        IcebergError::KeysUnavailable(e) => cause.words(": ").cause(e),
         _ => cause,
     }
 }
@@ -347,7 +362,28 @@ pub fn routes(state: IcebergState) -> Router {
                 .post(update_table)
                 .delete(drop_table),
         )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/tables/{table}/credentials",
+            get(load_credentials),
+        )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/tables/{table}/metrics",
+            post(report_metrics).layer(DefaultBodyLimit::max(MAX_REPORT)),
+        )
         .route("/v1/{prefix}/tables/rename", post(rename_table))
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/views",
+            get(views::list_views).post(views::create_view),
+        )
+        .route(
+            "/v1/{prefix}/namespaces/{namespace}/views/{view}",
+            get(views::load_view)
+                .head(views::view_exists)
+                .post(views::replace_view)
+                .delete(views::drop_view),
+        )
+        .route("/v1/{prefix}/views/rename", post(views::rename_view))
+        .route("/v1/{prefix}/transactions/commit", post(commit_transaction))
         .route_layer(axum::middleware::from_fn_with_state(state.clone(), admit))
         .with_state(state)
 }
@@ -390,6 +426,16 @@ pub(crate) struct Caught {
     cap: Option<TokenCap>,
     token: Option<CallerToken>,
     sent: Sent,
+    /// One of our computes makes the call, for itself or for a statement's owner. A program, a collector and a
+    /// sandbox do not count: a sandbox runs its user's code, which is a client like any other.
+    engine: bool,
+}
+
+impl Caught {
+    /// Whether our engine makes the call.
+    pub(crate) const fn is_engine(&self) -> bool {
+        self.engine
+    }
 }
 
 impl<S: Send + Sync> FromRequestParts<S> for Caught {
@@ -400,6 +446,11 @@ impl<S: Send + Sync> FromRequestParts<S> for Caught {
             caller: parts.extensions.get::<Caller>().copied(),
             cap: parts.extensions.get::<TokenCap>().cloned(),
             token: parts.extensions.get::<CallerToken>().copied(),
+            engine: matches!(
+                parts.extensions.get::<InternalCaller>(),
+                Some(InternalCaller::Token(token))
+                    if matches!(token.kind, TokenKind::Compute | TokenKind::Statement)
+            ),
             sent: Sent {
                 client: parts.extensions.get::<CallerClient>().map(|c| match c {
                     CallerClient::Console => Client::Console,
@@ -419,7 +470,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Caught {
         })
     }
 }
-type Params = Query<BTreeMap<String, String>>;
+pub(crate) type Params = Query<BTreeMap<String, String>>;
 
 /// The caller, with its token's [`Cap`] (none for a caller with its holder's grants).
 pub(crate) fn caller(caught: Caught) -> Result<(Caller, Cap), IcebergError> {
@@ -432,7 +483,7 @@ pub(crate) fn caller(caught: Caught) -> Result<(Caller, Cap), IcebergError> {
 
 /// The caller's view of the workspace, under its token's cap: a workspace outside the token's limit is one the
 /// caller does not see, whatever the gate would answer.
-async fn view(
+pub(crate) async fn view(
     state: &IcebergState,
     caller: &Caller,
     cap: &Cap,
@@ -444,7 +495,9 @@ async fn view(
     state.gate.view(caller, workspace_id).await
 }
 
-fn params(raw: Result<Params, QueryRejection>) -> Result<BTreeMap<String, String>, IcebergError> {
+pub(crate) fn params(
+    raw: Result<Params, QueryRejection>,
+) -> Result<BTreeMap<String, String>, IcebergError> {
     raw.map(|Query(q)| q)
         .map_err(|r| IcebergError::BadRequest(r.body_text()))
 }
@@ -463,7 +516,7 @@ pub(crate) fn json(value: impl Serialize) -> Response {
     Json(value).into_response()
 }
 
-fn no_content() -> Response {
+pub(crate) fn no_content() -> Response {
     StatusCode::NO_CONTENT.into_response()
 }
 
@@ -472,7 +525,7 @@ pub(crate) struct Scope {
     pub(crate) tx: TenantTx,
     /// The live branch the catalog is seen through, if the prefix names one.
     pub(crate) branch: Option<Branch>,
-    view: Box<dyn View>,
+    pub(crate) view: Box<dyn View>,
     cap: Cap,
     pub(crate) catalog: CatalogRow,
     pub(crate) writer: Writer,
@@ -500,11 +553,69 @@ pub(crate) async fn open_any(
     cap: &Cap,
     prefix: &str,
 ) -> Result<Scope, IcebergError> {
-    let absent = || IcebergError::NoSuchWarehouse(prefix.to_owned());
-    let parsed = Prefix::parse(prefix)?;
-    let view = view(state, &caller, cap, parsed.workspace_id)
+    look(state, caller, cap, &Prefix::parse(prefix)?)
         .await?
-        .ok_or_else(absent)?;
+        .map_err(|_| IcebergError::NoSuchWarehouse(prefix.to_owned()))
+}
+
+/// [`open`] for a call whose refusal is recorded: a workspace or a catalog that the caller does not see leaves the
+/// record of `want`.
+pub(crate) async fn open_for(
+    want: &Want<'_>,
+    caller: Caller,
+    cap: &Cap,
+    prefix: &str,
+) -> Result<Scope, IcebergError> {
+    if Prefix::parse(prefix)?.branch_id.is_some() {
+        return Err(IcebergError::NotOffered("this operation through a branch"));
+    }
+    open_any_for(want, caller, cap, prefix).await
+}
+
+/// [`open_any`], as [`open_for`] is [`open`].
+pub(crate) async fn open_any_for(
+    want: &Want<'_>,
+    caller: Caller,
+    cap: &Cap,
+    prefix: &str,
+) -> Result<Scope, IcebergError> {
+    let parsed = Prefix::parse(prefix)?;
+    let unseen = match look(want.state, caller, cap, &parsed).await? {
+        Ok(scope) => return Ok(scope),
+        Err(unseen) => unseen,
+    };
+    let (tx, table, hidden) = match unseen {
+        Unseen::Workspace => hidden_workspace(want.state, &caller, parsed.workspace_id).await?,
+        Unseen::Inside(tx, hidden) => (tx, RecordTable::Workspace, hidden),
+    };
+    let by = trace::By {
+        writer: writer(&caller, parsed.workspace_id),
+        token: cap.token(),
+        sent: cap.sent().clone(),
+        support_id: want.support_id,
+    };
+    let absent = IcebergError::NoSuchWarehouse(prefix.to_owned());
+    Err(want.unseen((tx, table), by, hidden, absent).await)
+}
+
+/// Why a prefix opened no scope.
+enum Unseen {
+    /// The caller has no view of the workspace, which may be there or not.
+    Workspace,
+    /// The catalog, when it is there and hidden; `None` when it, its branch or the workspace is not there.
+    Inside(TenantTx, Option<Subject>),
+}
+
+/// The scope of a prefix, or why there is none.
+async fn look(
+    state: &IcebergState,
+    caller: Caller,
+    cap: &Cap,
+    parsed: &Prefix,
+) -> Result<Result<Scope, Unseen>, IcebergError> {
+    let Some(view) = view(state, &caller, cap, parsed.workspace_id).await? else {
+        return Ok(Err(Unseen::Workspace));
+    };
     let mut tx = state
         .store
         .workspace(caller.org_id, parsed.workspace_id)
@@ -512,38 +623,155 @@ pub(crate) async fn open_any(
     // The prefix holds ids, kept across renames, so it outlives a deleted workspace: its rows (and grants) stay
     // until the purge, and a write must not land in them.
     if !store::workspace_live(&mut tx, parsed.workspace_id).await? {
-        return Err(absent());
+        return Ok(Err(Unseen::Inside(tx, None)));
     }
-    let catalog = store::catalog_by_id(&mut tx, parsed.catalog_id)
-        .await?
-        .filter(|c| view.sees(Object::Catalog(c)))
-        .ok_or_else(absent)?;
+    let Some(catalog) = store::catalog_by_id(&mut tx, parsed.catalog_id).await? else {
+        return Ok(Err(Unseen::Inside(tx, None)));
+    };
+    if !view.sees(Object::Catalog(&catalog)) {
+        return Ok(Err(Unseen::Inside(tx, Some(Subject::catalog(&catalog)))));
+    }
     let branch = match parsed.branch_id {
-        Some(id) => Some(
-            live_branch(state, &mut tx, &BranchKey::Id(id))
-                .await?
-                .ok_or_else(absent)?,
-        ),
+        Some(id) => {
+            let Some(branch) = live_branch(state, &mut tx, &BranchKey::Id(id)).await? else {
+                return Ok(Err(Unseen::Inside(tx, None)));
+            };
+            // As `getConfig` answers: a table branch is a warehouse only in its table's catalog, for a caller who
+            // sees it.
+            if !shows(&mut tx, &*view, &catalog, &branch).await? {
+                return Ok(Err(Unseen::Inside(tx, None)));
+            }
+            Some(branch)
+        }
         None => None,
     };
-    // As `getConfig` answers: a table branch is a warehouse only in its table's catalog, for a caller who sees it.
-    if let Some(branch) = &branch
-        && !shows(&mut tx, &*view, &catalog, branch).await?
-    {
-        return Err(absent());
-    }
-    Ok(Scope {
+    Ok(Ok(Scope {
         tx,
         branch,
         view,
         cap: cap.clone(),
         catalog,
-        writer: Writer {
-            org_id: caller.org_id,
-            workspace_id: parsed.workspace_id,
-            principal: caller.principal_id,
-        },
-    })
+        writer: writer(&caller, parsed.workspace_id),
+    }))
+}
+
+/// Opens the workspace's catalog of `name`, for a route that names a catalog
+/// and no prefix. A catalog the caller cannot see is [`IcebergError::NoSuchWarehouse`].
+pub(crate) async fn open_named_for(
+    want: &Want<'_>,
+    caller: Caller,
+    cap: &Cap,
+    workspace_id: uuid::Uuid,
+    name: &str,
+) -> Result<Scope, IcebergError> {
+    let absent = IcebergError::NoSuchWarehouse(name.to_owned());
+    let state = want.state;
+    let writer = writer(&caller, workspace_id);
+    let (tx, table, hidden) = match view(state, &caller, cap, workspace_id).await? {
+        None => hidden_workspace(state, &caller, workspace_id).await?,
+        Some(view) => {
+            let mut tx = state.store.workspace(caller.org_id, workspace_id).await?;
+            let catalog = if store::workspace_live(&mut tx, workspace_id).await? {
+                let named = CatalogRef::Named(name.to_owned());
+                store::resolve_catalog(&mut tx, &named).await?
+            } else {
+                None
+            };
+            let hidden = match catalog {
+                Some(catalog) if view.sees(Object::Catalog(&catalog)) => {
+                    return Ok(Scope {
+                        tx,
+                        branch: None,
+                        view,
+                        cap: cap.clone(),
+                        catalog,
+                        writer,
+                    });
+                }
+                Some(catalog) => Some(Subject::catalog(&catalog)),
+                None => None,
+            };
+            (tx, RecordTable::Workspace, hidden)
+        }
+    };
+    let by = trace::By {
+        writer,
+        token: cap.token(),
+        sent: cap.sent().clone(),
+        support_id: want.support_id,
+    };
+    Err(want.unseen((tx, table), by, hidden, absent).await)
+}
+
+fn writer(caller: &Caller, workspace_id: uuid::Uuid) -> Writer {
+    Writer {
+        org_id: caller.org_id,
+        workspace_id,
+        principal: caller.principal_id,
+    }
+}
+
+/// The workspace `id`, of which the caller has no view: the transaction its record goes in, the record's table, and the
+/// workspace itself when it is one of the caller's organization that is not deleted.
+async fn hidden_workspace(
+    state: &IcebergState,
+    caller: &Caller,
+    id: uuid::Uuid,
+) -> Result<(TenantTx, RecordTable, Option<Subject>), IcebergError> {
+    let mut tx = state.store.workspace(caller.org_id, id).await?;
+    if let Some((name, live)) = store::workspace_named(&mut tx, caller.org_id, id).await? {
+        let hidden = live.then(|| Subject::workspace(id, &name));
+        return Ok((tx, RecordTable::Workspace, hidden));
+    }
+    // No record can be of a workspace that is not the organization's.
+    tx.rollback().await?;
+    let tx = state.store.organization(caller.org_id).await?;
+    Ok((tx, RecordTable::Organization, None))
+}
+
+/// What a call wants, for the record of a `404` that hides something.
+pub(crate) struct Want<'a> {
+    pub(crate) state: &'a IcebergState,
+    pub(crate) support_id: &'a str,
+    pub(crate) act: Act,
+    /// The verb that the call needs on what it asks for.
+    pub(crate) verb: Verb,
+}
+
+impl Want<'_> {
+    /// The `404` `absent`, once the record of `hidden` is committed, or, with nothing hidden, rolled back; or why it
+    /// could not be written.
+    async fn unseen(
+        &self,
+        (tx, table): (TenantTx, RecordTable),
+        by: trace::By<'_>,
+        hidden: Option<Subject>,
+        absent: IcebergError,
+    ) -> IcebergError {
+        let privilege = verb_name(self.verb);
+        let now = self.state.clock.now();
+        match trace::unseen(tx, table, by, self.act, hidden, privilege, now).await {
+            Ok(()) => absent,
+            Err(e) => e.into(),
+        }
+    }
+}
+
+/// What a lookup by name found.
+pub(crate) enum Found<T> {
+    Seen(T),
+    /// It is there and the caller does not see it.
+    Hidden(Subject),
+    Absent,
+}
+
+impl<T> Found<T> {
+    fn seen(self) -> Option<T> {
+        match self {
+            Self::Seen(row) => Some(row),
+            Self::Hidden(_) | Self::Absent => None,
+        }
+    }
 }
 
 impl Scope {
@@ -559,12 +787,57 @@ impl Scope {
 
     /// The catalog's namespace of the name, when the caller sees it.
     pub(crate) async fn schema(&mut self, namespace: &str) -> Result<SchemaRow, IcebergError> {
-        let catalog = &self.catalog;
-        let view = &self.view;
-        store::find_schema(&mut self.tx, catalog.id, namespace)
+        self.look_schema(namespace)
             .await?
-            .filter(|schema| view.sees(Object::Schema { catalog, schema }))
+            .seen()
             .ok_or_else(|| IcebergError::NoSuchNamespace(namespace.to_owned()))
+    }
+
+    async fn look_schema(&mut self, namespace: &str) -> Result<Found<SchemaRow>, IcebergError> {
+        let found = store::find_schema(&mut self.tx, self.catalog.id, namespace).await?;
+        let catalog = &self.catalog;
+        Ok(match found {
+            None => Found::Absent,
+            Some(schema) => {
+                let object = Object::Schema {
+                    catalog,
+                    schema: &schema,
+                };
+                if self.view.sees(object) {
+                    Found::Seen(schema)
+                } else {
+                    Found::Hidden(Subject::schema(catalog, &schema))
+                }
+            }
+        })
+    }
+
+    /// [`Scope::schema`] for a call whose refusal is recorded. It takes the scope, as [`Scope::refused`] does, and gives
+    /// it back with the namespace.
+    pub(crate) async fn schema_for(
+        mut self,
+        want: &Want<'_>,
+        namespace: &str,
+    ) -> Result<(Self, SchemaRow), IcebergError> {
+        let hidden = match self.look_schema(namespace).await? {
+            Found::Seen(schema) => return Ok((self, schema)),
+            Found::Hidden(subject) => Some(subject),
+            Found::Absent => None,
+        };
+        let absent = IcebergError::NoSuchNamespace(namespace.to_owned());
+        Err(self.missing(want, hidden, absent).await)
+    }
+
+    /// The `404` `absent` of a call whose refusal is recorded: a `hidden` object leaves its record.
+    pub(crate) async fn missing(
+        self,
+        want: &Want<'_>,
+        hidden: Option<Subject>,
+        absent: IcebergError,
+    ) -> IcebergError {
+        let by = self.by(want.support_id);
+        want.unseen((self.tx, RecordTable::Workspace), by, hidden, absent)
+            .await
     }
 
     /// What the call's branch holds of the table; `None` without a branch.
@@ -590,25 +863,53 @@ impl Scope {
         schema: &SchemaRow,
         name: &str,
     ) -> Result<TableRow, IcebergError> {
-        let mut found = store::find_table(&mut self.tx, schema.id, name).await?;
-        if let (Some(branch), Some(table)) = (&self.branch, &found)
+        self.look_table(schema, name)
+            .await?
+            .seen()
+            .ok_or_else(|| no_table(schema, name))
+    }
+
+    /// The namespace's table of the name; one that the call's branch does not hold is absent.
+    pub(crate) async fn look_table(
+        &mut self,
+        schema: &SchemaRow,
+        name: &str,
+    ) -> Result<Found<TableRow>, IcebergError> {
+        let Some(table) = store::find_table(&mut self.tx, schema.id, name).await? else {
+            return Ok(Found::Absent);
+        };
+        if let Some(branch) = &self.branch
             && branches::store::on_table(&mut self.tx, branch.id, table.id)
                 .await?
                 .is_none()
         {
-            found = None;
+            return Ok(Found::Absent);
         }
-        let catalog = &self.catalog;
-        let view = &self.view;
-        found
-            .filter(|table| {
-                view.sees(Object::Table {
-                    catalog,
-                    schema,
-                    table,
-                })
-            })
-            .ok_or_else(|| IcebergError::NoSuchTable(format!("{}.{name}", schema.name)))
+        let object = Object::Table {
+            catalog: &self.catalog,
+            schema,
+            table: &table,
+        };
+        Ok(if self.view.sees(object) {
+            Found::Seen(table)
+        } else {
+            Found::Hidden(Subject::table(&self.catalog, schema, &table))
+        })
+    }
+
+    /// [`Scope::table`], as [`Scope::schema_for`] is [`Scope::schema`].
+    pub(crate) async fn table_for(
+        mut self,
+        want: &Want<'_>,
+        schema: &SchemaRow,
+        name: &str,
+    ) -> Result<(Self, TableRow), IcebergError> {
+        let hidden = match self.look_table(schema, name).await? {
+            Found::Seen(table) => return Ok((self, table)),
+            Found::Hidden(subject) => Some(subject),
+            Found::Absent => None,
+        };
+        Err(self.missing(want, hidden, no_table(schema, name)).await)
     }
 
     /// The workspace's permission version the caller's view was read at, for a load's `ETag`.
@@ -648,7 +949,7 @@ pub(crate) struct Asked {
 }
 
 impl Scope {
-    fn by<'a>(&self, support_id: &'a str) -> trace::By<'a> {
+    pub(crate) fn by<'a>(&self, support_id: &'a str) -> trace::By<'a> {
         trace::By {
             writer: self.writer,
             token: self.token(),
@@ -725,6 +1026,11 @@ impl Scope {
     }
 }
 
+/// The `404` of a table's name in `schema`.
+pub(crate) fn no_table(schema: &SchemaRow, name: &str) -> IcebergError {
+    IcebergError::NoSuchTable(format!("{}.{name}", schema.name))
+}
+
 fn verb_name(verb: Verb) -> &'static str {
     match verb {
         Verb::Use => "USE",
@@ -732,12 +1038,13 @@ fn verb_name(verb: Verb) -> &'static str {
         Verb::Write => "WRITE",
         Verb::Create(Kind::Schema) => "CREATE SCHEMA",
         Verb::Create(Kind::Table) => "CREATE TABLE",
+        Verb::Create(Kind::View) => "CREATE VIEW",
         Verb::Manage => "MANAGE",
     }
 }
 
 /// `pageToken` and `pageSize`: the position after which the page starts, in the list's `scope`, and its size.
-fn paging(
+pub(crate) fn paging(
     query: &BTreeMap<String, String>,
     scope: uuid::Uuid,
 ) -> Result<(Option<String>, usize), IcebergError> {
@@ -891,7 +1198,7 @@ async fn list_namespaces(
         let query = params(raw)?;
         if let Some(parent) = query.get("parent").filter(|p| !p.is_empty()) {
             // One level: a namespace has no children, but an absent parent is still absent.
-            let name = namespace_from_path(parent)?;
+            let name = existing_namespace(parent)?;
             scope.schema(&name).await?;
             return Ok(json(ListNamespacesResponse {
                 next_page_token: None,
@@ -901,9 +1208,14 @@ async fn list_namespaces(
         let (after, size) = paging(&query, scope.catalog.id)?;
         let catalog = &scope.catalog;
         let view = &scope.view;
-        let page = store::list_schemas(&mut scope.tx, catalog.id, after.clone(), size, &|schema| {
-            view.sees(Object::Schema { catalog, schema })
-        })
+        let page = store::list_schemas(
+            &mut scope.tx,
+            catalog.id,
+            after.clone(),
+            size,
+            &view.children(Object::Catalog(catalog)),
+            &|schema| view.sees(Object::Schema { catalog, schema }),
+        )
         .await?;
         if page.truncated {
             state.truncated("namespaces", catalog.id, support_id);
@@ -927,7 +1239,13 @@ async fn create_namespace(
     let support_id = support_id.to_string();
     let result = async {
         let (caller, cap) = caller(caught)?;
-        let mut scope = open(&state, caller, &cap, &path(prefix)?).await?;
+        let want = Want {
+            state: &state,
+            support_id: &support_id,
+            act: Act::CreateSchema,
+            verb: Verb::Create(Kind::Schema),
+        };
+        let mut scope = open_for(&want, caller, &cap, &path(prefix)?).await?;
         let request = body(request)?;
         let name = namespace_from_levels(&request.namespace)?;
         if let Err(no) = scope.require(
@@ -981,7 +1299,7 @@ async fn load_namespace(
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
         let mut scope = open_any(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let schema = scope.schema(&existing_namespace(&namespace)?).await?;
         Ok(json(NamespaceResponse {
             namespace: vec![schema.name],
             properties: schema.properties,
@@ -1001,7 +1319,7 @@ async fn namespace_exists(
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
         let mut scope = open_any(&state, caller, &cap, &prefix).await?;
-        scope.schema(&namespace_from_path(&namespace)?).await?;
+        scope.schema(&existing_namespace(&namespace)?).await?;
         Ok(no_content())
     }
     .await;
@@ -1018,8 +1336,15 @@ async fn drop_namespace(
     let result = async {
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
-        let mut scope = open(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let want = Want {
+            state: &state,
+            support_id: &support_id,
+            act: Act::DropSchema,
+            verb: Verb::Manage,
+        };
+        let scope = open_for(&want, caller, &cap, &prefix).await?;
+        let namespace = existing_namespace(&namespace)?;
+        let (mut scope, schema) = scope.schema_for(&want, &namespace).await?;
         if let Err(no) = scope.require(
             Verb::Manage,
             Object::Schema {
@@ -1034,6 +1359,11 @@ async fn drop_namespace(
                 subject: Subject::schema(&scope.catalog, &schema),
             };
             return Err(scope.refused(&state, &support_id, &asked, no).await);
+        }
+        if schema.personal_of.is_some() {
+            return Err(IcebergError::Forbidden(
+                "A person's own schema is never dropped.".to_owned(),
+            ));
         }
         let version = store::drop_schema(
             &mut scope.tx,
@@ -1071,8 +1401,15 @@ async fn update_properties(
     let result = async {
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace) = path(segments)?;
-        let mut scope = open(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let want = Want {
+            state: &state,
+            support_id: &support_id,
+            act: Act::UpdateSchema,
+            verb: Verb::Manage,
+        };
+        let scope = open_for(&want, caller, &cap, &prefix).await?;
+        let namespace = existing_namespace(&namespace)?;
+        let (mut scope, schema) = scope.schema_for(&want, &namespace).await?;
         let request = body(request)?;
         if let Err(no) = scope.require(
             Verb::Manage,
@@ -1130,7 +1467,7 @@ async fn list_tables(
         let (prefix, namespace) = path(segments)?;
         let query = params(raw)?;
         let mut scope = open_any(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let schema = scope.schema(&existing_namespace(&namespace)?).await?;
         let (after, size) = paging(&query, schema.id)?;
         let branch = scope.branch.as_ref().map(|b| b.id);
         let catalog = &scope.catalog;
@@ -1141,6 +1478,10 @@ async fn list_tables(
             branch,
             after.clone(),
             size,
+            &view.children(Object::Schema {
+                catalog,
+                schema: &schema,
+            }),
             &|table| {
                 view.sees(Object::Table {
                     catalog,
@@ -1179,7 +1520,9 @@ async fn table_exists(
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace, table) = path(segments)?;
         let mut scope = open_any(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
+        let schema = scope
+            .schema(&namespace_of_table(&namespace, &table)?)
+            .await?;
         scope.table(&schema, &table).await?;
         Ok(no_content())
     }
@@ -1199,9 +1542,16 @@ async fn drop_table(
     let result = async {
         let (caller, cap) = caller(caught)?;
         let (prefix, namespace, name) = path(segments)?;
-        let mut scope = open(&state, caller, &cap, &prefix).await?;
-        let schema = scope.schema(&namespace_from_path(&namespace)?).await?;
-        let table = scope.table(&schema, &name).await?;
+        let want = Want {
+            state: &state,
+            support_id: &support_id,
+            act: Act::DropTable,
+            verb: Verb::Manage,
+        };
+        let scope = open_for(&want, caller, &cap, &prefix).await?;
+        let namespace = namespace_of_table(&namespace, &name)?;
+        let (scope, schema) = scope.schema_for(&want, &namespace).await?;
+        let (mut scope, table) = scope.table_for(&want, &schema, &name).await?;
         if let Err(no) = scope.require(
             Verb::Manage,
             Object::Table {
@@ -1254,12 +1604,17 @@ async fn rename_table(
     let support_id = support_id.to_string();
     let result = async {
         let (caller, cap) = caller(caught)?;
-        let mut scope = open(&state, caller, &cap, &path(prefix)?).await?;
+        let want = Want {
+            state: &state,
+            support_id: &support_id,
+            act: Act::RenameTable,
+            verb: Verb::Manage,
+        };
+        let scope = open_for(&want, caller, &cap, &path(prefix)?).await?;
         let request = body(request)?;
-        let from = scope
-            .schema(&namespace_from_levels(&request.source.namespace)?)
-            .await?;
-        let table = scope.table(&from, &request.source.name).await?;
+        let source = levels_of_table(&request.source.namespace, &request.source.name)?;
+        let (scope, from) = scope.schema_for(&want, &source).await?;
+        let (scope, table) = scope.table_for(&want, &from, &request.source.name).await?;
         if let Err(no) = scope.require(
             Verb::Manage,
             Object::Table {
@@ -1276,9 +1631,12 @@ async fn rename_table(
             };
             return Err(scope.refused(&state, &support_id, &asked, no).await);
         }
-        let to = scope
-            .schema(&namespace_from_levels(&request.destination.namespace)?)
-            .await?;
+        let want = Want {
+            verb: Verb::Create(Kind::Table),
+            ..want
+        };
+        let destination = namespace_from_levels(&request.destination.namespace)?;
+        let (mut scope, to) = scope.schema_for(&want, &destination).await?;
         if let Err(no) = scope.require(
             Verb::Create(Kind::Table),
             Object::Schema {

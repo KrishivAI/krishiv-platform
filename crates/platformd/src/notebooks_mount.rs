@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use jiff::Timestamp;
 use krishiv_platform_access::decide::RoleCheck;
@@ -19,20 +20,28 @@ use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Verb as
 use krishiv_platform_access::read::{Read, read_workspace_in};
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::access::AccessCheck as _;
+use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_catalog::names::name_key;
 use krishiv_platform_catalog::volumes::handles::void_older_generations;
+use krishiv_platform_catalog::volumes::route::Files as VolumeFiles;
 use krishiv_platform_computes::compute_api;
 use krishiv_platform_computes::home::DEFAULT_COMPUTE;
+use krishiv_platform_ext::storage::StorageBackend;
 use krishiv_platform_identity::compute_token::SignerSlot;
-use krishiv_platform_identity::signer::NotebookTicket;
+use krishiv_platform_identity::signer::{NotebookTicket, Signer};
+use krishiv_platform_kernel_relay::{KeyList, Subject, TicketKeys};
 use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_notebooks::seams::{
-    ComputeFacts, ComputePick, Computes, FileFacts, Files, SeamFuture, TicketClaims, TicketMint,
+    ComputeFacts, ComputePick, Computes, Contents, FileFacts, Files, Presented, SeamFuture,
+    TicketClaims, TicketMint, TicketSubject,
 };
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _, WorkspaceId};
 use uuid::Uuid;
+
+use crate::git_mount::OwnCopies;
+use crate::volume_access::PublicCheck;
 
 /// The notebook routes' state over this process's modules.
 pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
@@ -45,14 +54,75 @@ pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
             store: store.clone(),
             check,
         }),
+        Arc::new(OwnCopies),
         Arc::new(SignerMint(signer)),
         Arc::new(SystemClock),
     )
 }
 
+/// A notebook's bytes out of the volumes' store, as a download of the file.
+struct VolumeContents<B> {
+    store: Store,
+    files: VolumeFiles<B>,
+}
+
+/// The notebook bytes held by `backend`, over the access check the volumes' own routes have.
+pub(crate) fn notebook_contents<B: StorageBackend + 'static>(
+    store: &Store,
+    backend: &Arc<B>,
+) -> Arc<dyn Contents> {
+    Arc::new(VolumeContents {
+        store: store.clone(),
+        files: VolumeFiles::new(
+            store.clone(),
+            Arc::clone(backend),
+            Arc::new(PublicCheck::new(store)),
+        ),
+    })
+}
+
+impl<B: StorageBackend + 'static> Contents for VolumeContents<B> {
+    fn read_url<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        file: &'a FileFacts,
+        seconds: u32,
+        recorder: &'a Recorder,
+    ) -> SeamFuture<'a, String> {
+        Box::pin(async move {
+            let mut tx = self
+                .store
+                .workspace(caller.org_id, workspace)
+                .await
+                .map_err(|e| failure(&e))?;
+            let found: Option<String> = sqlx::query_scalar(
+                "SELECT path FROM volume_files WHERE org_id = $1 AND workspace_id = $2 \
+                 AND id = $3 AND volume_id = $4 AND version_seq > 0 AND deleted_at IS NULL",
+            )
+            .bind(caller.org_id)
+            .bind(workspace)
+            .bind(file.id)
+            .bind(file.volume)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(database)?;
+            tx.commit().await.map_err(|e| failure(&e))?;
+            let path = found.ok_or_else(ApiError::not_found)?;
+            self.files
+                .download(*caller, workspace, file.volume, &path, seconds, recorder)
+                .await
+                .map(|read| read.url)
+        })
+    }
+}
+
 fn failure(e: &StoreError) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
-        .with_cause(krishiv_platform_api::store_cause(e))
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(krishiv_platform_api::store_cause(e))
 }
 
 fn database(e: sqlx::Error) -> ApiError {
@@ -158,6 +228,7 @@ impl Files for GrantedFiles {
                 if may_read {
                     facts.push(FileFacts {
                         id: row.id,
+                        volume: row.volume_id,
                         path: row.full_path(),
                         may_write,
                     });
@@ -280,20 +351,38 @@ impl Computes for UsableComputes {
 /// Tickets signed with the install's key.
 struct SignerMint(SignerSlot);
 
-impl TicketMint for SignerMint {
-    fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError> {
-        let Some(signer) = self.0.get() else {
-            return Err(ApiError::new(
+impl SignerMint {
+    fn signer(&self) -> Result<Arc<Signer>, ApiError> {
+        self.0.get().ok_or_else(|| {
+            ApiError::new(
                 ErrorCode::Unavailable,
                 "Notebooks are still starting. Try again in a few seconds.",
-            ));
+            )
+        })
+    }
+}
+
+fn unsigned(cause: &'static str) -> ApiError {
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
+}
+
+impl TicketMint for SignerMint {
+    fn mint(&self, claims: &TicketClaims) -> Result<String, ApiError> {
+        let (file_id, git_copy_id) = match claims.subject {
+            TicketSubject::File(file) => (Some(file), None),
+            TicketSubject::GitCopy(copy) => (None, Some(copy)),
         };
-        signer
+        self.signer()?
             .notebook_ticket(&NotebookTicket {
                 person_id: claims.person,
                 org_id: claims.org,
                 workspace_id: claims.workspace,
-                file_id: claims.file,
+                file_id,
+                git_copy_id,
                 right: claims.right.as_str(),
                 kernel_id: claims.kernel,
                 generation: claims.generation,
@@ -301,9 +390,113 @@ impl TicketMint for SignerMint {
                 issued_at: claims.issued_at,
                 expires_at: claims.expires_at,
             })
-            .map_err(|_| {
-                ApiError::new(ErrorCode::Internal, "Something went wrong on our side.")
-                    .with_cause("the notebook ticket could not be signed")
-            })
+            .map_err(|_| unsigned("the notebook ticket could not be signed"))
+    }
+
+    fn key_set(&self) -> Result<String, ApiError> {
+        self.signer()?
+            .jwks()
+            .map_err(|_| unsigned("the notebook ticket keys could not be written"))
+    }
+
+    fn verify(&self, ticket: &str, now: Timestamp) -> Result<Presented, ApiError> {
+        let list: KeyList = serde_json::from_str(&self.key_set()?)
+            .map_err(|_| unsigned("the notebook ticket keys could not be read"))?;
+        let keys = TicketKeys::new();
+        keys.replace(&list);
+        let refused = || {
+            ApiError::new(
+                ErrorCode::PermissionDenied,
+                "The notebook ticket is not valid or has ended. Open the notebook again.",
+            )
+        };
+        let ticket = keys
+            .verify(ticket, SystemTime::from(now))
+            .map_err(|_| refused())?;
+        let Subject::File(file) = ticket.subject else {
+            return Err(refused());
+        };
+        Ok(Presented {
+            org: ticket.org,
+            workspace: ticket.workspace,
+            file,
+            person: ticket.person,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use krishiv_platform_notebooks::shapes::TicketRight;
+    use krishiv_platform_types::log::Cause;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    #[test]
+    fn a_minted_ticket_verifies_until_it_ends() -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let keys = |name: &str| -> Result<SignerMint, Box<dyn std::error::Error>> {
+            let path = dir.path().join(name);
+            std::fs::create_dir(&path)?;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700))?;
+            let (signer, _) = Signer::load_or_create(&path, SystemTime::now())?;
+            let slot = SignerSlot::default();
+            slot.put(Arc::new(signer));
+            Ok(SignerMint(slot))
+        };
+        let (mint, other) = (keys("ours")?, keys("other")?);
+        let now = Timestamp::now();
+        let issued_at = now.as_second();
+        let file = Uuid::new_v4();
+        let claims = TicketClaims {
+            org: Uuid::new_v4(),
+            workspace: Uuid::new_v4(),
+            subject: TicketSubject::File(file),
+            person: Uuid::new_v4(),
+            right: TicketRight::Read,
+            kernel: None,
+            generation: None,
+            token: false,
+            issued_at,
+            expires_at: issued_at + 60,
+        };
+        let ticket = mint.mint(&claims)?;
+
+        assert_eq!(
+            mint.verify(&ticket, now)?,
+            Presented {
+                org: claims.org,
+                workspace: claims.workspace,
+                file,
+                person: claims.person,
+            }
+        );
+        let refused = |result: Result<Presented, ApiError>| {
+            result.err().map(|error| error.code()) == Some(ErrorCode::PermissionDenied)
+        };
+        let later = Timestamp::from_second(issued_at + 3600)?;
+        assert!(refused(mint.verify(&ticket, later)), "ended");
+        assert!(refused(other.verify(&ticket, now)), "another key");
+        let kernel = mint.mint(&TicketClaims {
+            right: TicketRight::Run,
+            kernel: Some(Uuid::new_v4()),
+            ..claims
+        })?;
+        assert_eq!(mint.verify(&kernel, now)?.file, file, "every right reads");
+        Ok(())
+    }
+
+    #[test]
+    fn a_failure_says_what_to_do_and_keeps_its_cause() {
+        let error = failure(&StoreError::Database(sqlx::Error::RowNotFound));
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+        );
+        assert_eq!(
+            error.cause().map(Cause::as_str),
+            Some("database: no row where one was expected")
+        );
     }
 }

@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// Catalog text for the menu's and "+ New"'s ids; an id this console does not know is shown as it is. The Admin area's
-// menu has its own (`admin.ts`).
+// Catalog text for the menu's ids; an id this console does not know is shown as it is. "+ New" has its own (`new.ts`),
+// and so have the pages of the settings (`settings-pages.ts`).
 import * as m from "#lib/i18n/gen/frame.ts";
 
 const MENU: Record<string, () => string> = {
   home: m.menuHome,
+  data: m.menuData,
   catalog: m.menuCatalog,
   sql: m.menuSql,
   files: m.menuFiles,
@@ -16,26 +17,15 @@ const MENU: Record<string, () => string> = {
   computes: m.menuComputes,
   queries: m.menuQueries,
   monitoring: m.menuMonitoring,
+  activity: m.menuActivity,
   access: m.menuAccess,
+  requests: m.menuRequests,
   approvals: m.menuApprovals,
+  admin: m.menuSettings,
   audit: m.menuAudit,
   usage: m.menuUsage,
-  settings: m.menuSettings,
+  settings: m.menuGeneral,
   profile: m.myProfile,
   tokens: m.myTokens,
 };
 export const menuLabel = (id: string): string => MENU[id]?.() ?? id;
-
-const NEW: Record<string, () => string> = {
-  query: m.newQuery,
-  notebook: m.newNotebook,
-  file: m.newFile,
-  job: m.newJob,
-  pipeline: m.newPipeline,
-  compute: m.newCompute,
-  table: m.newTable,
-  ingest: m.newIngest,
-  catalog: m.newCatalog,
-  connection: m.newConnection,
-};
-export const newLabel = (kind: string): string => NEW[kind]?.() ?? kind;

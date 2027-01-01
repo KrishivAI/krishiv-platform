@@ -2,8 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! `serve`'s compute manager loop (J6-A2, KB-1): with [`LOCAL_ENGINE`] or [`KUBERNETES_NAMESPACE`] set, `serve`
 //! runs one [`Executor`] beside its listeners, so a compute asked to start gets a member, given the spec of
-//! [`PlatformSpecs`]: a `krishiv server` child of `platformd` ([`LocalBackend`]), or a `KrishivCompute` object the
-//! operator runs ([`KubernetesBackend`]), either checked ready by the admin probe ([`AdminProbe`]). Without either
+//! [`PlatformSpecs`]: a `krishiv server` child of `platformd` ([`LocalBackend`]), or a `KrishivCluster` object the
+//! engine's operator runs ([`KubernetesBackend`]), either checked ready by the admin probe ([`AdminProbe`]). Without either
 //! `serve` runs no loop (logged once): a compute asked to start stays `starting`. A `kubernetes` member declares no
 //! catalogs and has no client address yet.
 //!
@@ -15,6 +15,9 @@
 //! shutdown's first stage, as the housekeeping loop does. A failure of any of these is logged and the whole start
 //! tried again. Beside the executor the signer's key is replaced on its schedule; a failure there is logged and tried
 //! again, and the loop goes on with the key it has.
+//!
+//! Also beside it runs the orphan sweep ([`Sweeper`]): what the backend still holds for members that are over, or
+//! that no row knows, is removed, at the start and every five minutes.
 //!
 //! With an engine that takes the catalog settings ([`LOCAL_ENGINE_CATALOGS`]), the compute-internal listener and
 //! the managed storage root ([`crate::managed::STORAGE_ROOT`]), a member declares its workspace's live catalogs ([`PlatformSpecs::with_catalogs`], `catalog_wiring`): the
@@ -40,13 +43,14 @@ use krishiv_platform_compute_kubernetes::backend::{
 use krishiv_platform_compute_kubernetes::cluster::KubeApi;
 use krishiv_platform_computes::admission::Admission;
 use krishiv_platform_computes::backend::{ComputeBackend, EngineArtifact, InstallId, MemberId};
+use krishiv_platform_computes::engine::{EngineCatalog, Version};
 use krishiv_platform_computes::local::{AdminProbe, LocalBackend, LocalConfig, ReadyProbe};
+use krishiv_platform_computes::orphans::{SweepError, Sweeper, Swept};
 use krishiv_platform_computes::pass::Executor;
 use krishiv_platform_computes::reconcile::Policy;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start_queue;
-use krishiv_platform_engine_client::TlsMaterial;
-use krishiv_platform_identity::authority::ProgramCertificate;
+use krishiv_platform_identity::authority::ListenerNames;
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
@@ -55,12 +59,13 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_telemetry::metrics::Metrics;
 use uuid::Uuid;
 
+use crate::admin_trust::{RecordedTrust, warn_old_members};
 use crate::compute_internal::ICEBERG_ROOT;
 use crate::compute_specs::{CatalogWiring, MemberCredentials, MemberEngine, PlatformSpecs};
 use crate::event_collectors::EventCollectors;
-use crate::install_authority::InstallAuthority;
+use crate::install_authority::{InstallAuthority, ProgramCertificates};
 use crate::log_text::{error_text, log_error};
-use crate::serve::{ServeError, log};
+use crate::serve::{LISTEN_COMPUTE_INTERNAL, ServeError, log};
 use crate::signer_keys::{Missing, SignerKeys};
 
 /// The engine binary `local` members run; set, `serve` runs the compute loop.
@@ -76,6 +81,14 @@ pub const LOCAL_ENGINE_MEMBER_ID: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_MEMBER_I
 /// refuses those keys at start: its members declare no catalog. Unlike [`LOCAL_ENGINE_MEMBER_ID`] it has a
 /// default, since `false` on a newer engine only leaves the catalogs out.
 pub const LOCAL_ENGINE_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS";
+/// `true` when the binary asks `platformd` before it opens a session (engine need MCP-E3, both of its PRs: the
+/// `krishiv.platform.accessCheck.*` and the `krishiv.auth.program.*` settings), so every new session of a member is
+/// checked for `RUN`; `false` or unset for an older one, which refuses those keys at start: its members do not ask.
+/// `true` needs [`LOCAL_ENGINE`] (members of the `kubernetes` backend cannot ask yet) and the compute-internal
+/// listener ([`crate::serve::LISTEN_COMPUTE_INTERNAL`]); without either the start is refused, so a check that was
+/// asked for is never left out. A member reads its settings when it starts, so a change
+/// reaches the members started from then on; one that is already running keeps what it started with.
+pub const LOCAL_ENGINE_ACCESS_CHECK: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_ACCESS_CHECK";
 /// `true` when the binary is built with `oidc` and takes the signed-assertion and delegated catalog settings
 /// (design C-6), so a new member with catalogs runs its statements as their owner: it checks the statement assertion
 /// against the compute-internal listener's statement keys and exchanges it there for a per-catalog token; its
@@ -84,6 +97,16 @@ pub const LOCAL_ENGINE_CATALOGS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_CATALOGS"
 /// this path: leave it off where jobs read or write workspace catalogs. Only read with [`LOCAL_ENGINE_CATALOGS`]
 /// `true`.
 pub const LOCAL_ENGINE_STATEMENTS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_STATEMENTS";
+/// `true` when the binary takes `krishiv.pipeline.managedStorageRoot` (0.4.0 or later), so a new member lets a caller
+/// check a pipeline whose state is in the workspace's own folder. `false` or unset for an older one, which refuses the
+/// setting at start: a check then answers that the caller may not use the folder. Only read with
+/// [`LOCAL_ENGINE_CATALOGS`] `true`.
+pub const LOCAL_ENGINE_PIPELINES: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_PIPELINES";
+/// `true` when the binary takes a catalog's `option.metricViewsUrl` (0.4.0 or later), so a new member keeps metric
+/// views in the workspace's catalogs. `false` or unset for an older one, which refuses the option at start: a
+/// `CREATE VIEW ... WITH METRICS` in a workspace catalog is then refused. Only read with [`LOCAL_ENGINE_CATALOGS`]
+/// `true`.
+pub const LOCAL_ENGINE_METRIC_VIEWS: &str = "KRISHIV_COMPUTES_LOCAL_ENGINE_METRIC_VIEWS";
 /// The members' directories (`<data dir>/computes`; required with the engine).
 pub const LOCAL_ROOT: &str = "KRISHIV_COMPUTES_LOCAL_ROOT";
 /// The ports members take, `first-last`, two each (required with the engine).
@@ -146,7 +169,17 @@ impl LocalComputes {
     /// [`ServeError::Config`] naming the variable that is missing or malformed.
     pub fn from_vars(var: &impl Fn(&str) -> Option<String>) -> Result<Option<Self>, ServeError> {
         let set = |name: &str| var(name).filter(|v| !v.is_empty());
+        let access_check = match set(LOCAL_ENGINE_ACCESS_CHECK) {
+            None => false,
+            Some(text) => boolean(LOCAL_ENGINE_ACCESS_CHECK, &text)?,
+        };
         let Some(binary) = set(LOCAL_ENGINE) else {
+            if access_check {
+                return Err(ServeError::Config(format!(
+                    "{LOCAL_ENGINE_ACCESS_CHECK} is true but {LOCAL_ENGINE} is not set: only members of the local \
+                     backend can ask before they open a session"
+                )));
+            }
             return Ok(None);
         };
         let required = |name: &str| {
@@ -162,6 +195,14 @@ impl LocalComputes {
         let statements = match set(LOCAL_ENGINE_STATEMENTS) {
             None => false,
             Some(text) => boolean(LOCAL_ENGINE_STATEMENTS, &text)?,
+        };
+        let pipelines = match set(LOCAL_ENGINE_PIPELINES) {
+            None => false,
+            Some(text) => boolean(LOCAL_ENGINE_PIPELINES, &text)?,
+        };
+        let metric_views = match set(LOCAL_ENGINE_METRIC_VIEWS) {
+            None => false,
+            Some(text) => boolean(LOCAL_ENGINE_METRIC_VIEWS, &text)?,
         };
         let ports_text = required(LOCAL_PORTS)?;
         let bad_ports = || {
@@ -194,7 +235,10 @@ impl LocalComputes {
                 version: required(LOCAL_ENGINE_VERSION)?,
                 member_id,
                 catalogs,
+                access_check,
                 statements,
+                pipelines,
+                metric_views,
             },
             local: LocalConfig {
                 root: PathBuf::from(required(LOCAL_ROOT)?),
@@ -212,7 +256,8 @@ impl LocalComputes {
     }
 }
 
-fn boolean(name: &str, text: &str) -> Result<bool, ServeError> {
+/// `true` or `false`, the text of the variable `name`.
+pub(crate) fn boolean(name: &str, text: &str) -> Result<bool, ServeError> {
     match text {
         "false" => Ok(false),
         "true" => Ok(true),
@@ -270,9 +315,12 @@ impl KubernetesComputes {
                     KUBERNETES_ENGINE_MEMBER_ID,
                     &required(KUBERNETES_ENGINE_MEMBER_ID)?,
                 )?,
-                // The operator takes no compute-internal URL yet, so there is nothing to declare them at.
+                // The operator takes no compute-internal URL yet, so there is nothing to declare them at, nor to ask.
                 catalogs: false,
+                access_check: false,
                 statements: false,
+                pipelines: false,
+                metric_views: false,
             },
             kubernetes: KubernetesConfig {
                 namespace,
@@ -290,7 +338,7 @@ impl KubernetesComputes {
 pub enum Computes {
     /// Members are children of `platformd`.
     Local(LocalComputes),
-    /// Members are `KrishivCompute` objects.
+    /// Members are `KrishivCluster` objects.
     Kubernetes(KubernetesComputes),
 }
 
@@ -326,6 +374,36 @@ impl Computes {
             Self::Local(_) => LOCAL_ENGINE,
             Self::Kubernetes(_) => KUBERNETES_NAMESPACE,
         }
+    }
+
+    /// The engine settings a compute may have: those that resolve to the one installed engine, which every member runs.
+    ///
+    /// # Errors
+    /// [`ServeError::Config`] when the configured version is not `MAJOR.MINOR.PATCH[-PRE]`.
+    pub fn engines(&self) -> Result<EngineCatalog, ServeError> {
+        let name = match self {
+            Self::Local(_) => LOCAL_ENGINE_VERSION,
+            Self::Kubernetes(_) => KUBERNETES_ENGINE_VERSION,
+        };
+        Version::parse(&self.engine().version)
+            .map(EngineCatalog::installed)
+            .map_err(|e| ServeError::Config(format!("{name}: {e}")))
+    }
+
+    /// Refuses members that are to ask `platformd` before they open a session when there is no listener they can
+    /// ask at (`listening` is `false`): they would have to run unchecked, or not at all.
+    /// `None` (no compute loop) has no members to ask.
+    ///
+    /// # Errors
+    /// [`ServeError::Config`] naming both variables.
+    pub fn check_access_check(computes: Option<&Self>, listening: bool) -> Result<(), ServeError> {
+        if computes.is_some_and(|c| c.engine().access_check) && !listening {
+            return Err(ServeError::Config(format!(
+                "{LOCAL_ENGINE_ACCESS_CHECK} is true but {LISTEN_COMPUTE_INTERNAL} is not set: members ask at that \
+                 listener before they open a session"
+            )));
+        }
+        Ok(())
     }
 
     fn engine(&self) -> &MemberEngine {
@@ -435,7 +513,8 @@ async fn start_limits(store: &Store, admission: &Admission) -> Result<(), StoreE
 /// ([`LocalBackend::with_compute_internal`]); `None` when `serve` has no such listener. `users` learn of the
 /// signer once its key is published. `storage_folder` is the managed storage root's folder; `None` when `serve` has
 /// none. `admission` has the bounds of the limit on starts at once, written before the first pass, and when a start is
-/// slow. `metrics` counts how long starts waited.
+/// slow. `metrics` counts how long starts waited. `listener_names` are the program-internal listener's
+/// ([`PlatformSpecs::new`]).
 #[expect(
     clippy::too_many_arguments,
     reason = "one call site, which hands over what `serve` started"
@@ -449,12 +528,14 @@ pub(crate) async fn run(
     storage_folder: Option<PathBuf>,
     readers: SignerReaders,
     admission: Admission,
+    sizes: SizeList,
     metrics: Arc<Metrics>,
     ingest: IngestService,
+    listener_names: ListenerNames,
     stop: impl Future<Output = ()> + Send,
 ) {
     tokio::pin!(stop);
-    let (certificate, backend) = loop {
+    let (certificates, install, backend) = loop {
         let started = match start(
             &store,
             &authority,
@@ -485,14 +566,17 @@ pub(crate) async fn run(
             () = tokio::time::sleep(WAIT_INSTALL) => {}
         }
     };
+    warn_old_members(&store).await;
     let engine = computes.engine().clone();
     let engine_catalogs = engine.catalogs;
+    let engine_access_check = engine.access_check;
     let engine_statements = engine.statements;
     let specs = PlatformSpecs::new(
         engine,
-        SizeList::open_default(),
-        certificate,
+        sizes,
+        certificates,
         Arc::new(SignerCredentials(readers.slot.clone())),
+        listener_names,
     )
     .with_groups(store.clone());
     let specs = match catalog_wiring(engine_catalogs, compute_internal.as_deref(), storage_folder) {
@@ -522,6 +606,15 @@ pub(crate) async fn run(
             specs
         }
     };
+    log(
+        "compute_loop",
+        if engine_access_check {
+            "members started from now on ask before they open a session; a member that already runs does so once its \
+             compute is restarted"
+        } else {
+            "members started from now on open sessions without asking: no engine with the session-open check"
+        },
+    );
     match backend {
         Backend::Local(backend) => {
             // The collectors of the members' event files (`crate::event_collectors`), aborted with this loop;
@@ -533,7 +626,7 @@ pub(crate) async fn run(
             ));
             let backend = backend.with_events_drain(collectors.clone());
             let executing = execute(
-                &store, &authority, &readers, &backend, &specs, &admission, &metrics, stop,
+                &store, &authority, &readers, &backend, install, &specs, &admission, &metrics, stop,
             );
             tokio::select! {
                 () = executing => {}
@@ -542,15 +635,16 @@ pub(crate) async fn run(
         }
         Backend::Kubernetes(backend) => {
             execute(
-                &store, &authority, &readers, &*backend, &specs, &admission, &metrics, stop,
+                &store, &authority, &readers, &*backend, install, &specs, &admission, &metrics,
+                stop,
             )
             .await
         }
     }
 }
 
-/// Serves the computes of `backend` until `stop`, starting no more at once than `admission` lets; `metrics` counts
-/// how long starts waited.
+/// Serves the computes of `backend` until `stop`, starting no more at once than `admission` lets, and sweeps the
+/// orphans it holds for `install`; `metrics` counts how long starts waited and the orphans left.
 #[expect(
     clippy::too_many_arguments,
     reason = "one call site per backend, which hands over what `run` started"
@@ -560,6 +654,7 @@ async fn execute<B: ComputeBackend>(
     authority: &InstallAuthority,
     readers: &SignerReaders,
     backend: &B,
+    install: InstallId,
     specs: &PlatformSpecs,
     admission: &Admission,
     metrics: &Metrics,
@@ -598,9 +693,30 @@ async fn execute<B: ComputeBackend>(
             log_error("compute_pass_failed", None, e);
         }
     });
+    let mut sweeper = Sweeper::new(store, backend, install, Timestamp::now, metrics);
+    let sweeping = sweeper.serve(log_sweep);
     tokio::select! {
         () = serving => {}
         () = signer_keys(store, authority, readers).run() => {}
+        () = sweeping => {}
+    }
+}
+
+/// Logs what a sweep removed, and what it could not.
+fn log_sweep(sweep: &Result<Swept, SweepError>) {
+    match sweep {
+        Ok(swept) => {
+            for m in &swept.removed {
+                log("compute_orphan_removed", &format!("member {}", m.0));
+            }
+            for (m, e) in &swept.failed {
+                log(
+                    "compute_orphan_failed",
+                    &format!("member {}: {}", m.0, error_text(e)),
+                );
+            }
+        }
+        Err(e) => log_error("compute_sweep_failed", None, e),
     }
 }
 
@@ -643,8 +759,8 @@ enum Backend {
     Kubernetes(Box<KubernetesBackend<KubeApi, ServiceProbe>>),
 }
 
-/// What the executor needs: the program certificate and the opened backend.
-type Started = (Arc<ProgramCertificate>, Backend);
+/// What the executor needs: the program certificates, the install and the opened backend.
+type Started = (ProgramCertificates, InstallId, Backend);
 
 /// One try of everything before the executor serves; `None` before `init`, an error (the reason, logged) to try
 /// again.
@@ -655,25 +771,28 @@ async fn start(
     compute_internal: Option<&str>,
     readers: &SignerReaders,
 ) -> Result<Option<Started>, String> {
-    let Some(certificate) = prepare(store, authority, readers)
+    let Some(certificates) = prepare(store, authority, readers)
         .await
         .map_err(|e| error_text(&e))?
     else {
         return Ok(None);
     };
-    let install = Uuid::parse_str(certificate.authority().install())
+    let install = Uuid::parse_str(certificates.authority().install())
         .map(InstallId)
         .map_err(|_| "the install authority's install is not an id".to_owned())?;
-    let tls_certificate = Arc::clone(&certificate);
-    let probe = AdminProbe::new(Arc::new(move || {
-        let pair = tls_certificate.current(SystemTime::now()).ok()?;
-        Some(TlsMaterial {
-            ca_pem: tls_certificate.authority().root_pem().to_owned(),
-            cert_pem: pair.chain_pem,
-            key_pem: pair.key_pem,
-            domain: String::new(),
-        })
+    let trust = Arc::new(RecordedTrust::new(store.clone()));
+    let presented = certificates.clone();
+    let mut probe = AdminProbe::new(Arc::new(move |member| {
+        let (certificates, trust) = (presented.clone(), Arc::clone(&trust));
+        Box::pin(async move { trust.tls(&certificates, member).await })
     }));
+    let named = match computes {
+        Computes::Local(computes) => computes.engine.member_id,
+        Computes::Kubernetes(computes) => computes.engine.member_id,
+    };
+    if !named {
+        probe = probe.with_unnamed_members();
+    }
     let backend = match computes {
         Computes::Local(computes) => {
             let config = computes.local.clone();
@@ -700,23 +819,23 @@ async fn start(
             )))
         }
     };
-    Ok(Some((certificate, backend)))
+    Ok(Some((certificates, install, backend)))
 }
 
-/// The program certificate, once the signer is made or read, its keys are in the database and `readers` have it; `None`
+/// The program certificates, once the signer is made or read, its keys are in the database and `readers` have it; `None`
 /// before `init`.
 async fn prepare(
     store: &Store,
     authority: &InstallAuthority,
     readers: &SignerReaders,
-) -> Result<Option<Arc<ProgramCertificate>>, ServeError> {
-    let Some(certificate) = authority.program_certificate().await? else {
+) -> Result<Option<ProgramCertificates>, ServeError> {
+    let Some(certificates) = authority.certificates().await? else {
         return Ok(None);
     };
     signer_keys(store, authority, readers)
         .pass(SystemTime::now(), Missing::Make)
         .await?;
-    Ok(Some(certificate))
+    Ok(Some(certificates))
 }
 
 #[cfg(test)]
@@ -834,6 +953,42 @@ mod tests {
     }
 
     #[test]
+    fn the_engine_settings_are_those_of_the_installed_version() -> Result<(), String> {
+        let image = format!("registry.example/krishiv@sha256:{}", "a".repeat(64));
+        let made = |version: &'static str| {
+            let kube = Computes::from_vars(&vars(&[
+                (KUBERNETES_NAMESPACE, "krishiv-computes"),
+                (KUBERNETES_IMAGE, image.as_str()),
+                (KUBERNETES_ENGINE_VERSION, version),
+                (KUBERNETES_ENGINE_MEMBER_ID, "true"),
+            ]));
+            let local = Computes::from_vars(&vars(&[
+                (LOCAL_ENGINE, "/bin/krishiv"),
+                (LOCAL_ENGINE_VERSION, version),
+                (LOCAL_ROOT, "/var/lib/platformd/computes"),
+                (LOCAL_PORTS, "20000-20099"),
+                (LOCAL_ENGINE_MEMBER_ID, "false"),
+            ]));
+            [
+                (KUBERNETES_ENGINE_VERSION, kube),
+                (LOCAL_ENGINE_VERSION, local),
+            ]
+        };
+        for (name, computes) in made("0.3.1") {
+            let computes = computes.map_err(|e| e.to_string())?.ok_or(name)?;
+            let engines = computes.engines().map_err(|e| e.to_string())?;
+            let allowed: Vec<_> = engines.allowed().iter().map(ToString::to_string).collect();
+            assert_eq!(allowed, ["0.3.1"], "{name}");
+        }
+        for (name, computes) in made("newest") {
+            let computes = computes.map_err(|e| e.to_string())?.ok_or(name)?;
+            let error = computes.engines().err().ok_or(name)?.to_string();
+            assert!(error.contains(name), "{error}");
+        }
+        Ok(())
+    }
+
+    #[test]
     fn no_engine_is_no_loop_and_an_engine_needs_its_version_root_ports_and_member_id_flag()
     -> Result<(), String> {
         assert_eq!(LocalComputes::from_vars(&vars(&[])).ok(), Some(None));
@@ -876,7 +1031,7 @@ mod tests {
     }
 
     #[test]
-    fn malformed_ports_hosts_and_member_id_flags_are_refused() {
+    fn malformed_ports_hosts_and_member_id_flags_are_refused() -> Result<(), String> {
         let base = [
             (LOCAL_ENGINE, "/bin/krishiv"),
             (LOCAL_ENGINE_VERSION, "0.3.1"),
@@ -970,5 +1125,89 @@ mod tests {
             LocalComputes::from_vars(&vars(&on)),
             Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_STATEMENTS)
         ));
+        on.pop();
+        for (text, takes) in [("true", true), ("false", false), ("", false)] {
+            on.push((LOCAL_ENGINE_PIPELINES, text));
+            let computes = Computes::from_vars(&vars(&on))
+                .map_err(|e| e.to_string())?
+                .ok_or("no engine was read")?;
+            assert_eq!(computes.engine().pipelines, takes, "{text:?}");
+            on.pop();
+        }
+        on.push((LOCAL_ENGINE_PIPELINES, "1"));
+        assert!(matches!(
+            LocalComputes::from_vars(&vars(&on)),
+            Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_PIPELINES)
+        ));
+        on.pop();
+        for (text, takes) in [("true", true), ("false", false), ("", false)] {
+            on.push((LOCAL_ENGINE_METRIC_VIEWS, text));
+            let computes = Computes::from_vars(&vars(&on))
+                .map_err(|e| e.to_string())?
+                .ok_or("no engine was read")?;
+            assert_eq!(computes.engine().metric_views, takes, "{text:?}");
+            on.pop();
+        }
+        on.push((LOCAL_ENGINE_METRIC_VIEWS, "1"));
+        assert!(matches!(
+            LocalComputes::from_vars(&vars(&on)),
+            Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_METRIC_VIEWS)
+        ));
+        on.pop();
+        for (text, asks) in [("true", true), ("false", false), ("", false)] {
+            on.push((LOCAL_ENGINE_ACCESS_CHECK, text));
+            let computes = Computes::from_vars(&vars(&on))
+                .map_err(|e| e.to_string())?
+                .ok_or("no engine was read")?;
+            assert_eq!(computes.engine().access_check, asks, "{text:?}");
+            // Members that are to ask need a listener to ask at: without one the start is refused.
+            assert!(
+                Computes::check_access_check(Some(&computes), true).is_ok(),
+                "{text:?}"
+            );
+            match Computes::check_access_check(Some(&computes), false) {
+                Err(ServeError::Config(e)) if asks => assert!(
+                    e.contains(LOCAL_ENGINE_ACCESS_CHECK) && e.contains(LISTEN_COMPUTE_INTERNAL),
+                    "{e}"
+                ),
+                answer => assert!(!asks && answer.is_ok(), "{text:?}: {answer:?}"),
+            }
+            on.pop();
+        }
+        on.push((LOCAL_ENGINE_ACCESS_CHECK, "yes"));
+        assert!(matches!(
+            LocalComputes::from_vars(&vars(&on)),
+            Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_ACCESS_CHECK)
+        ));
+        Ok(())
+    }
+
+    /// The access check is asked for but no `local` member would make it: refused, not left out.
+    #[test]
+    fn the_access_check_without_a_local_engine_refuses_the_start() {
+        let kubernetes = [
+            (KUBERNETES_NAMESPACE, "krishiv"),
+            (KUBERNETES_IMAGE, "krishiv@sha256:00"),
+            (KUBERNETES_ENGINE_VERSION, "0.3.0"),
+            (KUBERNETES_ENGINE_MEMBER_ID, "true"),
+        ];
+        for backend in [&[][..], &kubernetes[..]] {
+            for text in ["true", "yes"] {
+                let mut all = backend.to_vec();
+                all.push((LOCAL_ENGINE_ACCESS_CHECK, text));
+                let answer = Computes::from_vars(&vars(&all));
+                assert!(
+                    matches!(&answer, Err(ServeError::Config(e)) if e.contains(LOCAL_ENGINE_ACCESS_CHECK)),
+                    "{text}: {answer:?}"
+                );
+            }
+            let mut all = backend.to_vec();
+            all.push((LOCAL_ENGINE_ACCESS_CHECK, "false"));
+            let answer = Computes::from_vars(&vars(&all));
+            assert!(
+                matches!(&answer, Ok(computes) if computes.is_none() == backend.is_empty()),
+                "{answer:?}"
+            );
+        }
     }
 }

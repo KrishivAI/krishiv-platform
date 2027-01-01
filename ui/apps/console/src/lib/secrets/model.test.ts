@@ -2,13 +2,16 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
+import { GIT_SERVED } from "#lib/notebooks/served.ts";
 import {
+  choices,
   COMMENT_MAX,
   commentProblem,
   createBody,
   type Draft,
   draftOf,
   hostProblem,
+  KINDS,
   matching,
   notDeleted,
   problems,
@@ -76,6 +79,13 @@ describe("the form", () => {
   });
 });
 
+describe("the kinds the form offers", () => {
+  it("hold a Git sign-in only where Git works, or for a secret that is one already", () => {
+    expect(choices()).toEqual(GIT_SERVED ? KINDS : ["generic"]);
+    expect(choices(SECRET)).toEqual(KINDS);
+  });
+});
+
 describe("what is sent", () => {
   it("is the value exactly as typed, and a host only for a Git sign-in", () => {
     expect(createBody(draft({ value: " a\nb ", host: "left.over", comment: " " }))).toEqual({
@@ -102,9 +112,9 @@ describe("a refusal", () => {
   const text = (e: unknown, doing: "create" | "replace" | "comment") => refusal(e, doing, "pg").text;
 
   it("says who can help when the person may not, and the server's words for a quota", () => {
-    expect(text(api(403), "create")).toMatch(/may not make secrets/);
+    expect(text(api(403), "create")).toMatch(/may not create secrets/);
     expect(text(api(403), "replace")).toMatch(/Only the owner of pg/);
-    expect(text(api(403, "KRISHIV_QUOTA_EXCEEDED"), "create")).toBe("Nothing was saved: no room");
+    expect(text(api(403, "KRISHIV_QUOTA_EXCEEDED"), "create")).toBe("Nothing was saved. no room");
   });
 
   it("does not claim that nothing was saved when the answer to a value is lost", () => {
@@ -125,7 +135,7 @@ describe("a refusal", () => {
   it("of a delete says why", () => {
     expect(notDeleted(api(412), "pg")).toMatch(/not deleted/);
     expect(notDeleted(api(403), "pg")).toMatch(/Only the owner/);
-    expect(notDeleted(api(400), "pg")).toBe("pg was not deleted: no room");
+    expect(notDeleted(api(400), "pg")).toBe("pg was not deleted. no room");
     for (const e of [new TypeError("Failed to fetch"), api(502)])
       expect(notDeleted(e, "pg")).toMatch(/pg may or may not be deleted/);
   });

@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 [package]
 name = "krishiv-platform-catalog"
-description = "Krishiv Platform catalog module: names and their fold, the catalog's store rows, the trash and UNDROP (layer 3; catalog spec sections 2, 10)"
+description = "Krishiv Data Platform catalog module: names and their fold, the catalog's store rows, the trash and UNDROP (layer 3; catalog spec sections 2, 10)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,10 +13,12 @@ publish = false
 krishiv-platform-telemetry = { workspace = true }
 axum = { workspace = true, features = ["json", "query"] }
 flate2 = { workspace = true }
+futures-util = { workspace = true }
 hmac = { workspace = true }
 jiff = { workspace = true }
 krishiv-platform-agent = { workspace = true }
 krishiv-platform-api = { workspace = true }
+krishiv-platform-cdc-setup = { workspace = true }
 krishiv-platform-ext = { workspace = true }
 krishiv-platform-store = { workspace = true }
 krishiv-platform-types = { workspace = true }
@@ -37,7 +39,7 @@ divan = { workspace = true }
 http-body = { workspace = true }
 krishiv-platform-ext-tests = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
-tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread"] }
+tokio = { workspace = true, features = ["macros", "net", "rt-multi-thread", "test-util"] }
 tower = { workspace = true, features = ["util"] }
 tracing-subscriber = { workspace = true }
 uuid = { workspace = true, features = ["v4"] }

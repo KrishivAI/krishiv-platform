@@ -10,7 +10,7 @@ use krishiv_platform_jobs::model::RunState;
 use krishiv_platform_jobs::trigger::{self, TriggerKey};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::TestDb;
-use krishiv_platform_types::{PlatformId, RunId, TriggerId};
+use krishiv_platform_types::{PersonId, PlatformId, RunId, ServicePrincipalId, TriggerId};
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
@@ -164,6 +164,14 @@ async fn step_2_cron_fires_once_per_instant_across_copies() -> TestResult {
     let early = trigger::pass(&db.store, &metrics, "2026-12-01T00:59:59Z".parse()?).await?;
     assert!(early.fired.is_empty() && early.failed.is_empty());
 
+    // The job of `a` runs as a service principal; that of `b` as a principal without a row.
+    exec(
+        &db,
+        &a,
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         SELECT org_id, run_as_principal, 'service', 'Loader', 'loader' FROM jobs",
+    )
+    .await?;
     let now: Timestamp = "2026-12-01T01:00:00.7Z".parse()?;
     let (one, two) = tokio::join!(
         trigger::pass(&db.store, &metrics, now),
@@ -254,8 +262,8 @@ async fn step_2_cron_fires_once_per_instant_across_copies() -> TestResult {
     let mut conn = db.connect_admin().await?;
     for w in [&a, &b] {
         let mut tx = db.store.workspace(w.org, w.ws).await?;
-        let (run, trigger): (Uuid, Uuid) = sqlx::query_as(
-            "SELECT r.id, t.id FROM runs r JOIN job_triggers t ON t.id = r.trigger_id",
+        let (run, trigger, run_as): (Uuid, Uuid, Uuid) = sqlx::query_as(
+            "SELECT r.id, t.id, r.run_as_principal FROM runs r JOIN job_triggers t ON t.id = r.trigger_id",
         )
         .fetch_one(&mut *tx)
         .await?;
@@ -263,13 +271,19 @@ async fn step_2_cron_fires_once_per_instant_across_copies() -> TestResult {
         let (run, trigger) = (RunId::from_uuid(run), TriggerId::from_uuid(trigger));
         let records: Vec<String> = sqlx::query_scalar(
             "SELECT concat_ws(' ', action, outcome, object_kind, details->>'actor', details->>'trigger', \
-                              details->>'run_id', details->>'trigger_id', principal_id) \
+                              details->>'run_id', details->>'trigger_id', principal_kind, principal_id, \
+                              principal_name) \
              FROM audit_records WHERE workspace_id = $1",
         )
         .bind(w.ws)
         .fetch_all(&mut conn)
         .await?;
-        let want = format!("job.run allowed job scheduler cron {run} {trigger}");
+        let principal = if w.ws == a.ws {
+            format!("service {} Loader", ServicePrincipalId::from_uuid(run_as))
+        } else {
+            format!("person {}", PersonId::from_uuid(run_as))
+        };
+        let want = format!("job.run allowed job scheduler cron {run} {trigger} {principal}");
         assert_eq!(records, [want]);
     }
     Ok(())
@@ -490,5 +504,72 @@ async fn a_broken_trigger_leaves_the_others_to_fire_and_a_disabled_one_is_not_du
     assert_eq!(done.fired.iter().map(|f| f.0).collect::<Vec<_>>(), [good]);
     assert_eq!(texts(&db, &w, RUNS).await?, ["01 01:00 queued"]);
     assert!(texts(&db, &off, RUNS).await?.is_empty());
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_run_of_a_fire_is_charged_as_its_job_is_then() -> TestResult {
+    let db = TestDb::new().await?;
+    let w = workspace(&db, "a").await?;
+    job(&db, &w, &[cron("0 2 * * *", "queue")], FIRE).await?;
+    exec(
+        &db,
+        &w,
+        "INSERT INTO principals (org_id, id, kind, name, name_key) \
+         SELECT org_id, gen_random_uuid(), 'team', 'mine', 'mine' FROM jobs",
+    )
+    .await?;
+    exec(
+        &db,
+        &w,
+        "UPDATE jobs SET owner_team_id = p.id, cost_tags = '{\"project\": \"x\"}' FROM principals p \
+         WHERE p.org_id = jobs.org_id AND p.name = 'mine'",
+    )
+    .await?;
+    let metrics = Metrics::new();
+    trigger::pass(&db.store, &metrics, FIRE.parse()?).await?;
+    exec(
+        &db,
+        &w,
+        "UPDATE jobs SET owner_team_id = NULL, cost_tags = '{}'",
+    )
+    .await?;
+    trigger::pass(&db.store, &metrics, "2026-12-02T01:00:00Z".parse()?).await?;
+    let charged = "SELECT concat_ws(' ', coalesce(p.name, 'none'), r.cost_tags::text) \
+                   FROM runs r LEFT JOIN principals p ON p.id = r.owner_team_id ORDER BY r.fire_time";
+    assert_eq!(
+        texts(&db, &w, charged).await?,
+        ["mine {\"project\": \"x\"}", "none {}"]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn nothing_fires_while_the_install_is_held_or_for_a_time_inside_the_hold() -> TestResult {
+    let db = TestDb::new().await?;
+    let metrics = Metrics::new();
+    let w = workspace(&db, "a").await?;
+    // Every ten minutes from 01:00 UTC; the hold lasts from 00:55 to 01:20, a fire time.
+    job(&db, &w, &[cron("*/10 * * * *", "skip")], FIRE).await?;
+    db.hold("2026-12-01T00:55:00Z".parse()?).await?;
+    let held = trigger::pass(&db.store, &metrics, "2026-12-01T01:15:00Z".parse()?).await?;
+    assert!(held.fired.is_empty() && held.failed.is_empty(), "{held:?}");
+    assert!(texts(&db, &w, RUNS).await?.is_empty());
+
+    db.release("2026-12-01T01:20:00Z".parse()?).await?;
+    trigger::pass(&db.store, &metrics, "2026-12-01T01:25:00Z".parse()?).await?;
+    let missed = [
+        "01 01:00 skipped missed_window",
+        "01 01:10 skipped missed_window",
+        "01 01:20 skipped missed_window",
+    ];
+    assert_eq!(texts(&db, &w, RUNS).await?, missed);
+    trigger::pass(&db.store, &metrics, "2026-12-01T01:30:00Z".parse()?).await?;
+    let runs = texts(&db, &w, RUNS).await?;
+    assert_eq!(
+        runs.get(3).map(String::as_str),
+        Some("01 01:30 queued"),
+        "{runs:?}"
+    );
     Ok(())
 }

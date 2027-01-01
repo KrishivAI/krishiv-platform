@@ -20,10 +20,9 @@
 //! everything a table bump changes (a sequence's NFC reads its neighbours' combining classes; the final sigma reads
 //! whether its neighbours are letters), which is why the versions are pinned too. A name holds only assigned,
 //! non-private code points ([`Name::new`]), so by Unicode's stability rules a later version cannot change the
-//! NFC of a stored name; the fold's context rules are the reason a table bump is still always a decision. The two
-//! tables differ today (the toolchain's fold is Unicode 17, the NFC tables 18): a code point new in 18 is assigned
-//! but uncased, so a toolchain on 18 may give it a lower case and two stored names one key, which is why the
-//! recompute migration fails on a collision rather than merging. The
+//! NFC of a stored name; the fold's context rules are the reason a table bump is still always a decision. A letter
+//! can be assigned before the fold knows its lower case, so two stored names can become one key, which is why a
+//! recompute migration fails on a collision rather than merging. Version 2 is Rust 1.100's Unicode 18 fold. The
 //! database stores the version its keys were made with; [`check_fold_version`](crate::check_fold_version) compares it at start.
 
 use krishiv_platform_types::has_id_form;
@@ -33,7 +32,7 @@ pub use krishiv_platform_types::names::{fold, key_of_nfc, name_key, nfc};
 /// The version of [`name_key`]: of the fold and the NFC tables together. Stored by the catalog's migration as the install setting
 /// `catalog.fold_version`; [`check_fold_version`](crate::check_fold_version) refuses a database of another version, and `platformd`
 /// calls it at start.
-pub const FOLD_VERSION: u32 = 1;
+pub const FOLD_VERSION: u32 = 2;
 
 /// The install setting that holds the fold version of the stored keys.
 pub const FOLD_VERSION_SETTING: &str = "catalog.fold_version";
@@ -211,16 +210,16 @@ mod tests {
 
     use super::*;
 
-    /// The Unicode versions of the two tables [`FOLD_VERSION`] 1 was made with: `to_lowercase`'s (the toolchain's)
+    /// The Unicode versions of the two tables [`FOLD_VERSION`] 2 was made with: `to_lowercase`'s (the toolchain's)
     /// and NFC's (`unicode-normalization`'s). A bump of either is a decision even when the digest stays: see the
     /// module doc.
-    const UNICODE_VERSIONS_V1: [(u8, u8, u8); 2] = [(17, 0, 0), (18, 0, 0)];
+    const UNICODE_VERSIONS_V2: [(u8, u8, u8); 2] = [(18, 0, 0), (18, 0, 0)];
 
-    /// The digest of [`FOLD_VERSION`] 1: SHA-256 over every Unicode scalar value, each as its 4 little-endian bytes,
+    /// The digest of [`FOLD_VERSION`] 2: SHA-256 over every Unicode scalar value, each as its 4 little-endian bytes,
     /// then its NFC form, `0x00`, its fold, `0xff`. A toolchain or `unicode-normalization` bump that changes a
     /// single answer changes it: then raise `FOLD_VERSION`, write the migration that recomputes every `name_key`, and
-    /// pin the new digest here (rustc 1.99.1, unicode-normalization 0.1.26).
-    const FOLD_DIGEST_V1: &str = "adc7802cbdfc59103d6b51da2cffe872255428bd68320011a7c89b866313a744";
+    /// pin the new digest here (rustc 1.100.1, unicode-normalization 0.1.26).
+    const FOLD_DIGEST_V2: &str = "e5405f66fb7de44b26e28e8339b205b4e26b9b2dfe6ac9f2b20bb9db1e0632f3";
 
     fn fold_digest() -> String {
         let mut hash = Sha256::new();
@@ -240,14 +239,14 @@ mod tests {
 
     #[test]
     fn the_fold_digest_is_pinned_to_the_fold_version() {
-        assert_eq!(FOLD_VERSION, 1, "a new version pins its own digest below");
-        assert_eq!(fold_digest(), FOLD_DIGEST_V1);
+        assert_eq!(FOLD_VERSION, 2, "a new version pins its own digest below");
+        assert_eq!(fold_digest(), FOLD_DIGEST_V2);
         assert_eq!(
             [
                 char::UNICODE_VERSION,
                 unicode_normalization::UNICODE_VERSION
             ],
-            UNICODE_VERSIONS_V1
+            UNICODE_VERSIONS_V2
         );
     }
 

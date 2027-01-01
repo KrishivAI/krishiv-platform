@@ -15,8 +15,9 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use krishiv_platform_computes::backend::{
-    BackendError, BackendRef, ClientEndpoints, ComputeBackend, EngineArtifact, InstallId, MemberId,
-    MemberSize, MemberSpec, MemberToken, ObservedState, TrustMaterial, WriterLost,
+    BackendError, BackendRef, ClientEndpoints, ComputeBackend, DRAIN_KEY, EngineArtifact,
+    InstallId, MemberId, MemberSize, MemberSpec, MemberToken, ObservedState, TrustMaterial,
+    WriterLost,
 };
 use krishiv_platform_computes::conformance::{Crash, Inspect, Pause, lifecycle, survival};
 use krishiv_platform_computes::local::{
@@ -229,7 +230,7 @@ async fn local_passes_the_lifecycle() -> TestResult {
         &Files(&b),
     )
     .await?;
-    // No wall between a member's code and `platformd` in this form: the page and `krishiv doctor` say so.
+    // No wall between a member's code and `platformd` in this form, and the capabilities say so.
     assert!(!caps.separates_customer_code && !caps.limits_enforced);
     Ok(())
 }
@@ -2558,6 +2559,8 @@ async fn a_member_with_a_user_has_its_event_file_in_its_own_directory_read_throu
         .push((events::PATH_KEY.into(), "/etc/krishiv/ev".into()));
     s.engine_config
         .push((events::MAX_FILES_KEY.into(), "1000".into()));
+    // Nor shorten the time its queries get when it stops.
+    s.engine_config.push((DRAIN_KEY.into(), "1000".into()));
     let r = b.create(&s).await?;
     let file: Value = serde_json::from_str(&fs::read_to_string(
         b.config()
@@ -2577,6 +2580,7 @@ async fn a_member_with_a_user_has_its_event_file_in_its_own_directory_read_throu
         path.as_str(),
         &format!("{}={}", events::MAX_BYTES_KEY, 16 << 20),
         &format!("{}={}", events::MAX_FILES_KEY, 2),
+        "krishiv.server.shutdownTimeout=300s",
     ] {
         assert!(args.contains(&want), "{want} not in {args:?}");
     }

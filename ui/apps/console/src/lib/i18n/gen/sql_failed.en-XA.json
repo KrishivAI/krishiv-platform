@@ -1,0 +1,13 @@
+{
+  "failedTitle": "[Thé štátéméñt fáîléd ······]",
+  "divisionTitle": "[Dîvîšîöñ bý zérö ·····]",
+  "columnTitle": "[Çölümñ ñöt föüñd ·····]",
+  "objectTitle": "[Táblé ñöt föüñd ····]",
+  "syntaxTitle": "[Thé štátéméñt çáññöt bé réád ··········]",
+  "failedLine": "[Lîñé {line}. ···]",
+  "failedAt": "[Lîñé {line}, çölümñ {column} ··········]",
+  "useTryDivide": "[Üšé {name} ··]",
+  "tryDivideBody": "[{name} gîvéš áñ émptý válüé îñštéád. ·············]",
+  "goToLine": "[Gö tö lîñé {line} ·····]",
+  "support": "[Détáîlš för šüppört ······]"
+}

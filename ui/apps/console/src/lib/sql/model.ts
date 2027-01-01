@@ -11,10 +11,10 @@ import * as m from "#lib/i18n/gen/sql.ts";
 // The Queries pages share these without loading the editor's messages.
 import { dataBytes, durationText } from "#lib/format.ts";
 
-import { cellText, isNumeric, type Cell } from "./cells.ts";
+import { cellText, isNumeric, numberText, type Cell } from "./cells.ts";
 
 export { dataBytes, durationText };
-export { cellText, isNumeric, type Cell };
+export { cellText, isNumeric, numberText, type Cell };
 export { isTerminal } from "./statement.ts";
 
 export type Statement = components["schemas"]["Statement"];
@@ -25,7 +25,7 @@ export type ResultPage = components["schemas"]["ResultPage"];
 
 /**
  * The most rows the console holds for one result (pages of at most 10,000 rows or 16 MiB each): past it the grid
- * stops reading and says the result is truncated. 100,000 rows of a dozen short
+ * stops reading and says the result is truncated, with "download all". 100,000 rows of a dozen short
  * columns stay well under the tab's memory; a wide result reaches the page byte limit first.
  */
 export const HOLD_ROWS = 100_000;
@@ -43,12 +43,12 @@ export function canRun(text: string, compute: string | null, busy: boolean): boo
   return compute !== null && !busy && text.trim() !== "";
 }
 
-/** A column's width in px: its name and type, or a typical value, whichever is wider, within 72 to 360. */
+/** A column's width in px: its name or a typical value, whichever is wider, within 72 to 360. */
 export function columnWidth(column: ResultColumn): number {
   const CH = 8; // 13 px mono is about 8 px a character
   const PAD = 28;
-  const typical = isNumeric(column.type) ? 10 : /^(date|timestamp)/i.test(column.type) ? 20 : 16;
-  const chars = Math.max(column.name.length, column.type.length, typical);
+  const typical = isNumeric(column.type) ? 13 : /^(date|timestamp)/i.test(column.type) ? 20 : 16;
+  const chars = Math.max(column.name.length, typical);
   return Math.min(360, Math.max(72, chars * CH + PAD));
 }
 
@@ -168,6 +168,23 @@ export function heldRows(pages: readonly Pick<ResultPage, "rows" | "next_page_to
 }
 
 /**
+ * How many rows a finished statement gave, with its time. The engine may not count them (`row_count` null): then the
+ * rows read are the whole result only once no page is left, and before the first rows there is no count to say. A
+ * page that is offered can turn out empty, so more rows are possible, not certain.
+ */
+export function rowsLine(o: {
+  rowCount: number | null | undefined;
+  held: number;
+  ended: boolean;
+  time: string;
+}): string {
+  if (o.rowCount != null) return m.rowsIn({ count: o.rowCount, time: o.time });
+  if (o.ended) return m.rowsIn({ count: o.held, time: o.time });
+  if (o.held === 0) return m.commandDone({ time: o.time });
+  return m.firstRowsIn({ count: o.held, time: o.time });
+}
+
+/**
  * The 1-based line and column (in characters, as `editorPosition` takes them) of the engine's error, from its
  * `position`: 0-based offsets into the UTF-8 bytes of the text sent. Null when it names no place, or a place that
  * is not the start of a character inside the text that ran.
@@ -219,6 +236,16 @@ export function unitColumn(lineText: string, column: number): number {
   return unit + (column - chars);
 }
 
+/** The place an address names: `line` from 1, and `column` from 1 when it is given too. */
+export function placeOf(q: Pick<URLSearchParams, "get">): { line: number; column?: number } | undefined {
+  const whole = (name: string) => {
+    const v = q.get(name) ?? "";
+    return /^[1-9]\d{0,8}$/.test(v) ? Number(v) : undefined;
+  };
+  const line = whole("line");
+  return line === undefined ? undefined : { line, column: whole("column") };
+}
+
 /**
  * The engine's position is in the text that ran, its column in characters; a selection run starts at `from` (0-based
  * line, UTF-16 column) of the editor, so the editor's line is the engine's plus that line, and on the selection's
@@ -242,56 +269,19 @@ export function costText(s: Pick<Statement, "credits">): string | null {
   return m.cost({ count: Number(c.toPrecision(c < 1 ? 2 : 3)) });
 }
 
-export type PlanNode = components["schemas"]["PlanNode"];
-
-/** The result tabs; Profile is a link to the Query page, not a tab of its own. */
-export const RESULT_TABS = ["results", "plan", "messages"] as const;
-export type ResultTab = (typeof RESULT_TABS)[number];
-
-/** The tab a roving-tabindex key moves to (Arrow keys wrap, Home and End go to the ends); null for any other key. */
-export function tabAfterKey(current: ResultTab, key: string): ResultTab | null {
-  const i = RESULT_TABS.indexOf(current);
-  const n = RESULT_TABS.length;
-  if (key === "ArrowRight") return RESULT_TABS[(i + 1) % n] ?? null;
-  if (key === "ArrowLeft") return RESULT_TABS[(i + n - 1) % n] ?? null;
-  if (key === "Home") return RESULT_TABS[0];
-  if (key === "End") return RESULT_TABS[n - 1] ?? null;
-  return null;
-}
-
-/**
- * The plan as indented lines, the root (the first node) at depth 0 and each input one deeper, in the order the
- * nodes name them. A node reached a second time (a shared input, or a cycle in a damaged record) is shown once, with
- * `repeat` set, and not walked again; ids that name no node are skipped.
- */
-export function planLines(nodes: readonly PlanNode[]): { id: number; name: string; depth: number; repeat: boolean }[] {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const seen = new Set<number>();
-  const out: { id: number; name: string; depth: number; repeat: boolean }[] = [];
-  const root = nodes[0];
-  if (!root) return out;
-  const stack: { node: PlanNode; depth: number }[] = [{ node: root, depth: 0 }];
-  while (stack.length > 0) {
-    const top = stack.pop();
-    if (!top) break;
-    const { node, depth } = top;
-    const repeat = seen.has(node.id);
-    out.push({ id: node.id, name: node.name, depth, repeat });
-    if (repeat) continue;
-    seen.add(node.id);
-    for (let i = node.children.length - 1; i >= 0; i--) {
-      const child = byId.get(node.children[i] ?? -1);
-      if (child) stack.push({ node: child, depth: depth + 1 });
-    }
-  }
-  return out;
-}
+/** What the panel under a result's line shows. */
+export type ResultView = "rows" | "chart" | "plan" | "messages";
 
 /** `14:03:07`: a moment of the statement's life, in the person's locale and zone. Empty for an unreadable time. */
 export function clockText(iso: string | null | undefined, locale?: string): string {
   const t = iso ? Date.parse(iso) : NaN;
   if (!Number.isFinite(t)) return "";
-  return new Intl.DateTimeFormat(locale, { hour: "2-digit", minute: "2-digit", second: "2-digit" }).format(t);
+  return new Intl.DateTimeFormat(locale, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).format(t);
 }
 
 /**

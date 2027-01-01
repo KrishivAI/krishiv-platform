@@ -3,7 +3,7 @@
 //! The removal of a deleted workspace's rows once its grace period has ended (`tenancy.md` section 6):
 //! housekeeping work `tenancy.workspace_purge`. An unlifted legal hold, a compute or sandbox that still runs, or a
 //! compute's hour of usage that is not final yet holds the whole workspace. An object with files stays, with its
-//! schema, its catalog and the rows that locate the files, until a folder purge exists, and so do the rows of
+//! schema, its catalog and the rows that locate the files, until this purge deletes files too, and so do the rows of
 //! [`WITH_FILES`]; every other row goes. Audit and usage records stay ([`KEPT`]), and so does the `workspaces`
 //! row, which their retention reads.
 
@@ -46,127 +46,76 @@ macro_rules! tables {
     };
 }
 
-/// The tables that locate no file, each before the tables it refers to.
-const ROWS: [(&str, &str); 73] = tables![
-    "notebook_presence",
-    "notebook_kernels" whole,
-    "notebook_sessions" whole,
-    "sandbox_intervals",
-    "sandboxes",
-    "compute_auto_decisions",
-    "compute_claims",
-    "compute_events",
-    "compute_intervals",
-    "compute_members",
-    "compute_policies",
-    "compute_wakes",
-    "agent_workspace_limits",
-    "workspace_agent_settings",
-    "computes",
-    "alert_evaluations" whole,
-    "alert_states" whole,
-    "alert_events" whole,
-    "alert_rule_state" whole,
-    "alerts" whole,
-    "alert_rules" whole,
-    "budget_alerts" whole,
-    "budgets" whole,
-    "webhook_deliveries",
-    "webhook_endpoints",
-    "job_run_events",
-    "task_attempts",
-    "task_values",
-    "runs",
-    "job_triggers",
-    "jobs",
-    "job_versions",
-    "project_deployment_resources",
-    "project_bundles",
-    "project_plans",
-    "managed_objects",
-    "project_targets",
-    "project_deployments",
-    "project_target_names",
-    "project_suffixes",
-    "project_storage",
-    "project_blobs",
-    "projects",
-    "query_diagnoses" whole,
-    "query_diagnoses_due" whole,
-    "query_diagnoses_first_pass" whole,
-    "query_live" whole,
-    "query_history" whole,
-    "console_statements" whole,
-    "context_items" whole,
-    "saved_queries",
-    "dashboards",
-    "proposals" whole,
-    "operations",
-    "sample_installs",
-    "lineage_edges" whole,
-    "lineage_view_edges" whole,
-    "lineage_events" whole,
-    "router_changes",
-    "router_rows",
-    "mcp_token_ids",
-    "oauth_consents" whole,
-    "member_preferences",
-    "grants",
-    "grant_versions",
-    "certifications",
-    "tag_assignments",
-    "tag_policies",
-    "tags",
-    "role_bindings",
-    "workspace_members",
-    "workspace_settings",
-    "workspace_permission_versions",
+// The tables are in one file per feature, under `purge/`. A new feature adds its own file and lists it below, at
+// the place its tables have in the delete order.
+mod alerts;
+mod branches;
+mod catalog;
+mod clients;
+mod compute;
+mod connections;
+mod files;
+mod git;
+mod governance;
+mod jobs;
+mod lineage;
+mod maintenance;
+mod members;
+mod notebooks;
+mod pipelines;
+mod projects;
+mod queries;
+mod webhooks;
+
+/// The tables that locate no file, each before the tables it refers to. A pipeline takes its versions and its claim
+/// on its folder with it, so it goes before them. A managed folder lies under the workspace's own prefix, where a
+/// folder purge finds it without these rows; a folder the project file named elsewhere is the customer's and stays.
+const ROWS: &[&[(&str, &str)]] = &[
+    notebooks::ROWS,
+    compute::ROWS,
+    git::ROWS,
+    alerts::ROWS,
+    webhooks::ROWS,
+    jobs::ROWS,
+    projects::ROWS,
+    pipelines::ROWS,
+    queries::ROWS,
+    lineage::ROWS,
+    clients::ROWS,
+    governance::ROWS,
+    connections::ROWS,
+    members::ROWS,
 ];
 
 /// The catalog tree and what hangs on it, each before the tables it refers to: emptied when no object has files.
-const TREE: [(&str, &str); 21] = tables![
-    "branch_tables",
-    "branches",
-    "commit_log",
-    "refused_commits",
-    "table_commit_stats",
-    "table_quality_state",
-    "schema_byte_deltas",
-    "object_versions",
-    "file_write_handles",
-    "file_versions",
-    "volume_files",
-    "volumes",
-    "tables",
-    "views",
-    "metric_views",
-    "functions",
-    "secret_versions" whole,
-    "secrets",
-    "objects",
-    "schemas",
-    "catalogs",
+const TREE: &[&[(&str, &str)]] = &[
+    branches::TREE,
+    maintenance::TREE,
+    files::TREE,
+    catalog::TREE,
 ];
 
 /// The workspace tables the purge leaves: records kept for their retention period, and the cursors of those.
-pub const KEPT: [&str; 9] = [
+pub const KEPT: [&str; 11] = [
     "audit_records",
     "audit_denial_counts",
+    "agent_activity",
     "usage_day_sums",
     "usage_hour_state",
     "usage_hours",
     "usage_late_records",
+    "router_bytes",
     "cost_tag_values",
     "retention_settings",
     "system_exports",
 ];
 
-/// The tables whose rows name stored files and are in no object: left until a folder purge exists.
+/// The tables whose rows name stored files and are in no object: left until this purge deletes files too.
 pub const WITH_FILES: [&str; 1] = ["notebook_snapshots"];
 
 /// Each table the purge deletes from with its statement, in the order it does.
 pub fn statements() -> impl Iterator<Item = (&'static str, &'static str)> {
-    ROWS.iter().chain(&TREE).copied()
+    ROWS.iter().chain(TREE).copied().flatten().copied()
 }
 
 /// An object of workspace `$2` that has files: not rows only, not deleted outright, not an external table.
@@ -320,7 +269,7 @@ impl WorkspacePurge {
         .bind(self.kinds.hard)
         .fetch_one(&mut **tx)
         .await?;
-        if self.delete(tx, &ROWS, org, workspace).await? {
+        if self.delete(tx, ROWS, org, workspace).await? {
             return Ok(true);
         }
         let snapshots: bool = sqlx::query_scalar(
@@ -332,11 +281,11 @@ impl WorkspacePurge {
         .await?;
         if snapshots {
             (self.report)(&format!(
-                "workspace {workspace} of {org} keeps its notebook snapshots: there is no folder purge yet"
+                "workspace {workspace} of {org} keeps its notebook snapshots: this purge deletes no files yet"
             ));
         }
         if !files {
-            return self.delete(tx, &TREE, org, workspace).await;
+            return self.delete(tx, TREE, org, workspace).await;
         }
         // Views, functions, secrets and external tables go; their schemas and catalogs stay for the rest.
         sqlx::query(concat!(
@@ -350,7 +299,7 @@ impl WorkspacePurge {
         .execute(&mut **tx)
         .await?;
         (self.report)(&format!(
-            "workspace {workspace} of {org} keeps its objects with files: there is no folder purge yet"
+            "workspace {workspace} of {org} keeps its objects with files: this purge deletes no files yet"
         ));
         Ok(false)
     }
@@ -385,19 +334,21 @@ impl WorkspacePurge {
     async fn delete(
         &self,
         tx: &mut CrossOrgTx,
-        tables: &[(&'static str, &'static str)],
+        tables: &[&[(&'static str, &'static str)]],
         org: Uuid,
         workspace: Uuid,
     ) -> Result<bool, StoreError> {
-        for (_, sql) in tables {
-            let done = sqlx::query(*sql)
-                .bind(org)
-                .bind(workspace)
-                .bind(self.batch)
-                .execute(&mut **tx)
-                .await?;
-            if done.rows_affected() >= self.batch.unsigned_abs() {
-                return Ok(true);
+        for part in tables {
+            for (_, sql) in *part {
+                let done = sqlx::query(*sql)
+                    .bind(org)
+                    .bind(workspace)
+                    .bind(self.batch)
+                    .execute(&mut **tx)
+                    .await?;
+                if done.rows_affected() >= self.batch.unsigned_abs() {
+                    return Ok(true);
+                }
             }
         }
         Ok(false)

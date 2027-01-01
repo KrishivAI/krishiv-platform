@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The calls of Table from a file: the file's version, the load (a preview, or a write) and its operation, and the
+// The calls of Load data: the file's version, the load (a preview, or a write) and its operation, and the
 // preview's rows. A load names one version of the file, so the rows checked are the rows loaded: a file changed in
 // between is refused (`KRISHIV_FILE_CHANGED`), never loaded unseen.
-import { api, body } from "#lib/api/client.ts";
+import { ApiError, api, body } from "#lib/api/client.ts";
+import { publicId } from "#lib/api/public-id.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { catalogKeys as keys } from "./keys.ts";
 
@@ -13,10 +14,21 @@ export type Operation = Schemas["Operation"];
 type ResultPage = Schemas["ResultPage"];
 
 export const FILE_CHANGED = "KRISHIV_FILE_CHANGED";
-export const OUTCOME_UNKNOWN = "KRISHIV_LOAD_OUTCOME_UNKNOWN";
+const OUTCOME_UNKNOWN = "KRISHIV_LOAD_OUTCOME_UNKNOWN";
 
 const ENDED: readonly string[] = ["succeeded", "failed", "cancelled"];
-export const ended = (op: Operation | undefined): boolean => op !== undefined && ENDED.includes(op.state);
+/** The operation is over: in a state that ends one, or, in a state this console does not know, with its end time set. */
+export const ended = (op: Operation | undefined): boolean =>
+  op !== undefined && (ENDED.includes(op.state) || Boolean(op.finished_at));
+/** The load is over and nobody knows whether it wrote: the server says so, or its end is a state not known here. */
+export const outcomeUnknown = (op: Operation | undefined): boolean =>
+  op !== undefined &&
+  ended(op) &&
+  (!ENDED.includes(op.state) || (op.state === "failed" && op.error?.class === OUTCOME_UNKNOWN));
+
+const GONE: readonly string[] = ["KRISHIV_STATEMENT_EXPIRED", "KRISHIV_STATEMENT_PAGE_GONE"];
+/** The preview's rows are no longer kept: asking for them again cannot help, reading the file again can. */
+export const previewGone = (error: unknown): boolean => error instanceof ApiError && GONE.includes(error.errorClass);
 
 /** The version a load names: the live file's current one. Undefined when the volume holds none. */
 export async function currentVersion(ws: string, vol: string, path: string): Promise<string | undefined> {
@@ -36,7 +48,8 @@ export const startLoad = async (ws: string, load: LoadRequest, key: string): Pro
   body(
     await api.POST("/api/v1/w/{ws}/table-loads", {
       params: { path: { ws }, header: { "Idempotency-Key": key } },
-      body: load,
+      // The catalog answers a volume's stored UUID; a load takes its public id.
+      body: { ...load, source: { ...load.source, volume: publicId("vol", load.source.volume) } },
     }),
   );
 

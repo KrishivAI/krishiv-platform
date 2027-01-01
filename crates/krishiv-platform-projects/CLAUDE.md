@@ -22,7 +22,8 @@ that owns a kind of object implements the kind trait of `krishiv-platform-api`, 
 - `src/planned.rs` a plan's transaction: the target's rows the first plan makes (with their audit records), what the
   target manages, and the stored plan within the limits.
 - `src/routes.rs` the routes. The gate asks only `use` on the workspace; the handler then says who may, and answers `404`
-  to the others before it reads a body.
+  to the others before it reads an upload's body; a JSON body is read first, and what is refused then does not
+  depend on what exists.
 - Tables: migration `project_deployments`. **Lock order: the project's row, the name's, the target's, then
   `project_storage`'s.** Nothing takes an earlier one while it holds a later one, and the last is held briefly: read,
   hash and check everything before it.

@@ -30,14 +30,15 @@ use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::access::{AccessCheck, CheckFuture};
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
 use krishiv_platform_api::{ApiJson, ApiQuery, Caller, ETag, HttpError, IfMatch, RouteEntry, page};
-use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::{
     ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken, PersonId, PlatformId,
     ServicePrincipalId, SessionId, TokenId,
 };
 use serde::Deserialize;
 use serde_json::Value;
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::authn::Signed;
@@ -47,10 +48,10 @@ use crate::credential::recovery::RegenerateRefused;
 use crate::routes::{AuthApi, Caller as From, commit, internal, store_failure};
 use crate::session::{self, Stage};
 use crate::token::{self, Refused};
-use crate::{auth, me, profile};
+use crate::{auth, me, person, profile};
 
 /// The class of `403` when a token asks for what only a console session does (section 3).
-pub const SESSION_REQUIRED: &str = "KRISHIV_SESSION_REQUIRED";
+pub use krishiv_platform_api::SESSION_REQUIRED;
 
 /// The class of `400` when a console session asks `DELETE /me/tokens/current` to end the token it does not have.
 pub const NOT_A_TOKEN: &str = "KRISHIV_NOT_A_TOKEN";
@@ -79,6 +80,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &me::SESSIONS,
         &me::SESSION_DELETE,
         &me::SESSIONS_REVOKE_ALL,
+        &me::NOTICES,
+        &me::NOTICE_DISMISS,
         &me::RECOVERY_REGENERATE,
         &me::DEVICE_REQUEST,
         &me::DEVICE_APPROVE,
@@ -118,6 +121,7 @@ where
         .and_then(crate::device_routes::mount_me)
         .and_then(crate::mcp_routes::mount_me)
         .and_then(crate::credential_routes::mount_me)
+        .and_then(crate::notice_routes::mount_me)
 }
 
 /// The access check of the `/me/` routes until the decision (ID1-6) is composed: `use` on `principal` (the
@@ -143,7 +147,7 @@ impl AccessCheck for OwnPrincipal {
             } else {
                 Err(ApiError::new(
                     ErrorCode::PermissionDenied,
-                    "Nothing grants this yet.",
+                    "You do not have access to this yet. Ask your admin.",
                 ))
             }
         })
@@ -319,11 +323,23 @@ impl Context {
     }
 }
 
+/// A change that hands out a code which makes credentials: a console session with the right to change, never a
+/// token (`403 session_required`).
+pub(crate) fn session_only(signed: &Signed) -> Result<(), HttpError> {
+    if signed.session().is_none() {
+        return Err(session_required());
+    }
+    may_change(signed)
+}
+
 /// The [`Signed`] of a route that needs a principal: the access check ran, so the layer found one.
 pub(crate) fn signed(signed: Option<Extension<Signed>>) -> Result<Signed, HttpError> {
-    signed
-        .map(|Extension(s)| s)
-        .ok_or_else(|| HttpError(ApiError::new(ErrorCode::Unauthenticated, "Sign in first.")))
+    signed.map(|Extension(s)| s).ok_or_else(|| {
+        HttpError(ApiError::new(
+            ErrorCode::Unauthenticated,
+            "Sign in to continue.",
+        ))
+    })
 }
 
 /// A change by a token needs scope `write`.
@@ -336,20 +352,68 @@ pub(crate) fn may_change(signed: &Signed) -> Result<(), HttpError> {
                 "This token's scope does not allow changes.",
             )
             .with_class(TOKEN_SCOPE, None)
-            .with_hint("Use a console session or a token with scope `write`."),
+            .with_hint("Use Krishiv in your browser, or a token that can make changes."),
         )),
     }
 }
 
-pub(crate) fn session_required() -> HttpError {
+pub(crate) fn second_step_not_allowed() -> HttpError {
     HttpError(
         ApiError::new(
             ErrorCode::PermissionDenied,
-            "Only a console session can do this, not a token.",
+            "Your organization does not allow this second step.",
         )
-        .with_class(SESSION_REQUIRED, None)
-        .with_hint("Sign in to the console and do it there."),
+        .with_class(ways_in::SECOND_STEP_NOT_ALLOWED, None)
+        .with_hint("Use another method, or ask an organization admin to allow this one."),
     )
+}
+
+pub(crate) fn session_required() -> HttpError {
+    HttpError(krishiv_platform_api::access::session_required())
+}
+
+/// The answer to a request whose session ended while it ran: as to one with no session.
+pub(crate) fn session_ended() -> HttpError {
+    HttpError(ApiError::new(
+        ErrorCode::Unauthenticated,
+        "Sign in to continue.",
+    ))
+}
+
+/// Refuses a caller who is no longer an active organization admin, or whose session has ended: the access check ran
+/// before this transaction, and a slow request leaves time between them. For the changes that hand out a link which
+/// makes credentials, or choose the server that gets such links. What it saw holds until the transaction ends. A
+/// change of the person `other` names them, so that both are locked in one order.
+///
+/// `403` as the access check answers it; `401` for an ended session.
+pub(crate) async fn still_admin(
+    conn: &mut PgConnection,
+    context: &Context,
+    other: Option<Uuid>,
+) -> Result<(), HttpError> {
+    let db = |e| store_failure(&StoreError::Database(e));
+    let caller = &context.signed;
+    if !person::holds_admin(conn, caller.org_id, caller.principal_id, other)
+        .await
+        .map_err(db)?
+    {
+        return Err(HttpError(
+            ApiError::new(
+                ErrorCode::PermissionDenied,
+                "Only an organization admin can do this.",
+            )
+            .with_hint("Ask an organization admin."),
+        ));
+    }
+    let session = caller.session().ok_or_else(session_required)?;
+    if session::held(conn, caller.org_id, caller.principal_id, session)
+        .await
+        .map_err(db)?
+    {
+        Ok(())
+    } else {
+        Err(session_ended())
+    }
 }
 
 pub(crate) fn credential_failure(error: CredentialError) -> HttpError {
@@ -526,7 +590,7 @@ async fn update_me(
 fn me_refusal(error: profile::MeError) -> HttpError {
     let field = |field: &str, problem: String| {
         ApiError::invalid_fields(
-            format!("The {field} is refused."),
+            format!("The {field} is not accepted."),
             vec![FieldProblem {
                 field: field.to_owned(),
                 problem,
@@ -723,7 +787,7 @@ pub(crate) fn token_refusal(refused: Refused) -> HttpError {
         Refused::Name => field(
             "name",
             "must be 1 to 255 characters with no control character",
-            "The token's name is refused.",
+            "The token's name is not accepted.",
         ),
         Refused::UnknownWorkspace { id } => field(
             "workspaces",
@@ -799,7 +863,7 @@ async fn delete_current_token(
 
 /// The `404` for an object that is not the caller's: hidden when `there` finds it for another principal of the
 /// organization, so the access check records the refusal.
-async fn not_theirs(
+pub(crate) async fn not_theirs(
     tx: &mut TenantTx,
     there: &'static str,
     (org_id, id): (Uuid, Uuid),
@@ -1035,6 +1099,7 @@ async fn regenerate_recovery(
         {
             Ok(codes) => codes,
             Err(RegenerateRefused::SessionRequired) => return Err(session_required()),
+            Err(RegenerateRefused::NotAllowed) => return Err(second_step_not_allowed()),
             Err(RegenerateRefused::NoSecondStep) => {
                 return Err(HttpError(
                 ApiError::new(
@@ -1082,4 +1147,18 @@ async fn regenerate_recovery(
         }),
     )
         .into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_call_without_a_caller_is_told_to_sign_in() {
+        let refused = signed(None).err().map(|HttpError(e)| e);
+        assert_eq!(
+            refused.as_ref().map(|e| (e.code(), e.message())),
+            Some((ErrorCode::Unauthenticated, "Sign in to continue."))
+        );
+    }
 }

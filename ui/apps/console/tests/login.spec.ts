@@ -6,7 +6,7 @@
 // second step (`me/credentials/totp:begin|finish`); one sentence for a wrong password; a `429` names the wait from
 // `Retry-After`; `next` only of this origin; every visible string from the catalog.
 import { expect, test } from "@playwright/test";
-import { ONE_TIME_CODES_SERVED } from "../src/lib/auth/served";
+import { AUTHENTICATOR_APP_SERVED } from "../src/lib/auth/served";
 import { answerWith, bodyOf, CHALLENGE, ENROLLED, ERROR, standInPasskey, TOTP } from "./auth-helpers";
 import { AUTH_METHODS, stubApi, type Overrides } from "./stubs";
 
@@ -15,7 +15,7 @@ const IDP = "https://idp.example.test/authorize?state=s1";
 
 async function signIn(page: import("@playwright/test").Page) {
   await page.getByLabel("Email").fill("asha@example.com");
-  await page.getByLabel("Password").fill("correct horse battery");
+  await page.getByLabel("Password", { exact: true }).fill("correct horse battery");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
 
@@ -24,18 +24,19 @@ test("shows the provider first, then email and password, and no person's name", 
   await page.goto("/login");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Sign in");
   await expect(page.getByRole("button")).toHaveText(["Continue with Okta", "Sign in"]);
-  await expect(page.getByText("Forgot your password? Ask an admin of your organization to reset it.")).toBeVisible();
-  await expect(page.getByText("Signing in on a terminal?")).toBeVisible();
+  // Who resets a password is on the page, and in the field's description.
+  const forgot = "Forgot it? Ask your organization's admin.";
+  await expect(page.getByText(forgot)).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toHaveAccessibleDescription(forgot);
 });
 
-test("no device sign-in hides the terminal line; no password hides the form", async ({ page }) => {
+test("no password sign-in hides the form", async ({ page }) => {
   await stubApi(page, {
-    "GET /api/v1/auth/methods": { json: { ...AUTH_METHODS, password: false, device: false } },
+    "GET /api/v1/auth/methods": { json: { ...AUTH_METHODS, password: false } },
   });
   await page.goto("/login");
   await expect(page.getByRole("button")).toHaveText(["Continue with Okta"]);
-  await expect(page.getByLabel("Password")).toHaveCount(0);
-  await expect(page.getByText("Signing in on a terminal?")).toHaveCount(0);
+  await expect(page.getByLabel("Password", { exact: true })).toHaveCount(0);
 });
 
 test("SSO sends the browser to the provider's https address", async ({ page }) => {
@@ -110,10 +111,7 @@ test("a 400 that names no field asks for the email address and password", async 
 });
 
 test("the second step: a wrong one-time code, then the right one", async ({ page }) => {
-  test.skip(
-    !ONE_TIME_CODES_SERVED,
-    "0.1 serves no one-time or recovery codes (/auth/totp, /me/credentials/totp:* are not mounted; served.ts)",
-  );
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "second_step" } });
   await answerWith(
@@ -136,8 +134,8 @@ test("the second step: a wrong one-time code, then the right one", async ({ page
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
-test("0.1: the second step is the passkey alone, and the page says how to get back in without it", async ({ page }) => {
-  test.skip(ONE_TIME_CODES_SERVED, "the release serves one-time codes");
+test("no authenticator app: the second step is the passkey or a recovery code", async ({ page }) => {
+  test.skip(AUTHENTICATOR_APP_SERVED, "the release serves the authenticator app");
   await standInPasskey(page);
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "second_step" } });
@@ -146,15 +144,63 @@ test("0.1: the second step is the passkey alone, and the page says how to get ba
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Two-step sign-in");
   await expect(page.getByRole("button", { name: "Use your passkey" })).toBeVisible();
   await expect(page.getByLabel("Code from your authenticator app")).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Use a recovery code" })).toHaveCount(0);
+  await expect(page.getByLabel("Recovery code")).toHaveCount(0);
   await expect(page.locator("main")).toContainText(
     "Lost your passkey? Whoever runs the Krishiv server can make you a recovery link with “krishiv admin init --recover”",
   );
-  await expect(page.locator("main")).not.toContainText("recovery codes");
+  await answerWith(page, "POST", "/api/v1/auth/totp", { json: { state: "signed_in" } });
+  await page.getByRole("button", { name: "Use a recovery code" }).click();
+  await expect(page.getByLabel("Recovery code")).toBeFocused();
+  await page.getByLabel("Recovery code").fill("abcd-efgh-ijkm-nop2");
+  const sent = await bodyOf(page, "/api/v1/auth/totp", () => page.getByRole("button", { name: "Continue" }).click());
+  expect(sent).toEqual({ code: "abcd-efgh-ijkm-nop2" });
+  await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
-test("0.1: an enrolment at sign-in adds a passkey and goes on, with no codes to save", async ({ page }) => {
-  test.skip(ONE_TIME_CODES_SERVED, "the release serves one-time codes");
+test("the second step offers what the person has: an app only, no passkey", async ({ page }) => {
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
+  await standInPasskey(page);
+  await stubApi(page);
+  await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "second_step", second_steps: ["totp"] } });
+  await page.goto("/login");
+  await signIn(page);
+  await expect(page.getByLabel("Code from your authenticator app")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use your passkey" })).toHaveCount(0);
+});
+
+test("the second step offers what the person has: a passkey only, and a recovery code on request", async ({ page }) => {
+  await standInPasskey(page);
+  await stubApi(page);
+  await answerWith(page, "POST", "/api/v1/auth/password", {
+    json: { state: "second_step", second_steps: ["passkey"] },
+  });
+  await answerWith(page, "POST", "/api/v1/auth/totp", { json: { state: "signed_in" } });
+  await page.goto("/login?next=%2Fw%2Facme");
+  await signIn(page);
+  await expect(page.getByRole("button", { name: "Use your passkey" })).toBeVisible();
+  await expect(page.getByLabel("Code from your authenticator app")).toHaveCount(0);
+  await expect(page.locator("main")).toContainText("Ask an admin of your organization to reset your second step.");
+  await page.getByRole("button", { name: "Use a recovery code" }).click();
+  await expect(page.getByLabel("Recovery code")).toBeFocused();
+  await page.getByLabel("Recovery code").fill("abcd-efgh-ijkm-nop2");
+  const sent = await bodyOf(page, "/api/v1/auth/totp", () => page.getByRole("button", { name: "Continue" }).click());
+  expect(sent).toEqual({ code: "abcd-efgh-ijkm-nop2" });
+  await expect(page).toHaveURL(/\/w\/acme$/);
+});
+
+test("the second step offers both when the answer names no steps", async ({ page }) => {
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
+  await standInPasskey(page);
+  await stubApi(page);
+  await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "second_step" } });
+  await page.goto("/login");
+  await signIn(page);
+  await expect(page.getByLabel("Code from your authenticator app")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use your passkey" })).toBeVisible();
+});
+
+test("no authenticator app: an enrolment at sign-in adds a passkey, then shows the codes", async ({ page }) => {
+  test.skip(AUTHENTICATOR_APP_SERVED, "the release serves the authenticator app");
   await standInPasskey(page);
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "enrol" } });
@@ -172,14 +218,12 @@ test("0.1: an enrolment at sign-in adds a passkey and goes on, with no codes to 
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Set up two-step sign-in");
   await expect(page.getByRole("radio")).toHaveCount(0);
   await page.getByRole("button", { name: "Add passkey" }).click();
+  await page.getByRole("button", { name: "I have saved them, continue" }).click();
   await expect(page).toHaveURL(/\/w\/acme$/);
 });
 
 test.describe("a recovery code on a phone", () => {
-  test.skip(
-    !ONE_TIME_CODES_SERVED,
-    "0.1 serves no one-time or recovery codes (/auth/totp, /me/credentials/totp:* are not mounted; served.ts)",
-  );
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
   test.use({ viewport: { width: 390, height: 844 } });
 
   test("someone without their phone switches to a recovery code, which a text keyboard can type", async ({ page }) => {
@@ -283,14 +327,11 @@ test("a closed passkey prompt says so and leaves the other ways", async ({ page 
   await page.goto("/login");
   await page.getByRole("button", { name: "Sign in with a passkey" }).click();
   await expect(page.getByRole("alert")).toHaveText("The passkey prompt was closed. Try again, or use another way.");
-  await expect(page.getByLabel("Password")).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 });
 
 test("a session with no second step enrols one first, then shows the recovery codes once", async ({ page }) => {
-  test.skip(
-    !ONE_TIME_CODES_SERVED,
-    "0.1 serves no one-time or recovery codes (/auth/totp, /me/credentials/totp:* are not mounted; served.ts)",
-  );
+  test.skip(!AUTHENTICATOR_APP_SERVED, "no authenticator app yet (served.ts)");
   await stubApi(page);
   await answerWith(page, "POST", "/api/v1/auth/password", { json: { state: "enrol" } });
   await answerWith(page, "POST", "/api/v1/me/credentials/totp:begin", { json: TOTP });
@@ -332,7 +373,7 @@ test("a session that ends during enrolment goes back to the form, which says to 
     "You did not finish adding a second step. Sign in again to finish it.",
   );
   // The password is not kept after its call: the form starts empty.
-  await expect(page.getByLabel("Password")).toHaveValue("");
+  await expect(page.getByLabel("Password", { exact: true })).toHaveValue("");
 });
 
 test("passkey only: the enrolment offers only a passkey", async ({ page }) => {
@@ -384,7 +425,7 @@ test("the methods' error says to try again, with the support id and a button tha
   await expect(alert).not.toContainText("—");
   delete overrides["GET /api/v1/auth/methods"];
   await alert.getByRole("button", { name: "Try again" }).click();
-  await expect(page.getByLabel("Password")).toBeVisible();
+  await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
 });
 
 test.describe("pseudo-locale", () => {

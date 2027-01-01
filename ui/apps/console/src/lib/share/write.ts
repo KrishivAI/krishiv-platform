@@ -4,7 +4,7 @@
 // given first and what is too much removed last, so a call that fails in between leaves the old access or more.
 import type { QueryClient } from "@tanstack/svelte-query";
 import { ended } from "#lib/access/ends.ts";
-import { grantsQuery } from "#lib/access/model.ts";
+import { grantsQuery } from "#lib/access/objects.ts";
 import { api, body } from "#lib/api/client.ts";
 import { difference, kindOf, verbsOf, type Level } from "./levels.ts";
 import { first } from "./people.ts";

@@ -7,7 +7,7 @@
 import { api, ApiError, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { catalogKeys as keys } from "./keys.ts";
-import { PAGE_PREFIX } from "./objects.ts";
+import { PAGE_PREFIX } from "./address.ts";
 
 type Schemas = components["schemas"];
 export type Connection = Schemas["Connection"];
@@ -128,35 +128,6 @@ export const foreignTableQuery = (ws: string, cat: string, sch: string, tbl: str
 /** No compute took the listing, or the one that did has not answered: the person can start one. */
 export const needsCompute = (error: unknown): boolean => error instanceof ApiError && error.code === "not_ready";
 
-export type ConnectionForm = Record<"name" | "host" | "port" | "database" | "user" | "secret", string>;
-export type ConnectionField = keyof ConnectionForm;
-export const CONNECTION_FIELDS = ["name", "host", "port", "database", "user", "secret"] as const;
-
-/** The fields that cannot be sent as typed. A pasted URL is refused whole: it may hold a password. */
-export function connectionProblems(form: ConnectionForm): ConnectionField[] {
-  const host = form.host.trim();
-  const port = form.port.trim();
-  return CONNECTION_FIELDS.filter((f) => {
-    if (f === "host") return host === "" || /[\s/@?]/.test(host) || /^[^:]*:\d*$/.test(host);
-    if (f === "port") return !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535;
-    return form[f].trim() === "";
-  });
-}
-
-export function connectionBody(form: ConnectionForm): Schemas["CreateConnection"] {
-  return {
-    name: form.name.trim(),
-    kind: "postgres",
-    options: {
-      host: form.host.trim(),
-      port: Number(form.port.trim()),
-      database: form.database.trim(),
-      user: form.user.trim(),
-    },
-    secret_ref: form.secret.trim(),
-  };
-}
-
 /** The schema names typed with commas between them, each once. */
 export const schemaNames = (text: string): string[] => [
   ...new Set(
@@ -169,3 +140,6 @@ export const schemaNames = (text: string): string[] => [
 
 /** A catalog name the console can send: the server has the full rule, `__` is the console's and the catalog's own. */
 export const catalogNameOk = (name: string): boolean => name.trim() !== "" && !name.trim().startsWith(PAGE_PREFIX);
+
+/** The name is in use already. */
+export const nameTaken = (e: unknown): boolean => e instanceof ApiError && e.status === 409 && e.code === "conflict";

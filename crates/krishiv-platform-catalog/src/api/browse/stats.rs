@@ -7,8 +7,8 @@
 //! cannot see is `404`, and one that a row filter or a column mask applies to for the caller is `403`: the counts are
 //! of the rows it keeps from the caller.
 //!
-//! A mute is the state of a retired table, read by the freshness and volume pass (OP2-3), which closes the open
-//! events of a muted table. It is changed by the table's owner and by whoever has `MANAGE` on it, in one transaction
+//! A mute is the state of a retired table, which the freshness and volume rules (`crate::quality`) leave alone; the
+//! mute closes its open events. It is changed by the table's owner and by whoever has `MANAGE` on it, in one transaction
 //! with its record. Doing it twice changes nothing: the first `muted_at` stays, and an unmute of a table that is not
 //! muted answers as one that was.
 
@@ -23,6 +23,7 @@ use super::super::trash_gate::Need;
 use super::super::wire::{MuteAnswer, SecurableKind, StatsItem, TableStats};
 use super::writes::{Write, stored};
 use super::{BrowseRoutes, Level, PageQuery, Stop, bad_token, limit, seen, size_of};
+use crate::quality;
 
 /// A `table_commit_stats` row as the trend reads it, its time in microseconds.
 #[derive(sqlx::FromRow)]
@@ -38,6 +39,8 @@ struct StatsRow {
     total_position_deletes: Option<i64>,
     total_equality_deletes: Option<i64>,
     total_bytes: Option<i64>,
+    total_data_files: Option<i64>,
+    total_delete_files: Option<i64>,
     inconsistent: bool,
 }
 
@@ -55,6 +58,8 @@ impl StatsRow {
             total_position_deletes: self.total_position_deletes,
             total_equality_deletes: self.total_equality_deletes,
             total_bytes: self.total_bytes,
+            total_data_files: self.total_data_files,
+            total_delete_files: self.total_delete_files,
             inconsistent: self.inconsistent,
         })
     }
@@ -114,7 +119,7 @@ impl BrowseRoutes {
         let mut rows: Vec<StatsRow> = sqlx::query_as(
             "SELECT seq, (extract(epoch FROM at) * 1000000)::bigint AS at, snapshot_id, moved, operation, \
              total_records, added_records, deleted_records, total_position_deletes, total_equality_deletes, \
-             total_bytes, inconsistent FROM table_commit_stats \
+             total_bytes, total_data_files, total_delete_files, inconsistent FROM table_commit_stats \
              WHERE org_id = $1 AND workspace_id = $2 AND table_id = $3 AND ($4::bigint IS NULL OR seq < $4) \
              ORDER BY seq DESC LIMIT $5",
         )
@@ -164,7 +169,7 @@ impl BrowseRoutes {
         }
         let org = write.caller.org_id;
         let at: Option<i64> = if mute {
-            sqlx::query_scalar(
+            let at = sqlx::query_scalar(
                 "INSERT INTO table_quality_state (org_id, workspace_id, table_id, muted_at, muted_by) \
                  VALUES ($1, $2, $3, now(), $4) \
                  ON CONFLICT (org_id, workspace_id, table_id) DO UPDATE SET \
@@ -178,7 +183,14 @@ impl BrowseRoutes {
             .bind(write.id)
             .bind(write.caller.principal_id)
             .fetch_one(&mut *tx)
-            .await?
+            .await?;
+            let key = quality::Key {
+                org,
+                workspace: write.workspace,
+                table: write.id,
+            };
+            quality::quiet(&mut tx, key).await?;
+            at
         } else {
             sqlx::query(
                 "UPDATE table_quality_state SET muted_at = NULL, muted_by = NULL \

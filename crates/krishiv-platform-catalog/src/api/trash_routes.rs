@@ -412,7 +412,7 @@ impl TrashRoutes {
             org: request.caller.org_id,
             workspace: request.workspace,
             action: action(request.entry),
-            privilege,
+            privilege: Some(privilege),
             policies: &[],
             party,
             kind: kind.word(),
@@ -497,6 +497,11 @@ fn undrop_refused(refused: &TrashError) -> ApiError {
             format!("Not undropped: {refused}."),
         )
         .with_hint("Drop what is not needed there, then undrop again."),
+        TrashError::OverQuota(_) => ApiError::new(
+            ErrorCode::QuotaExceeded,
+            format!("Not undropped: {refused}."),
+        )
+        .with_hint("Delete files in your personal schemas, or ask an admin for a higher limit."),
         TrashError::Store(e) => failure(e),
     }
 }
@@ -704,7 +709,11 @@ pub(super) fn failure(error: &StoreError) -> ApiError {
 }
 
 pub(super) fn internal(cause: Cause) -> ApiError {
-    ApiError::new(ErrorCode::Internal, "The server failed to answer.").with_cause(cause)
+    ApiError::new(
+        ErrorCode::Internal,
+        "This did not finish. Try again. If it keeps happening, send the support id to your admin.",
+    )
+    .with_cause(cause)
 }
 
 /// The body's `as_name`, by a rename's rules.
@@ -826,4 +835,20 @@ where
         )?;
     }
     Ok(router)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_failure_says_what_to_do_and_keeps_its_cause() {
+        let error = internal(Cause::new("a cause"));
+        assert_eq!(error.code(), ErrorCode::Internal);
+        assert_eq!(
+            error.message(),
+            "This did not finish. Try again. If it keeps happening, send the support id to your admin."
+        );
+        assert_eq!(error.cause().map(Cause::as_str), Some("a cause"));
+    }
 }

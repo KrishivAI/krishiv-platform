@@ -240,6 +240,24 @@ pub async fn pending(
     })
 }
 
+/// Whether the person was ever deactivated, so that a new invitation gives access to an account that may have been in
+/// use: after a reactivation they are `pending` again with the roles and objects they had. The database keeps it for
+/// every writer (`principals.was_deactivated`).
+///
+/// # Errors
+/// The database.
+pub(crate) async fn was_deactivated(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT was_deactivated FROM principals WHERE org_id = $1 AND id = $2")
+        .bind(org_id)
+        .bind(id)
+        .fetch_one(conn)
+        .await
+}
+
 /// Locks an `active` person's row for a reset and answers their name; [`Refused::NotActive`] for another state (a
 /// `pending` person is reinvited, a deactivated one reactivated first).
 ///
@@ -255,6 +273,24 @@ pub async fn active(
         Some((state, name, _)) if state == "active" => Ok(name),
         Some(_) => Err(Refused::NotActive),
     })
+}
+
+/// The address of the person `id`; the caller holds their row ([`active`]).
+///
+/// # Errors
+/// The database.
+pub(crate) async fn address(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT email FROM principals WHERE org_id = $1 AND id = $2 AND kind = 'person'",
+    )
+    .bind(org_id)
+    .bind(id)
+    .fetch_one(conn)
+    .await
 }
 
 /// The name of the person `id` in any state, read without a lock (`GET .../owned`, which must not wait behind a
@@ -327,6 +363,36 @@ pub async fn reset(conn: &mut PgConnection, org_id: Uuid, id: Uuid) -> Result<()
         &["DELETE FROM mcp_token_ids WHERE org_id = $1 AND principal_id = $2"],
     )
     .await
+}
+
+/// An admin's reset of a lost second step (`:reset-second-step`): deletes the passkeys, the authenticator app and
+/// the recovery codes, keeps the password, and ends every session, half-finished sign-in, approved device request
+/// and MCP sign-in. API tokens stay. It closes any open enrolment window, so the password alone enrols nothing: the
+/// reset code made in the same transaction does, together with the password. The caller holds the row lock.
+///
+/// # Errors
+/// The database.
+pub async fn reset_second_step(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    id: Uuid,
+) -> Result<(), sqlx::Error> {
+    for &statement in &[
+        "SELECT id FROM credentials WHERE org_id = $1 AND principal_id = $2 ORDER BY id FOR UPDATE",
+        "DELETE FROM credentials WHERE org_id = $1 AND principal_id = $2 AND kind <> 'password'",
+        "DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2",
+        "DELETE FROM sign_in_steps WHERE org_id = $1 AND principal_id = $2",
+        "UPDATE device_requests SET state = 'denied', decided_at = clock_timestamp() \
+         WHERE org_id = $1 AND principal_id = $2 AND state = 'approved'",
+        "UPDATE principals SET enrol_until = NULL WHERE org_id = $1 AND id = $2",
+    ] {
+        sqlx::query(statement)
+            .bind(org_id)
+            .bind(id)
+            .execute(&mut *conn)
+            .await?;
+    }
+    crate::mcp_sign_in::end_all(conn, org_id, id).await
 }
 
 /// The objects `owner` owns in every live workspace of the organization (a deleted workspace is as the trash: its
@@ -437,6 +503,24 @@ async fn lock_admin_bindings(conn: &mut PgConnection, org_id: Uuid) -> Result<()
     .map(|_| ())
 }
 
+/// Locks two principals for a change, in id order.
+async fn lock_both(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    one: Uuid,
+    other: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "SELECT id FROM principals WHERE org_id = $1 AND id IN ($2, $3) ORDER BY id FOR NO KEY UPDATE",
+    )
+    .bind(org_id)
+    .bind(one)
+    .bind(other)
+    .execute(conn)
+    .await
+    .map(|_| ())
+}
+
 /// Whether `person` holds `org_admin`; the caller holds [`lock_admin_bindings`].
 async fn is_admin(
     conn: &mut PgConnection,
@@ -451,6 +535,40 @@ async fn is_admin(
     .bind(person)
     .fetch_one(conn)
     .await
+}
+
+/// Whether `person` is an active organization admin, held so until the transaction ends: a role change or a
+/// deactivation that committed first is seen, and one that comes later waits. The role is locked before the person,
+/// as [`lock_admin_bindings`] says. With `other`, whom the caller goes on to change, both rows are locked for a
+/// change and in id order, as [`deactivate`] locks its two: two admins who change each other wait and do not deadlock.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn holds_admin(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+    person: Uuid,
+    other: Option<Uuid>,
+) -> Result<bool, sqlx::Error> {
+    let bound: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM org_role_bindings \
+         WHERE org_id = $1 AND principal_id = $2 AND role = 'org_admin' FOR SHARE",
+    )
+    .bind(org_id)
+    .bind(person)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(other) = other {
+        lock_both(conn, org_id, person, other).await?;
+    }
+    let state: Option<String> = sqlx::query_scalar(
+        "SELECT state FROM principals WHERE org_id = $1 AND id = $2 AND kind = 'person' FOR SHARE",
+    )
+    .bind(org_id)
+    .bind(person)
+    .fetch_optional(conn)
+    .await?;
+    Ok(bound.is_some() && state.as_deref() == Some("active"))
 }
 
 /// Whether deactivating `person` would leave the organization with no active admin. The caller holds
@@ -536,14 +654,7 @@ pub async fn deactivate(
 ) -> Result<Result<Deactivated, Refused>, StoreError> {
     lock_admin_bindings(tx, org_id).await?;
     if let Some((other, _)) = reassign_to.and_then(parse_target) {
-        sqlx::query(
-            "SELECT id FROM principals WHERE org_id = $1 AND id IN ($2, $3) ORDER BY id FOR NO KEY UPDATE",
-        )
-        .bind(org_id)
-        .bind(id)
-        .bind(other)
-        .execute(&mut **tx)
-        .await?;
+        lock_both(tx, org_id, id, other).await?;
     }
     let Some((state, name, _)) = locked(tx, org_id, id).await? else {
         return Ok(Err(Refused::NotFound));

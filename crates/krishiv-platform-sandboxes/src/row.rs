@@ -9,13 +9,14 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
-    RequestedBy, SandboxKey, SandboxOwner, SandboxProblem, SandboxState, SandboxView, StopReason,
-    TaskAttempt,
+    ComputeRoute, HomePath, RequestedBy, ResultFile, SandboxKey, SandboxOwner, SandboxProblem,
+    SandboxState, SandboxView, SourceHost, StopReason, TaskAttempt,
 };
 use krishiv_platform_sandbox_backend::{Endpoint, Profile, SandboxRef, SandboxSize};
 use krishiv_platform_store::StoreError;
-use krishiv_platform_types::{ComputeId, PlatformId};
-use krishiv_sandbox_protocol::End;
+use krishiv_platform_types::{ComputeId, JobId, OperationId, PlatformId, RunId};
+use krishiv_sandbox_protocol::{End, FileName};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sqlx::PgConnection;
 use uuid::Uuid;
@@ -29,12 +30,25 @@ pub const NO_BACKEND: &str = "KRISHIV_SANDBOX_NO_BACKEND";
 pub const LIMIT: &str = "KRISHIV_SANDBOX_LIMIT";
 /// It did not become ready in time.
 pub const TIMEOUT: &str = "KRISHIV_SANDBOX_TIMEOUT";
+/// A sandbox does not reach the ports of the install's machine.
+pub const HOST_UNREACHABLE: &str = "KRISHIV_SANDBOX_HOST_UNREACHABLE";
 /// It is ending or has ended.
 pub const STOPPED: &str = "KRISHIV_SANDBOX_STOPPED";
 /// It could not be made.
 pub const FAILED: &str = "KRISHIV_SANDBOX_FAILED";
 
-const CLASSES: [&str; 5] = [NO_BACKEND, LIMIT, TIMEOUT, STOPPED, FAILED];
+/// It was open in the backup that the install was restored from.
+pub const RESTORED: &str = "KRISHIV_RESTORED";
+
+const CLASSES: [&str; 7] = [
+    NO_BACKEND,
+    LIMIT,
+    TIMEOUT,
+    HOST_UNREACHABLE,
+    STOPPED,
+    FAILED,
+    RESTORED,
+];
 
 /// The most characters `sandboxes.problem` holds.
 const PROBLEM_CHARS: usize = 2000;
@@ -93,6 +107,14 @@ pub struct Row {
     pub hard_limit_at: Timestamp,
     /// Whether that is the task's own timeout.
     pub deadline: bool,
+    /// When it was asked for.
+    pub created_at: Timestamp,
+    /// The operation of the person who asked it to stop.
+    pub operation: Option<OperationId>,
+    /// The files of its task to keep when its code has ended.
+    pub results: Vec<ResultFile>,
+    /// The names of those that are kept.
+    pub results_kept: Vec<FileName>,
 }
 
 impl Row {
@@ -130,6 +152,7 @@ impl Row {
             stop: self.stop,
             problem: self.problem.clone(),
             finished_at: self.finished_at,
+            results: self.results_kept.clone(),
         }
     }
 }
@@ -148,7 +171,9 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
                (extract(epoch FROM lease_until) * 1000000)::bigint AS "lease_until!",
                (extract(epoch FROM last_keep_at) * 1000000)::bigint AS last_keep_at,
                (extract(epoch FROM last_activity_at) * 1000000)::bigint AS "last_activity_at!", idle_limit_s,
-               (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS "hard_limit_at!", hard_limit_is_deadline
+               (extract(epoch FROM hard_limit_at) * 1000000)::bigint AS "hard_limit_at!", hard_limit_is_deadline,
+               (extract(epoch FROM created_at) * 1000000)::bigint AS "created_at!", operation_id,
+               results::text AS "results!", results_kept
            FROM sandboxes WHERE org_id = $1 AND workspace_id = $2 AND id = $3"#,
         key.org.as_uuid(),
         key.workspace.as_uuid(),
@@ -205,6 +230,17 @@ pub async fn read(conn: &mut PgConnection, key: &SandboxKey) -> Result<Option<Ro
             .transpose()?,
         hard_limit_at: time(r.hard_limit_at)?,
         deadline: r.hard_limit_is_deadline,
+        created_at: time(r.created_at)?,
+        operation: r.operation_id.map(OperationId::from_uuid),
+        results: parse_results(&r.results)?,
+        results_kept: r
+            .results_kept
+            .iter()
+            .map(|name| {
+                name.parse()
+                    .map_err(|_| unreadable("results_kept", "a name"))
+            })
+            .collect::<Result<_, _>>()?,
     }))
 }
 
@@ -270,6 +306,126 @@ fn task_attempt(attempt: &TaskAttempt) -> Value {
     })
 }
 
+/// Reads back what [`requested_by`] wrote.
+pub(crate) fn parse_requested_by(value: &Value) -> Result<RequestedBy, StoreError> {
+    let stored = Stored::deserialize(value).map_err(|_| unreadable("requested_by", "a value"))?;
+    Ok(match stored {
+        Stored::Notebook { session } => RequestedBy::Notebook(session),
+        Stored::Run {
+            job,
+            run,
+            task,
+            repair_pass,
+            attempt,
+        } => RequestedBy::Run {
+            job,
+            run,
+            task,
+            repair_pass,
+            attempt,
+        },
+        Stored::GitOperation {
+            copy,
+            operation,
+            host,
+            port,
+        } => RequestedBy::GitOperation {
+            copy,
+            operation,
+            host,
+            port,
+        },
+        Stored::Ingest { attempt, hosts } => RequestedBy::Ingest {
+            attempt: attempt.into(),
+            hosts: hosts
+                .into_iter()
+                .map(|h| SourceHost {
+                    name: h.name,
+                    port: h.port,
+                })
+                .collect(),
+        },
+        Stored::Route {
+            attempt,
+            routes,
+            packages,
+        } => RequestedBy::Route {
+            attempt: attempt.into(),
+            routes: routes
+                .iter()
+                .map(|name| {
+                    [ComputeRoute::SparkConnect, ComputeRoute::FlightSql]
+                        .into_iter()
+                        .find(|route| route.endpoint() == name)
+                        .ok_or_else(|| unreadable("requested_by", "a route"))
+                })
+                .collect::<Result<_, _>>()?,
+            packages,
+        },
+    })
+}
+
+/// The JSON of [`requested_by`].
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+enum Stored {
+    Notebook {
+        session: Uuid,
+    },
+    Run {
+        job: JobId,
+        run: RunId,
+        task: String,
+        repair_pass: u32,
+        attempt: u32,
+    },
+    GitOperation {
+        copy: Uuid,
+        operation: Uuid,
+        host: String,
+        port: u16,
+    },
+    Ingest {
+        attempt: StoredAttempt,
+        hosts: Vec<StoredHost>,
+    },
+    Route {
+        attempt: StoredAttempt,
+        routes: Vec<String>,
+        packages: bool,
+    },
+}
+
+/// The JSON of [`task_attempt`].
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredAttempt {
+    job: JobId,
+    run: RunId,
+    task: String,
+    repair_pass: u32,
+    attempt: u32,
+}
+
+impl From<StoredAttempt> for TaskAttempt {
+    fn from(s: StoredAttempt) -> Self {
+        Self {
+            job: s.job,
+            run: s.run,
+            task: s.task,
+            repair_pass: s.repair_pass,
+            attempt: s.attempt,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredHost {
+    name: String,
+    port: u16,
+}
+
 /// The word of a profile in `sandboxes.profile`.
 #[must_use]
 pub const fn profile_word(profile: Profile) -> &'static str {
@@ -279,7 +435,7 @@ pub const fn profile_word(profile: Profile) -> &'static str {
     }
 }
 
-fn parse_profile(word: &str) -> Result<Profile, StoreError> {
+pub(crate) fn parse_profile(word: &str) -> Result<Profile, StoreError> {
     [Profile::Session, Profile::Task]
         .into_iter()
         .find(|p| profile_word(*p) == word)
@@ -375,6 +531,44 @@ fn parse_endpoint(text: &str) -> Result<Endpoint, StoreError> {
     .ok_or_else(|| unreadable("channel_endpoint", text))
 }
 
+/// The results of a request, as `sandboxes.results` holds them.
+#[must_use]
+pub fn results(results: &[ResultFile]) -> Value {
+    results
+        .iter()
+        .map(|result| {
+            json!({
+                "path": result.path.as_str(),
+                "name": result.name.as_str(),
+                "max_size": result.max_size,
+            })
+        })
+        .collect()
+}
+
+/// Reads back what [`results`] wrote.
+fn parse_results(text: &str) -> Result<Vec<ResultFile>, StoreError> {
+    #[derive(Deserialize)]
+    struct Stored {
+        path: String,
+        name: FileName,
+        max_size: u64,
+    }
+    let stored: Vec<Stored> =
+        serde_json::from_str(text).map_err(|_| unreadable("results", "a value"))?;
+    stored
+        .into_iter()
+        .map(|result| {
+            Ok(ResultFile {
+                path: HomePath::try_from(result.path)
+                    .map_err(|_| unreadable("results", "a path"))?,
+                name: result.name,
+                max_size: result.max_size,
+            })
+        })
+        .collect()
+}
+
 fn object(text: &str, what: &str) -> Result<Map<String, Value>, StoreError> {
     serde_json::from_str(text).map_err(|e| StoreError::Refused(format!("{what} of a sandbox: {e}")))
 }
@@ -403,6 +597,78 @@ fn unreadable(what: &str, value: &str) -> StoreError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn attempt() -> TaskAttempt {
+        TaskAttempt {
+            job: JobId::from_uuid(Uuid::from_u128(2)),
+            run: RunId::from_uuid(Uuid::from_u128(3)),
+            task: "load".to_owned(),
+            repair_pass: 1,
+            attempt: 2,
+        }
+    }
+
+    #[test]
+    fn the_results_read_back() -> Result<(), Box<dyn std::error::Error>> {
+        let given = vec![ResultFile {
+            path: "target/run_results.json".parse()?,
+            name: "run_results.json".parse()?,
+            max_size: 5,
+        }];
+        assert_eq!(parse_results(&results(&given).to_string())?, given);
+        assert_eq!(parse_results("[]")?, []);
+        for bad in ["{}", r#"[{"path":"../a","name":"a","max_size":1}]"#] {
+            assert!(parse_results(bad).is_err(), "{bad}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn what_it_is_for_reads_back() {
+        let id = Uuid::from_u128;
+        for by in [
+            RequestedBy::Notebook(id(1)),
+            RequestedBy::Run {
+                job: JobId::from_uuid(id(2)),
+                run: RunId::from_uuid(id(3)),
+                task: "load".to_owned(),
+                repair_pass: 1,
+                attempt: 2,
+            },
+            RequestedBy::GitOperation {
+                copy: id(4),
+                operation: id(5),
+                host: "git.example".to_owned(),
+                port: 443,
+            },
+            RequestedBy::Ingest {
+                attempt: attempt(),
+                hosts: [SourceHost {
+                    name: "api.example.com".to_owned(),
+                    port: 443,
+                }]
+                .into(),
+            },
+            RequestedBy::Route {
+                attempt: attempt(),
+                routes: [ComputeRoute::SparkConnect, ComputeRoute::FlightSql].into(),
+                packages: true,
+            },
+        ] {
+            let stored = requested_by(&by);
+            assert_eq!(parse_requested_by(&stored).ok(), Some(by));
+        }
+        for other in [
+            json!({"kind": "app", "session": id(1)}),
+            json!({"kind": "notebook"}),
+            json!({"kind": "notebook", "session": id(1), "as": "x"}),
+            json!(null),
+            json!({"kind": "route", "packages": false, "routes": ["gateway"],
+                "attempt": task_attempt(&attempt())}),
+        ] {
+            assert!(parse_requested_by(&other).is_err(), "{other}");
+        }
+    }
 
     #[test]
     fn every_end_and_endpoint_reads_back() {

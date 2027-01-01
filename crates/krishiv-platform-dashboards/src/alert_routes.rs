@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! The alerts' handlers, with the rules of `routes`: a caller has every verb on an alert they made and otherwise what
-//! they hold on the kind; one they may not read is absent. Nothing evaluates a saved alert on its schedule yet, only `:evaluate`
-//! does.
+//! they hold on the kind; one they may not read is absent. A saved alert is evaluated on its schedule by
+//! [`AlertEvaluator`](crate::evaluator::AlertEvaluator); `:evaluate` is a trial: it keeps no
+//! evaluation and leaves the alert's state as it is. The audit log has its call.
 //!
 //! Whoever saves a document becomes the principal the alert runs as. So the saver must be able to read the saved query
 //! at every save, also when the alert already read it.
@@ -34,16 +35,16 @@ use uuid::Uuid;
 use crate::alert::Alert;
 use crate::alert_api::{
     AlertEvaluation, AlertObject, CREATE_ALERT, CreateAlert, DELETE_ALERT, EVALUATE_ALERT,
-    GET_ALERT, LIST_ALERTS, LIST_EVALUATIONS, UPDATE_ALERT, UpdateAlert,
+    EXPORT_ALERT, GET_ALERT, LIST_ALERTS, LIST_EVALUATIONS, UPDATE_ALERT, UpdateAlert,
 };
 use crate::alert_store::{
     self, ALERT, AlertChange, AlertError, AlertRow, EvaluationRow, MAX_ENABLED, Saved,
 };
-use crate::api::ObjectPrivilege;
+use crate::api::{ObjectExport, ObjectPrivilege};
 use crate::evaluate::Evaluations;
 use crate::routes::{
-    Act, Dashboards, ListQuery, PageQuery, Readable, author, bad_field, creator, cut, internal,
-    object_body, on_row, page, recorded_as, refused, signed_in, workspace_of,
+    Act, Dashboards, ListQuery, PageQuery, Readable, author, bad_field, creator, cut, exported,
+    internal, object_body, on_row, page, recorded_as, refused, signed_in, workspace_of,
 };
 use crate::store::{Author, Kind, ListFilter};
 
@@ -362,6 +363,19 @@ impl Dashboards {
         Ok((ETag(row.version), ApiJson(object_of(row, privileges)?)).into_response())
     }
 
+    async fn export_alert(
+        &self,
+        caller: &Caller,
+        ws: Uuid,
+        text: &str,
+    ) -> Result<ObjectExport, ApiError> {
+        let id = self.readable_alert(caller, ws, text).await?.id;
+        let mut tx = self.begin(caller, ws).await?;
+        let row = Self::alert_row(&mut tx, (caller.org_id, ws), id, text).await?;
+        tx.rollback().await.map_err(store_error)?;
+        exported(ALERT, &row.name, &row.document)
+    }
+
     async fn update_alert(
         &self,
         act: &Act<'_>,
@@ -505,7 +519,8 @@ where
             workspace_of(ws).map_err(HttpError)?,
         ))
     };
-    let (list, create, get, update, delete, evaluations) = (
+    let (list, create, get, export, update, delete, evaluations) = (
+        api.clone(),
         api.clone(),
         api.clone(),
         api.clone(),
@@ -548,6 +563,17 @@ where
             move |caller: SignedIn, Path((ws, id)): Path<(String, String)>| async move {
                 let (caller, ws) = at(caller, &ws)?;
                 get.get_alert(&caller, ws, &id).await.map_err(HttpError)
+            },
+        )?
+        .mount(
+            &EXPORT_ALERT,
+            move |caller: SignedIn, Path((ws, id)): Path<(String, String)>| async move {
+                let (caller, ws) = at(caller, &ws)?;
+                export
+                    .export_alert(&caller, ws, &id)
+                    .await
+                    .map(ApiJson)
+                    .map_err(HttpError)
             },
         )?
         .mount(

@@ -16,7 +16,9 @@ use axum::middleware::Next;
 use axum::response::Response;
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use krishiv_platform_http::openapi::{Answer, Doc, schema};
-use krishiv_platform_http::route::{Audit, Credential, Method, RouteEntry};
+use krishiv_platform_http::route::{
+    Audit, Credential, DEFAULT_SQL_STATEMENTS, Method, READ_POINTS, RouteEntry,
+};
 use krishiv_platform_http::{Caller, CallerClient, CallerService, CallerSession, HttpError};
 use krishiv_platform_types::events::{
     ActorKind, ProductEvent, SCHEMA_VERSION, Source, check, is_console_route,
@@ -71,6 +73,8 @@ pub static PRODUCT_EVENTS: RouteEntry = RouteEntry::new(
     },
     Audit::ReadNotRecorded,
 )
+// The console sends these by itself, so they cost what a read does and not what a change does.
+.cost(READ_POINTS, DEFAULT_SQL_STATEMENTS)
 .phase(2)
 .doc(Doc {
     operation_id: "send_product_events",

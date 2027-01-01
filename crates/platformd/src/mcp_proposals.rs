@@ -267,10 +267,8 @@ fn answer(row: &ProposalRow, id: &str, workspace: &str) -> ReadAnswer {
     for (key, value) in [
         ("proposal", json!(id)),
         ("state", state),
-        (
-            "url",
-            json!(format!("/workspaces/{workspace}/proposals/{id}")),
-        ),
+        // The console's page for the proposal; its `{ws}` takes the workspace's id or name.
+        ("url", json!(format!("/w/{workspace}/approvals/{id}"))),
         ("expires_at", json!(expires)),
     ] {
         result.insert(key.to_owned(), value);

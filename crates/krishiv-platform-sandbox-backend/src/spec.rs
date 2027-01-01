@@ -121,6 +121,24 @@ impl AllowedHost {
             port: None,
         }
     }
+
+    /// The host written as `text`: an exact name in lower case, with `:port` for one port over TLS. `None` for
+    /// anything else: a wildcard, an address, a scheme, a path.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let (name, port) = match text.split_once(':') {
+            Some((name, port)) => {
+                let digits = !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit());
+                let port = port.parse::<u16>().ok().filter(|p| digits && *p != 0)?;
+                (name, Some(port))
+            }
+            None => (text, None),
+        };
+        is_host_name(name).then(|| Self {
+            name: name.to_owned(),
+            port,
+        })
+    }
 }
 
 /// What a sandbox may reach outside its [in-cell endpoints](InCellEndpoint).
@@ -229,8 +247,11 @@ pub struct SandboxSpec {
     pub egress: Egress,
     /// What it may reach inside the cell. Empty with [`Egress::DenyAll`].
     pub in_cell_endpoints: Vec<InCellEndpoint>,
-    /// Who may open its data channel and port; nobody without one.
+    /// Who may open its data channel and port; nobody without one, but for `manager_files`.
     pub ingress_from: Option<IngressRole>,
+    /// Whether the sandbox manager opens the data channel of this [`Profile::Task`], to put the files its command reads
+    /// and to take the files it leaves. The port stays closed.
+    pub manager_files: bool,
     /// What the control channel opens with the first time.
     pub bootstrap: BootstrapCredential,
     /// How long it may be idle, in whole seconds. The manager enforces it.
@@ -281,6 +302,9 @@ pub enum SpecProblem {
     /// A session nobody may reach, or a task somebody may.
     #[error("a session names who reaches it and a task nobody")]
     Ingress,
+    /// A session whose data channel the manager opens: it is the ingress role's alone.
+    #[error("the manager moves files of a task only")]
+    ManagerFiles,
     /// An in-cell endpoint with port 0, or with the name of another one.
     #[error("the in-cell endpoint `{0}` has no port or is named twice")]
     Endpoint(String),
@@ -338,6 +362,9 @@ impl SandboxSpec {
         self.validate_limits()?;
         if self.ingress_from.is_some() != (self.profile == Profile::Session) {
             return Err(SpecProblem::Ingress);
+        }
+        if self.manager_files && self.profile != Profile::Task {
+            return Err(SpecProblem::ManagerFiles);
         }
         if self.local_user == Some(0) {
             return Err(SpecProblem::Root);
@@ -434,6 +461,7 @@ impl SandboxSpec {
             egress,
             in_cell_endpoints,
             ingress_from,
+            manager_files,
             bootstrap: _,
             idle_limit,
             hard_limit_at,
@@ -506,6 +534,10 @@ impl SandboxSpec {
         });
         h.bytes(&hard_limit_at.as_nanosecond().to_be_bytes());
         h.option(local_user.as_ref(), |h, uid| h.number(u64::from(*uid)));
+        // Only when it is set: the specs from before this field keep their hash.
+        if *manager_files {
+            h.text("manager_files");
+        }
         h.finish()
     }
 }
@@ -540,7 +572,7 @@ fn is_plain(path: &Path) -> bool {
 }
 
 /// A host name of the DNS in lower case: no wildcard, no address, no port.
-fn is_host_name(name: &str) -> bool {
+pub(crate) fn is_host_name(name: &str) -> bool {
     let label_ok = |label: &str| {
         (1..=63).contains(&label.len())
             && !label.starts_with('-')
@@ -673,6 +705,7 @@ mod tests {
                 port: 15002,
             }],
             ingress_from: Some(IngressRole::KernelRelay),
+            manager_files: false,
             bootstrap: BootstrapCredential::new("hidden-bootstrap".into()),
             idle_limit: Some(Duration::from_secs(3600)),
             hard_limit_at: Timestamp::UNIX_EPOCH,
@@ -693,6 +726,11 @@ mod tests {
     fn a_session_and_a_task_are_accepted() {
         assert_eq!(session().validate(), Ok(()));
         assert_eq!(task().validate(), Ok(()));
+        let with_files = SandboxSpec {
+            manager_files: true,
+            ..task()
+        };
+        assert_eq!(with_files.validate(), Ok(()));
         let alone = SandboxSpec {
             egress: Egress::DenyAll,
             in_cell_endpoints: Vec::new(),
@@ -706,6 +744,24 @@ mod tests {
             ..session()
         };
         assert_eq!(no_hosts.validate(), Ok(()));
+    }
+
+    /// What the setting's write takes, a sandbox takes too: a list that was stored never fails the task that reads it.
+    #[test]
+    fn a_stored_list_of_hosts_is_accepted() {
+        let longest = [["a"; 63].concat(), ["b"; 63].concat(), "example".into()].join(".");
+        let stored = serde_json::json!([
+            {"name": "pypi.org", "port": null},
+            {"name": "packages.example.com", "port": 1},
+            {"name": "packages.example.com", "port": 65535},
+            {"name": "localhost"},
+            {"name": longest},
+        ]);
+        let spec = AllowedHost::list(&stored).map(|hosts| SandboxSpec {
+            egress: Egress::Allowlist(hosts),
+            ..task()
+        });
+        assert_eq!(spec.map(|s| s.validate()), Ok(Ok(())));
     }
 
     #[test]
@@ -742,6 +798,7 @@ mod tests {
             ),
             (|s| s.egress = Egress::DenyAll, SpecProblem::DeniedEndpoints),
             (|s| s.ingress_from = None, SpecProblem::Ingress),
+            (|s| s.manager_files = true, SpecProblem::ManagerFiles),
             (|s| s.local_user = Some(0), SpecProblem::Root),
         ];
         for (change, problem) in cases {
@@ -803,6 +860,38 @@ mod tests {
         let mut twice = session();
         twice.mounts.push(twice.mounts[0].clone());
         assert!(matches!(twice.validate(), Err(SpecProblem::Mount(_))));
+    }
+
+    #[test]
+    fn a_host_is_written_as_its_name_and_perhaps_a_port() {
+        assert_eq!(
+            AllowedHost::parse("pypi.org"),
+            Some(AllowedHost::web("pypi.org"))
+        );
+        assert_eq!(
+            AllowedHost::parse("db.example:5432"),
+            Some(AllowedHost {
+                name: "db.example".to_owned(),
+                port: Some(5432),
+            })
+        );
+        for bad in [
+            "",
+            "*.pypi.org",
+            "PyPI.org",
+            "https://pypi.org",
+            "pypi.org/simple",
+            "pypi.org:",
+            "pypi.org:0",
+            "pypi.org:+443",
+            "pypi.org:65536",
+            "pypi.org:443:1",
+            "10.0.0.1",
+            "10.0.0.1:443",
+            "::1",
+        ] {
+            assert_eq!(AllowedHost::parse(bad), None, "{bad}");
+        }
     }
 
     #[test]
@@ -939,6 +1028,7 @@ mod tests {
             ("disk", |s| s.size.disk_bytes += 1),
             ("no command arguments", |s| s.command = Some(Vec::new())),
             ("command", |s| s.command = Some(vec!["ab".into()])),
+            ("manager files", |s| s.manager_files = true),
             ("command split", |s| {
                 s.command = Some(vec!["a".into(), "b".into()]);
             }),

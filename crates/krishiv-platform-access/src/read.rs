@@ -125,7 +125,64 @@ pub struct Read {
     pub stamp: Stamp,
 }
 
+/// Which children of one node a list needs to read ([`Read::children`]): never fewer than the caller sees, so a
+/// list that puts this in its SQL loses nothing, and at times more, so the decision is still made for each row.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Children {
+    /// Every child: a right on a node above reaches all of them.
+    All,
+    /// Only the children with one of these ids, and those `owner` owns.
+    Only {
+        /// The ids the caller holds a row on, itself or through a tag, sorted, each once.
+        ids: Vec<String>,
+        /// The caller; `None` for an agent, which sees nothing for owning it.
+        owner: Option<Uuid>,
+    },
+    /// No child: the caller is not active, or does not hold `USE` on every node above.
+    None,
+}
+
 impl Read {
+    /// Which children of kind `kind` under `parent` (a path from the workspace down) the subject can see. It asks
+    /// [`Read::decide`] about a child that has no owner and no row of its own: if that one is visible, so is every
+    /// other. If it is not, a child is visible only through what sits on the child itself.
+    ///
+    /// Only a read that holds every row of the subject ([`read_workspace`]) may be asked: one made for given paths
+    /// lacks the rows on children it was not given.
+    #[must_use]
+    pub fn children(&self, workspace: Uuid, parent: &[Node], kind: Kind) -> Children {
+        // No object has the empty id, so no row is on this node.
+        let bare = Node {
+            kind,
+            id: String::new(),
+            owner: None,
+        };
+        let path: Vec<Node> = parent.iter().cloned().chain([bare]).collect();
+        let decision = self.decide(workspace, &path, Verb::Use);
+        match decision.outcome {
+            Outcome::Allowed | Outcome::Denied => return Children::All,
+            Outcome::Inactive(_) => return Children::None,
+            Outcome::Hidden => {}
+        }
+        // The chain ends at the first node that lacks its link; only the child's own may be the one missing.
+        if decision.chain.len() != path.len() {
+            return Children::None;
+        }
+        let mut ids: Vec<String> = self
+            .rows
+            .iter()
+            .filter(|row| row.kind == kind)
+            .map(|row| row.id.clone())
+            .collect();
+        ids.sort_unstable();
+        ids.dedup();
+        Children::Only {
+            ids,
+            // What an agent owns gives it nothing (rule 8), so those rows are not read.
+            owner: (!self.subject.agent).then_some(self.subject.id),
+        }
+    }
+
     /// The decision of `verb` on `path`'s last node over this read.
     #[must_use]
     pub fn decide(&self, workspace: Uuid, path: &[Node], verb: Verb) -> Decision {
@@ -170,6 +227,7 @@ struct Row {
     org_admin: bool,
     live: bool,
     member: bool,
+    own_member: bool,
     role_words: Vec<String>,
     role_holders: Vec<Uuid>,
     types: Vec<String>,
@@ -267,13 +325,13 @@ pub async fn lock_permissions(tx: &mut TenantTx, workspace: Uuid) -> Result<(), 
 }
 
 /// Takes share locks in `tx` on what a decision reads about `principal` outside the workspace's permission row: its
-/// `principals` row and its `team_members` rows. Every writer of those (the organization role routes, which raise
-/// `principals.event_seq`; a state change; a team member's removal) takes a conflicting row lock, so none commits
-/// between a decision read after this lock and the end of `tx`, and one that committed before it is seen by that
-/// read. A route that decides then writes calls this with [`lock_permissions`], before [`decide_many_in`]. A team
-/// member added meanwhile is not held off: it only adds a right, so the decision at worst denies what a later one
-/// allows. The share lock also holds off the caller's own sign-in (`last_sign_in_at`) and profile `PATCH` for the
-/// length of the deciding transaction: a short wait, never a refusal.
+/// `principals` row, those of its teams, and its `team_members` rows. Every writer of those (the organization role
+/// routes, which raise `principals.event_seq`; a state change, a team's too; a team member's removal) takes a
+/// conflicting row lock, so none commits between a decision read after this lock and the end of `tx`, and one that
+/// committed before it is seen by that read. A route that decides then writes calls this with [`lock_permissions`],
+/// before [`decide_many_in`]. A team member added meanwhile is not held off: it only adds a right, so the decision at
+/// worst denies what a later one allows. The share lock also holds off the caller's own sign-in (`last_sign_in_at`)
+/// and profile `PATCH` for the length of the deciding transaction: a short wait, never a refusal.
 ///
 /// # Errors
 /// The database refused the read.
@@ -283,6 +341,15 @@ pub async fn lock_principal(tx: &mut TenantTx, principal: Uuid) -> Result<(), St
         .execute(&mut **tx)
         .await
         .map_err(StoreError::Database)?;
+    // The teams before the memberships, as a team's delete takes them.
+    sqlx::query(
+        "SELECT 1 FROM principals WHERE id IN (SELECT team_id FROM team_members WHERE principal_id = $1) \
+         ORDER BY id FOR SHARE",
+    )
+    .bind(principal)
+    .execute(&mut **tx)
+    .await
+    .map_err(StoreError::Database)?;
     sqlx::query("SELECT 1 FROM team_members WHERE principal_id = $1 FOR SHARE")
         .bind(principal)
         .execute(&mut **tx)
@@ -359,8 +426,9 @@ async fn read_rows(
     let row: Row = sqlx::query_as(concat!(
         "WITH holders AS ( \
            SELECT $1::uuid AS id \
-           UNION ALL SELECT team_id FROM team_members WHERE principal_id = $1 \
+           UNION ALL SELECT team_id FROM active_teams_of($1) \
          ), \
+         memberships AS (SELECT member_id FROM workspace_memberships_of($2, $1)), \
          roles AS ( \
            SELECT role, principal_id FROM role_bindings \
            WHERE workspace_id = $2 AND principal_id IN (SELECT id FROM holders) \
@@ -382,12 +450,13 @@ async fn read_rows(
          SELECT \
            (SELECT state FROM principals WHERE id = $1) AS state, \
            (SELECT kind FROM principals WHERE id = $1) AS kind, \
-           coalesce((SELECT array_agg(team_id ORDER BY team_id) FROM team_members WHERE principal_id = $1), '{}') \
+           coalesce((SELECT array_agg(team_id ORDER BY team_id) FROM active_teams_of($1)), '{}') \
              AS teams, \
            EXISTS (SELECT 1 FROM org_role_bindings WHERE principal_id = $1 AND role = 'org_admin') \
              AS org_admin, \
            EXISTS (SELECT 1 FROM workspaces WHERE id = $2 AND deleted_at IS NULL) AS live, \
-           EXISTS (SELECT 1 FROM workspace_members WHERE workspace_id = $2 AND principal_id = $1) AS member, \
+           EXISTS (SELECT 1 FROM memberships) AS member, \
+           EXISTS (SELECT 1 FROM memberships WHERE member_id = $1) AS own_member, \
            coalesce((SELECT array_agg(role ORDER BY role, principal_id) FROM roles), '{}') AS role_words, \
            coalesce((SELECT array_agg(principal_id ORDER BY role, principal_id) FROM roles), '{}') AS role_holders, \
            coalesce((SELECT array_agg(object_type ORDER BY id, assignment) FROM rows), '{}') AS types, \
@@ -417,6 +486,7 @@ async fn read_rows(
         org_admin,
         live,
         member,
+        own_member,
         role_words,
         role_holders,
         types,
@@ -484,6 +554,7 @@ async fn read_rows(
             teams,
             org_admin,
             member,
+            own_member,
             roles,
             agent,
             person,

@@ -1,0 +1,1 @@
+- Changed: the platform's outbound HTTP client, which also carries the collector's posts to the installation's own ingest address, uses TLS 1.3 only. Its connections to OIDC identity providers and S3-compatible object stores still accept TLS 1.2, since a customer's own may have nothing newer. Database connections and the channel to the engine are not changed.

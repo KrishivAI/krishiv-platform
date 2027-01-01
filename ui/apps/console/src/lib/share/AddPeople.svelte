@@ -6,10 +6,12 @@
   import { resolve } from "$app/paths";
   import { createMutation, createQuery } from "@tanstack/svelte-query";
   import { untrack } from "svelte";
-  import { kindWord, PICKER_LIMIT } from "#lib/access/model.ts";
+  import { kindWord } from "#lib/access/members.ts";
+  import { PICKER_LIMIT } from "#lib/access/model.ts";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import type { components } from "#lib/api/schema.gen.ts";
   import * as m from "#lib/i18n/gen/share.ts";
+  import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { rememberShareLevel, shareLevel } from "#lib/prefs.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -56,7 +58,8 @@
   }));
   const found = $derived(debounced === "" ? [] : (search.data ?? []));
   const choices = $derived([...picked.filter((p) => !found.some((f) => f.id === p.id)), ...found]);
-  const caps = createQuery(() => capabilitiesQuery(ws));
+  // No second try of a failed read from here: the page below may wait for the same report (AreaHead.svelte).
+  const caps = createQuery(() => ({ ...capabilitiesQuery(ws), retryOnMount: false }));
 
   const levels = $derived(levelsOf(kind));
   const agents = $derived(picked.some((p) => p.kind === "agent"));
@@ -67,6 +70,9 @@
     const want = wanted ?? (levels.includes("view") ? "view" : levels[0]);
     return want !== undefined && allowed.includes(want) ? want : allowed.at(-1);
   });
+
+  /** Who gets it, named before anything is shared. */
+  const pickedNames = $derived(new Intl.ListFormat(locale()).format(picked.map((p) => p.name)));
 
   function pick(choice: Choice, on: boolean) {
     missing = "";
@@ -130,7 +136,7 @@
     <ErrorState error={search.error} onRetry={() => search.refetch()} />
   {/if}
   <p class="muted" role="status">
-    {#if debounced !== "" && search.isSuccess && found.length === 0}{m.addNone({ ws })}
+    {#if debounced !== "" && search.isSuccess && found.length === 0}{m.addNone()}
     {:else if found.length >= PICKER_LIMIT}{m.addMore()}
     {:else}{said}{/if}
   </p>
@@ -173,7 +179,7 @@
         </select><Icon name="cd" small />
       </span>
       <p class="help" id="{id}-ld">
-        {level === undefined ? m.addAgentNone() : levelText(kind, level)}
+        {level === undefined ? m.addAgentNone() : m.addGets({ names: pickedNames, what: levelText(kind, level) })}
         {#if agents && level !== undefined}{m.addAgent()}{/if}
       </p>
     </div>

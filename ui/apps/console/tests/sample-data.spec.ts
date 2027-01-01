@@ -2,16 +2,17 @@
 // Copyright 2026 Krishiv AI
 // Home's sample data (J6): the button installs it (the person's click; one Idempotency-Key), the page follows the
 // operation, and a refused, failed or unreadable install says which it was and can be started again.
-import { expect, test, type Page } from "@playwright/test";
-import { CATALOGS, stubApi, WORKSPACE } from "./stubs";
+import { expect, test, type Page, type Route } from "@playwright/test";
+import { FIRST_DAY } from "./home-stubs";
+import { CAPABILITIES, CATALOGS, stubApi, WORKSPACE } from "./stubs";
 
-test("Home offers the sample data and the SQL editor", async ({ page }) => {
-  const stubs = await stubApi(page);
+test("Home without a table offers the sample data and the SQL editor", async ({ page }) => {
+  const stubs = await stubApi(page, FIRST_DAY);
   await page.goto("/w/acme");
   await stubs.idle();
   await expect(page).toHaveURL(/\/w\/acme$/);
-  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "SQL editor" })).toHaveAttribute("href", "/w/acme/sql");
+  await expect(page.getByRole("button", { name: "Use sample data" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Write a query" })).toHaveAttribute("href", "/w/acme/sql");
 });
 
 const LOADED = {
@@ -22,35 +23,48 @@ const LOADED = {
 };
 const API = `/api/v1/w/${WORKSPACE.id}`;
 
-test("sample data loaded before is said at once, with its query and no button", async ({ page }) => {
-  const found = { items: [{ id: "tbl_lineitem", kind: "table", full_name: "samples.tpch.lineitem" }] };
+test("sample data loaded before is data like any other: no first day, and no button", async ({ page }) => {
   const stubs = await stubApi(page, {
+    ...FIRST_DAY,
     [`GET ${API}/catalogs`]: { json: LOADED },
-    [`GET ${API}/lookup`]: { json: found },
+    [`GET ${API}/catalogs/cat_sample/schemas`]: { json: { items: [{ id: "sch_tpch", name: "tpch" }] } },
+    [`GET ${API}/schemas/sch_tpch/objects`]: { json: { items: [{ id: "tbl_1", name: "lineitem", kind: "table" }] } },
   });
   await page.goto("/w/acme");
-  await expect(page.getByRole("status").filter({ hasText: "already loaded" })).toBeVisible();
+  await expect(page.getByText("Nothing needs you, and nothing is running.")).toBeVisible();
   await stubs.idle();
-  await expect(page.getByRole("main")).toContainText("FROM samples.tpch.lineitem");
-  await expect(page.getByRole("button", { name: /Load sample data|Load again/ })).toHaveCount(0);
-  const asked = stubs.sent.filter((s) => s.path === `${API}/lookup`);
-  expect(asked.map((s) => new URL(s.request.url()).searchParams.get("name"))).toEqual(["samples.tpch.lineitem"]);
+  await expect(page.getByRole("button", { name: /Use sample data|Load again/ })).toHaveCount(0);
+  await expect(page.getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
+});
+
+const MAY_NOT_LOAD = {
+  [`GET ${API}/me/capabilities`]: { json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, catalog: [] } } },
+};
+
+test("without the right to create a catalog Home says who can load the sample, with no button", async ({ page }) => {
+  const stubs = await stubApi(page, { ...FIRST_DAY, ...MAY_NOT_LOAD });
+  await page.goto("/w/acme");
+  await expect(page.getByText("Loading the sample data needs the right to create a catalog.")).toBeVisible();
+  await stubs.idle();
+  await expect(page.getByRole("button", { name: "Use sample data" })).toHaveCount(0);
 });
 
 test("a samples catalog without the sample's tables still has the offer", async ({ page }) => {
   await stubApi(page, {
+    ...FIRST_DAY,
     [`GET ${API}/catalogs`]: { json: LOADED },
+    [`GET ${API}/catalogs/cat_sample/schemas`]: { json: { items: [] } },
     [`GET ${API}/lookup`]: { status: 404, json: { error: { code: "not_found", message: "x", support_id: "s" } } },
   });
   await page.goto("/w/acme");
-  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use sample data" })).toBeVisible();
   await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
 test("without a samples catalog of its own the workspace is offered it, and no name is looked up", async ({ page }) => {
-  const stubs = await stubApi(page);
+  const stubs = await stubApi(page, FIRST_DAY);
   await page.goto("/w/acme");
-  await expect(page.getByRole("button", { name: "Load sample data" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Use sample data" })).toBeVisible();
   await stubs.idle();
   expect(stubs.sent.filter((s) => s.path === `${API}/lookup`)).toHaveLength(0);
 });
@@ -63,6 +77,7 @@ async function sampleOnly(
   held: Promise<void> = Promise.resolve(),
 ) {
   const stubs = await stubApi(page, {
+    ...FIRST_DAY,
     [`POST /api/v1/w/${WORKSPACE.id}/samples:install`]: post,
   });
   let reads = 0;
@@ -74,7 +89,7 @@ async function sampleOnly(
     return route.fulfill({ status: state ? 200 : 404, json });
   });
   await page.goto("/w/acme");
-  await page.getByRole("button", { name: "Load sample data" }).click();
+  await page.getByRole("button", { name: "Use sample data" }).click();
   return stubs;
 }
 
@@ -93,26 +108,33 @@ test("the button loads the sample data once and follows its operation", async ({
   const states = [op("running"), op("succeeded")];
   const stubs = await sampleOnly(page, { status: 202, json: op("running") }, states, held);
   await expect(page.getByRole("status").filter({ hasText: "Loading the sample data" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Load sample data" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Use sample data" })).toBeHidden();
   release();
   await expect(page.getByRole("status").filter({ hasText: "Sample data loaded" })).toBeVisible({ timeout: 10_000 });
-  await expect(page.getByRole("main")).toContainText("FROM samples.tpch.lineitem");
+  const query = page.getByRole("region", { name: "Run the sample query in the SQL editor:" });
+  await expect(query).toContainText("FROM samples.tpch.lineitem");
+  await query.focus();
+  await expect(query).toBeFocused();
   await expect(page.getByRole("link", { name: "SQL editor" })).toHaveAttribute("href", "/w/acme/sql");
   const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/samples:install"));
   expect(posts).toHaveLength(1);
   expect(posts[0]?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
 });
 
-test("Home opened again after an install says the data is loaded, without the button in between", async ({ page }) => {
+test("Home opened again after an install does not offer the sample again", async ({ page }) => {
   await sampleOnly(page, { status: 202, json: op("running") }, [op("succeeded")]);
   await expect(page.getByRole("status").filter({ hasText: "Sample data loaded" })).toBeVisible();
   await page.getByRole("main").getByRole("link", { name: "SQL editor" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/sql/);
-  // The new visit's own look at the catalog gets no answer: what is shown comes from the install.
-  await page.route(`**${API}/catalogs?*`, () => {});
+  // The catalog holds the sample now, so this is no first day any more.
+  const items = (list: object[]) => (route: Route) => route.fulfill({ json: { items: list } });
+  await page.route(`**${API}/catalogs?*`, items([{ id: "cat_s", name: "samples", kind: "managed" }]));
+  await page.route(`**${API}/catalogs/cat_s/schemas?*`, items([{ id: "sch_t", name: "tpch" }]));
+  await page.route(`**${API}/schemas/sch_t/objects?*`, items([{ id: "obj_l", name: "lineitem", kind: "table" }]));
   await page.goBack();
-  await expect(page.getByRole("status").filter({ hasText: "already loaded" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Load sample data" })).toHaveCount(0);
+  await expect(page.getByText("Nothing needs you, and nothing is running.")).toBeVisible();
+  await expect(page.getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Use sample data" })).toHaveCount(0);
 });
 
 test("sample data that is there already is not an error", async ({ page }) => {
@@ -143,8 +165,17 @@ test("an install whose operation cannot be read is not called failed", async ({ 
   await expect(page.getByRole("status").filter({ hasText: "Sample data loaded" })).toBeVisible();
 });
 
+test("an install that ended in a state not known here is neither running nor failed", async ({ page }) => {
+  const over = { ...op("superseded"), finished_at: "2026-12-02T10:01:00Z" };
+  await sampleOnly(page, { status: 202, json: op("running") }, [over]);
+  await expect(page.getByRole("alert")).toContainText("The loading ended, but it is not known");
+  await expect(page.getByRole("main")).not.toContainText("It may still be running");
+  await expect(page.getByRole("main")).not.toContainText("Loading the sample data failed");
+  await expect(page.getByRole("button", { name: "Load again" })).toBeVisible();
+});
+
 test("a refused sample install shows the API's error and support id, and keeps Load again", async ({ page }) => {
-  await stubApi(page);
+  await stubApi(page, FIRST_DAY);
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/samples:install", (route) =>
     route.fulfill({
       status: 403,
@@ -159,7 +190,7 @@ test("a refused sample install shows the API's error and support id, and keeps L
     }),
   );
   await page.goto("/w/acme");
-  await page.getByRole("button", { name: "Load sample data" }).click();
+  await page.getByRole("button", { name: "Use sample data" }).click();
   const alert = page.getByRole("alert");
   await expect(alert).toContainText("Loading the sample data failed.");
   await expect(alert).toContainText("Installing the sample needs the catalog's create right.");

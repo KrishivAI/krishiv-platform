@@ -1,10 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Copyright 2026 Krishiv AI
-# Weekly cargo-fuzz over the parsers that read untrusted input in sign-in and the catalog (`fuzz/fuzz_targets/`),
-# never on a pull request. Access control has no parser of its own beyond the request JSON; the mutation run covers
-# it. A crash fails its job and opens one issue per target. This repository is public and these are sign-in and catalog
-# parsers, so a crashing input is never made public (SECURITY.md): the fuzzer's output stays on the runner, no
-# artifact is uploaded, and a maintainer reproduces it locally with `cargo fuzz run <target>`.
+# Weekly cargo-fuzz over the parsers that read untrusted input in sign-in, the catalog and job definitions
+# (`fuzz/fuzz_targets/`), never on a pull request. Access control has no parser of its own beyond the request JSON; the
+# mutation run covers it. A crash fails its job and opens one issue per target. This repository is public, so a
+# crashing input is never made public (SECURITY.md): the fuzzer's output stays on the runner, no artifact is
+# uploaded, and a maintainer reproduces it locally with `cargo fuzz run <target>`.
 name: fuzz-weekly
 
 on:
@@ -36,7 +36,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [identity_jose, identity_text, catalog_text, catalog_avro, catalog_update]
+        target: [identity_jose, identity_text, catalog_text, catalog_avro, catalog_update, jobs_condition]
     env:
       TARGET: ${{ matrix.target }}
     steps:

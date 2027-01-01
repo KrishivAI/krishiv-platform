@@ -286,6 +286,7 @@ async fn one_at_a_time_for_an_alert_and_four_for_a_workspace() -> TestResult {
         held.push(on(&f, &app, name, "HOLD", json!({})).await?);
     }
     let fifth = few(&f, &app).await?;
+    let before = records(&f).await?.len();
 
     let post = |uri: &str| Request::post(format!("{uri}:evaluate")).body(Body::empty());
     let first = tokio::spawn(app.clone().oneshot(post(&held[0])?));
@@ -310,6 +311,8 @@ async fn one_at_a_time_for_an_alert_and_four_for_a_workspace() -> TestResult {
     let full = evaluate(&app, &fifth).await?;
     assert_eq!(full.status, StatusCode::TOO_MANY_REQUESTS, "{}", full.body);
     assert_eq!(full.class(), LIMIT);
+    // Four evaluations run and none has ended: a refusal of the limits leaves no record, however often it is asked for.
+    assert_eq!(records(&f).await?.len(), before);
 
     f.reads.gate.add_permits(4);
     for one in rest {

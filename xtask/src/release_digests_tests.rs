@@ -72,7 +72,7 @@ fn scans_on_vps2_or_without_a_runner_are_refused() {
 #[test]
 fn a_scan_job_pinned_to_vps2_is_refused_but_report_may() {
     let text = read(".github/workflows/security-scans.yml").replacen(
-        "runs-on: ${{ fromJSON(inputs.runner || '[\"self-hosted\",\"vps2\"]') }}",
+        "runs-on: ${{ fromJSON(inputs.runner || '\"ubuntu-latest\"') }}",
         "runs-on: [self-hosted, vps2]",
         1,
     );

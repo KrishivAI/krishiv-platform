@@ -6,7 +6,7 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page, type Request } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { ME, NOW, OBJECT_ORDER, stubApi, WS_MEMBERS, type Overrides } from "./stubs";
+import { ME, NOW, OBJECT_ORDER, stubApi, WORKSPACE, WORKSPACES, WS_MEMBERS, type Overrides } from "./stubs";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
 const PAGE = "/w/acme/catalog/main/sales/order";
@@ -93,8 +93,8 @@ async function open(
   await page.route(
     (url) => url.pathname === `${W}/access:explain`,
     async (route, request) => {
-      const { object } = request.postDataJSON() as { object: string };
-      await route.fulfill({ json: { allowed: manages(object), chain: [] } });
+      const { object, verb } = request.postDataJSON() as { object: string; verb: string };
+      await route.fulfill({ json: { allowed: verb === "READ" || manages(object), chain: [] } });
     },
   );
   await page.route(
@@ -123,8 +123,9 @@ test("Share is there for whoever manages the object and opens the dialog; Copy l
   page,
 }) => {
   await open(page, {}, { query: "" });
-  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
-  await page.getByRole("button", { name: "Share", exact: true }).click();
+  await page.getByRole("button", { name: "More actions: main.sales.order" }).click();
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await page.getByRole("menuitem", { name: "Share", exact: true }).click();
   await expect(dialog(page)).toBeVisible();
   await expect(page).toHaveURL(/\?share=1$/);
   await expect(dialog(page).getByText("Omar Haddad")).toBeVisible();
@@ -132,13 +133,14 @@ test("Share is there for whoever manages the object and opens the dialog; Copy l
   await page.keyboard.press("Escape");
   await expect(dialog(page)).toBeHidden();
   await expect(page).toHaveURL(new RegExp(`${PAGE}$`));
-  await expect(page.getByRole("button", { name: "Share", exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "More actions: main.sales.order" })).toBeFocused();
 });
 
-test("without MANAGE there is no Share button, also with ?share=1 in the address", async ({ page }) => {
+test("without MANAGE there is no Share, also with ?share=1 in the address", async ({ page }) => {
   await open(page, {}, { manages: () => false });
-  await expect(page.getByRole("button", { name: "Copy link" })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "More actions: main.sales.order" }).click();
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Share", exact: true })).toHaveCount(0);
   await expect(dialog(page)).toHaveCount(0);
 });
 
@@ -148,7 +150,7 @@ test("several people are added at once; the one that fails stays picked and is n
     { [TABLE]: view(ENG) },
     { refuse: (_, change) => change.grantee === ANALYTICS.id },
   );
-  const search = dialog(page).getByRole("searchbox", { name: "Person, team, service principal or agent" });
+  const search = dialog(page).getByRole("searchbox", { name: "Person, team, service account or agent" });
   await dialog(page).getByRole("button", { name: "Share", exact: true }).click();
   await expect(dialog(page).getByText("Choose who to share with.")).toBeVisible();
   await search.fill("data");
@@ -163,6 +165,10 @@ test("several people are added at once; the one that fails stays picked and is n
     .check();
   await expect(dialog(page).getByRole("checkbox", { name: /^Asha Rao/ })).toBeChecked();
   const access = dialog(page).getByRole("combobox", { name: "Access", exact: true });
+  // Who gets what is said before it is shared.
+  await expect(access).toHaveAccessibleDescription(
+    "What Asha Rao and analytics will get: Open and read, including the last results.",
+  );
   await expect(access).toHaveValue("view");
   await access.selectOption("edit");
   await dialog(page).getByRole("button", { name: "Share", exact: true }).click();
@@ -259,9 +265,11 @@ test("one's own Can manage goes only after asking", async ({ page }) => {
   await ask.getByRole("button", { name: "Change my access" }).click();
   // Sharing went with it: the dialog and its button leave, and the address and the focus are as after a close.
   await expect(dialog(page)).toBeHidden();
-  await expect(page.getByRole("button", { name: "Share", exact: true })).toHaveCount(0);
   await expect(page).toHaveURL(new RegExp(`${PAGE}$`));
-  await expect(page.getByRole("button", { name: "Copy link" })).toBeFocused();
+  await expect(page.getByRole("button", { name: "More actions: main.sales.order" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("menuitem", { name: "Copy link" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Share", exact: true })).toHaveCount(0);
   expect(writes.map((w) => w.method)).toEqual(["POST", "DELETE"]);
 });
 
@@ -319,6 +327,39 @@ test("Copy link leaves the open dialog out of the address, and shows it without 
   await dialog(page).getByRole("button", { name: "Copy link" }).click();
   await expect(dialog(page).getByLabel("The link could not be copied.")).toHaveValue(/\/order\?kind=table$/);
 });
+
+test("Copy link in the page's menu shows the address where the browser has no clipboard", async ({ page }) => {
+  await open(page, {}, { query: "?kind=table" });
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }));
+  await page.getByRole("button", { name: /^More actions/ }).click();
+  await page.getByRole("menuitem", { name: "Copy link" }).click();
+  await expect(page.getByRole("main").getByLabel("The link could not be copied.")).toHaveValue(/\/order\?kind=table$/);
+});
+
+test("Copy name says it when the browser has no clipboard", async ({ page }) => {
+  await open(page, {}, { query: "?kind=table" });
+  await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }));
+  await page.getByRole("button", { name: /^More actions/ }).click();
+  await page.getByRole("menuitem", { name: "Copy name" }).click();
+  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
+    "Copying did not work. Select the name and copy it.",
+  );
+});
+
+for (const [several, words] of [
+  [false, "from the workspace"],
+  [true, "from acme"],
+] as const) {
+  test(`access given on the workspace is ${words} with ${several ? "two workspaces" : "one"}`, async ({ page }) => {
+    const items = several ? WORKSPACES.items : [WORKSPACE];
+    await open(
+      page,
+      { [TABLE]: [row(ENG, "READ", { inherited_from: `workspace/${WORKSPACE.id}` })] },
+      { overrides: { "GET /api/v1/org/workspaces": { json: { items } } } },
+    );
+    await expect(dialog(page).getByText(words)).toBeVisible();
+  });
+}
 
 test("the dialog passes axe and fits a phone", async ({ page }) => {
   await open(page, {
@@ -401,6 +442,20 @@ test("Shared by me filters by kind and names who has it", async ({ page }) => {
   expect(asked(stubs)).toEqual(["?direction=by_me", "?direction=by_me&kind=volume"]);
 });
 
+test("on a phone a share is two lines, and the kind filter opens with one button", async ({ page }) => {
+  await page.setViewportSize({ width: 360, height: 800 });
+  await list(page, "by", { json: { items: [given("g1", TABLE, "main.sales.order", "READ", ASHA)] } }, "?kind=table");
+  const row = page.getByRole("region", { name: "Shared by me" }).locator("tbody tr");
+  await expect(row).toContainText("data-eng");
+  expect((await row.boundingBox())?.height).toBeLessThan(90);
+  const kind = page.getByRole("combobox", { name: "Kind" });
+  await expect(kind).toBeHidden();
+  await page.getByRole("button", { name: "Filters (1)" }).click();
+  await expect(kind).toHaveValue("table");
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(360);
+  expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+});
+
 test("a list in parts says so of an access without a level; a share that ends leaves the list", async ({ page }) => {
   const soon = new Date(Date.parse(NOW) + 5 * 60_000).toISOString();
   await list(page, "with", {
@@ -417,6 +472,26 @@ test("a list in parts says so of an access without a level; a share that ends le
   await page.clock.fastForward("06:00");
   await expect(page.getByRole("row", { name: "main.sales.order" })).toHaveCount(0);
   await expect(page.getByRole("row", { name: "main.sales.refund" })).toBeVisible();
+});
+
+test("the shared lists are tabs of one page, with its help and the way back to Files", async ({ page }) => {
+  await list(page, "with", { json: { items: [] } });
+  await expect(page.getByRole("heading", { level: 1, name: "Shared", exact: true })).toBeVisible();
+  const withMe = page.getByRole("link", { name: "Shared with me" });
+  const byMe = page.getByRole("link", { name: "Shared by me" });
+  await expect(withMe).toHaveAttribute("aria-current", "page");
+  await expect(byMe).not.toHaveAttribute("aria-current");
+  await byMe.click();
+  await expect(page).toHaveURL(/\/files\/shared-by-me$/);
+  await expect(byMe).toHaveAttribute("aria-current", "page");
+  await expect(withMe).not.toHaveAttribute("aria-current");
+  await expect(page).toHaveTitle(/^Shared by me/);
+  await page.getByRole("button", { name: "Help: Shared" }).click();
+  await expect(page.getByText("Everything in this workspace that you shared")).toBeVisible();
+  await expect(page.getByRole("main").getByRole("link", { name: "Files", exact: true })).toHaveAttribute(
+    "href",
+    "/w/acme/files",
+  );
 });
 
 test("an empty list says what will be there", async ({ page }) => {

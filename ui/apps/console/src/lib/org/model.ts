@@ -19,8 +19,8 @@ export const WORKSPACE_EVENTS = [
   "workspace.restored",
 ] as const;
 
-// `workspace` is the subject type of `workspace.*`, so the organization's stream refreshes both reads. The switcher's
-// list (`keys.workspaces()`) is another key: a rename here refreshes it itself.
+// `workspace` is the subject type of `workspace.*`, so the organization's stream refreshes both reads. The
+// console's own list (`keys.workspaces()`) is another key: a rename here refreshes it itself.
 /** Every workspace read of the Admin area. */
 export const workspaceAll = () => [...keys.org(), "workspace"] as const;
 

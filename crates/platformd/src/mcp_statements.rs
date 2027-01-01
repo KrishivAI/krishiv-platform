@@ -25,22 +25,27 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
+use krishiv_platform_api::onboarding::announce;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::statement_api::{
-    McpRefused, McpStatement, RunDecision, StatementApi, StatementEngine, TYPE_NOT_SHOWN,
-    run_read_only,
+    McpRefused, McpStatement, ReadFor, RunDecision, StatementApi, StatementEngine, TYPE_NOT_SHOWN,
+    is_one_query, run_read_only,
 };
 use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE};
-use krishiv_platform_mcp::StatementRequest;
 use krishiv_platform_mcp::errors::{
-    compute_starting, read_only_unavailable, statement_not_allowed,
+    compute_starting, invalid_argument, read_only_unavailable, statement_not_allowed,
 };
 use krishiv_platform_mcp::internal::{
     AUDIT_ACTION, BackendFuture, ComputeRef, McpTokenRows, StatementAudit, StatementBackends,
     StatementCaps, StatementComputes, StatementOutcome, StatementRecord, StatementRows, no_compute,
 };
+use krishiv_platform_mcp::{
+    ActivityRequest, ActivityWritten, McpActivity, StatementForm, StatementRequest,
+};
 use krishiv_platform_store::Store;
+use krishiv_platform_store::onboarding::{PersonStep, turns_done};
+use krishiv_platform_store::records::activity::write_activity;
 use krishiv_platform_store::records::audit::{
     ActorKind, AuditRecord, Client, Object, Outcome, Party, PrincipalKind as AuditKind,
     RecordTable, write_record,
@@ -51,6 +56,8 @@ use krishiv_platform_types::{
     ApiError, ErrorCode, OrgId, PersonId, PlatformId, PrincipalKind, PrincipalRef,
     ServicePrincipalId, WorkspaceId,
 };
+use serde::Deserialize as _;
+use serde_json::Value;
 use uuid::Uuid;
 
 use crate::statement_access::DecisionStatements;
@@ -63,6 +70,71 @@ pub fn backends(store: &Store, engine: Arc<dyn StatementEngine>) -> StatementBac
         Arc::new(StoreComputes::new(store.clone(), engine)),
         Arc::new(StoreAudit::new(store.clone(), Arc::new(SystemClock))),
     )
+    .with_activity(Arc::new(StoreActivity(store.clone())))
+}
+
+/// [`McpActivity`] over `agent_activity`.
+struct StoreActivity(Store);
+
+impl McpActivity for StoreActivity {
+    fn write<'a>(&'a self, request: &'a ActivityRequest) -> BackendFuture<'a, ActivityWritten> {
+        Box::pin(async move {
+            let (Some(org), Some(ws)) = (
+                uuid_of::<OrgId>(&request.org_id),
+                uuid_of::<WorkspaceId>(&request.workspace_id),
+            ) else {
+                return Err(ApiError::unprocessable(
+                    "`org_id` or `workspace_id` is not an id.",
+                ));
+            };
+            let rows = Value::Array(request.rows.clone());
+            let mut ids = Vec::with_capacity(request.rows.len());
+            let mut kinds = Vec::with_capacity(request.rows.len());
+            for row in &request.rows {
+                let principal = row
+                    .get("principal")
+                    .and_then(|p| PrincipalRef::deserialize(p).ok());
+                // An agent holds no statement, so `principal_row` leaves it out, but its calls are recorded.
+                let found = principal.as_ref().and_then(|p| match p.kind {
+                    PrincipalKind::Agent => {
+                        let id = p.id.parse::<ServicePrincipalId>().ok()?;
+                        Some((id.as_uuid(), "agent"))
+                    }
+                    _ => principal_row(p).map(|(id, kind, _, _)| (id, kind)),
+                });
+                let Some((id, kind)) = found else {
+                    return Err(ApiError::unprocessable("A row has no principal."));
+                };
+                ids.push(id);
+                kinds.push(kind);
+            }
+            let mut tx = self.0.workspace(org, ws).await.map_err(store_failed)?;
+            // The role serves every workspace, so what ties a row to this one is checked here: the workspace is
+            // the organization's (the table's foreign key) and each principal is too. A principal who has since
+            // lost access keeps its row in `principals`, so a late delivery still lands.
+            let strangers: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM unnest($2::uuid[], $3::text[]) AS r(id, kind) \
+                 WHERE NOT EXISTS (SELECT 1 FROM principals p \
+                   WHERE p.org_id = $1 AND p.id = r.id AND p.kind = r.kind)",
+            )
+            .bind(org)
+            .bind(&ids)
+            .bind(&kinds)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(store_failed)?;
+            if strangers > 0 {
+                return Err(ApiError::unprocessable(
+                    "A row's principal is not the organization's.",
+                ));
+            }
+            let written = write_activity(&mut tx, org, ws, &rows)
+                .await
+                .map_err(|e| activity_failed(e, &request.rows, Timestamp::now()))?;
+            tx.commit().await.map_err(store_failed)?;
+            Ok(ActivityWritten { written })
+        })
+    }
 }
 
 /// An organization or workspace id as the role names it: prefixed (`org_…`, `ws_…`) or a bare UUID.
@@ -112,6 +184,53 @@ fn store_failed(e: impl Into<krishiv_platform_store::StoreError>) -> ApiError {
         "The platform's store could not be read.",
     )
     .with_cause(krishiv_platform_api::store_cause(&e.into()))
+}
+
+/// `records_partition_ensure()` makes the days from 8 before today on, so a day that ended this long ago and has no
+/// partition (its retention dropped it) never gets one again.
+const NEVER_MADE_AGAIN: SignedDuration = SignedDuration::from_hours(9 * 24);
+
+/// [`write_failed`] for activity rows: a missing day partition is `422` too when one of `rows` is so old that the day is
+/// never made again. The spool then sends the rows one at a time and sets aside only those the table refuses.
+fn activity_failed(
+    e: krishiv_platform_store::StoreError,
+    rows: &[Value],
+    now: Timestamp,
+) -> ApiError {
+    // PostgreSQL answers a missing partition as a `check_violation` that names no constraint.
+    if let krishiv_platform_store::StoreError::Database(sqlx::Error::Database(db)) = &e
+        && db.code().as_deref() == Some("23514")
+        && db.constraint().is_none()
+        && rows.iter().any(|row| never_gets_a_partition(row, now))
+    {
+        return ApiError::unprocessable("A row is older than the records kept.")
+            .with_cause(krishiv_platform_api::store_cause(&e));
+    }
+    write_failed(e)
+}
+
+/// Whether `row`'s `event_time` is at least [`NEVER_MADE_AGAIN`] before `now`.
+fn never_gets_a_partition(row: &Value, now: Timestamp) -> bool {
+    row.get("event_time")
+        .and_then(Value::as_str)
+        .and_then(|text| text.parse::<Timestamp>().ok())
+        .is_some_and(|time| now.duration_since(time) >= NEVER_MADE_AGAIN)
+}
+
+/// A batch the table will never take (it breaks a constraint or holds a value of the wrong shape) is `422`, which
+/// the role's spool sets aside; anything else is retried. A missing day partition names no constraint, so it is
+/// retried too.
+fn write_failed(e: krishiv_platform_store::StoreError) -> ApiError {
+    if let krishiv_platform_store::StoreError::Database(sqlx::Error::Database(db)) = &e
+        && let Some(code) = db.code()
+        && (code.starts_with("22")
+            || code == "23502"
+            || (code.starts_with("23") && db.constraint().is_some()))
+    {
+        return ApiError::unprocessable("A row cannot be written.")
+            .with_cause(krishiv_platform_api::store_cause(&e));
+    }
+    store_failed(e)
 }
 
 /// [`McpTokenRows`] over `mcp_token_ids`.
@@ -186,6 +305,15 @@ fn runs_as(request: &StatementRequest) -> Result<Uuid, ApiError> {
     }
 }
 
+/// The client id of the agent that calls for a person; `None` when an agent calls for itself, which the member
+/// takes over Spark Connect only.
+fn agent_of(request: &StatementRequest) -> Option<String> {
+    match principal_row(&request.principal) {
+        Some((_, _, _, AuditKind::Person)) => Some(request.client_id.clone()),
+        _ => None,
+    }
+}
+
 /// The live compute `named` (an id or a name) of the workspace.
 async fn named_compute(
     store: &Store,
@@ -246,7 +374,8 @@ async fn default_compute(
 /// The route's answer for a statement the runner refused or that failed.
 fn refused(refused: McpRefused, compute: &ComputeRef) -> ApiError {
     match refused {
-        McpRefused::Starting => compute_starting(),
+        // Only an analysis is refused for a compute that serves nothing now; a tool call waits for its start.
+        McpRefused::Starting | McpRefused::NotServing => compute_starting(),
         McpRefused::NotReadOnly => read_only_unavailable(&compute.id),
         McpRefused::NotAllowed(failure) => statement_not_allowed(&failure.message),
         // `conflict`, as the console's result read of a failed statement: the record says `failed`, not `refused`.
@@ -336,13 +465,17 @@ impl StatementComputes for StoreComputes {
         Box::pin(async move {
             let principal = runs_as(request)?;
             let (org_id, workspace_id, compute_id) = ids(request, compute)?;
+            let text = engine_text(request)?;
             let statement = McpStatement {
                 org_id,
                 workspace_id,
                 principal,
-                jti: request.jti.clone(),
+                read_for: ReadFor::Tool {
+                    jti: request.jti.clone(),
+                    actor: agent_of(request),
+                },
                 compute_id,
-                text: request.sql.clone(),
+                text,
                 outside: self.access.outside_of(org_id).await?,
                 max_rows: u32::try_from(caps.max_rows).unwrap_or(u32::MAX),
                 max_bytes: caps.max_bytes,
@@ -361,6 +494,20 @@ impl StatementComputes for StoreComputes {
             })
         })
     }
+}
+
+/// The statement the engine gets. A plan's words are put before one query only: `explain` with `ANALYZE SELECT …`
+/// would otherwise run what it says it only explains.
+fn engine_text(request: &StatementRequest) -> Result<String, ApiError> {
+    let prefix = match request.form {
+        None | Some(StatementForm::Sample) => return Ok(request.sql.clone()),
+        Some(StatementForm::Explain) => "EXPLAIN",
+        Some(StatementForm::ExplainAnalyze) => "EXPLAIN ANALYZE",
+    };
+    if !is_one_query(&request.sql) {
+        return Err(invalid_argument("`sql` must be one query".to_owned()));
+    }
+    Ok(format!("{prefix} {}", request.sql))
 }
 
 /// [`StatementAudit`] over the workspace's audit records; a refusal is counted in `clock`'s minute
@@ -479,11 +626,28 @@ impl StatementAudit for StoreAudit {
                     return Ok(());
                 }
             }
+            let first = match first_query_of(kind, &principal_id, state) {
+                Some(person) => turns_done(&mut tx, &principal_id, PersonStep::FirstQuery)
+                    .await
+                    .map_err(store_failed)?
+                    .then_some(person),
+                None => None,
+            };
             write_record(&mut tx, &audit).await.map_err(store_failed)?;
+            if let Some(person) = first {
+                announce(&mut tx, ws, person).await.map_err(store_failed)?;
+            }
             tx.commit().await.map_err(store_failed)?;
             Ok(())
         })
     }
+}
+
+/// The person whose `first_query` setup step a statement's record may turn: a person's finished statement only.
+fn first_query_of(kind: AuditKind, principal_id: &str, state: Option<&str>) -> Option<Uuid> {
+    (matches!(kind, AuditKind::Person) && state == Some("finished"))
+        .then(|| uuid_of::<PersonId>(principal_id))
+        .flatten()
 }
 
 fn tenant_of(record: &StatementRecord) -> Option<(Uuid, Uuid)> {
@@ -491,4 +655,75 @@ fn tenant_of(record: &StatementRecord) -> Option<(Uuid, Uuid)> {
         uuid_of::<OrgId>(&record.org_id)?,
         uuid_of::<WorkspaceId>(&record.workspace_id)?,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use jiff::Timestamp;
+    use serde_json::json;
+
+    use krishiv_platform_mcp::{StatementForm, StatementRequest};
+    use krishiv_platform_types::{PrincipalKind, PrincipalRef};
+
+    use super::{engine_text, never_gets_a_partition};
+
+    #[test]
+    fn explain_prefixes_one_query_and_refuses_the_rest() {
+        let mut request = StatementRequest {
+            org_id: "org_1".into(),
+            workspace_id: "ws_1".into(),
+            principal: PrincipalRef {
+                kind: PrincipalKind::Agent,
+                id: "agt_1".into(),
+                name: None,
+            },
+            client_id: "c".into(),
+            jti: "j".into(),
+            compute: None,
+            sql: "SELECT 1".into(),
+            max_rows: None,
+            max_bytes: None,
+            max_seconds: None,
+            allow_heavy: false,
+            form: None,
+        };
+        for (form, sent) in [
+            (None, "SELECT 1"),
+            (Some(StatementForm::Sample), "SELECT 1"),
+            (Some(StatementForm::Explain), "EXPLAIN SELECT 1"),
+            (
+                Some(StatementForm::ExplainAnalyze),
+                "EXPLAIN ANALYZE SELECT 1",
+            ),
+        ] {
+            request.form = form;
+            assert_eq!(
+                engine_text(&request).ok().as_deref(),
+                Some(sent),
+                "{form:?}"
+            );
+        }
+        for sql in ["ANALYZE SELECT 1", "DELETE FROM t", "SELECT 1; SELECT 2"] {
+            request.sql = sql.into();
+            request.form = Some(StatementForm::Explain);
+            assert!(engine_text(&request).is_err(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn only_a_day_nine_days_back_is_never_made_again() -> Result<(), jiff::Error> {
+        let now: Timestamp = "2026-12-26T12:00:00Z".parse()?;
+        for (event_time, never) in [
+            (json!("2026-12-17T12:00:00Z"), true),
+            (json!("2026-12-17T12:00:01Z"), false),
+            (json!("2026-12-26T11:00:00Z"), false),
+            (json!("2027-01-30T00:00:00Z"), false),
+            (json!("yesterday"), false),
+            (json!(null), false),
+        ] {
+            let row = json!({ "event_time": event_time });
+            assert_eq!(never_gets_a_partition(&row, now), never, "{row}");
+        }
+        Ok(())
+    }
 }

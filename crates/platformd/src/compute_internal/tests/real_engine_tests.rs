@@ -6,7 +6,7 @@
 //! refused). The sample is installed into that folder from a TPC-H bundle;
 //! the member's token file holds a compute-internal token minted by the platform's `Signer`, and the listener
 //! checks it with the production verifier (`PlatformKeys` holding that signer's key), so the whole J6-E4 chain
-//! runs. Ignored by default (CI has no engine binary or `tpchgen-cli`); run it with the engine `engine-version.toml`
+//! runs. Ignored by default; nightly's `real-engine` job runs it. By hand, run it with the engine `engine-version.toml`
 //! pins (0.3.2, the released binary, or a build with `--features server,catalog-iceberg-rest`), a database as the other
 //! `platformd` tests take one, and `tpchgen-cli` on the path:
 //!
@@ -16,7 +16,7 @@
 //! ```
 //!
 //! The engine's ports are picked by binding and dropping `127.0.0.1:0`; another process can take one in between.
-//! Fine for an ignored local test; let the engine pick its ports before this runs in CI.
+//! Nightly runs these tests one at a time, which keeps that rare; the engine cannot pick its own ports yet.
 
 use std::error::Error;
 use std::io::Write as _;
@@ -49,7 +49,8 @@ use krishiv_platform_engine_client::proto::{
 };
 use krishiv_platform_engine_client::{CLIENT_TYPE, SessionMode, TlsMaterial};
 use krishiv_platform_identity::authority::{
-    Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS, STATEMENTS_GROUP, WRITES_GROUP,
+    AdminTrust, Authority, CLIENT_CA_PATH, MemberTrust, ROLE_STATEMENTS, STATEMENTS_GROUP,
+    WRITES_GROUP,
 };
 use krishiv_platform_identity::signer::Signer;
 use krishiv_platform_identity::verifier::PlatformKeys;
@@ -59,15 +60,22 @@ use tonic::transport::{Certificate, ClientTlsConfig, Endpoint, Identity};
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
-use krishiv_platform_records::serve::IngestService;
+use krishiv_platform_collector::buffer::{Buffer, DEFAULT_CAPACITY};
+use krishiv_platform_collector::run::{Collector, DEFAULT_BATCH_LINES, Step};
+use krishiv_platform_records::serve::{InProcess, IngestService};
+use krishiv_platform_records::write::Member;
 
 use crate::access_check::SessionAccess;
-use crate::compute_internal::{ICEBERG_ROOT, router_over};
+use crate::compute_internal::{ICEBERG_ROOT, METRIC_VIEWS_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
+mod history;
 mod job_loops;
+mod load_route;
 mod loads;
+mod metric_views;
+mod pipeline_checks;
 mod task_sessions;
 mod writes;
 
@@ -285,11 +293,15 @@ async fn start(
 ) -> Result<Server, Box<dyn Error>> {
     let binary = std::env::var("KRISHIV_PLATFORM_TEST_ENGINE")?;
     let now = SystemTime::now();
-    let server = authority.issue_member_server(MEMBER, now)?;
+    let server = authority.issue_member_server(
+        MEMBER,
+        &krishiv_platform_identity::authority::ListenerNames::default(),
+        now,
+    )?;
     let MemberTrust {
         program_ca_pem,
         settings: trust,
-    } = authority.member_trust(ROLE_STATEMENTS)?;
+    } = authority.member_trust(AdminTrust::Both);
     std::fs::write(dir.join("member.pem"), &server.chain_pem)?;
     let private = |name: &str, text: &str| -> std::io::Result<()> {
         std::fs::OpenOptions::new()
@@ -314,6 +326,14 @@ async fn start(
         .args(["--host", "127.0.0.1"])
         .args(["--port", &admin.port().to_string()])
         .args(["--connect-port", &connect.port().to_string()]);
+    // The event file, at the place under its folder that a local member has.
+    let events = dir.join("events");
+    tokio::fs::create_dir_all(&events).await?;
+    let events = events.join("ev");
+    command.args([
+        "--conf",
+        &format!("krishiv.events.file.path={}", events.display()),
+    ]);
     let tls = [
         (
             "krishiv.server.tls.certFile".to_owned(),
@@ -325,6 +345,11 @@ async fn start(
         ),
     ];
     for (key, value) in tls.into_iter().chain(trust).chain(settings) {
+        // The key of an object store is the server's own: it is given in the environment.
+        if key.starts_with("AWS_") {
+            command.env(key, value);
+            continue;
+        }
         // The backend's stand-ins: the client CA file and the member's token file.
         let value = if key.ends_with(".token") {
             token.clone()
@@ -406,6 +431,7 @@ async fn run_at(
         catalog: catalog.map(str::to_owned),
         schema: schema.map(str::to_owned),
         parameters: Default::default(),
+        trace: None,
     };
     submit(authority, server, &submission).await
 }
@@ -463,6 +489,16 @@ struct Lab {
 impl Lab {
     /// With the managed catalogs `catalogs`, and the sample installed as asha when `samples`.
     async fn new(catalogs: &[&str], samples: bool) -> Result<Self, Box<dyn Error>> {
+        Self::started(catalogs, samples, false).await
+    }
+
+    /// [`Self::new`], its member told where metric views are when `metric_views`: an engine before 0.4.0 does not
+    /// start with that setting.
+    async fn started(
+        catalogs: &[&str],
+        samples: bool,
+        metric_views: bool,
+    ) -> Result<Self, Box<dyn Error>> {
         let db = krishiv_platform_testkit::TestDb::new().await?;
         let (org, ws, asha, member) = (
             Uuid::new_v4(),
@@ -503,7 +539,7 @@ impl Lab {
         // The managed folder, the samples installed into it as asha, and the listener over the same state.
         let root = StorageRoot::parse(&format!("file://{}", lake.display()))?;
         root.prepare()?;
-        let commits = ManagedCommits::new(&root);
+        let commits = ManagedCommits::in_folder(&root)?;
         let writes = Arc::new(commits.writes());
         let knobs = writes::Knobs::default();
         let state = iceberg_state(db.store.clone(), Arc::new(knobs.over(commits)));
@@ -532,7 +568,12 @@ impl Lab {
         let bad = keys.replace([(signer.kid().to_owned(), signer.public_key())]);
         assert!(bad.is_empty(), "the signer's key did not decode: {bad:?}");
         let refusals = Refusals::default();
-        let access = SessionAccess::new(db.store.clone(), Arc::new(SystemClock), None);
+        let access = SessionAccess::new(
+            db.store.clone(),
+            Arc::new(SystemClock),
+            None,
+            Arc::default(),
+        );
         let ingest = IngestService::new(db.store.clone(), Arc::default());
         let router = router_over(state, access, &ingest, keys, FrameConfig::default(), None)?;
         let address = listen(router.clone(), &refusals, &knobs).await?;
@@ -540,6 +581,7 @@ impl Lab {
         // The member's settings, as the spec resolver makes them (its managed folder made first).
         let mut folder = root
             .folder()
+            .ok_or("a folder root")?
             .join("o")
             .join(org.to_string())
             .join("w")
@@ -547,15 +589,30 @@ impl Lab {
         std::fs::create_dir_all(&folder)?;
         folder.push("");
         let names: Vec<String> = catalogs.iter().map(|&c| c.to_owned()).collect();
+        let metric_views_url =
+            metric_views.then(|| format!("http://{address}{METRIC_VIEWS_ROOT}/{ws}"));
         let made = catalog_settings(&CatalogInputs {
             iceberg_root: &format!("http://{address}{ICEBERG_ROOT}/"),
             workspace_name: "w",
             catalogs: &names,
             managed_folder: &folder,
             auth: CatalogAuth::MemberToken,
+            metric_views_url: metric_views_url.as_deref(),
         })?;
         let authority = Authority::create("e5-test", SystemTime::now())?;
-        let server = start(&authority, &engine_dir, made.settings.clone(), &token).await?;
+        // The compute's name in the engine's events, which records ingest compares. A backend sets it as
+        // `<workspace id>/<compute id>`; ingest also takes the bare compute id, which the harness gives.
+        let mut tx = db.store.workspace(org, ws).await?;
+        let compute: Uuid =
+            sqlx::query_scalar("SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2")
+                .bind(org)
+                .bind(ws)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        let mut settings = made.settings.clone();
+        settings.push(("krishiv.compute.id".to_owned(), compute.to_string()));
+        let server = start(&authority, &engine_dir, settings, &token).await?;
         Ok(Self {
             org,
             ws,
@@ -715,15 +772,19 @@ impl Lab {
         Ok(id)
     }
 
-    /// Grants `verb` on the `kind` named `name`, the only one of its name here, to `grantee`, as asha.
+    /// Grants `verb` on the `kind` named `name`, the only one of its name here, to `grantee`, as asha. A verb for one
+    /// kind of object names it after a space (`CREATE view`).
     async fn grant(&self, grantee: Uuid, verb: &str, kind: &str, name: &str) -> TestResult {
         let find = match kind {
             "catalog" => "SELECT id FROM catalogs WHERE workspace_id = $1 AND name = $2",
             "schema" => "SELECT id FROM schemas WHERE workspace_id = $1 AND name = $2",
-            "table" => "SELECT id FROM objects WHERE workspace_id = $1 AND name = $2",
+            "table" | "metric_view" => {
+                "SELECT id FROM objects WHERE workspace_id = $1 AND name = $2"
+            }
             "compute" => "SELECT id FROM computes WHERE workspace_id = $1 AND name = $2",
             other => return Err(format!("no kind {other}").into()),
         };
+        let (verb, of) = verb.split_once(' ').unwrap_or((verb, ""));
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         let object: Uuid = sqlx::query_scalar(find)
             .bind(self.ws)
@@ -732,13 +793,14 @@ impl Lab {
             .await?;
         sqlx::query(
             "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, \
-             granted_by) VALUES ($1, $2, gen_random_uuid(), $3, $4::text, $5, '', $6, $7)",
+             granted_by) VALUES ($1, $2, gen_random_uuid(), $3, $4::text, $5, $6, $7, $8)",
         )
         .bind(self.org)
         .bind(self.ws)
         .bind(kind)
         .bind(object)
         .bind(verb)
+        .bind(of)
         .bind(grantee)
         .bind(self.asha)
         .execute(&mut *tx)
@@ -764,8 +826,51 @@ impl Lab {
             catalog: None,
             schema: None,
             parameters: Default::default(),
+            trace: None,
         };
         submit(&self.authority, &self.server, &submission).await
+    }
+
+    /// The lab's one compute.
+    async fn compute(&self) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let id =
+            sqlx::query_scalar("SELECT id FROM computes WHERE org_id = $1 AND workspace_id = $2")
+                .bind(self.org)
+                .bind(self.ws)
+                .fetch_one(&mut *tx)
+                .await?;
+        tx.rollback().await?;
+        Ok(id)
+    }
+
+    /// The member's event file, read to its end by its collector into records ingest.
+    async fn ingest_events(&self, compute: Uuid) -> TestResult {
+        let member = Member {
+            org_id: self.org,
+            workspace_id: self.ws,
+            compute_id: compute.to_string(),
+            member_id: self.member.to_string(),
+        };
+        let service = IngestService::new(self.db.store.clone(), Arc::default());
+        let post = InProcess::new(service, member, tokio::runtime::Handle::current());
+        let buffer = self.base.0.join("records.buffer");
+        let prefix = self.base.0.join("engine/events/ev");
+        tokio::task::spawn_blocking(move || {
+            let buffer = Buffer::open(buffer, DEFAULT_CAPACITY).map_err(|e| e.to_string())?;
+            let mut collector = Collector::new(prefix, buffer, post, DEFAULT_BATCH_LINES);
+            for _ in 0..100 {
+                let now = jiff::Timestamp::now().as_microsecond();
+                match collector.finish(now).map_err(|e| e.to_string())? {
+                    Step::Finished => return Ok(()),
+                    Step::Retry { .. } => std::thread::sleep(Duration::from_millis(100)),
+                    _ => {}
+                }
+            }
+            Err("the event file was not read to its end".to_owned())
+        })
+        .await??;
+        Ok(())
     }
 
     fn log(&self) -> String {

@@ -1,21 +1,17 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 /* Copyright 2026 Krishiv AI */
-/* Webhooks: the one open form or delivery list above the table, the signing secret shown once, and a row's actions. */
-.wh-form,
+/* Webhooks: the delivery list above the table, the choice of events, and the signing secret shown once. */
 .wh-deliveries {
   display: grid;
   gap: var(--space-4);
   padding: var(--space-4);
   margin-block-end: var(--space-4);
 }
-.wh-form {
-  max-width: 48rem;
-}
-.wh-form :is(h2, h3, p),
+.wh-choices :is(h3, p),
 .wh-deliveries :is(h2, p) {
   margin: 0;
 }
-.wh-form fieldset {
+.wh-choices {
   display: grid;
   gap: var(--space-3);
   min-width: 0;
@@ -23,7 +19,7 @@
   padding: 0;
   border: 0;
 }
-.wh-form legend {
+.wh-choices legend {
   padding: 0;
   font-weight: 600;
 }
@@ -81,8 +77,8 @@
   }
   .wh-table th:last-child,
   .wh-table td:last-child {
-    width: 12rem;
-    min-width: 12rem;
+    width: 3.5rem;
+    min-width: 3.5rem;
     overflow: visible;
   }
 }

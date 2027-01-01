@@ -728,6 +728,22 @@ async fn a_code_buys_a_token_and_each_refresh_token_the_next_one() -> TestResult
     assert_ne!(next, used);
     assert_eq!(w.live_tokens().await?, 2);
 
+    // The person's first token turned a setup step, the second one did not.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let turned: Vec<Value> = sqlx::query_scalar(
+        "SELECT data FROM outbox WHERE type = 'onboarding.changed' AND subject_id = $1",
+    )
+    .bind(w.person)
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(turned.len(), 1, "{turned:?}");
+    assert_eq!(
+        turned[0].pointer("/steps/2/done"),
+        Some(&json!(true)),
+        "{turned:?}"
+    );
+
     // A second use of a refresh token: one of the two users is a thief, so the sign-in and its tokens end.
     let again = w.exchange(&w.refresh(&client, used)).await?;
     assert_eq!(refused(&again), (400, Some("invalid_grant")), "{}", again.1);

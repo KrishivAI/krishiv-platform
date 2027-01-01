@@ -16,6 +16,7 @@ cargo-fuzz = true
 jiff = "0.2"
 krishiv-platform-catalog = { path = "../crates/krishiv-platform-catalog" }
 krishiv-platform-identity = { path = "../crates/krishiv-platform-identity" }
+krishiv-platform-jobs = { path = "../crates/krishiv-platform-jobs" }
 libfuzzer-sys = "0.4"
 serde_json = "1"
 uuid = "1"
@@ -51,6 +52,13 @@ bench = false
 [[bin]]
 name = "catalog_update"
 path = "fuzz_targets/catalog_update.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "jobs_condition"
+path = "fuzz_targets/jobs_condition.rs"
 test = false
 doc = false
 bench = false

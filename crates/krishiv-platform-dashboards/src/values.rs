@@ -139,7 +139,7 @@ pub struct Values<'a> {
 /// A request's value that does not fit the dashboard.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Problem {
-    /// The request's field.
+    /// The request's field, or `document` when what the dashboard stores is at fault.
     pub field: &'static str,
     /// What is wrong with it.
     pub problem: String,
@@ -197,7 +197,7 @@ impl<'a> Values<'a> {
     ///
     /// # Errors
     /// [`Problem`] for a variable the dashboard does not have, a value its list does not have, or a time range that
-    /// does not read.
+    /// does not read: `time_range` when it is the request's, `document` when it is the stored one.
     pub fn choose(
         dashboard: &'a Dashboard,
         given: &'a BTreeMap<String, String>,
@@ -232,21 +232,26 @@ impl<'a> Values<'a> {
             };
             variables.insert(v.name.as_str(), chosen);
         }
-        let range = time_range
-            .or(dashboard.time_range.as_deref())
-            .map(|text| {
-                TimeRange::parse(text)
-                    .and_then(|range| range.instants(now))
-                    .ok_or_else(|| {
-                        problem(
-                            "time_range",
-                            "is `last_24h` (`m`, `h`, `d` or `w`, up to ten years), or two RFC 3339 instants with a \
-                             `/` between them"
-                                .to_owned(),
-                        )
-                    })
-            })
-            .transpose()?;
+        let read = |text: &str| TimeRange::parse(text).and_then(|range| range.instants(now));
+        let range = match (time_range, dashboard.time_range.as_deref()) {
+            (Some(text), _) => Some(read(text).ok_or_else(|| {
+                problem(
+                    "time_range",
+                    "is `last_24h` (`m`, `h`, `d` or `w`, up to ten years), or two RFC 3339 instants with a `/` \
+                     between them"
+                        .to_owned(),
+                )
+            })?),
+            (None, Some(text)) => Some(read(text).ok_or_else(|| {
+                problem(
+                    "document",
+                    "has a `time_range` that does not read: correct the dashboard, or send a `time_range` with the \
+                     run"
+                        .to_owned(),
+                )
+            })?),
+            (None, None) => None,
+        };
         Ok(Self { variables, range })
     }
 

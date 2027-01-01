@@ -11,7 +11,8 @@
     "one": "[{count} çrédît ····]",
     "other": "[{count} çrédîtš ····]"
   },
-  "pickerLabel": "[{name} {meta}. Çháñgé çömpüté ··········]",
+  "pickerLabel": "[Çömpüté: {name}, {meta}. Çháñgé çömpüté ··············]",
+  "pickerOne": "[Çömpüté: {name}, {meta} ········]",
   "pickerHeading": "[Çömpütéš ýöü máý üšé ······]",
   "pickerPrice": "[{price} áñ höür ····]",
   "pickerManage": "[Máñágé çömpütéš ····]",

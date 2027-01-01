@@ -24,7 +24,7 @@ use krishiv_platform_jobs::jobs::{Jobs, job_entries, mount_jobs};
 use krishiv_platform_jobs::runs::{mount_runs, run_entries};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::clock::{Clock, SystemClock};
-use krishiv_platform_types::{PlatformId as _, RunId, WorkspaceId};
+use krishiv_platform_types::{JobId, PersonId, PlatformId as _, RunId, WorkspaceId};
 use serde_json::{Value, json};
 use tower::ServiceExt as _;
 use uuid::Uuid;
@@ -163,6 +163,63 @@ fn over(state: &str) -> bool {
     matches!(state, "succeeded" | "failed" | "cancelled")
 }
 
+/// The member's event file, read by its collector into records ingest, ends the query of `run`'s statement on a row
+/// that names the job: what usage reads.
+async fn metered(lab: &Lab, run: Uuid, who: Uuid) -> TestResult {
+    let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
+    let (compute,): (Uuid,) =
+        sqlx::query_as("SELECT compute_id FROM compute_members WHERE org_id = $1 AND workspace_id = $2 AND id = $3")
+            .bind(lab.org)
+            .bind(lab.ws)
+            .bind(lab.member)
+            .fetch_one(&mut *tx)
+            .await?;
+    let (job_id,): (Uuid,) = sqlx::query_as(
+        "SELECT job_id FROM runs WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+    )
+    .bind(lab.org)
+    .bind(lab.ws)
+    .bind(run)
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+
+    lab.ingest_events(compute).await?;
+
+    let mut tx = lab.db.store.workspace(lab.org, lab.ws).await?;
+    // `ended_by = 'engine'` shows that the engine's events reached the row, not only the platform's cleanup; usage
+    // charges the job only where the query ran as the run's run-as principal.
+    type Metered = (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    );
+    let rows: Vec<Metered> = sqlx::query_as(
+        "SELECT h.job_id, h.task_key, h.principal_id, l.ended_by FROM query_history h \
+         JOIN query_live l USING (org_id, workspace_id, compute_id, session_id, query_id) \
+         WHERE h.org_id = $1 AND h.workspace_id = $2 AND h.job_run_id = $3",
+    )
+    .bind(lab.org)
+    .bind(lab.ws)
+    .bind(RunId::from_uuid(run).to_string())
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    let job = JobId::from_uuid(job_id).to_string();
+    let run_as = Some(PersonId::from_uuid(who).to_string());
+    assert_eq!(
+        rows,
+        [(
+            Some(job),
+            Some("t".to_owned()),
+            run_as,
+            Some("engine".to_owned())
+        )]
+    );
+    Ok(())
+}
+
 #[tokio::test]
 #[ignore = "needs a krishiv binary of 0.4.0 or later (KRISHIV_PLATFORM_TEST_ENGINE)"]
 async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestResult {
@@ -219,7 +276,19 @@ async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestRe
     let computes = ComputeApi::new(lab.db.store.clone(), access, rules);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let metrics = Arc::new(Metrics::new());
-    let scheduler = loops(&lab.db.store, &computes, &clock, &metrics, engine);
+    let pipelines = crate::pipelines_mount::pipelines(&lab.db.store, None, None);
+    let scheduler = loops(
+        &lab.db.store,
+        &computes,
+        &clock,
+        &metrics,
+        engine,
+        crate::job_loops::Runners {
+            logs: None,
+            containers: None,
+            pipelines,
+        },
+    );
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let serving = tokio::spawn(scheduler.serve(async {
         let _ = stopped.await;
@@ -234,7 +303,7 @@ async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestRe
         json!({"statements": ["INSERT INTO lab.n.t VALUES (1)"]}),
     )
     .await?;
-    let (_, state, attempts) = run_of(&lab, "writes", over).await?;
+    let (written, state, attempts) = run_of(&lab, "writes", over).await?;
     assert_eq!(
         (state.as_str(), attempts),
         ("succeeded", 1),
@@ -242,6 +311,7 @@ async fn scheduled_jobs_succeed_fail_after_a_retry_and_are_cancelled() -> TestRe
         lab.log()
     );
     holds(&lab, ben, &[1]).await?;
+    metered(&lab, written, ben).await?;
 
     due_job(
         &lab,

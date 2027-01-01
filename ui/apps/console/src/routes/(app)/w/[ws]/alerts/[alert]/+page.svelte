@@ -10,7 +10,7 @@
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { readAlert, type AlertObject } from "#lib/alerts/document.ts";
   import Evaluations from "#lib/alerts/Evaluations.svelte";
-  import NotScheduled from "#lib/alerts/NotScheduled.svelte";
+  import NotNotified from "#lib/alerts/NotNotified.svelte";
   import QueryCopy from "#lib/alerts/QueryCopy.svelte";
   import { alertKey, alertsKey, evaluateAlert, liveAlertQuery, removeAlert, setEnabled } from "#lib/alerts/queries.ts";
   import { alertView, stateView } from "#lib/alerts/state.ts";
@@ -26,15 +26,16 @@
   import { ApiError } from "#lib/api/client.ts";
   import Confirm from "#lib/computes/Confirm.svelte";
   import { badgeClass } from "#lib/computes/model.ts";
+  import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as list from "#lib/i18n/gen/alerts.ts";
   import * as m from "#lib/i18n/gen/alerts-detail.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
-  import { startedText } from "#lib/queries/model.ts";
+  import { startedText } from "#lib/queries/live.ts";
   import { may } from "#lib/rights.ts";
   import { meQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
-  import ShareActions from "#lib/share/ShareActions.svelte";
+  import CopyLink from "#lib/share/CopyLink.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -91,7 +92,7 @@
   const busy = $derived(turn.isPending || remove.isPending);
 </script>
 
-<svelte:head><title>{title || list.title()} · {ws} · {frame.productName()}</title></svelte:head>
+<svelte:head><title>{title || list.title()} · {inWorkspace(ws)}{frame.productName()}</title></svelte:head>
 <div class="k-page">
   <nav class="qy-crumb" aria-label={frame.productName()}>
     <a href={resolve("/(app)/w/[ws]/alerts", { ws })}>{list.title()}</a>
@@ -120,7 +121,7 @@
         {#if may(a, "WRITE")}
           <a class="k-btn" href={resolve("/(app)/w/[ws]/alerts/[alert]/edit", { ws, alert: id })}>{m.edit()}</a>
         {/if}
-        <ShareActions {ws} object={`alert/${id}`} name={title} />
+        <CopyLink />
         {#if may(a, "MANAGE")}
           <button class="k-btn k-btn--danger" disabled={busy} onclick={() => (deleting = true)}>{m.remove()}</button>
         {/if}
@@ -128,7 +129,7 @@
     </div>
 
     <div class="al-stack">
-      <NotScheduled />
+      <NotNotified />
       {#if moved}<p class="k-callout k-callout--warn" role="alert">{m.movedOn()}</p>{/if}
       {#if refused(turn.error)}<ErrorState error={turn.error} />{/if}
       {#if refused(remove.error)}<ErrorState error={remove.error} />{/if}
@@ -176,7 +177,6 @@
               <dd>{m.panelOf({ dashboard: doc.dashboard })}</dd>
             {/if}
           </dl>
-          <p class="help">{m.nothingSent()}</p>
         </div>
       </section>
 
@@ -186,6 +186,7 @@
         version={a.saved_query_version}
         changed={a.query_changed}
         every={doc.everyMinutes}
+        on={a.enabled}
       />
       <Evaluations {ws} alert={id} live={a.enabled} />
     </div>

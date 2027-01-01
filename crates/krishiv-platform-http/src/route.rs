@@ -9,6 +9,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 use std::time::Duration;
 
+use axum::extract::Query;
+use axum::http::Uri;
+
 use crate::internal::{CallerKind, Object};
 use crate::openapi::{Doc, SchemaFn};
 use crate::respond::ProtocolErrors;
@@ -23,6 +26,12 @@ pub const FILE_LITERALS: &[&str] = &["trust-roots.pem"];
 
 /// The default number of SQL statements an operation may run (`api.md` section 8).
 pub const DEFAULT_SQL_STATEMENTS: u32 = 10;
+
+/// The request points of a read (PL3).
+pub const READ_POINTS: u32 = 1;
+
+/// The request points of a change (PL3).
+pub const CHANGE_POINTS: u32 = 5;
 
 /// An HTTP method a route may have (`api.md` section 1 rule 2; no `HEAD` or `OPTIONS` entries).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -93,6 +102,9 @@ pub enum Stage {
 /// The class of the `403` a restricted session gets on a [`Stage::Full`] route.
 pub const SECOND_FACTOR_REQUIRED: &str = "KRISHIV_SECOND_FACTOR_REQUIRED";
 
+/// The class of the `403` a token gets for what only a console session does.
+pub const SESSION_REQUIRED: &str = "KRISHIV_SESSION_REQUIRED";
+
 /// What a caller must hold.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Credential {
@@ -118,6 +130,18 @@ pub enum Audit {
     ReadNotRecorded,
     /// A read that leaves a record with this action name (downloads, exports).
     AuditedRead(&'static str),
+}
+
+/// A query parameter that makes a call of an unrecorded read an audited one ([`RouteEntry::audited_with`]): one
+/// route answers a page, which is not recorded, and the same data whole as a file, which is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AuditedQuery {
+    /// The parameter's name, one of [`RouteEntry::query`]'s.
+    pub name: &'static str,
+    /// The values that ask for the audited read. Any other value is the handler's to refuse, unrecorded.
+    pub values: &'static [&'static str],
+    /// The action of the record.
+    pub action: &'static str,
 }
 
 /// Whether the route is held to the compatibility rules of version 1.
@@ -161,6 +185,8 @@ pub struct OwnErrors {
 
 /// One route (`api.md` section 2). Build it with [`RouteEntry::new`] and the `const` setters, as a `static`.
 ///
+/// See [`AuditedQuery`] for a read that is recorded only when its query asks for something more.
+///
 /// An internal route ([`RouteEntry::internal`]) also declares its callers' kinds and the object they may
 /// name; [`RouteTable::new`] refuses an internal entry without them and any other entry with them.
 #[derive(Debug, Clone, Copy)]
@@ -175,10 +201,12 @@ pub struct RouteEntry {
     pub credential: Credential,
     /// What the audit log keeps.
     pub audit: Audit,
+    /// The query parameter that makes a call of this read an audited one ([`RouteEntry::audited_with`]).
+    pub audited_query: Option<AuditedQuery>,
     /// Whether a repeat of the request is harmless without a key (every method but `POST`).
     pub idempotent: bool,
-    /// Request points one call costs (PL3). Carried for the limiter of row PL3, which is not this crate's: no
-    /// layer here reads it yet (see `api.md` section 1 item 10).
+    /// Request points one call costs (PL3): what the limiter of `krishiv-platform-api` takes from the caller's budget
+    /// before the handler runs, when the install limits requests.
     pub request_points: u32,
     /// The SQL statements one call may run (`api.md` section 8).
     pub sql_statements: u32,
@@ -188,6 +216,8 @@ pub struct RouteEntry {
     pub stability: Stability,
     /// The version field of a changeable resource, for its `GET`, `PATCH`, `PUT` and `DELETE`.
     pub version_field: Option<VersionField>,
+    /// Whether a change without `If-Match` is refused. The handler refuses it; this is what the document says.
+    pub version_required: bool,
     /// The release that deprecated the route.
     pub deprecated_since: Option<&'static str>,
     /// The day the deprecation was released (RFC 3339 date), the `Deprecation` header of every answer.
@@ -214,6 +244,8 @@ pub struct RouteEntry {
     pub object: Option<Object>,
     /// The sign-in stage a session needs ([`Stage::Full`] unless [`RouteEntry::enrol`]).
     pub stage: Stage,
+    /// Only a console session is served ([`RouteEntry::console_session`]).
+    pub session_only: bool,
     /// The request body may be left out (no content and no `Content-Type`); the documents mark it not required.
     /// The handler gives the absent body its meaning ([`RouteEntry::optional_body`]).
     pub body_optional: bool,
@@ -232,8 +264,9 @@ pub struct RouteEntry {
 }
 
 impl RouteEntry {
-    /// A stable phase-0 route on the public listener with the defaults: one request point,
-    /// [`DEFAULT_SQL_STATEMENTS`], idempotent unless `POST`, no version field, not deprecated.
+    /// A stable phase-0 route on the public listener with the defaults: [`READ_POINTS`] for a `GET` and
+    /// [`CHANGE_POINTS`] for the rest, [`DEFAULT_SQL_STATEMENTS`], idempotent unless `POST`, no version field, not
+    /// deprecated.
     #[must_use]
     pub const fn new(
         method: Method,
@@ -247,12 +280,18 @@ impl RouteEntry {
             listener: Listener::Public,
             credential,
             audit,
+            audited_query: None,
             idempotent: !matches!(method, Method::Post),
-            request_points: 1,
+            request_points: if method.is_write() {
+                CHANGE_POINTS
+            } else {
+                READ_POINTS
+            },
             sql_statements: DEFAULT_SQL_STATEMENTS,
             phase: 0,
             stability: Stability::Stable,
             version_field: None,
+            version_required: false,
             deprecated_since: None,
             deprecated_on: None,
             sunset_at: None,
@@ -264,6 +303,7 @@ impl RouteEntry {
             callers: &[],
             object: None,
             stage: Stage::Full,
+            session_only: false,
             body_optional: false,
             records_own_denials: false,
             bytes_body: None,
@@ -303,6 +343,52 @@ impl RouteEntry {
     pub const fn records_own_denials(mut self) -> Self {
         self.records_own_denials = true;
         self
+    }
+
+    /// Makes a call of this unrecorded read an audited read of `action` when its query gives `name` one of `values`:
+    /// a result's page is not recorded, the whole result as a file is.
+    #[must_use]
+    pub const fn audited_with(
+        mut self,
+        name: &'static str,
+        values: &'static [&'static str],
+        action: &'static str,
+    ) -> Self {
+        self.audited_query = Some(AuditedQuery {
+            name,
+            values,
+            action,
+        });
+        self
+    }
+
+    /// What a call of the entry can leave in the audit log: its own [`RouteEntry::audit`], or the audited read of
+    /// its [`AuditedQuery`].
+    #[must_use]
+    pub const fn makes(&self) -> Audit {
+        match self.audited_query {
+            Some(query) => Audit::AuditedRead(query.action),
+            None => self.audit,
+        }
+    }
+
+    /// What the call with this `uri` leaves in the audit log. The query is read decoded, as the handler reads it, so
+    /// no spelling of the parameter reaches the handler's audited case and is unrecorded here.
+    #[must_use]
+    pub fn audit_of(&self, uri: &Uri) -> Audit {
+        let Some(audited) = self.audited_query else {
+            return self.audit;
+        };
+        let asks = Query::<Vec<(String, String)>>::try_from_uri(uri).is_ok_and(|Query(pairs)| {
+            pairs.iter().any(|(name, value)| {
+                name == audited.name && audited.values.contains(&value.as_str())
+            })
+        });
+        if asks {
+            Audit::AuditedRead(audited.action)
+        } else {
+            self.audit
+        }
     }
 
     /// Marks the request body optional: a request without one is valid, and the documents say so. The handler
@@ -389,6 +475,13 @@ impl RouteEntry {
         self
     }
 
+    /// Says that a change needs `If-Match`: the handler refuses one without it.
+    #[must_use]
+    pub const fn needs_version(mut self) -> Self {
+        self.version_required = true;
+        self
+    }
+
     /// Sets the phase.
     #[must_use]
     pub const fn phase(mut self, phase: u8) -> Self {
@@ -408,6 +501,14 @@ impl RouteEntry {
     #[must_use]
     pub const fn enrol(mut self) -> Self {
         self.stage = Stage::Enrol;
+        self
+    }
+
+    /// Serves only a console session: a token is `403` with class [`SESSION_REQUIRED`], before a stored answer is
+    /// looked up under its `Idempotency-Key`, so it gets no answer that a session of the same person got.
+    #[must_use]
+    pub const fn console_session(mut self) -> Self {
+        self.session_only = true;
         self
     }
 
@@ -520,6 +621,21 @@ impl QueryParam {
             name,
             description,
             required: true,
+            kind: QueryKind::Text { values },
+        }
+    }
+
+    /// An optional parameter, one of `values` when given.
+    #[must_use]
+    pub const fn optional_one_of(
+        name: &'static str,
+        description: &'static str,
+        values: &'static [&'static str],
+    ) -> Self {
+        Self {
+            name,
+            description,
+            required: false,
             kind: QueryKind::Text { values },
         }
     }
@@ -814,6 +930,12 @@ fn check_entry(entry: &RouteEntry) -> Vec<String> {
     {
         rules.push("only a public entry with a `Needs` credential has the enrol stage".to_owned());
     }
+    if entry.session_only
+        && !(entry.listener == Listener::Public
+            && matches!(entry.credential, Credential::Needs { .. }))
+    {
+        rules.push("only a public entry with a `Needs` credential asks for a session".to_owned());
+    }
     rules.extend(crate::internal::entry_problems(entry));
     let Some(rest) = path.strip_prefix('/') else {
         rules.push("a path starts with `/`".to_owned());
@@ -873,6 +995,19 @@ fn check_entry(entry: &RouteEntry) -> Vec<String> {
         rules.push(
             "a `GET` changes no state: only the OIDC callback has an audit action".to_owned(),
         );
+    }
+    if let Some(audited) = entry.audited_query {
+        if entry.method != Method::Get || entry.audit != Audit::ReadNotRecorded {
+            rules.push(
+                "an audited query belongs to a `GET` that is not recorded without it".to_owned(),
+            );
+        }
+        if !entry.query.iter().any(|q| q.name == audited.name) {
+            rules.push(format!(
+                "the audited query `{}` is not one of the entry's parameters",
+                audited.name
+            ));
+        }
     }
     // The resource is the literal before the last parameter: `.../computes/{compute}`, not a path that only
     // passes through `computes` on its way to another resource.
@@ -1025,6 +1160,39 @@ mod tests {
             ),
         ];
         assert!(RouteTable::new(ENTRIES.iter().collect()).is_ok());
+    }
+
+    /// The spelling of the query does not decide whether a download is recorded.
+    #[test]
+    fn a_read_is_audited_for_the_values_it_declares() {
+        let entry = RouteEntry::new(Method::Get, "/api/v1/me", READ, Audit::ReadNotRecorded)
+            .audited_with("download", &["csv"], "result.download");
+        let recorded = Audit::AuditedRead("result.download");
+        for query in [
+            "/api/v1/me?download=csv",
+            "/api/v1/me?a=1&download=csv",
+            "/api/v1/me?%64ownload=c%73v",
+            "/api/v1/me?download=x&download=csv",
+        ] {
+            assert_eq!(
+                entry.audit_of(&Uri::from_static(query)),
+                recorded,
+                "{query}"
+            );
+        }
+        for query in [
+            "/api/v1/me",
+            "/api/v1/me?download=",
+            "/api/v1/me?download=xml",
+            "/api/v1/me?other=csv",
+        ] {
+            assert_eq!(
+                entry.audit_of(&Uri::from_static(query)),
+                Audit::ReadNotRecorded,
+                "{query}"
+            );
+        }
+        assert_eq!(entry.makes(), recorded);
     }
 
     #[test]
@@ -1445,6 +1613,25 @@ mod tests {
             ["only an internal entry is called by caller kind"]
         );
         assert_eq!(problems(&OPS), ["an ops route takes no credential"]);
+    }
+
+    #[test]
+    fn only_a_public_needs_entry_asks_for_a_session() {
+        static GOOD: RouteEntry =
+            RouteEntry::new(Method::Post, "/api/v1/me/x", READ, Audit::Action("me.x"))
+                .console_session();
+        static OPEN: RouteEntry = RouteEntry::new(
+            Method::Post,
+            "/api/v1/auth/x",
+            Credential::Public,
+            Audit::Action("session.x"),
+        )
+        .console_session();
+        assert!(problems(&GOOD).is_empty(), "{:?}", problems(&GOOD));
+        assert_eq!(
+            problems(&OPEN),
+            ["only a public entry with a `Needs` credential asks for a session"]
+        );
     }
 
     #[test]

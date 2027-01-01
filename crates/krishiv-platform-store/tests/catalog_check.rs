@@ -109,7 +109,7 @@ fn fixtures() -> Vec<(By, String, String)> {
             "GRANT INSERT ON outbox_floor TO krishiv_platform_app",
             "outbox_floor: grants",
         ),
-        // install_audit_records (AU-T4): exactly its five policies, a positioned table's grants, and the migration
+        // install_audit_records (AU-T4): exactly its six policies, a positioned table's grants, and the migration
         // owner's insert-only policy is the one owner policy the list allows.
         owner(
             "CREATE POLICY app_read ON install_audit_records FOR SELECT TO krishiv_platform_app USING (true)",
@@ -445,8 +445,16 @@ fn fixtures() -> Vec<(By, String, String)> {
             "usage_late_record(): definer true",
         ),
         owner(
+            "ALTER FUNCTION lineage_mark_views(uuid,uuid,uuid[],text) SECURITY DEFINER",
+            "lineage_mark_views(uuid,uuid,uuid[],text): definer true",
+        ),
+        owner(
+            "GRANT EXECUTE ON FUNCTION lineage_mark_views(uuid,uuid,uuid[],text) TO krishiv_platform_xorg",
+            "lineage_mark_views(uuid,uuid,uuid[],text): definer false",
+        ),
+        owner(
             "DROP FUNCTION setup_link_redeem(bytea)",
-            "setup_link_redeem(bytea): a listed definer function is missing",
+            "setup_link_redeem(bytea): a listed function is missing",
         ),
         // A key that carries the tenancy columns but pairs them with the target's other columns.
         owner(

@@ -3,11 +3,9 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import {
-  type Agent,
   filterAgents,
   isNameTaken,
   nameProblem,
-  ownerName,
   ownerOf,
   purposeProblem,
   reasonProblem,
@@ -15,6 +13,7 @@ import {
   stateTone,
   stateWord,
 } from "./model";
+import { type Agent, ownerName } from "#lib/agents/queries.ts";
 
 const agent = (name: string, more: Partial<Agent> = {}): Agent => ({
   id: `sp_${name}`,
@@ -53,7 +52,7 @@ describe("filterAgents", () => {
 
 describe("what is typed", () => {
   it("a name and a purpose are required; software and a reason are not", () => {
-    expect(nameProblem("  ")).toBe("Give the agent a name.");
+    expect(nameProblem("  ")).toBe("Enter a name.");
     expect(purposeProblem("")).toBe("Say what the agent is for.");
     expect(softwareProblem("")).toBeUndefined();
     expect(reasonProblem(" ")).toBeUndefined();

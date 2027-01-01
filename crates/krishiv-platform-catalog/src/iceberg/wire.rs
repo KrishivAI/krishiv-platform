@@ -7,6 +7,7 @@
 //! are. The error body adds `krishiv_error_class` and `support_id`.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
@@ -163,7 +164,15 @@ pub struct CommitTableRequest {
     pub updates: Vec<serde_json::Value>,
 }
 
-/// Its answer (`CommitTableResponse`).
+/// `POST /v1/{prefix}/transactions/commit`'s body (`CommitTransactionRequest`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct CommitTransactionRequest {
+    /// One commit for each table, each with its `identifier`.
+    #[serde(rename = "table-changes")]
+    pub table_changes: Vec<CommitTableRequest>,
+}
+
+/// The answer to a [`CommitTableRequest`] (`CommitTableResponse`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct CommitTableResponse {
     /// The table's metadata file now.
@@ -174,15 +183,51 @@ pub struct CommitTableResponse {
 }
 
 /// A table's load answer (`LoadTableResult`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct LoadTableResponse {
     /// The table's metadata file; absent for a staged create's answer.
     #[serde(rename = "metadata-location", skip_serializing_if = "Option::is_none")]
     pub metadata_location: Option<String>,
     /// What it holds.
     pub metadata: serde_json::Value,
-    /// Table settings for the client (vended keys, CT-T3b).
+    /// Settings for the client's file reader: a temporary key and where the store is, or empty.
     pub config: serde_json::Map<String, serde_json::Value>,
+}
+
+impl fmt::Debug for LoadTableResponse {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("LoadTableResponse")
+            .field("metadata_location", &self.metadata_location)
+            .field("metadata", &self.metadata)
+            .field("config", &self.config.keys().collect::<Vec<_>>())
+            .finish()
+    }
+}
+
+/// The answer of `loadCredentials` (`LoadCredentialsResponse`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+pub struct LoadCredentialsResponse {
+    /// The keys; empty where the store gives none.
+    #[serde(rename = "storage-credentials")]
+    pub storage_credentials: Vec<StorageCredential>,
+}
+
+/// One key and the addresses it is for (`StorageCredential`).
+#[derive(Clone, PartialEq, Eq, Serialize)]
+pub struct StorageCredential {
+    /// The key reaches the files whose addresses start with this.
+    pub prefix: String,
+    /// The settings of the client's file reader, the key in them.
+    pub config: serde_json::Map<String, serde_json::Value>,
+}
+
+impl fmt::Debug for StorageCredential {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StorageCredential")
+            .field("prefix", &self.prefix)
+            .field("config", &self.config.keys().collect::<Vec<_>>())
+            .finish()
+    }
 }
 
 /// The specification's error body (`ErrorModel` inside `IcebergErrorResponse`) with our two fields.

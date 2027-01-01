@@ -14,8 +14,10 @@
     ws,
     dashboard,
     version,
+    opened,
     mayRestore,
     d,
+    onOpen,
     onSaved,
     onClose,
   }: {
@@ -23,8 +25,10 @@
     ws: string;
     dashboard: string;
     version: number;
+    opened: number | undefined;
     mayRestore: boolean;
     d: Dashboard;
+    onOpen: (number: number | undefined) => void;
     onSaved: () => Promise<unknown>;
     onClose: () => void;
   } = $props();
@@ -71,4 +75,15 @@
   }
 </script>
 
-<Panel {id} objectKey={[...dashboardsKey(ws), dashboard]} {version} {mayRestore} {calls} {nameOf} {onSaved} {onClose} />
+<Panel
+  {id}
+  objectKey={[...dashboardsKey(ws), dashboard]}
+  {version}
+  {opened}
+  {mayRestore}
+  {calls}
+  {nameOf}
+  {onOpen}
+  {onSaved}
+  {onClose}
+/>

@@ -13,8 +13,10 @@ workspace = true
 
 [dependencies]
 axum = { workspace = true }
+futures-util = { workspace = true }
 jiff = { workspace = true, features = ["serde", "tzdb-bundle-always"] }
 krishiv-platform-api = { workspace = true }
+krishiv-platform-loads = { workspace = true }
 krishiv-platform-sandbox-backend = { workspace = true }
 krishiv-sandbox-protocol = { workspace = true }
 krishiv-platform-store = { workspace = true }
@@ -26,11 +28,13 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 sqlx = { workspace = true }
 thiserror = { workspace = true }
-tokio = { workspace = true, features = ["macros", "time"] }
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
 utoipa = { workspace = true }
 uuid = { workspace = true, features = ["serde", "v7"] }
 
 [dev-dependencies]
+cel = { workspace = true }
+proptest = { workspace = true }
 krishiv-platform-testkit = { workspace = true }
-tokio = { workspace = true, features = ["macros", "rt"] }
+tokio = { workspace = true, features = ["macros", "rt", "test-util"] }
 tower = { workspace = true, features = ["util"] }

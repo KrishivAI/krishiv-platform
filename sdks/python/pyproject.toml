@@ -1,11 +1,11 @@
 [build-system]
-requires = ["hatchling==1.29.0"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
 name = "krishiv-platform"
 version = "0.2.0.dev0"
-description = "Python SDK of the Krishiv Platform API"
+description = "Python SDK of the Krishiv Data Platform API"
 readme = "README.md"
 license = "Apache-2.0"
 requires-python = ">=3.11"

@@ -41,6 +41,18 @@ pub enum Revocation {
 }
 
 impl Revocation {
+    /// The kinds of event [`of_event`](Self::of_event) answers for: what a reader of the outbox asks for.
+    pub const KINDS: [&'static str; 8] = [
+        "principal.state_changed",
+        "membership.ended",
+        "grant.revoked",
+        "role.changed",
+        "tag.assignment_changed",
+        "tag.deleted",
+        "workspace.deleted",
+        "team.member_removed",
+    ];
+
     /// What the event `kind` takes away (see the module doc), `None` when it takes nothing. `subject_id` and `data`
     /// (JSON text) are the event's own.
     #[must_use]
@@ -165,6 +177,16 @@ mod tests {
     #[test]
     fn a_deleted_workspace_is_asked_again_alone() {
         assert_eq!(of("workspace.deleted", None, "{}"), recheck(Some(SUBJECT)));
+    }
+
+    #[test]
+    fn every_listed_kind_is_answered() {
+        for kind in Revocation::KINDS {
+            assert!(of(kind, Some(WS), "{}").is_some(), "{kind}");
+        }
+        for kind in ["tag.assignment_changed", "tag.deleted"] {
+            assert!(Revocation::KINDS.contains(&kind), "{kind}");
+        }
     }
 
     #[test]

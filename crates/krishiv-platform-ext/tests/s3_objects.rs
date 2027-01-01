@@ -13,8 +13,8 @@ use std::sync::Mutex;
 use krishiv_platform_ext::storage::sigv4::{HttpRequest, Method};
 use krishiv_platform_ext::storage::{
     AccessMode, Caller, HASH_RANGE, HttpResponse, KeyCut, KeyRecorder, KeyRequest, ObjectStat,
-    Prefix, RecordError, S3Store, S3Transport, StaticBackend, StorageBackend, StorageError,
-    StoredPart, StsBackend, VendedKey, WRITE_TIMEOUT,
+    ObjectVersion, Prefix, RecordError, S3Store, S3Transport, StaticBackend, StorageBackend,
+    StorageError, StoredPart, StsBackend, VendedKey, WRITE_TIMEOUT,
 };
 
 /// Answers in order and records every request; with no answer left it never answers.
@@ -334,6 +334,61 @@ async fn a_lost_connection_is_unknown_only_under_the_put() {
     }
 }
 
+/// A task log's chunk is create-only, signed with the store's own key, and refused at any other place.
+#[tokio::test]
+async fn a_log_chunk_is_create_only_and_stays_in_its_volume() {
+    let chunk = Prefix::key("o/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000").unwrap();
+    let script = script(vec![answer(200, &[], ""), answer(412, &[], "")]);
+    let logs = store(&script);
+    logs.put_log_chunk(&chunk, b"{}".to_vec()).await.unwrap();
+    let again = logs.put_log_chunk(&chunk, b"{}".to_vec()).await;
+    assert!(
+        matches!(again, Err(StorageError::AlreadyExists { .. })),
+        "{again:?}"
+    );
+    let elsewhere = logs.put_log_chunk(&file(), b"{}".to_vec()).await;
+    assert!(
+        matches!(elsewhere, Err(StorageError::WrongShape { .. })),
+        "{elsewhere:?}"
+    );
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].method, Method::Put);
+    assert!(sent[0].path.ends_with(chunk.as_str()), "{}", sent[0].path);
+    assert_eq!(sent[0].header("if-none-match"), Some("*"));
+    assert_eq!(sent[0].header("x-amz-security-token"), None);
+}
+
+/// The removal of a run's logs lists that run's folder and deletes what is in it; any other place sends nothing.
+#[tokio::test]
+async fn a_runs_logs_are_removed_and_nothing_beside_them() {
+    let chunk = "root/o/a/w/b/v/v1/jobs/r1/load/0-1/0000000000000000";
+    let script = script(vec![listed(chunk), answer(204, &[], "")]);
+    let logs = store(&script);
+    for refused in [
+        Prefix::folder("o/a/w/b/v/v1/jobs/").unwrap(),
+        Prefix::folder("o/a/w/b/v/v1/files/r1/").unwrap(),
+        Prefix::folder("o/a/w/b/v/v1/jobs/r1/load/").unwrap(),
+        Prefix::key("o/a/w/b/v/v1/jobs/r1").unwrap(),
+        file(),
+    ] {
+        let got = logs.remove_run_logs(&refused).await;
+        assert!(
+            matches!(got, Err(StorageError::WrongShape { .. })),
+            "{refused}: {got:?}"
+        );
+    }
+    assert!(script.sent().is_empty());
+    logs.remove_run_logs(&Prefix::folder("o/a/w/b/v/v1/jobs/r1/").unwrap())
+        .await
+        .unwrap();
+    let sent = script.sent();
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].method, Method::Get);
+    assert_eq!(sent[1].method, Method::Delete);
+    assert!(sent[1].path.ends_with(chunk), "{}", sent[1].path);
+}
+
 /// The transport is told the bound, and its cut-off is the object's size, not a store failure.
 #[tokio::test]
 async fn a_read_limits_the_answer_the_transport_takes_in() {
@@ -378,17 +433,22 @@ async fn a_refused_commit_key_writes_nothing() {
     assert_eq!(script.sent().len(), 1);
 }
 
-/// The 10 seconds hold for a put that gets no answer, and for a cut that gets none.
+/// The 10 seconds hold for a put that gets no answer, and for a cut that gets none: only the put may have written.
 #[tokio::test(start_paused = true)]
 async fn a_write_without_an_answer_stops_after_ten_seconds() {
-    for answers in [vec![vended()], vec![]] {
+    for (answers, unknown) in [(vec![vended()], true), (vec![], false)] {
         let script = script(answers);
         let start = tokio::time::Instant::now();
         let got = sts(&script).put_new(&commit(), &file(), vec![1]).await;
         assert!(
-            matches!(got, Err(StorageError::WriteTimeout { .. })),
+            matches!(
+                (&got, unknown),
+                (Err(StorageError::WriteTimeout { .. }), true)
+                    | (Err(StorageError::KeyTimeout { .. }), false)
+            ),
             "{got:?}"
         );
+        assert_eq!(got.unwrap_err().write_is_unknown(), unknown);
         assert_eq!(start.elapsed(), WRITE_TIMEOUT);
     }
 }
@@ -405,6 +465,112 @@ async fn a_commit_key_on_one_exact_key_writes_nothing() {
         matches!(got, Err(StorageError::WrongShape { .. })),
         "{got:?}"
     );
+    assert!(script.sent().is_empty());
+}
+
+const SHARE: &str = "o/o1/w/w1/v/vol/shares/s1";
+
+fn share(mode: AccessMode) -> KeyRequest {
+    KeyRequest {
+        prefix: Prefix::folder(SHARE).unwrap(),
+        mode,
+        caller: Caller::ResultShare,
+        ..commit()
+    }
+}
+
+fn page(name: &str) -> Prefix {
+    Prefix::key(&format!("{SHARE}/{name}")).unwrap()
+}
+
+/// A page of a result share is written create-only and read, each with a key cut for that one share's folder.
+#[tokio::test]
+async fn a_share_page_is_written_and_read_with_the_shares_key() {
+    let script = script(vec![
+        vended(),
+        answer(200, &[], ""),
+        vended(),
+        answer(200, &[], "[1]"),
+    ]);
+    let backend = sts(&script);
+    let key = page("page-0.json");
+    backend
+        .put_new(&share(AccessMode::ShareWrite), &key, b"[1]".to_vec())
+        .await
+        .unwrap();
+    let got = backend
+        .read_share(&share(AccessMode::ShareRead), &key, 3)
+        .await
+        .unwrap();
+    assert_eq!(got, b"[1]");
+    let sent = script.sent();
+    assert_eq!(sent.len(), 4);
+    assert_eq!(sent[1].method, Method::Put);
+    assert_eq!(sent[1].header("if-none-match"), Some("*"));
+    assert_eq!(sent[3].method, Method::Get);
+    for (cut, used) in [(0, 1), (2, 3)] {
+        let policy = String::from_utf8(sent[cut].body.clone()).unwrap();
+        assert!(policy.contains("shares"), "{policy}");
+        assert_eq!(sent[used].header("x-amz-security-token"), Some("tok"));
+    }
+}
+
+/// Another share's page, another name, another mode, a wider folder and a client's request ask nothing of the store.
+#[tokio::test]
+async fn a_share_key_reaches_no_other_object() {
+    let script = script(vec![]);
+    let backend = sts(&script);
+    let other = Prefix::key("o/o1/w/w1/v/vol/shares/s2/page-0.json").unwrap();
+    let keys = [
+        other,
+        page("page-.json"),
+        page("page-x.json"),
+        page("x.json"),
+        page("deeper/page-0.json"),
+    ];
+    for key in &keys {
+        let (writes, reads) = (share(AccessMode::ShareWrite), share(AccessMode::ShareRead));
+        let write = backend.put_new(&writes, key, vec![1]).await.unwrap_err();
+        let read = backend.read_share(&reads, key, 9).await.unwrap_err();
+        for got in [write, read] {
+            assert!(
+                matches!(
+                    got,
+                    StorageError::OutsideKey { .. } | StorageError::WrongShape { .. }
+                ),
+                "{key}: {got:?}"
+            );
+        }
+    }
+    let key = page("page-0.json");
+    let mut wide = share(AccessMode::ShareRead);
+    wide.prefix = Prefix::folder("o/o1/w/w1/v/vol/shares").unwrap();
+    let got = backend.read_share(&wide, &key, 9).await;
+    assert!(
+        matches!(got, Err(StorageError::WrongShape { .. })),
+        "{got:?}"
+    );
+    let mut client = share(AccessMode::ShareRead);
+    client.caller = Caller::Client;
+    let mut client_write = share(AccessMode::ShareWrite);
+    client_write.caller = Caller::Client;
+    let refused = [
+        backend
+            .put_new(&share(AccessMode::ShareRead), &key, vec![1])
+            .await,
+        backend.put_new(&client_write, &key, vec![1]).await,
+        backend
+            .read_share(&share(AccessMode::ShareWrite), &key, 9)
+            .await
+            .map(drop),
+        backend.read_share(&client, &key, 9).await.map(drop),
+    ];
+    for got in refused {
+        assert!(
+            matches!(got, Err(StorageError::ModeRefused { .. })),
+            "{got:?}"
+        );
+    }
     assert!(script.sent().is_empty());
 }
 
@@ -890,5 +1056,165 @@ async fn a_listing_of_parts_that_cannot_be_read_is_refused() {
     assert!(
         matches!(&got, Err(StorageError::Refused { status: 404, code, .. }) if code == "NoSuchUpload"),
         "{got:?}"
+    );
+}
+
+fn versions_page(more: Option<(&str, &str)>, entries: &str) -> HttpResponse {
+    let tail = more.map_or_else(
+        || "<IsTruncated>false</IsTruncated>".to_owned(),
+        |(key, id)| {
+            format!(
+                "<IsTruncated>true</IsTruncated><NextKeyMarker>{key}</NextKeyMarker>\
+                 <NextVersionIdMarker>{id}</NextVersionIdMarker>"
+            )
+        },
+    );
+    answer(
+        200,
+        &[],
+        &format!("<ListVersionsResult>{entries}{tail}</ListVersionsResult>"),
+    )
+}
+
+fn version_of(key: &str, id: &str, latest: bool, size: u64) -> String {
+    format!(
+        "<Version><Key>{key}</Key><VersionId>{id}</VersionId><IsLatest>{latest}</IsLatest>\
+         <Size>{size}</Size></Version>"
+    )
+}
+
+#[tokio::test]
+async fn versions_are_listed_page_by_page_without_delete_markers() {
+    let marker = "<DeleteMarker><Key>root/v/a</Key><VersionId>d1</VersionId>\
+                  <IsLatest>true</IsLatest></DeleteMarker>";
+    let first = format!(
+        "{marker}{}{}",
+        version_of("root/v/a", "a1", false, 3),
+        version_of("root/v/dir/", "f1", true, 0),
+    );
+    let script = script(vec![
+        versions_page(Some(("root/v/a+b", "a1")), &first),
+        versions_page(None, &version_of("root/v/a+b", "null", true, 7)),
+    ]);
+    let backend = StaticBackend::new(store(&script));
+    let volume = Prefix::folder("v").unwrap();
+
+    let page = backend.list_versions(&volume, None).await.unwrap();
+    assert_eq!(
+        page.versions,
+        [ObjectVersion {
+            key: "v/a".to_owned(),
+            version_id: "a1".to_owned(),
+            size: 3,
+            latest: false,
+        }]
+    );
+    let next = page.next.ok_or("a second page").unwrap();
+    let page = backend.list_versions(&volume, Some(&next)).await.unwrap();
+    assert_eq!(page.versions.len(), 1);
+    assert_eq!(page.versions[0].key, "v/a b");
+    assert!(page.versions[0].latest);
+    assert!(page.next.is_none());
+
+    let sent = script.sent();
+    let has = |request: &HttpRequest, name: &str, value: &str| {
+        request.query.iter().any(|(k, v)| k == name && v == value)
+    };
+    assert!(has(&sent[0], "versions", ""));
+    assert!(has(&sent[0], "prefix", "root/v/"));
+    assert!(has(&sent[0], "encoding-type", "url"));
+    assert!(!sent[0].query.iter().any(|(k, _)| k == "key-marker"));
+    assert!(has(&sent[1], "key-marker", "root/v/a b"));
+    assert!(has(&sent[1], "version-id-marker", "a1"));
+}
+
+#[tokio::test]
+async fn a_version_listing_refuses_what_it_cannot_read() {
+    let volume = Prefix::folder("v").unwrap();
+    for body in [
+        "<Version><Key>root/v/a</Key><IsLatest>true</IsLatest><Size>1</Size></Version>",
+        "<Version><Key>root/v/a</Key><VersionId>a</VersionId><Size>1</Size></Version>",
+        "<Version><Key>elsewhere/a</Key><VersionId>a</VersionId><IsLatest>true</IsLatest>\
+         <Size>1</Size></Version>",
+    ]
+    .map(|entries| versions_page(None, entries))
+    .into_iter()
+    .chain(
+        [
+            "<IsTruncated>true</IsTruncated>",
+            "<IsTruncated>yes</IsTruncated>",
+            "",
+        ]
+        .map(|tail| {
+            answer(
+                200,
+                &[],
+                &format!("<ListVersionsResult>{tail}</ListVersionsResult>"),
+            )
+        }),
+    ) {
+        let script = script(vec![body]);
+        let backend = StaticBackend::new(store(&script));
+        let refused = backend.list_versions(&volume, None).await.unwrap_err();
+        assert!(
+            matches!(refused, StorageError::BadResponse { .. }),
+            "{refused}"
+        );
+    }
+    let script = script(vec![answer(
+        403,
+        &[],
+        "<Error><Code>AccessDenied</Code></Error>",
+    )]);
+    let backend = StaticBackend::new(store(&script));
+    let refused = backend.list_versions(&volume, None).await.unwrap_err();
+    assert!(matches!(refused, StorageError::Refused { status: 403, .. }));
+}
+
+/// The platform's own new file: one conditional `PutObject` with the store's key; a taken key, a refusal and a lost
+/// answer are told apart, and a folder is refused before any call.
+#[tokio::test]
+async fn a_file_of_the_platforms_own_is_put_only_on_a_new_key() {
+    let part = Prefix::key("_krishiv_backups/i/b/part-00001").unwrap();
+    let s = script(vec![
+        answer(200, &[("ETag", "\"e\"")], ""),
+        answer(412, &[], ""),
+        answer(403, &[], ""),
+        answer(503, &[], ""),
+    ]);
+    let to = store(&s);
+    to.put_if_absent(&part, b"part".to_vec()).await.unwrap();
+    let taken = to.put_if_absent(&part, vec![1]).await;
+    assert!(
+        matches!(taken, Err(StorageError::AlreadyExists { .. })),
+        "{taken:?}"
+    );
+    let refused = to.put_if_absent(&part, vec![1]).await;
+    assert!(
+        matches!(refused, Err(StorageError::Refused { status: 403, .. })),
+        "{refused:?}"
+    );
+    let unknown = to.put_if_absent(&part, vec![1]).await;
+    assert!(
+        matches!(unknown, Err(StorageError::WriteUnknown { .. })),
+        "{unknown:?}"
+    );
+    let folder = Prefix::folder("_krishiv_backups/i").unwrap();
+    let shape = to.put_if_absent(&folder, vec![1]).await;
+    assert!(
+        matches!(shape, Err(StorageError::WrongShape { .. })),
+        "{shape:?}"
+    );
+    let sent = s.sent();
+    assert_eq!(sent.len(), 4);
+    let put = sent.first().unwrap();
+    assert_eq!(put.method, Method::Put);
+    assert_eq!(put.body, b"part");
+    assert!(
+        put.headers
+            .iter()
+            .any(|(k, v)| k.eq_ignore_ascii_case("if-none-match") && v == "*"),
+        "{:?}",
+        put.headers
     );
 }

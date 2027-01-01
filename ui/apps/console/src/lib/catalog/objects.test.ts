@@ -1,17 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
+import { addressName, addressOf, addressParts } from "./address.ts";
 import {
-  addressName,
-  addressOf,
-  addressParts,
   daysLeft,
   groupDropped,
   nameParts,
   purgeRefusal,
   undropRefusal,
   type DroppedObject,
-  detailRows,
   droppedFilters,
   droppedSearch,
   withinName,
@@ -103,22 +100,6 @@ describe("Recently deleted", () => {
     expect(purgeRefusal({ status: 404, errorClass: "not_found" })).toBe("gone");
     expect(purgeRefusal({ status: 403, errorClass: "permission_denied" })).toBe("forbidden");
     expect(purgeRefusal({ status: 500, errorClass: "internal" })).toBe("other");
-  });
-});
-
-describe("detailRows", () => {
-  const bytes = (n: number) => `${n} B`;
-  it("puts the known fields first in their order, then the rest by name, and drops nulls", () => {
-    const rows = detailRows({ zeta: 1, location: "s3://b/t", format: "iceberg", owner_note: null, alpha: "x" }, bytes);
-    expect(rows.map((r) => r.key)).toEqual(["format", "location", "alpha", "zeta"]);
-  });
-  it("writes byte counts through the formatter, nested values as JSON and booleans as text", () => {
-    const rows = detailRows({ size_bytes: 10, managed: false, properties: { a: 1 } }, bytes);
-    expect(rows).toEqual([
-      { key: "managed", value: "false" },
-      { key: "size_bytes", value: "10 B" },
-      { key: "properties", value: '{"a":1}' },
-    ]);
   });
 });
 

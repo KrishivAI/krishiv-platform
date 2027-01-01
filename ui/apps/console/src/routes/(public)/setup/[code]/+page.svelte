@@ -16,8 +16,8 @@
      A recovery link (`kind: recover`, from `krishiv admin init --recover`, identity setup.rs) opens the same form
      without the organization field (the server refuses one there) and adds one more organization admin: on a
      one-person install it is the way back in after a lost passkey. While this release serves no one-time codes
-     (`served.ts`), the second step is a passkey, set up on the next page; a browser that cannot add one is told so
-     before the link is used. -->
+     (`served.ts`), or the install takes no authenticator app (`authenticator_app` of the sign-in methods), the second
+     step is a passkey, set up on the next page; a browser that cannot add one is told so before the link is used. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -25,11 +25,12 @@
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { api, ApiError, body } from "#lib/api/client.ts";
   import AuthCard from "#lib/auth/AuthCard.svelte";
+  import AuthHead from "#lib/auth/AuthHead.svelte";
   import { tooLong, tooShort } from "#lib/auth/password.ts";
   import Enrol from "#lib/auth/Enrol.svelte";
   import FormError from "#lib/auth/FormError.svelte";
   import { stageOf, type Stage } from "#lib/auth/flow.ts";
-  import { ONE_TIME_CODES_SERVED } from "#lib/auth/served.ts";
+  import { AUTHENTICATOR_APP_SERVED, RECOVERY_CODES_SERVED } from "#lib/auth/served.ts";
   import { passkeysAvailable } from "#lib/auth/webauthn.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
@@ -40,6 +41,7 @@
   import Loading from "#lib/states/Loading.svelte";
   import { sessionEndedHref } from "#lib/nav.ts";
   import { forgetSetupRedirects } from "#lib/prefs.ts";
+  import Field from "#lib/ui/Field.svelte";
   import Icon from "#lib/ui/Icon.svelte";
 
   const SOON_MS = 5 * 60_000;
@@ -54,9 +56,14 @@
   // kind read before it went).
   const recover = $derived(link.data?.kind === "recover");
   const usable = $derived(link.data?.kind === "setup" || recover);
-  // Without one-time codes the second step is a passkey: a browser that cannot add one stops here, for a setup
+  const methods = createQuery(() => ({
+    queryKey: keys.authMethods(),
+    queryFn: async () => body(await api.GET("/api/v1/auth/methods")),
+  }));
+  const apps = $derived(AUTHENTICATOR_APP_SERVED && methods.data?.authenticator_app === true);
+  // Without the authenticator app the second step is a passkey: a browser that cannot add one stops here, for a setup
   // link and a recovery link alike, and the link stays unused.
-  const noPasskey = !ONE_TIME_CODES_SERVED && !passkeysAvailable();
+  const noPasskey = $derived(!apps && !passkeysAvailable());
   // A clock the page reads, so an open page turns to "soon", and then to the ended link, as time passes.
   let now = $state(Date.now());
   $effect(() => {
@@ -94,7 +101,8 @@
   let name = $state("");
   let email = $state("");
   let password = $state("");
-  let second: "passkey" | "totp" = $state(passkeysAvailable() || !ONE_TIME_CODES_SERVED ? "passkey" : "totp");
+  let choice: "passkey" | "totp" = $state("passkey");
+  const second = $derived(!apps ? "passkey" : passkeysAvailable() ? choice : "totp");
   let tried = $state(false);
   let busy = $state(false);
   let error: unknown = $state(undefined);
@@ -214,11 +222,11 @@
 <svelte:head><title>{title} · {frame.productName()}</title></svelte:head>
 <AuthCard>
   {#if stage?.kind === "enrol"}
-    <Enrol kind={second} steps onDone={home} onSessionEnded={signInAgain} />
+    <Enrol kind={second} app={apps} steps onDone={home} onSessionEnded={signInAgain} />
   {:else if stage !== undefined && stage.kind !== "signed_in"}
     <h1>{title}</h1>
     <p role="alert">{auth.unknownStep()}</p>
-  {:else if link.isPending}
+  {:else if link.isPending || methods.isPending}
     <h1>{title}</h1>
     <Loading stage={m.loading()} />
   {:else if usedOnSend || (gone && !opened) || (ended && !opened && !link.isError)}
@@ -233,17 +241,21 @@
     <a class="k-btn k-btn--primary" href={resolve("/(public)/login")}>{m.signIn()}</a>
   {:else if link.isError && !(gone && opened)}
     <h1>{title}</h1>
-    <ErrorState plain error={link.error} onRetry={() => link.refetch()} />
+    <ErrorState error={link.error} onRetry={() => link.refetch()} />
+  {:else if methods.data === undefined}
+    <h1>{title}</h1>
+    <ErrorState error={methods.error} onRetry={() => methods.refetch()} />
   {:else if !usable}
     <h1>{title}</h1>
     <p role="alert">{m.otherKind()}</p>
   {:else}
-    <div>
-      <p class="auth-step">{ONE_TIME_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()}</p>
-      <h1>{title}</h1>
-      {#if recover}<p class="muted">{m.recoverBody()}</p>{/if}
+    <AuthHead
+      {title}
+      step={RECOVERY_CODES_SERVED ? auth.stepAccount() : auth.stepAccountOfTwo()}
+      lead={recover ? m.recoverBody() : undefined}
+    >
       {#if expiry}<p class="muted">{expiry}</p>{/if}
-    </div>
+    </AuthHead>
     {#if noPasskey}<p class="k-callout k-callout--warn" role="alert">{auth.passkeyRequired()}</p>{/if}
     {#if closed}
       <div class="k-callout k-callout--warn" role="alert">
@@ -255,78 +267,39 @@
       </div>
     {/if}
     <form class="stack" novalidate onsubmit={submit}>
-      {#if !recover}<div class={["k-field", msgs.organization !== undefined && "k-field--error"]}>
-          <label for="organization">{m.organization()}</label>
-          <input
-            id="organization"
-            class="k-input"
-            autocomplete="organization"
-            bind:value={organization}
-            aria-describedby="organization-help"
-            aria-invalid={msgs.organization !== undefined}
-            required
-          />
-          {#if msgs.organization !== undefined}
-            <p class="k-field-msg" id="organization-help"><Icon name="err" small />{msgs.organization}</p>
-          {:else}
-            <p class="help" id="organization-help">{m.organizationHelp()}</p>
-          {/if}
-        </div>{/if}
-      <div class={["k-field", msgs.name !== undefined && "k-field--error"]}>
-        <label for="name">{m.name()}</label>
-        <input
-          id="name"
-          class="k-input"
-          autocomplete="name"
-          bind:value={name}
-          aria-describedby={msgs.name !== undefined ? "name-msg" : undefined}
-          aria-invalid={msgs.name !== undefined}
-          required
-        />
-        {#if msgs.name !== undefined}<p class="k-field-msg" id="name-msg"><Icon name="err" small />{msgs.name}</p>{/if}
-      </div>
-      <div class={["k-field", msgs.email !== undefined && "k-field--error"]}>
-        <label for="email">{auth.email()}</label>
-        <input
-          id="email"
-          class="k-input"
-          type="email"
-          autocomplete="username"
-          bind:value={email}
-          aria-describedby={msgs.email !== undefined ? "email-msg" : undefined}
-          aria-invalid={msgs.email !== undefined}
-          required
-        />
-        {#if msgs.email !== undefined}
-          <p class="k-field-msg" id="email-msg"><Icon name="err" small />{msgs.email}</p>
-        {/if}
-      </div>
-      <div class={["k-field", msgs.password !== undefined && "k-field--error"]}>
-        <label for="password">{auth.password()}</label>
-        <input
-          id="password"
-          class="k-input"
-          type="password"
-          autocomplete="new-password"
-          bind:value={password}
-          aria-describedby="password-help"
-          aria-invalid={msgs.password !== undefined}
-          required
-        />
-        {#if msgs.password !== undefined}
-          <p class="k-field-msg" id="password-help"><Icon name="err" small />{msgs.password}</p>
-        {:else}
-          <p class="help" id="password-help">{auth.passwordHelp()}</p>
-        {/if}
-      </div>
-      {#if passkeysAvailable() && ONE_TIME_CODES_SERVED}
+      {#if !recover}<Field
+          label={m.organization()}
+          id="organization"
+          help={m.organizationHelp()}
+          error={msgs.organization}
+        >
+          {#snippet control(at)}
+            <input {...at} class="k-input" autocomplete="organization" bind:value={organization} required />
+          {/snippet}
+        </Field>{/if}
+      <Field label={m.name()} id="name" error={msgs.name}>
+        {#snippet control(at)}
+          <input {...at} class="k-input" autocomplete="name" bind:value={name} required />
+        {/snippet}
+      </Field>
+      <Field label={auth.email()} id="email" error={msgs.email}>
+        {#snippet control(at)}
+          <input {...at} class="k-input" type="email" autocomplete="username" bind:value={email} required />
+        {/snippet}
+      </Field>
+      <Field label={auth.password()} id="password" help={auth.passwordHelp()} error={msgs.password}>
+        {#snippet control(at)}
+          <input {...at} class="k-input" type="password" autocomplete="new-password" bind:value={password} required />
+        {/snippet}
+      </Field>
+      {#if passkeysAvailable() && apps}
         <fieldset class="auth-choice auth-choice--framed">
           <legend class="k-label">{auth.enrolLegend()}</legend>
           <label class="k-check">
-            <input type="radio" name="second-step" bind:group={second} value="passkey" />{auth.enrolPasskey()}
+            <input type="radio" name="second-step" bind:group={choice} value="passkey" />{auth.enrolPasskey()}
           </label>
           <label class="k-check">
-            <input type="radio" name="second-step" bind:group={second} value="totp" />{auth.enrolTotp()}
+            <input type="radio" name="second-step" bind:group={choice} value="totp" />{auth.enrolTotp()}
           </label>
           <p class="help">{auth.enrolCodesNote()}</p>
         </fieldset>

@@ -30,8 +30,9 @@ use krishiv_platform_catalog::iceberg::commit::route::{
 };
 use krishiv_platform_catalog::iceberg::commit::swap::{Committer, Recheck, TxFuture};
 use krishiv_platform_catalog::iceberg::gate::{
-    Gate, Kind, Object, PolicedFuture, Verb, View, ViewFuture,
+    Children, Gate, Kind, Object, PolicedFuture, Verb, View, ViewFuture,
 };
+use krishiv_platform_catalog::iceberg::keys::TableKeys;
 use krishiv_platform_catalog::iceberg::routes::{IcebergState, Notice, router};
 use krishiv_platform_catalog::iceberg::store::{LIST_ROUND, LIST_ROUNDS, TableRow};
 use krishiv_platform_store::TenantTx;
@@ -45,6 +46,14 @@ use uuid::Uuid;
 
 #[path = "iceberg_routes/branch_warehouse.rs"]
 mod branch_warehouse;
+#[path = "iceberg_routes/hidden_refusals.rs"]
+mod hidden_refusals;
+#[path = "iceberg_routes/keys.rs"]
+mod keys;
+#[path = "iceberg_routes/transaction.rs"]
+mod transaction;
+#[path = "iceberg_routes/views.rs"]
+mod views;
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -56,11 +65,17 @@ struct Fixed {
     hidden: BTreeSet<String>,
     verbs: Vec<Verb>,
     permission_version: i64,
+    /// What a list reads; every row without it.
+    children: Option<Children>,
     /// The policies on every table.
     policed: Vec<Uuid>,
 }
 
 impl View for Fixed {
+    fn children(&self, _parent: Object<'_>) -> Children {
+        self.children.clone().unwrap_or(Children::All)
+    }
+
     fn sees(&self, object: Object<'_>) -> bool {
         let names = match object {
             Object::Catalog(c) => vec![&c.name],
@@ -70,6 +85,14 @@ impl View for Fixed {
                 schema,
                 table,
             } => vec![&catalog.name, &schema.name, &table.name],
+            Object::View {
+                catalog,
+                schema,
+                view,
+            } => vec![&catalog.name, &schema.name, &view.name],
+            Object::MetricView {
+                catalog, schema, ..
+            } => vec![&catalog.name, &schema.name],
         };
         names.iter().all(|n| !self.hidden.contains(n.as_str()))
     }
@@ -99,6 +122,11 @@ impl Gate for Fixed {
         let ids = self.policed.clone();
         Box::pin(async move { Ok(ids) })
     }
+
+    fn protected<'a>(&'a self, _: &'a mut TenantTx, _: Uuid, _: Object<'a>) -> PolicedFuture<'a> {
+        let ids = self.policed.clone();
+        Box::pin(async move { Ok(ids) })
+    }
 }
 
 /// The other modules' side of a commit, in memory: files by address, and what the store answers when it fails.
@@ -109,6 +137,10 @@ struct Memory {
     files: Arc<Mutex<BTreeMap<String, Vec<u8>>>>,
     read_error: Option<ReadError>,
     write_error: Option<WriteError>,
+    /// Only a write under this address fails with `write_error`; every write without it.
+    fails_under: Option<String>,
+    /// A write under this address never ends.
+    stalls_under: Option<String>,
     /// The metadata pointer another commit sets while step 6a writes.
     race: Option<(krishiv_platform_store::Store, Uuid, Uuid)>,
     /// Step 6a says it began, then waits until it is let go.
@@ -123,6 +155,8 @@ struct Memory {
     revoked: Option<CallerToken>,
     /// The token the route handed to `recheck`.
     token: Option<CallerToken>,
+    /// The storage keys of tables; `None` for an install that gives none.
+    keys: Option<Arc<keys::FakeKeys>>,
 }
 
 impl Recheck for Memory {
@@ -174,6 +208,13 @@ impl Files for Memory {
 impl TableFiles for Memory {
     fn put_new<'a>(&'a self, path: &'a str, bytes: Vec<u8>) -> WriteFuture<'a> {
         Box::pin(async move {
+            if self
+                .stalls_under
+                .as_ref()
+                .is_some_and(|under| path.starts_with(under.as_str()))
+            {
+                std::future::pending::<()>().await;
+            }
             // Held first, then the error: a write that is pending for a while and then fails.
             if let Some(hold) = &self.hold {
                 hold.0.store(true, Ordering::SeqCst);
@@ -181,7 +222,12 @@ impl TableFiles for Memory {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                 }
             }
-            if let Some(error) = &self.write_error {
+            if let Some(error) = &self.write_error
+                && self
+                    .fails_under
+                    .as_ref()
+                    .is_none_or(|under| path.starts_with(under.as_str()))
+            {
                 return Err(error.clone());
             }
             if let Some((store, org, ws)) = &self.race {
@@ -239,6 +285,10 @@ impl Commits for Memory {
     fn managed_root(&self, _: Uuid, _: Uuid) -> String {
         "s3://root/".to_owned()
     }
+
+    fn keys(&self) -> Option<&dyn TableKeys> {
+        self.keys.as_deref().map(|k| k as &dyn TableKeys)
+    }
 }
 
 fn all_verbs() -> Vec<Verb> {
@@ -249,6 +299,7 @@ fn all_verbs() -> Vec<Verb> {
         Verb::Manage,
         Verb::Create(Kind::Schema),
         Verb::Create(Kind::Table),
+        Verb::Create(Kind::View),
     ]
 }
 
@@ -1231,10 +1282,27 @@ async fn a_namespace_lives_through_the_routes() -> TestResult {
     assert_eq!((status, body), (StatusCode::NO_CONTENT, Value::Null));
     let (status, _) = call(&app, Method::HEAD, &format!("{base}/nope"), None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, body) = call(&app, Method::GET, &format!("{base}/a%1Fb"), None).await?;
+    // A nested namespace cannot be made (above), so none exists: every request that names one says so.
+    for (method, path) in [
+        (Method::GET, "sales%1Fb"),
+        (Method::DELETE, "sales%1Fb"),
+        (Method::GET, "sales%1Fb/tables"),
+        (Method::POST, "sales%1Fb/properties"),
+    ] {
+        let sent = (method == Method::POST).then(|| json!({"updates": {"x": "1"}}));
+        let (status, body) = call(&app, method.clone(), &format!("{base}/{path}"), sent).await?;
+        assert_eq!(
+            (status, kind(&body)),
+            (StatusCode::NOT_FOUND, "NoSuchNamespaceException"),
+            "{method} {path}"
+        );
+    }
+    let (status, _) = call(&app, Method::HEAD, &format!("{base}/sales%1Fb"), None).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, body) = call(&app, Method::GET, &format!("{base}?parent=sales%1Fb"), None).await?;
     assert_eq!(
         (status, kind(&body)),
-        (StatusCode::BAD_REQUEST, "BadRequestException")
+        (StatusCode::NOT_FOUND, "NoSuchNamespaceException")
     );
 
     let (status, body) = call(
@@ -1339,6 +1407,78 @@ async fn a_taken_name_is_told_only_to_a_caller_with_the_right() -> TestResult {
     let without = w.app(Fixed::default());
     let (status, body) = call(&without, Method::DELETE, &format!("{base}/taken"), None).await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    Ok(())
+}
+
+/// Spark asks for the metadata table `a.t1.snapshots` as the table `snapshots` of the namespace `a.t1` first, and
+/// reads the table `a.t1` only after an absence. The answer is the same for a table that is there, hidden or absent.
+#[tokio::test]
+async fn a_table_under_a_nested_namespace_is_absent() -> TestResult {
+    let w = Ws::new().await?;
+    let app = w.app(Fixed {
+        verbs: all_verbs(),
+        hidden: BTreeSet::from(["secret".to_owned()]),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    call(&app, Method::POST, &base, Some(json!({"namespace": ["a"]}))).await?;
+    for t in ["t1", "secret"] {
+        w.table("a", t).await?;
+    }
+    for table in ["t1", "secret", "nope"] {
+        let path = format!("{base}/a%1F{table}/tables/snapshots");
+        for method in [Method::GET, Method::DELETE] {
+            let (status, body) = call(&app, method.clone(), &path, None).await?;
+            assert_eq!(
+                (status, kind(&body)),
+                (StatusCode::NOT_FOUND, "NoSuchTableException"),
+                "{method} {table}"
+            );
+            let said = body["error"]["message"].as_str().ok_or("no message")?;
+            assert!(said.contains(&format!("a.{table}.snapshots")), "{said}");
+        }
+        let (status, _) = call(&app, Method::HEAD, &path, None).await?;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{table}");
+    }
+    // So it is for a commit to it and for a rename of it.
+    let commit = json!({"requirements": [], "updates": []});
+    let rename = json!({"source": {"namespace": ["a", "t1"], "name": "snapshots"},
+        "destination": {"namespace": ["a"], "name": "t2"}});
+    for (path, sent) in [
+        (format!("{base}/a%1Ft1/tables/snapshots"), commit),
+        (format!("/iceberg/v1/{}/tables/rename", w.prefix()), rename),
+    ] {
+        let (status, body) = call(&app, Method::POST, &path, Some(sent)).await?;
+        assert_eq!(
+            (status, kind(&body)),
+            (StatusCode::NOT_FOUND, "NoSuchTableException"),
+            "{path}"
+        );
+    }
+    // A table to rename into one is a bad request, as a table to make there and the namespace are.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("/iceberg/v1/{}/tables/rename", w.prefix()),
+        Some(json!({"source": {"namespace": ["a"], "name": "t1"},
+            "destination": {"namespace": ["a", "t1"], "name": "t2"}})),
+    )
+    .await?;
+    assert_eq!(
+        (status, kind(&body)),
+        (StatusCode::BAD_REQUEST, "BadRequestException")
+    );
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &format!("{base}/a%1Ft1/tables"),
+        Some(new_table("snapshots")),
+    )
+    .await?;
+    assert_eq!(
+        (status, kind(&body)),
+        (StatusCode::BAD_REQUEST, "BadRequestException")
+    );
     Ok(())
 }
 
@@ -1518,13 +1658,79 @@ async fn a_list_with_nothing_visible_in_its_rounds_is_counted() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_list_reads_only_what_the_view_says_it_may_hold() -> TestResult {
+    let w = Ws::new().await?;
+    let owner = w.app(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    call(
+        &owner,
+        Method::POST,
+        &base,
+        Some(json!({"namespace": ["a"]})),
+    )
+    .await?;
+    let rows = LIST_ROUND * i64::try_from(LIST_ROUNDS)? + 1;
+    w.tables("a", rows).await?;
+    // Only the last name is visible, behind the rows one request may read.
+    let last = format!("h{:05}", rows - 1);
+    let hidden: BTreeSet<String> = (0..rows - 1).map(|i| format!("h{i:05}")).collect();
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM objects WHERE name = $1")
+        .bind(&last)
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let only = |ids| {
+        Some(Children::Only {
+            ids,
+            owner: Some(Uuid::new_v4()),
+        })
+    };
+    for (children, listed, counted) in [
+        (None, json!([]), 1),
+        (
+            only(vec![id]),
+            json!([{"namespace": ["a"], "name": last}]),
+            0,
+        ),
+        (Some(Children::None), json!([]), 0),
+    ] {
+        let state = w.state(Fixed {
+            verbs: all_verbs(),
+            hidden: hidden.clone(),
+            children: children.clone(),
+            ..Fixed::default()
+        });
+        let counter = Arc::clone(&state.truncated_lists);
+        let app = router(state).layer(Extension(w.caller));
+        let (status, body) = call(&app, Method::GET, &format!("{base}/a/tables"), None).await?;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["identifiers"], listed, "{children:?}");
+        assert!(body.get("next-page-token").is_none());
+        assert_eq!(counter.load(Ordering::Relaxed), counted, "{children:?}");
+    }
+    // The namespaces' list asks the same.
+    let app = w.app(Fixed {
+        verbs: all_verbs(),
+        children: Some(Children::None),
+        ..Fixed::default()
+    });
+    let (status, body) = call(&app, Method::GET, &base, None).await?;
+    assert_eq!((status, &body["namespaces"]), (StatusCode::OK, &json!([])));
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_config_lists_only_mounted_operations() -> TestResult {
     let w = Ws::new().await?;
     let app = w.app(Fixed {
         verbs: all_verbs(),
         ..Fixed::default()
     });
-    // `n` and `t` exist, so no mounted operation answers an empty `404` (the router's answer to an unmounted one).
+    // `n`, `t` and `v` exist, so no mounted operation answers an empty `404` (the router's answer to an unmounted one).
     call(
         &app,
         Method::POST,
@@ -1533,6 +1739,9 @@ async fn the_config_lists_only_mounted_operations() -> TestResult {
     )
     .await?;
     w.table("n", "t").await?;
+    let views = format!("/iceberg/v1/{}/namespaces/n/views", w.prefix());
+    let (status, body) = call(&app, Method::POST, &views, Some(views::new_view("v"))).await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
     let (_, config) = call(
         &app,
         Method::GET,
@@ -1556,6 +1765,7 @@ async fn the_config_lists_only_mounted_operations() -> TestResult {
             path.replace("{prefix}", &prefix)
                 .replace("{namespace}", "n")
                 .replace("{table}", "t")
+                .replace("{view}", "v")
         );
         for method in methods {
             let method = Method::from_bytes(method.as_bytes())?;
@@ -1583,8 +1793,16 @@ struct Table {
     token: Option<CallerToken>,
 }
 
-/// `(seq, snapshot, moved, operation, total records)`.
-type StatsRow = (i64, i64, Option<String>, Option<String>, Option<i64>);
+/// `(seq, snapshot, moved, operation, total records, data files, delete files)`.
+type StatsRow = (
+    i64,
+    i64,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<i64>,
+    Option<i64>,
+);
 
 impl Table {
     async fn new() -> Result<Self, Box<dyn Error>> {
@@ -1685,7 +1903,8 @@ impl Table {
     async fn stats(&self) -> Result<Vec<StatsRow>, Box<dyn Error>> {
         let mut tx = self.w.db.store.workspace(self.w.org, self.w.ws).await?;
         Ok(sqlx::query_as(
-            "SELECT seq, snapshot_id, moved, operation, total_records FROM table_commit_stats ORDER BY seq",
+            "SELECT seq, snapshot_id, moved, operation, total_records, total_data_files, total_delete_files \
+             FROM table_commit_stats ORDER BY seq",
         )
         .fetch_all(&mut *tx)
         .await?)
@@ -1751,6 +1970,125 @@ fn readers(permission_version: i64) -> Fixed {
         permission_version,
         ..Fixed::default()
     }
+}
+
+/// A scan's report with values that no refusal may repeat.
+fn scan_report(files: i64) -> Value {
+    json!({
+        "report-type": "scan-report", "table-name": "acme.n.t", "snapshot-id": 5, "schema-id": 0,
+        "filter": {"type": "eq", "term": "a", "value": "secret77"},
+        "projected-field-ids": [1], "projected-field-names": ["a"],
+        "metadata": {"engine-name": "spark"},
+        "metrics": {
+            "total-planning-duration": {"count": 1, "time-unit": "nanoseconds", "total-duration": 1500},
+            "result-data-files": {"unit": "count", "value": files},
+            "result-delete-files": {"unit": "count", "value": 2},
+            "total-file-size-in-bytes": {"unit": "bytes", "value": 4096},
+            "skipped-data-files": {"unit": "count", "value": 7}
+        }
+    })
+}
+
+/// The one `table_scan_stats` row's numbers, or none.
+async fn scan_stats(w: &Ws) -> Result<Option<(i64, i64, i64, i64, i64, i64)>, Box<dyn Error>> {
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    Ok(sqlx::query_as(
+        "SELECT scans, result_data_files, result_delete_files, total_file_bytes, skipped_data_files, planning_ns \
+         FROM table_scan_stats",
+    )
+    .fetch_optional(&mut *tx)
+    .await?)
+}
+
+#[tokio::test]
+async fn scan_reports_add_up_for_the_day() -> TestResult {
+    let t = Table::new().await?;
+    let mut state = t.w.state(readers(0));
+    // Noon, so the two reports are of one day.
+    state.clock = Arc::new(ManualClock::at("2026-12-24T12:00:00Z".parse()?));
+    let app = router(state).layer(Extension(t.w.caller));
+    let uri = format!("/iceberg/v1/{}/namespaces/n/tables/t/metrics", t.w.prefix());
+    for files in [3, 4] {
+        let (status, body) = call(&app, Method::POST, &uri, Some(scan_report(files))).await?;
+        assert_eq!((status, body), (StatusCode::NO_CONTENT, Value::Null));
+    }
+    assert_eq!(scan_stats(&t.w).await?, Some((2, 7, 4, 8192, 14, 3000)));
+
+    // A sum stops at the largest number.
+    let (status, body) = call(&app, Method::POST, &uri, Some(scan_report(i64::MAX))).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        scan_stats(&t.w).await?,
+        Some((3, i64::MAX, 6, 12288, 21, 4500))
+    );
+
+    // Neither is stored.
+    for other in [
+        json!({"report-type": "commit-report", "metrics": {"attempts": {"unit": "count", "value": 1}}}),
+        json!({"report-type": "a-later-report"}),
+    ] {
+        let (status, body) = call(&app, Method::POST, &uri, Some(other)).await?;
+        assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    }
+    assert_eq!(scan_stats(&t.w).await?.map(|row| row.0), Some(3));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_report_needs_what_a_load_needs_before_it_is_read() -> TestResult {
+    let t = Table::new().await?;
+    let uri = format!("/iceberg/v1/{}/namespaces/n/tables/t/metrics", t.w.prefix());
+    let hidden = Fixed {
+        hidden: BTreeSet::from(["t".to_owned()]),
+        ..readers(0)
+    };
+    let seen_only = Fixed {
+        verbs: vec![Verb::Use],
+        ..Fixed::default()
+    };
+    // The body is refused in itself, so an answer about it would show that the right was not decided first.
+    for (gate, expected) in [
+        (hidden, StatusCode::NOT_FOUND),
+        (seen_only, StatusCode::FORBIDDEN),
+        (readers(0), StatusCode::BAD_REQUEST),
+    ] {
+        let mut bad = scan_report(1);
+        bad["metrics"]["result-data-files"]["value"] = json!(-77);
+        let (status, body) = call(&t.w.app(gate), Method::POST, &uri, Some(bad)).await?;
+        assert_eq!(status, expected, "{body}");
+        assert!(
+            !body["error"]["message"].to_string().contains("77"),
+            "{body}"
+        );
+    }
+    let app = t.w.app(readers(0));
+    let missing = uri.replace("/t/metrics", "/none/metrics");
+    let (status, body) = call(&app, Method::POST, &missing, Some(scan_report(1))).await?;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    let mut long = scan_report(1);
+    long["filter"] = json!("x".repeat(1024 * 1024));
+    let (status, body) = call(&app, Method::POST, &uri, Some(long)).await?;
+    assert!(status.is_client_error(), "{status} {body}");
+    assert_eq!(scan_stats(&t.w).await?, None);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_report_that_waits_on_another_is_dropped() -> TestResult {
+    let t = Table::new().await?;
+    let app = t.w.app(readers(0));
+    let uri = format!("/iceberg/v1/{}/namespaces/n/tables/t/metrics", t.w.prefix());
+    let (status, body) = call(&app, Method::POST, &uri, Some(scan_report(1))).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    let mut held = t.w.db.store.workspace(t.w.org, t.w.ws).await?;
+    sqlx::query("LOCK TABLE table_scan_stats IN SHARE MODE")
+        .execute(&mut *held)
+        .await?;
+    let (status, body) = call(&app, Method::POST, &uri, Some(scan_report(1))).await?;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    drop(held);
+    assert_eq!(scan_stats(&t.w).await?.map(|row| row.0), Some(1));
+    Ok(())
 }
 
 #[tokio::test]
@@ -1915,7 +2253,8 @@ async fn a_move_of_main_writes_the_numbers_of_the_new_head() -> TestResult {
     let snapshot = |id: i64, parent: Option<i64>, total: &str| {
         json!({"snapshot-id": id, "parent-snapshot-id": parent, "sequence-number": id, "timestamp-ms": 1000,
                "manifest-list": format!("{}/metadata/snap-{id}.avro", t.location), "schema-id": 0,
-               "summary": {"operation": "append", "added-records": "1", "total-records": total}})
+               "summary": {"operation": "append", "added-records": "1", "total-records": total,
+                           "total-data-files": format!("{total}0"), "total-delete-files": format!("{total}00")}})
     };
     {
         let mut files = t.memory.files.lock().map_err(|e| e.to_string())?;
@@ -1951,6 +2290,8 @@ async fn a_move_of_main_writes_the_numbers_of_the_new_head() -> TestResult {
             Some(moved.to_owned()),
             Some("append".to_owned()),
             Some(total),
+            Some(total * 10),
+            Some(total * 100),
         )
     };
     assert_eq!(
@@ -3519,4 +3860,33 @@ async fn a_callers_commit_names_no_ref_of_a_branch() -> TestResult {
         assert_eq!(body["error"]["details"]["ref"], json!(name));
     }
     t.unchanged(&[]).await
+}
+
+#[tokio::test]
+async fn a_persons_own_schema_is_not_dropped() -> TestResult {
+    let w = Ws::new().await?;
+    let app = w.app(Fixed {
+        verbs: all_verbs(),
+        ..Fixed::default()
+    });
+    let base = format!("/iceberg/v1/{}/namespaces", w.prefix());
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        &base,
+        Some(json!({"namespace": ["mine"]})),
+    )
+    .await?;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    sqlx::query("UPDATE schemas SET personal_of = owner_id WHERE name_key = 'mine'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let (status, body) = call(&app, Method::DELETE, &format!("{base}/mine"), None).await?;
+    assert_eq!(
+        (status, kind(&body)),
+        (StatusCode::FORBIDDEN, "ForbiddenException")
+    );
+    Ok(())
 }

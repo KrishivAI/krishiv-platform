@@ -1,5 +1,5 @@
 ---
-description: "Signing in to the Krishiv Platform: the setup link, passwords and second steps, single sign-on, the CLI, and the people, teams and service principals of an organization."
+description: "Signing in to the Krishiv Data Platform: the setup link, passwords and second steps, single sign-on, the CLI, and the people, teams and service principals of an organization."
 ---
 
 # Signing in and principals
@@ -74,6 +74,15 @@ requests can lock sign-in for everyone while they last and for up to 10 minutes 
 
 The organization's `sign_in.methods` setting chooses what is allowed: `password_and_second_step`,
 `passkey_only` or `oidc_only`.
+
+Under `password_and_second_step`, `sign_in.second_steps` lists the second steps members may use: `passkey`,
+`totp` (an authenticator app) and `recovery` (recovery codes). All three are allowed by default. The list must
+hold `passkey` or `totp`, so the second step cannot be turned off. A method left out is not offered, accepted or
+enrolled; its stored credentials stay and work again when you allow it. A change that would leave an organization
+admin with no way to sign in is refused (`409 KRISHIV_ADMINS_WOULD_LOSE_ACCESS`). Organization
+admins change the list in the console, on the organization's Sign-in page. After the password, the console offers
+only the passkey or authenticator app that the person has set up and may use. It can still offer the recovery-code
+form when recovery codes are left out; the server refuses the code.
 
 | Routes | What they do |
 |---|---|

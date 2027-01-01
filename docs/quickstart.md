@@ -46,14 +46,14 @@ You are now the first administrator, in a workspace named `default`. The console
 
 ## 3. Your first compute
 
-A compute is a Krishiv engine that runs your statements. Setup made one, also named `default`, and started it. Open
+A compute is an engine server that runs your statements. Setup made one, also named `default`, and started it. Open
 **Computes** to see its state.
 
 ## 4. Load the sample data
 
-On **Home**, select **Load sample data**. It loads tables derived from TPC-H at a small scale, about 30 MB, into
+On **Home**, select **Use sample data**. It loads tables derived from TPC-H at a small scale, about 30 MB, into
 `samples.tpch`. The files are already on the machine, so nothing is downloaded.
-When the sample data is already loaded, **Home** says so and shows no button.
+The button is there as long as you have no table.
 
 ## 5. Run a query
 
@@ -106,6 +106,7 @@ Stopping keeps your data. It ends every compute and its running queries.
 ## Next
 
 - [Architecture](concepts/architecture.md): what the parts are and where each runs.
+- [Load data](console/load-data.md): put a file into a table, in the console or over the API.
 - [Workspaces and tenancy](concepts/workspaces-and-tenancy.md): how to divide work between teams.
 - [Connect an agent](agents/connect-an-agent.md): the same data, over MCP.
 - [Security](security/index.md): read it before you open the install to other machines.

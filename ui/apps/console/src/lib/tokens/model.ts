@@ -1,17 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // Tokens, the person's own and a service principal's: the lifetimes the form offers, the body it sends, how the list
-// shows a token's workspaces and its expiry, and where each holder's tokens are read and changed.
-import type { components } from "#lib/api/schema.gen.ts";
+// shows a token's workspaces and its expiry.
 import * as m from "#lib/i18n/gen/tokens.ts";
-import { keys } from "#lib/query.ts";
-import { api, body } from "#lib/api/client.ts";
 import { LIFETIME_CEILING } from "#lib/tokens/limits.ts";
-
-export type Token = components["schemas"]["Token"];
-export type NewToken = components["schemas"]["NewToken"];
-export type CreatedToken = components["schemas"]["CreatedToken"];
-export type TokenScope = components["schemas"]["TokenScope"];
+import { type NewToken, SOON_DAYS, type Token, type TokenScope } from "#lib/tokens/sources.ts";
 
 /** The scopes, narrowest first; `read` is the default. */
 export const SCOPES: readonly TokenScope[] = ["read", "run", "write"];
@@ -40,9 +33,6 @@ export function scopeWord(scope: TokenScope): string {
   if (scope === "write") return m.scopeWrite();
   return m.scopeRead();
 }
-/** An expiry closer than this shows in the warning tone (wireframe: "expiring soon in orange"). */
-export const SOON_DAYS = 7;
-
 /** The body of `POST /api/v1/me/tokens`: the name trimmed, the scope, no `workspaces` for every workspace, an end
  * `days` ahead (none for the organization's longest). */
 export function newTokenBody(
@@ -58,8 +48,14 @@ export function newTokenBody(
   return out;
 }
 
-/** The "Can" cell: the scope, then the workspaces (wireframe: "Read, acme-prod"). */
-export function canText(t: Pick<Token, "scope" | "workspaces">, names: ReadonlyMap<string, string>): string {
+/** The "Can" cell: the scope, then the workspaces (wireframe: "Read, acme-prod"); the scope alone where workspaces are
+ * not `named`. */
+export function canText(
+  t: Pick<Token, "scope" | "workspaces">,
+  names: ReadonlyMap<string, string>,
+  named = true,
+): string {
+  if (!named) return scopeWord(t.scope);
   return m.can({ scope: scopeWord(t.scope), workspaces: workspacesText(t.workspaces, names) });
 }
 
@@ -92,13 +88,6 @@ export function expiry(expiresAt: string | undefined, now: number, date: Intl.Da
   return { text: date.format(at), tone: "plain" };
 }
 
-/** One holder's tokens: the read and the two changes. */
-export type TokenSource = {
-  query: { queryKey: readonly string[]; queryFn: () => Promise<Token[]> };
-  create: (token: NewToken) => Promise<CreatedToken>;
-  revoke: (id: string) => Promise<void>;
-};
-
 /** The words that differ by holder. */
 export type TokenTexts = {
   scopeHelp: string;
@@ -106,59 +95,9 @@ export type TokenTexts = {
   emptyTitle: string;
   emptyBody: string;
   listLabel: string;
+  /** Under the expiry choice, when an admin limits how long a token lasts. */
+  maxLine: (args: { count: number }) => string;
 };
-
-/** Every page (1,000 each, the most a page holds): a holder's tokens are few, and a revoke must find any. */
-async function everyPage(
-  read: (query: { page_size: number; page_token?: string }) => Promise<{ items: Token[]; next_page_token?: string }>,
-): Promise<Token[]> {
-  const items: Token[] = [];
-  let page_token: string | undefined;
-  do {
-    const page = await read({ page_size: 1000, page_token });
-    items.push(...page.items);
-    page_token = page.next_page_token;
-  } while (page_token);
-  return items;
-}
-
-export const MY_TOKENS: TokenSource = {
-  query: {
-    queryKey: keys.myTokens(),
-    queryFn: () => everyPage(async (query) => body(await api.GET("/api/v1/me/tokens", { params: { query } }))),
-  },
-  create: async (token) => body(await api.POST("/api/v1/me/tokens", { body: token })),
-  revoke: async (token) => {
-    await api.DELETE("/api/v1/me/tokens/{token}", { params: { path: { token } } });
-  },
-};
-
-/** A service principal's tokens, for organization admins. */
-export const serviceTokens = (service_principal: string): TokenSource => ({
-  query: {
-    queryKey: keys.serviceTokens(service_principal),
-    queryFn: () =>
-      everyPage(async (query) =>
-        body(
-          await api.GET("/api/v1/org/service-principals/{service_principal}/tokens", {
-            params: { path: { service_principal }, query },
-          }),
-        ),
-      ),
-  },
-  create: async (token) =>
-    body(
-      await api.POST("/api/v1/org/service-principals/{service_principal}/tokens", {
-        params: { path: { service_principal } },
-        body: token,
-      }),
-    ),
-  revoke: async (token) => {
-    await api.DELETE("/api/v1/org/service-principals/{service_principal}/tokens/{token}", {
-      params: { path: { service_principal, token } },
-    });
-  },
-});
 
 /** The events `/me/tokens` watches: a token made or revoked in another tab or browser shows here, and
  * so do the CLI tokens a password change or "sign out everywhere" ends. */

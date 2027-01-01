@@ -57,6 +57,8 @@ pub struct EngineInfo {
     pub kernel: String,
     /// Whether it runs without root: its container addresses are then not reachable from this machine.
     pub rootless: bool,
+    /// The ranges (`address/prefix`) that it takes networks from, when they are configured.
+    pub pools: Vec<String>,
 }
 
 /// The network of one sandbox, as it is asked for.

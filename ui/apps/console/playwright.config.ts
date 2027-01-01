@@ -22,11 +22,15 @@ export default defineConfig({
     url: `http://127.0.0.1:${port}/`,
     // Never a server already on the port (a `vite dev` would be tested instead of the built files): fail instead.
     reuseExistingServer: false,
-    // The upload tests' object store (tests/catalog.spec.ts routes it): its origin joins `connect-src`.
+    // The upload tests' object store (tests/volume-files.spec.ts routes it): its origin joins `connect-src`.
     env: { PORT: String(port), KRISHIV_OBJECT_STORE_PUBLIC_URL: "http://store.test:9000" },
   },
   projects: [
-    { name: "chromium", use: { ...devices["Desktop Chrome"] }, testIgnore: "timing.spec.ts" },
+    {
+      name: "chromium",
+      use: { ...devices["Desktop Chrome"] },
+      testIgnore: ["timing.spec.ts", "**/tests/parts/**", "**/tests/live/**"],
+    },
     // U5 timing checks: one worker, after the rest, so other tests do not share the CPU with the page measured.
     {
       name: "timing",
