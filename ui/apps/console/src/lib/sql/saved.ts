@@ -90,9 +90,13 @@ function refused(e: unknown): boolean {
   return status !== undefined && status >= 400 && status < 500 && status !== 408;
 }
 
+/** Throws once nothing more of a piece of work may be sent: `because`, or why. */
+export type Check = (because?: unknown) => Promise<void>;
+
 export type SaveIo = {
-  /** Writes `text` at `path`; `token` undefined is a create that must not replace a file there. */
-  write(path: string, text: string, token: string | undefined): Promise<Written>;
+  /** Writes `text` at `path`; `token` undefined is a create that must not replace a file there. `mine` is asked before
+   * each request of a create that takes more than one. */
+  write(path: string, text: string, token: string | undefined, mine?: Check): Promise<Written>;
 };
 
 export type Timers = {
@@ -113,13 +117,13 @@ export async function createFree(
   io: SaveIo,
   name: (n: number) => string,
   text: string,
-  mine = sameSession(),
+  mine: Check = sameSession(),
 ): Promise<Written> {
   let last: unknown;
   await mine();
   for (let n = 1; n <= UNTITLED_TRIES; n++) {
     try {
-      return await io.write(name(n), text, undefined);
+      return await io.write(name(n), text, undefined, mine);
     } catch (e) {
       if (!isChanged(e)) throw e;
       await mine(e);
@@ -251,7 +255,7 @@ export class Autosave {
     // the file that conflicted.
     const p = (async () => {
       try {
-        const w = await createFree(this.#io, (n) => copyName(base, n), text);
+        const w = await createFree(this.#io, (n) => copyName(base, n), text, this.#mine());
         if (epoch !== this.#epoch) return;
         this.#done(w, text);
       } catch (e) {
@@ -293,6 +297,15 @@ export class Autosave {
     if (this.#dropped) throw new Error("The text was dropped.");
   }
 
+  /** For a create: the same session, and the typing was not dropped. */
+  #mine(): Check {
+    const mine = sameSession();
+    return async (because) => {
+      await mine(because);
+      this.#kept();
+    };
+  }
+
   async #write(text: string, epoch: number): Promise<void> {
     this.#set("saving");
     const [path, token] = [this.#path, this.#token];
@@ -305,11 +318,7 @@ export class Autosave {
         sent = true;
         w = await this.#io.write(path, text, token);
       } else {
-        const mine = sameSession();
-        w = await createFree(this.#io, untitledName, text, async (because) => {
-          await mine(because);
-          this.#kept();
-        });
+        w = await createFree(this.#io, untitledName, text, this.#mine());
       }
       if (epoch !== this.#epoch) return;
       this.#done(w, text);

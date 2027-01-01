@@ -48,7 +48,7 @@ export async function openText(ws: string, text: string, mine = sameSession()): 
     return written.path;
   } catch (e) {
     if (!(e instanceof FilesNotServed)) throw e;
-    await mine(e);
+    await mine();
     draftAsked.add(ws);
     addToDraft(ws, text);
     return DRAFT;

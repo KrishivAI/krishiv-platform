@@ -381,6 +381,23 @@ describe("autosave", () => {
     }
   });
 
+  it("a copy whose text was dropped is not sent, nor under the next name", async () => {
+    for (const taken of [false, true]) {
+      const h = harness((c) => {
+        if (c.path === "a.sql") return Promise.reject(changed);
+        h.save.drop();
+        return Promise.reject(changed);
+      });
+      h.save.opened("a.sql", "SELECT 1", "t0");
+      h.save.change("SELECT 2");
+      await h.save.flush();
+      const copied = h.save.saveCopy();
+      if (!taken) h.save.drop();
+      await copied;
+      expect(h.calls.map((c) => c.path)).toEqual(taken ? ["a.sql", "a (copy).sql"] : ["a.sql"]);
+    }
+  });
+
   it("typing whose page was left while it is checked is still written", async () => {
     const h = harness();
     h.save.opened("a.sql", "SELECT 1", "t0");

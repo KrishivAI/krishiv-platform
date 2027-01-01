@@ -56,6 +56,8 @@ export function samePerson(): () => Promise<void> {
     // Made before the first person was known: it is theirs, as what is typed for another one is dropped.
     mine ??= current;
     if (current === mine) await read();
+    // That read may be the first to say who it is.
+    mine ??= current;
     if (current !== mine) throw new Error("Another person is signed in.");
   };
 }
