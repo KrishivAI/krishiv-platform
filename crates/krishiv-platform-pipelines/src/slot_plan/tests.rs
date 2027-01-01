@@ -2,6 +2,8 @@
 // Copyright 2026 Krishiv AI
 //! The rules of slots that need no store.
 
+#![expect(clippy::unwrap_used, reason = "tests")]
+
 use super::*;
 use crate::seams::{DatasetKind, Member};
 use crate::slot_seams::ChangeRead;

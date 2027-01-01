@@ -20,6 +20,12 @@ const MAX_NAME: usize = 63;
 /// The output plugin of every slot that the engine makes.
 const PLUGIN: &str = "pgoutput";
 
+/// Whether `name` is one that the platform gives a slot: nothing in it needs a quote.
+pub(crate) fn is_plain(name: &str) -> bool {
+    let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
+    !name.is_empty() && name.len() <= MAX_NAME && name.bytes().all(plain)
+}
+
 /// What to drop, and the server it must be on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Doomed {
@@ -41,12 +47,10 @@ impl Doomed {
         database: &str,
         publication: bool,
     ) -> Option<Self> {
-        let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_';
-        let named = !name.is_empty() && name.len() <= MAX_NAME && name.bytes().all(plain);
         let identified = !system_identifier.is_empty()
             && system_identifier.len() <= 20
             && system_identifier.bytes().all(|b| b.is_ascii_digit());
-        (named && identified).then(|| Self {
+        (is_plain(name) && identified).then(|| Self {
             name: name.to_owned(),
             system_identifier: system_identifier.to_owned(),
             database: database.to_owned(),
@@ -130,7 +134,7 @@ impl Dropped {
 
 /// Opens a transaction with a timeout and a search path that holds no function of the customer's. A `SET` of the
 /// session would outlive the task on a pooler.
-fn begin(statement_timeout: Duration) -> String {
+pub(crate) fn begin(statement_timeout: Duration) -> String {
     // Zero would be no limit.
     let millis = statement_timeout.as_millis().clamp(1, 2_147_483_647);
     format!(
@@ -194,7 +198,7 @@ pub async fn drop_objects(
 }
 
 /// Runs `work` between `begin` and its end. Nothing runs before the first poll of `work`, so `begin` comes first.
-async fn in_transaction<T>(
+pub(crate) async fn in_transaction<T>(
     client: &Client,
     begin: &str,
     work: impl Future<Output = Result<T, Reason>>,
@@ -286,7 +290,10 @@ async fn run(client: &Client, sql: &str) -> Result<(), Reason> {
 
 /// The first row of `sql`, by the simple protocol: it leaves no prepared statement on a pooler. Every statement here
 /// answers one row at most.
-async fn first(client: &Client, sql: &str) -> Result<Option<Vec<Option<String>>>, Reason> {
+pub(crate) async fn first(
+    client: &Client,
+    sql: &str,
+) -> Result<Option<Vec<Option<String>>>, Reason> {
     let messages = client
         .simple_query(sql)
         .await
@@ -305,13 +312,13 @@ async fn first(client: &Client, sql: &str) -> Result<Option<Vec<Option<String>>>
     Ok(None)
 }
 
-fn value(row: &[Option<String>], column: usize) -> Result<&str, Reason> {
+pub(crate) fn value(row: &[Option<String>], column: usize) -> Result<&str, Reason> {
     row.get(column)
         .and_then(Option::as_deref)
         .ok_or_else(broken)
 }
 
-fn flag(row: &[Option<String>], column: usize) -> Result<bool, Reason> {
+pub(crate) fn flag(row: &[Option<String>], column: usize) -> Result<bool, Reason> {
     // A physical slot has no plugin and no database: null is "does not agree".
     match row.get(column).ok_or_else(broken)?.as_deref() {
         Some("t") => Ok(true),
