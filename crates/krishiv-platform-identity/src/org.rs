@@ -675,6 +675,14 @@ const BY_NAME: &[&str] = &["name", "id"];
 const BY_AGE: &[&str] = &["created_at", "id"];
 
 macro_rules! entry {
+    (holder $cred:ident, $(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr,
+     console_session) => {
+        $(#[$meta])*
+        pub static $name: RouteEntry = RouteEntry::new(Method::$method, $path, $cred, $audit)
+            .phase(1)
+            .console_session()
+            .doc($doc);
+    };
     (holder $cred:ident, $(#[$meta:meta])* $name:ident, $method:ident, $path:literal, $audit:expr, $doc:expr
      $(, lists $order:expr)?) => {
         $(#[$meta])*
@@ -1150,7 +1158,8 @@ entry!(
          token of this service principal. A console session only; another issuer than github.com's or \
          gitlab.com's, a Kubernetes rule and a rule without an end need an organization admin. At most 20 per \
          service principal.",
-        Some(schema::<NewTrustRule>), &[Answer::json(201, "The rule.", schema::<CreatedTrustRule>)])
+        Some(schema::<NewTrustRule>), &[Answer::json(201, "The rule.", schema::<CreatedTrustRule>)]),
+    console_session
 );
 entry!(
     holder SERVICE_PRINCIPAL_MANAGE,

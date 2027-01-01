@@ -856,6 +856,8 @@ async fn an_agent_has_two_live_credentials_at_most_and_shows_a_secret_once() -> 
         .await?;
     let refused = w.call(&token, "POST", &uri, None, Some(json!({}))).await?;
     assert_eq!(refused.status, StatusCode::FORBIDDEN, "{}", refused.body);
+    assert_eq!(class(&refused), Some("KRISHIV_SESSION_REQUIRED"));
+    assert!(agent_routes::AGENT_CREDENTIAL_CREATE.session_only);
 
     for expires_at in [
         Timestamp::now() - jiff::SignedDuration::from_hours(1),

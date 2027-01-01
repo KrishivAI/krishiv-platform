@@ -401,6 +401,9 @@ pub(crate) async fn end_enrol(
 /// and any sign-in waiting for its second step ([`crate::sign_in`]); personal and service tokens stay. Answers how
 /// many sessions and CLI tokens ended.
 ///
+/// The person's row is locked first, as [`crate::password_change`] does: each of the two holds sessions that the other
+/// deletes, so without one order they could wait for each other.
+///
 /// # Errors
 /// A database refusal as [`CredentialError::Store`].
 pub async fn end_all(
@@ -408,6 +411,11 @@ pub async fn end_all(
     org_id: Uuid,
     principal_id: Uuid,
 ) -> Result<u64, CredentialError> {
+    sqlx::query("SELECT 1 FROM principals WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE")
+        .bind(org_id)
+        .bind(principal_id)
+        .execute(&mut *conn)
+        .await?;
     let ended = sqlx::query("DELETE FROM sessions WHERE org_id = $1 AND principal_id = $2")
         .bind(org_id)
         .bind(principal_id)

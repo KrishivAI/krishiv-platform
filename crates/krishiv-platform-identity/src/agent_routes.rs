@@ -223,6 +223,7 @@ pub static AGENT_CREDENTIAL_CREATE: RouteEntry = RouteEntry::new(
     Audit::Action("agent_credential.create"),
 )
 .phase(1)
+.console_session()
 .doc(Doc {
     operation_id: "create_agent_credential",
     summary: "Makes a credential for an agent, from a console session of its owner or an organization admin. The \

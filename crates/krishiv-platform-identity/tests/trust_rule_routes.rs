@@ -710,6 +710,21 @@ async fn a_make_replays_under_one_idempotency_key() -> TestResult {
         .keyed(&console, "POST", &rules, Some("rule-1"), Some(body.clone()))
         .await?;
     assert_eq!(first.status, StatusCode::CREATED, "{}", first.body);
+    // A token of the same person gets the refusal, not the stored answer.
+    let token = w
+        .token_of(w.asha, TokenKind::Personal, TokenScope::Write)
+        .await?;
+    let by_token = w
+        .keyed(&token, "POST", &rules, Some("rule-1"), Some(body.clone()))
+        .await?;
+    assert_eq!(by_token.status, StatusCode::FORBIDDEN, "{}", by_token.body);
+    assert_eq!(
+        by_token
+            .body
+            .pointer("/error/class")
+            .and_then(Value::as_str),
+        Some(own::SESSION_REQUIRED)
+    );
     let again = w
         .keyed(&console, "POST", &rules, Some("rule-1"), Some(body))
         .await?;

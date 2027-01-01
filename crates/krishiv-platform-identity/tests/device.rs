@@ -836,6 +836,46 @@ async fn an_approval_waiting_on_a_sign_out_everywhere_finds_no_session() -> Test
 }
 
 #[tokio::test]
+async fn a_sign_out_everywhere_waits_for_the_person_before_it_ends_a_session() -> TestResult {
+    let w = World::new().await?;
+    let session = full_session(&w).await?;
+    // A password change holds the person's row, and then deletes the person's other sessions.
+    let mut change = w.db.store.organization(w.org).await?;
+    sqlx::query("SELECT 1 FROM principals WHERE org_id = $1 AND id = $2 FOR NO KEY UPDATE")
+        .bind(w.org)
+        .bind(w.person)
+        .execute(&mut *change)
+        .await?;
+    let (store, org, person) = (w.db.store.clone(), w.org, w.person);
+    let (pid_tx, pid_rx) = tokio::sync::oneshot::channel();
+    let out = tokio::spawn(async move {
+        let mut tx = store.organization(org).await?;
+        let pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+            .fetch_one(&mut *tx)
+            .await?;
+        let _ = pid_tx.send(pid);
+        let ended = session::end_all(&mut tx, org, person)
+            .await
+            .map_err(|e| e.to_string())?;
+        tx.commit().await?;
+        SendResult::Ok(ended)
+    });
+    blocked_on_a_lock(&w, pid_rx.await?).await?;
+    // The waiting sign-out holds no session, so the change gets each of them.
+    let free: Option<i32> = sqlx::query_scalar(
+        "SELECT 1 FROM sessions WHERE org_id = $1 AND id = $2 FOR UPDATE SKIP LOCKED",
+    )
+    .bind(w.org)
+    .bind(session)
+    .fetch_optional(&mut *change)
+    .await?;
+    assert_eq!(free, Some(1), "the waiting sign-out holds the session");
+    change.commit().await?;
+    assert!(out.await?.map_err(|e| e.to_string())? >= 1);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_sign_out_everywhere_waiting_on_an_approval_denies_it() -> TestResult {
     let w = World::new().await?;
     let (device_code, user_code) = w.start().await?;
