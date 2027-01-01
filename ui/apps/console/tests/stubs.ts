@@ -419,6 +419,13 @@ export const FORECAST = {
   cost_missing_sizes: [] as string[],
 };
 
+/** `GET …/usage/size-advice`: no compute's size looks wrong. */
+export const SIZE_ADVICE = {
+  from: "2026-11-14",
+  to: "2026-11-27",
+  items: [] as Record<string, unknown>[],
+};
+
 /** `GET …/usage` by person, as an admin reads it. */
 export const USAGE = {
   workspace_id: "ws_01jde6x3rgf8xsrbaebxn7q37a",
@@ -1865,6 +1872,61 @@ export const EXTERNAL: Overrides = {
   },
 };
 
+/** The slots of con_crm's server: one that runs out of log, one nobody reads, one that was never checked. */
+export const SLOTS: Overrides = {
+  ...EXTERNAL,
+  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/cdc/slots": {
+    json: {
+      items: [
+        {
+          id: "slt_billing",
+          connection_id: "con_crm",
+          slot_name: "billing_export",
+          origin: "watched",
+          state: "active",
+          active: true,
+          checked_at: NOW,
+          created_at: NOW,
+          wal_status: "extended",
+          wal_bound: 100 * 2 ** 30,
+          safe_wal_size: 12 * 2 ** 30,
+          retained_wal_bytes: 88 * 2 ** 30,
+          wal_rate: 8 * 2 ** 20,
+        },
+        {
+          id: "slt_old",
+          connection_id: "con_crm",
+          slot_name: "old_reports",
+          origin: "watched",
+          state: "idle",
+          active: false,
+          checked_at: NOW,
+          created_at: NOW,
+          wal_status: "reserved",
+          wal_bound: null,
+          retained_wal_bytes: 3 * 2 ** 30,
+        },
+        {
+          id: "slt_new",
+          connection_id: "con_crm",
+          slot_name: "search_index",
+          origin: "watched",
+          state: "created",
+          created_at: NOW,
+        },
+        {
+          id: "slt_other",
+          connection_id: "con_other",
+          slot_name: "elsewhere",
+          origin: "watched",
+          state: "created",
+          created_at: NOW,
+        },
+      ],
+    },
+  },
+};
+
 // The Queries pages against the served `GET …/queries` (`QueryRecord`): two live and five ended, Asha's own
 // and Priya's on etl-m (seen with Monitor there). `GET …/queries` filters them by the call's parameters as the
 // server does: `person` and `compute` are ids, `status` one state or none (live first).
@@ -2219,6 +2281,12 @@ const recentRun = (job: string, i: number, state: string) => ({
   queued_at: new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString(),
 });
 
+/** The newest of them that ended and was not skipped, as a job's `last_ended_run` has it. */
+const lastEnded = (runs: ReturnType<typeof recentRun>[]) => {
+  const run = runs.find((r) => ["succeeded", "failed", "timed_out", "cancelled"].includes(r.state));
+  return run ? { ...run, ended_at: run.queued_at } : null;
+};
+
 /** A principal as the server sends it; `name` is the console's proposal, not served yet. */
 const ASHA_P = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 const PRIYA_P = { kind: "person", id: "usr_priya", name: "Priya Shah" };
@@ -2240,6 +2308,7 @@ export const job = (name: string, states: string[], extra: Record<string, unknow
   updated_at: "2026-11-27T10:00:00Z",
   version: 7,
   recent_runs: states.map((s, i) => recentRun(name, i, s)),
+  last_ended_run: lastEnded(states.map((s, i) => recentRun(name, i, s))),
   ...extra,
 });
 
@@ -2254,12 +2323,15 @@ export const JOBS = {
 /** The compute a definition names; without one it runs on automatic compute. */
 const computeOf = (definition: object) => ("compute" in definition ? definition.compute : "auto");
 
-/** `GET …/jobs?q=&failing=true&compute=` as the server answers it: the names that start so in any case, the jobs whose
- * last run failed or timed out, and the jobs whose definition names exactly this compute. */
+/** `GET …/jobs?q=&owner=&failing=true&compute=` as the server answers it: the names that start so in any case, one
+ * owner's jobs (`me`: Asha's), the jobs whose last run failed or timed out, and the jobs whose definition names exactly this compute. */
 export const jobsFor = (params: URLSearchParams) => ({
   items: JOBS.items
     .filter((j) => j.name.toLowerCase().startsWith((params.get("q") ?? "").toLowerCase()))
-    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.recent_runs[0]?.state ?? ""))
+    .filter((j) => params.get("failing") !== "true" || ["failed", "timed_out"].includes(j.last_ended_run?.state ?? ""))
+    .filter(
+      (j) => !params.get("owner") || j.owner.id === (params.get("owner") === "me" ? ASHA_P.id : params.get("owner")),
+    )
     .filter((j) => !params.get("compute") || computeOf(j.definition) === params.get("compute")),
 });
 
@@ -3077,6 +3149,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         ? USAGE_DAYS
         : { ...USAGE, group_by: [url.searchParams.get("group_by")], groups: [{ ...USAGE.totals, kind: "none" }] };
   if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage/forecast") return FORECAST;
+  if (method === "GET" && path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/usage/size-advice") return SIZE_ADVICE;
   if (method === "GET" && path === "/api/v1/org/cost-tags") return COST_TAGS;
   const budgetPath = /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/budgets(?:\/([^/]+)(\/status)?)?$/.exec(path);
   if (budgetPath) {

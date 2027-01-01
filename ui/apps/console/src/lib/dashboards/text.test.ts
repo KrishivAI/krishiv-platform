@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { changeText, cut, fullText, notAllowed, rangeText, tickText, timeTick, valueText } from "./text.ts";
+import { changeText, clockText, cut, fullText, notAllowed, rangeText, tickText, timeTick, valueText } from "./text.ts";
 import { DAY } from "./scale.ts";
 
 describe("text", () => {
@@ -20,6 +20,12 @@ describe("text", () => {
   it("says the direction of a change in words", () => {
     expect(changeText(110, 100, "en")).toMatch(/up.*10%/i);
     expect(changeText(90, 100, "en")).toMatch(/down.*10%/i);
+  });
+
+  it("writes a time without seconds, with its day when that is not today", () => {
+    const now = new Date(2026, 11, 30, 18, 0).getTime();
+    expect(clockText(new Date(2026, 11, 30, 17, 41, 9).getTime(), now, "en")).toBe("17:41");
+    expect(clockText(new Date(2026, 11, 29, 0, 5).getTime(), now, "en")).toBe("Dec 29, 00:05");
   });
 
   it("names a range, and cuts a long label", () => {

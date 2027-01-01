@@ -10121,6 +10121,7 @@ export interface components {
             definition: Record<string, never>;
             /** @description `job_…`. */
             id: string;
+            last_ended_run?: components["schemas"]["RunBrief"] | null;
             /** @description `console`, or the project that manages it. */
             managed_by: string;
             /** @description The name. */
@@ -13236,8 +13237,10 @@ export interface components {
             /** @description Why it waits, when it does ([`crate::model::WaitReason`]). */
             wait_reason?: string | null;
         };
-        /** @description A run in [`Job::recent_runs`]. */
+        /** @description A run in [`Job::recent_runs`] and [`Job::last_ended_run`]. */
         RunBrief: {
+            /** @description When it ended. */
+            ended_at?: string | null;
             /** @description `run_…`. */
             id: string;
             /** @description When it was queued. */
@@ -13247,6 +13250,8 @@ export interface components {
         };
         /** @description `POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller. */
         RunDashboard: {
+            /** @description Only while the compute runs: a stopped compute is not started, and each panel says that it did not run. */
+            only_running?: boolean;
             /** @description Only these panels, by `id`; every panel when absent. */
             panels?: string[] | null;
             /**
@@ -13264,6 +13269,12 @@ export interface components {
             variables?: {
                 [key: string]: string;
             };
+            /**
+             * Format: int64
+             * @description Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one,
+             *     whichever it is, when absent.
+             */
+            version?: number | null;
         };
         /** @description One move in `GET /runs/{run}/events`, the run's timeline. */
         RunEvent: {
@@ -13330,6 +13341,11 @@ export interface components {
              *     control characters.
              */
             query_tag?: string | null;
+            /**
+             * @description The statement may only read, whatever you may do: one that would change anything is refused and changes
+             *     nothing.
+             */
+            read_only?: boolean;
             /** @description The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`. */
             schema?: string | null;
             /** @description The statement. */
