@@ -73,6 +73,10 @@ pub trait SourceTasks: Send + Sync {
     fn ready(&self) -> bool;
 
     /// Asks for a drop. A reader's session is never ended, and a server or a database that differs is left alone.
+    ///
+    /// A pipeline's next slot has the same name on the same server, so an old task must not run late. What hands the
+    /// task out does so only while the slot's record still has this task's id, and the task ends, with its connection
+    /// closed, within four minutes of that: after five it is taken as lost and another one is asked for.
     fn drop_slot<'a>(
         &'a self,
         tx: &'a mut TenantTx,

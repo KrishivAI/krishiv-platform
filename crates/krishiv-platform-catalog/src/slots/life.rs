@@ -519,8 +519,8 @@ fn failure(end: &DropEnd) -> Value {
             ErrorCode::Conflict,
             SLOT_ORPHANED,
             format!(
-                "The replication slot on the source is not the one that was recorded: its {field} differs. \
-                 Nothing was dropped."
+                "What has this name on the source is not what was recorded: its {field} differs. \
+                 It was left alone."
             ),
         ),
         DropEnd::Unreachable => (
