@@ -923,7 +923,7 @@ async fn a_statement_writes_only_where_its_caller_and_its_member_allow_it() -> T
         let w = World::new(&format!("stmtmode{n}")).await?;
         serving(&w).await?;
         w.access
-            .0
+            .decisions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(w.key.compute_id, RunDecision::Allowed { may_write });
@@ -963,7 +963,7 @@ async fn a_token_without_the_scope_write_runs_statements_that_only_read() -> Tes
         let w = World::new(&format!("stmtscope{scope}")).await?;
         serving(&w).await?;
         w.access
-            .0
+            .decisions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -1011,7 +1011,7 @@ async fn a_request_that_only_reads_cannot_write() -> TestResult {
     let w = World::new("stmtreadonly").await?;
     serving(&w).await?;
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -1085,7 +1085,7 @@ async fn a_token_without_the_scope_write_cancels_no_open_statement_that_may_writ
     for scope in ["read", "run"] {
         let w = World::new(&format!("stmtcancelscope{scope}")).await?;
         w.access
-            .0
+            .decisions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -1160,7 +1160,7 @@ async fn a_repeated_write_is_followed_and_never_sent_again() -> TestResult {
     let w = World::new("stmtwriteonce").await?;
     serving(&w).await?;
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -1204,7 +1204,7 @@ async fn a_submit_follows_a_row_that_another_member_took_first() -> TestResult {
     let w = World::new("stmtmodeother").await?;
     let first = serving(&w).await?;
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -1504,18 +1504,22 @@ async fn refusals_before_any_row() -> TestResult {
     assert_eq!(status, StatusCode::BAD_REQUEST, "unknown fields: {body}");
 
     w.access
-        .0
+        .decisions
         .lock()
         .map_err(|e| e.to_string())?
         .insert(w.key.compute_id, RunDecision::Hidden);
     let (status, body) = w.run(select("SELECT 1"), None).await?;
     assert_eq!(status, StatusCode::NOT_FOUND, "hidden means absent: {body}");
-    w.access.0.lock().map_err(|e| e.to_string())?.insert(
-        w.key.compute_id,
-        RunDecision::Denied {
-            chain: json!(["no RUN"]),
-        },
-    );
+    w.access
+        .decisions
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(
+            w.key.compute_id,
+            RunDecision::Denied {
+                chain: json!(["no RUN"]),
+            },
+        );
     let (status, body) = w.run(select("SELECT 1"), None).await?;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["chain"], json!(["no RUN"]));
@@ -3078,7 +3082,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
         (RunDecision::Denied { chain: json!([]) }, (403, None)),
     ] {
         w.access
-            .0
+            .decisions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(w.key.compute_id, decision);
@@ -3095,7 +3099,7 @@ async fn another_module_starts_statements_as_the_caller() -> TestResult {
             .all(|s| s.target.mode == SessionMode::Read)
     );
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -3245,7 +3249,7 @@ async fn another_module_reads_a_statements_rows() -> TestResult {
     let w = World::new("stmtapiread").await?;
     serving(&w).await?;
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Allowed { may_write: true });
@@ -3304,7 +3308,7 @@ async fn a_read_answers_an_engines_error_by_its_class() -> TestResult {
     assert_eq!(answer.outcome, ReadOutcome::Failed { class });
 
     w.access
-        .0
+        .decisions
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(w.key.compute_id, RunDecision::Hidden);
