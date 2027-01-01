@@ -92,6 +92,12 @@ const LIVE_ROUTES: readonly string[] = [
   "POST /w/{}/connections/{}:cdc-check",
   "POST /w/{}/cdc/slots/{}:drop",
   "POST /w/{}/cdc/slots/{}:mark-handled",
+  "GET /w/{}/ingest/streams",
+  "GET /w/{}/ingest/streams/{}",
+  "GET /w/{}/ingest/streams/{}/events",
+  "POST /w/{}/ingest/streams/{}:detach",
+  "POST /w/{}/ingest/streams/{}:resync",
+  "POST /w/{}/resync-requests/{}:confirm",
 ];
 
 /** The pages that are nothing without the routes of WAITING: the menu must not open them. */

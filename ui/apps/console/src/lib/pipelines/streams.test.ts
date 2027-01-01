@@ -1,0 +1,95 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+import { describe, expect, it } from "vitest";
+import {
+  copiesAgain,
+  eventText,
+  holdsTheLog,
+  reasonProblem,
+  roughTime,
+  streamErrorText,
+  streamHref,
+  streamsQuery,
+  streamStateText,
+  streamStateTone,
+  type Stream,
+} from "./streams.ts";
+
+const stream = (id: string, extra: Partial<Stream> = {}): Stream => ({
+  id,
+  pipeline_id: "pl_orders",
+  connection_id: "con_shop",
+  source_object: `public.${id}`,
+  target_table: `main.sales.${id}`,
+  mode: "snapshot_then_changes",
+  state: "streaming",
+  rows_copied: 10,
+  updated_at: "2026-11-28T16:00:00Z",
+  ...extra,
+});
+
+describe("the words of a stream", () => {
+  it("show what this console does not know as it is", () => {
+    expect(streamStateText("streaming")).toBe("Live");
+    expect(streamStateText("toString")).toBe("toString");
+    expect(streamStateTone("resting")).toBe("plain");
+    expect(eventText({ seq: 1, at: "", kind: "moved" })).toBe("moved");
+    expect(eventText({ seq: 1, at: "", kind: "state", after: "resting" })).toBe("Now: resting");
+    expect(streamErrorText("KRISHIV_CDC_SLOT_LOST")).toMatch(/Copy the table again/);
+    expect(streamErrorText("KRISHIV_NEW")).toBe("The engine stopped on this table.");
+  });
+
+  it("give a time in its largest whole unit", () => {
+    expect([0, 59.9, 60, 3_599, 3_600, 172_799, 172_800].map((s) => roughTime(s, "en"))).toEqual([
+      "0 seconds",
+      "59 seconds",
+      "1 minute",
+      "59 minutes",
+      "1 hour",
+      "47 hours",
+      "2 days",
+    ]);
+  });
+});
+
+describe("the table that holds the log", () => {
+  const stuck = stream("orders", { state: "failed", lag_bytes: 5_000 });
+
+  it("is the one in trouble that is furthest behind", () => {
+    const less = stream("items", { state: "degraded", lag_bytes: 100 });
+    const busy = stream("users", { lag_bytes: 9_000 });
+    expect(holdsTheLog([less, busy, stuck])?.id).toBe("orders");
+  });
+
+  it("is none when no other table reads through its connection, or its slot is lost", () => {
+    expect(holdsTheLog([stuck, stream("users", { connection_id: "con_b" })])).toBeUndefined();
+    const lost = { ...stuck, last_error: { class: "KRISHIV_CDC_SLOT_LOST" } };
+    expect(holdsTheLog([lost, stream("users")])).toBeUndefined();
+  });
+});
+
+it("copies a table again only when there is a copy and none is under way", () => {
+  expect(copiesAgain(stream("a", { state: "failed" }))).toBe(true);
+  expect(copiesAgain(stream("a", { mode: "changes" }))).toBe(false);
+  expect(copiesAgain(stream("a", { pending_resync_id: "rsr_1" }))).toBe(false);
+  expect(copiesAgain(stream("a", { state: "removed" }))).toBe(false);
+});
+
+it("counts the characters of a trimmed reason as the server does", () => {
+  expect(reasonProblem(" \n ")).toBeDefined();
+  expect(reasonProblem(` ${"😀".repeat(500)} `)).toBeUndefined();
+  expect(reasonProblem("é".repeat(501))).toBeDefined();
+});
+
+it("opens one table in place of what another tab had open", () => {
+  const url = { pathname: "/w/acme/pipelines/pl_orders", search: "?tab=graph&dataset=main.a.b&version=2" };
+  expect(streamHref(url, "ist_1")).toBe("/w/acme/pipelines/pl_orders?tab=streams&stream=ist_1");
+});
+
+it("is read more often while a table moves", () => {
+  const every = (state: string) =>
+    streamsQuery("acme", "pl").refetchInterval({ state: { data: { pages: [{ items: [stream("a", { state })] }] } } });
+  expect(every("resyncing")).toBe(5_000);
+  expect(every("streaming")).toBe(30_000);
+  expect(streamsQuery("acme", "pl", true).refetchInterval({ state: { data: { pages: [] } } })).toBe(false);
+});

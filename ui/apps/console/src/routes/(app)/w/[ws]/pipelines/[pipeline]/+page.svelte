@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- One pipeline, `/w/{ws}/pipelines/{id}`: what it is, its runs, its versions and its settings.
-     `?version=` opens one version. -->
+     `?version=` opens one version, `?stream=` one table that it reads live. -->
 <script lang="ts">
   import { goto } from "$app/navigation";
   import { resolve } from "$app/paths";
@@ -9,6 +9,7 @@
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError } from "#lib/api/client.ts";
   import { retryKey } from "#lib/api/retry-key.ts";
+  import { LIVE_CHANGES_SERVED } from "#lib/catalog/served.ts";
   import { badgeClass } from "#lib/computes/badge.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import { heldText } from "#lib/pipelines/flow-text.ts";
@@ -17,7 +18,9 @@
   import Lazy from "#lib/states/Lazy.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as flow from "#lib/i18n/gen/pipelines-flow.ts";
+  import * as changes from "#lib/i18n/gen/livechanges.ts";
   import * as l from "#lib/i18n/gen/pipelines-list.ts";
+  import * as streamText from "#lib/i18n/gen/pipelines-streams.ts";
   import * as runText from "#lib/i18n/gen/pipelines-runs.ts";
   import * as m from "#lib/i18n/gen/pipelines.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
@@ -37,6 +40,7 @@
   } from "#lib/pipelines/queries.ts";
   import { runStateText } from "#lib/pipelines/runs-text.ts";
   import Runs from "#lib/pipelines/Runs.svelte";
+  import { broken, streamHref, streamsQuery, TAB_PARTS } from "#lib/pipelines/streams.ts";
   import { slotsAtStake, type SlotAtStake } from "#lib/pipelines/slots.ts";
   import { principalText } from "#lib/pipelines/people.ts";
   import { LIVE_POLL_MS, startedText } from "#lib/queries/live.ts";
@@ -44,6 +48,7 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import Facts from "#lib/ui/Facts.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import PageHead from "#lib/ui/PageHead.svelte";
@@ -79,9 +84,22 @@
   const next = $derived(nextRun(triggers.data?.triggers ?? []));
   const byLag = $derived(triggers.data?.triggers.some((t) => t.trigger.kind === "target_lag") === true);
 
+  const streams = createInfiniteQuery(() => ({
+    ...streamsQuery(ws, id),
+    enabled: LIVE_CHANGES_SERVED && p !== undefined && !p.deleted_at,
+  }));
+  const read = $derived(streams.data?.pages.flatMap((s) => s.items) ?? []);
+  const stopped = $derived(read.filter(broken));
+  const stream = $derived(page.url.searchParams.get("stream"));
+  // The address asks for it also where all tables were removed.
+  const reads = $derived(
+    LIVE_CHANGES_SERVED && (read.length > 0 || streams.hasNextPage || page.url.searchParams.get("tab") === "streams"),
+  );
+
   const views = $derived([
     ...(deployed ? [{ id: "graph" as const, label: flow.tabGraph() }] : []),
     { id: "runs" as const, label: runText.tabRuns() },
+    ...(reads ? [{ id: "streams" as const, label: changes.tab() }] : []),
     { id: "versions" as const, label: m.tabVersions() },
     { id: "schedule" as const, label: flow.tabSchedule() },
     { id: "settings" as const, label: m.tabSettings() },
@@ -153,6 +171,7 @@
     if (next) return time(next);
     return byLag ? flow.nextRunLag() : flow.nextRunNone();
   });
+  const streamList = $derived(tabHref(page.url, "streams", firstTab, TAB_PARTS));
   const editor = $derived(resolve("/(app)/w/[ws]/pipelines/[pipeline]/edit", { ws, pipeline: id }));
   const list = $derived(resolve("/(app)/w/[ws]/pipelines", { ws }));
 </script>
@@ -198,11 +217,7 @@
             <MoreMenu name={p.name}>
               {#snippet items(close: () => void)}
                 {#if deployed}<a role="menuitem" href={editor} onclick={close}>{m.edit()}</a>{/if}
-                <a
-                  role="menuitem"
-                  href={tabHref(page.url, "settings", firstTab, ["version", "dataset"])}
-                  onclick={close}
-                >
+                <a role="menuitem" href={tabHref(page.url, "settings", firstTab, TAB_PARTS)} onclick={close}>
                   {m.rename()}
                 </a>
                 {#if deployed && p.state === "active"}
@@ -272,7 +287,21 @@
         ...(triggers.data ? [{ label: flow.nextRun(), value: nextText }] : []),
       ]}
     />
-    <Tabs label={m.viewsLabel()} tabs={views} current={tab} drops={["version", "dataset"]} />
+    <Tabs label={m.viewsLabel()} tabs={views} current={tab} drops={TAB_PARTS} />
+    {#if stopped[0] && tab !== "streams"}
+      <p class="k-callout k-callout--err" role="status">
+        <Icon name="err" />
+        <span>
+          {stopped.length === 1
+            ? streamText.brokenOne({ table: stopped[0].source_object })
+            : streamText.brokenMany({ count: stopped.length })}
+          <!-- eslint-disable-next-line svelte/no-navigation-without-resolve -- this page with another tab -->
+          <a href={stopped.length === 1 ? streamHref(page.url, stopped[0].id) : streamList}>
+            {streamText.brokenLink()}
+          </a>
+        </span>
+      </p>
+    {/if}
     {#if tab === "settings"}
       {#key p.id}
         <Lazy load={() => import("#lib/pipelines/Settings.svelte")} loading={Loading}>
@@ -301,6 +330,20 @@
           {/snippet}
         </Lazy>
       {/key}
+    {:else if tab === "streams" && stream !== null}
+      {#key stream}
+        <Lazy load={() => import("#lib/pipelines/StreamView.svelte")} loading={Loading}>
+          {#snippet children(StreamView)}
+            <StreamView {ws} pipeline={id} id={stream} me={me.data?.id} {editable} back={streamList} />
+          {/snippet}
+        </Lazy>
+      {/key}
+    {:else if tab === "streams"}
+      <Lazy load={() => import("#lib/pipelines/Streams.svelte")} loading={Loading}>
+        {#snippet children(Streams)}
+          <Streams {ws} pipeline={id} />
+        {/snippet}
+      </Lazy>
     {:else if tab === "runs"}
       <Runs {ws} pipeline={id} me={me.data?.id} undeployed={never} />
     {:else if shown !== null}
