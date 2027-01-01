@@ -10,8 +10,10 @@ import {
   methodWord,
   outcomeWord,
   parse,
+  secondStepLine,
   stepWord,
   textOf,
+  tokenChoices,
 } from "./model.ts";
 
 describe("sign-in settings", () => {
@@ -44,7 +46,25 @@ describe("sign-in settings", () => {
     expect(idleChoices("720")).toEqual([60, 480, 720, 1440, 10_080]);
     expect(idleChoices("45")).toEqual([45, 60, 480, 720, 1440, 10_080]);
     expect(idleChoices("")).toHaveLength(5);
-    expect([45, 60, 720, 1440, 2160].map(idleWord)).toEqual(["45 minutes", "1 hour", "12 hours", "1 day", "36 hours"]);
+    expect([45, 60, 720, 1440, 2160].map(idleWord)).toEqual([
+      "45 minutes without use",
+      "1 hour without use",
+      "12 hours without use",
+      "24 hours without use",
+      "36 hours without use",
+    ]);
+    expect(idleWord(10_080)).toBe("7 days without use");
+  });
+  it("offers the token lifetimes with the one set among them", () => {
+    expect(tokenChoices("90")).toEqual([30, 90, 365]);
+    expect(tokenChoices("60")).toEqual([30, 60, 90, 365]);
+    expect(tokenChoices("900")).toEqual([30, 90, 365]);
+  });
+  it("says what a password asks for next from the steps people may use", () => {
+    expect(secondStepLine(["passkey", "totp", "recovery"])).toBe("A code from an app, or a passkey");
+    expect(secondStepLine(["totp"])).toBe("A code from an app");
+    expect(secondStepLine(["passkey", "recovery"])).toBe("A passkey");
+    expect(secondStepLine(["sms"])).toBe("");
   });
   it("takes only an https issuer", () => {
     expect(isHttps("https://acme.okta.com")).toBe(true);

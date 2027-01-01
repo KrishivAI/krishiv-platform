@@ -1,0 +1,63 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The data fields of a window that gives access: in one row; on a phone the data has a row of its own. */
+.g-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3);
+  align-items: start;
+}
+@media (max-width: 767px) {
+  .g-fields {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .g-fields > :first-child {
+    grid-column: 1 / -1;
+  }
+}
+.g-links {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.g-link {
+  display: flex;
+  gap: var(--space-2);
+}
+.g-link input {
+  flex: 1;
+  min-width: 0;
+}
+.g-lines {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  overflow-wrap: anywhere;
+}
+.g-emails {
+  field-sizing: content;
+  min-height: var(--ctl-h);
+  max-height: 10rem;
+  resize: none;
+}
+.g-fields--two {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+/* Things to tick, one below the other. */
+.g-checks {
+  display: grid;
+}
+.g-checks .k-check {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: 36px;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 767px) {
+  .g-checks .k-check {
+    min-height: 44px;
+  }
+}

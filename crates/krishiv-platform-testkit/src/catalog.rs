@@ -708,6 +708,8 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
             "closed_at",
         ],
     ),
+    // That an organization has a mail server, never the server, the user name or the sealed password.
+    ("org_mail", &["org_id"]),
     // The key columns and the wrapped data key, never the value (`ct`, `value_nonce`): the rewrap batch and the
     // retire step (the secrets' store note, sections 3, 5, 7.2).
     (

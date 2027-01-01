@@ -11,6 +11,7 @@
 //! the tables it changes and puts it back before it commits: no other session sees a table without it.
 
 pub mod files;
+pub mod pipelines;
 mod rules;
 
 use jiff::Timestamp;

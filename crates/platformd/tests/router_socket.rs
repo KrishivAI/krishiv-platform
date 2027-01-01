@@ -18,7 +18,7 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_router::config::RouterConfig;
 use krishiv_router::server::Router;
 use platformd::serve::{RouterSettings, ServeConfig, start};
-use platformd::settings_file::JobSettings;
+use platformd::settings_file::{JobSettings, MailSettings};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpStream, UnixStream};
 use uuid::Uuid;
@@ -57,6 +57,7 @@ fn config(db: &TestDb, socket: &Path, router_uid: u32) -> Result<ServeConfig, Bo
         backup: platformd::backup::targets::BackupSettings::default(),
         limits: RequestLimits::default(),
         jobs: JobSettings::default(),
+        mail: MailSettings::default(),
         compute: Default::default(),
         egress: Egress::default(),
         oidc_secrets: EnvOrFile::env_only(),

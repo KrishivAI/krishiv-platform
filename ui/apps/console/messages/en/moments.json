@@ -1,0 +1,5 @@
+{
+  "today": "today at {time}",
+  "yesterday": "yesterday at {time}",
+  "onDate": "on {date}"
+}

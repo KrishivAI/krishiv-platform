@@ -1,0 +1,23 @@
+{
+  "restore": "[Réštöré á báçküp ·····]",
+  "restoreLoses": "[Évérýthîñg wrîttéñ šîñçé thé báçküp îš löšt. ················]",
+  "restoreHelp": "[Rüñ thé çömmáñdš îñ thé îñštáll földér öñ thé höšt. KÎT_FÎLÉ îš thé páth öf thé réçövérý kît. Å löšt kît çáññöt bé répláçéd för báçküpš álréádý mádé. ··························································]",
+  "restoreTry": "[Trý ît fîršt. Thîš çháñgéš ñöthîñg: ············]",
+  "restoreRun": "[Théñ réštöré ît: ·····]",
+  "restoreHeld": "[Thé réštöréd îñštáll îš héld: péöplé çáñ šîgñ îñ, réád áñd qüérý, büt ñö šçhédülé fîréš áñd ñö fîlé îš délétéd. Löök áröüñd, théñ kéép ît: ······················································]",
+  "restoreUndo": "[Ör gö báçk tö thé îñštáll fröm béföré, whîlé ît îš štîll héld: ·······················]",
+  "restoreNone": "[Théré îš ñö çömplété báçküp ýét: BÅÇKÜP_ÎD štáñdš för îtš îd. ·······················]",
+  "restoreKit": "[Wîthöüt thé kît ñöbödý çáñ öpéñ á báçküp. ···············]",
+  "copy": "[Çöpý ·]",
+  "copyTry": "[Çöpý thé çömmáñd thát trîéš á réštöré ·············]",
+  "copyRun": "[Çöpý thé çömmáñd thát réštöréš ··········]",
+  "copyRelease": "[Çöpý thé çömmáñd thát kéépš thé réštöréd îñštáll ··················]",
+  "copyUndo": "[Çöpý thé çömmáñd thát göéš báçk ···········]",
+  "copySetUp": "[Çöpý thé çömmáñd thát šétš báçküpš üp ·············]",
+  "copied": "[Çöpîéd ·]",
+  "copyFailed": "[Thé bröwšér dîd ñöt állöw çöpýîñg. Šéléçt thé çömmáñd áñd çöpý ît. ·························]",
+  "restoreWhich": "[Báçküp ·]",
+  "restoreWhichHelp": "[Öldér öñéš áré héré öñçé thé lîšt šhöwš thém. ················]",
+  "empty": "[Ñö báçküp háš bééñ mádé ýét. ··········]",
+  "setUp": "[Îf báçküpš wéré ñévér šét üp öñ thîš îñštáll, máké îtš réçövérý kît fîršt: rüñ thîš îñ thé îñštáll földér öñ thé höšt. Thé fîlé müšt ñöt éxîšt ýét; kéép ît šöméwhéré öthér tháñ thîš máçhîñé. ··········································································]"
+}
