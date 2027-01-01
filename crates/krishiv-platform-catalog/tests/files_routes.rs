@@ -458,6 +458,14 @@ async fn a_read_of_a_staged_object_gets_that_objects_etag() -> TestResult {
         .await?;
     assert!(read.url.contains("/.staging/"), "{}", read.url);
     assert_eq!(etag.as_deref(), Some("e1"));
+
+    // The handle goes while its copy is still to be made: the older object's `ETag` does not stand in.
+    soon(&v, "DELETE FROM file_write_handles WHERE file_id IN (SELECT id FROM volume_files WHERE volume_id = $1)")
+        .await?;
+    let refused = files
+        .download(caller, v.ws, v.volume, "raw/a.csv", 60, &recorder)
+        .await;
+    assert!(refused.is_err(), "a staged object with no ETag was read");
     Ok(())
 }
 

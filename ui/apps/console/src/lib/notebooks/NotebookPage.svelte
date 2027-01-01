@@ -430,6 +430,12 @@
         ticket = await ticketOf("read");
       }
       const doc = await readRelayNotebook(file, ticket);
+      // Nothing can be saved, so the page does not hold editing against other people.
+      if (doc.saving_unavailable && r === "edit") {
+        await releasePresence(ws, file);
+        r = "read";
+        ticket = await ticketOf("read");
+      }
       if (gone) return;
       right = r;
       meta = doc;
@@ -446,7 +452,7 @@
         storedOutputs: doc.stored_outputs,
         readOnly: r === "read" || doc.read_only === true,
       });
-      if (doc.saving_unavailable && r === "edit") nb.readOnly ??= "no-saving";
+      if (doc.saving_unavailable) nb.readOnly ??= "no-saving";
       // The relay refuses saves of a format newer than it writes, also where the page could read it.
       if (doc.read_only && !doc.saving_unavailable) nb.readOnly ??= "newer-format";
       loadIds = nb.idsAssigned ? nb.cells.map((c) => c.id) : undefined;
