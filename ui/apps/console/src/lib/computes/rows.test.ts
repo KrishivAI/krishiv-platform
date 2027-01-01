@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import type { Compute, ComputeSize } from "./model.ts";
-import { computeLine, failedAtStart, idleText, sizeShort, sizeText, tone, users, whyText } from "./rows.ts";
+import { computeLine, failedAtStart, idleText, sizeShort, sizeText, tone, users, waitText, whyText } from "./rows.ts";
 
 const NOW = Date.parse("2026-11-28T17:41:00Z");
 type Line = Parameters<typeof computeLine>[0];
@@ -26,6 +26,26 @@ describe("computeLine", () => {
   it("says why it is stopped, unless a person stopped it", () => {
     expect(line({ state: "stopped", start_refusal: "stopped_by_user" })).toBe("Stopped");
     expect(line({ state: "stopped" })).toBe("Stopped");
+  });
+});
+
+describe("waitText", () => {
+  const waits = (reason: string, message = "said by the server") => ({
+    reason,
+    message,
+    since: "2026-11-28T17:30:00Z",
+  });
+  it("says what a start waits for, and what helps when the server is full", () => {
+    const full = waits("backend_unavailable", "backend unavailable: port_range_exhausted");
+    expect(line({ state: "starting", start_waiting: full })).toBe(
+      "Starting. This server already runs as many computes as it can. Stop another one.",
+    );
+    expect(line({ state: "starting" })).toBe("Starting");
+    const said = ["backend_unavailable", "local_user_freeing", "a new word"].map((reason) => waitText(waits(reason)));
+    expect(new Set([...said, waitText(full)]).size).toBe(4);
+  });
+  it("says nothing of a start once the compute runs", () => {
+    expect(line({ state: "running", start_waiting: waits("backend_unavailable") })).toBe("Running");
   });
 });
 

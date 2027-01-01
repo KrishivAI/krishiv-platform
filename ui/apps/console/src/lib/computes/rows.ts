@@ -42,9 +42,17 @@ export function whyText(reason: string | undefined): string {
   }
 }
 
+/** What a start that is tried again waits for. Every port taken comes as an unreachable backend, with the word for it in
+ * the server's own text. */
+export function waitText(waits: NonNullable<Compute["start_waiting"]>): string {
+  if (waits.message.includes("port_range_exhausted")) return m.whyUsers();
+  if (waits.reason === "local_user_freeing") return m.waitsFreeing();
+  return waits.reason === "backend_unavailable" ? m.waitsUnreachable() : m.waitsOther();
+}
+
 /** The line under the name. */
 export function computeLine(
-  c: Pick<Compute, "state" | "running_queries" | "queued_queries" | "start_refusal" | "last_failure">,
+  c: Pick<Compute, "state" | "running_queries" | "queued_queries" | "start_refusal" | "last_failure" | "start_waiting">,
   now: number,
   locale?: string,
 ): string {
@@ -56,6 +64,8 @@ export function computeLine(
       const line = runs > 0 ? m.runningQueries({ count: runs }) : m.running();
       return waits > 0 ? m.waiting({ line, count: waits }) : line;
     }
+    case "starting":
+      return c.start_waiting ? m.lineWith({ state: word, reason: waitText(c.start_waiting) }) : word;
     case "failed": {
       const at = atText(c.last_failure?.at, now, locale);
       if (!at) return word;
