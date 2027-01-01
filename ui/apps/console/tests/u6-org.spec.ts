@@ -16,7 +16,7 @@ pageGates([
     path: "/org/service-principals/sp_01jde6x3rgf8xsrbaebxn7q3aa",
     ready: "ci-deploy",
     longReady: "ci-deploy",
-    controls: 22,
+    controls: 24,
   },
   {
     path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa",

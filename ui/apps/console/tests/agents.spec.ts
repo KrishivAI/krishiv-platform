@@ -3,7 +3,7 @@
 // The organization's agents: the list, making one, its owner, suspending and resuming, its credentials.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { nextPoll, runningClock, NOW, stubApi, type Overrides } from "./stubs";
+import { nextPoll, runningClock, NOW, stubApi, WORKSPACE, type Overrides } from "./stubs";
 import { AGENTS, CREDENTIALS, LOADER, MADE, MADE_SECRET, SALES, TRIAGE } from "./stubs-agents";
 import { fitsEverywhere } from "./widths";
 
@@ -232,6 +232,31 @@ test("two credentials are as many as an agent has; deleting one makes room", asy
   await expect(page.getByText(`The credential ${first?.client_id} is deleted.`)).toBeVisible();
   expect(sentTo(stubs, "DELETE", `${LIST}/${LOADER}/credentials/${first?.id}`)).toHaveLength(1);
   await expect(page.getByRole("button", { name: "New credential" })).toBeVisible();
+});
+
+test("an agent's access is linked only where the workspace has it as a member", async ({ page }) => {
+  const acme = `/api/v1/w/${WORKSPACE.id}`;
+  const agent = { id: SALES, kind: "agent", name: "sales-helper" };
+  const members: { json: { items: object[] } } = { json: { items: [] } };
+  const overrides: Overrides = {
+    "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } },
+    [`GET ${acme}/role-bindings`]: {
+      json: { items: [{ id: SALES, principal: agent, name: agent.name, roles: ["viewer"] }] },
+    },
+    [`GET ${acme}/members`]: members,
+  };
+  const stubs = await open(page, PAGE, overrides);
+  const uses = page.getByRole("list", { name: "Can use" });
+  await expect(uses).toContainText("See what it can use");
+  await expect(uses.getByRole("link")).toHaveCount(0);
+
+  members.json.items.push({ id: SALES, principal: agent, name: agent.name, added_at: NOW });
+  await page.reload();
+  await stubs.settled();
+  await expect(uses.getByRole("link", { name: "See what it can use" })).toHaveAttribute(
+    "href",
+    `/w/acme/access/${SALES}`,
+  );
 });
 
 test("History in the menu opens the audit log at this agent", async ({ page }) => {

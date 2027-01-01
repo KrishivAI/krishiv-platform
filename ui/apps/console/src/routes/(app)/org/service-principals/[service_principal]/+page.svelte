@@ -16,7 +16,6 @@
   import * as m from "#lib/i18n/gen/serviceprincipals.ts";
   import { momentText } from "#lib/moment.ts";
   import { keys } from "#lib/query.ts";
-  import CanUse from "#lib/serviceprincipals/CanUse.svelte";
   import {
     type ServicePrincipal,
     SERVICE_PRINCIPAL_EVENTS,
@@ -72,6 +71,8 @@
   // Rename: a window of its own, loaded when it is first opened. What a save answered goes to the next one.
   let renaming = $state(false);
   let saved = $state.raw<ServicePrincipal | undefined>();
+  // Loaded apart, to keep the page under its size budget.
+  const canUse = () => import("#lib/serviceprincipals/CanUse.svelte");
   const renameWindow = () => import("#lib/serviceprincipals/Rename.svelte");
 
   // Delete asks once; a 412 (changed since read) says so and reads it again.
@@ -230,7 +231,11 @@
     {#key s.id}
       <RoleRows who={s} onsaved={(text) => (done = text)} />
       <SignsIn account={s} {now} />
-      <CanUse who={{ id: s.id, name: s.name, kind: "service_principal" }} ongiven={(text) => (done = text)} />
+      <Lazy load={canUse}>
+        {#snippet children(CanUse)}
+          <CanUse who={{ id: s.id, name: s.name, kind: "service_principal" }} ongiven={(text) => (done = text)} />
+        {/snippet}
+      </Lazy>
     {/key}
 
     <section class="k-part">

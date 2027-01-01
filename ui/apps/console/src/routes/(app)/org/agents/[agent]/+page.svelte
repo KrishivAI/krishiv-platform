@@ -26,7 +26,6 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { keys } from "#lib/query.ts";
-  import CanUse from "#lib/serviceprincipals/CanUse.svelte";
   import Empty from "#lib/states/Empty.svelte";
   import { joined } from "#lib/settings/joined.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -39,6 +38,7 @@
 
   // Loaded apart, to keep the page under its size budget.
   const credentials = () => import("#lib/agents/Credentials.svelte");
+  const canUse = () => import("#lib/serviceprincipals/CanUse.svelte");
   const windows = () => import("#lib/agents/windows.ts");
 
   const agentId = $derived(page.params.agent ?? "");
@@ -424,7 +424,11 @@
       {/snippet}
     </Lazy>
     {#key a.id}
-      <CanUse who={{ id: a.id, name: a.name, kind: "agent" }} ongiven={(text) => (done = text)} />
+      <Lazy load={canUse}>
+        {#snippet children(CanUse)}
+          <CanUse who={{ id: a.id, name: a.name, kind: "agent" }} ongiven={(text) => (done = text)} />
+        {/snippet}
+      </Lazy>
     {/key}
 
     <section class="k-part">

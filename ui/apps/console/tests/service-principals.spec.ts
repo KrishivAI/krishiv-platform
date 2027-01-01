@@ -398,6 +398,35 @@ test("an account without a role says so", async ({ page }) => {
   await expect(page.getByRole("list", { name: "Role of the service account" })).toContainText("No role yet");
 });
 
+test("an account that is in a workspace only through a team can use what the team can", async ({ page }) => {
+  const superset = { id: SUPERSET, kind: "service_principal", name: "superset" };
+  const team = { id: "team_01jde6x3rgf8xsrbaebxn7q36b", kind: "team", name: "data-eng" };
+  await open(page, `/org/service-principals/${SUPERSET}`, {
+    "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } },
+    [`GET ${ACME}/members`]: {
+      json: { items: [{ id: SUPERSET, principal: superset, name: "superset", added_at: NOW, through: [team] }] },
+    },
+  });
+  await expect(page.getByRole("list", { name: "Role of the service account" })).toContainText("No role yet");
+  const uses = page.getByRole("list", { name: "Can use" });
+  await expect(uses.getByRole("link", { name: "See what it can use" })).toHaveAttribute(
+    "href",
+    `/w/acme/access/${SUPERSET}`,
+  );
+  await expect(uses).not.toContainText("Nothing yet");
+});
+
+test("what an account can use that does not load is said, not shown as nothing", async ({ page }) => {
+  await open(page, `/org/service-principals/${SUPERSET}`, {
+    "GET /api/v1/org/workspaces": { json: { items: [WORKSPACE] } },
+    [`GET ${ACME}/members`]: { status: 403, json: ERROR("forbidden") },
+  });
+  const uses = page.getByRole("region", { name: "Can use" });
+  await expect(uses.getByRole("list")).toHaveCount(0);
+  await expect(uses).not.toContainText("Nothing yet");
+  await expect(page.getByRole("list", { name: "Role of the service account" })).toContainText("No role yet");
+});
+
 test("its tokens are listed with when they end and when they were used", async ({ page }) => {
   await open(page, PAGE);
   await expect(page.getByRole("main")).toContainText("Last used");

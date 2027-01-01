@@ -212,7 +212,9 @@
   let failed = $state<unknown>();
   // The new owner a refused Suspend named, for its refusal's words.
   let failedTarget = $state<string | undefined>();
-  let code = $state<{ for: Action; code: OneUseCode } | undefined>();
+  // The link carries the person it was made for: it can answer after the page went to another one, and it cannot be
+  // read again.
+  let code = $state<{ for: Action; code: OneUseCode; person: Person } | undefined>();
   // Another person's page: a link, a notice or a failure shown for the last person never carries over.
   let shownFor: string | undefined;
   $effect(() => {
@@ -258,7 +260,7 @@
     onSuccess: (answer: OneUseCode | undefined, { person, to }: Act) => {
       askOpen = false;
       // Only a resend and the two resets answer a link.
-      if (answer) code = { for: to, code: answer };
+      if (answer) code = { for: to, code: answer, person };
       else if (to === "suspend") done = m.suspended({ name: person.name });
       else if (to === "restore") done = m.restored({ name: person.name });
       else if (to === "signout") done = m.signedOutAll({ name: person.name });
@@ -488,22 +490,6 @@
         {/snippet}
       </Lazy>
     {/if}
-    {#if code}
-      {@const made = code}
-      <Lazy load={linkWindow}>
-        {#snippet children(LinkWindow)}
-          <LinkWindow
-            code={made.code}
-            name={p.name}
-            email={p.email}
-            invitation={made.for === "resend"}
-            label={made.for === "resend" ? m.linkLabel({ name: p.name }) : m.resetLink({ name: p.name })}
-            onclose={() => (code = undefined)}
-          />
-        {/snippet}
-      </Lazy>
-    {/if}
-
     {#if opened > 0}
       <!-- Loaded when the form is first opened; it then stays, with what was typed. -->
       <Lazy load={forms}>
@@ -591,5 +577,23 @@
         <p>{m.signOutAllBody({ name: p.name })}</p>
       </Confirm>
     {/if}
+  {/if}
+  <!-- Apart from the page's own read: the person now open may still load, or not be there. -->
+  {#if code}
+    {@const made = code}
+    <Lazy load={linkWindow}>
+      {#snippet children(LinkWindow)}
+        <LinkWindow
+          code={made.code}
+          name={made.person.name}
+          email={made.person.email}
+          invitation={made.for === "resend"}
+          label={made.for === "resend"
+            ? m.linkLabel({ name: made.person.name })
+            : m.resetLink({ name: made.person.name })}
+          onclose={() => (code = undefined)}
+        />
+      {/snippet}
+    </Lazy>
   {/if}
 </div>

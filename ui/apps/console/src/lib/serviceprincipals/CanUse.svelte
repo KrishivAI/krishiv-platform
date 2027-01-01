@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- What a service account or an AI agent can use: the way to its access, one row for each workspace. -->
+<!-- What a service account or an AI agent can use: the way to its access, one row for each workspace where it has a
+     role or is a member, also through a team. Access shows members only, so an agent that is none has no link. -->
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
   import { resolve } from "$app/paths";
@@ -9,10 +10,11 @@
   import { inBoth, placesOf } from "#lib/people/places.ts";
   import { personQuery } from "#lib/people/state.ts";
   import { meQuery } from "#lib/session.ts";
+  import ErrorState from "#lib/states/ErrorState.svelte";
   import Lazy from "#lib/states/Lazy.svelte";
   import { teamsQuery } from "#lib/teams/query.ts";
   import ListRow from "#lib/ui/ListRow.svelte";
-  import { servicePrincipalRolesQuery } from "./roles.ts";
+  import { servicePrincipalPlacesQuery } from "./roles.ts";
 
   let {
     who,
@@ -23,8 +25,8 @@
   const giveWindow = () => import("#lib/people/GiveWindow.svelte");
   const id = $props.id();
   const several = $derived(severalWorkspaces() === true);
-  const roles = createQuery(() => servicePrincipalRolesQuery(who.id));
-  const places = $derived((roles.data ?? []).map((r) => r.workspace));
+  const found = createQuery(() => servicePrincipalPlacesQuery(who.id));
+  const places = $derived((found.data ?? []).map((f) => f.workspace));
   const me = createQuery(meQuery);
   const mine = createQuery(() => ({ ...personQuery(me.data?.id ?? ""), enabled: me.data !== undefined }));
   const teams = createQuery(() => teamsQuery());
@@ -33,7 +35,7 @@
   let giving = $state(false);
 </script>
 
-{#if roles.data}
+{#if found.data || found.isError}
   <section class="k-part" aria-labelledby="{id}-h">
     <div class="k-part-head">
       <h2 id="{id}-h">{m.canUse()}</h2>
@@ -41,18 +43,24 @@
         <button type="button" class="k-btn k-btn--ghost" onclick={() => (giving = true)}>{m.giveAccess()}</button>
       {/if}
     </div>
-    <ul class="k-list k-list--facts" aria-labelledby="{id}-h">
-      {#each places as p (p.id)}
-        <ListRow
-          icon="folder"
-          name={several ? m.canUseIn({ workspace: p.name }) : m.canUseRow()}
-          href={resolve("/(app)/w/[ws]/access/[principal]", { ws: p.name, principal: who.id })}
-          line={m.canUseLine()}
-        />
-      {:else}
-        <ListRow icon="folder" name={m.canUseNone()} line={m.canUseNoneLine()} />
-      {/each}
-    </ul>
+    {#if found.data}
+      <ul class="k-list k-list--facts" aria-labelledby="{id}-h">
+        {#each found.data as { workspace: p, member } (p.id)}
+          <ListRow
+            icon="folder"
+            name={several ? m.canUseIn({ workspace: p.name }) : m.canUseRow()}
+            href={member || who.kind !== "agent"
+              ? resolve("/(app)/w/[ws]/access/[principal]", { ws: p.name, principal: who.id })
+              : undefined}
+            line={m.canUseLine()}
+          />
+        {:else}
+          <ListRow icon="folder" name={m.canUseNone()} line={m.canUseNoneLine()} />
+        {/each}
+      </ul>
+    {:else}
+      <ErrorState read error={found.error} onRetry={() => found.refetch()} />
+    {/if}
   </section>
 {/if}
 
