@@ -165,6 +165,69 @@ async fn what_a_task_left_is_kept_before_its_sandbox_goes() -> TestResult {
     Ok(())
 }
 
+/// The manager that started it was gone before it saw the agent ready, and the next one looks after the deadline.
+#[tokio::test]
+async fn a_command_that_ended_in_time_keeps_its_end_though_its_start_was_never_seen() -> TestResult
+{
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let mut request = bench.task();
+    request.results = vec![result("a", "a")?];
+    let key = request.key();
+    bench.world.state().agent_hangs = true;
+    manager.create(request).await?;
+    bench.until(&manager, key, SandboxState::Starting).await?;
+    let ended = bench.now();
+    let control = manager.0.parts.control_key.credential(key.id);
+    {
+        let mut state = bench.world.state();
+        state.agent_hangs = false;
+        // Its agent took the files, and the answer was lost.
+        let control = control.expose().to_owned();
+        state.taken.insert(channel(key.id), control);
+        state.home.insert("a".to_owned(), b"a".to_vec());
+        state.status.state = UserState::Ended;
+        state.status.end = Some(End::Exited(1));
+        state.status.ended_at_ms = Some(ended.as_millisecond());
+    }
+    drop(manager);
+    let next = bench.manager();
+    bench.advance(601);
+    pass(&next).await?;
+    bench.advance(10);
+    pass(&next).await?;
+    let view = next.get(key).await?;
+    assert_eq!((view.end, view.stop), (Some(End::Exited(1)), None));
+    assert_eq!(names(&view), ["a"]);
+    Ok(())
+}
+
+/// Every try shares the time for the results: a look that comes after it does not ask for them again.
+#[tokio::test]
+async fn a_result_is_not_asked_for_again_once_the_time_for_it_is_over() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let mut request = bench.task();
+    request.results = vec![result("a", "a")?];
+    let key = bench.start(&manager, request).await?;
+    {
+        let mut state = bench.world.state();
+        state.home.insert("a".to_owned(), b"a".to_vec());
+        state.keep_fails = Some("a");
+    }
+    end(&bench, &manager).await?;
+    assert_ne!(manager.get(key).await?.state, SandboxState::Destroyed);
+    bench.world.state().keep_fails = None;
+    bench.world.said();
+    bench.advance(35);
+    pass(&manager).await?;
+    let view = manager.get(key).await?;
+    assert_eq!(view.state, SandboxState::Destroyed);
+    assert!(names(&view).is_empty());
+    assert!(!bench.world.said().contains(&"get a".to_owned()));
+    Ok(())
+}
+
 fn names(view: &SandboxView) -> Vec<&str> {
     view.results.iter().map(FileName::as_str).collect()
 }

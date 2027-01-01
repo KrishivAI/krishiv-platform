@@ -187,7 +187,7 @@ impl World {
 }
 
 /// Where a sandbox's agent listens.
-fn channel(id: SandboxId) -> PathBuf {
+pub(super) fn channel(id: SandboxId) -> PathBuf {
     PathBuf::from(format!("/run/fake/{id}"))
 }
 

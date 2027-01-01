@@ -30,7 +30,8 @@ use uuid::Uuid;
 use zeroize::Zeroizing;
 
 use super::fakes::{
-    FakeAgents, FakeBackend, FakeIdentities, FakeResults, FakeSettings, Object, World, running,
+    FakeAgents, FakeBackend, FakeIdentities, FakeResults, FakeSettings, Object, World, channel,
+    running,
 };
 use crate::credential::ControlKey;
 use crate::manager::{Config, Manager, Parts, invalid};

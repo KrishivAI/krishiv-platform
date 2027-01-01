@@ -106,9 +106,6 @@ impl Inner {
         claim: &Claim,
         fenced: Fenced,
     ) -> Result<Option<Row>, StoreError> {
-        if let Some(event) = self.due(fenced.row()) {
-            return self.settle(fenced, event).await.map(Some);
-        }
         let row = fenced.commit().await?;
         let status = self.status(&row).await;
         let Some(mut fenced) = self.fence(claim).await? else {
@@ -117,7 +114,14 @@ impl Inner {
         if fenced.row().state != SandboxState::Starting {
             return fenced.commit().await.map(Some);
         }
-        match status.as_ref().map(|(_, status)| status.state) {
+        let state = status.as_ref().map(|(_, status)| status.state);
+        // A command that has ended already ended before any limit that is due now: the next look keeps how.
+        if !matches!(state, Ok(UserState::Ended))
+            && let Some(event) = self.due(fenced.row())
+        {
+            return self.settle(fenced, event).await.map(Some);
+        }
+        match state {
             // It has its files: the start was lost after them. The next look brings the rest.
             Ok(UserState::Ready | UserState::Ended) => {
                 fenced.take(Event::Ready).await?;
