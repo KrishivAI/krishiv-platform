@@ -9,5 +9,4 @@ register("jobs-edit-page", { "en-XA": () => import("./jobs-edit-page.en-XA.json"
 export const editRunAs = (values: { who: string | number }): string => msg("jobs-edit-page", "editRunAs", "Runs execute as {who}.", values);
 export const editTitle = (values: { name: string | number }): string => msg("jobs-edit-page", "editTitle", "Edit {name}", values);
 export const editSub = (values: { next: string | number }): string => msg("jobs-edit-page", "editSub", "Saving makes version {next}.", values);
-export const editConflict = (values: { current: string | number }): string => msg("jobs-edit-page", "editConflict", "Someone saved this job while you were editing. Your changes are still here: check them against version {current} on the job's page, then save again.", values);
 export const managedLink = (): string => msg("jobs-edit-page", "managedLink", "See the projects");
