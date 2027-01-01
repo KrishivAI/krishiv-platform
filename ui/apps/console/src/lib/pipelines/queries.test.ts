@@ -3,7 +3,7 @@
 import { InfiniteQueryObserver, QueryClient, QueryObserver } from "@tanstack/svelte-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "../api/client";
-import { pipelineQuery, pipelinesQuery, versionQuery } from "./queries";
+import { pipelineQuery, pipelinesQuery, runQuery, versionQuery, versionsQuery } from "./queries";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -105,11 +105,86 @@ it.each([403, 404])(
     expect(client.getQueryData(pipelineQuery(WS, "pl_1").queryKey)).toBeUndefined();
     sent[2]?.answer(false);
     await settled();
-    // The other one's read was still on its way: once more, and then none.
+    // The other one's read is still on its way. A 403 is about that one too: once more, and then none.
     sent.at(-1)?.answer(false);
     await settled();
-    expect(sent).toHaveLength(5);
+    expect(sent).toHaveLength(status === 403 ? 5 : 4);
     expect(client.isFetching()).toBe(0);
     for (const end of stop) end();
   },
 );
+
+describe("a pipeline that is gone", () => {
+  const TWO = { id: "pl_2", name: "devices" };
+  /** Each address is answered with what `now` has for it: a status, or an answer. */
+  function setUp() {
+    const now: Record<string, unknown> = { pl_1: ONE, pl_2: TWO, list: { items: [ONE, TWO] } };
+    const get = vi.spyOn(api, "GET").mockImplementation((async (
+      path: string,
+      init: { params: { path: { pipeline?: string } } },
+    ) => {
+      const { pipeline } = init.params.path;
+      const part = path.split("{pipeline}")[1] ?? "";
+      const answer = now[`${pipeline ?? "list"}${part}`] ?? { items: [] };
+      if (typeof answer === "number") throw new ApiError(answer, { code: "x", message: "x", support_id: "s" });
+      return { data: answer, response: new Response() };
+    }) as never);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const list = new InfiniteQueryObserver(client, pipelinesQuery(WS, ALL));
+    const two = new QueryObserver(client, { ...pipelineQuery(WS, "pl_2"), staleTime: Infinity });
+    const shown: unknown[] = [];
+    const stop = [list.subscribe(() => undefined), two.subscribe((r) => shown.push(r.data))];
+    const names = () => list.getCurrentResult().data?.pages.flatMap((p) => p.items.map((x) => x.name));
+    return { now, get, client, two, shown, names, end: () => stop.forEach((f) => f()) };
+  }
+
+  it("leaves the lists also when it was never read before, and stays out while they cannot be read", async () => {
+    const { now, client, names, end } = setUp();
+    await settled();
+    expect(names()).toEqual(["orders", "devices"]);
+    now["pl_1"] = 404;
+    now["list"] = 503;
+    await client.fetchQuery(pipelineQuery(WS, "pl_1")).catch(() => undefined);
+    await settled();
+    expect(names()).toEqual(["devices"]);
+    end();
+  });
+
+  it("leaves what is shown of another one as it is", async () => {
+    const { now, client, two, shown, end } = setUp();
+    await client.fetchQuery(pipelineQuery(WS, "pl_1"));
+    await client.fetchInfiniteQuery(versionsQuery(WS, "pl_1"));
+    await settled();
+    shown.length = 0;
+    now["pl_1"] = 404;
+    await client.fetchQuery({ ...pipelineQuery(WS, "pl_1"), staleTime: 0 }).catch(() => undefined);
+    await settled();
+    expect(client.getQueryData(versionsQuery(WS, "pl_1").queryKey)).toBeUndefined();
+    expect(two.getCurrentResult().data).toEqual(TWO);
+    expect(shown).not.toContain(undefined);
+    end();
+  });
+
+  it("is told from a part of it that is not there", async () => {
+    const { now, get, client, two, shown, names, end } = setUp();
+    await settled();
+    shown.length = 0;
+    now["pl_2/updates/{update}"] = 404;
+    get.mockClear();
+    await client.fetchQuery(runQuery(WS, "pl_2", "upd_9")).catch(() => undefined);
+    await settled();
+    expect(two.getCurrentResult().data).toEqual(TWO);
+    expect(shown).toEqual([]);
+    expect(names()).toEqual(["orders", "devices"]);
+    // The run, and the pipeline's own read.
+    expect(get).toHaveBeenCalledTimes(2);
+
+    now["pl_2"] = 404;
+    now["list"] = 503;
+    await client.fetchQuery(runQuery(WS, "pl_2", "upd_9")).catch(() => undefined);
+    await settled();
+    expect(two.getCurrentResult().data).toBeUndefined();
+    expect(names()).toEqual(["orders"]);
+    end();
+  });
+});

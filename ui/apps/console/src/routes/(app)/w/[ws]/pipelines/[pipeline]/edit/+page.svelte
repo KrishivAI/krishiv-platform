@@ -45,10 +45,18 @@
     pipeline: NonNullable<typeof pipeline.data>;
     version: NonNullable<typeof current.data>;
   }>();
+  // Until the person may not read the pipeline, or its files, any more: the text on the page holds what was read.
+  const refused = $derived(
+    !pipeline.data && pipeline.error instanceof ApiError && [403, 404].includes(pipeline.error.status),
+  );
+  const withheld = $derived(current.data !== undefined && !current.data.files);
   $effect(() => {
-    if (start?.id === id || !ready || !pipeline.data || !current.data) return;
-    start = { id, pipeline: pipeline.data, version: current.data };
+    if (refused) start = undefined;
+    else if (ready && pipeline.data && current.data && (start?.id !== id || (withheld && start.version.files)))
+      start = { id, pipeline: pipeline.data, version: current.data };
   });
+  /** What was read was taken away, and no answer says yet whether it may still be read: the text is kept, not shown. */
+  const away = $derived(!pipeline.data);
   /** The person looks at what a check would change, not at the files. */
   let changing = $state(false);
 </script>
@@ -62,16 +70,19 @@
 </svelte:head>
 {#if start?.id === id && start.version.files}
   {#key id}
-    <Editor
-      {ws}
-      pipeline={start.pipeline}
-      files={start.version.files}
-      from={from !== undefined && earlier.data?.files ? { number: from, files: earlier.data.files } : undefined}
-      me={me.data?.id}
-      onchanging={(now) => (changing = now)}
-    />
+    <div class="text" class:away>
+      <Editor
+        {ws}
+        pipeline={start.pipeline}
+        files={start.version.files}
+        from={from !== undefined && earlier.data?.files ? { number: from, files: earlier.data.files } : undefined}
+        me={me.data?.id}
+        onchanging={(now) => (changing = now)}
+      />
+    </div>
   {/key}
-{:else}
+{/if}
+{#if start?.id !== id || !start.version.files || away}
   <div class="k-page">
     {#if missing}
       <Empty title={p.notFoundTitle()} body={p.notFoundBody()} icon="pipe">
@@ -81,7 +92,7 @@
       </Empty>
     {:else if failed}
       <ErrorState error={failed.error} onRetry={() => void failed.refetch()} title={m.title()} />
-    {:else if start?.id === id}
+    {:else if start?.id === id && !away}
       <Empty title={m.noFilesTitle()} body={m.noFilesBody()} icon="pipe">
         {#snippet actions()}<a class="k-btn" href={resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: id })}>
             {m.backToPipeline()}
@@ -92,3 +103,12 @@
     {/if}
   </div>
 {/if}
+
+<style>
+  .text {
+    display: contents;
+  }
+  .text.away {
+    display: none;
+  }
+</style>

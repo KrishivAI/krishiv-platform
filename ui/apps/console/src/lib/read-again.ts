@@ -55,7 +55,10 @@ export function readAgain(client: QueryClient): () => void {
         return;
       }
       // Another kind of answer (signed out, not allowed, gone) is the answer: it is not asked for a second time.
-      if (mayReadAgain(query, Date.now())) query.setState({ error: error as Error, errorUpdatedAt: Date.now() });
+      // A read that takes away what is gone has set its data to `null`, which made it a success.
+      const { data, status, fetchStatus } = query.state;
+      if (mayReadAgain(query, Date.now()) || (data === null && status === "success" && fetchStatus === "idle"))
+        query.setState({ status: "error", error: error as Error, errorUpdatedAt: Date.now() });
       cache.config.onError?.(error as Error, query as unknown as Query<unknown, unknown, unknown>);
       return;
     }

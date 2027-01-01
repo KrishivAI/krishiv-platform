@@ -128,6 +128,25 @@ describe("a read that failed", () => {
     expect(observer.getCurrentResult().error).toMatchObject({ status: 404 });
   });
 
+  it.each([403, 404])("shows a %i to a read that takes away what was there", async (status) => {
+    let error = err(503);
+    const client = makeQueryClient();
+    const { read, observer } = await watch(
+      () => {
+        if (error.status === status) client.setQueryData(["a"], null);
+        throw error;
+      },
+      {},
+      client,
+    );
+    error = err(status);
+    const calls = read.mock.calls.length;
+    await later();
+    expect(observer.getCurrentResult()).toMatchObject({ status: "error", data: null, error: { status } });
+    await later(3);
+    expect(read).toHaveBeenCalledTimes(calls + 1);
+  });
+
   it("asks no second time when the session is over, and says so at once", async () => {
     const [out, step] = [vi.fn(), vi.fn()];
     let error = err(503);

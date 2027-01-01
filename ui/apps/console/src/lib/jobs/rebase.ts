@@ -118,15 +118,16 @@ function steps(v: TaskValues[], was: TaskValues[], now: TaskValues[]): TaskValue
   return out;
 }
 
-/** A schedule has no name: one that is not there any more was changed into the new one that has its place. */
+/** A schedule has no name, so nothing says which one a new one was before: none of theirs is left out, also where this
+ *  person changed or removed one that may have been the same. The form shows them all before the next Save. */
 function schedules<T>(v: T[], was: T[], now: T[]): T[] {
-  const gone = was.filter((t) => !among(now, t));
-  const added = now.filter((t) => !among(was, t));
-  const of = (t: T) => gone.findIndex((g) => same(g, t));
-  return [
-    ...v.flatMap((t) => (of(t) < 0 ? [t] : added.slice(of(t), of(t) + 1))),
-    ...added.slice(gone.length).filter((t) => !among(v, t)),
-  ];
+  const out = v.filter((t) => among(now, t) || !among(was, t));
+  // Each of theirs behind the one it stands behind there.
+  now.forEach((t, i) => {
+    if (among(was, t) || among(out, t)) return;
+    out.splice(out.findLastIndex((o) => among(now.slice(0, i), o)) + 1, 0, t);
+  });
+  return out;
 }
 
 function parameters<T extends { name: string }>(v: T[], was: T[], now: T[]): T[] {

@@ -580,14 +580,31 @@ describe("rebase: a save after someone else's", () => {
     v.parameters[2]!.value = "3";
     v.parameters.push({ name: "", value: "half typed" });
     const out = rebase(v, before, fresh);
-    // Changed by both: as it is here, once.
-    expect(out.triggers.map((t) => t.expression)).toEqual(["11 * * * *", "30 * * * *", "4 * * * *"]);
+    // The third was changed by both: nothing says that it is the same one, so both stand there to choose from.
+    expect(out.triggers.map((t) => t.expression)).toEqual(["11 * * * *", "33 * * * *", "4 * * * *", "30 * * * *"]);
     expect(out.parameters).toEqual([
       { name: "a", value: "2" },
       { name: "c", value: "3" },
       { name: "", value: "half typed" },
       { name: "d", value: "1" },
     ]);
+  });
+  it.each([
+    { what: "one removed by both, the other changed by them", theirs: ["22"], mine: ["2"], out: ["22"] },
+    { what: "one removed here and changed by them", theirs: ["11", "2"], mine: ["2"], out: ["11", "2"] },
+    { what: "one they put before the other, removed here", theirs: ["7", "11"], mine: [], out: ["7", "11"] },
+    { what: "both changed by both alike", theirs: ["5", "6"], mine: ["5", "6"], out: ["5", "6"] },
+    { what: "one removed by them, one new here", theirs: ["2"], mine: ["1", "2", "9"], out: ["2", "9"] },
+  ])("loses no schedule of theirs: $what", ({ theirs, mine, out }) => {
+    const job = (hours: string[]): Job => ({
+      ...JOB,
+      definition: {
+        ...JOB.definition,
+        triggers: hours.map((h) => ({ kind: "cron", expression: `0 ${h} * * *`, time_zone: "UTC", overlap: "skip" })),
+      },
+    });
+    const merged = rebase(jobForm(job(mine)), job(["1", "2"]), job(theirs));
+    expect(merged.triggers.map((t) => t.expression.split(" ")[1])).toEqual(out);
   });
   it("keeps a step that is new here, and one they removed or made another kind while it was changed here", () => {
     const fresh = theirs((d) => {

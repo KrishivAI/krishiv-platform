@@ -26,6 +26,11 @@ const refusal = (status: number, errorClass: string, message: string, details: u
   json: { error: { code: "refused", class: errorClass, message, details, support_id: "stub-1" } },
 });
 
+const asAnswer = (status: number) => {
+  const { json } = refusal(status, "KRISHIV_UNAVAILABLE", "Not now.");
+  return { status, contentType: "application/json", body: JSON.stringify(json) };
+};
+
 const MAY_CREATE: Overrides = {
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
     json: { ...CAPABILITIES, verbs: { ...CAPABILITIES.verbs, pipeline: ["CREATE"] } },
@@ -339,6 +344,45 @@ test.describe("a pipeline", () => {
     await expect(main.getByRole("list", { name: "Updates of this pipeline" }).getByRole("link")).toHaveCount(7);
   });
 
+  test("says that older updates could not be read until they are asked for again", async ({ page }) => {
+    await page.clock.install({ time: new Date(NOW) });
+    const first = [
+      { ...RUNNING, id: "run_9" },
+      ...Array.from({ length: 6 }, (_, i) => ({ ...FAILED, id: `run_a${i}` })),
+    ];
+    let reads = 0;
+    let down = true;
+    await stubApi(page, {
+      [`GET ${ONE}/updates`]: {
+        json: (q: URLSearchParams) => {
+          if (q.has("page_token")) return { items: [{ ...FAILED, id: "run_b" }] };
+          reads += 1;
+          return { items: first, next_page_token: "p2" };
+        },
+      },
+    });
+    await page.route(/\/updates\?.*page_token=/, (route) => (down ? route.fulfill(asAnswer(503)) : route.fallback()));
+    await page.goto(PAGE);
+    const main = page.getByRole("main");
+    const more = main.getByRole("button", { name: "Show more" });
+    await more.click();
+    await more.click();
+    const said = main.getByText("Not now.");
+    for (let i = 0; i < 5; i += 1) await page.clock.runFor(2_000);
+    await expect(said).toBeVisible();
+    const before = reads;
+    for (let i = 0; i < 8; i += 1) await page.clock.runFor(2_000);
+    await expect.poll(() => reads).toBeGreaterThan(before);
+    await expect(said).toBeVisible();
+    down = false;
+    await main
+      .getByRole("button", { name: /Show more|Try again/ })
+      .first()
+      .click();
+    await expect(said).toHaveCount(0);
+    await expect(main.getByRole("list", { name: "Updates of this pipeline" }).getByRole("link")).toHaveCount(8);
+  });
+
   for (const [what, path] of [
     ["its page", PAGE],
     ["a dataset", `${PAGE}?dataset=main.sales.orders_by_day`],
@@ -424,6 +468,52 @@ test.describe("the editor", () => {
     await expect(page.getByText("Saved as version 5.")).toBeVisible();
     const last = stubs.sent.filter((s) => s.method === "PATCH").at(-1);
     expect(last?.request.headers()["if-match"]).toBe('"8"');
+  });
+
+  /** The page reads again what it has, `s` seconds after the start. */
+  async function readAgain(page: Page, s: number) {
+    await page.clock.setFixedTime(new Date(Date.parse(NOW) + s * 1000));
+    await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  }
+
+  for (const status of [403, 404])
+    test(`the text goes when the pipeline may not be read any more: ${status}`, async ({ page }) => {
+      const overrides: Overrides = {};
+      const stubs = await open(page, EDIT, overrides);
+      await files(page).getByText("orders.sql").click();
+      await expect(editorText(page, "sql/orders.sql")).toBeVisible();
+      await stubs.settled();
+      for (const rest of ["", "/versions", "/versions/3"])
+        overrides[`GET ${ONE}${rest}`] = refusal(status, "KRISHIV_REFUSED", "Refused.");
+      await readAgain(page, 60);
+      await expect(page.getByText(status === 404 ? "No such pipeline" : "Refused.").first()).toBeVisible();
+      await expect(editorText(page, "sql/orders.sql")).toHaveCount(0);
+
+      const down = refusal(503, "KRISHIV_UNAVAILABLE", "Not now.");
+      for (const rest of ["", "/versions", "/versions/3"]) overrides[`GET ${ONE}${rest}`] = down;
+      await readAgain(page, 120);
+      await stubs.idle();
+      await expect(editorText(page, "sql/orders.sql")).toHaveCount(0);
+    });
+
+  test("typed text is hidden while it is not known whether the pipeline may be read, and then is back", async ({
+    page,
+  }) => {
+    const overrides: Overrides = {};
+    const stubs = await open(page, EDIT, overrides);
+    await files(page).getByText("orders.sql").click();
+    await type(page, "sql/orders.sql", "-- mine");
+    await stubs.settled();
+    overrides[`GET ${ONE}`] = refusal(503, "KRISHIV_UNAVAILABLE", "Not now.");
+    overrides[`GET ${ONE}/versions/3`] = refusal(403, "KRISHIV_REFUSED", "Refused.");
+    await readAgain(page, 60);
+    const text = editorText(page, "sql/orders.sql");
+    await expect(page.getByText("Not now.").first()).toBeVisible();
+    await expect(text).toBeHidden();
+    delete overrides[`GET ${ONE}`];
+    delete overrides[`GET ${ONE}/versions/3`];
+    await page.getByRole("button", { name: "Try again" }).click();
+    await expect(text).toContainText("-- mine");
   });
 
   test("a dry run names the problems, and a problem opens its line", async ({ page }) => {

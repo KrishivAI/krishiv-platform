@@ -59,6 +59,12 @@
   const p = $derived(missing ? undefined : pipeline.data);
   const versions = createInfiniteQuery(() => versionsQuery(ws, id));
   const runs = createInfiniteQuery(() => liveRunsQuery(ws, id));
+  // Kept until the next page is asked for again: the runs under way are read anew meanwhile, which ends the error.
+  let moreBroke = $state.raw<{ id: string; error: unknown }>();
+  $effect(() => {
+    if (runs.isFetchNextPageError) moreBroke = { id, error: runs.error };
+  });
+  const moreError = $derived(moreBroke?.id === id ? moreBroke.error : undefined);
   const runList = $derived(runs.data?.pages.flatMap((r) => r.items) ?? []);
   const last = $derived(runList[0]);
   const me = createQuery(() => meQuery());
@@ -319,7 +325,7 @@
       {:else if runs.isError && runList.length === 0}
         <ErrorState read error={runs.error} onRetry={() => void runs.refetch()} />
       {:else}
-        {#if runs.isError && !runs.isFetchNextPageError}
+        {#if runs.isError && !runs.isFetchNextPageError && runs.error !== moreError}
           <ErrorState error={runs.error} title={t.updatesStale()} onRetry={() => void runs.refetch()} />
         {/if}
         <Lazy load={overview} loading={Loading}>
@@ -335,8 +341,11 @@
                 more={runs.hasNextPage
                   ? {
                       busy: runs.isFetchingNextPage,
-                      failed: runs.isFetchNextPageError ? runs.error : undefined,
-                      read: () => void runs.fetchNextPage(),
+                      failed: moreError,
+                      read: () => {
+                        moreBroke = undefined;
+                        void runs.fetchNextPage();
+                      },
                     }
                   : undefined}
               />
