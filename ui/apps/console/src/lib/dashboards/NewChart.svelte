@@ -15,6 +15,7 @@
   import { showable, SIZES, vizAs, type Form } from "./edit.ts";
   import { isNumeric } from "#lib/sql/cells.ts";
   import { expired, NOT_A_READ, panelRowsQuery, panelStatementQuery } from "./queries.ts";
+  import { draftRun } from "./ran.ts";
   import { MOST } from "./rows.ts";
   import { savedMark, savedQueryQuery } from "./saved.ts";
   import Tile from "./Tile.svelte";
@@ -73,7 +74,7 @@
     const held = name === "" ? undefined : draftOf(source);
     return held && outdated(held, saved.data) ? undefined : held;
   });
-  const run = $derived(draft?.state === "ran" ? { panel: "new", ...draft.run, saved: draft.saved } : undefined);
+  const run = $derived(draftRun("new", draft));
   const id = $derived(run?.statement_id ?? undefined);
   const statement = createQuery(() => panelStatementQuery(ws, id));
   const rows = createQuery(() => panelRowsQuery(ws, id, MOST[form], statement.data?.state === "succeeded"));

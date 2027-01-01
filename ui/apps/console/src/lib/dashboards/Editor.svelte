@@ -41,7 +41,7 @@
   import { merge } from "./merge.ts";
   import PanelSettings from "./PanelSettings.svelte";
   import { problemText } from "./problem-text.ts";
-  import { ranFor, valuesOf, type Versions } from "./ran.ts";
+  import { draftRun, ranFor, valuesOf, type Versions } from "./ran.ts";
   import { dashboardQuery, dashboardsKey, runDashboard, runQuery, savedSince } from "./queries.ts";
   import { savedMark, savedQueryQuery } from "./saved.ts";
   import { noCompute } from "./text.ts";
@@ -160,9 +160,8 @@
     }
     if (!compute) return usable.isPending ? {} : { hint: e.hintNoCompute() };
     if (!draft) return { hint: e.hintRun() };
-    if (draft.state === "starting") return {};
     if (draft.state === "parameters") return { hint: e.hintSave() };
-    return { run: { panel: p.id, ...draft.run, saved: draft.saved } };
+    return { run: draftRun(p.id, draft) };
   }
   function again(p: Panel) {
     if (inSaved(p) && sameValues) void runOne(p.id);

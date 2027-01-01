@@ -46,7 +46,7 @@
   import NewChart from "./NewChart.svelte";
   import NewText from "./NewText.svelte";
   import { problemText } from "./problem-text.ts";
-  import { ranFor, valuesOf, type Versions } from "./ran.ts";
+  import { draftRun, ranFor, valuesOf, type Versions } from "./ran.ts";
   import { dashboardQuery, panelRowsQuery, panelStatementQuery } from "./queries.ts";
   import { columnIndex, MOST } from "./rows.ts";
   import { savedMark, savedQueryQuery } from "./saved.ts";
@@ -165,8 +165,7 @@
   function runOf(p: Panel): PanelRun | undefined {
     const part = ranFor(run, versions, savedD, p);
     if (part) return part;
-    const draft = draftOf(p.source);
-    return draft?.state === "ran" ? { panel: p.id, ...draft.run, saved: draft.saved } : undefined;
+    return draftRun(p.id, draftOf(p.source));
   }
   /** What a panel says in place of its rows when none can come. */
   function hintOf(p: Panel): string | undefined {

@@ -23,7 +23,9 @@
   import * as m from "#lib/i18n/gen/profile.ts";
   import { locale, setTimeZone, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { resolve } from "$app/paths";
-  import { consolePath, loadPart } from "#lib/nav.ts";
+  import { loadPart } from "#lib/nav.ts";
+  import { leaveSession } from "#lib/session-over.ts";
+  import { maySignOut } from "#lib/unsaved.ts";
   import {
     type Credential,
     credentialsQuery,
@@ -338,7 +340,7 @@
     onMutate: () => report(""),
     onSuccess: () => {
       client.clear();
-      location.assign(consolePath("/login"));
+      leaveSession();
     },
     onError: (error: unknown) => {
       everywhereOpen = false;
@@ -641,7 +643,7 @@
   action={m.signOutEverywhere()}
   danger
   busy={everywhere.isPending}
-  onconfirm={() => everywhere.mutate()}
+  onconfirm={() => maySignOut() && everywhere.mutate()}
 >
   <p>{m.everywhereBody()}</p>
 </Confirm>
