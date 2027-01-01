@@ -384,7 +384,10 @@ impl Pipelines {
         } else if run.state == "resolving" {
             self.launch(run, &subject).await
         } else {
-            let stop = run.cancel || pipeline.deleted_us.is_some();
+            // Nor does it go on with the rights of somebody who lost the pipeline, whoever resumed it since.
+            let stop = run.cancel
+                || pipeline.deleted_us.is_some()
+                || changed_owner(&run, pipeline, &subject);
             self.follow(run, &subject, stop).await
         }
     }
@@ -473,9 +476,10 @@ impl Pipelines {
         .map_err(sql_error)
     }
 
-    /// Whether the engine's run that was asked for with `token` may commit to `pipeline` in `tx`: no later ask was made, it is under way, nobody asked to
-    /// cancel it or deleted the pipeline, no view it read through changed, and its sources are still what they were when it started. They
-    /// stay so until `tx` ends.
+    /// Whether the engine's run that was asked for with `token` may commit to `pipeline` in `tx`: no later ask was made,
+    /// it is under way, nobody asked to cancel it or deleted the pipeline, the pipeline has the owner it was asked for
+    /// by, no view it read through changed, and its sources are still what they were when it started. They stay so
+    /// until `tx` ends.
     ///
     /// # Errors
     /// A refusal, or a database that does not answer: the commit must then not happen.
@@ -487,6 +491,12 @@ impl Pipelines {
         pipeline: Uuid,
         token: i64,
     ) -> Result<(), ApiError> {
+        // The pipeline before the run, as everywhere. Its owner stays the same until the commit is over.
+        sqlx::query("SELECT 1 FROM pipelines WHERE id = $1 FOR SHARE")
+            .bind(pipeline)
+            .execute(&mut **tx)
+            .await
+            .map_err(sql_error)?;
         let row = sqlx::query(sqlx::AssertSqlSafe(format!(
             "{RUN_COLUMNS} WHERE u.pipeline_id = $1 AND u.state IN ('resolving', 'running') \
              AND EXISTS (SELECT 1 FROM update_asks a WHERE a.update_id = u.id AND a.token = $2 \
@@ -504,15 +514,19 @@ impl Pipelines {
             .transpose()?
             .filter(|run| !run.stale && !run.cancel);
         let row = by_id(tx, pipeline).await?;
-        // The run of a deleted pipeline is stopped like a cancelled one, so it commits nothing either.
-        let Some(run) = run.filter(|_| row.deleted_us.is_none()) else {
+        let subject = subject_of(org, ws, &row);
+        // The run of a deleted pipeline is stopped like a cancelled one, so it commits nothing either; nor does the run
+        // of an owner who lost the pipeline.
+        let Some(run) =
+            run.filter(|run| row.deleted_us.is_none() && !changed_owner(run, &row, &subject))
+        else {
             return Err(ApiError::new(
                 ErrorCode::Conflict,
-                "This run may not commit: it is over or being cancelled, or a view it read changed.",
+                "This run may not commit: it is over or being cancelled, its pipeline has another owner, or a view it read \
+                 changed.",
             )
             .with_class(RUN_STALE, None));
         };
-        let subject = subject_of(org, ws, &row);
         self.deploys()?
             .sources
             .hold(tx, &subject, &run.sources)
@@ -950,6 +964,8 @@ impl Pipelines {
         .execute(&mut *tx)
         .await
         .map_err(sql_error)?;
+        // From here on the run counts as started, and a transfer is refused while it is open. When its owner is
+        // deactivated before the engine has it, the next step stops it, and until then it may commit nothing.
         tx.commit().await.map_err(store_error)?;
         let ask = RunAsk {
             request_id: request,
@@ -1065,7 +1081,10 @@ impl Pipelines {
                     return waits(tx, &now, START_UNCONFIRMED).await;
                 }
                 asks::close(&mut tx, now.pipeline, sent.token, Closed::Stopped).await?;
-                if now.cancel || pipeline.deleted_us.is_some() {
+                if now.cancel
+                    || pipeline.deleted_us.is_some()
+                    || changed_owner(&now, &pipeline, subject)
+                {
                     return over(tx, &now, &now.stopped()).await;
                 }
                 tx.commit().await.map_err(store_error)?;
@@ -1198,6 +1217,19 @@ impl Pipelines {
         pipeline: &Row,
     ) -> Result<(), ApiError> {
         let sink = &self.working()?.lineage;
+        // It read with the rights of whoever it was asked for, who may not be the pipeline's owner any more.
+        let (owner, kind) = match run.owner.filter(|owner| *owner != pipeline.owner) {
+            Some(owner) => {
+                let kind: Option<String> =
+                    sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
+                        .bind(owner)
+                        .fetch_optional(&mut **tx)
+                        .await
+                        .map_err(sql_error)?;
+                (owner, kind)
+            }
+            None => (pipeline.owner, pipeline.owner_kind.clone()),
+        };
         let committed = sqlx::query(
             "SELECT t.dataset_name, (extract(epoch FROM t.committed_at) * 1000000)::bigint AS committed_us, \
              (SELECT s.target_table_id FROM dataset_sources s WHERE s.pipeline_id = $2 \
@@ -1222,8 +1254,8 @@ impl Pipelines {
                 stream: name.clone(),
                 at: jiff::Timestamp::from_microsecond(at)
                     .map_err(|_| internal("a value of a run has no stored form"))?,
-                principal_id: principal(pipeline.owner, pipeline.owner_kind.as_deref(), None).id,
-                principal_kind: match pipeline.owner_kind.as_deref() {
+                principal_id: principal(owner, kind.as_deref(), None).id,
+                principal_kind: match kind.as_deref() {
                     Some("service") => LineagePrincipalKind::Service,
                     Some("agent") => LineagePrincipalKind::Agent,
                     _ => LineagePrincipalKind::Person,
@@ -1361,7 +1393,7 @@ async fn waits(mut tx: TenantTx, run: &Run, reason: &'static str) -> Result<Prog
 }
 
 /// Whether the pipeline got another owner since the run was asked for or since this step began, or has one who has not
-/// started it yet. The run then starts nothing more.
+/// started it yet. The run then starts nothing more, commits nothing more and is stopped.
 fn changed_owner(run: &Run, pipeline: &Row, subject: &Subject) -> bool {
     run.owner.is_some_and(|owner| owner != pipeline.owner)
         || pipeline.owner != subject.owner

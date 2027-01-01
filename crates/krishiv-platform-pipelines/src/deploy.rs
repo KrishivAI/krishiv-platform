@@ -20,7 +20,7 @@ use krishiv_platform_api::audited::Attempt;
 use krishiv_platform_api::idempotency::{self, StoredAnswer};
 use krishiv_platform_api::{Caller, HttpError, store_error};
 use krishiv_platform_store::{SessionLock, TenantTx};
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ErrorCode, PipelineId, PlatformId as _};
 use serde_json::{Value, json};
 use sqlx::Row as _;
 use uuid::Uuid;
@@ -28,6 +28,7 @@ use uuid::Uuid;
 use crate::api::DeployPipeline;
 use crate::checks::{bad_field, internal, not_found, sql_error};
 use crate::datasets::{bind_table, retire, write_datasets};
+use crate::pause::awaiting_owner;
 use crate::pipelines::{
     Pipelines, Row, Target, VERSION_SELECT, Which, denied, next_number, not_by_project, version_of,
 };
@@ -237,6 +238,10 @@ impl Pipelines {
             return Err(denied("Deploying this pipeline needs MANAGE on it."));
         }
         not_by_project(&row)?;
+        // Its tables are made in the owner's name, who has not said yes to that.
+        if row.waits_for_owner() && row.owner != caller.principal_id {
+            return Err(awaiting_owner());
+        }
         Ok(row)
     }
 
@@ -261,6 +266,15 @@ impl Pipelines {
             return Err(bad_field("fingerprint", "is needed with decisions"));
         }
         let lock = held.insert(self.free_of_deploys(row.id).await?);
+        // Asked again under the lock: a transfer holds it until it is committed, and may have come first.
+        let mut tx = self
+            .store
+            .workspace(caller.org_id, ws)
+            .await
+            .map_err(store_error)?;
+        let id = PipelineId::from_uuid(row.id).to_string();
+        let row = &self.deployable(&mut tx, caller, ws, &id).await?;
+        tx.rollback().await.map_err(store_error)?;
         let subject = subject_of(caller.org_id, ws, row);
         let (standing, live) = self.settle(deploys, &subject).await?;
         let version = match (ask, standing) {
@@ -597,6 +611,8 @@ impl Pipelines {
             .map(Planned::of)
             .transpose()?
             .ok_or_else(|| internal("a deployed version has no plan"))?;
+        // A plan that was stored before may hold what may not run any more.
+        deploys.engine.may_run(&planned.run)?;
         lock.check().await.map_err(store_error)?;
         let mut tx = self
             .store
@@ -609,12 +625,17 @@ impl Pipelines {
             .await?;
         write_datasets(&mut tx, subject, &planned.run.members).await?;
         write_sources(&mut tx, subject, version.number, &planned.sources).await?;
-        let engine_id: Option<Uuid> =
-            sqlx::query_scalar("SELECT engine_pipeline_id FROM pipelines WHERE id = $1")
-                .bind(subject.pipeline_id)
-                .fetch_one(&mut *tx)
-                .await
-                .map_err(sql_error)?;
+        let (engine_id, owner): (Option<Uuid>, Uuid) = sqlx::query_as(
+            "SELECT engine_pipeline_id, owner_principal FROM pipelines WHERE id = $1",
+        )
+        .bind(subject.pipeline_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        // A deactivation waits for no deploy. Its tables are not made in the name of somebody who lost the pipeline.
+        if owner != subject.owner {
+            return Err(stale());
+        }
         tx.commit().await.map_err(store_error)?;
         let engine_id =
             engine_id.ok_or_else(|| internal("a deployed pipeline has no id in the engine"))?;
@@ -758,23 +779,29 @@ pub(crate) async fn write_sources(
     Ok(())
 }
 
-/// Step 5: `version` is the live one. Refused where it is not this deploy's any more. `by` is who asks for it now, if
-/// anybody does: a new owner who was not asked yet agrees by deploying it as its owner.
+/// Step 5: `version` is the live one. Refused where it is not this deploy's any more, where the pipeline got another
+/// owner since `subject` was read, and where its owner has not agreed to it and is not `by`, who asks for it now, if
+/// anybody does. An owner agrees to a pipeline that was never deployed by deploying it.
 pub(crate) async fn go_live(
     tx: &mut TenantTx,
     subject: &Subject,
     version: &Version,
     by: Option<Uuid>,
 ) -> Result<(), ApiError> {
-    let there: Option<bool> = sqlx::query_scalar(
-        "SELECT true FROM pipelines WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
+    let there: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT owner_principal, owner_unasked OR engine_state IS NOT DISTINCT FROM 'awaiting_owner' \
+         FROM pipelines WHERE id = $1 AND deleted_at IS NULL FOR UPDATE",
     )
     .bind(subject.pipeline_id)
     .fetch_optional(&mut **tx)
     .await
     .map_err(sql_error)?;
-    if there.is_none() {
+    let Some((owner, waits)) = there else {
         return Err(not_found(&subject.name));
+    };
+    // Its tables were bound in the name of the owner that `subject` has.
+    if owner != subject.owner || (waits && by != Some(owner)) {
+        return Err(stale());
     }
     let ours: Option<bool> = sqlx::query_scalar(
         "SELECT true FROM pipeline_versions \
@@ -806,13 +833,10 @@ pub(crate) async fn go_live(
     .map_err(sql_error)?;
     // A paused or stopped pipeline stays so: a deploy starts nothing.
     sqlx::query(
-        "UPDATE pipelines SET engine_state = COALESCE(engine_state, CASE WHEN owner_unasked \
-         AND owner_principal IS DISTINCT FROM $2 THEN 'awaiting_owner' ELSE 'active' END), \
-         owner_unasked = false, updated_at = now() WHERE id = $1",
+        "UPDATE pipelines SET engine_state = COALESCE(engine_state, 'active'), owner_unasked = false, \
+         updated_at = now() WHERE id = $1",
     )
     .bind(subject.pipeline_id)
-    // Somebody who became the owner while their deploy ran was not asked either.
-    .bind(by.filter(|by| *by == subject.owner))
     .execute(&mut **tx)
     .await
     .map_err(sql_error)?;

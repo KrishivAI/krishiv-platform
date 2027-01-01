@@ -75,7 +75,8 @@ A pipeline runs with the rights of its owner, whoever deploys it.
 In 0.2 a pipeline with Python or other user code cannot be checked or deployed, also not by its owner: a compute on one
 machine is not separated from the platform. The answer names the dataset, with the class
 `KRISHIV_PIPELINE_USER_CODE_UNSUPPORTED`. A dataset counts as such when its query uses a function or a data source that
-somebody wrote in Python, also through a view. Pipelines of plain SQL are not affected.
+somebody wrote in Python, also through a view. Pipelines of plain SQL are not affected. A deploy from before this
+release that stopped half-way is not finished either.
 
 ## See its datasets
 
@@ -227,9 +228,11 @@ The owner of a pipeline may do all of this. Anyone else needs a privilege on it:
 | Run it, stop its runs, pause and resume it, change its schedule | `WRITE` |
 | Deploy, delete or restore it | `MANAGE` |
 
-Its owner cannot give it to somebody else by that alone: a transfer (`POST /api/v1/w/{ws}/pipelines/{pipeline}:transfer`)
-needs `MANAGE` on the workspace, and a pipeline that you can see. After a transfer the new owner has to resume it. An
-engine that still has the former owner refuses its runs with `KRISHIV_PIPELINE_OWNER_DIFFERS`, also after that: the
-platform cannot change the owner in the engine yet.
+Its owner cannot give it to somebody else by that alone: a transfer (`POST
+/api/v1/w/{ws}/pipelines/{pipeline}:transfer`) needs `MANAGE` on the workspace, and a pipeline that you can see. After a
+transfer the new owner has to resume it. Until then nobody else can deploy it, and a deploy that stopped half-way is
+not finished by itself. One that was never deployed waits for a deploy by its new owner. A transfer waits for the end of
+a run and of its checks. When an owner is deactivated, a run of theirs is stopped and commits nothing more. An engine that still has the former owner refuses its runs with
+`KRISHIV_PIPELINE_OWNER_DIFFERS`, also after that: the platform cannot change the owner in the engine yet.
 
 What each privilege holds is in the [access reference](../reference/identity/access.md).

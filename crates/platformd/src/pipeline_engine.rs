@@ -210,7 +210,7 @@ impl PipelineEngine {
         };
         let sessions = self.sessions().await?;
         let run = dry_run_of(sessions.check_graph(&session, graph).await)?;
-        user_code_may_run(&run, customer_code(&COMPUTE))?;
+        self.may_run(&run)?;
         Ok(run)
     }
 }
@@ -227,6 +227,10 @@ impl Engine for PipelineEngine {
         files: &'a Files,
     ) -> SeamFuture<'a, DryRun> {
         Box::pin(self.check(caller, subject, files))
+    }
+
+    fn may_run(&self, run: &DryRun) -> Result<(), ApiError> {
+        user_code_may_run(run, customer_code(&COMPUTE))
     }
 
     fn deploy<'a>(

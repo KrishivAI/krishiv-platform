@@ -24,6 +24,7 @@ use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{ApiError, PlatformId as _, WorkspaceId};
 use serde_json::Value;
+use tokio::sync::Semaphore;
 use tower::ServiceExt as _;
 use uuid::Uuid;
 
@@ -50,8 +51,11 @@ impl AccessCheck for Allow {
 /// The right to manage the workspace, without any on its pipelines.
 pub(crate) const WORKSPACE: &str = "manage the workspace";
 
+/// Says that a question came, and holds its answer until the test lets it go.
+pub(crate) type Asked = Arc<(Semaphore, Semaphore)>;
+
 /// A caller who holds these verbs on every pipeline of the workspace, and manages the workspace by [`WORKSPACE`].
-struct Holds(&'static [&'static str]);
+struct Holds(&'static [&'static str], Option<Asked>);
 
 impl HoldsCheck for Holds {
     fn holds<'a>(
@@ -70,7 +74,15 @@ impl HoldsCheck for Holds {
                 "workspace" => verb == "manage" && self.0.contains(&WORKSPACE),
                 _ => false,
             };
-        Box::pin(async move { Ok(held) })
+        Box::pin(async move {
+            if let Some(asked) = &self.1 {
+                asked.0.add_permits(1);
+                if let Ok(permit) = asked.1.acquire().await {
+                    permit.forget();
+                }
+            }
+            Ok(held)
+        })
     }
 }
 
@@ -199,6 +211,7 @@ pub(crate) type Working = (Arc<dyn Runs>, Arc<dyn Queue>, Arc<dyn LineageSink>);
 /// How the routes are put together for one caller.
 pub(crate) struct Setup {
     pub(crate) holds: &'static [&'static str],
+    pub(crate) asked: Option<Asked>,
     pub(crate) managed: bool,
     pub(crate) most_stored: Option<i64>,
     pub(crate) keys: Option<Idempotency>,
@@ -212,6 +225,7 @@ impl Default for Setup {
     fn default() -> Self {
         Self {
             holds: &[],
+            asked: None,
             managed: true,
             most_stored: None,
             keys: None,
@@ -227,7 +241,7 @@ impl Default for Setup {
 pub(crate) fn pipelines(db: &TestDb, setup: &Setup) -> Pipelines {
     let mut pipelines = Pipelines::new(
         db.store.clone(),
-        Arc::new(Holds(setup.holds)),
+        Arc::new(Holds(setup.holds, setup.asked.clone())),
         Arc::new(Folders {
             managed: setup.managed,
         }),

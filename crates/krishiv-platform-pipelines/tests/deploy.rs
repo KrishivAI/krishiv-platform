@@ -1014,6 +1014,23 @@ async fn the_sweeper_waits_before_it_finishes_a_deploy() -> Fallible {
 }
 
 #[tokio::test]
+async fn a_stored_plan_that_may_not_run_any_more_is_not_finished() -> Fallible {
+    let case = Case::new().await?;
+    case.stopped_first_deploy().await?;
+    case.fake.world().made_as.clear();
+    case.fake.world().not_run = Some("NOT_RUN");
+    assert_eq!(case.fake.sweep(&case.db).await?.finished, 0);
+    assert_eq!(case.resume().await?.class(), "NOT_RUN");
+    assert!(case.fake.world().made_as.is_empty());
+    assert_eq!(case.states().await?, ["1 pending"]);
+
+    case.fake.world().not_run = None;
+    assert_eq!(case.resume().await?.status, StatusCode::OK);
+    assert_eq!(case.states().await?, ["1 live"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_swept_deploy_is_recorded_as_its_deployers() -> Fallible {
     let case = Case::new().await?;
     let manager = case.place.person();

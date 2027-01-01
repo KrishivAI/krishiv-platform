@@ -263,6 +263,13 @@ pub trait Engine: Send + Sync + 'static {
         files: &'a Files,
     ) -> SeamFuture<'a, DryRun>;
 
+    /// Refuses a graph that holds what this installation does not run, such as user code. [`Self::dry_run`] refuses it
+    /// too; this asks about a plan that was stored before.
+    ///
+    /// # Errors
+    /// The refusal.
+    fn may_run(&self, run: &DryRun) -> Result<(), ApiError>;
+
     /// Deploys a registered graph. It starts no run.
     fn deploy<'a>(&'a self, subject: &'a Subject, ask: &'a DeployAsk) -> SeamFuture<'a, Deployed>;
 }

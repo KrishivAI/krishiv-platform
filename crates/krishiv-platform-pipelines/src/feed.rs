@@ -169,13 +169,13 @@ impl Pipelines {
     }
 
     /// Refuses the start of an event trigger whose pipeline's owner has lost the right to read what it watches. Its
-    /// runs run as the owner.
+    /// runs run as the owner. Returns the owner it asked for, or none when nothing was to be asked.
     pub(crate) async fn owner_still_reads(
         &self,
         org: Uuid,
         ws: Uuid,
         id: Uuid,
-    ) -> Result<(), ApiError> {
+    ) -> Result<Option<Uuid>, ApiError> {
         let mut tx = self
             .store
             .workspace(org, ws)
@@ -195,13 +195,16 @@ impl Pipelines {
         tx.rollback()
             .await
             .map_err(|_| internal("a read did not end"))?;
-        let Some(found) = found else { return Ok(()) };
+        let Some(found) = found else {
+            return Ok(None);
+        };
+        let owner: Uuid = found.try_get("owner").map_err(sql_error)?;
         let Some(events) = &self.events else {
-            return Ok(());
+            return Ok(Some(owner));
         };
         let caller = Caller {
             org_id: org,
-            principal_id: found.try_get("owner").map_err(sql_error)?,
+            principal_id: owner,
         };
         let job: Option<Uuid> = found.try_get("upstream_job_id").map_err(sql_error)?;
         let tables: Option<Vec<Uuid>> = found.try_get("watched_tables").map_err(sql_error)?;
@@ -221,7 +224,7 @@ impl Pipelines {
             reads = reads && events.volumes.may_read(&caller, ws, volume).await?;
         }
         if reads {
-            Ok(())
+            Ok(Some(owner))
         } else {
             Err(ApiError::new(
                 ErrorCode::Conflict,

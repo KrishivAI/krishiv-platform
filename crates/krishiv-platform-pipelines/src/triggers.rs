@@ -409,9 +409,10 @@ impl Pipelines {
         id: Uuid,
         failed: Option<&str>,
     ) -> Result<Done, ApiError> {
-        if failed.is_none() {
-            self.owner_still_reads(org, ws, id).await?;
-        }
+        let reader = match failed {
+            None => self.owner_still_reads(org, ws, id).await?,
+            Some(_) => None,
+        };
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
         // The pipeline first, as every request does.
         let text = PipelineId::from_uuid(pipeline).to_string();
@@ -479,6 +480,10 @@ impl Pipelines {
             PipelineTrigger::JobFinished { .. }
             | PipelineTrigger::TableUpdated { .. }
             | PipelineTrigger::FileArrived { .. } => {
+                // It has another owner than the one who was asked about, or was resumed since: the next pass asks.
+                if failed.is_none() && runs && reader != Some(row.owner) {
+                    return Ok(Done::Nothing);
+                }
                 heard = true;
                 let said = hear(&mut tx, id, &trigger, now).await?;
                 lost = said.lost;

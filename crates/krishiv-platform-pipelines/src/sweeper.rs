@@ -13,6 +13,7 @@ use uuid::Uuid;
 use crate::checks::sql_error;
 use crate::deploy::{Deploys, Details, go_live, subject_of};
 use crate::pipelines::{Pipelines, Which, find};
+use crate::seams::Subject;
 use crate::settle::Standing;
 
 /// The action of the record of a deploy.
@@ -108,6 +109,10 @@ impl Pipelines {
         let Some(row) = row else {
             return Ok(Outcome::Settled);
         };
+        // Nothing is read or made in the name of an owner who has not agreed. Only that owner goes on with its deploy.
+        if row.waits_for_owner() {
+            return Ok(Outcome::Settled);
+        }
         let subject = subject_of(org, ws, &row);
         let version = match self.settle(deploys, &subject).await?.0 {
             Standing::Clear => return Ok(Outcome::Settled),
@@ -117,10 +122,14 @@ impl Pipelines {
             }
             Standing::Open(version) => version,
         };
+        // Asked again: a deactivation does not wait for the lock.
+        if self.waits_for_owner(&subject).await? {
+            return Ok(Outcome::Settled);
+        }
         self.bind(deploys, lock, &subject, &version).await?;
         lock.check().await.map_err(store_error)?;
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
-        // Nobody asks for it now. Whoever deployed it may have been given the pipeline only after that.
+        // Nobody asks for it now, so it is refused when the owner changed since.
         go_live(&mut tx, &subject, &version, None).await?;
         // The person who deployed it is the one who made it live.
         let by = version.deployed_by.unwrap_or(subject.owner);
@@ -144,5 +153,23 @@ impl Pipelines {
         .await?;
         tx.commit().await.map_err(store_error)?;
         Ok(Outcome::Finished)
+    }
+
+    /// Whether the pipeline has an owner who has not agreed to it yet.
+    async fn waits_for_owner(&self, subject: &Subject) -> Result<bool, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(subject.org_id, subject.workspace_id)
+            .await
+            .map_err(store_error)?;
+        let waits = sqlx::query_scalar(
+            "SELECT owner_unasked OR engine_state IS NOT DISTINCT FROM 'awaiting_owner' FROM pipelines WHERE id = $1",
+        )
+        .bind(subject.pipeline_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        tx.rollback().await.map_err(store_error)?;
+        Ok(waits)
     }
 }

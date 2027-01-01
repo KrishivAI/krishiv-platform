@@ -38,8 +38,8 @@ pub(crate) struct Limits {
 impl Limits {
     /// Nothing waits for the counts.
     pub(crate) const PATIENT: Self = Self {
-        deadline: Duration::from_mins(10),
-        step: Duration::from_mins(10),
+        deadline: MEASURED_WITHIN,
+        step: MEASURED_WITHIN,
     };
     /// The supervisor's step has an end of its own, and must store what it has before that.
     pub(crate) const SUPERVISED: Self = Self {
@@ -52,6 +52,9 @@ impl Limits {
         ..Self::SUPERVISED
     };
 }
+
+/// How long after the end of a run its checks can be read at all. Every [`Limits`] ends by then.
+pub(crate) const MEASURED_WITHIN: Duration = Duration::from_mins(10);
 
 /// The longest one query may take.
 const QUERY: Duration = Duration::from_secs(90);
@@ -363,7 +366,7 @@ impl Pipelines {
         let started = Instant::now();
         let mut tx = self.store.workspace(org, ws).await.map_err(store_error)?;
         let run = sqlx::query(
-            "SELECT compute_id, owner_principal, floor(extract(epoch FROM now() - ended_at))::bigint AS age FROM updates \
+            "SELECT compute_id, floor(extract(epoch FROM now() - ended_at))::bigint AS age FROM updates \
              WHERE id = $1 AND checks_state = 'pending'",
         )
         .bind(update)
@@ -374,9 +377,6 @@ impl Pipelines {
             return Ok(over);
         };
         let compute: Option<Uuid> = run.try_get("compute_id").map_err(sql_error)?;
-        // The checks are the code of the run's owner, so they never read with the rights of another one.
-        let owner: Option<Uuid> = run.try_get("owner_principal").map_err(sql_error)?;
-        let same_owner = owner == Some(subject.owner);
         let age: i64 = run.try_get("age").map_err(sql_error)?;
         let age = Duration::from_secs(u64::try_from(age).unwrap_or(0));
         let left = limits.deadline.saturating_sub(age).min(limits.step);
@@ -406,7 +406,8 @@ impl Pipelines {
         }
         let mut results = Vec::with_capacity(targets.len());
         for target in targets {
-            let found = if same_owner {
+            // Asked before each: a deactivation waits for no checks.
+            let found = if self.is_the_owners(subject, update).await? {
                 self.check_results_of(subject, compute, &target, started, left)
                     .await?
             } else {
@@ -416,6 +417,28 @@ impl Pipelines {
         }
         self.keep(subject, update, results).await?;
         Ok(over)
+    }
+
+    /// Whether `subject` has the owner that the run `update` was asked for by, who owns the pipeline still. The checks
+    /// are that owner's code, so they never read with the rights of another one.
+    async fn is_the_owners(&self, subject: &Subject, update: Uuid) -> Result<bool, ApiError> {
+        let mut tx = self
+            .store
+            .workspace(subject.org_id, subject.workspace_id)
+            .await
+            .map_err(store_error)?;
+        let same = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM updates u JOIN pipelines p ON p.org_id = u.org_id \
+             AND p.workspace_id = u.workspace_id AND p.id = u.pipeline_id \
+             WHERE u.id = $1 AND u.owner_principal = $2 AND p.owner_principal = $2)",
+        )
+        .bind(update)
+        .bind(subject.owner)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        tx.rollback().await.map_err(store_error)?;
+        Ok(same)
     }
 
     /// Writes `results` once: whoever finds the run no longer pending writes nothing.

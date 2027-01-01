@@ -2037,6 +2037,8 @@ struct Reader(Arc<Mutex<Script>>);
 struct Script {
     answers: Vec<Result<Vec<i64>, Unmeasured>>,
     asked: Vec<String>,
+    /// The next answer is kept back until it is let go.
+    held: Option<Arc<Held>>,
 }
 
 impl Reader {
@@ -2059,6 +2061,11 @@ impl Checker for Reader {
         _within: std::time::Duration,
     ) -> SeamFuture<'a, Result<Vec<i64>, Unmeasured>> {
         Box::pin(async move {
+            let held = self.script().held.take();
+            if let Some(held) = held {
+                held.asked.notify_one();
+                held.let_go.notified().await;
+            }
             let mut script = self.script();
             script.asked.push(query.select.clone());
             if script.answers.is_empty() {
@@ -2081,8 +2088,12 @@ checks:
 
 /// A deployed pipeline whose `orders` has two checks, with `reader` to count.
 async fn checked(reader: &Reader) -> Fallible<Running> {
-    let case = Case::new().await?;
-    let files = json!([
+    checked_in(Case::new().await?, reader, json!([])).await
+}
+
+/// The same with `more` files, in `case`.
+async fn checked_in(case: Case, reader: &Reader, more: Value) -> Fallible<Running> {
+    let mut files = json!([
         {
             "path": PROJECT_FILE,
             "content": "name: Orders\nlibraries:\n  - glob:\n      include: transformations/**\n",
@@ -2090,6 +2101,9 @@ async fn checked(reader: &Reader) -> Fallible<Running> {
         { "path": "transformations/orders.sql", "content": "SELECT 1" },
         { "path": "checks/orders.yml", "content": CHECKS },
     ]);
+    if let (Some(files), Value::Array(more)) = (files.as_array_mut(), more) {
+        files.extend(more);
+    }
     let changed = send_with(
         &case.owner,
         "PATCH",

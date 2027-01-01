@@ -65,7 +65,7 @@ const MAX_DESCRIPTION: usize = 1_024;
 
 const ROW_SELECT: &str = "SELECT p.id, p.name, p.description, p.managed_by, p.mode, p.storage_uri, p.owner_principal, \
      o.kind AS owner_kind, o.name AS owner_name, p.current_version_id, v.number, p.version, \
-     p.engine_state, \
+     p.engine_state, p.owner_unasked, \
      (extract(epoch FROM p.created_at) * 1000000)::bigint AS created_us, \
      (extract(epoch FROM p.updated_at) * 1000000)::bigint AS updated_us, \
      (extract(epoch FROM p.deleted_at) * 1000000)::bigint AS deleted_us \
@@ -126,6 +126,8 @@ pub(crate) struct Row {
     pub(crate) version: i64,
     /// `active`, `paused`, `stopped` or `awaiting_owner`; none before the first deploy.
     pub(crate) engine_state: Option<String>,
+    /// It got another owner before its first deploy.
+    pub(crate) owner_unasked: bool,
     pub(crate) created_us: i64,
     pub(crate) updated_us: i64,
     pub(crate) deleted_us: Option<i64>,
@@ -147,10 +149,16 @@ impl Row {
             number: row.try_get("number")?,
             version: row.try_get("version")?,
             engine_state: row.try_get("engine_state")?,
+            owner_unasked: row.try_get("owner_unasked")?,
             created_us: row.try_get("created_us")?,
             updated_us: row.try_get("updated_us")?,
             deleted_us: row.try_get("deleted_us")?,
         })
+    }
+
+    /// Whether it has an owner who has not agreed to it yet, by resuming it or by its first deploy.
+    pub(crate) fn waits_for_owner(&self) -> bool {
+        self.owner_unasked || self.engine_state.as_deref() == Some("awaiting_owner")
     }
 
     pub(crate) fn answer(self) -> Result<Pipeline, ApiError> {

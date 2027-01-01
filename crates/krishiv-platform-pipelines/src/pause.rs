@@ -43,13 +43,13 @@ pub(crate) fn may_start(row: &Row) -> Result<(), ApiError> {
     }
 }
 
-fn awaiting_owner() -> ApiError {
+pub(crate) fn awaiting_owner() -> ApiError {
     ApiError::new(
         ErrorCode::Conflict,
         "This pipeline has a new owner, who has not started it yet.",
     )
     .with_class(AWAITING_OWNER, None)
-    .with_hint("Its owner resumes it: its runs use the owner's rights.")
+    .with_hint("Its owner resumes it, or deploys it when it was never deployed: it uses the owner's rights.")
 }
 
 impl Pipelines {

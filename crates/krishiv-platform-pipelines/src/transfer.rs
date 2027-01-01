@@ -4,9 +4,9 @@
 //! Giving a pipeline to another owner.
 //!
 //! Its runs use the owner's rights, so a deployed pipeline starts none until the new owner has resumed it: nobody's
-//! rights are lent by somebody else's call. One that is not deployed yet waits in the same way after its first deploy,
-//! unless the new owner makes it. The same holds when a deactivated person's pipelines are given to another
-//! ([`crate::OWNED_KINDS`]).
+//! rights are lent by somebody else's call. Until then nobody else deploys it either, and one that was never deployed
+//! waits for a deploy by its new owner. The same holds when a deactivated person's pipelines are given to another
+//! ([`crate::OWNED_KINDS`]): that waits for nothing, so the runs of the owner before are stopped.
 
 use axum::{
     http::StatusCode,
@@ -20,6 +20,7 @@ use uuid::Uuid;
 use crate::{
     api::TransferPipeline,
     checks::{bad_field, object_body, principal, principal_uuid, sql_error},
+    measure::MEASURED_WITHIN,
     pipelines::{Pipelines, Target, Which, by_id, denied, not_by_project, stored},
     record::By,
     routes::TRANSFER,
@@ -108,6 +109,24 @@ impl Pipelines {
                 )
                 .with_class(RUN_ACTIVE, None)
                 .with_hint("Stop the run, or wait for its end, then transfer the pipeline."));
+            }
+            // Its checks read with the owner's rights. Those that nobody measures hold nothing back for ever.
+            let measured: bool = sqlx::query_scalar(
+                "SELECT NOT EXISTS (SELECT 1 FROM updates WHERE pipeline_id = $1 AND checks_state = 'pending' \
+                 AND ended_at > now() - $2 * interval '1 second')",
+            )
+            .bind(row.id)
+            .bind(MEASURED_WITHIN.as_secs_f64())
+            .fetch_one(&mut **tx)
+            .await
+            .map_err(sql_error)?;
+            if !measured {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "The checks of this pipeline's last run are still being measured.",
+                )
+                .with_class(RUN_ACTIVE, None)
+                .with_hint("Transfer the pipeline when they are done, at most ten minutes after the end of the run."));
             }
             sqlx::query(
                 "UPDATE pipelines SET owner_principal = $2, version = version + 1, updated_at = now(), \

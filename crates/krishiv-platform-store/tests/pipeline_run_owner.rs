@@ -1,0 +1,84 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Copyright 2026 Krishiv AI
+//! The upgrade that adds `pipelines.owner_unasked` (`KRISHIV_PLATFORM_TEST_DATABASE_URL`).
+
+use std::error::Error;
+
+use krishiv_platform_store::roles::Role;
+use krishiv_platform_testkit::TestDb;
+use uuid::Uuid;
+
+/// The migration that adds the column.
+const MIGRATION: i64 = 20_261_231_120_000;
+
+#[tokio::test]
+async fn an_undeployed_pipeline_that_a_deactivation_gave_away_waits_for_its_owner()
+-> Result<(), Box<dyn Error>> {
+    let db = TestDb::empty().await?;
+    let mut before = sqlx::migrate!();
+    before
+        .migrations
+        .to_mut()
+        .retain(|migration| migration.version < MIGRATION);
+    let mut owner = db.connect(Role::Owner).await?;
+    before.run(&mut owner).await?;
+
+    let (org, ws) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = db.store.organization(org).await?;
+    sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+        .bind(org)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("INSERT INTO endpoint_labels (region, label) VALUES ('local', 'w')")
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "INSERT INTO workspaces (org_id, id, name, name_key, endpoint_label, region) \
+         VALUES ($1, $2, 'w', 'w', 'w', 'local')",
+    )
+    .bind(org)
+    .bind(ws)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (maker, other) = (Uuid::new_v4(), Uuid::new_v4());
+    let mut tx = db.store.workspace(org, ws).await?;
+    for (name, now, state) in [
+        ("given", other, None),
+        ("given and deployed", other, Some("awaiting_owner")),
+        ("kept", maker, None),
+    ] {
+        sqlx::query(
+            "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
+                                    current_version_id, created_by, engine_state) \
+             VALUES ($1, $2, $3, $4, $4, $5, 's3://team/' || $4, $3, $6, $7)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(Uuid::new_v4())
+        .bind(name)
+        .bind(now)
+        .bind(maker)
+        .bind(state)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+
+    sqlx::migrate!().run(&mut owner).await?;
+    let mut tx = db.store.workspace(org, ws).await?;
+    let unasked: Vec<String> =
+        sqlx::query_scalar("SELECT name FROM pipelines WHERE owner_unasked ORDER BY name")
+            .fetch_all(&mut *tx)
+            .await?;
+    assert_eq!(unasked, ["given"]);
+    tx.rollback().await?;
+    let forced: bool = sqlx::query_scalar(
+        "SELECT relforcerowsecurity FROM pg_class WHERE oid = 'pipelines'::regclass",
+    )
+    .fetch_one(&mut owner)
+    .await?;
+    assert!(forced, "the policies hold for the owner again");
+    owner.close().await?;
+    Ok(())
+}
