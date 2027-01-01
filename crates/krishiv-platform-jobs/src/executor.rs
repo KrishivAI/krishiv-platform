@@ -132,6 +132,8 @@ pub(crate) struct Asked {
     pub(crate) running_for: Duration,
     pub(crate) sent: Duration,
     pub(crate) answered: Duration,
+    /// When the attempt started, by the database's wall clock.
+    pub(crate) started_at: Option<jiff::Timestamp>,
 }
 
 impl Executor<'_> {
@@ -355,8 +357,9 @@ impl Executor<'_> {
         let key = &claim.attempt;
         let mut tx = self.begin(claim).await?;
         let sent = crate::held::now();
-        let running_for: Option<f64> = sqlx::query_scalar(
-            "SELECT greatest(extract(epoch FROM clock_timestamp() - started_at), 0)::float8 FROM task_attempts \
+        let (running_for, started_at): (Option<f64>, Option<i64>) = sqlx::query_as(
+            "SELECT greatest(extract(epoch FROM clock_timestamp() - started_at), 0)::float8, \
+                    (extract(epoch FROM started_at) * 1000000)::bigint FROM task_attempts \
              WHERE org_id = $1 AND workspace_id = $2 AND run_id = $3 AND task_key = $4 AND repair_pass = $5 \
                AND attempt = $6",
         )
@@ -374,6 +377,10 @@ impl Executor<'_> {
             running_for: Duration::try_from_secs_f64(running_for.unwrap_or(0.0)).map_err(decode)?,
             sent,
             answered,
+            started_at: started_at
+                .map(jiff::Timestamp::from_microsecond)
+                .transpose()
+                .map_err(decode)?,
         })
     }
 
