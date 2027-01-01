@@ -11805,6 +11805,24 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "The compute's id (the record's `compute_id`, or the `cmp_` id of the computes list): only a query on that compute.",
+            "in": "query",
+            "name": "compute",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The session's id (the record's `session_id`): only a query of that session. With `compute`, the query key names exactly one query.",
+            "in": "query",
+            "name": "session",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -35602,6 +35620,10 @@
             "maxLength": 128,
             "minLength": 1,
             "type": ["string", "null"]
+          },
+          "read_only": {
+            "description": "The statement may only read, whatever you may do: one that would change anything is refused and changes\nnothing.",
+            "type": "boolean"
           }
         }
       },
@@ -36591,7 +36613,7 @@
       },
       "RunBrief": {
         "type": "object",
-        "description": "A run in a job's strip of recent runs. Not yet in the jobs routes: the console's proposal.",
+        "description": "A run in a job's strip of recent runs.",
         "properties": {
           "id": {
             "type": "string"
@@ -36602,6 +36624,10 @@
           },
           "queued_at": {
             "type": "string",
+            "format": "date-time"
+          },
+          "ended_at": {
+            "type": ["string", "null"],
             "format": "date-time"
           }
         },
@@ -36656,6 +36682,17 @@
             "description": "The row's version (TA4.5), also the `ETag`; `PATCH` and `DELETE` take it in `If-Match`.",
             "format": "int64",
             "type": "integer"
+          },
+          "last_ended_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief",
+                "description": "Its run that ended last, a skipped one apart: the one the filters `failing` and `last_result` judge it by. It may\nbe older than `recent_runs`; null before a run ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "recent_runs": {
             "type": "array",
@@ -38752,6 +38789,10 @@
         "additionalProperties": false,
         "description": "`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.",
         "properties": {
+          "only_running": {
+            "description": "Only while the compute runs: a stopped compute is not started, and each panel says that it did not run.",
+            "type": "boolean"
+          },
           "panels": {
             "description": "Only these panels, by `id`; every panel when absent.",
             "items": {
@@ -38772,6 +38813,12 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "version": {
+            "description": "Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one, whichever\nit is, when absent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": ["integer", "null"]
           }
         },
         "type": "object"
