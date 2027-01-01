@@ -5,6 +5,9 @@ import { csvText, textCell } from "#lib/csv.ts";
 import * as m from "#lib/i18n/gen/audit.ts";
 import type { AuditEntry, AuditPage } from "./model.ts";
 
+// The page loads this file when a person asks for the download, and what saves it comes along.
+export { saveCsv } from "#lib/csv.ts";
+
 /** Each page read leaves an audit record itself, so they are as large as the server gives. */
 export const CSV_PAGE = 1_000;
 export const CSV_MOST = 10_000;
