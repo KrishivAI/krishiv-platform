@@ -47,7 +47,8 @@
     /** The values each run binds, as they were when the window opened. */
     parameters?: ParameterValues[];
     onclose: () => void;
-    onscheduled: (job: { id: string; name: string; expression: string }) => void;
+    /** `ws`: the id of the workspace the job was made in. */
+    onscheduled: (job: { id: string; name: string; expression: string; ws: string }) => void;
   } = $props();
 
   const AT = "/definition/triggers/0";
@@ -55,7 +56,16 @@
   const client = useQueryClient();
   // The workspace the window was opened in: the job goes there, also when another one has the name by the save.
   const idIn = savingTo();
-  $effect(() => void idIn(ws).catch(() => undefined)); // The save asks again.
+  let pinned = $state<string>();
+  // The save asks again when this fails.
+  $effect(
+    () =>
+      void idIn(ws)
+        .then((id) => (pinned = id))
+        .catch(() => undefined),
+  );
+  /** Where the lists are read from: what they offer must be there when the job runs. */
+  const from = $derived(pinned ?? ws);
   const here = zoneName(Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC");
   const zones = zoneChoices(Intl.supportedValuesOf("timeZone"), [here]);
 
@@ -94,7 +104,10 @@
     const rest = setTimeout(() => (typed = now), REST_MS);
     return () => clearTimeout(rest);
   });
-  const names = createQuery(() => ({ ...searchQuery(ws, typed), enabled: needsTable && typed !== "" }));
+  const names = createQuery(() => ({
+    ...searchQuery(from, typed),
+    enabled: needsTable && typed !== "" && pinned !== undefined,
+  }));
   const offered = $derived((names.data?.items ?? []).filter((i) => i.kind === "table").map((i) => i.full_name));
 
   /** The form as it was when it was sent: the table is looked up first, and the fields may change meanwhile. */
@@ -122,11 +135,12 @@
         });
       }
       await mine();
-      return body(await api.POST("/api/v1/w/{ws}/jobs", { params: { path: { ws: id } }, body: sent.job }));
+      const job = body(await api.POST("/api/v1/w/{ws}/jobs", { params: { path: { ws: id } }, body: sent.job }));
+      return { id: job.id, name: job.name, ws: id };
     },
-    onSuccess: (job: { id: string; name: string }, sent: Sent) => {
+    onSuccess: (job: { id: string; name: string; ws: string }, sent: Sent) => {
       void client.invalidateQueries({ queryKey: jobKeys.jobs(sent.ws) });
-      sent.onscheduled({ id: job.id, name: job.name, expression: sent.expression });
+      sent.onscheduled({ ...job, expression: sent.expression });
     },
   }));
 
@@ -182,7 +196,7 @@
   {#if values.triggers[0]}
     <div class="sch-when">
       <ScheduleFields
-        {ws}
+        ws={from}
         id="{id}-when"
         trigger={values.triggers[0]}
         {zones}
@@ -231,7 +245,7 @@
     {/if}
   {/if}
   <ComputeSelect
-    {ws}
+    ws={from}
     id="{id}-compute"
     value={values.compute}
     problem={problems["/definition/compute"]}

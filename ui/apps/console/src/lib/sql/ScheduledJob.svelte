@@ -5,16 +5,30 @@
 <script lang="ts">
   import { createQuery } from "@tanstack/svelte-query";
   import { resolve } from "$app/paths";
-  import { ApiError } from "#lib/api/client.ts";
+  import { ApiError, workspaceIds } from "#lib/api/client.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
+  import { jobKeys } from "#lib/jobs/keys.ts";
   import { jobQuery } from "#lib/jobs/queries.ts";
   import { repeatText } from "#lib/jobs/schedule-text.ts";
   import type { Made } from "./scheduled.ts";
 
   let { ws, made, ongone }: { ws: string; made: Made; ongone: () => void } = $props();
 
-  const job = createQuery(() => jobQuery(ws, made.job));
+  const job = createQuery(() => {
+    const at = made.ws ?? ws;
+    return {
+      // Under the page's own name for the workspace, so what the job's pages change is read again here.
+      queryKey: [...jobKeys.job(ws, made.job), at],
+      queryFn: async () => {
+        const read = await jobQuery(at, made.job).queryFn();
+        // The address says the name as long as it is this workspace's.
+        const now = await workspaceIds.idOf(ws).catch(() => undefined);
+        return { ...read, at: made.ws === undefined || now === made.ws ? ws : made.ws };
+      },
+      retry: false,
+    };
+  });
   $effect(() => {
     if (job.error instanceof ApiError && job.error.status === 404) ongone();
   });
@@ -26,4 +40,4 @@
   });
 </script>
 
-<a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws, job: made.job })}>{text}</a>
+<a href={resolve("/(app)/w/[ws]/jobs/[job]", { ws: job.data?.at ?? made.ws ?? ws, job: made.job })}>{text}</a>

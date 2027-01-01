@@ -3,7 +3,7 @@
 import { expect, it } from "vitest";
 import { KEPT, moveJob, parseJobs, storeJobs, withJob, withoutJob, type Jobs } from "./scheduled.ts";
 
-const made = { job: "job_1", expression: "30 6 * * 1-5" };
+const made = { job: "job_1", expression: "30 6 * * 1-5", ws: "ws_1" };
 
 it("comes back as it was stored, without the new query", () => {
   expect(parseJobs(storeJobs({ "query:a": made, "": made }))).toEqual({ "query:a": made });

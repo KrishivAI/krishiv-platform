@@ -9,7 +9,7 @@ import { frameKeys as keys } from "#lib/frame-query.ts";
 import * as m from "#lib/i18n/gen/frame.ts";
 import { leaveSession } from "#lib/session-over.ts";
 import { applyTheme, asTheme, type Theme } from "#lib/theme.ts";
-import { maySignOut } from "#lib/unsaved.ts";
+import { maySignOut, whileStill } from "#lib/unsaved.ts";
 
 export function themeLabel(t: Theme): string {
   switch (t) {
@@ -53,13 +53,17 @@ export async function signOut(
   failed(undefined);
   if (!maySignOut()) return;
   try {
-    if (everywhere) await api.POST("/api/v1/me/sessions:revoke-all");
-    else await api.POST("/api/v1/auth/sign-out");
+    await whileStill(async () => {
+      try {
+        if (everywhere) await api.POST("/api/v1/me/sessions:revoke-all");
+        else await api.POST("/api/v1/auth/sign-out");
+      } catch (e) {
+        if (!(e instanceof ApiError && e.status === 401)) throw e;
+      }
+    });
   } catch (e) {
-    if (!(e instanceof ApiError && e.status === 401)) {
-      failed(e instanceof Error ? e : new Error(String(e)));
-      return;
-    }
+    failed(e instanceof Error ? e : new Error(String(e)));
+    return;
   }
   client.clear();
   leaveSession();

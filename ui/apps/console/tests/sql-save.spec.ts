@@ -657,14 +657,73 @@ test("a schedule goes to the workspace its window was opened in, when the name g
   await go.click();
   await expect(dialog.getByRole("combobox", { name: "Table" })).toHaveAttribute("aria-invalid", "true");
   await dialog.getByRole("combobox", { name: "Table" }).fill(TABLE);
-  // The names offered for what was typed are asked for by the workspace's name: the page knows the other one now.
-  await expect.poll(() => named).toBeGreaterThan(0);
+  // The names offered are those of the workspace the job goes to.
+  const offers = () => stubs.sent.filter((s) => s.path.endsWith("/search") && s.request.url().includes("daily_volume"));
+  await expect.poll(() => offers().length).toBeGreaterThan(0);
   await go.click();
   await expect(dialog).toHaveCount(0);
+  // The page knows the other one now: the job is still read, and opened, where it was made.
+  await expect.poll(() => named).toBeGreaterThan(0);
+  const link = page.getByRole("link", { name: "Monday to Friday, 06:30" });
+  await expect(link).toHaveAttribute("href", `/w/${acme?.id ?? ""}/jobs/job_1`);
+  await expect(actions(page).getByRole("button", { name: "Schedule" })).toHaveCount(0);
+  const read = stubs.sent.filter((s) => s.path.endsWith("/jobs/job_1"));
+  expect(new Set(read.map((s) => s.path))).toEqual(new Set([`${WS}/jobs/job_1`]));
+  const searched = stubs.sent.filter((s) => s.path.endsWith("/search"));
+  expect(new Set(searched.map((s) => s.path))).toEqual(new Set([`${WS}/search`]));
   const posts = stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/jobs"));
   expect(posts.map((s) => s.path)).toEqual([`${WS}/jobs`]);
   const looked = stubs.sent.filter((s) => s.path.endsWith("/lookup"));
   expect(new Set(looked.map((s) => s.path))).toEqual(new Set([`${WS}/lookup`]));
+});
+
+test("a query is saved in the workspace its window was opened in, when the name goes to another one", async ({
+  page,
+}) => {
+  const stubs = await stubApi(page);
+  await page.clock.setFixedTime(new Date(NOW));
+  await statements(page, {});
+  const writes = await savedQueries(page, {});
+  await page.goto("/w/acme/sql");
+  await typeSql(page, SQL);
+  await actions(page).getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
+  // Acme is the other one now. The first try's 404 makes the page look the names up anew.
+  const [acme, beta] = WORKSPACES.items;
+  const items = [
+    { ...acme, name: "acme-old" },
+    { ...beta, name: "acme" },
+  ];
+  await page.route(
+    (url) => url.pathname === "/api/v1/org/workspaces",
+    (route) => route.fulfill({ json: { items } }),
+  );
+  const posts: string[] = [];
+  await page.route(
+    (url) => url.pathname.endsWith("/saved-queries"),
+    (route) => {
+      if (route.request().method() !== "POST") return route.fallback();
+      posts.push(new URL(route.request().url()).pathname);
+      if (posts.length > 1) return route.fallback();
+      return route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } });
+    },
+  );
+  await page.clock.setFixedTime(new Date(Date.parse(NOW) + 60_000));
+  const go = dialog.locator("footer .k-btn--primary");
+  await go.click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await go.click();
+  await expect(dialog).toHaveCount(0);
+  // It opens where it was saved, and its edits go there too.
+  await expect(page).toHaveURL(new RegExp(`/w/${acme?.id ?? ""}/sql/query(:|%3A)${NAME}$`));
+  await expect(heading(page)).toHaveText(TITLE);
+  await typeSql(page, "SELECT 2");
+  await expect.poll(() => writes.length).toBe(2);
+  const list = `${WS}/saved-queries`;
+  expect(posts).toEqual([list, list]);
+  const all = stubs.sent.filter((s) => s.path.includes("/saved-queries"));
+  expect(all.filter((s) => s.method !== "GET" && !s.path.startsWith(list))).toEqual([]);
 });
 
 test("a schedule is not made when no workspace has the name of the page", async ({ page }) => {
@@ -1443,6 +1502,33 @@ test("an edit that waits to be saved is not written for the person who signed in
   await expect(editor).toContainText("private");
   await expect(editor).not.toContainText("private");
   await settle(page);
+  expect(writes).toEqual([]);
+});
+
+test("a session that ends while an edit waits to be saved holds the page once, and sign-in can be reached", async ({
+  page,
+}) => {
+  const answers: NonNullable<Parameters<typeof stubApi>[1]> = {
+    "GET /api/v1/auth/methods": { json: { password: true, passkey: false, oidc: [] } },
+  };
+  const stubs = await stubApi(page, answers);
+  await statements(page, {});
+  const writes = await savedQueries(page, { [NAME]: saved(NAME, TITLE, SQL) });
+  await page.goto(`/w/acme/sql/query:${NAME}`);
+  await expect(heading(page)).toHaveText(TITLE);
+  answers["GET /api/v1/me"] = { status: 401, json: { error: { code: "KRISHIV_UNAUTHENTICATED", message: "x" } } };
+  const asked = () => stubs.sent.filter((s) => s.path === "/api/v1/me").length;
+  const before = asked();
+  await typeSql(page, "SELECT 'not stored'");
+  const leave = page.getByRole("button", { name: "Leave without saving" });
+  await expect(leave).toBeVisible();
+  await settle(page);
+  // The text can still be copied, and the page does not ask again and again who is signed in.
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).toContainText("not stored");
+  expect(asked() - before).toBeLessThan(4);
+  await leave.click();
+  await expect(page).toHaveURL(/\/login/);
+  await expect(page.getByLabel("Email")).toBeVisible();
   expect(writes).toEqual([]);
 });
 
