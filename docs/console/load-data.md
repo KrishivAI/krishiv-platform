@@ -402,7 +402,7 @@ With the API, this is the body of `POST /api/v1/w/{ws}/catalogs`:
   "options": {
     "database": "orders",
     "schemas": ["public", "sales"],
-    "settings": { "read.max_sessions": "2" }
+    "settings": { "read.statement_timeout_seconds": "60" }
   }
 }
 ```

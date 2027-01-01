@@ -19,6 +19,7 @@ use axum::body::Bytes;
 use krishiv_platform_store::Store;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use sqlx::{PgConnection, Row};
 use tokio::sync::Notify;
 use tokio::time::{Instant, timeout, timeout_at};
@@ -27,6 +28,7 @@ use uuid::Uuid;
 
 use super::binding::BindingKind;
 use super::check::Manifest;
+use super::external::STATEMENT_TIMEOUT;
 use super::foreign::{ForeignOptions, hidden_schema, is_name};
 use super::tasks::{self, Kind, NewTask, Place, QUEUED, RUNS};
 use super::verdict::{is_sqlstate, words};
@@ -488,24 +490,32 @@ impl Listings {
         by: Uuid,
     ) -> Result<Arc<Listing>, ApiError> {
         let until = Instant::now() + WAITS;
-        // A second round when the catalog or its connection changed while the first one waited.
+        let mut why: Option<String> = None;
+        // A second round when the catalog or its connection changed while the first one waited. A failure is told
+        // only after another look: it may be that of a read from before the change.
         for _ in 0..2 {
             let at = match self.ask(tenant, catalog, by).await? {
                 Asked::Here(listing) => return Ok(listing),
                 Asked::Wait(at) => at,
             };
-            timeout_at(until, self.ended(at))
-                .await
-                .map_err(|_| failed("worker_lost"))??;
+            why = match timeout_at(until, self.ended(at)).await {
+                Ok(ended) => ended?,
+                Err(_) => return Err(failed("worker_lost")),
+            };
         }
         match self.ask(tenant, catalog, by).await? {
             Asked::Here(listing) => Ok(listing),
-            Asked::Wait(_) => Err(ApiError::new(
-                ErrorCode::Conflict,
-                "The database was read, but its answer is not here: the catalog changed meanwhile, or another \
-                 `platformd` got it.",
-            )
-            .with_hint("Try again. Browsing a database needs an install with one `platformd`.")),
+            Asked::Wait(_) => Err(why.map_or_else(
+                || {
+                    ApiError::new(
+                        ErrorCode::Conflict,
+                        "The database was read, but its answer is not here: the catalog changed meanwhile, or \
+                         another `platformd` got it.",
+                    )
+                    .with_hint("Try again. Browsing a database needs an install with one `platformd`.")
+                },
+                |why| failed(&why),
+            )),
         }
     }
 
@@ -554,6 +564,16 @@ impl Listings {
             .ok_or_else(|| gone("The secret of the catalog's connection is gone."))?;
         let mut options = manifest.answered(&row.options, true);
         options.insert("database".to_owned(), foreign.database.into());
+        // The only setting of the catalog's own that a listing reads with. The connection's may have become the
+        // stricter one since.
+        if let Some(own) = foreign.settings.get(STATEMENT_TIMEOUT) {
+            let own: u64 = own
+                .parse()
+                .map_err(|_| internal("a foreign catalog's time limit is no number".into()))?;
+            let held = options.get(STATEMENT_TIMEOUT).and_then(Value::as_u64);
+            let least = held.map_or(own, |held| held.min(own));
+            options.insert(STATEMENT_TIMEOUT.to_owned(), least.into());
+        }
         let task = NewTask {
             kind: Kind::Listing {
                 catalog,
@@ -594,8 +614,8 @@ impl Listings {
         Ok(Asked::Wait(Place { tenant, id }))
     }
 
-    /// Waits until the task has ended, outside any transaction.
-    async fn ended(&self, at: Place) -> Result<(), ApiError> {
+    /// Waits until the task has ended, outside any transaction, and answers why it failed, if it did.
+    async fn ended(&self, at: Place) -> Result<Option<String>, ApiError> {
         loop {
             let told = self.told.notified();
             tokio::pin!(told);
@@ -612,10 +632,9 @@ impl Listings {
             .await
             .map_err(db_failed)?;
             tasks::commit(tx).await?;
-            let Some(row) = row else { return Ok(()) };
+            let Some(row) = row else { return Ok(None) };
             if !row.try_get::<bool, _>("open").map_err(db_failed)? {
-                let failure: Option<String> = row.try_get("failure").map_err(db_failed)?;
-                return failure.map_or(Ok(()), |why| Err(failed(&why)));
+                return row.try_get("failure").map_err(db_failed);
             }
             if row.try_get("over").map_err(db_failed)? {
                 tasks::expire(&self.store, at).await?;

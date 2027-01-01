@@ -143,11 +143,12 @@ pub struct CatalogRow {
 }
 
 impl CatalogRow {
-    /// The `system` catalog takes no write. When `foreign` and `shared_in` catalogs are made, a namespace create
-    /// in them must not write a `schemas` row either: this check widens then.
+    /// The `system` catalog and a foreign one take no write: what a foreign one holds is its database's, and a
+    /// `schemas` row in it would be a schema that the database does not have. When `shared_in` catalogs are made,
+    /// this check widens again.
     #[must_use]
     pub fn read_only(&self) -> bool {
-        self.kind == "system"
+        matches!(self.kind.as_str(), "system" | "foreign")
     }
 }
 

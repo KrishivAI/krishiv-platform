@@ -508,6 +508,7 @@ async fn a_test_runs_from_the_request_to_its_checks() -> TestResult {
         ("user", json!("reader")),
         ("password", json!(MARK)),
         ("tls", json!("verify-full")),
+        ("statement_timeout_seconds", json!(300)),
     ] {
         assert_eq!(target[name], value, "{name}");
     }

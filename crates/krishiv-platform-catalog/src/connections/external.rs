@@ -82,6 +82,9 @@ pub struct ExternalInstance {
     pub instance: String,
 }
 
+/// The option that says how many seconds a statement may take.
+pub(super) const STATEMENT_TIMEOUT: &str = "read.statement_timeout_seconds";
+
 /// A claimed task.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct ExternalTask {
@@ -108,6 +111,8 @@ pub struct ExternalTarget<'a> {
     pub password: &'a str,
     /// How the server's certificate is checked: `verify-full` or `verify-ca`.
     pub tls: &'a str,
+    /// The most seconds that one statement may take.
+    pub statement_timeout_seconds: u64,
     /// The seconds until the task's deadline, when its session has to be closed.
     pub expires_in_seconds: f64,
 }
@@ -588,6 +593,7 @@ fn target_of<'a>(options: &'a Options, password: &'a [u8]) -> Option<ExternalTar
         user: text("user")?,
         password: std::str::from_utf8(password).ok()?,
         tls: text("tls")?,
+        statement_timeout_seconds: options.get(STATEMENT_TIMEOUT)?.as_u64()?,
         expires_in_seconds: 0.0,
     })
 }
@@ -717,7 +723,10 @@ mod tests {
         ]
         .into_iter()
         .map(|(name, value)| (name.to_owned(), value.into()))
-        .chain([("port".to_owned(), 5432.into())])
+        .chain([
+            ("port".to_owned(), 5432.into()),
+            (STATEMENT_TIMEOUT.to_owned(), 300.into()),
+        ])
         .collect();
         // A control character is the longest that JSON writes.
         let password = "\u{1}".repeat(4096);
@@ -733,6 +742,7 @@ mod tests {
         let read: serde_json::Value = serde_json::from_slice(&body).unwrap_or_default();
         assert_eq!(read["password"], password);
         assert_eq!(read["port"], 5432);
+        assert_eq!(read["statement_timeout_seconds"], 300);
         // A password that is not text cannot be sent.
         assert!(target_of(&options, &[0xff]).is_none());
     }

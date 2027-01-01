@@ -1130,6 +1130,7 @@ pub static CATALOG_REFRESH: RouteEntry = RouteEntry::new(
     Audit::Action("catalog.refresh"),
 )
 .phase(2)
+.records_own_denials()
 .doc(Doc {
     operation_id: "refresh_catalog",
     summary: "Makes the next look at a foreign catalog read its schemas and tables from the database again, for \

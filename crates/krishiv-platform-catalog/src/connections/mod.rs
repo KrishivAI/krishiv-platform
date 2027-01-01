@@ -18,7 +18,7 @@ pub mod connectors;
 pub mod external;
 pub mod foreign;
 pub mod listing;
-mod object;
+pub(crate) mod object;
 pub mod routes;
 mod sessions;
 pub mod store;

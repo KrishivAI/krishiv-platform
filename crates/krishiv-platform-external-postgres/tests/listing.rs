@@ -202,7 +202,11 @@ async fn a_wrong_password_a_slow_server_and_a_lost_session_each_give_their_reaso
     let listing = tokio::spawn(async move { list(&reader, LIMIT).await });
     let server = session().await?;
     let mut ended = 0;
-    while ended == 0 {
+    for _ in 0..600 {
+        // A listing that is over waits for no lock: there is nothing to end.
+        if ended > 0 || listing.is_finished() {
+            break;
+        }
         tokio::time::sleep(Duration::from_millis(50)).await;
         ended = server
             .query(
@@ -213,9 +217,10 @@ async fn a_wrong_password_a_slow_server_and_a_lost_session_each_give_their_reaso
             .await?
             .len();
     }
-    let lost = listing.await?;
     shop.owner.batch_execute("ROLLBACK").await?;
+    let lost = listing.await?;
     shop.drop().await?;
+    assert_eq!(ended, 1, "no listing waited for the lock: {lost:?}");
 
     assert_eq!(wrong.as_deref(), Some("auth_failed"));
     let reason = |found: Result<Vec<Schema>, _>| {
