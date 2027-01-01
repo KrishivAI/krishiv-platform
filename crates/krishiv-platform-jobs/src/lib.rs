@@ -97,3 +97,6 @@ where
     let router = backfill::mount_backfills(router, jobs)?;
     logs::mount_logs(router, logs)
 }
+
+#[cfg(test)]
+mod tests;

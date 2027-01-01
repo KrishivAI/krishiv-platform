@@ -452,4 +452,4 @@ impl<'a> TaskLog<'a> {
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

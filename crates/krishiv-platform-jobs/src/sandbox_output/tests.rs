@@ -11,7 +11,7 @@ use crate::outcome::End;
 use crate::scheduler::AttemptKey;
 use crate::scheduler::Holder;
 use crate::task_log::TaskLog;
-use crate::task_log::tests::Memory;
+use crate::tests::log_memory::Memory;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
 
