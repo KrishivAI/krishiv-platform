@@ -92,9 +92,12 @@ function readVariable(v: unknown): Variable[] {
 export const variablePlaces = (document: unknown): number[] =>
   list(fields(document).variables).flatMap((v, at) => (readVariable(v).length > 0 ? [at] : []));
 
+/** A compute's name as the server looks it up: `ETL` and `etl` are one compute. */
+export const computeKey = (name: string): string => name.normalize("NFC").toLowerCase().normalize("NFC");
+
 /** The compute a dashboard runs on: its own, else, as on the server, the one named `default` when the person has it. */
 export const computeOf = (d: Dashboard, usable: readonly string[]): string | undefined =>
-  d.compute ?? usable.find((name) => name === "default");
+  d.compute ?? usable.find((name) => computeKey(name) === "default");
 
 /** The document, with its panels in reading order (top to bottom, left to right). */
 export function readDashboard(document: unknown): Dashboard {

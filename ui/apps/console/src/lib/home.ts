@@ -355,13 +355,23 @@ export function soonText(iso: string, now: number, locale?: string, timeZone?: s
   return m.homeAt({ day, time });
 }
 
-/** `none`: the person sees no schema. `empty`: schemas, and no table in them. */
-export type Holds = "none" | "empty" | "some";
+/** `none`: the person sees no schema. `empty`: schemas, and no table in them. `begun`: only a part of the sample data. */
+export type Holds = "none" | "empty" | "begun" | "some";
 const TABLES: ReadonlySet<string> = new Set(["table", "view", "metric_view", "materialized_view", "streaming_table"]);
 /** How many are looked at at a time. */
 const AT_ONCE = 8;
-/** The sample data's place, and the last table an install makes: before that one, what is there is no start yet. */
-const SAMPLE = { catalog: "samples", schema: "tpch", last: "lineitem" };
+/** The sample data's place, and its tables in the order an install makes them. */
+const SAMPLE = {
+  catalog: "samples",
+  schema: "tpch",
+  tables: ["region", "nation", "supplier", "customer", "part", "partsupp", "orders", "lineitem"],
+};
+/**
+ * Whether the tables of the sample's schema are what an install that has not ended made: the first few in its order
+ * and no other. A person's own table there, or one of the sample that they were given, is data.
+ */
+export const sampleBegun = (names: readonly string[]): boolean =>
+  names.length < SAMPLE.tables.length && SAMPLE.tables.slice(0, names.length).every((name) => names.includes(name));
 
 const groupsOf = <T>(all: readonly T[]): T[][] =>
   Array.from({ length: Math.ceil(all.length / AT_ONCE) }, (_, i) => all.slice(i * AT_ONCE, (i + 1) * AT_ONCE));
@@ -395,7 +405,7 @@ export const holdsQuery = (ws: string) => ({
       if (own.some((c) => c.kind !== "managed")) return "some";
     }
     const samples = own.find((c) => c.name === SAMPLE.catalog)?.id;
-    const holdsTable = async (s: { id: string; catalog_id: string; name: string }): Promise<boolean> => {
+    const held = async (s: { id: string; catalog_id: string; name: string }): Promise<Holds> => {
       const path = { ws, sch: s.id };
       const tables: string[] = [];
       const sample = s.catalog_id === samples && s.name === SAMPLE.schema;
@@ -403,21 +413,27 @@ export const holdsQuery = (ws: string) => ({
         body(await api.GET("/api/v1/w/{ws}/schemas/{sch}/objects", { params: { path, query }, signal })),
       )) {
         tables.push(...items.filter((o) => TABLES.has(o.kind)).map((o) => o.name));
-        if (sample ? tables.includes(SAMPLE.last) : tables.length > 0) return true;
+        if (!sample && tables.length > 0) return "some";
       }
-      return false;
+      if (tables.length === 0) return "empty";
+      return sampleBegun(tables) ? "begun" : "some";
     };
     let looked = 0;
+    let begun = false;
     for (const { id: cat } of own) {
       const path = { ws, cat };
       for await (const items of pagesOf(async (query) =>
         body(await api.GET("/api/v1/w/{ws}/catalogs/{cat}/schemas", { params: { path, query }, signal })),
       )) {
         looked += items.length;
-        for (const some of groupsOf(items)) if ((await Promise.all(some.map(holdsTable))).includes(true)) return "some";
+        for (const some of groupsOf(items)) {
+          const all = await Promise.all(some.map(held));
+          if (all.includes("some")) return "some";
+          begun ||= all.includes("begun");
+        }
       }
     }
-    return looked > 0 ? "empty" : "none";
+    return begun ? "begun" : looked > 0 ? "empty" : "none";
   },
   staleTime: Infinity,
   gcTime: 0,

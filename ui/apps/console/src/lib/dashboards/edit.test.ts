@@ -230,6 +230,22 @@ describe("merge", () => {
     expect(new Set(grids(d).map((g) => g.split(" ")[1])).size).toBe(4);
   });
 
+  it("takes the order only they gave the filters, with what I added after them", () => {
+    const vars = (d: Raw) => variablesOf(d).map((v) => v.name);
+    const three = addVariable(addVariable(addVariable(base)));
+    const [one, two, last] = variablesOf(three);
+    const theirs = { ...three, variables: [last, one, two] };
+    expect(vars(merge(three, three, theirs).doc)).toEqual(["filter_3", "filter_1", "filter_2"]);
+    const mine = patchVariable(addVariable(three), 0, { label: "Mine" });
+    const { doc: d, clashes } = merge(three, mine, theirs);
+    expect(clashes).toEqual([]);
+    expect(vars(d)).toEqual(["filter_3", "filter_1", "filter_2", "filter_4"]);
+    expect(variablesOf(d)[1]?.label).toBe("Mine");
+    // One that they removed stays removed, and an order of mine stays mine.
+    expect(vars(merge(three, three, { ...three, variables: [last, one] }).doc)).toEqual(["filter_3", "filter_1"]);
+    expect(vars(merge(three, theirs, three).doc)).toEqual(["filter_3", "filter_1", "filter_2"]);
+  });
+
   it("keeps my filter and names a clash when both added one under one name, which panel SQL refers to", () => {
     const add = (label: string) => patchVariable(addVariable(base), 0, { label });
     const { doc: d, clashes } = merge(base, add("Mine"), add("Theirs"));

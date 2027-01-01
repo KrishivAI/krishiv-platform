@@ -15,7 +15,7 @@
   import { usableComputesQuery } from "#lib/computes/queries.ts";
   import { readChoices, runBody } from "#lib/dashboards/choices.ts";
   import "#lib/dashboards/dashboards.css";
-  import type { Panel } from "#lib/dashboards/document.ts";
+  import { computeKey, type Panel } from "#lib/dashboards/document.ts";
   import { dashboardQuery, dashboardsKey, runQuery } from "#lib/dashboards/queries.ts";
   import { dashboardRuns, rememberDashboardRuns } from "#lib/prefs.ts";
   import {
@@ -101,7 +101,10 @@
   const boards = createQuery(() => homeBoardsQuery(ws, opens("dashboards")));
   const board = $derived(boards.data?.find((b) => b.charts.length > 0));
   const compute = $derived(board?.board.compute ?? home.data?.compute?.name);
-  const elsewhere = $derived(compute !== undefined && compute !== home.data?.compute?.name);
+  /** As the server does: a dashboard on `ETL` runs on the compute `etl`. */
+  const sameCompute = (a: string | undefined, b: string | undefined) =>
+    a !== undefined && b !== undefined && computeKey(a) === computeKey(b);
+  const elsewhere = $derived(compute !== undefined && !sameCompute(compute, home.data?.compute?.name));
   const computes = createQuery(() => ({ ...usableComputesQuery(ws), enabled: elsewhere && home.data !== undefined }));
   /** What a panel's run says when the compute did not run any more. */
   const ASLEEP = ["KRISHIV_STATEMENT_NOT_RUN", COMPUTE_STOPPED];
@@ -109,8 +112,9 @@
   let stopping = $state(false);
   const awake = $derived(
     !stopping &&
-      (elsewhere ? computes.data?.items.find((c) => c.name === compute)?.state : home.data?.compute?.state) ===
-        "running",
+      (elsewhere
+        ? computes.data?.items.find((c) => sameCompute(c.name, compute))?.state
+        : home.data?.compute?.state) === "running",
   );
   /**
    * What is known here may be minutes old, and a run starts a compute that sleeps: both are read again right before
@@ -130,8 +134,8 @@
       throw new Error("the dashboard has a newer version");
     }
     const on = of.board.compute ?? mine.compute?.name;
-    const listed = items.find((c) => c.name === on);
-    const state = on === mine.compute?.name ? mine.compute?.state : listed?.state;
+    const listed = items.find((c) => sameCompute(c.name, on));
+    const state = sameCompute(on, mine.compute?.name) ? mine.compute?.state : listed?.state;
     stopping = Boolean(listed?.idle_stop_at) && Date.parse(listed?.idle_stop_at ?? "") - Date.now() < 60_000;
     if (state !== "running" || stopping) throw new Error("the compute does not run, or not for long");
   }
@@ -242,7 +246,9 @@
 
   const mayBring = $derived(mayCreate("connection") || !sampleRefused(caps.data));
   const invited = $derived(holds.data === "none" && !mayBring);
-  const firstDay = $derived(holds.data !== undefined && holds.data !== "some" && !invited);
+  // What a sample install made so far is no start for who can load the rest; for others it is data like any other.
+  const holdsData = $derived(holds.data === "some" || (holds.data === "begun" && sampleRefused(caps.data)));
+  const firstDay = $derived(holds.data !== undefined && !holdsData && !invited);
   const manages = $derived(opens("access") || opens("settings"));
   const adds = $derived(
     TABLE_LOADS_SERVED && mayCreate("table")

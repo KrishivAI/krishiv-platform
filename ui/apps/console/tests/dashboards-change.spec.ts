@@ -790,6 +790,28 @@ test("rows of somebody else's newer version are not shown under a changed dashbo
   await expect(late.getByText("Lindqvist AB")).toBeVisible();
 });
 
+test("a newer version that cannot be read is said while the dashboard is changed, and Try again reads it", async ({
+  page,
+}) => {
+  const overrides = editPage();
+  const run = (overrides[`POST ${ONE}:run`] as { json: object }).json;
+  const read = overrides[`GET ${ONE}`] as { json: { version: number } };
+  const fails = { status: 500, json: { error: { code: "INTERNAL", message: "no" } } };
+  overrides[`GET ${ONE}`] = [read, fails];
+  overrides[`POST ${ONE}:run`] = { status: 412, json: { error: { code: "stale_version", message: "it changed" } } };
+  await open(page, overrides);
+  const failed = page.getByRole("main").getByRole("alert");
+  await expect(failed).toHaveCount(1, { timeout: 15_000 });
+  await expect(page.locator(".db-flow--change").getByText("The rows could not be read.").first()).toBeVisible();
+  const version = read.json.version + 1;
+  overrides[`GET ${ONE}`] = { json: { ...read.json, version } };
+  overrides[`POST ${ONE}:run`] = { json: { ...run, version } };
+  await button(page, "Try again").click();
+  const late = page.locator(".db-flow--change .db-panel").filter({ hasText: "Late orders" });
+  await expect(late.getByText("Lindqvist AB")).toBeVisible();
+  await expect(failed).toHaveCount(0);
+});
+
 test("a filter's value is sent beside the query's text, whatever is in it", async ({ page }) => {
   const sql = "-- by shop\nSELECT * FROM late WHERE shop = :shop";
   const shop = { name: "shop", label: "Shop", kind: { type: "text" }, default: "O'Brien" };
@@ -941,6 +963,21 @@ test("a chart somebody else added meanwhile is named when a new period replaces 
   );
   await expect(order(page)).toHaveCount(2);
   delete overrides[`PATCH ${ONE}`];
+  // It was named for other rows; now its query cannot take a period at all.
+  const timed = overrides[`GET ${WS}/saved-queries/${own}`];
+  overrides[`GET ${WS}/saved-queries/${own}`] = {
+    json: {
+      ...held(2, { version: 1, title: "Own", sql, parameters: [{ ...at, type: "string", default: "2026-05-01" }] }),
+      id: own,
+    },
+  };
+  const before = sent.length;
+  await button(page, "Done").click();
+  await expect(notYet(page)).toContainText(
+    "Orders since May: a new chart brings a period, and this one cannot run with it",
+  );
+  expect(sent).toHaveLength(before);
+  overrides[`GET ${WS}/saved-queries/${own}`] = timed ?? {};
   await button(page, "Done").click();
   await expect(page).toHaveURL(SALES_PAGE);
   expect(sent.at(-1)?.document).toMatchObject({ time_range: "last_7d" });

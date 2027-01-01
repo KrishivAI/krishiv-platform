@@ -35,7 +35,7 @@ With several, you choose one while you change the dashboard: the list says the s
 computes are billed, its price. Opening the dashboard starts a compute that stopped because it was idle.
 A registered server is not offered: a dashboard's queries cannot run on it.
 
-- **Time range**: the last minutes, hours, days or weeks, or **Custom** with a start and an end. Every panel gets the
+- **Period**: the last minutes, hours, days or weeks, or **Custom** with a start and an end. Every panel gets the
   same start and end.
 - **Filters**: the values the author lets you choose. **All** means that no value is set.
 - **Refresh** runs the queries again. A dashboard can also refresh by itself every 1, 5, 15 or 60 minutes while it is
@@ -62,9 +62,9 @@ A panel's rows come from a saved query or from SQL that you write in the panel. 
 To place a panel, drag it or use the keyboard: the arrow keys move it, Shift and an arrow key resize it, and Escape puts
 it back.
 
-### Filters and the time range
+### Filters and the period
 
-A filter has a name, and a query reads its value as `:name`. A query reads the time range as `:time_from` and
+A filter has a name, and a query reads its value as `:name`. A query reads the period as `:time_from` and
 `:time_to`; the end is not part of the range. The values are passed to the query as typed parameters. They never become
 part of its text.
 
@@ -89,7 +89,7 @@ WHERE (:region IS NULL OR region = :region)
 | Filters on a dashboard | 16 |
 | SQL in a panel | 1 MiB |
 | Name of a dashboard, filter or alert | 64 characters: a small letter first, then small letters, digits and `_` |
-| Longest "last …" time range | 3,660 days |
+| Longest "last …" period | 3,660 days |
 
 ### When two people edit
 

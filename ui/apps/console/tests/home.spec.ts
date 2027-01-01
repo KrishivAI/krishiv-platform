@@ -4,7 +4,7 @@
 // first day before there is a table; and a person who can open no data.
 import { expect, test, type Page } from "@playwright/test";
 import { LATE_PAGE } from "./alerts-stubs";
-import { DASHBOARDS, DOCUMENT, MINE, SALES, SALES_PAGE } from "./dashboards-stubs";
+import { DASHBOARDS, DOCUMENT, MINE, SALES, SALES_PAGE, salesPage } from "./dashboards-stubs";
 import { BUSY_HOME, FIRST_DAY, INVITED } from "./home-stubs";
 import {
   ACCESS_REQUESTS_PAGE,
@@ -279,6 +279,18 @@ test("a compute that stops right before the run is not started, and the charts g
   expect(asked).toEqual([expect.objectContaining({ only_running: true })]);
 });
 
+test("a dashboard that writes its compute's name in other letters has its charts", async ({ page }) => {
+  // The server takes `Default` and `default`, or `ETL-M` and `etl-m`, for one compute.
+  for (const compute of ["Default", "ETL-M"]) {
+    const sales = at(`dashboards/${SALES}`);
+    const stubs = await stubApi(page, { ...BUSY_HOME, [sales]: salesPage({ compute })[sales] ?? {} });
+    await page.goto("/w/acme");
+    await expect(main(page).locator(".db-panel svg").first()).toBeVisible({ timeout: 15_000 });
+    await stubs.idle();
+    expect(runsOf(stubs), compute).toHaveLength(1);
+  }
+});
+
 test("a compute that is about to stop is left to stop", async ({ page }) => {
   const soon = new Date(Date.parse(NOW) + 20_000).toISOString();
   const items = COMPUTES.items.map((c) => (c.name === "default" ? { ...c, idle_stop_at: soon } : c));
@@ -305,12 +317,18 @@ test("many empty schemas are still a first day, and a table in the last of them 
     ...empty,
     [at(`catalogs/${CATALOGS.items[0]?.id}/schemas`)]: { json: { items: schemas } },
   };
+  // Every schema is read, which takes a while on a busy machine: the answer is awaited, not a time.
+  const last = () => page.waitForResponse((r) => r.url().includes("/schemas/sch_239/objects"));
   await stubApi(page, day);
+  let read = last();
   await page.goto("/w/acme");
+  await read;
   await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toBeVisible();
   const table = { json: { items: [{ id: "obj_t", name: "t", kind: "table" }] } };
   await stubApi(page, { ...day, [at("schemas/sch_239/objects")]: table });
+  read = last();
   await page.reload();
+  await read;
   await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
   await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
 });
@@ -361,20 +379,26 @@ test("a run that runs is named by its job and says for how long", async ({ page 
   await expect(row).toContainText(/2\smin/);
 });
 
-test("a query that ends while Home is open goes from what runs to the work to continue", async ({ page }) => {
+test("a query that starts elsewhere and ends while Home is open becomes work to continue", async ({ page }) => {
   const one = { query_id: "q_1", statement_id: "stmt_1", statement_text: "SELECT 1 AS elsewhere", submitted_at: NOW };
   const list = (row: ReturnType<typeof queryRow>) => ({ json: (params: URLSearchParams) => queryList(params, [row]) });
-  const recent = (state: string) => ({ json: { ...QUIET, recent: [{ kind: "query", id: "stmt_1", state, at: NOW }] } });
+  // Neither the person's last work nor their history has it when Home opens.
   const overrides: Overrides = {
     [at("runs")]: EMPTY,
-    [at("home")]: recent("running"),
-    [at("queries")]: list(queryRow({ ...one, state: "running", started_at: NOW })),
+    [at("home")]: { json: QUIET },
+    [at("queries")]: EMPTY,
+    [at("jobs")]: EMPTY,
+    [at("jobs/fires")]: EMPTY,
   };
-  await stubApi(page, overrides);
+  const stubs = await stubApi(page, overrides);
   await page.goto("/w/acme");
-  await expect(rows(page, "Running now")).toContainText("SELECT 1 AS elsewhere");
+  await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
+  await stubs.idle();
+  overrides[at("queries")] = list(queryRow({ ...one, state: "running", started_at: NOW }));
+  await expect(rows(page, "Running now")).toContainText("SELECT 1 AS elsewhere", { timeout: 15_000 });
   await expect(main(page).getByRole("region", { name: "Continue" })).toHaveCount(0);
-  overrides[at("home")] = recent("succeeded");
+  const recent = [{ kind: "query", id: "stmt_1", state: "succeeded", at: NOW }];
+  overrides[at("home")] = { json: { ...QUIET, recent } };
   overrides[at("queries")] = list(queryRow({ ...one, state: "finished", started_at: NOW, ended_at: NOW }));
   await expect(rows(page, "Continue")).toContainText("SELECT 1 AS elsewhere", { timeout: 15_000 });
   await expect(main(page).getByText("SELECT 1 AS elsewhere")).toHaveCount(1);
@@ -492,13 +516,18 @@ test("sample data that is only partly there is still offered", async ({ page }) 
     [at("catalogs")]: { json: { items: [samples] } },
     [at("catalogs/cat_samples/schemas")]: { json: { items: [tpch] } },
   };
-  await stubApi(page, { ...begun, ...has("region", "orders") });
+  // An install makes them in this order, `lineitem` last.
+  await stubApi(page, { ...begun, ...has("region", "nation") });
   await page.goto("/w/acme");
   await expect(main(page).getByRole("button", { name: "Use sample data" })).toBeVisible();
-  await stubApi(page, { ...begun, ...has("region", "orders", "lineitem") });
-  await page.reload();
-  await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
-  await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
+  const whole = ["region", "nation", "supplier", "customer", "part", "partsupp", "orders", "lineitem"];
+  // All of it, one table of it that the person was given, or a table of their own: each is data.
+  for (const names of [whole, ["orders"], ["region", "my_orders"]]) {
+    await stubApi(page, { ...begun, ...has(...names) });
+    await page.reload();
+    await expect(main(page).getByText("Nothing needs you, and nothing is running.")).toBeVisible();
+    await expect(main(page).getByRole("heading", { name: "There is no data yet" })).toHaveCount(0);
+  }
 });
 
 test("the charts are of the dashboard changed last, not of the first by name", async ({ page }) => {

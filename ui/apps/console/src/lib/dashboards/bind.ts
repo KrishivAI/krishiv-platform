@@ -33,7 +33,7 @@ type Type = { sql: string; accepts: RegExp; holds?: (text: string) => boolean; r
 const TYPES: Readonly<Record<string, Type>> = {
   string: { sql: "STRING", accepts: /^[^]*$/, read: same },
   // As text: a number here would lose the digits after the sixteenth.
-  long: { sql: "BIGINT", accepts: /^[+-]?\d{1,19}$/, holds: isLong, read: same },
+  long: { sql: "BIGINT", accepts: /^[+-]?0*\d{1,19}$/, holds: isLong, read: same },
   double: { sql: "DOUBLE", accepts: /^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/, read: Number },
   boolean: { sql: "BOOLEAN", accepts: /^(true|false)$/, read: (text) => text === "true" },
   date: { sql: "DATE", accepts: /^\d{4}-\d{2}-\d{2}$/, holds: isDay, read: same },
@@ -127,6 +127,13 @@ export function readsPeriod(document: unknown, d: Dashboard): boolean {
   return typeof sql === "string" && [...namesIn(sql)].some((name) => fromPeriod(name, d));
 }
 
+/** An end of the period that is no time (a text, a number) and has a value of its own. */
+const otherEnd = (p: Fields) => typeof p.default === "string" && p.type !== "timestamp" && p.type !== "date";
+
+/** Whether a saved query runs only as long as the dashboard has no period: an end of it is no time. */
+export const refusesPeriod = (document: unknown, d: Dashboard): boolean =>
+  declared(document).some((p) => otherEnd(p) && fromPeriod(String(p.name), d));
+
 /**
  * Whether a saved query cannot do without the dashboard's period: it reads it, or declares an end of it without a value
  * of its own, which the server wants whether it is read or not. An end that is no time (a text, a number) takes no
@@ -134,8 +141,7 @@ export function readsPeriod(document: unknown, d: Dashboard): boolean {
  */
 export function needsPeriod(document: unknown, d: Dashboard): boolean {
   const all = declared(document);
-  const other = (name: string) =>
-    all.some((p) => p.name === name && typeof p.default === "string" && p.type !== "timestamp" && p.type !== "date");
+  const other = (name: string) => all.some((p) => p.name === name && otherEnd(p));
   const { sql } = fields(document);
   return [
     ...(typeof sql === "string" ? namesIn(sql) : []),
