@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
-import { change, chartData, columnIndex, numberData, wallTime, type Rows } from "./rows.ts";
+import { change, chartData, columnIndex, numberData, overTime, wallTime, type Rows } from "./rows.ts";
 import { barPath, DAY, linePath, nearest, timeTicks, valueScale } from "./scale.ts";
 
 const rows = (columns: [string, string][], cells: Rows["rows"], more = false): Rows => ({
@@ -60,6 +60,10 @@ describe("rows", () => {
       names: ["2026-11-02", "2026-11-01", "NULL"],
     });
     expect(chartData(r, "day", ["gone"], true)).toEqual({ missing: "gone" });
+    // A bar for the rows without a day would be lost over time.
+    expect(overTime(r, "day")).toBe(false);
+    expect(overTime({ ...r, rows: r.rows.slice(0, 2) }, "day")).toBe(true);
+    expect(overTime(r, "n")).toBe(false);
   });
 
   it("draws eight series and counts the rest", () => {
