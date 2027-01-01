@@ -4,6 +4,7 @@
 // preview's rows. A load names one version of the file, so the rows checked are the rows loaded: a file changed in
 // between is refused (`KRISHIV_FILE_CHANGED`), never loaded unseen.
 import { ApiError, api, body } from "#lib/api/client.ts";
+import { publicId } from "#lib/api/public-id.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { catalogKeys as keys } from "./keys.ts";
 
@@ -47,7 +48,8 @@ export const startLoad = async (ws: string, load: LoadRequest, key: string): Pro
   body(
     await api.POST("/api/v1/w/{ws}/table-loads", {
       params: { path: { ws }, header: { "Idempotency-Key": key } },
-      body: load,
+      // The catalog answers a volume's stored UUID; a load takes its public id.
+      body: { ...load, source: { ...load.source, volume: publicId("vol", load.source.volume) } },
     }),
   );
 

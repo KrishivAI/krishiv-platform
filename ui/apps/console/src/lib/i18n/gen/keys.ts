@@ -9,7 +9,6 @@ register("keys", { "en-XA": () => import("./keys.en-XA.json") });
 export const keysTitle = (): string => msg("keys", "keysTitle", "Keyboard shortcuts");
 export const keysSearch = (): string => msg("keys", "keysSearch", "Search, go to a page or run a command");
 export const keysOr = (): string => msg("keys", "keysOr", "or");
-export const keysNew = (): string => msg("keys", "keysNew", "Open New");
 export const keysMove = (): string => msg("keys", "keysMove", "Move in a menu or a list");
 export const keysOpen = (): string => msg("keys", "keysOpen", "Open the marked entry");
 export const keysClose = (): string => msg("keys", "keysClose", "Close a menu or a dialog");

@@ -601,6 +601,7 @@ class BudgetStatus(TypedDict):
     cancelled: Required[int]
     cores_missing_sizes: Required[list[str]]
     cost_missing_sizes: Required[list[str]]
+    currency: NotRequired[Union[str, None]]
     failed: Required[int]
     forecast: NotRequired[Union[int, None]]
     forecast_date: NotRequired[Union[str, None]]
@@ -913,6 +914,7 @@ class Compute(TypedDict):
     endpoints: NotRequired[Union["Endpoints", None]]
     endpoints_note: NotRequired[Union["EndpointsNote", None]]
     enforcement: Required["LimitEnforcement"]
+    engine_fallback: NotRequired[Union[str, None]]
     engine_setting: Required[str]
     engine_version: NotRequired[Union[str, None]]
     floor_replace: NotRequired[Union["FloorReplace", None]]
@@ -937,6 +939,7 @@ class Compute(TypedDict):
     size: Required[str]
     spark_version: Required[str]
     start_refusal: NotRequired[Union[str, None]]
+    start_waiting: NotRequired[Union["StartWaiting", None]]
     state: Required[str]
     statements: Required["StatementsCapability"]
     trust_stale: NotRequired[Union[bool, None]]
@@ -1132,6 +1135,22 @@ class ComputeSize(TypedDict):
     machines: Required[int]
     memory_bytes: Required[int]
     name: Required[str]
+
+
+class ComputeSizeAdvice(TypedDict):
+    """The advice on one compute."""
+
+    advised_size: Required[str]
+    compute_id: Required[str]
+    compute_name: Required[str]
+    concurrency_lowered_to: NotRequired[Union[int, None]]
+    direction: Required["SizeDirection"]
+    extra_cost: NotRequired[Union[int, None]]
+    figures: Required["SizeFigures"]
+    reason: Required["SizeReason"]
+    running_seconds: Required[int]
+    saving: NotRequired[Union[int, None]]
+    size: Required[str]
 
 
 class ComputeSizeList(TypedDict):
@@ -1749,6 +1768,14 @@ class Effective(TypedDict):
 
     concurrency: NotRequired[Union[int, None]]
     idle_timeout: NotRequired[Union[int, None]]
+
+
+class EmailResult(TypedDict):
+    """The result of an email; it holds nothing the mail server said but its number."""
+
+    outcome: Required["EmailOutcome"]
+    reason: NotRequired["EmailReason"]
+    smtp_code: NotRequired[int]
 
 
 class Endpoints(TypedDict):
@@ -2505,6 +2532,20 @@ class LookupItem(TypedDict):
     kind: Required["SecurableKind"]
 
 
+class MailServer(TypedDict):
+    """The organization's mail server; the password is never shown."""
+
+    encryption: Required["Encryption"]
+    from_address: Required[str]
+    from_name: Required[str]
+    has_password: Required[bool]
+    host: Required[str]
+    port: Required[Union[Literal[25, 465, 587, 2525], int]]
+    set_at: Required[str]
+    username: NotRequired[str]
+    version: Required[int]
+
+
 class Maintenance(TypedDict):
     """`GET` and `PUT` answer of `/maintenance` and `/tables/{id}/maintenance`: the settings as they apply."""
 
@@ -2722,6 +2763,18 @@ class NewFlagRule(TypedDict):
 
     expires_at: NotRequired[Union[str, None]]
     value: Required["FlagValue"]
+
+
+class NewMailServer(TypedDict):
+    """`PUT /api/v1/org/mail`."""
+
+    encryption: Required[Literal["tls", "starttls", "none"]]
+    from_address: Required[str]
+    from_name: NotRequired[str]
+    host: Required[str]
+    password: NotRequired["Secret"]
+    port: Required[Literal[25, 465, 587, 2525]]
+    username: NotRequired[str]
 
 
 class NewMember(TypedDict):
@@ -3033,6 +3086,7 @@ class OneUseCode(TypedDict):
     """A one-use code shown once to the admin: an invitation or a reset."""
 
     code: Required["Secret"]
+    email: Required["EmailResult"]
     expires_at: Required[str]
     url: Required["Secret"]
 
@@ -3832,6 +3886,12 @@ class ReportsSeen(TypedDict):
     taken_today: Required[int]
 
 
+class ResetSignIn(TypedDict):
+    """`POST /api/v1/org/people/{person}:reset-credentials` and `:reset-second-step`; the body is optional."""
+
+    email_to: NotRequired[str]
+
+
 class ResolveGitConflict(TypedDict):
     """The settling of one conflict."""
 
@@ -3989,6 +4049,7 @@ class Run(TypedDict):
 
     actor: NotRequired[Union["JobPrincipal", None]]
     cost: NotRequired[Union[int, None]]
+    currency: NotRequired[Union[str, None]]
     ended_at: NotRequired[Union[str, None]]
     fire_time: NotRequired[Union[str, None]]
     first_job_version: NotRequired[Union[int, None]]
@@ -4296,6 +4357,29 @@ class SignInMethods(TypedDict):
     password: Required[bool]
 
 
+SizeAdvice = TypedDict(
+    "SizeAdvice",
+    {
+        "currency": "NotRequired[Union[str, None]]",
+        "from": "Required[str]",
+        "items": "Required[list[\"ComputeSizeAdvice\"]]",
+        "to": "Required[str]",
+    },
+)
+
+
+class SizeFigures(TypedDict):
+    """The figures behind an advice."""
+
+    busiest_minute_cpu_ms: NotRequired[Union[int, None]]
+    days_short_of_memory: Required[int]
+    days_with_queries: Required[int]
+    out_of_memory_aborts: Required[int]
+    peak_memory_bytes: NotRequired[Union[int, None]]
+    queries: Required[int]
+    spilled_queries: Required[int]
+
+
 class StartBackfill(TypedDict):
     """What `POST /jobs/{job}:backfill` takes."""
 
@@ -4305,6 +4389,14 @@ class StartBackfill(TypedDict):
     skip_succeeded: NotRequired[bool]
     start: Required[Union[str, None]]
     step: NotRequired[str]
+
+
+class StartWaiting(TypedDict):
+    """`start_waiting`: why a member's start has not been accepted yet, as the compute's event says it."""
+
+    message: Required[str]
+    reason: Required[str]
+    since: Required[str]
 
 
 class StartedGitCopy(TypedDict):
@@ -4785,6 +4877,7 @@ UsageBody = TypedDict(
         "cores_missing_sizes": "Required[list[str]]",
         "cost": "NotRequired[Union[int, None]]",
         "cost_missing_sizes": "Required[list[str]]",
+        "currency": "NotRequired[Union[str, None]]",
         "from": "Required[str]",
         "group_by": "Required[list[str]]",
         "groups": "Required[list[\"Group\"]]",
@@ -4808,6 +4901,7 @@ class UsageForecast(TypedDict):
     """What the present month has cost and is expected to cost."""
 
     cost_missing_sizes: Required[list[str]]
+    currency: NotRequired[Union[str, None]]
     expected: NotRequired[Union[int, None]]
     month: Required[str]
     pace_days: NotRequired[Union[int, None]]
@@ -5079,6 +5173,12 @@ Decision: TypeAlias = Union[Literal["keep", "full_refresh"], str]
 
 Edition: TypeAlias = Union[Literal["open", "enterprise", "cloud"], str]
 
+EmailOutcome: TypeAlias = Union[Literal["sent", "failed", "not_configured", "not_requested"], str]
+
+EmailReason: TypeAlias = Union[Literal["unresolved", "address_refused", "connect", "tls", "sign_in", "sender_refused", "recipient_refused", "message_refused", "timeout", "daily_limit", "settings_refused", "settings_unreadable", "protocol"], str]
+
+Encryption: TypeAlias = Union[Literal["tls", "starttls", "none"], str]
+
 EndpointsNote: TypeAlias = Union[Literal["not_published", "loopback_only", "no_client_address", "not_registered"], str]
 
 Enforcement: TypeAlias = Union[Literal["locked", "session_default", "pending", "not_applicable"], str]
@@ -5238,6 +5338,10 @@ SessionId: TypeAlias = str
 SetupLinkKind: TypeAlias = Union[Literal["setup", "recover"], str]
 
 SignInState: TypeAlias = Union[Literal["signed_in", "second_step", "enrol"], str]
+
+SizeDirection: TypeAlias = Union[Literal["larger", "smaller"], str]
+
+SizeReason: TypeAlias = Union[Literal["out_of_memory", "spill", "low_use"], str]
 
 SourceService: TypeAlias = Literal["self_managed", "amazon_rds", "other"]
 
@@ -5427,6 +5531,7 @@ __all__ = [
     "ComputeSession",
     "ComputeSessionList",
     "ComputeSize",
+    "ComputeSizeAdvice",
     "ComputeSizeList",
     "ComputeToken",
     "ComputeView",
@@ -5507,6 +5612,10 @@ __all__ = [
     "DroppedObject",
     "Edition",
     "Effective",
+    "EmailOutcome",
+    "EmailReason",
+    "EmailResult",
+    "Encryption",
     "Endpoints",
     "EndpointsNote",
     "Enforcement",
@@ -5622,6 +5731,7 @@ __all__ = [
     "LogPage",
     "LookupAnswer",
     "LookupItem",
+    "MailServer",
     "Maintenance",
     "MaintenanceExpiry",
     "MaintenanceExpiryUpdate",
@@ -5652,6 +5762,7 @@ __all__ = [
     "NewAlertRule",
     "NewCredential",
     "NewFlagRule",
+    "NewMailServer",
     "NewMember",
     "NewOidcProvider",
     "NewPasskey",
@@ -5799,6 +5910,7 @@ __all__ = [
     "ReportTokens",
     "ReportedByCompute",
     "ReportsSeen",
+    "ResetSignIn",
     "ResolveGitConflict",
     "ResourceBody",
     "ResourceGroup",
@@ -5856,9 +5968,14 @@ __all__ = [
     "SignIn",
     "SignInMethods",
     "SignInState",
+    "SizeAdvice",
+    "SizeDirection",
+    "SizeFigures",
+    "SizeReason",
     "SourceService",
     "Standing",
     "StartBackfill",
+    "StartWaiting",
     "StartedGitCopy",
     "StatementBody",
     "StatementFailure",
@@ -6065,6 +6182,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "delete_my_token": ("DELETE", "/api/v1/me/tokens/{token}"),
     "delete_notebook_session": ("DELETE", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "delete_oidc_provider": ("DELETE", "/api/v1/org/oidc-providers/{provider}"),
+    "delete_org_mail": ("DELETE", "/api/v1/org/mail"),
     "delete_pipeline": ("DELETE", "/api/v1/w/{ws}/pipelines/{pipeline}"),
     "delete_saved_query": ("DELETE", "/api/v1/w/{ws}/saved-queries/{saved_query}"),
     "delete_service_principal": ("DELETE", "/api/v1/org/service-principals/{service_principal}"),
@@ -6148,6 +6266,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_operation": ("GET", "/api/v1/w/{ws}/operations/{op}"),
     "get_org_audit_digests": ("GET", "/api/v1/org/audit/digests/{day}"),
     "get_org_audit_record": ("GET", "/api/v1/org/audit/{record}"),
+    "get_org_mail": ("GET", "/api/v1/org/mail"),
     "get_org_operation": ("GET", "/api/v1/org/operations/{op}"),
     "get_org_overview": ("GET", "/api/v1/org/overview"),
     "get_org_setting": ("GET", "/api/v1/org/settings/{key}"),
@@ -6176,6 +6295,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_service_principal": ("GET", "/api/v1/org/service-principals/{service_principal}"),
     "get_setup_link": ("GET", "/api/v1/auth/setup/{code}"),
     "get_sign_in_methods": ("GET", "/api/v1/auth/methods"),
+    "get_size_advice": ("GET", "/api/v1/w/{ws}/usage/size-advice"),
     "get_statement": ("GET", "/api/v1/w/{ws}/statements/{statement}"),
     "get_statement_result": ("GET", "/api/v1/w/{ws}/statements/{statement}/result"),
     "get_storage_credential": ("GET", "/api/v1/w/{ws}/storage-credentials/{scr}"),
@@ -6355,6 +6475,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "send_product_events": ("POST", "/api/v1/me/product-events"),
     "set_certification": ("PUT", "/api/v1/w/{ws}/objects/{type}/{id}/certification"),
     "set_flag_rule": ("PUT", "/api/v1/org/flags/{flag}/rules/{scope}/{scope_id}"),
+    "set_org_mail": ("PUT", "/api/v1/org/mail"),
     "set_org_role_binding": ("PUT", "/api/v1/org/role-bindings/{principal}"),
     "set_org_setting": ("PUT", "/api/v1/org/settings/{key}"),
     "set_organization_quotas": ("PUT", "/api/v1/org/quotas"),
@@ -6383,6 +6504,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
     "test_network_allowlist": ("POST", "/api/v1/w/{ws}/network/allowlist:test"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
+    "test_org_mail": ("POST", "/api/v1/org/mail:test"),
     "transfer_agent": ("POST", "/api/v1/org/agents/{agent}:transfer"),
     "unassign_tag": ("DELETE", "/api/v1/w/{ws}/objects/{type}/{id}/tags/{tag}"),
     "undelete_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:undelete"),

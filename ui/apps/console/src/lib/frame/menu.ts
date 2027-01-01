@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The menus of the frame: the workspace menu in its groups' order, each entry shown only when the capability report
-// names it (hidden means absent, X8), paths under `/w/{ws}`; its "Admin" entry leads to the Admin area, whose menu is in
-// `admin-area.ts`. The pages of the organization, paths under `/org`, have their entries in `admin.ts`.
+// The menu of the frame, the same on every page: each entry shown only when the capability report names it (hidden
+// means absent, X8), paths under `/w/{ws}`. Its last entry, "Settings", opens the overview of the settings, which leads to
+// their pages, the workspace's and the organization's (`settings-pages.ts`).
 import { TABLE_LOADS_SERVED } from "#lib/catalog/served.ts";
 import { frameKeys as keys } from "#lib/frame-query.ts";
 import { ACCESS_REQUESTS_SERVED } from "#lib/requests/served.ts";
@@ -11,75 +11,81 @@ import type { IconName } from "#lib/ui/icons.ts";
 /** A palette command. */
 export type Command = { id: string; label: string; /** Said beside the label. */ kind?: string; run: () => void };
 
-/** Where a frame is: one workspace, the Admin area of the organization (`/org`) or the person's own pages (`/me`). */
+/** Where a frame is: one workspace, the settings of the organization (`/org`) or the person's own pages (`/me`). */
 export type Area = { kind: "workspace"; ws: string } | { kind: "org" } | { kind: "me" };
 
-/** The menu's groups; `home`, `work` and `admin` have no heading. */
-export type Group = "home" | "explore" | "build" | "operate" | "manage" | "people" | "work" | "admin";
-
-/** A page of an entry that has several (its tabs); `id` is the capability report's. `icon`: its own in the palette. */
-export type MenuPage = { id: string; path: string; icon?: IconName };
+/** A page of an entry that has several; `id` is the capability report's. */
+export type MenuPage = { id: string; path: string };
 
 /**
- * `pages`: the tabs of an entry that has several; `under`: other addresses the entry stands for. `root`: what `path` is
- * under when that is not the area's own (the Admin area holds pages of the workspace and of the organization); `also`:
- * other pages the entry stands for, each with its whole path.
+ * `pages`: the pages of an entry that has several; `under`: other addresses the entry stands for. `own`: `path` is a page
+ * of the entry itself that leads to the others; without it the entry opens the first of them.
  */
 export type MenuEntry = {
   id: string;
   icon: IconName;
   path: string;
-  group: Group;
   pages?: readonly MenuPage[];
   under?: readonly string[];
-  root?: string;
-  also?: readonly string[];
+  own?: true;
 };
 
 export const WORKSPACE_MENU: readonly MenuEntry[] = [
-  { id: "home", icon: "home", path: "", group: "home" },
-  { id: "catalog", icon: "db", path: "/catalog", group: "explore" },
-  { id: "sql", icon: "code", path: "/sql", group: "explore" },
-  { id: "dashboards", icon: "dash", path: "/dashboards", group: "explore" },
-  { id: "files", icon: "folder", path: "/files", group: "explore" },
-  { id: "jobs", icon: "jobs", path: "/jobs", group: "build", under: ["/projects"] },
-  { id: "pipelines", icon: "pipe", path: "/pipelines", group: "build" },
+  { id: "home", icon: "home", path: "" },
+  {
+    id: "data",
+    icon: "db",
+    path: "/catalog",
+    pages: [
+      { id: "catalog", path: "/catalog" },
+      { id: "files", path: "/files" },
+    ],
+  },
+  { id: "sql", icon: "code", path: "/sql", under: ["/notebooks"] },
+  {
+    id: "jobs",
+    icon: "jobs",
+    path: "/jobs",
+    pages: [
+      { id: "jobs", path: "/jobs" },
+      { id: "pipelines", path: "/pipelines" },
+    ],
+    under: ["/projects"],
+  },
+  { id: "dashboards", icon: "dash", path: "/dashboards" },
+  // Before Settings, whose pages share the address `/access`: what waits for a person's answer is not a setting.
   {
     id: "activity",
     icon: "pulse",
     path: "/queries",
-    group: "operate",
     pages: [
       { id: "queries", path: "/queries" },
       { id: "alerts", path: "/alerts" },
       { id: "monitoring", path: "/monitoring" },
-    ],
-  },
-  { id: "computes", icon: "cpu", path: "/computes", group: "operate" },
-  // Before Admin, whose pages share the address `/access`: what waits for a person's answer is not an Admin page.
-  {
-    id: "requests",
-    icon: "bell",
-    path: "/access?tab=requests",
-    group: "manage",
-    pages: [
       { id: "requests", path: "/access?tab=requests" },
       { id: "approvals", path: "/approvals" },
     ],
   },
   {
     id: "admin",
-    icon: "shield",
-    path: "/access",
-    group: "manage",
+    icon: "sliders",
+    path: "/settings",
+    own: true,
     pages: [
-      { id: "access", path: "/access", icon: "shield" },
-      { id: "usage", path: "/usage", icon: "usage" },
-      { id: "audit", path: "/audit", icon: "audit" },
-      { id: "settings", path: "/settings", icon: "sliders" },
+      { id: "access", path: "/access" },
+      { id: "usage", path: "/usage" },
+      { id: "audit", path: "/audit" },
+      { id: "settings", path: "/settings/general" },
+      { id: "computes", path: "/computes" },
     ],
   },
 ];
+
+/** The entries a phone's bottom bar has room for; the others are behind "More". */
+export const ON_PHONE: ReadonlySet<string> = new Set(["home", "data", "sql", "jobs"]);
+
+/** The pages of the Activity entry where a person answers requests: they are a pair of their own. */
+export const isRequests = (id: string): boolean => id === "requests" || id === "approvals";
 
 /**
  * The workspace pages this console build has (a route under `routes/(app)/w/[ws]`). The capability report may name
@@ -132,7 +138,7 @@ export function newKinds(create: readonly string[] | undefined): string[] {
  * The entries of a workspace's menu for the pages the capability report names; without a report every entry, and with
  * one that names nothing (not read yet) none. Everybody gets the access requests: whoever manages one object answers
  * its requests, and whoever asked reads the answer there. `org`: the person administers the organization, whose pages
- * are in this workspace's Admin area; the entry then leads there also without a workspace page of that area.
+ * the settings lead to; they have the entry also without a workspace page of it.
  */
 export function shownMenu(
   ids: readonly string[] | undefined,
@@ -144,25 +150,25 @@ export function shownMenu(
   return WORKSPACE_MENU.flatMap((e) => {
     if (!e.pages) return may(e.id) ? [e] : [];
     const pages = e.pages.filter((p) => may(p.id));
-    if (pages[0]) return [{ ...e, path: pages[0].path, pages }];
-    return e.id === "admin" && org ? [{ id: e.id, icon: e.icon, path: "/people", group: e.group, root: "/org" }] : [];
+    if (e.own) return pages[0] || org ? [{ ...e, pages }] : [];
+    return pages[0] ? [{ ...e, path: pages[0].path, pages }] : [];
   });
 }
 
 /**
- * Every page as an entry of its own, for the palette: a person looks for "Alerts", not for the entry it is under. An
- * entry with a root of its own is left out, as the palette opens the pages of one workspace.
+ * Every page as an entry of its own, for the palette: a person looks for "Alerts", not for the entry it is under.
  */
 export function flatPages(entries: readonly MenuEntry[]): MenuEntry[] {
-  return entries
-    .filter((e) => e.root === undefined)
-    .flatMap((e) => e.pages?.map((p) => ({ id: p.id, icon: p.icon ?? e.icon, path: p.path, group: e.group })) ?? [e]);
+  return entries.flatMap((e) => {
+    const pages = e.pages?.map((p) => ({ id: p.id, icon: e.icon, path: p.path })) ?? [];
+    return e.own || !e.pages ? [{ id: e.id, icon: e.icon, path: e.path }, ...pages] : pages;
+  });
 }
 
 /** The `/me` menu: what a person has of their own. */
 export const ME_MENU: readonly MenuEntry[] = [
-  { id: "profile", icon: "user", path: "", group: "work" },
-  { id: "tokens", icon: "key", path: "/tokens", group: "work" },
+  { id: "profile", icon: "user", path: "" },
+  { id: "tokens", icon: "key", path: "/tokens" },
 ];
 
 /** The root of an area's query keys. */
@@ -180,7 +186,7 @@ export function workspaceBase(ws: string): string {
  * The entry of `entries` a path is under (`/w/acme/sql/x` under `/w/acme` -> sql), for `aria-current`; the base
  * itself is the entry whose path is empty, if there is one. Two entries can stand on one page, apart by the query
  * (`/access?tab=requests`, then `/access`): the one with a query comes first in the menu and is current where `search`
- * has it, or where no other entry has the page. Admin's entries: `adminCurrent` (`admin-area.ts`).
+ * has it, or where no other entry has the page.
  */
 export function currentEntry(
   pathname: string,

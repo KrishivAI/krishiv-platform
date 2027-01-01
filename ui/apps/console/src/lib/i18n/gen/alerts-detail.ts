@@ -13,7 +13,7 @@ export const evaluateNow = (): string => msg("alerts-detail", "evaluateNow", "Ev
 export const remove = (): string => msg("alerts-detail", "remove", "Delete");
 export const deleteTitle = (values: { title: string | number }): string => msg("alerts-detail", "deleteTitle", "Delete {title}?", values);
 export const deleteBody = (): string => msg("alerts-detail", "deleteBody", "The alert and its history are removed. The saved query stays.");
-export const offMine = (): string => msg("alerts-detail", "offMine", "This alert is off. Once alerts are checked on a schedule, this one is left out until you turn it on.");
+export const offMine = (): string => msg("alerts-detail", "offMine", "This alert is off, so it is not checked until you turn it on.");
 export const offOther = (values: { who: string | number }): string => msg("alerts-detail", "offOther", "This alert is off. It runs with the rights of {who}, so only they can turn it on. If you edit and save it, it runs as you and you can turn it on.", values);
 export const movedOn = (): string => msg("alerts-detail", "movedOn", "Somebody changed this alert in the meantime. The page now shows the newer version; try again.");
 export const nowTitle = (values: { state: string | number }): string => msg("alerts-detail", "nowTitle", "Evaluated just now: {state}", values);
@@ -42,7 +42,7 @@ export const testLt = (values: { value: string | number }): string => msg("alert
 export const testLte = (values: { value: string | number }): string => msg("alerts-detail", "testLte", "is {value} or less", values);
 export const testEq = (values: { value: string | number }): string => msg("alerts-detail", "testEq", "equals {value}", values);
 export const testNe = (values: { value: string | number }): string => msg("alerts-detail", "testNe", "is anything but {value}", values);
-export const every = (values: { duration: string | number }): string => msg("alerts-detail", "every", "Every {duration}, not running yet", values);
+export const every = (values: { duration: string | number }): string => msg("alerts-detail", "every", "Every {duration}", values);
 export const holdNone = (): string => msg("alerts-detail", "holdNone", "The first evaluation that meets the condition");
 export const holdFor = (values: { duration: string | number }): string => msg("alerts-detail", "holdFor", "The condition has held for {duration}", values);
 export const noDataStays = (): string => msg("alerts-detail", "noDataStays", "The state is No data");
@@ -53,7 +53,7 @@ export const costNamed = (values: { compute: string | number }): string => msg("
 export const costDefault = (): string => msg("alerts-detail", "costDefault", "Each evaluation runs the query on the workspace's default compute.");
 export const costStarts = (): string => msg("alerts-detail", "costStarts", "If the compute has stopped because it was idle, the evaluation starts it.");
 export const costPrice = (values: { price: string | number }): string => msg("alerts-detail", "costPrice", "It uses {price} an hour while it runs.", values);
-export const costKeeps = (values: { idle: string | number }): string => msg("alerts-detail", "costKeeps", "It stops after {idle} without work. Once alerts are checked on a schedule, this one asks more often than that, so it keeps the compute running.", values);
+export const costKeeps = (values: { idle: string | number }): string => msg("alerts-detail", "costKeeps", "It stops after {idle} without work. This alert asks more often than that, so it keeps the compute running.", values);
 export const costStops = (values: { idle: string | number }): string => msg("alerts-detail", "costStops", "It stops again after {idle} without work.", values);
 export const costNever = (): string => msg("alerts-detail", "costNever", "It never stops by itself, so once started it runs until somebody stops it.");
 export const queryTitle = (): string => msg("alerts-detail", "queryTitle", "Query");
@@ -64,7 +64,7 @@ export const querySame = (): string => msg("alerts-detail", "querySame", "The te
 export const queryGone = (values: { query: string | number }): string => msg("alerts-detail", "queryGone", "The saved query {query} was deleted, or you may not open it. The alert still runs the copy it was saved with.", values);
 export const historyTitle = (): string => msg("alerts-detail", "historyTitle", "Evaluations");
 export const historyNone = (): string => msg("alerts-detail", "historyNone", "Not evaluated yet");
-export const historyNoneBody = (): string => msg("alerts-detail", "historyNoneBody", "Alerts are not checked on a schedule yet, and Evaluate now does not add to this list.");
+export const historyNoneBody = (): string => msg("alerts-detail", "historyNoneBody", "The first check on its schedule adds one. Evaluate now does not add to this list.");
 export const stripLabel = (): string => msg("alerts-detail", "stripLabel", "Recent evaluations, newest first");
 export const stripItem = (values: { time: string | number; state: string | number }): string => msg("alerts-detail", "stripItem", "{time}: {state}", values);
 export const listLabel = (): string => msg("alerts-detail", "listLabel", "Evaluations");

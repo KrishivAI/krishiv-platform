@@ -9,7 +9,7 @@ use std::process::Command;
 use krishiv_platform_store::roles::Role;
 use krishiv_platform_testkit::TestDb;
 use platformd::serve::{APP_URL_FILE, HOUSEKEEPING_URL_FILE, POSITION_URL_FILE, XORG_URL_FILE};
-use platformd::upgrade_check::{NOTHING, list};
+use platformd::upgrade_check::{ENGINES_MET, NOTHING, list};
 use serde_json::{Value, json};
 use sqlx::Connection as _;
 use uuid::Uuid;
@@ -83,7 +83,7 @@ async fn admin(db: &TestDb, statement: &'static str) -> TestResult {
 #[tokio::test]
 async fn it_lists_the_stored_limits_that_no_admin_confirmed() -> TestResult {
     let db = TestDb::new().await?;
-    assert_eq!(list(&db.store).await?, format!("{NOTHING}\n"));
+    assert_eq!(list(&db.store, None).await?, format!("{NOTHING}\n"));
 
     // Two organizations; a compute without a limit, as 0.1 stores it, and a deleted one are not listed.
     let (one, two) = (workspace(&db, 'a').await?, workspace(&db, 'b').await?);
@@ -115,7 +115,7 @@ async fn it_lists_the_stored_limits_that_no_admin_confirmed() -> TestResult {
     let etl_line = |limits: &str| format!("workspace {} compute {etl} \"etl\": {limits}\n", one.1);
     let bi_line = format!("workspace {} compute {bi} \"bi\": concurrency=2\n", two.1);
 
-    let text = list(&db.store).await?;
+    let text = list(&db.store, None).await?;
     assert!(
         text.starts_with("computes with stored limits that wait for confirmation: 2\n"),
         "{text}"
@@ -138,18 +138,48 @@ async fn it_lists_the_stored_limits_that_no_admin_confirmed() -> TestResult {
         "UPDATE computes SET limits_confirmed = limits WHERE name = 'bi'",
     )
     .await?;
-    let text = list(&db.store).await?;
+    let text = list(&db.store, None).await?;
     assert!(text.contains(&etl_line("time_limit_seconds=600")), "{text}");
     assert!(!text.contains("\"bi\""), "{text}");
 
     // 0.1's schema: the column is not there yet, and every stored limit waits.
     admin(&db, "ALTER TABLE computes DROP COLUMN limits_confirmed").await?;
-    let text = list(&db.store).await?;
+    let text = list(&db.store, None).await?;
     assert!(
         text.contains(&etl_line("concurrency=4 time_limit_seconds=600")),
         "{text}"
     );
     assert!(text.contains(&bi_line), "{text}");
+    Ok(())
+}
+
+#[tokio::test]
+async fn it_lists_the_computes_set_to_a_version_the_release_does_not_have() -> TestResult {
+    let db = TestDb::new().await?;
+    let at = workspace(&db, 'a').await?;
+    let none = || json!({});
+    compute(&db, at, "stays", 'b', none()).await?;
+    let old = compute(&db, at, "old", 'c', none()).await?;
+    compute(&db, at, "theirs", 'd', none()).await?;
+    compute(&db, at, "gone", 'e', none()).await?;
+    for statement in [
+        "UPDATE computes SET engine_setting = '0.4' WHERE name <> 'stays'",
+        "UPDATE computes SET backend = 'registered', url = 'sc://h:443/;use_ssl=true' WHERE name = 'theirs'",
+        "UPDATE computes SET deleted_at = now(), start_refusal = 'deleted' WHERE name = 'gone'",
+    ] {
+        admin(&db, statement).await?;
+    }
+    assert_eq!(
+        list(&db.store, Some("0.4.7")).await?,
+        format!("{NOTHING}\n{ENGINES_MET}\n")
+    );
+    let text = list(&db.store, Some("0.5.1")).await?;
+    let line = format!(
+        "workspace {} compute {old} \"old\": set to \"0.4\", runs 0.5.1\n",
+        at.1
+    );
+    assert!(text.contains(&line), "{text}");
+    assert_eq!(text.lines().count(), 4, "{text}");
     Ok(())
 }
 
@@ -161,7 +191,8 @@ async fn the_binary_prints_the_list_and_refuses_arguments() -> TestResult {
     std::fs::create_dir_all(&dir)?;
     let server = db.admin_options();
     let mut command = Command::new(env!("CARGO_BIN_EXE_platformd"));
-    command.arg("upgrade-check");
+    // Nothing of the caller's environment: its compute settings would add lines to the list.
+    command.arg("upgrade-check").env_clear();
     for (file, role) in [
         (APP_URL_FILE, Role::App),
         (XORG_URL_FILE, Role::CrossOrg),

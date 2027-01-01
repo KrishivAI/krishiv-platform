@@ -30,6 +30,10 @@
 #   krishiv restore accept <table id>     let a table changed after the backup be written again
 #   krishiv restore check-files           compare the tables and volumes with the files again
 #   krishiv restore release               end the hold
+#   krishiv restore pipelines             list the pipelines that start nothing since the restore
+#   krishiv restore start-pipelines <pipeline id>|--all --old-runs-stopped
+#                              after the hold: let them start again. You confirm that nothing that ran before the
+#                              restore still runs, on any machine
 #   krishiv restore --undo                back to the install before the restore, while it is held
 set -u
 
@@ -43,7 +47,7 @@ pd() { dc exec -T platformd platformd "$@" </dev/null; }
 dcb() { dc --profile backup "$@"; }
 
 usage() {
-  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | admin root-key add <file> | start | stop | backup init [--replace] <kit file> | backup kit <kit file> <new kit file> | restore <backup> --kit <kit file> [--dry-run] [--keep-tokens] | restore accept <table id> | restore check-files | restore release | restore --undo' >&2
+  printf '%s\n' 'usage: krishiv status --json | setup --open | setup --print | admin init [--recover] [--print-link | --no-link] [--region <label>] [--cell <label>] | admin root-key add <file> | start | stop | backup init [--replace] <kit file> | backup kit <kit file> <new kit file> | restore <backup> --kit <kit file> [--dry-run] [--keep-tokens] | restore accept <table id> | restore check-files | restore release | restore pipelines | restore start-pipelines <pipeline id>|--all --old-runs-stopped | restore --undo' >&2
   exit 64
 }
 
@@ -513,7 +517,15 @@ case $1 in
       release:2) restore_release ;;
       check-files:2) pdr check-files </dev/null ;;
       accept:3) case $3 in -*) usage ;; esac; pdr accept "$3" </dev/null ;;
-      -*:* | :* | release:* | check-files:* | accept:*) usage ;;
+      pipelines:2) pdr pipelines </dev/null ;;
+      # platformd says what to check first when the confirmation is not there.
+      start-pipelines:3 | start-pipelines:4)
+        case $3 in --all) ;; -*) usage ;; esac
+        [ $# -eq 3 ] || [ "$4" = --old-runs-stopped ] || usage
+        shift 2
+        pdr start-pipelines "$@" </dev/null
+        ;;
+      -*:* | :* | release:* | check-files:* | accept:* | pipelines:* | start-pipelines:*) usage ;;
       *)
         backup=$2 kit_file='' dry='' keep=''
         shift 2

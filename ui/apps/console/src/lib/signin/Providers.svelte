@@ -1,10 +1,9 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The identity providers of the sign-in settings (wireframe signin-settings.html):
-     the list, Add and Edit in one dialog (issuer and client id stay as made: Edit shows them read-only), and in each
-     row's menu Test with each check's outcome, and Turn off and Delete asking first. A `409 admins_would_lose_access`
-     is said in the page's words; a `412` reads the provider again and keeps what was typed. The client secret is
-     never here: the form takes its reference. -->
+<!-- The company's sign-in of `/org/sign-in`: its identity providers as rows, Add and Edit in one window (issuer and
+     client id stay as made: Edit shows them read-only), and in each row's menu Test with each check's outcome, and Turn
+     off and Delete asking first. A `409 admins_would_lose_access` is said in the page's words; a `412` reads the
+     provider again and keeps what was typed. The client secret is never here: the form takes its reference. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { tick } from "svelte";
@@ -19,6 +18,8 @@
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import HelpTip from "#lib/ui/HelpTip.svelte";
   import Icon from "#lib/ui/Icon.svelte";
+  import { joined } from "#lib/settings/joined.ts";
+  import ListRow from "#lib/ui/ListRow.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
 
   const list = createQuery(() => providersQuery());
@@ -212,128 +213,105 @@
   {/if}
 {/snippet}
 
-<section class="k-panel" aria-labelledby="{id}-p">
-  <div class="k-panel-head">
+<section class="k-part" aria-labelledby="{id}-p">
+  <div class="k-part-head">
     <h2 id="{id}-p">{m.providers()}</h2>
-    <span class="spacer"></span>
     {#if list.isSuccess}
-      <button class="k-btn k-btn--sm" type="button" onclick={() => openForm()}>{m.addProvider()}</button>
+      <button class="k-btn k-btn--ghost" type="button" onclick={() => openForm()}>{m.addProvider()}</button>
     {/if}
   </div>
-  <div class="k-panel-body stack">
-    {#if done}
-      <div class="k-callout k-callout--plain" role="status" tabindex="-1" bind:this={status}>
-        <Icon name="check" />{done}
+  {#if done}
+    <div class="k-callout k-callout--plain" role="status" tabindex="-1" bind:this={status}>
+      <Icon name="check" />{done}
+    </div>
+  {/if}
+  {#if failed}<div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{failed}</div>{/if}
+  {#if outcome}
+    <div class="k-callout {passed ? 'k-callout--plain' : 'k-callout--warn'}" role="status">
+      <Icon name={passed ? "check" : "warn"} />
+      <div>
+        <p>{passed ? m.testPassed({ name: outcome.name }) : m.testFailed({ name: outcome.name })}</p>
+        <ul class="si-checks">
+          {#each outcome.checks as c, i (i)}
+            <li>{m.testCheck({ check: checkWord(c.check), outcome: outcomeWord(c) })}</li>
+          {/each}
+        </ul>
       </div>
-    {/if}
-    {#if failed}<div class="k-callout k-callout--err" role="alert"><Icon name="warn" />{failed}</div>{/if}
-    {#if outcome}
-      <div class="k-callout {passed ? 'k-callout--plain' : 'k-callout--warn'}" role="status">
-        <Icon name={passed ? "check" : "warn"} />
-        <div>
-          <p>{passed ? m.testPassed({ name: outcome.name }) : m.testFailed({ name: outcome.name })}</p>
-          <ul class="si-checks">
-            {#each outcome.checks as c, i (i)}
-              <li>{m.testCheck({ check: checkWord(c.check), outcome: outcomeWord(c) })}</li>
-            {/each}
-          </ul>
-        </div>
-      </div>
-    {/if}
+    </div>
+  {/if}
 
-    {#if list.isPending}
-      <Loading lines={2} />
-    {:else if list.isError}
-      <ErrorState error={list.error} onRetry={() => list.refetch()} />
-    {:else if list.data.length === 0}
-      <p class="muted">{m.noProviders()}</p>
-    {:else}
-      <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-      <div class="k-grid-wrap k-grid-wrap--bare" tabindex="0" role="region" aria-label={m.providersLabel()}>
-        <table class="k-grid k-grid--cards">
-          <thead>
-            <tr>
-              <th>{m.colProvider()}</th>
-              <th>{m.colState()}</th>
-              <th>{m.colDomains()}</th>
-              <th><span class="sr-only">{m.colActions()}</span></th>
-            </tr>
-          </thead>
-          <tbody>
-            {#each list.data as p (p.id)}
-              <tr>
-                <td class="lead" data-label={m.colProvider()}>
-                  <span class="si-who"><span>{p.name}</span><span class="muted">{p.issuer}</span></span>
-                </td>
-                <td data-label={m.colState()}>
-                  <span class="k-badge" class:k-badge--ok={p.enabled}>{p.enabled ? m.on() : m.off()}</span>
-                </td>
-                <td data-label={m.colDomains()}>{p.owns_email_domains ? m.owned() : m.notOwned()}</td>
-                <td data-label={m.colActions()}>
-                  <MoreMenu name={p.name}>
-                    {#snippet items(close)}
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={busy}
-                        onclick={() => {
-                          close();
-                          test.mutate(p);
-                        }}
-                      >
-                        {m.test()}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={busy}
-                        onclick={() => {
-                          close();
-                          openForm(p);
-                        }}
-                      >
-                        {m.edit()}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={busy}
-                        onclick={() => {
-                          close();
-                          if (p.enabled) ask(p, "off");
-                          else toggle.mutate(p);
-                        }}
-                      >
-                        {p.enabled ? m.turnOff() : m.turnOn()}
-                      </button>
-                      <button
-                        type="button"
-                        role="menuitem"
-                        class="danger"
-                        disabled={busy}
-                        onclick={() => {
-                          close();
-                          ask(p, "delete");
-                        }}
-                      >
-                        {m.remove()}
-                      </button>
-                    {/snippet}
-                  </MoreMenu>
-                </td>
-              </tr>
-            {/each}
-          </tbody>
-        </table>
-      </div>
-    {/if}
-  </div>
+  {#if list.isPending}
+    <Loading lines={2} />
+  {:else if list.isError}
+    <ErrorState read error={list.error} onRetry={() => list.refetch()} />
+  {:else if list.data.length === 0}
+    <p class="muted">{m.noProviders()}</p>
+  {:else}
+    <ul class="k-list k-list--facts" aria-labelledby="{id}-p">
+      {#each list.data as p (p.id)}
+        {#snippet end()}
+          {p.enabled ? m.on() : m.off()}
+          <MoreMenu name={p.name}>
+            {#snippet items(close)}
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onclick={() => {
+                  close();
+                  test.mutate(p);
+                }}
+              >
+                {m.test()}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onclick={() => {
+                  close();
+                  openForm(p);
+                }}
+              >
+                {m.edit()}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                disabled={busy}
+                onclick={() => {
+                  close();
+                  if (p.enabled) ask(p, "off");
+                  else toggle.mutate(p);
+                }}
+              >
+                {p.enabled ? m.turnOff() : m.turnOn()}
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                class="danger"
+                disabled={busy}
+                onclick={() => {
+                  close();
+                  ask(p, "delete");
+                }}
+              >
+                {m.remove()}
+              </button>
+            {/snippet}
+          </MoreMenu>
+        {/snippet}
+        <ListRow icon="lock" name={p.name} line={joined([p.issuer, p.owns_email_domains ? m.ownsShort() : ""])} {end} />
+      {/each}
+    </ul>
+  {/if}
 </section>
 
 <FormDialog
   bind:open={formOpen}
-  title={editing ? m.editTitle({ name: editing.name }) : m.addProvider()}
-  action={save.isPending ? m.saving() : m.save()}
+  title={editing ? m.editTitle({ name: editing.name }) : m.connectTitle()}
+  action={save.isPending ? m.saving() : editing ? m.save() : m.addProvider()}
   busy={save.isPending}
   locked={save.isPending}
   onsubmit={submit}

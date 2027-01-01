@@ -105,14 +105,16 @@ test("a record opened on Activity stays on the person's page: the address keeps 
   page,
 }) => {
   const who = id("Asha Rao");
-  await open(page, who, "?tab=activity&time=7d");
-  const here = `/w/acme/access/${who}?tab=activity&time=7d`;
-  const dialog = page.getByRole("dialog", { name: "secret.update" });
-  await page.getByRole("link", { name: /^Open the record secret\.update/ }).click();
-  await expect(dialog).toBeVisible();
+  await open(page, who, "?tab=activity&time=30d");
+  const here = `/w/acme/access/${who}?tab=activity&time=30d`;
+  const main = page.getByRole("main");
+  const record = page.getByRole("complementary");
+  await main.locator(`a[href*="record=${AUDIT_FIRST[2]!.id}"]`).click();
+  await expect(record).toBeVisible();
+  await expect(record).toContainText("secret.update");
   await expect(page).toHaveURL(`${here}&record=${AUDIT_FIRST[2]!.id}`);
   await page.goBack();
-  await expect(dialog).toBeHidden();
+  await expect(record).toHaveCount(0);
   await expect(page).toHaveURL(here);
 });
 

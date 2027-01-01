@@ -5,7 +5,7 @@
 <script lang="ts">
   import * as m from "#lib/i18n/gen/keys.ts";
 
-  let { creates, onclosed }: { /** "+ New" is here. */ creates: boolean; onclosed: () => void } = $props();
+  let { onclosed }: { onclosed: () => void } = $props();
 
   let dialog: HTMLDialogElement | undefined = $state();
   const id = $props.id();
@@ -17,7 +17,6 @@
   /** Each action with its keys; more than one key does the same. */
   const rows = $derived<[string, Key[]][]>([
     [m.keysSearch(), [{ sign: "/" }, mac ? { sign: "⌘ K", name: m.keyCommandK() } : { sign: m.keyCtrlK() }]],
-    ...(creates ? [[m.keysNew(), [{ sign: "n" }]] satisfies [string, Key[]]] : []),
     [
       m.keysMove(),
       [

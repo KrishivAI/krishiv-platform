@@ -2,10 +2,11 @@
 // Copyright 2026 Krishiv AI
 //! Compute sizes and the install's global budget (CM-T6).
 //!
-//! Sizes are not stored: the admin's list is read from `platformd.toml` at start, validated here and held in
-//! memory. Members and intervals copy the size name they ran at, so a size that a compute still uses may not be
+//! Sizes are not stored: `platformd` builds the list once at start ([`SizeList::open_default`], with the rates of
+//! `[compute.cost_per_hour]` in `platformd.toml`) and holds it in memory. Members and intervals copy the size name they ran at, so a size that a compute still uses may not be
 //! removed from the list.
 
+use krishiv_platform_types::Currency;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -23,7 +24,7 @@ pub const KRISHIV_COMPUTE_QUOTA_EXCEEDED: &str = "KRISHIV_COMPUTE_QUOTA_EXCEEDED
 const GIB: u64 = 1 << 30;
 const GB: u64 = 1_000_000_000;
 
-/// One size of the admin's list (`platformd.toml`, `[[compute.sizes]]`).
+/// One size of the install's list.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Size {
@@ -146,9 +147,24 @@ impl std::error::Error for SizeError {}
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SizeList {
     sizes: Vec<Size>,
+    /// What the rates are in.
+    currency: Option<Currency>,
 }
 
 impl SizeList {
+    /// With the currency the rates are in.
+    #[must_use]
+    pub fn priced_in(mut self, currency: Currency) -> Self {
+        self.currency = Some(currency);
+        self
+    }
+
+    /// What the rates are in; `None` when the operator set none.
+    #[must_use]
+    pub fn currency(&self) -> Option<Currency> {
+        self.currency
+    }
+
     /// Validates the admin's list: at least one size, names unique, non-empty and without spaces around them,
     /// CPU, memory and machines positive, one machine per size.
     ///
@@ -173,7 +189,10 @@ impl SizeList {
                 return Err(SizeError::NeedsDistributedMode(size.name.clone()));
             }
         }
-        Ok(Self { sizes })
+        Ok(Self {
+            sizes,
+            currency: None,
+        })
     }
 
     /// The shipped default: the C1 ladder's single-machine rows with the same names, so that Rath
@@ -188,7 +207,25 @@ impl SizeList {
                 Size::single("L", 32, 128, 400),
                 Size::single("XL", 64, 256, 800),
             ],
+            currency: None,
         }
+    }
+
+    /// The list with the admin's cost of an hour on the sizes `rates` names, in the currency's smallest unit. A size
+    /// it does not name keeps no cost.
+    ///
+    /// # Errors
+    /// [`SizeError::Unknown`] for a name the list does not have.
+    pub fn with_rates(mut self, rates: &BTreeMap<String, u64>) -> Result<Self, SizeError> {
+        for (name, rate) in rates {
+            let size = self
+                .sizes
+                .iter_mut()
+                .find(|size| size.name == *name)
+                .ok_or_else(|| SizeError::Unknown(name.clone()))?;
+            size.cost_per_hour = Some(*rate);
+        }
+        Ok(self)
     }
 
     /// Every size, in the admin's order (the admin API's read-only list).
@@ -370,6 +407,21 @@ mod tests {
             assert_eq!(pair[1].local_disk_bytes, pair[0].local_disk_bytes * 2);
         }
         assert!(SizeList::new(list.all().to_vec()).is_ok());
+        Ok(())
+    }
+
+    #[test]
+    fn rates_go_on_the_sizes_they_name_and_an_unknown_name_is_refused() -> TestResult {
+        let rates = BTreeMap::from([("M".to_owned(), 120), ("XS".to_owned(), 0)]);
+        let list = SizeList::open_default().with_rates(&rates)?;
+        assert_eq!(list.get("M")?.cost_per_hour, Some(120));
+        assert_eq!(list.get("XS")?.cost_per_hour, Some(0));
+        assert_eq!(list.get("S")?.cost_per_hour, None);
+        let unknown = BTreeMap::from([("XXL".to_owned(), 1)]);
+        assert_eq!(
+            SizeList::open_default().with_rates(&unknown),
+            Err(SizeError::Unknown("XXL".into()))
+        );
         Ok(())
     }
 

@@ -210,6 +210,44 @@ impl<T: S3Transport> S3Store<T> {
             "x-amz-checksum-sha256".to_owned(),
             part.checksum_sha256.clone(),
         ));
+        self.presigned_upload(vended, http, expires_secs)
+    }
+
+    /// A pre-signed create-only `PutObject` URL on `key`, signing `content-length`, the SHA-256 and
+    /// `if-none-match: *`, valid `expires_secs`.
+    pub(super) fn object_put_url(
+        &self,
+        vended: &VendedKey,
+        key: &Prefix,
+        size: u64,
+        checksum_sha256: &str,
+        expires_secs: u32,
+    ) -> Result<PartUrl, StorageError> {
+        if expires_secs > MAX_PART_URL_SECS {
+            return Err(StorageError::Signing {
+                reason: "a PUT URL is valid at most 15 minutes",
+            });
+        }
+        let full = self.in_bucket(key)?;
+        let mut http = self.public_request(Method::Put, full.as_str())?;
+        http.headers
+            .push(("content-length".to_owned(), size.to_string()));
+        http.headers.push((
+            "x-amz-checksum-sha256".to_owned(),
+            checksum_sha256.to_owned(),
+        ));
+        http.headers
+            .push(("if-none-match".to_owned(), "*".to_owned()));
+        self.presigned_upload(vended, http, expires_secs)
+    }
+
+    /// `http` pre-signed with `vended`, with the headers its sender must send.
+    fn presigned_upload(
+        &self,
+        vended: &VendedKey,
+        mut http: HttpRequest,
+        expires_secs: u32,
+    ) -> Result<PartUrl, StorageError> {
         let scope = Scope {
             region: self.region(),
             service: "s3",

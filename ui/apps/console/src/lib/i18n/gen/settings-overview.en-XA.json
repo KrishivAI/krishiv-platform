@@ -1,0 +1,34 @@
+{
+  "access": "[Åççéšš ·]",
+  "agentCompute": "[Çömpüté för ágéñtš ······]",
+  "agentComputeHelp": "[Üšéd whéñ áñ ágéñt háš ñöñé öf îtš öwñ. ··············]",
+  "asks": {
+    "one": "[{count} áškš för áççéšš ········]",
+    "other": "[{count} ášk för áççéšš ·······]"
+  },
+  "budgetUsed": "[{used} öf {amount} îñ {month} ··········]",
+  "change": "[Çháñgé ·]",
+  "changeAgentCompute": "[Çháñgé thé çömpüté för ágéñtš ··········]",
+  "changeCompute": "[Çháñgé thé défáült çömpüté ·········]",
+  "changeName": "[Çháñgé thé ñámé ····]",
+  "compute": "[Défáült çömpüté ····]",
+  "computeHelp": "[Üšéd whéñ á péršöñ háš ñöt çhöšéñ á çömpüté. ················]",
+  "computeNone": "[Ñöñé ·]",
+  "monthUsed": "[{used} îñ {month} ·····]",
+  "more": "[Möré šéttîñgš ····]",
+  "name": "[Ñámé ·]",
+  "nameTitle": "[Çháñgé thé ñámé ····]",
+  "notRead": "[Çöüld ñöt bé réád ·····]",
+  "organization": "[Örgáñîzátîöñ ···]",
+  "people": {
+    "one": "[{count} péršöñ ····]",
+    "other": "[{count} péöplé ····]"
+  },
+  "running": "[Rüññîñg ·]",
+  "save": "[Šávé ·]",
+  "systemAttention": "[Šöméthîñg ñéédš á löök ·······]",
+  "systemFailing": "[Šöméthîñg döéš ñöt wörk ········]",
+  "systemOk": "[Évérýthîñg wörkš ·····]",
+  "systemUnavailable": "[Îtš štáté îš ñöt kñöwñ ·······]",
+  "title": "[Šéttîñgš ··]"
+}
