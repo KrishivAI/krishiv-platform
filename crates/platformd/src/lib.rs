@@ -98,6 +98,7 @@ mod view_lineage;
 pub mod volume_access;
 pub mod volume_files;
 pub mod webhook_routes;
+pub mod webhook_secrets;
 pub mod webhook_sender;
 
 pub use cli::run;

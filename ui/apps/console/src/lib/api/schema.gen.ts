@@ -3847,7 +3847,7 @@ export interface paths {
     /** The webhooks of the workspace, by name. */
     get: operations["list_webhooks"];
     put?: never;
-    /** Adds a webhook. The signing secret is in this answer only. */
+    /** Adds a webhook. The signing secret is in this answer only. `503` while the install has no root key. */
     post: operations["create_webhook"];
     delete?: never;
     options?: never;
@@ -8895,6 +8895,8 @@ export interface components {
       client_ip?: string | null;
       /** @description The compute, when the action is one of a compute or ran on one. */
       compute_id?: string | null;
+      /** @description That compute's name now, a deleted one's too; null when there is none or the reader is not an admin. */
+      compute_name?: string | null;
       /** @description Other facts, by name. */
       details: unknown;
       /** @description The record's id (`aud_`). */
@@ -8938,12 +8940,12 @@ export interface components {
       id?: string | null;
       /** @description Its kind, such as `workspace`. */
       kind: string;
-      /** @description Its name at the time, when the record holds it. */
+      /** @description Its name at the time, when the record holds it; else, for an admin, the compute's name now, even if deleted. */
       name?: string | null;
     };
     /** @description Who acted, or for whom. */
     AuditParty: {
-      /** @description Its id (`usr_` or `sp_`). */
+      /** @description Its id (`usr_`, `sp_`, or `mcpc_` for a connected program). */
       id: string;
       /** @description `person`, `service` or `agent`. */
       kind?: string | null;
