@@ -32,6 +32,10 @@ pub(crate) const OWN_FOLDER: &str = "/run/krishiv";
 /// Whether user code may open internet sockets, as a label: `expose` reads it.
 pub(crate) const INET: &str = "krishiv.ai/inet";
 
+/// What the agent's first note says ([`AgentConfig::start_mark`]), as a label of the container: `output` looks for it.
+/// It is made anew for each container, and nothing in a sandbox can read the labels.
+pub(crate) const START_MARK: &str = "krishiv.ai/start-mark";
+
 /// The user and group of user code.
 const USER: SandboxUser = SandboxUser {
     uid: 10_001,
@@ -99,7 +103,10 @@ pub(crate) fn container(
     runtime: &Runtime,
     sized: bool,
     proxy: Option<IpAddr>,
+    start_mark: &str,
 ) -> ContainerSpec {
+    let mut labels = labels(spec);
+    labels.insert(START_MARK.to_owned(), start_mark.to_owned());
     let volumes = spec.mounts.iter().map(|mount| ContainerMount {
         kind: match &mount.source {
             MountSource::Path(path) => MountKind::Bind(path.clone()),
@@ -124,7 +131,7 @@ pub(crate) fn container(
             "run".to_owned(),
             config_file().display().to_string(),
         ],
-        labels: labels(spec),
+        labels,
         runtime: runtime.name.clone(),
         network: Some(name(spec.id)),
         host_names: spec
@@ -152,7 +159,15 @@ pub(crate) fn agent_config(
     identity: AgentIdentity,
     toward: IpAddr,
     proxied: bool,
+    start_mark: &str,
 ) -> Result<Vec<u8>, SandboxError> {
+    // The agent goes by the name alone, so one name for both would give a session's ingress the control channel.
+    if spec.ingress_from.is_some() && config.callers.data.as_ref() == Some(&config.callers.control)
+    {
+        return Err(invalid(
+            "the caller of a session's ports has the name of the caller that controls sandboxes",
+        ));
+    }
     let any = match toward {
         IpAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
         IpAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
@@ -185,11 +200,12 @@ pub(crate) fn agent_config(
             key: identity.key,
             client_ca: config.callers.ca.clone(),
             control: config.callers.control.clone(),
-            data: config
-                .callers
-                .data
-                .clone()
-                .filter(|_| spec.ingress_from.is_some()),
+            // Never both: a spec with an ingress role is a session, and `manager_files` is for tasks.
+            data: if spec.ingress_from.is_some() {
+                config.callers.data.clone()
+            } else {
+                spec.manager_files.then(|| config.callers.control.clone())
+            },
             local_callers: false,
         },
         identity_dir: own("identity"),
@@ -212,6 +228,7 @@ pub(crate) fn agent_config(
         cgroup: Some(PathBuf::from("/sys/fs/cgroup")),
         end_on_stdin: false,
         end_file: Some(end_file()),
+        start_mark: Some(start_mark.to_owned()),
     };
     agent
         .check()

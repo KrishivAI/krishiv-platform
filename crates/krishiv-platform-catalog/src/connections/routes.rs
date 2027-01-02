@@ -163,7 +163,7 @@ pub(crate) const WS_USER: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "workspace",
 };
-const USER: Credential = Credential::Needs {
+pub(crate) const USER: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "connection",
 };
@@ -262,6 +262,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     // The slots of a connection are served with the connections.
     entries.extend(crate::slots::routes::entries());
     entries.push(&crate::slots::script::CDC_SCRIPT);
+    entries.push(&super::test_route::TEST_CONNECTION);
+    entries.push(&super::rotate_route::ROTATE_CONNECTION);
     entries
 }
 
@@ -278,11 +280,11 @@ pub(crate) fn connection_of(text: &str) -> Result<Uuid, ApiError> {
         .map_err(|_| ApiError::not_found())
 }
 
-fn version_of(row: &ConnectionRow) -> Result<u64, ApiError> {
+pub(super) fn version_of(row: &ConnectionRow) -> Result<u64, ApiError> {
     u64::try_from(row.version).map_err(|_| internal("a stored version is negative".into()))
 }
 
-fn manifest_of(row: &ConnectionRow) -> Result<&'static Manifest, ApiError> {
+pub(super) fn manifest_of(row: &ConnectionRow) -> Result<&'static Manifest, ApiError> {
     Manifest::of(&row.kind)
         .ok_or_else(|| internal("a stored connection has a kind that is not known".into()))
 }
@@ -314,7 +316,7 @@ pub(crate) fn allowed(right: Right) -> Result<(), ApiError> {
 }
 
 /// The live secrets of these ids: the caller's right to `READ` each, and its full name.
-async fn secrets(
+pub(super) async fn secrets(
     tx: &mut TenantTx,
     tenant: Tenant,
     view: &dyn RightsView,
@@ -338,6 +340,19 @@ async fn secrets(
             Some((id, (view.secret(&secret.path), full)))
         })
         .collect())
+}
+
+/// Whether the caller may read every one of these secrets. One that is gone or in the trash is none they may read.
+pub(super) async fn reads_all(
+    tx: &mut TenantTx,
+    tenant: Tenant,
+    view: &dyn RightsView,
+    ids: &[Uuid],
+) -> Result<bool, ApiError> {
+    let known = secrets(tx, tenant, view, ids).await?;
+    Ok(ids
+        .iter()
+        .all(|id| matches!(known.get(id), Some((Right::Allowed, _)))))
 }
 
 /// The secret that a request names, when the caller may read it.
@@ -376,7 +391,7 @@ async fn named_secret(
 }
 
 /// Puts the secrets that a request names in their slots of `refs`, and empties the slots that it empties.
-async fn put_secrets(
+pub(super) async fn put_secrets(
     tx: &mut TenantTx,
     tenant: Tenant,
     view: &dyn RightsView,
@@ -451,7 +466,7 @@ async fn answered_one(
     shown.pop().ok_or_else(ApiError::not_found)
 }
 
-fn object<'a>(id: Option<&'a str>, name: Option<&'a str>) -> Object<'a> {
+pub(super) fn object<'a>(id: Option<&'a str>, name: Option<&'a str>) -> Object<'a> {
     Object {
         kind: ConnectionId::KIND.name,
         id,
@@ -674,7 +689,7 @@ impl Connections {
     }
 
     /// The connection, locked, for a caller who manages it, at the version that they name.
-    async fn locked(
+    pub(super) async fn locked(
         &self,
         tx: &mut TenantTx,
         asked: &Asked<'_>,
@@ -753,11 +768,10 @@ impl Connections {
                 .filter(|(slot, _)| !new.secrets.contains_key(slot.as_str()))
                 .map(|(_, id)| *id)
                 .collect();
-            let known = secrets(tx, asked.tenant(), view.as_ref(), &ids)
+            if !reads_all(tx, asked.tenant(), view.as_ref(), &ids)
                 .await
-                .map_err(HttpError)?;
-            let reads = |id| matches!(known.get(id), Some((Right::Allowed, _)));
-            if !ids.iter().all(reads) {
+                .map_err(HttpError)?
+            {
                 // One answer for a secret that is gone, hidden or not readable.
                 return Err(HttpError(ApiError::new(
                     ErrorCode::PermissionDenied,
@@ -898,6 +912,8 @@ where
         std::array::from_fn(|_| connections.clone());
     let router = crate::slots::routes::mount(router, connections)?;
     let router = crate::slots::script::mount(router, connections)?;
+    let router = super::test_route::mount(router, connections)?;
+    let router = super::rotate_route::mount(router, connections)?;
     router
         .mount(
             &LIST_CONNECTIONS,

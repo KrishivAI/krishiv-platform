@@ -10,8 +10,10 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use jiff::Timestamp;
-use krishiv_platform_api::sandboxes::RequestedBy;
-use krishiv_platform_sandbox_backend::{AllowedHost, Endpoint, Image, Isolation};
+use krishiv_platform_api::sandboxes::{HomePath, RequestedBy, SandboxKey};
+use krishiv_platform_sandbox_backend::{
+    AllowedHost, Endpoint, Image, Isolation, KeptOutput, OutputPiece,
+};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{Credential, FileName, PutIdentity, Sensitive, Status};
@@ -34,7 +36,7 @@ pub enum AgentError {
     Unavailable(String),
 }
 
-/// Opens control channels.
+/// Opens control channels, and takes files in and out over the data channel.
 pub trait Agents: Send + Sync + 'static {
     /// Connects to the agent of `sandbox` at `channel` and shows it `credential`. One try; the manager repeats it.
     fn connect<'a>(
@@ -43,6 +45,26 @@ pub trait Agents: Send + Sync + 'static {
         sandbox: SandboxId,
         credential: Credential,
     ) -> SeamFuture<'a, Box<dyn Agent>, AgentError>;
+
+    /// Writes one file into the home of `sandbox`, over the data channel at `channel`. A control connection was opened
+    /// before: the agent wants the credential of that one. One try; the same file may be written again.
+    fn put_file<'a>(
+        &'a self,
+        channel: &'a Endpoint,
+        sandbox: SandboxId,
+        path: &'a HomePath,
+        content: &'a [u8],
+    ) -> SeamFuture<'a, (), AgentError>;
+
+    /// Reads one file out of the home of `sandbox`; nothing when it is not there. One larger than `max_size` is an
+    /// error.
+    fn get_file<'a>(
+        &'a self,
+        channel: &'a Endpoint,
+        sandbox: SandboxId,
+        path: &'a HomePath,
+        max_size: u64,
+    ) -> SeamFuture<'a, Option<Vec<u8>>, AgentError>;
 }
 
 /// An open control channel.
@@ -81,6 +103,9 @@ pub struct IdentityFiles {
 
 /// Makes identity files.
 pub trait Identities: Send + Sync + 'static {
+    /// Whether the owner of `sandbox` may still run it. Asked before the owner's files go in.
+    fn check<'a>(&'a self, sandbox: &'a Row) -> SeamFuture<'a, (), IdentityError>;
+
     /// The files of `sandbox` for now. The owner's access is checked here, every time.
     ///
     /// An ingest gets `trust.pem` and an `endpoints.json` with an empty list at most. The manager gives it no files at
@@ -125,6 +150,49 @@ pub trait Settings: Send + Sync + 'static {
         workspace: WorkspaceId,
         requested_by: &'a RequestedBy,
     ) -> SeamFuture<'a, WorkspaceSettings, SettingsUnavailable>;
+}
+
+/// A task's file could not be kept.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[error("the file is not kept: {0}")]
+pub struct ResultsUnavailable(pub Cause);
+
+/// Keeps the files a task leaves.
+pub trait Results: Send + Sync + 'static {
+    /// Keeps `content` as `name` of the attempt that `requested_by` names. What is already kept under that name stays:
+    /// the manager may ask twice. A write it gave up on may still end later; the name is then not in
+    /// `SandboxView::results`, and only those are results.
+    fn keep<'a>(
+        &'a self,
+        sandbox: SandboxKey,
+        requested_by: &'a RequestedBy,
+        name: &'a FileName,
+        content: Vec<u8>,
+    ) -> SeamFuture<'a, (), ResultsUnavailable>;
+
+    /// How far the output of `sandbox` is kept in the log of the attempt that `requested_by` names.
+    fn output_end<'a>(
+        &'a self,
+        sandbox: SandboxKey,
+        requested_by: &'a RequestedBy,
+    ) -> SeamFuture<'a, KeptOutput, ResultsUnavailable>;
+
+    /// Keeps `piece`, the output after `from`, and says how far it is kept then. `None`, with nothing kept, when
+    /// the log does not end at `from` any more: [`Self::output_end`] says where it does.
+    /// A log that is deleted already takes nothing: it answers as a full one.
+    fn append_output<'a>(
+        &'a self,
+        sandbox: SandboxKey,
+        requested_by: &'a RequestedBy,
+        from: &'a KeptOutput,
+        piece: &'a OutputPiece,
+    ) -> SeamFuture<'a, Option<KeptOutput>, ResultsUnavailable>;
+}
+
+impl fmt::Debug for dyn Results {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Results")
+    }
 }
 
 impl fmt::Debug for dyn Agents {

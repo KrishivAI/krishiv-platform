@@ -71,9 +71,12 @@ impl ConnectionRights for ConnectionGrants {
             let full = read_workspace_in(tx, workspace_id, caller.principal_id).await?;
             let mut data = full.clone();
             data.subject.org_admin = false;
+            let mut roles = data.clone();
+            roles.rows.clear();
             Ok(Box::new(View {
                 full,
                 data,
+                roles,
                 workspace_id,
             }) as Box<dyn RightsView>)
         })
@@ -98,6 +101,8 @@ struct View {
     full: Read,
     /// The same without the organization admin role.
     data: Read,
+    /// The same without the grants either: what the public access check decides the operations route on.
+    roles: Read,
     workspace_id: Uuid,
 }
 
@@ -112,22 +117,9 @@ impl View {
             Outcome::Hidden | Outcome::Inactive(_) => Right::Hidden,
         }
     }
-}
 
-impl RightsView for View {
-    fn may_create(&self) -> bool {
-        self.right(&self.full, [], Verb::Create(Kind::Connection)) == Right::Allowed
-    }
-
-    fn connection(&self, id: Uuid, owner: Uuid, need: Need) -> Right {
-        let verb = match need {
-            Need::Use => Verb::Use,
-            Need::Manage => Verb::Manage,
-        };
-        self.right(&self.full, [node(id, owner)], verb)
-    }
-
-    fn secret(&self, path: &[Step]) -> Right {
+    /// A right to the secret at the end of the path, which the organization admin role does not give.
+    fn on_secret(&self, path: &[Step], verb: Verb) -> Right {
         let below: Option<Vec<Node>> = path
             .iter()
             .map(|step| {
@@ -140,9 +132,35 @@ impl RightsView for View {
             .collect();
         // A path that the access model cannot name, or an empty one, must not be decided on a node above the secret.
         match below {
-            Some(below) if !below.is_empty() => self.right(&self.data, below, Verb::Read),
+            Some(below) if !below.is_empty() => self.right(&self.data, below, verb),
             _ => Right::Hidden,
         }
+    }
+}
+
+impl RightsView for View {
+    fn may_create(&self) -> bool {
+        self.right(&self.full, [], Verb::Create(Kind::Connection)) == Right::Allowed
+    }
+
+    fn uses_workspace(&self) -> bool {
+        self.right(&self.roles, [], Verb::Use) == Right::Allowed
+    }
+
+    fn connection(&self, id: Uuid, owner: Uuid, need: Need) -> Right {
+        let verb = match need {
+            Need::Use => Verb::Use,
+            Need::Manage => Verb::Manage,
+        };
+        self.right(&self.full, [node(id, owner)], verb)
+    }
+
+    fn secret(&self, path: &[Step]) -> Right {
+        self.on_secret(path, Verb::Read)
+    }
+
+    fn may_rotate(&self, path: &[Step]) -> Right {
+        self.on_secret(path, Verb::Manage)
     }
 
     fn sees_catalog(&self, id: Uuid, owner: Uuid) -> bool {

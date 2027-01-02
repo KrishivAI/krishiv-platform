@@ -5,6 +5,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, Ipv4Addr};
+use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -14,7 +15,7 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_egress::wanted::{Applied, Policy, Wanted};
 use krishiv_platform_sandbox_backend::{
     AllowedHost, BootstrapCredential, Egress, EgressEnforcement, Image, InCellEndpoint,
-    IngressRole, InstallId, IpRange, Isolation, Mount, MountSource, ObservedState, Profile,
+    IngressRole, InstallId, IpRange, Isolation, Mount, MountSource, ObservedState, Output, Profile,
     SandboxBackend, SandboxError, SandboxSize, SandboxSpec, label,
 };
 use krishiv_platform_sandbox_docker::engine::{
@@ -51,6 +52,8 @@ struct State {
     /// Everything that was ever asked for, also when it is gone again.
     created: Vec<ContainerSpec>,
     uploads: BTreeMap<String, Vec<u8>>,
+    /// What the containers wrote, and when.
+    logs: BTreeMap<String, Vec<(Timestamp, String)>>,
     links: BTreeSet<String>,
     end_file: Option<Vec<u8>>,
     /// What a container prints that ends at once; `None` for one that stays.
@@ -377,6 +380,10 @@ impl Engine for Fake {
         Ok(found.map(copy_container).collect())
     }
 
+    async fn kill_container(&self, name: &str) -> Result<(), EngineError> {
+        self.change(name, |info| info.status = ContainerStatus::Exited)
+    }
+
     async fn remove_container(&self, name: &str) -> Result<(), EngineError> {
         if self.state().stuck {
             std::future::pending::<()>().await;
@@ -439,6 +446,23 @@ impl Engine for Fake {
             .state()
             .printed_by(name)
             .map_or_else(String::new, |(_, text)| text))
+    }
+
+    async fn log(
+        &self,
+        name: &str,
+        since: i32,
+        take: &mut (dyn FnMut(&[u8]) -> ControlFlow<()> + Send),
+    ) -> Result<(), EngineError> {
+        let log = self.state().logs.get(name).cloned().unwrap_or_default();
+        for (at, text) in log {
+            if at.as_second() >= i64::from(since)
+                && take(format!("{at:.9} {text}").as_bytes()).is_break()
+            {
+                break;
+            }
+        }
+        Ok(())
     }
 }
 
@@ -533,6 +557,7 @@ fn spec(config: &DockerConfig) -> SandboxSpec {
         egress: Egress::DenyAll,
         in_cell_endpoints: Vec::new(),
         ingress_from: Some(IngressRole::KernelRelay),
+        manager_files: false,
         bootstrap: BootstrapCredential::new("the-bootstrap-credential".to_owned()),
         idle_limit: Some(Duration::from_secs(3_600)),
         hard_limit_at: Timestamp::from_second(hard_limit).unwrap_or(Timestamp::MAX),
@@ -817,6 +842,64 @@ async fn a_link_in_the_image_under_a_mount_or_an_own_path_is_refused() {
     }
 }
 
+/// The manager reaches the data channel of a task whose files it moves, and of no other sandbox.
+#[tokio::test]
+async fn only_a_task_with_files_lets_the_manager_at_its_data_channel() {
+    let fake = engine();
+    let mut config = config();
+    let relay = "spiffe://install/relay";
+    config.callers.data = Some(relay.to_owned());
+    let backend = open(&fake, &config).await;
+    let manager = config.callers.control.clone();
+    for (manager_files, ingress_from, data) in [
+        (true, None, Some(manager)),
+        (false, None, None),
+        (
+            false,
+            Some(IngressRole::KernelRelay),
+            Some(relay.to_owned()),
+        ),
+    ] {
+        let mut spec = spec(&config);
+        spec.profile = if ingress_from.is_some() {
+            Profile::Session
+        } else {
+            Profile::Task
+        };
+        spec.command = ingress_from.is_none().then(|| vec!["true".to_owned()]);
+        spec.ingress_from = ingress_from;
+        spec.manager_files = manager_files;
+        backend.create(&spec).await.expect("a sandbox");
+        let name = format!("krishiv-sbx-{}", spec.id.as_uuid().simple());
+        let files = fake.state().uploads.get(&name).cloned().expect("an upload");
+        let files = String::from_utf8_lossy(&files).into_owned();
+        let shown = data.map_or("null".to_owned(), |data| format!("\"{data}\""));
+        assert!(
+            files.contains(&format!("\"data\":{shown}")),
+            "{manager_files}: {files}"
+        );
+    }
+}
+
+/// The agent tells callers apart by name, so an ingress with the manager's name would control the session.
+#[tokio::test]
+async fn a_session_whose_ingress_has_the_managers_name_is_refused() {
+    let fake = engine();
+    let mut config = config();
+    config.callers.data = Some(config.callers.control.clone());
+    let backend = open(&fake, &config).await;
+    let mut spec = spec(&config);
+    spec.profile = Profile::Session;
+    spec.command = None;
+    spec.ingress_from = Some(IngressRole::KernelRelay);
+    refused(
+        backend.create(&spec).await,
+        "has the name of the caller that controls sandboxes",
+    );
+    assert!(fake.is_empty(), "nothing is left");
+    assert!(fake.state().uploads.is_empty(), "no key was handed out");
+}
+
 #[tokio::test]
 async fn a_failed_create_leaves_nothing() {
     let fake = engine();
@@ -974,6 +1057,56 @@ async fn the_end_is_the_agents_record_before_the_engines_view() {
 }
 
 #[tokio::test]
+async fn the_output_goes_on_behind_its_place_and_is_complete_once_the_container_has_ended() {
+    let fake = engine();
+    let config = config();
+    let backend = open(&fake, &config).await;
+    let made = backend.create(&spec(&config)).await.expect("a sandbox");
+    let name = {
+        let state = fake.state();
+        state.containers.keys().next().cloned().expect("a name")
+    };
+    let print = |ms: i64, text: &str| {
+        let at = Timestamp::from_millisecond(1_800_000_000_000 + ms).expect("a time");
+        let line = (at, format!("{text}\n"));
+        let mut state = fake.state();
+        state.logs.entry(name.clone()).or_default().push(line);
+    };
+    let texts = |output: &Output| -> Vec<String> {
+        let lines = output.pieces.iter().flat_map(|piece| &piece.lines);
+        lines
+            .map(|line| String::from_utf8_lossy(&line.text).into_owned())
+            .collect()
+    };
+    let mark = {
+        let state = fake.state();
+        let found = state.containers.values().next().expect("a container");
+        found.info.labels["krishiv.ai/start-mark"].clone()
+    };
+    print(0, &format!("krishiv-sandboxd: started {mark}"));
+    print(1, "one");
+    print(2, "two");
+    let first = backend.output(&made, None).await.expect("output");
+    assert_eq!(texts(&first), ["one", "two"]);
+    assert!(!first.complete && first.pieces.iter().all(|piece| !piece.lost));
+    let place = first.pieces.last().map(|piece| piece.next.clone());
+
+    print(3, "three");
+    backend.halt(&made).await.expect("halted");
+    let rest = backend.output(&made, place.as_ref()).await.expect("output");
+    assert_eq!(texts(&rest), ["three"]);
+    assert!(rest.complete && rest.pieces.iter().all(|piece| !piece.lost));
+
+    fake.only(|info| info.status = ContainerStatus::Created);
+    let none = backend.output(&made, None).await.expect("output");
+    assert_eq!(none, Output::default());
+    backend.destroy(&made).await.expect("destroyed");
+    let gone = backend.output(&made, None).await;
+    assert!(matches!(gone, Err(SandboxError::NotFound)), "{gone:?}");
+    backend.halt(&made).await.expect("nothing is there");
+}
+
+#[tokio::test]
 async fn expose_needs_a_network_and_a_free_port() {
     let fake = engine();
     let config = config();
@@ -999,6 +1132,7 @@ async fn a_container_of_another_install_is_not_touched() {
     let spec = spec(&config);
     let made = backend.create(&spec).await.expect("a sandbox");
     for got in [
+        other.halt(&made).await,
         other.destroy(&made).await,
         other.destroy_id(spec.id).await,
         other.observe(&made).await.map(drop),

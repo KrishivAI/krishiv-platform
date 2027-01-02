@@ -69,6 +69,7 @@ impl StatementApi {
             schema: None,
             parameters: s.statement.parameters,
             may_write: false,
+            only_running: false,
         };
         go_on(self, &owner, outside, &row, run, self.clock.now()).await
     }

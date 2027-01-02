@@ -40,6 +40,7 @@ pub mod engine;
 mod gvisor;
 mod listeners;
 mod mounts;
+mod output;
 mod ports;
 mod proxy;
 mod reach;
@@ -58,7 +59,7 @@ use jiff::Timestamp;
 use krishiv_platform_backend_common::files;
 use krishiv_platform_sandbox_backend::{
     EgressEnforcement, End, Endpoint, Image, ImageKind, InstallId, Listed, Observed, ObservedState,
-    SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec, label,
+    Output, OutputPlace, SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec, label,
 };
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{PlatformId as _, SandboxId};
@@ -109,7 +110,8 @@ pub struct PinnedImage {
 pub struct Callers {
     /// The certificate authority of the callers, as PEM.
     pub ca: String,
-    /// The name in the certificate of the caller that controls sandboxes.
+    /// The name in the certificate of the caller that controls sandboxes. It also opens the data channel of a task
+    /// with [`SandboxSpec::manager_files`], and of no other sandbox.
     pub control: String,
     /// The name in the certificate of the caller that reaches the ports of a session, if there is one.
     pub data: Option<String>,
@@ -366,6 +368,20 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
         Ok(Endpoint::Tcp(SocketAddr::new(address, port)))
     }
 
+    async fn halt(&self, r: &SandboxRef) -> Result<(), SandboxError> {
+        let id = self.inner.id_of(r)?;
+        self.to_the_end(move |inner| async move {
+            let turn = inner.turn(id);
+            let _turn = turn.lock().await;
+            if inner.find(id).await?.is_none() {
+                return Ok(());
+            }
+            let killed = inner.engine.kill_container(&start::name(id)).await;
+            killed.map_err(|e| engine_error(&e))
+        })
+        .await
+    }
+
     async fn destroy(&self, r: &SandboxRef) -> Result<(), SandboxError> {
         let id = self.inner.id_of(r)?;
         self.destroy_id(id).await
@@ -387,6 +403,25 @@ impl<E: Engine> SandboxBackend for DockerSandboxes<E> {
 
     async fn list(&self, install: &InstallId) -> Result<Vec<Listed>, SandboxError> {
         self.inner.list(*install).await
+    }
+
+    async fn output(
+        &self,
+        r: &SandboxRef,
+        from: Option<&OutputPlace>,
+    ) -> Result<Output, SandboxError> {
+        let id = self.inner.id_of(r)?;
+        // Looked at before the log is read: a sandbox that ends in between may still print.
+        let found = self.inner.find(id).await?.ok_or(SandboxError::NotFound)?;
+        if found.status == ContainerStatus::Created {
+            return Ok(Output::default());
+        }
+        let mark = found.labels.get(start::START_MARK).map(String::as_str);
+        let (pieces, all) = output::read(&self.inner.engine, &start::name(id), mark, from).await?;
+        Ok(Output {
+            pieces,
+            complete: all && found.status == ContainerStatus::Exited,
+        })
     }
 }
 
@@ -553,7 +588,15 @@ impl<E: Engine> Inner<E> {
         };
         let identity = (self.config.keys)(spec.id)
             .map_err(|e| unavailable(format!("the agent's key is not made: {e}")))?;
-        let agent = start::agent_config(spec, &self.config, identity, gateway, proxy.is_some())?;
+        let start_mark = Uuid::new_v4().simple().to_string();
+        let agent = start::agent_config(
+            spec,
+            &self.config,
+            identity,
+            gateway,
+            proxy.is_some(),
+            &start_mark,
+        )?;
         let own = start::own_folder(&agent)
             .map_err(|e| unavailable(format!("the sandbox's folder is not packed: {e}")))?;
         self.engine
@@ -564,6 +607,7 @@ impl<E: Engine> Inner<E> {
                 &self.runtime,
                 self.disk.sized,
                 proxy,
+                &start_mark,
             ))
             .await
             .map_err(|e| engine_error(&e))?;

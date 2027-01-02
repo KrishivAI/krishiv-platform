@@ -21,7 +21,6 @@ use krishiv_platform_mcp::spool::Spool;
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::Work;
-use krishiv_platform_types::clock::Clock;
 use tokio::net::{TcpListener, UnixListener};
 
 use super::probe::Ready;
@@ -31,9 +30,10 @@ use crate::job_container::SandboxSlot;
 use crate::job_loops::JobLoops;
 use crate::programs_tls::ProgramsTls;
 use crate::root_key::RootKeys;
-use crate::sandbox_loop::SandboxSettings;
+use crate::sandbox_loop::Setup;
 use crate::view_lineage::ViewLineage;
 use crate::volume_files::VolumeCopies;
+use crate::webhook_sender::Sender;
 
 /// A process past its checks, with both addresses bound.
 pub struct Started {
@@ -58,6 +58,8 @@ pub struct Started {
     pub(super) authority: Option<Arc<InstallAuthority>>,
     /// The root keys of the install's secrets, whose rotations `run` keeps; `None` without a secrets store.
     pub(super) root_keys: Option<Arc<RootKeys>>,
+    /// Sends the events to the workspaces' webhooks; `None` without a secrets store.
+    pub(super) webhooks: Option<Sender>,
     /// The product events' queue and where `run` writes it; `None` without a place to write.
     pub(super) events: Option<(Arc<EventQueue>, Arc<dyn EventSink>)>,
     pub(super) engine: Arc<dyn StatementEngine>,
@@ -72,8 +74,8 @@ pub struct Started {
     /// Where the compute loop puts the signer for the public listener's compute token route, the MCP clients' token
     /// route and the notebook tickets.
     pub(super) signer: TokenSignerSlot,
-    /// The sandbox manager's settings and clock; `run` starts it only with an authority.
-    pub(super) sandbox_manager: Option<(SandboxSettings, Arc<dyn Clock>)>,
+    /// The sandbox manager's settings, clock and place for results; `run` starts it only with an authority.
+    pub(super) sandbox_manager: Option<Setup>,
     /// Where the started sandbox manager is put, for the job loops.
     pub(super) sandbox_slot: SandboxSlot,
     /// The compute loop's part of `[admission]`.
@@ -92,6 +94,8 @@ pub struct Started {
     pub(super) run_logs: RunLogs,
     /// The router table's streams, which end when the copy stops.
     pub(super) router_relay: Option<Arc<RouterRelay>>,
+    /// The data plane's claims of connection tasks, whose waits end when the copy stops.
+    pub(super) external: krishiv_platform_catalog::connections::external::External,
 }
 
 impl fmt::Debug for Started {

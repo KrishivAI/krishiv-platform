@@ -132,7 +132,7 @@ impl SqlTask<'_> {
         match log.beside(attempt.statements()).await {
             Stop::End(end, statement) => {
                 // Not longer than a part of the lease: the end is written while the attempt is still this copy's.
-                log.close(&end, self.timing.lease / 4).await;
+                log.close(&end, false, self.timing.lease / 4).await;
                 attempt.end(&end, statement.as_ref()).await
             }
             Stop::Left(left) => left,
@@ -328,6 +328,7 @@ impl Attempt<'_> {
                 query_id: Some(&statement.query_id),
                 sql: Some(sql),
                 error_class: None,
+                closing: false,
             };
             self.log.line(&line);
             let last = index + 1 == started.statements.len();

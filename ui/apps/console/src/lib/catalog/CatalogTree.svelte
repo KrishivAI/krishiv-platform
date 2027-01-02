@@ -8,6 +8,7 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { goto } from "$app/navigation";
+  import { resolve } from "$app/paths";
   import * as x from "#lib/i18n/gen/external.ts";
   import * as m from "#lib/i18n/gen/sql.ts";
   import type { IconName } from "#lib/ui/icons.ts";
@@ -33,20 +34,19 @@
     ws,
     onInsert,
     at,
-    kind,
+    files = false,
   }: {
     ws: string;
     onInsert?: (text: string) => void;
     /** Explorer only: the names of the page being shown, from the catalog down; none on the catalog list. */
     at?: readonly string[];
-    /** The kind in the page's address, for a table and a function of one name. */
-    kind?: string;
+    /** Explorer only: a volume leads to its files. */
+    files?: boolean;
   } = $props();
 
   const tree = setTree(new TreeState());
   $effect.pre(() => {
     tree.at = at;
-    tree.kind = kind;
   });
   const linked = $derived(at !== undefined);
   /** A row's names and page; nothing in the SQL editor. */
@@ -55,16 +55,35 @@
     linked
       ? {
           path,
-          href: addressOf(ws, ...path) + (o.kind === "function" ? "?kind=function" : ""),
+          href:
+            files && o.kind === "volume"
+              ? resolve("/(app)/w/[ws]/files/[...volume]", { ws, volume: path.map(encodeURIComponent).join("/") })
+              : addressOf(ws, ...path) + (o.kind === "function" ? "?kind=function" : ""),
           callable: o.kind === "function",
         }
       : {};
   const database = (...path: string[]) => (linked ? { path, href: addressOf(ws, "__database", ...path) } : {});
   let root = $state<HTMLUListElement>();
 
+  // The SQL page opens the way to the first tables by itself, once: the person's own data, not the samples.
+  let opened: string | undefined;
+  function openFirst(catalogs: CatalogSummary[]): void {
+    const first = catalogs.find((c) => c.kind !== "foreign" && c.name !== "samples");
+    if (linked || opened !== undefined || !first) return;
+    opened = first.id;
+    tree.expanded.add(`k:${first.id}`);
+  }
+  function openOnly(catalog: string, schemas: SchemaSummary[], more: boolean): void {
+    if (opened !== catalog) return;
+    opened = "";
+    const [only] = schemas;
+    if (only && schemas.length === 1 && !more) tree.expanded.add(`s:${only.id}`);
+  }
+
   /** Objects with columns open to them; other kinds are leaves. */
   const WITH_COLUMNS = new Set(["table", "view"]);
-  const objectIcon = (kind: string): IconName => (WITH_COLUMNS.has(kind) ? "table" : "file");
+  const objectIcon = (kind: string): IconName =>
+    WITH_COLUMNS.has(kind) ? "table" : kind === "volume" ? "folder" : "file";
 
   function visible(): HTMLElement[] {
     return root ? [...root.querySelectorAll<HTMLElement>('[role="treeitem"]')] : [];
@@ -130,7 +149,7 @@
       // eslint-disable-next-line svelte/no-navigation-without-resolve -- addressOf writes a resolved address
       else await goto(li.dataset.href, { reset: false });
     }
-    tree.active = key;
+    tree.active = tree.chosen = key;
     await tick();
     rowOf(key)?.focus();
   }
@@ -217,7 +236,7 @@
   {onclick}
   {onkeydown}
 >
-  <TreeLevel level={1} query={() => catalogsQuery(ws)} empty={m.treeNoCatalogs()}>
+  <TreeLevel level={1} query={() => catalogsQuery(ws)} empty={m.treeNoCatalogs()} onfirst={openFirst}>
     {#snippet item(cat: CatalogSummary)}
       <TreeRow
         key={`k:${cat.id}`}
@@ -234,7 +253,12 @@
             {#snippet item(sch: { id: string; name: string })}{@render foreignSchemaRow(cat, sch)}{/snippet}
           </TreeLevel>
         {:else}
-          <TreeLevel level={2} parent={`k:${cat.id}`} query={() => schemasQuery(ws, cat.id)}>
+          <TreeLevel
+            level={2}
+            parent={`k:${cat.id}`}
+            query={() => schemasQuery(ws, cat.id)}
+            onfirst={(items: SchemaSummary[], more) => openOnly(cat.id, items, more)}
+          >
             {#snippet item(sch: SchemaSummary)}{@render schemaRow(cat, sch)}{/snippet}
           </TreeLevel>
         {/if}

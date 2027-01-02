@@ -11,15 +11,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use krishiv_sandbox_protocol::{
     AgentConfig, Bytes, ChannelFrame, ControlReply, ControlRequest, Credential, DataReply,
-    DataRequest, End, Endpoint, Exec, IdentityFile, Landlock, Open, OpenData, PutIdentity, Refusal,
-    RefusalCode, SandboxCommand, SandboxLimits, Sensitive, Status, UserState, VERSION, decode,
-    encode,
+    DataRequest, End, Endpoint, Exec, IdentityFile, Landlock, Open, OpenData, PutFile, PutIdentity,
+    Refusal, RefusalCode, SandboxCommand, SandboxLimits, Sensitive, Status, UserState, VERSION,
+    decode, encode,
 };
 use tempfile::TempDir;
 
 pub(crate) const NAME: &str = "sbx_test";
 const BOOTSTRAP: &str = "bootstrap-credential";
-const CONTROL: &str = "control-credential";
+pub(crate) const CONTROL: &str = "control-credential";
 pub(crate) const PATIENCE: Duration = Duration::from_secs(30);
 /// Leaves a descriptor open for the program of its arguments, as some supervisors and CI runners do.
 pub(crate) const ONE_MORE_DESCRIPTOR: &str = r#"exec 9</dev/null; exec "$@""#;
@@ -77,6 +77,33 @@ impl Connection {
     pub(crate) fn send<F: ChannelFrame>(&mut self, frame: &F) {
         self.stream.write_all(&encode(frame).unwrap()).unwrap();
         self.stream.flush().unwrap();
+    }
+
+    /// Sends a file's frames, and answers what the agent says. One that refuses the file does so before it has all of
+    /// it and closes, so a write can fail while the refusal is there to read.
+    pub(crate) fn put(&mut self, file: PutFile, pieces: &[&[u8]]) -> Option<DataReply> {
+        let pieces = pieces
+            .iter()
+            .map(|piece| DataRequest::Chunk(Bytes(piece.to_vec())));
+        let frames = std::iter::once(DataRequest::Put(file))
+            .chain(pieces)
+            .chain([DataRequest::End]);
+        for frame in frames {
+            let sent = self.stream.write_all(&encode(&frame).unwrap());
+            match sent.and_then(|()| self.stream.flush()) {
+                Ok(()) => {}
+                Err(e)
+                    if matches!(
+                        e.kind(),
+                        std::io::ErrorKind::BrokenPipe | std::io::ErrorKind::ConnectionReset
+                    ) =>
+                {
+                    break;
+                }
+                Err(e) => panic!("not sent: {e}"),
+            }
+        }
+        self.next()
     }
 
     /// The next frame; `None` when the agent closed the connection.
@@ -243,6 +270,7 @@ impl Sandbox {
             cgroup: None,
             end_on_stdin: false,
             end_file: None,
+            start_mark: None,
         };
         change(&mut config);
         std::fs::write(at("agent.json"), serde_json::to_vec(&config).unwrap()).unwrap();
@@ -353,9 +381,14 @@ impl Connection {
     }
 
     pub(crate) fn open_data(&mut self) -> DataReply {
+        self.open_data_with(None)
+    }
+
+    pub(crate) fn open_data_with(&mut self, control: Option<&str>) -> DataReply {
         self.send(&DataRequest::Open(OpenData {
             version: VERSION,
             sandbox: NAME.to_owned(),
+            control: control.map(Sensitive::new),
         }));
         self.next().unwrap()
     }

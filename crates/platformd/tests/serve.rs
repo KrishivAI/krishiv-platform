@@ -2380,9 +2380,9 @@ async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() 
     use platformd::compute_loop::{Computes, LocalComputes};
     use platformd::compute_specs::MemberEngine;
 
-    /// The operations, the housekeeping, the relay, the computes, the copy worker, the router table and the job
-    /// scheduler's two.
-    const LISTENERS: usize = 8;
+    /// The operations, the housekeeping, the relay, the computes, the copy worker, the router table, the webhook
+    /// sender and the job scheduler's two.
+    const LISTENERS: usize = 9;
     /// What stays for the loops' transactions.
     const FREE: usize = 8;
 
@@ -2402,6 +2402,13 @@ async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() 
         domain: "krishiv.test".to_owned(),
         socket_uid: None,
     });
+    // The webhook sender runs with a root key.
+    let root_key = base.join("root.key");
+    krishiv_platform_secrets::file_root::create_root_key_file(&root_key)?;
+    config.root_key = Some(platformd::root_key::RootKeyFiles {
+        current: root_key,
+        old: Vec::new(),
+    });
     // No compute exists, so the engine is never started.
     config.computes = Some(Computes::Local(LocalComputes {
         engine: MemberEngine {
@@ -2412,6 +2419,7 @@ async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() 
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -3027,6 +3035,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -3167,6 +3176,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),

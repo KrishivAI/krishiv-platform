@@ -125,8 +125,11 @@
   const others = $derived((workspaces.data?.items ?? []).some((w) => w.name !== menuWs));
 
   const has = (id: string) => pages.some((e) => e.pages?.some((p) => p.id === id));
-  // How many requests wait for an answer, on the entry whose page lists them.
-  const asksWait = $derived(ws !== undefined && has("approvals") && !capsUnknown);
+  // How many requests wait for an answer, on the entry whose page lists them. The changes that agents ask for are among
+  // them for whoever may answer those.
+  const asksWait = $derived(
+    ws !== undefined && has("requests") && !capsUnknown && (caps.data?.menu.includes("approvals") ?? false),
+  );
   const waiting = createQuery(() => ({ ...waitingQuery(ws ?? ""), enabled: asksWait }));
   const live = getLive();
   $effect(() => (asksWait ? live?.watch([...PROPOSAL_EVENTS]) : undefined));

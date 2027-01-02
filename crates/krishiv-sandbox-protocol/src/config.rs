@@ -61,6 +61,17 @@ pub struct AgentConfig {
     /// or not at all. Its folder exists, and the user code must not be able to open it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end_file: Option<PathBuf>,
+    /// The agent's first note on its standard error is [`start_note`] of this, before it starts anything. A launcher
+    /// that reads the output from a log that drops its oldest part knows by it that nothing is missing in front. Nothing
+    /// that runs in the sandbox may learn it beforehand.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_mark: Option<String>,
+}
+
+/// The line, without its end, that an agent with [`AgentConfig::start_mark`] `mark` begins with.
+#[must_use]
+pub fn start_note(mark: &str) -> String {
+    format!("krishiv-sandboxd: started {mark}")
 }
 
 /// Where an agent listens.
@@ -94,7 +105,10 @@ pub enum Endpoint {
         client_ca: String,
         /// The URI name of the callers that may use the control channel.
         control: String,
-        /// The URI name of the callers that may use the data channel. Nobody may without one.
+        /// The URI name of the callers that may use the data channel. Nobody may without one. The same name as
+        /// `control` where the platform itself puts a task's files in: such a sandbox has no other caller, and that one
+        /// shows the control credential there too.
+        /// The agent does not know what the sandbox is for, so the backend refuses one name for both elsewhere.
         data: Option<String>,
         /// Whether a caller may connect from the agent's own address or a loopback one. User code in a sandbox can do
         /// only that, so a backend leaves it out; a test on one machine needs it.
@@ -168,9 +182,6 @@ pub enum ConfigError {
     /// A variable's name or value cannot be in an environment, or an argument holds a NUL.
     #[error("{0} holds a character it may not")]
     Character(&'static str),
-    /// Two values that have to differ are the same.
-    #[error("{0} and {1} are the same")]
-    Same(&'static str, &'static str),
     /// Two fields that exclude each other are both there.
     #[error("{0} and {1} exclude each other")]
     Both(&'static str, &'static str),
@@ -239,10 +250,6 @@ impl AgentConfig {
                 if data.as_deref() == Some("") {
                     return Err(ConfigError::Empty("endpoint.data"));
                 }
-                // One name for both would give one role both channels.
-                if data.as_ref() == Some(control) {
-                    return Err(ConfigError::Same("endpoint.control", "endpoint.data"));
-                }
             }
         }
         absolute("identity_dir", [&self.identity_dir])?;
@@ -253,6 +260,14 @@ impl AgentConfig {
         absolute("helper", [&self.helper])?;
         absolute("cgroup", &self.cgroup)?;
         absolute("end_file", &self.end_file)?;
+        if let Some(mark) = &self.start_mark {
+            if mark.is_empty() {
+                return Err(ConfigError::Empty("start_mark"));
+            }
+            if !mark.bytes().all(|byte| byte.is_ascii_alphanumeric()) {
+                return Err(ConfigError::Character("start_mark"));
+            }
+        }
         if self.end_on_stdin && self.end_file.is_some() {
             return Err(ConfigError::Both("end_on_stdin", "end_file"));
         }
@@ -368,6 +383,7 @@ mod tests {
             cgroup: None,
             end_on_stdin: false,
             end_file: None,
+            start_mark: Some("secretmark".into()),
         }
     }
 
@@ -451,15 +467,12 @@ mod tests {
     }
 
     #[test]
-    fn one_role_does_not_get_both_channels() {
+    fn one_name_can_have_both_channels() {
         let mut v = serde_json::to_value(over_tls()).unwrap();
         v["tls"]["data"] = v["tls"]["control"].clone();
         let mut c = config();
         c.endpoint = serde_json::from_value(v).unwrap();
-        assert_eq!(
-            c.check(),
-            Err(ConfigError::Same("endpoint.control", "endpoint.data"))
-        );
+        assert_eq!(c.check(), Ok(()));
     }
 
     #[test]
@@ -518,6 +531,14 @@ mod tests {
                 c.end_file = Some("/run/end".into());
             }),
             ConfigError::Both("end_on_stdin", "end_file")
+        );
+        assert_eq!(
+            check(|c| c.start_mark = Some(String::new())),
+            ConfigError::Empty("start_mark")
+        );
+        assert_eq!(
+            check(|c| c.start_mark = Some("a\nb".into())),
+            ConfigError::Character("start_mark")
         );
         assert_eq!(
             check(|c| drop(c.env.insert("A=B".into(), String::new()))),

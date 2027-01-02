@@ -5,15 +5,25 @@
 //!
 //! [`routes`] are the HTTP routes of the connections, [`binding`] says which of a connection's secrets a compute may
 //! receive, [`check`] says what each kind of connection takes,
-//! [`connectors`] shows that to clients, and [`store`] has the rows. Who may do what is not decided here:
+//! [`connectors`] shows that to clients, and [`store`] has the rows. [`test_route`] starts a test of a connection,
+//! which the data plane runs: [`tasks`] has the rows of its tasks, [`external`] the routes it takes them from, and
+//! [`verdict`] the words for what it found. [`rotate_route`] starts such a test with a new password, and [`rotation`]
+//! keeps the password when it passed. Who may do what is not decided here:
 //! [`ConnectionRights`] answers it, read in the same transaction as the rows, so a grant that is taken away meanwhile
 //! does not count.
 
 pub mod binding;
 pub mod check;
 pub mod connectors;
+pub mod external;
+mod object;
+pub mod rotate_route;
+pub mod rotation;
 pub mod routes;
 pub mod store;
+pub mod tasks;
+pub mod test_route;
+pub mod verdict;
 
 use std::pin::Pin;
 use std::sync::Arc;
@@ -57,11 +67,17 @@ pub enum Need {
 pub trait RightsView: Send + Sync {
     /// Whether the caller may make connections (`CREATE CONNECTION` on the workspace).
     fn may_create(&self) -> bool;
+    /// Whether the caller may read the workspace's operations: a member, or the holder of a role there, themselves or
+    /// through a team. Being an organization admin does not make them, nor does a grant of `USE` on the workspace.
+    fn uses_workspace(&self) -> bool;
     /// The caller's right to a connection.
     fn connection(&self, id: Uuid, owner: Uuid, need: Need) -> Right;
     /// The caller's right to `READ` the secret at the end of this path, which starts at its catalog. Being an
     /// organization admin gives none.
     fn secret(&self, path: &[Step]) -> Right;
+    /// The caller's right to give the secret at the end of this path a new value: `MANAGE`, or ownership. Being an
+    /// organization admin gives none.
+    fn may_rotate(&self, path: &[Step]) -> Right;
     /// Whether the caller sees a foreign catalog.
     fn sees_catalog(&self, id: Uuid, owner: Uuid) -> bool;
 }
@@ -104,6 +120,7 @@ pub trait ConnectionRights: Send + Sync {
 pub struct Connections {
     store: Store,
     rights: Arc<dyn ConnectionRights>,
+    secrets: Option<Arc<dyn rotation::RotatedSecrets>>,
 }
 
 impl std::fmt::Debug for Connections {
@@ -116,7 +133,18 @@ impl Connections {
     /// The connections in `store`; `rights` says who may do what with them.
     #[must_use]
     pub fn new(store: Store, rights: Arc<dyn ConnectionRights>) -> Self {
-        Self { store, rights }
+        Self {
+            store,
+            rights,
+            secrets: None,
+        }
+    }
+
+    /// The same with the secrets store, which keeps the new passwords. Without one no password is rotated here.
+    #[must_use]
+    pub fn with_secrets(mut self, secrets: Arc<dyn rotation::RotatedSecrets>) -> Self {
+        self.secrets = Some(secrets);
+        self
     }
 
     /// A transaction in the workspace, as the caller's organization.

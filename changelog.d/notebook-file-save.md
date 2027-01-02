@@ -1,0 +1,1 @@
+- Added: the notebook relay saves a notebook with `verb: write` on `POST /internal/v1/notebook-files:authorize` and `POST /internal/v1/notebook-files:commit`: only the person editing gets an upload URL, a save of a changed file is refused, and the save is recorded.

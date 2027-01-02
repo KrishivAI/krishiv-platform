@@ -540,3 +540,47 @@ async fn tokens_and_consents_end_unless_the_restore_keeps_them() -> TestResult {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn a_password_that_a_rotation_tried_goes_with_the_rotation() -> TestResult {
+    let db = TestDb::new().await?;
+    let mut admin = db.connect_admin().await?;
+    sqlx::query("SET session_replication_role = replica")
+        .execute(&mut admin)
+        .await?;
+    let of = |rest: &[(&'static str, &'static str)]| -> Vec<(&'static str, &'static str)> {
+        [("org_id", "$id"), ("workspace_id", "$id")]
+            .into_iter()
+            .chain(rest.iter().copied())
+            .collect()
+    };
+    let secret = of(&[
+        ("object_id", "$id"),
+        ("secret_kind", "'generic'"),
+        ("current_version", "4"),
+        ("created_by", "$id"),
+    ]);
+    seed(&mut admin, "secrets", &secret).await?;
+    for version in ["4", "5"] {
+        let row = of(&[
+            ("secret_id", "$id"),
+            ("version", version),
+            ("kind", "'generic'"),
+            ("org_key_version", "1"),
+            ("dk_nonce", "decode(repeat('00', 12), 'hex')"),
+            ("dk", "decode(repeat('00', 48), 'hex')"),
+            ("value_nonce", "decode(repeat('00', 12), 'hex')"),
+            ("ct", "decode(repeat('00', 32), 'hex')"),
+            ("created_by", "$id"),
+        ]);
+        seed(&mut admin, "secret_versions", &row).await?;
+    }
+    let mut owner = db.connect(Role::Owner).await?;
+    let changed = restore::begin(&mut owner, times()?).await?;
+    assert_eq!(rows(&changed, "secret_versions"), Some(1), "{changed:?}");
+    let left: Vec<i64> = sqlx::query_scalar("SELECT version FROM secret_versions")
+        .fetch_all(&mut admin)
+        .await?;
+    assert_eq!(left, [4], "the value in use stays");
+    Ok(())
+}

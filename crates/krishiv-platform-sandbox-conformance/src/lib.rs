@@ -8,6 +8,8 @@
 //!
 //! - [`lifecycle`]: create, the agent's credentials, list, expose, destroy.
 //! - [`commands`]: what a command gives back, its time limit, and what it can see of the credentials.
+//! - [`output`]: what a command prints, read while it runs and after its end.
+//! - [`halted`]: code that is ended without its agent leaves all it printed.
 //! - [`files`]: the file operations, and links that lead where user code may not go.
 //! - [`task_end`] and [`large_values`]: a task's end and its values, also when nobody watched.
 //! - [`deadline`]: the hard limit holds without `platformd`.
@@ -26,8 +28,8 @@ use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_sandbox_backend::{
-    End, Endpoint, InstallId, Isolation, Observed, ObservedState, Profile, SandboxBackend,
-    SandboxError, SandboxRef, SandboxSpec,
+    End, Endpoint, InstallId, Isolation, Observed, ObservedState, OutputPlace, Profile,
+    SandboxBackend, SandboxError, SandboxRef, SandboxSpec,
 };
 use krishiv_platform_types::{PlatformId, SandboxId};
 use krishiv_sandbox_protocol::{
@@ -58,7 +60,7 @@ impl<T: AsyncRead + AsyncWrite + Send + Unpin> Stream for T {}
 pub enum Caller {
     /// The caller of the control channel.
     Control,
-    /// The caller of the data channel.
+    /// The caller of the data channel, but for a task with [`SandboxSpec::manager_files`]: that is [`Self::Control`].
     Data,
 }
 
@@ -142,6 +144,7 @@ fn task<H: Harness>(h: &H, script: &str) -> SandboxSpec {
         profile: Profile::Task,
         command: Some(["sh", "-c", script].map(str::to_owned).to_vec()),
         ingress_from: None,
+        manager_files: false,
         ..h.spec()
     }
 }
@@ -401,8 +404,8 @@ async fn commands_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Confor
     Ok(())
 }
 
-/// Files go in, come back and are listed; a size limit, a relative path and a link that leads where user code may
-/// not go are refused.
+/// Files go in, come back and are listed, also by a path in the home; a size limit, a path that climbs out of the home
+/// and a link that leads where user code may not go are refused.
 ///
 /// # Errors
 ///
@@ -437,6 +440,13 @@ async fn files_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforman
         Err(refusal) => format!("the agent refused: {refusal:?}"),
     })?;
 
+    let step = "get a file by its path in the home";
+    let back = agent.get(step, "data", size).await?;
+    check(step, back.as_ref() == Ok(&content), || match back {
+        Ok(other) => format!("{} other bytes came back", other.len()),
+        Err(refusal) => format!("the agent refused: {refusal:?}"),
+    })?;
+
     for (step, path, max_size, code) in [
         (
             "get a file over the limit",
@@ -444,7 +454,12 @@ async fn files_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Conforman
             size - 1,
             RefusalCode::TooLarge,
         ),
-        ("get a relative path", "data", size, RefusalCode::Invalid),
+        (
+            "get a path that climbs",
+            "../data",
+            size,
+            RefusalCode::Invalid,
+        ),
     ] {
         let answer = agent.get(step, path, max_size).await?;
         check(step, answer.as_ref().is_err_and(|r| r.code == code), || {
@@ -536,6 +551,147 @@ async fn task_end_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), Confor
         observed.end == Some(End::Exited(7)) && observed.finished_at.is_some(),
         || format!("the backend does not say how the command ended: {observed:?}"),
     )
+}
+
+/// What a command prints is read in order while it runs and after its end, each line once, and it is complete once the
+/// agent is gone.
+///
+/// # Errors
+///
+/// [`ConformanceFailure`]: the first step that went wrong.
+pub async fn output<H: Harness>(h: &H) -> Result<(), ConformanceFailure> {
+    let mut spec = task(
+        h,
+        "echo one; echo two >&2; until [ -e \"$HOME/go-on\" ]; do sleep 0.1; done; echo; printf 'last'; exit 7",
+    );
+    // The case tells the command to go on with a file.
+    spec.manager_files = true;
+    let result = output_of(h, &spec).await;
+    cleaned(h, &[spec.id], result).await
+}
+
+async fn output_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), ConformanceFailure> {
+    let backend = call("open", h.open().await)?;
+    let r = call("create", backend.create(spec).await)?;
+    let agent = Agent::new(h, &r.channel, spec);
+    let control = agent.claim("claim").await?;
+    drop(control);
+
+    let mut read = Read::default();
+    let until = Instant::now() + LIMIT;
+    while read.lines.len() < 2 && Instant::now() < until {
+        read.more("output while it runs", &backend, &r).await?;
+        sleep(PAUSE).await;
+    }
+    let mut both = read.lines.clone();
+    both.sort();
+    check(
+        "output while it runs",
+        both == ["one", "two"] && !read.complete,
+        || format!("the backend gave {read:?}"),
+    )?;
+    drop(backend);
+
+    let step = "let the task go on";
+    // The manager may only move files of the home, and a name without `/` in front is one.
+    let reply = agent.put(step, "go-on", b"").await?;
+    check(step, matches!(reply, DataReply::Done), || {
+        format!("the agent answered {reply:?}")
+    })?;
+    ended("end of the task", &agent).await?;
+    let mut control = agent.control("connect after the end").await?;
+    control
+        .control(ControlRequest::Stop(Stop { grace_ms: 1_000 }))
+        .await?;
+    let backend = call("open again", h.open().await)?;
+    let until = Instant::now() + LIMIT;
+    while !read.complete && Instant::now() < until {
+        read.more("output after the end", &backend, &r).await?;
+        sleep(PAUSE).await;
+    }
+    check(
+        "output after the end",
+        read.complete && read.lines.get(2..) == Some(&[String::new(), "last".to_owned()]),
+        || format!("the backend gave {read:?}"),
+    )?;
+    call("destroy", backend.destroy(&r).await)?;
+    let gone = backend.output(&r, read.place.as_ref()).await;
+    check(
+        "output after destroy",
+        matches!(gone, Err(SandboxError::NotFound)),
+        || format!("the backend answered {gone:?}"),
+    )
+}
+
+/// A sandbox that is halted runs no more, and what its code printed is read to its last byte until it is destroyed.
+///
+/// # Errors
+///
+/// [`ConformanceFailure`]: the first step that went wrong.
+pub async fn halted<H: Harness>(h: &H) -> Result<(), ConformanceFailure> {
+    let spec = task(h, "printf 'one\\nlast'; sleep 600");
+    let result = halted_of(h, &spec).await;
+    cleaned(h, &[spec.id], result).await
+}
+
+async fn halted_of<H: Harness>(h: &H, spec: &SandboxSpec) -> Result<(), ConformanceFailure> {
+    let backend = call("open", h.open().await)?;
+    let r = call("create", backend.create(spec).await)?;
+    let agent = Agent::new(h, &r.channel, spec);
+    drop(agent.claim("claim").await?);
+
+    let mut read = Read::default();
+    let until = Instant::now() + LIMIT;
+    while read.lines.is_empty() && Instant::now() < until {
+        read.more("output while it runs", &backend, &r).await?;
+        sleep(PAUSE).await;
+    }
+    // The line without an end was written together with the first one.
+    call("halt", backend.halt(&r).await)?;
+    call("halt again", backend.halt(&r).await)?;
+    wait_for("observe after halt", &backend, &r, ObservedState::Ended).await?;
+    let until = Instant::now() + LIMIT;
+    while !read.complete && Instant::now() < until {
+        read.more("output after halt", &backend, &r).await?;
+        sleep(PAUSE).await;
+    }
+    check(
+        "output after halt",
+        read.complete && read.lines == ["one", "last"],
+        || format!("the backend gave {read:?}"),
+    )?;
+    call("destroy", backend.destroy(&r).await)?;
+    call("halt after destroy", backend.halt(&r).await)
+}
+
+/// The output read so far.
+#[derive(Debug, Default)]
+struct Read {
+    lines: Vec<String>,
+    place: Option<OutputPlace>,
+    complete: bool,
+}
+
+impl Read {
+    async fn more<B: SandboxBackend>(
+        &mut self,
+        step: &'static str,
+        backend: &B,
+        r: &SandboxRef,
+    ) -> Result<(), ConformanceFailure> {
+        let output = call(step, backend.output(r, self.place.as_ref()).await)?;
+        self.complete = output.complete;
+        for piece in output.pieces {
+            check(step, !piece.lost, || "the backend lost output".to_owned())?;
+            let lines = piece.lines.iter();
+            let lines = lines.map(|line| String::from_utf8_lossy(&line.text).into_owned());
+            // The agent's own notes go to the same stream.
+            self.lines
+                .extend(lines.filter(|line| !line.starts_with("krishiv-sandboxd: ")));
+            self.place = Some(piece.next);
+        }
+        Ok(())
+    }
 }
 
 /// Values over the protocol's limit are refused, not cut.

@@ -4,9 +4,8 @@ description: "Receive a workspace's events over HTTPS: the request, the signatur
 
 # Webhooks
 
-> **Draft.** The `platformd` server does not send webhooks yet. It has no store for signing secrets, so a request to
-> create a webhook answers `503`, and it does not run the sender. This page describes how webhooks are built to work
-> once both are in place.
+Webhooks need the install's [root key](../reference/install.md#the-root-key), which encrypts their signing secrets.
+Without one, a request to create a webhook answers `503`.
 
 A webhook tells your service that something happened in a workspace. You give it an `https` address and a list of
 event types, and the server sends one `POST` for each event of those types.
@@ -35,14 +34,16 @@ The routes are under `/api/v1/w/{ws}/webhooks`. Each one needs `manage` on the w
 
 - `name` is 1 to 63 letters, digits, `-` and `_`, beginning with a letter.
 - `url` is at most 2048 characters, uses `https` and has no user name or password in it. The server refuses an address
-  that its outbound network policy does not allow. `http` works only for a host that the policy names.
+  that its outbound network policy does not allow, when you save it and again at each delivery. `http` works only for
+  a host that the policy names.
 - `events` holds 1 to 100 event types. A type is matched exactly. There are no wildcards, and a type that no part of the
   server produces is accepted and never arrives.
 
 The answer to the create request holds `signing_secret`, which starts with `whsec_`. **It is shown only this once.**
 Store it where your receiver can read it.
 
-A new webhook is sent only the events that happen after it is created.
+A new webhook is sent only the events that happen after it is created. An event of a change that began before that and
+finished after it is not sent.
 
 A change or a delete needs `If-Match` with the webhook's version, which is also in the `ETag` of an answer.
 
@@ -139,7 +140,9 @@ rejecting replayed requests; change it to suit your service.
 A webhook gets one event at a time, in the order the events were recorded. While one event is being retried, the later
 ones wait.
 
-The same event can arrive more than once. Use `Krishiv-Event-Id` to ignore repeats.
+The same event can arrive more than once, for example when you change the webhook while it is being sent, or when
+another copy of the server takes over the sending. In that second case a repeat can also arrive after newer events. Use
+`Krishiv-Event-Id` to ignore repeats.
 
 After a failure, the server waits 10 seconds, then 30 seconds, 1 minute, 5 minutes, 15 minutes, 30 minutes and 1 hour.
 Every wait after that is 1 hour. Retries go on for 24 hours from the first failure since the last success, with a last

@@ -103,13 +103,15 @@
   const seenNow = (el: HTMLElement) => el.scrollIntoView({ block: "center" });
 
   let done = $state("");
-  // A change of the members touches the team (its count), the member list and a person's row (their teams). The
-  // team is the mutation's own, not the page's: the page may show another team by the time it settles.
+  // A change of the members touches the team (its count), the member list and a person's row (their teams), and
+  // what a service account can use through it. The team is the mutation's own, not the page's: the page may show
+  // another team by the time it settles.
   const refreshAfterMembers = (team: string) =>
     Promise.all([
       client.invalidateQueries({ queryKey: keys.teamAll() }),
       client.invalidateQueries({ queryKey: keys.teamMembers(team) }),
       client.invalidateQueries({ queryKey: keys.personAll() }),
+      client.invalidateQueries({ queryKey: keys.servicePrincipalAll() }),
     ]);
 
   // Rename: the name only, based on the version read when the form opened (`base`). A 412 reads the team again,
@@ -236,6 +238,7 @@
         client.invalidateQueries({ queryKey: keys.teams() }),
         client.invalidateQueries({ queryKey: keys.team(team.id) }),
         client.invalidateQueries({ queryKey: keys.personAll() }),
+        client.invalidateQueries({ queryKey: keys.servicePrincipalAll() }),
       ]),
   }));
 

@@ -317,6 +317,7 @@ class AuditEntry(TypedDict):
     client: NotRequired[Union[str, None]]
     client_ip: NotRequired[Union[str, None]]
     compute_id: NotRequired[Union[str, None]]
+    compute_name: NotRequired[Union[str, None]]
     details: Required[Any]
     id: Required[str]
     object: NotRequired[Union["AuditObject", None]]
@@ -1087,6 +1088,26 @@ class ComputePrincipal(TypedDict):
     id: Required[str]
     kind: Required[str]
     name: Required[str]
+
+
+class ComputeQuery(TypedDict):
+    """A query running or queued on a compute."""
+
+    id: Required[str]
+    principal: Required["SessionPrincipal"]
+    session_id: Required[str]
+    started_at: NotRequired[Union[str, None]]
+    state: Required[str]
+    statement_class: NotRequired[Union[str, None]]
+    submitted_at: NotRequired[Union[str, None]]
+    text: NotRequired[Union[str, None]]
+
+
+class ComputeQueryList(TypedDict):
+    """A page of a compute's running and queued queries, the oldest first."""
+
+    items: Required[list["ComputeQuery"]]
+    next_page_token: NotRequired[Union[str, None]]
 
 
 class ComputeResize(TypedDict):
@@ -2206,6 +2227,7 @@ class Job(TypedDict):
     current_version: Required[int]
     definition: Required[dict[str, Any]]
     id: Required[str]
+    last_ended_run: NotRequired[Union["RunBrief", None]]
     managed_by: Required[str]
     name: Required[str]
     next_run_at: NotRequired[Union[str, None]]
@@ -3972,6 +3994,18 @@ class Roles(TypedDict):
     roles: Required[list[Literal["viewer", "operator", "admin", "org_admin"]]]
 
 
+class RotateConnection(TypedDict):
+    """The new password."""
+
+    value: Required["Secret"]
+
+
+class RotationStarted(Operation):
+    """A rotation that began."""
+
+    shared_with: Required[list[str]]
+
+
 class RuleCoverage(TypedDict):
     """How many failures the rules explained, by week."""
 
@@ -4006,8 +4040,9 @@ class Run(TypedDict):
 
 
 class RunBrief(TypedDict):
-    """A run in [`Job::recent_runs`]."""
+    """A run in [`Job::recent_runs`] and [`Job::last_ended_run`]."""
 
+    ended_at: NotRequired[Union[str, None]]
     id: Required[str]
     queued_at: Required[str]
     state: Required[str]
@@ -4016,9 +4051,11 @@ class RunBrief(TypedDict):
 class RunDashboard(TypedDict):
     """`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller."""
 
+    only_running: NotRequired[bool]
     panels: NotRequired[Union[list[str], None]]
     time_range: NotRequired[Union[str, None]]
     variables: NotRequired[dict[str, str]]
+    version: NotRequired[Union[int, None]]
 
 
 class RunEvent(TypedDict):
@@ -4055,6 +4092,7 @@ class RunRequest(TypedDict):
     parameters: NotRequired[Union[dict[str, Any], None]]
     positional_parameters: NotRequired[Union[list[Any], None]]
     query_tag: NotRequired[Union[str, None]]
+    read_only: NotRequired[bool]
     schema: NotRequired[Union[str, None]]
     text: Required[str]
     wait_timeout: NotRequired[Union[int, None]]
@@ -4181,6 +4219,52 @@ class SearchAnswer(TypedDict):
 
     items: Required[list["LookupItem"]]
     more: Required[bool]
+
+
+class SecretCreate(TypedDict):
+    """`POST /secrets` body: a new secret and its first value. The console and the CLI send it; SQL from a console
+    cell is refused, as the value would sit in the query history."""
+
+    comment: NotRequired[Union[str, None]]
+    host: NotRequired[Union[str, None]]
+    kind: NotRequired[Literal["generic", "git_credential"]]
+    name: Required[str]
+    schema_id: Required[str]
+    value: Required["Secret"]
+
+
+class SecretItem(TypedDict):
+    """`GET /secrets` item and the answer of the writes: a secret's facts, **never its value**."""
+
+    comment: NotRequired[Union[str, None]]
+    created_at: Required[str]
+    current_version: Required[int]
+    full_name: Required[str]
+    host: NotRequired[Union[str, None]]
+    id: Required[str]
+    kind: Required["SecretKind"]
+    name: Required[str]
+    owner: Required[str]
+    rotated_at: NotRequired[Union[str, None]]
+    schema_id: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
+class SecretPatch(TypedDict):
+    """`PATCH /secrets/{id}` body: a JSON merge patch of the comment only; takes `If-Match`. The kind and the host are
+    never changed here: read the body with [`SecretPatch::read`], which refuses them with
+    [`SECRET_BINDING_FIXED`] before any other field."""
+
+    comment: NotRequired[Union[str, None]]
+
+
+class SecretRotate(TypedDict):
+    """`POST /secrets/{id}:rotate` body: a new value, and with it, only here, a new kind or host."""
+
+    host: NotRequired[Union[str, None]]
+    kind: NotRequired[Union[Literal["generic", "git_credential"], None]]
+    value: Required["Secret"]
 
 
 class ServicePrincipal(TypedDict):
@@ -4614,6 +4698,13 @@ class TeamRef(TypedDict):
 
     id: Required["TeamId"]
     name: Required[str]
+
+
+class TestConnection(TypedDict):
+    """What to test in place of what is saved. Nothing of it is saved."""
+
+    options: NotRequired[Union["ConnectionOptions", None]]
+    secret_refs: NotRequired[Union[dict[str, Union[str, None]], None]]
 
 
 class Token(TypedDict):
@@ -5264,6 +5355,8 @@ SecondStepKind: TypeAlias = Union[Literal["totp", "passkey"], str]
 
 Secret: TypeAlias = str
 
+SecretKind: TypeAlias = Union[Literal["generic", "git_credential"], str]
+
 SecurableKind: TypeAlias = Union[Literal["catalog", "schema", "table", "view", "metric_view", "materialized_view", "streaming_table", "function", "volume", "registered_model", "index", "model", "mcp_service", "space", "secret"], str]
 
 ServicePrincipalId: TypeAlias = str
@@ -5460,6 +5553,8 @@ __all__ = [
     "ComputePolicyList",
     "ComputePolicyPatch",
     "ComputePrincipal",
+    "ComputeQuery",
+    "ComputeQueryList",
     "ComputeResize",
     "ComputeSession",
     "ComputeSessionList",
@@ -5854,6 +5949,8 @@ __all__ = [
     "Role",
     "RoleBinding",
     "Roles",
+    "RotateConnection",
+    "RotationStarted",
     "RuleCoverage",
     "Run",
     "RunBrief",
@@ -5877,6 +5974,11 @@ __all__ = [
     "SearchAnswer",
     "SecondStepKind",
     "Secret",
+    "SecretCreate",
+    "SecretItem",
+    "SecretKind",
+    "SecretPatch",
+    "SecretRotate",
     "SecurableKind",
     "ServicePrincipal",
     "ServicePrincipalId",
@@ -5941,6 +6043,7 @@ __all__ = [
     "Team",
     "TeamId",
     "TeamRef",
+    "TestConnection",
     "Theme",
     "TicketRight",
     "TlsRoot",
@@ -6028,6 +6131,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
     "backfill_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:backfill"),
     "cancel_backfill": ("POST", "/api/v1/w/{ws}/backfills/{backfill}:cancel"),
+    "cancel_compute_query": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel"),
@@ -6069,6 +6173,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_result_share": ("POST", "/api/v1/w/{ws}/result-shares"),
     "create_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries"),
     "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
+    "create_secret": ("POST", "/api/v1/w/{ws}/secrets"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_statement_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/statement-tokens"),
@@ -6263,6 +6368,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_events": ("GET", "/api/v1/w/{ws}/computes/{compute}/events"),
     "list_compute_policies": ("GET", "/api/v1/w/{ws}/compute-policies"),
     "list_compute_policy_compliance": ("GET", "/api/v1/w/{ws}/compute-policies/compliance"),
+    "list_compute_queries": ("GET", "/api/v1/w/{ws}/computes/{compute}/queries"),
     "list_compute_report_tokens": ("GET", "/api/v1/w/{ws}/computes/{compute}/report-tokens"),
     "list_compute_sessions": ("GET", "/api/v1/w/{ws}/computes/{compute}/sessions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
@@ -6312,6 +6418,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_saved_queries": ("GET", "/api/v1/w/{ws}/saved-queries"),
     "list_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions"),
     "list_schemas": ("GET", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
+    "list_secrets": ("GET", "/api/v1/w/{ws}/secrets"),
     "list_service_principals": ("GET", "/api/v1/org/service-principals"),
     "list_service_tokens": ("GET", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "list_shared": ("GET", "/api/v1/w/{ws}/shared"),
@@ -6337,6 +6444,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
     "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
+    "patch_secret": ("PATCH", "/api/v1/w/{ws}/secrets/{id}"),
     "pause_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:pause"),
     "pause_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:pause"),
     "plan_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan"),
@@ -6386,6 +6494,8 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_compute_report_token": ("DELETE", "/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
+    "rotate_connection": ("POST", "/api/v1/w/{ws}/connections/{con}:rotate"),
+    "rotate_secret": ("POST", "/api/v1/w/{ws}/secrets/{id}:rotate"),
     "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
     "run_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:run"),
@@ -6424,6 +6534,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "stop_sandbox": ("POST", "/api/v1/w/{ws}/sandboxes/{sandbox}:stop"),
     "suspend_agent": ("POST", "/api/v1/org/agents/{agent}:suspend"),
     "switch_notebook_compute": ("PATCH", "/api/v1/w/{ws}/notebook-sessions/{session}"),
+    "test_connection": ("POST", "/api/v1/w/{ws}/connections/{con}:test"),
     "test_network_allowlist": ("POST", "/api/v1/w/{ws}/network/allowlist:test"),
     "test_oidc_provider": ("POST", "/api/v1/org/oidc-providers/{provider}:test"),
     "test_org_mail": ("POST", "/api/v1/org/mail:test"),

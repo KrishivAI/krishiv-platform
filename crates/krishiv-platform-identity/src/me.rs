@@ -499,6 +499,7 @@ pub static PASSWORD_CHANGE: RouteEntry = RouteEntry::new(
     Audit::Action("credential.update"),
 )
 .phase(1)
+.secret_request()
 .doc(Doc {
     operation_id: "change_my_password",
     summary: "Changes the caller's password and ends their other sessions; a wrong `current` is \
@@ -624,6 +625,7 @@ pub static TOTP_ADD_FINISH: RouteEntry = RouteEntry::new(
 )
 .phase(1)
 .enrol()
+.secret_request()
 .doc(Doc {
     operation_id: "add_totp_finish",
     summary: "Confirms the app with one code; a restricted session becomes full.",
