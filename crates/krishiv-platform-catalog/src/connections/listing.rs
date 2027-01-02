@@ -554,13 +554,15 @@ impl Listings {
             .map_err(db_failed)?
             .ok_or_else(|| gone("The catalog's connection is gone."))?;
         let key = (tenant.org_id, tenant.workspace_id, catalog);
-        let here = self.kept().get(&key).and_then(|k| {
-            (k.generation == generation
-                && k.connection_version == row.version
-                && k.since.elapsed() < KEPT_FOR)
-                .then(|| Arc::clone(&k.listing))
-        });
-        if let Some(listing) = here {
+        let here = || {
+            self.kept().get(&key).and_then(|k| {
+                (k.generation == generation
+                    && k.connection_version == row.version
+                    && k.since.elapsed() < KEPT_FOR)
+                    .then(|| Arc::clone(&k.listing))
+            })
+        };
+        if let Some(listing) = here() {
             return Ok(Asked::Here(listing));
         }
         let manifest = Manifest::of(&row.kind)
@@ -614,6 +616,11 @@ impl Listings {
             .await
             .map_err(db_failed)?;
         if open.is_none() {
+            // One that was open may have ended since the first look. What it read is kept before it ends, so it is
+            // here by now.
+            if let Some(listing) = here() {
+                return Ok(Asked::Here(listing));
+            }
             may_begin(&mut tx, tenant, connection).await?;
             tasks::insert(&mut tx, tenant, &task)
                 .await

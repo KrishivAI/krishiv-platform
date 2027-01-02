@@ -88,6 +88,25 @@ impl Bench {
         let count = "SELECT count(*) FROM connection_tasks WHERE kind = 'listing'";
         Ok(sqlx::query_scalar(count).fetch_one(&mut admin).await?)
     }
+
+    /// Makes `count` listings in `state` like the catalog's first, each of a generation of its own.
+    async fn more_listings(&self, catalog: Uuid, state: &str, count: i32) -> TestResult {
+        let mut admin = self.w.db.connect_admin().await?;
+        let more = "INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, \
+                    secret_id, secret_version, connection_version, state, deadline, ended_at, created_by, \
+                    catalog_id, generation) \
+                    SELECT t.org_id, t.workspace_id, gen_random_uuid(), t.connection_id, t.kind, t.options, t.slot, \
+                    t.secret_id, t.secret_version, t.connection_version, $2, now() + interval '10 seconds', \
+                    CASE WHEN $2 = 'done' THEN now() END, t.created_by, t.catalog_id, 100 + n \
+                    FROM connection_tasks t, generate_series(1, $3) n WHERE t.catalog_id = $1 AND t.generation = 1";
+        sqlx::query(more)
+            .bind(catalog)
+            .bind(state)
+            .bind(count)
+            .execute(&mut admin)
+            .await?;
+        Ok(())
+    }
 }
 
 #[tokio::test]
@@ -277,21 +296,8 @@ async fn a_connection_and_a_workspace_have_so_many_listings() -> TestResult {
     assert_eq!(read?.status, 200);
 
     // Four that wait over the connection, each of a generation of its own.
-    let mut admin = b.w.db.connect_admin().await?;
-    let more = "INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, \
-                secret_id, secret_version, connection_version, state, deadline, ended_at, created_by, \
-                catalog_id, generation) \
-                SELECT t.org_id, t.workspace_id, gen_random_uuid(), t.connection_id, t.kind, t.options, t.slot, \
-                t.secret_id, t.secret_version, t.connection_version, $2, now() + interval '10 seconds', \
-                CASE WHEN $2 = 'done' THEN now() END, t.created_by, t.catalog_id, 100 + n \
-                FROM connection_tasks t, generate_series(1, $3) n WHERE t.catalog_id = $1 AND t.generation = 1";
     for (state, count) in [("queued", 4), ("done", 15)] {
-        sqlx::query(more)
-            .bind(id)
-            .bind(state)
-            .bind(count)
-            .execute(&mut admin)
-            .await?;
+        b.more_listings(id, state, count).await?;
     }
     // What is kept is answered still.
     assert_eq!(b.w.get(b.w.maker, &schemas).await?.status, 200);
@@ -323,6 +329,56 @@ async fn a_connection_and_a_workspace_have_so_many_listings() -> TestResult {
     let (read, served) = tokio::join!(b.w.get(b.w.maker, &schemas), b.serve(database()));
     served?;
     assert_eq!(read?.status, 200);
+    Ok(())
+}
+
+/// A listing that ends between a request's look in memory and its look for an open one answers that request.
+#[tokio::test]
+async fn a_listing_that_ends_meanwhile_is_not_read_again() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let (id, schemas) = (catalog_id(&path)?, format!("{path}/schemas"));
+    let (asked, asks) = tokio::sync::oneshot::channel::<()>();
+    let late = async {
+        asks.await?;
+        b.w.get(b.w.maker, &schemas).await
+    };
+    let work = async {
+        let task = b.listing(ONE).await?;
+        assert_eq!(b.resolve(task, ONE).await?.0, StatusCode::OK);
+        // Holds the lock under which a request counts the listings, until the late one waits for it.
+        let mut held = b.w.db.connect_admin().await?;
+        sqlx::query("BEGIN").execute(&mut held).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended('connection_listings:' || $1::uuid::text, 0))")
+            .bind(b.w.ws)
+            .execute(&mut held)
+            .await?;
+        asked.send(()).map_err(|()| "nobody asks")?;
+        let waits = "SELECT EXISTS (SELECT FROM pg_locks WHERE locktype = 'advisory' AND NOT granted \
+                     AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))";
+        let mut waiting = false;
+        for _ in 0..500 {
+            waiting = sqlx::query_scalar(waits).fetch_one(&mut held).await?;
+            if waiting {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(waiting, "the late request does not wait for the lock");
+        let told = b.report(task, json!({"instance": ONE, "schemas": database()}));
+        assert_eq!(told.await?, StatusCode::NO_CONTENT);
+        // The workspace may begin no other now.
+        b.more_listings(id, "done", 19).await?;
+        sqlx::query("COMMIT").execute(&mut held).await?;
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (first, late, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), late, work);
+    worked?;
+    assert_eq!(first?.status, 200);
+    let late = late?;
+    assert_eq!(late.status, 200, "{}", late.body);
+    assert_eq!(names(&late).len(), 4);
+    assert_eq!(b.listings().await?, 20);
     Ok(())
 }
 
