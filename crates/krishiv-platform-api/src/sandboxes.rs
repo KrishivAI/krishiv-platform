@@ -294,8 +294,9 @@ pub struct CreateSandbox {
     pub results: Vec<ResultFile>,
     /// A task's timeout. The profile's hard limit caps it.
     pub deadline: Option<Duration>,
-    /// When the caller's own hold on the work ends: a new sandbox is not written down later than that, by the
-    /// database's clock, and the answer is `503 unavailable`. One that is there already is answered as ever.
+    /// Until when a new sandbox may be written down; later the answer is `503 unavailable`. It is checked by the
+    /// database's clock just before the commit, which can end a few seconds later, so the caller leaves room for that
+    /// before its own hold on the work ends. A sandbox that is there already is answered as ever.
     pub not_after: Option<Timestamp>,
 }
 
@@ -519,6 +520,7 @@ mod tests {
             files: BTreeMap::from([("in/a.txt".parse()?, InputFile(b"hunter2".to_vec()))]),
             results: Vec::new(),
             deadline: Some(Duration::from_secs(60)),
+            not_after: None,
         };
         assert!(!format!("{request:?}").contains("hunter2"));
         let key = request.key();

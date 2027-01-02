@@ -181,7 +181,8 @@ pub async fn insert(
 }
 
 /// Whether `end` is still to come, asked last in a transaction: one whose client stands still is ended by the database
-/// after [`COMMIT_WITHIN`], so nothing is committed much later than `end`.
+/// after [`COMMIT_WITHIN`]. The commit comes after the check, so it can end later than `end`: by that time and by what
+/// the commit itself takes.
 async fn in_time(tx: &mut TenantTx, end: Timestamp) -> Result<bool, StoreError> {
     Ok(sqlx::query_scalar(
         "SELECT clock_timestamp() < to_timestamp($1::bigint / 1000000.0) \
