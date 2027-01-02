@@ -99,6 +99,19 @@ async fn a_repeat_attaches_another_text_is_known_and_a_released_one_abandoned() 
     Ok(())
 }
 
+/// Another attach of the operation ends the first call's stream: the engine has the statement and refused nothing.
+#[tokio::test]
+async fn a_submit_whose_stream_was_taken_over_is_known() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    fake.lock().refuse_text.insert(
+        "SELECT 1".to_owned(),
+        "INVALID_CURSOR.DISCONNECTED".to_owned(),
+    );
+    let answer = engine.submit(&submission(&target, "SELECT 1")).await?;
+    assert_eq!(answer, Submitted::Known);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_refusal_keeps_class_sqlstate_and_position() -> TestResult {
     let (_fake, engine, target) = engine().await?;

@@ -1282,11 +1282,11 @@ async fn a_statement_that_is_over_when_its_rights_are_read_did_not_run() -> Test
 #[tokio::test]
 async fn a_statement_that_is_over_when_its_member_is_recorded_did_not_run() -> TestResult {
     for (label, time, hangs_up) in [
-        ("mcp41", Duration::from_secs(2), false),
+        ("mcp41", Duration::from_secs(5), false),
         ("mcp42", AMPLE, true),
     ] {
         let w = World::serving(label, Vec::new()).await?;
-        *held(&w.access.slow) = Duration::from_millis(500);
+        *held(&w.access.slow) = Duration::from_secs(2);
         let locked = async {
             while held(&w.access.asked).is_empty() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
@@ -1296,7 +1296,7 @@ async fn a_statement_that_is_over_when_its_member_is_recorded_did_not_run() -> T
                 .execute(&mut admin)
                 .await?;
             // The renewal has answered by then, and the time of the first case is up.
-            let held_for = if hangs_up { 1_000 } else { 2_500 };
+            let held_for = if hangs_up { 3_000 } else { 5_500 };
             tokio::time::sleep(Duration::from_millis(held_for)).await;
             Ok::<_, Box<dyn Error>>(admin)
         };
