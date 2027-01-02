@@ -117,6 +117,25 @@ impl View {
             Outcome::Hidden | Outcome::Inactive(_) => Right::Hidden,
         }
     }
+
+    /// A right to the secret at the end of the path, which the organization admin role does not give.
+    fn on_secret(&self, path: &[Step], verb: Verb) -> Right {
+        let below: Option<Vec<Node>> = path
+            .iter()
+            .map(|step| {
+                node_kind(step.kind).map(|kind| Node {
+                    kind,
+                    id: step.id.to_string(),
+                    owner: Some(step.owner),
+                })
+            })
+            .collect();
+        // A path that the access model cannot name, or an empty one, must not be decided on a node above the secret.
+        match below {
+            Some(below) if !below.is_empty() => self.right(&self.data, below, verb),
+            _ => Right::Hidden,
+        }
+    }
 }
 
 impl RightsView for View {
@@ -137,21 +156,11 @@ impl RightsView for View {
     }
 
     fn secret(&self, path: &[Step]) -> Right {
-        let below: Option<Vec<Node>> = path
-            .iter()
-            .map(|step| {
-                node_kind(step.kind).map(|kind| Node {
-                    kind,
-                    id: step.id.to_string(),
-                    owner: Some(step.owner),
-                })
-            })
-            .collect();
-        // A path that the access model cannot name, or an empty one, must not be decided on a node above the secret.
-        match below {
-            Some(below) if !below.is_empty() => self.right(&self.data, below, Verb::Read),
-            _ => Right::Hidden,
-        }
+        self.on_secret(path, Verb::Read)
+    }
+
+    fn may_rotate(&self, path: &[Step]) -> Right {
+        self.on_secret(path, Verb::Manage)
     }
 
     fn sees_catalog(&self, id: Uuid, owner: Uuid) -> bool {

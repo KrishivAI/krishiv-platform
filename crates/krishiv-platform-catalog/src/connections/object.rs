@@ -12,7 +12,7 @@ use serde::{Deserialize, Deserializer};
 
 /// A `T` read from a JSON object only.
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct FromObject<T>(pub(super) T);
+pub(crate) struct FromObject<T>(pub(crate) T);
 
 struct Fields<T>(PhantomData<T>);
 
@@ -44,6 +44,15 @@ where
     Ok(items.into_iter().map(|item| item.0).collect())
 }
 
+/// A field that is an object or `null`, for `#[serde(default, deserialize_with)]`.
+pub(crate) fn object_or_null<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Ok(Option::<FromObject<T>>::deserialize(deserializer)?.map(|item| item.0))
+}
+
 /// The object in a body.
 pub(super) fn object_in<T: DeserializeOwned>(body: &[u8]) -> Result<T, serde_json::Error> {
     serde_json::from_slice::<FromObject<T>>(body).map(|item| item.0)
@@ -68,5 +77,20 @@ mod tests {
         for body in ["[]", "[\"a\"]", "null", "1", "{\"other\": 1}", "{} {}", ""] {
             assert!(object_in::<Item>(body.as_bytes()).is_err(), "{body}");
         }
+    }
+
+    #[test]
+    fn a_field_is_an_object_or_null() {
+        #[derive(Deserialize)]
+        struct Holder {
+            #[serde(default, deserialize_with = "object_or_null")]
+            item: Option<Item>,
+        }
+        let read = |body: &str| serde_json::from_str::<Holder>(body).map(|h| h.item);
+        assert_eq!(read("{}").ok(), Some(None));
+        assert_eq!(read(r#"{"item": null}"#).ok(), Some(None));
+        assert_eq!(read(r#"{"item": {}}"#).ok(), Some(Some(Item::default())));
+        assert!(read(r#"{"item": []}"#).is_err());
+        assert!(read(r#"{"item": ["a"]}"#).is_err());
     }
 }
