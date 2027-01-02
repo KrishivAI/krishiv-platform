@@ -146,7 +146,7 @@ pageGates([
     path: "/w/acme/catalog/__connections/con_crm?tab=changes",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 26,
+    controls: 26 + Number(FOREIGN_CATALOGS_SERVED),
     part: ".k-list",
     overrides: SLOTS,
   },

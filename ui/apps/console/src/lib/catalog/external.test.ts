@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { api, ApiError } from "#lib/api/client.ts";
-import { catalogNameOk, nameTaken, needsCompute, schemaNames, testConnection } from "./external.ts";
+import { catalogNameOk, nameTaken, noReader, schemaNames, testConnection } from "./external.ts";
 
 it("reads schema names between commas, each once, none empty", () => {
   expect(schemaNames(" public, sales,,public ,")).toEqual(["public", "sales"]);
@@ -14,12 +14,12 @@ it("leaves `__` names to the catalog", () => {
   expect(["", " ", "__crm"].map(catalogNameOk)).toEqual([false, false, false]);
 });
 
-it("offers a compute only when the server says none answered", () => {
+it("says nothing could read the database only when the server says so", () => {
   const error = (status: number, code: string) =>
     new ApiError(status, { code, message: code, support_id: "s" } as never);
-  expect(needsCompute(error(409, "not_ready"))).toBe(true);
-  expect(needsCompute(error(409, "conflict"))).toBe(false);
-  expect(needsCompute(new Error("not_ready"))).toBe(false);
+  expect(noReader(error(409, "not_ready"))).toBe(true);
+  expect(noReader(error(409, "conflict"))).toBe(false);
+  expect(noReader(new Error("not_ready"))).toBe(false);
 });
 
 it("says a name is taken only for that refusal", () => {

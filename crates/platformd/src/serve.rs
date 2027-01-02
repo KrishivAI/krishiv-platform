@@ -701,7 +701,8 @@ async fn finish(
     let external = External::new(
         store.clone(),
         Arc::new(RootConnectionSecrets::new(root_keys.clone())),
-    );
+    )
+    .with_listings(browse.listings());
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
     // A plain function: the routers it assembles stay off this future's stack frame.

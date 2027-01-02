@@ -179,9 +179,10 @@ impl World {
     async fn catalog(&self, id: Uuid, name: &str, kind: &str, role: Option<&str>) -> TestResult {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         sqlx::query(
-            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, connection_id, owner_id, \
-                                   created_by) \
-             VALUES ($1, $2, $3, $4, $4, $5, $6, CASE $5 WHEN 'foreign' THEN $3 END, $7, $7)",
+            r#"INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, connection_id, owner_id,
+                                   created_by, options)
+             VALUES ($1, $2, $3, $4, $4, $5, $6, CASE $5 WHEN 'foreign' THEN $3 END, $7, $7,
+                     CASE $5 WHEN 'foreign' THEN '{"database": "db"}'::jsonb ELSE '{}' END)"#,
         )
         .bind(self.org)
         .bind(self.ws)
