@@ -472,12 +472,14 @@ impl<B: StorageBackend> Files<B> {
             .starts_with(&format!("{}/.staging/", handles::folder(&volume.location)));
         let etag: Option<String> = sqlx::query_scalar(
             "SELECT CASE WHEN $2 THEN (SELECT h.staged_etag FROM file_write_handles h \
-                                       WHERE h.file_id = f.id AND h.staging_key = f.head_object) \
+                                       WHERE h.file_id = f.id AND h.staging_key = $3) \
                          ELSE f.copied_etag END \
              FROM volume_files f WHERE f.id = $1",
         )
         .bind(file.file_id)
         .bind(staged)
+        // The object the URL names, also when the file has another head by now.
+        .bind(&file.head_object)
         .fetch_optional(&mut *tx)
         .await
         .map_err(failed)?
@@ -503,6 +505,10 @@ impl<B: StorageBackend> Files<B> {
     ///
     /// # Errors
     /// As `GET /volumes/{vol}/files/{path}`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the caller, the place, the file expected there and the recorder are each separate"
+    )]
     pub async fn download(
         &self,
         caller: Caller,
@@ -510,13 +516,14 @@ impl<B: StorageBackend> Files<B> {
         volume_id: Uuid,
         path: &str,
         seconds: u32,
+        file_id: Option<Uuid>,
         recorder: &Recorder,
     ) -> Result<(FileRead, Option<String>), ApiError> {
         self.read_for(
             (caller, workspace_id, volume_id),
             path,
             seconds,
-            true,
+            Some(file_id),
             recorder,
         )
         .await
@@ -549,18 +556,19 @@ impl<B: StorageBackend> Files<B> {
     ) -> Result<FileRead, ApiError> {
         let seconds = MAX_PART_URL_SECS;
         let of = (caller, workspace_id, volume_id);
-        self.read_for(of, path, seconds, false, recorder)
+        self.read_for(of, path, seconds, None, recorder)
             .await
             .map(|(read, _)| read)
     }
 
-    /// With `checked`, a staged object that has no `ETag` to compare it with is refused.
+    /// With `checked`, a staged object that has no `ETag` to compare it with is refused, and so is a path that
+    /// holds another file than the one it names, before anything is recorded.
     async fn read_for(
         &self,
         (caller, workspace_id, volume_id): (Caller, Uuid, Uuid),
         path: &str,
         seconds: u32,
-        checked: bool,
+        checked: Option<Option<Uuid>>,
         recorder: &Recorder,
     ) -> Result<(FileRead, Option<String>), ApiError> {
         let path = FilePath::new(path).map_err(|e| path_refusal(&e))?;
@@ -581,7 +589,12 @@ impl<B: StorageBackend> Files<B> {
             tokio::time::sleep(wait).await;
             found = self.to_read(caller, workspace_id, volume_id, &path).await?;
         }
-        if checked && found.unchecked {
+        if let Some(Some(file_id)) = checked
+            && found.file.file_id != file_id
+        {
+            return Err(ApiError::not_found());
+        }
+        if checked.is_some() && found.unchecked {
             return Err(ApiError::new(
                 ErrorCode::NotReady,
                 "The file's last save is not stored yet, so its content cannot be checked.",

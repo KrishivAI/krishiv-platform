@@ -511,6 +511,11 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("connection.create", &["create_connection"]),
     action("connection.delete", &["delete_connection"]),
     action("connection.release_refused", &[]),
+    starting(
+        "connection.rotate",
+        &["rotate_connection"],
+        "connection.rotate",
+    ),
     AuditAction {
         audited_read: true,
         ..action("connection.secret_released", &["resolve_external_task"])
@@ -556,7 +561,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         &["update_external_location"],
         EXTERNAL_LOCATION,
     ),
-    action("file.commit", &["complete_file_upload"]),
+    action(
+        "file.commit",
+        &["complete_file_upload", "commit_notebook_file"],
+    ),
     action("file.delete", &["delete_file"]),
     AuditAction {
         audited_read: true,
@@ -953,7 +961,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 10);
+        assert_eq!(starts, 11);
     }
 
     #[test]

@@ -63,7 +63,8 @@ fn the_relay_role_reaches_its_two_notebook_routes_only() -> Result<(), String> {
         admitted,
         [
             "/internal/v1/notebook-ticket-keys",
-            "/internal/v1/notebook-files:authorize"
+            "/internal/v1/notebook-files:authorize",
+            "/internal/v1/notebook-files:commit"
         ]
     );
     Ok(())
