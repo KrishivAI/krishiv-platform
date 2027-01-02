@@ -693,8 +693,8 @@ fn place(
         return Err(Placed::Refused(changed()));
     }
     stop::at(stop::Point::Checked);
-    // This call's own file, to know it again on the way back.
-    let ours = Written::of(dir, temp).map_err(refused)?;
+    // This call's own copy, to know it again on the way back: taken while only the temporary name has it.
+    let ours = Seen::of(dir, temp).map_err(refused)?;
     match rustix::fs::renameat_with(dir, temp, dir, name, RenameFlags::EXCHANGE) {
         Ok(()) => {}
         Err(Errno::NOENT) => return Err(Placed::Refused(changed())),
@@ -731,40 +731,78 @@ fn place(
     Err(Placed::Refused(refusal))
 }
 
-/// A file as this process wrote it: which file it is, and its content's size and last change, which a write in
-/// place moves.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Written {
+/// An object under a name: which file it is, and the SHA-256 of a regular file's bytes. Size and times do not
+/// show a write in place (same length, one clock tick, or the time set back), and the exchange changes ctime.
+#[derive(Clone, Copy)]
+struct Seen {
     file: (u64, u64),
-    size: i64,
-    modified: (i64, u64),
+    digest: Option<[u8; 32]>,
 }
 
-impl Written {
+impl Seen {
+    /// Fails when the name cannot be looked at, or is a regular file that cannot be read.
     fn of(dir: &OwnedFd, name: &str) -> std::io::Result<Self> {
+        let (file, regular) = Self::identity(dir, name)?;
+        let digest = regular.then(|| digest_of(dir, name)).transpose()?;
+        Ok(Self { file, digest })
+    }
+
+    /// Which file `name` is, and whether it is a regular one; a link is the link.
+    fn identity(dir: &OwnedFd, name: &str) -> std::io::Result<((u64, u64), bool)> {
         let st = rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
-        Ok(Self {
-            file: (st.st_dev, st.st_ino),
-            size: st.st_size,
-            modified: (st.st_mtime, st.st_mtime_nsec),
-        })
+        let regular = FileType::from_raw_mode(st.st_mode) == FileType::RegularFile;
+        Ok(((st.st_dev, st.st_ino), regular))
+    }
+
+    /// Whether `name` still holds what was seen; an error when that cannot be told.
+    fn is_at(&self, dir: &OwnedFd, name: &str) -> std::io::Result<bool> {
+        if Self::identity(dir, name)?.0 != self.file {
+            return Ok(false);
+        }
+        match self.digest {
+            Some(digest) => Ok(digest_of(dir, name)? == digest),
+            None => Ok(true),
+        }
     }
 }
 
-/// Exchanges `temp` and `name` back after [`place`] found another object than the named one. What comes off
-/// the target should be `ours`; anything else is a write that landed since, so it is exchanged to the target
-/// again, and the older object stays under the temporary name ([`Placed::Stranded`]).
-fn back(dir: &OwnedFd, temp: &str, name: &str, key: &str, ours: Written) -> Result<(), Placed> {
-    let exchange = || {
+fn digest_of(dir: &OwnedFd, name: &str) -> std::io::Result<[u8; 32]> {
+    let fd = rustix::fs::openat(
+        dir,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )?;
+    hash_into(&mut File::from(fd), std::io::sink()).map(|h| h.digest)
+}
+
+/// Takes `ours` off the target again after [`place`] found another object than the named one, which is at
+/// `temp`. Each exchange puts the object at `temp` on the target; what comes off must be what was put there
+/// before (`ours` at first). Anything else is a write that landed since, and goes to the target again, so the
+/// newest write seen ends up there. `Ok` only when `temp` holds `ours` again, the one thing to unlink; else
+/// [`Placed::Stranded`] keeps it. What cannot be read is not exchanged again. The writes can go on only while a
+/// compute writes the target faster than this reads. Still open: a write through a descriptor opened before an
+/// exchange, made after the read that follows it.
+fn back(dir: &OwnedFd, temp: &str, name: &str, key: &str, ours: Seen) -> Result<(), Placed> {
+    let unread = |e: std::io::Error| Placed::Stranded(io(key)(e));
+    let mut put = ours;
+    let mut first = true;
+    loop {
+        // What this exchange puts on the target. An object that cannot be read is known by which file it is.
+        let going = Seen::of(dir, temp)
+            .or_else(|_| Seen::identity(dir, temp).map(|(file, _)| Seen { file, digest: None }));
         rustix::fs::renameat_with(dir, temp, dir, name, RenameFlags::EXCHANGE)
-            .map_err(|e| Placed::Stranded(errno(key)(e)))
-    };
-    exchange()?;
-    // Unreadable counts as not ours: what cannot be told apart is kept.
-    if Written::of(dir, temp).is_ok_and(|found| found == ours) {
+            .map_err(|e| Placed::Stranded(errno(key)(e)))?;
+        stop::at(stop::Point::Returned);
+        if put.is_at(dir, temp).map_err(unread)? {
+            break;
+        }
+        put = going.map_err(unread)?;
+        first = false;
+    }
+    if first {
         return Ok(());
     }
-    exchange()?;
     Err(Placed::Stranded(StorageError::TargetChanged {
         key: key.to_owned(),
     }))
@@ -778,6 +816,8 @@ mod stop {
         Checked,
         /// Another object came out of the exchange; it is not back yet.
         Exchanged,
+        /// An exchange of the way back is made; what came off the target is not looked at yet.
+        Returned,
     }
 
     #[cfg(not(test))]
@@ -1560,12 +1600,98 @@ mod tests {
                     assert!(std::fs::write(folder.join("x"), "outside two").is_ok());
                 }
                 stop::Point::Exchanged => outside_write(&folder, "outside two"),
+                stop::Point::Returned => {}
             });
             assert!(changed(&v.copy("first", "last 14")), "{in_place}");
             assert_eq!(v.x(), "outside two", "{in_place}");
             assert_eq!(v.kept(), ["outside 1"], "{in_place}");
         }
         Ok(())
+    }
+
+    /// A third write between the two exchanges of the way back stays on the path, above the second.
+    #[test]
+    fn a_write_between_the_two_exchanges_back_stays() -> Result<(), StorageError> {
+        let v = Volume::new()?;
+        let folder = v.folder();
+        let mut third = true;
+        stop::set(move |point| match point {
+            stop::Point::Checked => outside_write(&folder, "outside 1"),
+            stop::Point::Exchanged => outside_write(&folder, "outside two"),
+            stop::Point::Returned if std::mem::take(&mut third) => {
+                outside_write(&folder, "outside three");
+            }
+            stop::Point::Returned => {}
+        });
+        assert!(changed(&v.copy("first", "last 14")));
+        assert_eq!(v.x(), "outside three");
+        assert_eq!(v.kept(), ["outside two"]);
+        Ok(())
+    }
+
+    /// A write into the copy's file that leaves its length and modification time as they were is still seen.
+    #[test]
+    fn a_write_in_place_that_keeps_length_and_time_stays() -> Result<(), StorageError> {
+        let v = Volume::new()?;
+        let folder = v.folder();
+        stop::set(move |point| match point {
+            stop::Point::Checked => outside_write(&folder, "outside 1"),
+            stop::Point::Exchanged => {
+                let path = folder.join("x");
+                let written = std::fs::metadata(&path)
+                    .and_then(|m| m.modified())
+                    .and_then(|time| {
+                        std::fs::write(&path, "FIRST")?;
+                        std::fs::File::options()
+                            .write(true)
+                            .open(&path)?
+                            .set_modified(time)
+                    });
+                assert!(written.is_ok(), "{written:?}");
+            }
+            stop::Point::Returned => {}
+        });
+        assert!(changed(&v.copy("first", "last 14")));
+        assert_eq!(v.x(), "FIRST");
+        assert_eq!(v.kept(), ["outside 1"]);
+        Ok(())
+    }
+
+    /// When what came off the target cannot be read, the outside write stays on the path and nothing is removed.
+    #[test]
+    fn what_cannot_be_read_is_not_exchanged_again() -> Result<(), StorageError> {
+        use std::os::unix::fs::PermissionsExt as _;
+        let v = Volume::new()?;
+        let folder = v.folder();
+        stop::set(move |point| match point {
+            stop::Point::Checked => outside_write(&folder, "outside 1"),
+            stop::Point::Exchanged => {
+                let mode = std::fs::Permissions::from_mode(0o000);
+                assert!(std::fs::set_permissions(folder.join("x"), mode).is_ok());
+            }
+            stop::Point::Returned => {}
+        });
+        let got = v.copy("first", "last 14");
+        let temps = std::fs::read_dir(v.folder())
+            .map_err(io("folder"))?
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(TEMP_PREFIX))
+            .count();
+        assert_eq!(v.x(), "outside 1");
+        // Root reads any file: then the copy is known, and removed.
+        if temps == 0 {
+            assert!(changed(&got), "{got:?}");
+        } else {
+            assert!(matches!(got, Err(StorageError::Io { .. })), "{got:?}");
+            assert_eq!(temps, 1);
+        }
+        Ok(())
+    }
+
+    /// Whether this file system has `flock` on a folder (see `lock.rs`).
+    fn flocks(folder: &std::path::Path) -> bool {
+        std::fs::File::open(folder)
+            .is_ok_and(|f| rustix::fs::flock(&f, FlockOperation::NonBlockingLockExclusive).is_ok())
     }
 
     /// With nothing newer, the outside write that came out of the exchange goes back and no file is left.
@@ -1590,6 +1716,10 @@ mod tests {
     fn one_writer_at_a_time_in_a_folder() -> Result<(), StorageError> {
         let v = Volume::new()?;
         let folder = v.folder();
+        // Without `flock` on a folder only the lock in this process holds, which the tests above use.
+        if !flocks(&folder) {
+            return Ok(());
+        }
         stop::set(move |point| {
             if point == stop::Point::Checked {
                 let other = std::fs::File::open(&folder).map(OwnedFd::from);
