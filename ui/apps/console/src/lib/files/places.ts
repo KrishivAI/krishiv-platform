@@ -123,3 +123,35 @@ export const placesQuery = (ws: string) => ({
   // A refetch walks every page again, so going from volume to volume does not start one.
   staleTime: 60_000,
 });
+
+/** A schema a volume can be made in, by the name a person knows it by. */
+export type Room = { id: string; name: string; personal: boolean };
+type RoomCursor = { catalogs: { id: string; name: string; token?: string }[]; more: string | undefined | null };
+
+/** The schemas of the platform's own catalogs, some reads at a time. */
+export const roomsQuery = (ws: string) => ({
+  queryKey: keys.rooms(ws),
+  initialPageParam: { catalogs: [], more: undefined } as RoomCursor,
+  getNextPageParam: (last: { next: RoomCursor }) =>
+    last.next.more === null && last.next.catalogs.length === 0 ? undefined : last.next,
+  queryFn: async ({ pageParam }: { pageParam: RoomCursor }) => {
+    const catalogs = [...pageParam.catalogs];
+    let more = pageParam.more;
+    const rooms: Room[] = [];
+    const page = (token?: string) => ({ page_size: String(LEVEL_PAGE), page_token: token });
+    for (let left = WALK_REQUESTS; left > 0; left--) {
+      const cat = catalogs.shift();
+      if (cat) {
+        const read = await orGone(reader(ws).schemas(cat.id, cat.token) as Promise<Page<SchemaSummary>>);
+        rooms.push(...read.items.map((s) => ({ id: s.id, name: `${cat.name}.${s.name}`, personal: !!s.personal_of })));
+        if (read.next_page_token) catalogs.unshift({ ...cat, token: read.next_page_token });
+      } else if (more === null) break;
+      else {
+        const read = body(await api.GET("/api/v1/w/{ws}/catalogs", { params: { path: { ws }, query: page(more) } }));
+        catalogs.push(...read.items.filter((c) => c.kind === "managed").map(({ id, name }) => ({ id, name })));
+        more = read.next_page_token ?? null;
+      }
+    }
+    return { rooms, next: { catalogs, more } };
+  },
+});

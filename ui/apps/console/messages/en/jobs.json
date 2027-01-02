@@ -183,5 +183,14 @@
   "backfillStarted": {
     "one": "Backfill started: {count} run.",
     "other": "Backfill started: {count} runs."
-  }
+  },
+  "atToday": "today at {time}",
+  "atTomorrow": "tomorrow at {time}",
+  "atYesterday": "yesterday at {time}",
+  "atDay": "{day} at {time}",
+  "nameToday": "Today, {time}",
+  "nameYesterday": "Yesterday, {time}",
+  "nameDay": "{day}, {time}",
+  "shortDay": "{day} {time}",
+  "dayToday": "today"
 }

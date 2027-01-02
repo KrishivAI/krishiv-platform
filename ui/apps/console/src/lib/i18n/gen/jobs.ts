@@ -185,3 +185,12 @@ export const runParamsForm = (): string => msg("jobs", "runParamsForm", "Paramet
 export const startRun = (): string => msg("jobs", "startRun", "Start the run");
 export const triggerBackfill = (): string => msg("jobs", "triggerBackfill", "Backfill");
 export const backfillStarted = (values: { count: number }): string => plural("jobs", "backfillStarted", {"one":"Backfill started: {count} run.","other":"Backfill started: {count} runs."} as { other: string }, values);
+export const atToday = (values: { time: string | number }): string => msg("jobs", "atToday", "today at {time}", values);
+export const atTomorrow = (values: { time: string | number }): string => msg("jobs", "atTomorrow", "tomorrow at {time}", values);
+export const atYesterday = (values: { time: string | number }): string => msg("jobs", "atYesterday", "yesterday at {time}", values);
+export const atDay = (values: { day: string | number; time: string | number }): string => msg("jobs", "atDay", "{day} at {time}", values);
+export const nameToday = (values: { time: string | number }): string => msg("jobs", "nameToday", "Today, {time}", values);
+export const nameYesterday = (values: { time: string | number }): string => msg("jobs", "nameYesterday", "Yesterday, {time}", values);
+export const nameDay = (values: { day: string | number; time: string | number }): string => msg("jobs", "nameDay", "{day}, {time}", values);
+export const shortDay = (values: { day: string | number; time: string | number }): string => msg("jobs", "shortDay", "{day} {time}", values);
+export const dayToday = (): string => msg("jobs", "dayToday", "today");

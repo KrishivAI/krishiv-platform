@@ -1088,6 +1088,26 @@ class ComputePrincipal(TypedDict):
     name: Required[str]
 
 
+class ComputeQuery(TypedDict):
+    """A query running or queued on a compute."""
+
+    id: Required[str]
+    principal: Required["SessionPrincipal"]
+    session_id: Required[str]
+    started_at: NotRequired[Union[str, None]]
+    state: Required[str]
+    statement_class: NotRequired[Union[str, None]]
+    submitted_at: NotRequired[Union[str, None]]
+    text: NotRequired[Union[str, None]]
+
+
+class ComputeQueryList(TypedDict):
+    """A page of a compute's running and queued queries, the oldest first."""
+
+    items: Required[list["ComputeQuery"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
 class ComputeResize(TypedDict):
     """The body of `:resize`."""
 
@@ -5497,6 +5517,8 @@ __all__ = [
     "ComputePolicyList",
     "ComputePolicyPatch",
     "ComputePrincipal",
+    "ComputeQuery",
+    "ComputeQueryList",
     "ComputeResize",
     "ComputeSession",
     "ComputeSessionList",
@@ -6070,6 +6092,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
     "backfill_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:backfill"),
     "cancel_backfill": ("POST", "/api/v1/w/{ws}/backfills/{backfill}:cancel"),
+    "cancel_compute_query": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel"),
@@ -6306,6 +6329,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_events": ("GET", "/api/v1/w/{ws}/computes/{compute}/events"),
     "list_compute_policies": ("GET", "/api/v1/w/{ws}/compute-policies"),
     "list_compute_policy_compliance": ("GET", "/api/v1/w/{ws}/compute-policies/compliance"),
+    "list_compute_queries": ("GET", "/api/v1/w/{ws}/computes/{compute}/queries"),
     "list_compute_report_tokens": ("GET", "/api/v1/w/{ws}/computes/{compute}/report-tokens"),
     "list_compute_sessions": ("GET", "/api/v1/w/{ws}/computes/{compute}/sessions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),

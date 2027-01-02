@@ -1,0 +1,29 @@
+{
+  "rows": {
+    "one": "{count} row",
+    "other": "{count} rows"
+  },
+  "rowsAbout": "{n} rows",
+  "rowsUpdated": "{rows}, updated {when}",
+  "updated": "updated {when}",
+  "factRows": "Rows",
+  "factUpdated": "Updated",
+  "factUsedBy": "Used by",
+  "factCanRead": "Can read",
+  "factKind": "Kind",
+  "factAbout": "About",
+  "others": {
+    "one": "{names} and {count} more",
+    "other": "{names} and {count} more"
+  },
+  "othersOpen": "{names} and more",
+  "columns": "Columns",
+  "columnName": "Name",
+  "columnType": "Type",
+  "open": "Open",
+  "query": "Query",
+  "queryFailed": "The query could not be opened",
+  "table": "Table",
+  "gone": "This table is not here",
+  "goneBody": "It may have been renamed or deleted, or you may not have access to it."
+}

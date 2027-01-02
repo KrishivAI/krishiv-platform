@@ -18,6 +18,8 @@
     tone,
     name,
     href,
+    onselect,
+    current = false,
     line,
     end,
     onclick,
@@ -33,6 +35,10 @@
     name: string;
     /** Where the row leads; without it the name is text. */
     href?: string | undefined;
+    /** Makes the row a button, for a row that opens something on this page. */
+    onselect?: (() => void) | undefined;
+    /** What this row opens is shown now. */
+    current?: boolean;
     line?: string | Snippet | undefined;
     /** At the right: a few words, or buttons. */
     end?: string | Snippet | undefined;
@@ -45,15 +51,13 @@
   } = $props();
 </script>
 
-<li {id} class={["k-item", href && "k-item--link", open && "k-item--open"]}>
+<li {id} class={["k-item", (href || onselect) && "k-item--link", open && "k-item--open"]}>
   {#if person}<span class="k-avatar" aria-hidden="true" data-initials={initialsOf(name)}></span>
   {:else if icon}<span class={["ic", tone]}><Icon name={icon} /></span>{/if}
   <div class="txt">
-    {#if href}<a class="name" {href} {onclick} aria-current={open ? "true" : undefined}>{name}</a>{:else}<span
-        class="name"
-      >
-        {name}
-      </span>{/if}
+    {#if href}<a class="name" {href} {onclick} aria-current={open ? "true" : undefined}>{name}</a>{:else if onselect}
+      <button type="button" class="name" aria-current={current ? "true" : undefined} onclick={onselect}>{name}</button>
+    {:else}<span class="name">{name}</span>{/if}
     {#if typeof line === "string"}{#if line}<span class="line">{line}</span>{/if}
     {:else if line}<span class="line">{@render line()}</span>{/if}
   </div>
