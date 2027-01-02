@@ -17971,6 +17971,44 @@
         ],
         "type": "object"
       },
+      "RotateConnection": {
+        "additionalProperties": false,
+        "description": "The new password.",
+        "properties": {
+          "value": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The new password, at most 64 KiB. It must be the user's password in the database already, or the rotation\nfails."
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "type": "object"
+      },
+      "RotationStarted": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Operation",
+            "description": "The rotation's operation."
+          },
+          {
+            "properties": {
+              "shared_with": {
+                "description": "The other connections with the same secret that the caller manages, by name, at most 20 of them. They get the\nnew password too, and it is not tested for them. Connections that the caller does not manage may have the secret\nas well; the answer does not say so.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "shared_with"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A rotation that began."
+      },
       "RuleCoverage": {
         "description": "How many failures the rules explained, by week.",
         "properties": {
@@ -41841,6 +41879,219 @@
           }
         },
         "summary": "Writes the SQL that the source's admin runs before a change stream: the role, its grants and the publication. The platform never runs it. Needs MANAGE on the connection.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}:rotate": {
+      "post": {
+        "operationId": "rotate_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`).",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotationStarted"
+                }
+              }
+            },
+            "description": "The rotation's operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "This kind of connection has no test yet, the value is empty, or `If-Match` is missing or `*`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The connection has no secret to sign in with, its secret is gone or not a generic one, the connection has the same secret for replication too, or a rotation of the secret has not ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The connection was changed since the version in `If-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many tests; `Retry-After` says when the next one may begin.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`KRISHIV_CONNECTION_SECRET_UNAVAILABLE`: no value can be stored now.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret, and to be a member of the workspace or hold a role there; a grant of `USE` on the workspace is not enough. Every connection with the same secret gets the new password and is not tested with it; the answer names those that the caller manages. The password for replication is not rotated here. A repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute.",
         "x-krishiv-needs": {
           "resource_kind": "connection",
           "verb": "manage"
