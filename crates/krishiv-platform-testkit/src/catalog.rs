@@ -694,6 +694,12 @@ pub const XORG_SELECT: &[(&str, &[&str])] = &[
         ],
     ),
     ("alert_evaluations", &["org_id", "workspace_id"]),
+    ("alert_recipients", &["org_id", "workspace_id"]),
+    // The email loop's find step: which workspaces have an email that is due.
+    (
+        "alert_mails",
+        &["org_id", "workspace_id", "state", "next_at"],
+    ),
     // The end of a gone member's sessions and of the grants long not renewed, and their `session.changed`: never a
     // grant's hash or whom it acts for.
     (

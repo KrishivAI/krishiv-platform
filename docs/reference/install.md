@@ -104,7 +104,9 @@ And it limits the emails an organization sends through the mail server its admin
 daily_limit = 50                # the emails of one organization a day, in UTC; 0 sends none (at most 100000)
 ```
 
-Past the limit nothing is lost: an invitation still gives the admin its link to copy.
+Past the limit an invitation still gives the admin its link to copy. Emails of alerts stop at four fifths of the limit,
+so that invitations always have some left (with a limit of 1, alerts send none), and an alert's email past it waits for
+the next day.
 
 Every key is optional. `platformd` does not start with a file it cannot read, a key it does not know or a value out of
 range, and its log says which.

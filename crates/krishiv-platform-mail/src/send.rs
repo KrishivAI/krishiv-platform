@@ -8,6 +8,7 @@ use std::io;
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -75,11 +76,17 @@ pub struct Failure {
     pub reason: Reason,
     /// The reply's number, when the server refused.
     pub code: Option<u16>,
+    /// The message was given to the server, which did not refuse it: it may arrive all the same.
+    pub maybe_taken: bool,
 }
 
 impl From<Reason> for Failure {
     fn from(reason: Reason) -> Self {
-        Self { reason, code: None }
+        Self {
+            reason,
+            code: None,
+            maybe_taken: false,
+        }
     }
 }
 
@@ -165,9 +172,15 @@ impl Sender {
         {
             return Err(Reason::Settings.into());
         }
-        let mut connection = tokio::time::timeout(self.deadline, self.exchange(server, mail))
+        let given = AtomicBool::new(false);
+        let exchange = self.exchange(server, mail, &given);
+        let mut connection = tokio::time::timeout(self.deadline, exchange)
             .await
-            .unwrap_or_else(|_| Err(Reason::Timeout.into()))?;
+            .unwrap_or_else(|_| Err(Reason::Timeout.into()))
+            .map_err(|failure| Failure {
+                maybe_taken: given.load(Ordering::Relaxed) && failure.code.is_none(),
+                ..failure
+            })?;
         // Accepted: no caller waits for the goodbye, or its own time limit could call a sent mail a timeout.
         let goodbye = self.goodbye;
         tokio::spawn(async move {
@@ -176,8 +189,13 @@ impl Sender {
         Ok(())
     }
 
-    /// The exchange up to the server's word that it has the message.
-    async fn exchange(&self, server: &Server, mail: &Mail) -> Result<AsyncSmtpConnection, Failure> {
+    /// The exchange up to the server's word that it has the message; sets `given` when it begins to give it.
+    async fn exchange(
+        &self,
+        server: &Server,
+        mail: &Mail,
+        given: &AtomicBool,
+    ) -> Result<AsyncSmtpConnection, Failure> {
         let (envelope, bytes) = compose(server, mail).map_err(|part| match part {
             Unwritable::Sender => Reason::SenderRefused,
             Unwritable::Recipient => Reason::RecipientRefused,
@@ -221,6 +239,7 @@ impl Sender {
                     .map_err(|error| Failure {
                         reason: Reason::Tls,
                         code: step(&error, Reason::Tls).code,
+                        maybe_taken: false,
                     })?;
                 connection
             }
@@ -261,6 +280,7 @@ impl Sender {
             Severity::PositiveIntermediate,
             Reason::MessageRefused,
         )?;
+        given.store(true, Ordering::Relaxed);
         let reply = connection.message(&bytes).await;
         expect(reply, Severity::PositiveCompletion, Reason::MessageRefused)?;
         Ok(connection)
@@ -321,7 +341,11 @@ fn step(error: &Error, refused: Reason) -> Failure {
     } else {
         Reason::Connect
     };
-    Failure { reason, code }
+    Failure {
+        reason,
+        code,
+        maybe_taken: false,
+    }
 }
 
 /// `Ok` for a reply of the wanted class. A positive reply of another class answers some other command, so the

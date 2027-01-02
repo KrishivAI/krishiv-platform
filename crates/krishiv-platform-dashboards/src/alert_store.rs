@@ -4,6 +4,7 @@
 //!
 //! A save copies the saved query's document into the alert, in the version the saver named, and the saver becomes the
 //! principal the alert runs as. So a change of the saved query changes nothing until someone saves the alert again.
+//! Whom it writes to is no part of the document: changing that moves the version and nothing else.
 //! The state an evaluation writes is a row of its own: an evaluation does not move the alert's version.
 
 use krishiv_platform_http::IfMatch;
@@ -13,7 +14,8 @@ use sqlx::{PgConnection, Row};
 use uuid::Uuid;
 
 use crate::alert::Alert;
-use crate::alert_events::{self, Subject};
+use crate::alert_events::{self, Closed, Subject};
+use crate::alert_recipients::{self, MAX_RECIPIENTS};
 use crate::document::{DocumentError, check_name};
 use crate::saved_query::SavedQuery;
 use crate::store::{
@@ -62,6 +64,15 @@ pub enum AlertError {
     /// The workspace has [`MAX_ENABLED`] enabled alerts.
     #[error("a workspace has at most {MAX_ENABLED} enabled alerts")]
     TooMany,
+    /// More than [`MAX_RECIPIENTS`] people to write to.
+    #[error("an alert writes to at most {MAX_RECIPIENTS} people")]
+    TooManyRecipients,
+    /// The same person twice among those to write to.
+    #[error("a recipient is named twice")]
+    RecipientTwice,
+    /// One to write to is no active person of the workspace.
+    #[error("a recipient is not a person of the workspace")]
+    NoRecipient,
 }
 
 impl From<sqlx::Error> for AlertError {
@@ -105,6 +116,8 @@ pub struct AlertRow {
     pub query_version: u64,
     /// Whether the saved query has changed or is gone since.
     pub query_changed: bool,
+    /// Whom it writes to, by name: those who are active people of the workspace now, with their ids.
+    pub recipients: Vec<(Uuid, String)>,
     /// Who made it and when.
     pub head: Head,
 }
@@ -152,13 +165,15 @@ pub struct Saved<'a> {
     pub note: Option<&'a str>,
 }
 
-/// What an update changes; a document and turning on or off can come together.
+/// What an update changes; its parts can come together.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct AlertChange<'a> {
     /// The new document.
     pub saved: Option<Saved<'a>>,
     /// Whether it is evaluated.
     pub enabled: Option<bool>,
+    /// Whom it writes to from now on.
+    pub recipients: Option<&'a [Uuid]>,
 }
 
 /// The statement's parameters as an evaluation binds them.
@@ -169,7 +184,8 @@ pub fn bound(alert: &Alert, query: &SavedQuery) -> Result<Parameters, ParameterP
     named(&query.parameters, &alert.parameters)
 }
 
-/// Creates an alert at version 1, enabled, that runs as `author`.
+/// Creates an alert at version 1, enabled, that runs as `author` and writes to them when they are a person of the
+/// workspace.
 ///
 /// # Errors
 /// [`AlertError`]; the caller rolls its transaction back.
@@ -226,14 +242,18 @@ pub async fn create(
     .execute(&mut *conn)
     .await?;
     keep_version(conn, at, ALERT, id, &json, (author, saved.note), Keep::Add).await?;
+    alert_recipients::default_for(conn, at, id, author).await?;
     Ok(id)
 }
 
-/// Saves a document, turns the alert on or off, or both; `false` when there is no such live alert.
+/// Saves a document, turns the alert on or off, changes whom it writes to, or several of these; `false` when there is
+/// no such live alert.
 ///
-/// An alert that a project declares is turned on and off here too: whether it is on is no field of a project's.
+/// An alert that a project declares is turned on and off here too, and its people are set here: neither is a field of
+/// a project's.
 ///
-/// An evaluation under way keeps its claim: it finds that the alert moved on, and drops its result.
+/// An evaluation under way keeps its claim: it finds that the alert moved on, and drops its result. A change of the
+/// people alone leaves it as it is.
 ///
 /// # Errors
 /// [`AlertError`]; the caller rolls its transaction back.
@@ -262,7 +282,14 @@ pub async fn update(
     let was_enabled = now.enabled;
     let enabled = change.enabled.unwrap_or(was_enabled);
     let turned_on = enabled && !was_enabled;
+    let writes_to_others = match change.recipients {
+        Some(people) => alert_recipients::set(conn, at, id, people).await?,
+        None => false,
+    };
     if change.saved.is_none() && enabled == was_enabled {
+        if writes_to_others {
+            only_people_changed(conn, at, id).await?;
+        }
         return Ok(true);
     }
     if change.saved.is_some() || turned_on {
@@ -280,7 +307,7 @@ pub async fn update(
             && saved.document.condition == now.document.condition;
         store_document(conn, at, id, saved, &query, author).await?;
         // Whoever saved it is who it runs as now.
-        alert_events::close(conn, at, id, Subject::RunAs).await?;
+        alert_events::close(conn, at, id, Subject::RunAs, Closed::Changed).await?;
         if !asks_the_same {
             back_to_pending(conn, at, id).await?;
         }
@@ -355,7 +382,16 @@ pub async fn delete(
 macro_rules! select_alerts {
     ($rest:literal) => {
         concat!(
-            "SELECT a.id, a.name, a.document::text AS document, a.version, a.enabled, s.state, \
+            "WITH people AS MATERIALIZED ( \
+                 SELECT p.id, p.name, p.name_key FROM principals p \
+                 WHERE p.org_id = $1 AND p.kind = 'person' AND p.state = 'active' \
+                   AND p.id IN (SELECT x.principal_id FROM alert_recipients x \
+                                WHERE x.org_id = $1 AND x.workspace_id = $2) \
+                   AND EXISTS (SELECT 1 FROM workspace_memberships_of($2, p.id))), \
+             told AS ( \
+                 SELECT x.alert_id, p.id, p.name, p.name_key FROM alert_recipients x \
+                 JOIN people p ON p.id = x.principal_id WHERE x.org_id = $1 AND x.workspace_id = $2) \
+             SELECT a.id, a.name, a.document::text AS document, a.version, a.enabled, s.state, \
                     (extract(epoch FROM s.state_since) * 1000000)::bigint AS state_since, \
                     (extract(epoch FROM s.last_evaluated_at) * 1000000)::bigint AS last_evaluated, \
                     a.run_as, r.kind AS run_as_kind, r.name AS run_as_name, a.query_version, \
@@ -364,7 +400,11 @@ macro_rules! select_alerts {
                                   AND q.version = a.query_version AND q.deleted_at IS NULL) AS query_changed, \
                     a.created_by, c.kind AS created_by_kind, c.name AS created_by_name, \
                     (extract(epoch FROM a.created_at) * 1000000)::bigint AS created, \
-                    (extract(epoch FROM a.updated_at) * 1000000)::bigint AS updated \
+                    (extract(epoch FROM a.updated_at) * 1000000)::bigint AS updated, \
+                    ARRAY(SELECT t.id FROM told t WHERE t.alert_id = a.id ORDER BY t.name_key, t.id) \
+                        AS recipient_ids, \
+                    ARRAY(SELECT t.name FROM told t WHERE t.alert_id = a.id ORDER BY t.name_key, t.id) \
+                        AS recipient_names \
              FROM alerts a \
              JOIN alert_states s ON s.org_id = a.org_id AND s.workspace_id = a.workspace_id AND s.alert_id = a.id \
              LEFT JOIN principals r ON r.org_id = a.org_id AND r.id = a.run_as \
@@ -537,6 +577,8 @@ pub async fn evaluations(
 }
 
 fn alert_row(row: &PgRow) -> Result<AlertRow, AlertError> {
+    let ids: Vec<Uuid> = row.try_get("recipient_ids")?;
+    let names: Vec<String> = row.try_get("recipient_names")?;
     Ok(AlertRow {
         id: row.try_get("id")?,
         name: row.try_get("name")?,
@@ -551,6 +593,7 @@ fn alert_row(row: &PgRow) -> Result<AlertRow, AlertError> {
         run_as_name: row.try_get("run_as_name")?,
         query_version: version_of(row.try_get("query_version")?),
         query_changed: row.try_get("query_changed")?,
+        recipients: ids.into_iter().zip(names).collect(),
         head: Head {
             created_by: row.try_get("created_by")?,
             created_by_kind: row.try_get("created_by_kind")?,
@@ -760,6 +803,27 @@ async fn store_document(
     .execute(&mut *conn)
     .await?;
     keep_version(conn, at, ALERT, id, &json, (author, saved.note), Keep::Fold).await?;
+    Ok(())
+}
+
+/// Moves the version of an alert whose people changed. What it evaluates is the same, so an evaluation of the version
+/// before goes on as one of this version.
+async fn only_people_changed(
+    conn: &mut PgConnection,
+    at: (Uuid, Uuid),
+    id: Uuid,
+) -> Result<(), AlertError> {
+    sqlx::query(
+        "WITH a AS (UPDATE alerts SET version = version + 1, updated_at = statement_timestamp() \
+                    WHERE org_id = $1 AND workspace_id = $2 AND id = $3 RETURNING version) \
+         UPDATE alert_states s SET alert_version = a.version FROM a \
+         WHERE s.org_id = $1 AND s.workspace_id = $2 AND s.alert_id = $3 AND s.alert_version = a.version - 1",
+    )
+    .bind(at.0)
+    .bind(at.1)
+    .bind(id)
+    .execute(&mut *conn)
+    .await?;
     Ok(())
 }
 

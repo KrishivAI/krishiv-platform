@@ -660,6 +660,21 @@ LANGUAGE sql IMMUTABLE AS $fn$
          'INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at) '
          'SELECT {org}, {ws}, id, gen_random_uuid(), 1, ''ok'', now(), now() FROM a',
          'observed = 2', false, NULL, false, NULL),
+        ('alert_recipients', 'org_id', 'workspace',
+         'WITH a AS (INSERT INTO alerts (org_id, workspace_id, id, name, document, run_as, query_id, query_document, query_version, created_by) '
+         'VALUES ({org}, {ws}, gen_random_uuid(), ''x'' || replace(gen_random_uuid()::text, ''-'', ''''), ''{}'', gen_random_uuid(), '
+         'gen_random_uuid(), ''{}'', 1, gen_random_uuid()) RETURNING id) '
+         'INSERT INTO alert_recipients (org_id, workspace_id, alert_id, principal_id) '
+         'SELECT {org}, {ws}, id, gen_random_uuid() FROM a',
+         'principal_id = gen_random_uuid()', false, NULL, false, NULL),
+        -- An email belongs to an event, so the own-scope insert makes that too.
+        ('alert_mails', 'org_id', 'workspace',
+         'WITH e AS (INSERT INTO alert_events (org_id, workspace_id, rule_id, rule_name, kind, fired_at, subject_kind, '
+         'subject_id, figures) VALUES ({org}, {ws}, ''alert_x'', ''x'', ''chart'', now(), ''alert'', '
+         'gen_random_uuid()::text, ''{}'') RETURNING id) '
+         'INSERT INTO alert_mails (org_id, workspace_id, event_id, principal_id, change, alert_id) '
+         'SELECT {org}, {ws}, id, gen_random_uuid(), ''opened'', gen_random_uuid() FROM e',
+         'attempts = 2', false, NULL, false, NULL),
         ('sandboxes', 'org_id', 'workspace',
          'INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis, '
          'memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at) '
@@ -1500,6 +1515,8 @@ BEGIN
     SELECT org_id, workspace_id, id FROM alerts;
     INSERT INTO alert_evaluations (org_id, workspace_id, alert_id, id, alert_version, state, started_at, ended_at)
     SELECT org_id, workspace_id, id, gen_random_uuid(), 1, 'ok', now(), now() FROM alerts;
+    INSERT INTO alert_recipients (org_id, workspace_id, alert_id, principal_id)
+    SELECT org_id, workspace_id, id, gen_random_uuid() FROM alerts;
     -- The sandbox manager's tables: a sandbox and an open interval per workspace.
     INSERT INTO sandboxes (org_id, workspace_id, id, profile, owner_principal_id, requested_by, cpu_millis,
                            memory_bytes, disk_bytes, network_policy, lease_until, hard_limit_at)
@@ -1694,6 +1711,8 @@ SELECT org_id, workspace_id, gen_random_uuid(), id, 'mask', 'NULL', owner_id FRO
     SELECT tap_tests.id(o), tap_tests.id(w), 'alr_00000000000000000000000001', 'r', 'query_long', now(), 'query',
            'cmp-1/ses-1/q-1', '{}'
     FROM (VALUES ('a', 'wa'), ('b', 'wb')) AS f (o, w);
+    INSERT INTO alert_mails (org_id, workspace_id, event_id, principal_id, change, alert_id)
+    SELECT org_id, workspace_id, id, gen_random_uuid(), 'opened', gen_random_uuid() FROM alert_events;
     INSERT INTO agent_activity (org_id, workspace_id, event_time, call_id, principal_id, principal_kind, surface,
                                 tool, tool_class, vocabulary_version, inputs_redacted, outcome, latency_ms, support_id)
     SELECT tap_tests.id(o), tap_tests.id(w), now(), 'c-1', 'p', 'agent', 'platform_mcp', 'server_status', 'read', 'v1',

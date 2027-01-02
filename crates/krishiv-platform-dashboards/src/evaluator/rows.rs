@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use super::{KRISHIV_ALERT_QUERY_INVALID, KRISHIV_ALERT_RUN_AS_REFUSED};
 use crate::alert::Alert;
-use crate::alert_events::{self, Subject};
+use crate::alert_events::{self, Closed, Subject};
 use crate::alert_store::AlertCopy;
 use crate::judge::{self, Finding, Rows, Standing, State};
 
@@ -222,7 +222,7 @@ pub(super) async fn claim(
     .await?;
     if late.is_some() {
         // Its run-as principal may run it.
-        alert_events::close(tx, at, due.alert_id, Subject::RunAs).await?;
+        alert_events::close(tx, at, due.alert_id, Subject::RunAs, Closed::Resolved).await?;
     }
     Ok(late.map(|micros| Duration::from_micros(u64::try_from(micros).unwrap_or(0))))
 }
@@ -391,7 +391,7 @@ pub(super) async fn record(
     if after.state == State::Triggered {
         alert_events::open(tx, at, claim.alert_id, Subject::Condition).await?;
     } else if !after.firing {
-        alert_events::close(tx, at, claim.alert_id, Subject::Condition).await?;
+        alert_events::close(tx, at, claim.alert_id, Subject::Condition, Closed::Resolved).await?;
     }
     Ok(Some(after.state))
 }

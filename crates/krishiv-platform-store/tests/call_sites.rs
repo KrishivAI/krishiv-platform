@@ -54,6 +54,12 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-store/src/outbox/relay.rs",
         ".cross_organization()",
     ),
+    // The alert emails' loop finds the workspaces that have an email due, by their ids only; each is then sent for in
+    // its own workspace's transaction. The role may read no person and no reason of an email.
+    (
+        "crates/krishiv-platform-dashboards/src/alert_mails.rs",
+        ".cross_organization()",
+    ),
     // At the start, the table loads a stopped process left open are found in every organization; each is then ended in
     // its own workspace.
     (

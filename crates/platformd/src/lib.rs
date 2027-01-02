@@ -10,6 +10,7 @@ mod access_mount;
 mod act_as;
 mod admin_trust;
 pub mod agent_sessions;
+mod alert_mail;
 pub mod backup;
 mod capability_lists;
 pub mod catalog_objects;

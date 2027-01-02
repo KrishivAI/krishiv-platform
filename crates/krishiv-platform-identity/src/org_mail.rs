@@ -88,6 +88,8 @@ pub struct OrgMailer {
     sender: Sender,
     sealer: Option<Arc<dyn PasswordSealer>>,
     limit: u32,
+    /// See [`OrgMailer::for_alerts`].
+    for_alerts: bool,
 }
 
 /// The stored server, with its password still sealed.
@@ -102,6 +104,8 @@ pub(crate) struct Row {
     pub(crate) from_name: String,
     pub(crate) version: i64,
     pub(crate) set_at: String,
+    /// The day that the count is of, and once an email is reserved the day it counts for.
+    count_day: Option<String>,
 }
 
 impl Row {
@@ -134,7 +138,8 @@ impl Row {
 macro_rules! columns {
     () => {
         "host, port, encryption, username, password, from_address, from_name, version, \
-         to_char(set_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS set_at"
+         to_char(set_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') AS set_at, \
+         count_day::text AS count_day"
     };
 }
 
@@ -186,6 +191,20 @@ async fn reserve(
     })
 }
 
+/// Takes back one email that [`reserve`] counted on `day`; a day that is over needs none back.
+async fn uncount(store: &Store, org_id: Uuid, day: Option<&str>) -> Result<(), StoreError> {
+    let mut tx = store.organization(org_id).await?;
+    sqlx::query(
+        "UPDATE org_mail SET day_count = day_count - 1 \
+         WHERE org_id = $1 AND day_count > 0 AND count_day::text = $2",
+    )
+    .bind(org_id)
+    .bind(day)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await
+}
+
 impl OrgMailer {
     /// A mailer over `sender` that sends at most `limit` emails a day for each organization. Without a `sealer` (an
     /// install with no root key) a server that needs a password cannot be set.
@@ -195,6 +214,19 @@ impl OrgMailer {
             sender,
             sealer,
             limit,
+            for_alerts: false,
+        }
+    }
+
+    /// This mailer for emails that no person asked for: it stops at four fifths of the day's limit, so alerts never use
+    /// up the emails that invitations need. They are tried again without anybody asking, so an attempt that the server
+    /// did not take is not counted: a server that is away for minutes would use up the day.
+    #[must_use]
+    pub fn for_alerts(&self) -> Self {
+        Self {
+            limit: self.limit - self.limit.div_ceil(5),
+            for_alerts: true,
+            ..self.clone()
         }
     }
 
@@ -208,15 +240,25 @@ impl OrgMailer {
 
     /// Sends `mail` through the organization's server and says what happened. Holds no database connection while it
     /// speaks to the server.
-    pub(crate) async fn send(&self, store: &Store, org_id: Uuid, mail: &Mail) -> EmailResult {
+    pub async fn send(&self, store: &Store, org_id: Uuid, mail: &Mail) -> EmailResult {
         in_time(async {
             let mut tx = store.organization(org_id).await?;
             let reserved = self.reserve(&mut tx, org_id).await?;
             tx.commit().await?;
-            Ok(match reserved {
-                Ok(row) => self.speak(org_id, row, mail).await,
-                Err(stopped) => stopped,
-            })
+            let row = match reserved {
+                Ok(row) => row,
+                Err(stopped) => return Ok(stopped),
+            };
+            let day = row.count_day.clone();
+            let (result, maybe_taken) = self.speak(org_id, row, mail).await;
+            if self.for_alerts
+                && !maybe_taken
+                && let Err(error) = uncount(store, org_id, day.as_deref()).await
+            {
+                // One email less today.
+                tracing::warn!(cause = %krishiv_platform_api::store_cause(&error), "an email that was not sent stays counted");
+            }
+            Ok(result)
         })
         .await
     }
@@ -240,21 +282,26 @@ impl OrgMailer {
         mail: &Mail,
         due: AnswerBy,
     ) -> EmailResult {
-        tokio::time::timeout(time_left(due), self.speak(org_id, row, mail))
-            .await
-            .unwrap_or_else(|_| EmailResult::failed(EmailReason::Timeout))
+        match tokio::time::timeout(time_left(due), self.speak(org_id, row, mail)).await {
+            Ok((result, _)) => result,
+            Err(_) => EmailResult::failed(EmailReason::Timeout),
+        }
     }
 
-    async fn speak(&self, org_id: Uuid, row: Row, mail: &Mail) -> EmailResult {
+    /// What happened to `mail`, and whether the server may have taken it.
+    async fn speak(&self, org_id: Uuid, row: Row, mail: &Mail) -> (EmailResult, bool) {
         let Some(server) = self.opened(org_id, row).await else {
-            return EmailResult::failed(EmailReason::SettingsUnreadable);
+            return (EmailResult::failed(EmailReason::SettingsUnreadable), false);
         };
         match self.sender.send(&server, mail).await {
-            Ok(()) => EmailResult::sent(),
-            Err(failure) => EmailResult {
-                smtp_code: failure.code,
-                ..EmailResult::failed(failure.reason.into())
-            },
+            Ok(()) => (EmailResult::sent(), true),
+            Err(failure) => (
+                EmailResult {
+                    smtp_code: failure.code,
+                    ..EmailResult::failed(failure.reason.into())
+                },
+                failure.maybe_taken,
+            ),
         }
     }
 

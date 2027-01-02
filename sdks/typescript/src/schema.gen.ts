@@ -1963,7 +1963,7 @@ export interface paths {
         /** The workspace's alerts the caller may read, by name, with their states. */
         get: operations["list_alerts"];
         put?: never;
-        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`. */
+        /** Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`, and it writes to `recipients` when it triggers and when that ends. */
         post: operations["create_alert"];
         delete?: never;
         options?: never;
@@ -1986,7 +1986,7 @@ export interface paths {
         delete: operations["delete_alert"];
         options?: never;
         head?: never;
-        /** Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`). A new document for an alert that a project declares is `409` too. */
+        /** Saves a new document (the caller becomes the run-as principal), turns the alert on or off, or sets whom it writes to. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`). A new document for an alert that a project declares is `409` too. */
         patch: operations["update_alert"];
         trace?: never;
     };
@@ -6554,6 +6554,11 @@ export interface components {
              *     principal saved it with.
              */
             query_changed: boolean;
+            /**
+             * @description The people who get its emails, by name. Someone chosen who is not active in the workspace now is left out and
+             *     gets none.
+             */
+            recipients: components["schemas"]["ObjectAuthor"][];
             /** @description The principal its statement runs as: whoever last saved the document. */
             run_as: components["schemas"]["ObjectAuthor"];
             /**
@@ -8665,6 +8670,11 @@ export interface components {
             name: string;
             /** @description A note for the version, at most 500 characters. */
             note?: string | null;
+            /**
+             * @description The people who get an email when the alert triggers and when that ends: at most 20 people of the workspace, by
+             *     id (`usr_…`). Without it, the caller; an empty list is nobody.
+             */
+            recipients?: string[] | null;
             /**
              * Format: int64
              * @description The `version` of the saved query whose statement the caller has seen, which the alert then runs as the caller.
@@ -14858,6 +14868,12 @@ export interface components {
             enabled?: boolean | null;
             /** @description A note for the version, at most 500 characters. */
             note?: string | null;
+            /**
+             * @description The people who get an email when the alert triggers and when that ends, whole: at most 20 people of the
+             *     workspace, by id (`usr_…`). Without it they stay. The alert's `version` moves when they change, and no version
+             *     is kept; whom it runs as stays.
+             */
+            recipients?: string[] | null;
             /**
              * Format: int64
              * @description Needed with `document`: the `version` of the saved query whose statement the caller has seen. Another version

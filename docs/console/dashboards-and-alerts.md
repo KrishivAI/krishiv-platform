@@ -103,8 +103,7 @@ somebody saved in the meantime, nothing is restored, and the history shows their
 
 ## Alerts
 
-> **Draft.** Nothing is sent when an alert's state changes, because there are no notification destinations yet. Open the
-> alert to see its state.
+An alert checks a saved query on a schedule and can send an email when its condition holds. See [Emails](#emails).
 
 ### Make an alert
 
@@ -168,10 +167,42 @@ does not exist.
 Turning the alert off, or saving it with another query, parameters or condition, closes its events. Any save closes the
 second kind. Deleting the alert deletes them. A closed event is kept for 30 days.
 
-Nothing is sent for an event yet, and the console has no page for them. Read them with
+The console has no page for events yet. Read them with
 `GET /api/v1/w/{ws}/alert-events`; `?rule=` with the alert's id keeps those of one alert. They have the kind `chart`, and
 `subject_kind` is `alert` or `alert_run_as`. The alert's id and name show only to those who may read the alert: the person
 who made it and the workspace's admins.
+
+### Emails
+
+An alert writes to the people it names, at most 20. A new alert names the person who made it. To choose others, send
+`recipients` with the ids of people of the workspace to `POST /api/v1/w/{ws}/alerts` or
+`PATCH /api/v1/w/{ws}/alerts/{alert}`. An empty list sends nothing. The console has no field for them yet. An alert that
+was made before this release names nobody until you set them.
+
+Each of them gets one email when an event opens and one when it closes:
+
+- the alert triggered, and its condition no longer holds;
+- the alert cannot be checked, because the person it runs as may not run it or its compute is gone, and it is checked
+  again;
+- someone changed the alert or turned it off while an event was open.
+
+A check that changes nothing sends nothing. The email has the alert's name, the workspace, the time and a link. It does
+not have the value that the alert found, or anything else from the query. Everyone the alert names learns its name from
+the email, but the link opens the alert only for those who may read it.
+
+Emails need the organization's mail server, which an administrator sets with `PUT /api/v1/org/mail`. Without one, no
+email is sent, and none is sent later for what happened before. When the server cannot be reached, an email is tried
+five times in about 80 minutes. In rare cases an email arrives more than once, such as after a restart of `platformd`
+while it sends, or when the server takes an email but answers too late.
+
+When an alert triggers again while an email about the time before still waits, that older email is not sent.
+
+Alerts can use four fifths of the organization's emails a day. The rest is kept for invitations and sign-in resets.
+Beyond that, an alert's email waits for the next day (UTC) and is dropped after a day of waiting. An attempt that the server did not take is not counted. The limit is
+`daily_limit` in the [install reference](../reference/install.md).
+
+Someone who leaves the workspace or is deactivated gets no more emails. When they come back they get them again, unless
+they were taken off the alert. Deleting an alert also drops its emails that are not sent yet.
 
 ### Evaluate now
 

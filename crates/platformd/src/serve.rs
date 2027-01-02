@@ -93,6 +93,7 @@ use krishiv_platform_computes::router_stream::Relay as RouterRelay;
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::statement_api::StatementEngine;
 use krishiv_platform_computes::wake_route::WakeApi;
+use krishiv_platform_dashboards::alert_mails::AlertMails;
 use krishiv_platform_identity::agent_sweep::SuspendedSessions;
 use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::org_mail::{OrgMailer, PasswordSealer};
@@ -113,6 +114,7 @@ use uuid::Uuid;
 
 use crate::access_check::SessionAccess;
 use crate::agent_sessions::MemberSessions;
+use crate::alert_mail::AlertMailOut;
 use crate::compute_internal;
 use crate::compute_loop::Computes;
 use crate::computes_mount::RoleComputes;
@@ -273,6 +275,7 @@ struct Prepared {
     auto_work: Vec<Arc<dyn Work>>,
     root_keys: Option<Arc<RootKeys>>,
     sizes: SizeList,
+    alert_mails: AlertMails,
 }
 
 /// The mounted routes and what [`finish`] still needs from mounting them.
@@ -424,7 +427,7 @@ async fn prepare(
         None => auth,
     };
     // An organization's emails go to its own mail server, under the same address policy as the OIDC client's calls.
-    let auth = auth.with_mailer(OrgMailer::new(
+    let mailer = OrgMailer::new(
         Sender::new(Rules {
             egress: config.egress.clone(),
             http: Http::Never,
@@ -433,7 +436,14 @@ async fn prepare(
             Arc::new(RootMailPasswords(Arc::clone(root_keys))) as Arc<dyn PasswordSealer>
         }),
         config.mail.daily_limit,
-    ));
+    );
+    let alert_mails = AlertMails::new(
+        store.clone(),
+        Arc::new(AlertMailOut::new(store.clone(), &mailer)),
+        &config.console_url,
+        Arc::clone(&metrics),
+    );
+    let auth = auth.with_mailer(mailer);
     let frame = FrameConfig {
         allowed_origins: vec![HeaderValue::from_str(&config.console_url).map_err(|e| {
             ServeError::Config(format!("{CONSOLE_URL} `{}`: {e}", config.console_url))
@@ -466,6 +476,7 @@ async fn prepare(
         auto_work,
         root_keys,
         sizes,
+        alert_mails,
     });
     Ok((prepared, public_table, auth, sandboxes))
 }
@@ -624,6 +635,7 @@ async fn finish(
         auto_work,
         root_keys,
         sizes,
+        alert_mails,
         ..
     } = *prepared;
     let Routed {
@@ -793,6 +805,7 @@ async fn finish(
         sizes,
         job_loops,
         view_lineage,
+        alert_mails,
         pipelines,
         run_logs,
         router_relay: router_routes.map(|r| r.relay),

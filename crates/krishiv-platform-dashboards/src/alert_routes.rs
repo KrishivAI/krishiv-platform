@@ -26,7 +26,7 @@ use krishiv_platform_api::{
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
-    AlertId, ApiError, ErrorCode, FieldProblem, Page, PageSize, PlatformId, StatementId,
+    AlertId, ApiError, ErrorCode, FieldProblem, Page, PageSize, PersonId, PlatformId, StatementId,
     WorkspaceId,
 };
 use serde_json::{Value, json};
@@ -37,6 +37,7 @@ use crate::alert_api::{
     AlertEvaluation, AlertObject, CREATE_ALERT, CreateAlert, DELETE_ALERT, EVALUATE_ALERT,
     EXPORT_ALERT, GET_ALERT, LIST_ALERTS, LIST_EVALUATIONS, UPDATE_ALERT, UpdateAlert,
 };
+use crate::alert_recipients::{self, MAX_RECIPIENTS};
 use crate::alert_store::{
     self, ALERT, AlertChange, AlertError, AlertRow, EvaluationRow, MAX_ENABLED, Saved,
 };
@@ -115,6 +116,15 @@ pub(crate) fn alert_refused(error: AlertError) -> ApiError {
             format!("A workspace has at most {MAX_ENABLED} enabled alerts. Turn one off first."),
         )
         .with_class(KRISHIV_ALERT_LIMIT_EXCEEDED, None),
+        AlertError::TooManyRecipients => bad_field(
+            "recipients",
+            &format!("has more than {MAX_RECIPIENTS} people"),
+        ),
+        AlertError::RecipientTwice => bad_field("recipients", "names a person twice"),
+        AlertError::NoRecipient => bad_field(
+            "recipients",
+            "names someone who is not an active person of this workspace",
+        ),
     }
 }
 
@@ -134,6 +144,11 @@ fn object_of(row: AlertRow, privileges: Vec<ObjectPrivilege>) -> Result<AlertObj
         ),
         query_changed: row.query_changed,
         saved_query_version: row.query_version,
+        recipients: row
+            .recipients
+            .iter()
+            .map(|(id, name)| author(*id, Some("person"), Some(name)))
+            .collect(),
         created_by: creator(&row.head),
         created_at: time_text(row.head.created_micros)?,
         updated_at: time_text(row.head.updated_micros)?,
@@ -157,8 +172,24 @@ pub(crate) fn evaluation_of(row: EvaluationRow) -> Result<AlertEvaluation, ApiEr
     })
 }
 
-/// What an update asks for, its fields checked against each other.
-fn change_of(body: &UpdateAlert) -> Result<AlertChange<'_>, ApiError> {
+/// The people that a body's `recipients` names. A text that is no person's id is refused as an unknown person is.
+fn people_of(recipients: Option<&[String]>) -> Result<Option<Vec<Uuid>>, ApiError> {
+    recipients
+        .map(|texts| {
+            texts
+                .iter()
+                .map(|text| text.parse::<PersonId>().map(|id| id.as_uuid()))
+                .collect::<Result<_, _>>()
+                .map_err(|_| alert_refused(AlertError::NoRecipient))
+        })
+        .transpose()
+}
+
+/// What an update asks for, its fields checked against each other; `people` are those of its `recipients`.
+fn change_of<'a>(
+    body: &'a UpdateAlert,
+    people: Option<&'a [Uuid]>,
+) -> Result<AlertChange<'a>, ApiError> {
     let saved = match (&body.document, body.saved_query_version) {
         (Some(document), Some(query_version)) => Some(Saved {
             document,
@@ -180,14 +211,18 @@ fn change_of(body: &UpdateAlert) -> Result<AlertChange<'_>, ApiError> {
         (None, None) if body.note.is_some() => {
             return Err(bad_field("note", "goes with `document` only"));
         }
-        (None, None) if body.enabled.is_none() => {
-            return Err(bad_field("document", "or `enabled` is needed"));
+        (None, None) if body.enabled.is_none() && people.is_none() => {
+            return Err(bad_field(
+                "document",
+                "or `enabled` or `recipients` is needed",
+            ));
         }
         (None, None) => None,
     };
     Ok(AlertChange {
         saved,
         enabled: body.enabled,
+        recipients: people,
     })
 }
 
@@ -320,6 +355,7 @@ impl Dashboards {
     ) -> Result<Response, ApiError> {
         let (caller, ws) = (act.caller, act.ws);
         let body: CreateAlert = object_body(body)?;
+        let people = people_of(body.recipients.as_deref())?;
         let author = self.alert_author(caller, ws, &body.document).await?;
         let at = (caller.org_id, ws);
         let saved = Saved {
@@ -334,6 +370,11 @@ impl Dashboards {
             let id = alert_store::create(tx, at, &body.name, saved, author)
                 .await
                 .map_err(alert_refused)?;
+            if let Some(people) = &people {
+                alert_recipients::set(tx, at, id, people)
+                    .await
+                    .map_err(alert_refused)?;
+            }
             let alert = AlertId::from_uuid(id).to_string();
             act.allowed(tx, &recorded_as(ALERT, Some(&alert), &body.name))
                 .await?;
@@ -385,7 +426,8 @@ impl Dashboards {
     ) -> Result<Response, ApiError> {
         let (caller, ws) = (act.caller, act.ws);
         let body: UpdateAlert = object_body(body)?;
-        let change = change_of(&body)?;
+        let people = people_of(body.recipients.as_deref())?;
+        let change = change_of(&body, people.as_deref())?;
         let alert = self.changeable_alert(caller, "write", ws, text).await?;
         let privileges = self.privileges(caller, ALERT, ws, alert.own).await?;
         let author = match change.saved {

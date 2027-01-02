@@ -92,10 +92,21 @@ impl Stand {
         self.seen().iter().any(|(_, line)| line.contains(text))
     }
 
+    /// Whether the client said goodbye: a `QUIT` after the dot that ends the message, not one in the mail's text.
+    fn left(&self) -> bool {
+        let seen = self.seen();
+        let end = seen.iter().position(|(_, line)| line.trim_end() == ".");
+        end.is_some_and(|end| {
+            seen[end..]
+                .iter()
+                .any(|(_, line)| line.trim_end() == "QUIT")
+        })
+    }
+
     /// Waits for the goodbye, which is said after the sender has answered.
     async fn goodbye(&self) -> TestResult {
         tokio::time::timeout(Duration::from_secs(20), async {
-            while !self.saw("QUIT") {
+            while !self.left() {
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
         })
@@ -439,7 +450,11 @@ async fn each_refusal_names_its_step_and_number_and_no_server_text() -> TestResu
             .sender
             .send(&server(Encryption::Starttls), &mail())
             .await;
-        let failure = Failure { reason, code };
+        let failure = Failure {
+            reason,
+            code,
+            maybe_taken: false,
+        };
         assert_eq!(sent, Err(failure), "{key} {text}");
         assert!(!format!("{failure} {failure:?}").contains(PASSWORD));
         assert_eq!(stand.saw("Subject:"), key == ".", "{key}");
@@ -455,7 +470,13 @@ async fn a_server_that_says_nothing_is_a_timeout_and_a_silent_goodbye_is_not() -
             .sender
             .send(&server(Encryption::Starttls), &mail())
             .await;
-        assert_eq!(sent, Err(Reason::Timeout.into()), "{key}");
+        let failure = Failure {
+            reason: Reason::Timeout,
+            code: None,
+            // Only a server that has the message may still deliver it.
+            maybe_taken: key == ".",
+        };
+        assert_eq!(sent, Err(failure), "{key}");
     }
     let stand = stand(reply("QUIT", "")).await?;
     stand

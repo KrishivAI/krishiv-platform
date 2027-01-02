@@ -1074,6 +1074,13 @@
             "description": "Whether the saved query changed or was deleted since: the alert still runs the statement its run-as\nprincipal saved it with.",
             "type": "boolean"
           },
+          "recipients": {
+            "description": "The people who get its emails, by name. Someone chosen who is not active in the workspace now is left out and\ngets none.",
+            "items": {
+              "$ref": "#/components/schemas/ObjectAuthor"
+            },
+            "type": "array"
+          },
           "run_as": {
             "$ref": "#/components/schemas/ObjectAuthor",
             "description": "The principal its statement runs as: whoever last saved the document."
@@ -1113,6 +1120,7 @@
           "run_as",
           "query_changed",
           "saved_query_version",
+          "recipients",
           "created_by",
           "created_at",
           "updated_at",
@@ -6381,6 +6389,16 @@
             "description": "A note for the version, at most 500 characters.",
             "type": [
               "string",
+              "null"
+            ]
+          },
+          "recipients": {
+            "description": "The people who get an email when the alert triggers and when that ends: at most 20 people of the workspace, by\nid (`usr_…`). Without it, the caller; an empty list is nobody.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
               "null"
             ]
           },
@@ -21886,6 +21904,16 @@
               "null"
             ]
           },
+          "recipients": {
+            "description": "The people who get an email when the alert triggers and when that ends, whole: at most 20 people of the\nworkspace, by id (`usr_…`). Without it they stay. The alert's `version` moves when they change, and no version\nis kept; whom it runs as stays.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
           "saved_query_version": {
             "description": "Needed with `document`: the `version` of the saved query whose statement the caller has seen. Another version\nthan the current one: `409`.",
             "format": "int64",
@@ -35655,7 +35683,7 @@
             }
           }
         },
-        "summary": "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`.",
+        "summary": "Creates an alert on a saved query the caller may read; it runs as the caller, in the version of the query the body names (another is current: `409`). The server evaluates an enabled alert every `every_minutes`, and it writes to `recipients` when it triggers and when that ends.",
         "x-krishiv-needs": {
           "resource_kind": "alert",
           "verb": "create"
@@ -35914,7 +35942,7 @@
             }
           }
         },
-        "summary": "Saves a new document (the caller becomes the run-as principal), or turns the alert on or off. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`). A new document for an alert that a project declares is `409` too.",
+        "summary": "Saves a new document (the caller becomes the run-as principal), turns the alert on or off, or sets whom it writes to. `If-Match` takes the `version` (stale: `412`); a document names the saved query's version too (another is current: `409`). A new document for an alert that a project declares is `409` too.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"

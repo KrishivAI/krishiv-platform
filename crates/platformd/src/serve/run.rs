@@ -446,6 +446,7 @@ impl Started {
             }
         });
         let mut view_lineage = tokio::spawn(self.view_lineage.run(at(staged.clone(), 1)));
+        let mut alert_mails = tokio::spawn(self.alert_mails.run(at(staged.clone(), 1)));
         let mut pipeline_deploys = tokio::spawn(crate::pipelines_mount::sweep_deploys(
             self.pipelines,
             at(staged.clone(), 1),
@@ -539,6 +540,9 @@ impl Started {
         }
         if let Err(e) = (&mut view_lineage).await {
             log("view_lineage_ended", &e.to_string());
+        }
+        if let Err(e) = (&mut alert_mails).await {
+            log("alert_mails_ended", &e.to_string());
         }
         if let Err(e) = (&mut pipeline_deploys).await {
             log("pipeline_deploys_ended", &e.to_string());
