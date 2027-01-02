@@ -32,14 +32,14 @@ pub(crate) enum Named {
     Absent,
 }
 
-/// The live volumes with their catalog and schema: a condition follows.
+/// The live volumes with their catalog and schema, without the platform's own: a condition follows.
 const VOLUMES: &str = "SELECT c.id AS catalog_id, c.owner_id AS catalog_owner, s.id AS schema_id, \
             s.owner_id AS schema_owner, o.id AS volume_id, o.owner_id AS volume_owner \
      FROM objects o \
      JOIN schemas s ON s.org_id = o.org_id AND s.workspace_id = o.workspace_id AND s.id = o.schema_id \
      JOIN catalogs c ON c.org_id = s.org_id AND c.workspace_id = s.workspace_id AND c.id = s.catalog_id \
      WHERE o.kind = 'volume' AND o.state = 'live' AND o.deleted_at IS NULL AND s.deleted_at IS NULL \
-       AND c.deleted_at IS NULL";
+       AND c.deleted_at IS NULL AND NOT starts_with(o.name_key, '__') AND NOT starts_with(s.name_key, '__')";
 
 /// A volume and the nodes its `READ` is decided on.
 struct Volume {
@@ -242,6 +242,18 @@ mod tests {
         assert!(volumes.may_read(&owner, ws, volume).await?);
         assert!(!volumes.may_read(&outsider, ws, volume).await?);
         assert!(!volumes.may_read(&owner, ws, Uuid::new_v4()).await?);
+
+        // A volume of the platform's own is none, for its owner too.
+        let mut admin = db.connect_admin().await?;
+        sqlx::query("UPDATE objects SET name = '__v', name_key = '__v' WHERE id = $1")
+            .bind(volume)
+            .execute(&mut admin)
+            .await?;
+        for caller in [&owner, &outsider] {
+            let found = volumes.look(caller, ws, "/Volumes/c/s/__v/a.py").await?;
+            assert!(matches!(found, Named::Absent));
+        }
+        assert!(!volumes.may_read(&owner, ws, volume).await?);
         Ok(())
     }
 }

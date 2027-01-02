@@ -864,6 +864,11 @@ fn ended_in_time(view: &SandboxView, limit: Option<Limit>) -> bool {
 }
 
 /// How the attempt with this limit ended, when the sandbox says it.
+///
+/// A stop that the task did not ask for decides before the code's own end, which may only answer the stop: code that
+/// exits with 0 on the signal did not finish its work. So code that ended by itself just before such a stop counts as
+/// stopped too. A sandbox whose end was seen first has no stop and keeps that end. One that the backend lost keeps it
+/// as well: nothing told its code to end.
 fn outcome(view: &SandboxView, limit: Option<Limit>) -> Option<End> {
     let problem = view.problem.as_ref().map(|p| p.message.as_str());
     if view.state == SandboxState::Refused {
@@ -874,6 +879,10 @@ fn outcome(view: &SandboxView, limit: Option<Limit>) -> Option<End> {
     }
     if view.stop == Some(StopReason::Deadline) && !ended_in_time(view, limit) {
         return Some(timed_out());
+    }
+    let over = view.end.is_some() || view.state == SandboxState::Destroyed;
+    if let Some(stopped) = view.stop.filter(|_| over).and_then(|s| stopped(s, problem)) {
+        return Some(stopped);
     }
     if let Some(end) = view.end {
         return Some(match end {
@@ -902,6 +911,22 @@ fn outcome(view: &SandboxView, limit: Option<Limit>) -> Option<End> {
             SANDBOX_LOST,
             "the task's sandbox is gone and its exit code is not known",
         ),
+    })
+}
+
+/// How an attempt ended whose sandbox was stopped for this reason; `None` when the reason does not say it.
+fn stopped(reason: StopReason, problem: Option<&str>) -> Option<End> {
+    Some(match reason {
+        StopReason::Lifetime => timed_out(),
+        StopReason::Owner | StopReason::Admin => failed(
+            SANDBOX_REFUSED,
+            problem.unwrap_or("the task's sandbox was stopped"),
+        ),
+        StopReason::Lease => failed(
+            SANDBOX_LOST,
+            problem.unwrap_or("the task's sandbox was stopped, as nobody kept it any more"),
+        ),
+        StopReason::Idle | StopReason::Deadline | StopReason::BackendLost => return None,
     })
 }
 
@@ -955,6 +980,17 @@ mod tests {
             finished_at,
             results: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_sandbox_that_is_still_stopping_says_nothing_yet() {
+        let mut view = exited(None);
+        view.state = SandboxState::Stopping;
+        view.stop = Some(StopReason::Admin);
+        view.end = None;
+        assert!(outcome(&view, None).is_none());
+        view.end = Some(ProcessEnd::Exited(0));
+        assert!(matches!(outcome(&view, None), Some(End::Failed(_))));
     }
 
     #[test]

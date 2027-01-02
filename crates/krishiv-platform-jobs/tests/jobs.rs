@@ -7,7 +7,7 @@
 
 use std::collections::BTreeMap;
 use std::error::Error;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
@@ -2662,6 +2662,7 @@ async fn a_stamped_event_wakes_the_trigger_loop_and_one_not_read_is_its_lag()
 struct Files {
     reader: Uuid,
     held: std::sync::Mutex<BTreeMap<String, u64>>,
+    reads: AtomicUsize,
 }
 
 impl FileHashes for Files {
@@ -2671,6 +2672,7 @@ impl FileHashes for Files {
         _: Uuid,
         path: &'a str,
     ) -> VolumeFuture<'a, String> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         let held = self
             .held
             .lock()
@@ -2697,6 +2699,7 @@ async fn a_version_keeps_what_its_python_files_held_when_it_was_saved() -> Resul
     let files = Arc::new(Files {
         reader: f.owner.principal_id,
         held: std::sync::Mutex::new(BTreeMap::from([(A.to_owned(), 1)])),
+        reads: AtomicUsize::new(0),
     });
     let jobs = Jobs::new(
         f.db.store.clone(),
@@ -2712,6 +2715,24 @@ async fn a_version_keeps_what_its_python_files_held_when_it_was_saved() -> Resul
     .authenticate(Extension(f.owner))
     .denials(Denials::new(f.db.store.clone(), Arc::new(SystemClock)));
     let app = mount_jobs(router, &jobs)?.finish((), FrameConfig::default())?;
+    // Someone who reads the owner's jobs, and someone who sees none of them.
+    let other = |holds: &'static [&'static str]| -> Result<Router, Box<dyn Error>> {
+        let jobs = Jobs::new(
+            f.db.store.clone(),
+            Arc::new(Holds(holds)),
+            Arc::clone(&f.metrics),
+        )
+        .with_files(files.clone());
+        let router = ApiRouter::new(
+            RouteTable::new(job_entries()).map_err(|p| format!("{p:?}"))?,
+            Listener::Public,
+        )
+        .access(Arc::new(Allow))
+        .authenticate(Extension(f.other))
+        .denials(Denials::new(f.db.store.clone(), Arc::new(SystemClock)));
+        Ok(mount_jobs(router, &jobs)?.finish((), FrameConfig::default())?)
+    };
+    let (reader, stranger) = (other(&["read"])?, other(&[])?);
     let of = |file: &str| {
         json!({"tasks": [
             {"key": "q", "kind": "sql", "statements": ["SELECT 1"]},
@@ -2754,6 +2775,38 @@ async fn a_version_keeps_what_its_python_files_held_when_it_was_saved() -> Resul
     assert_eq!(texts(&f, VERSION_FILES).await?, [first.clone()]);
 
     let again = json!({"definition": of(A)});
+    // A change that is refused reads no file: of no job, of one the caller does not see or only reads, and of a
+    // version that is not the newest. Nor does a create with a name that is taken.
+    let reads = files.reads.load(Ordering::SeqCst);
+    let none = format!("{uri}/none");
+    let before = records(&f).await?.len();
+    for (app, job, etag, status) in [
+        (&app, &none, &named.etag, StatusCode::NOT_FOUND),
+        (&stranger, &job, &named.etag, StatusCode::NOT_FOUND),
+        (&reader, &job, &named.etag, StatusCode::FORBIDDEN),
+        (&app, &job, &made.etag, StatusCode::PRECONDITION_FAILED),
+    ] {
+        let refused = send(app, "PATCH", job, Some(again.clone()), etag.as_deref()).await?;
+        assert_eq!(refused.status, status, "{}", refused.body);
+    }
+    let denied = records(&f).await?.split_off(before);
+    let told: Vec<Value> = denied
+        .iter()
+        .map(|r| json!([r["action"], r["outcome"], r["object"]]))
+        .collect();
+    let object = json!(["job", made.body["id"], "etl2"]);
+    // The owner may make the change, so the version that is not the newest is one that failed.
+    assert_eq!(
+        told,
+        [
+            json!(["job.update", "denied", object]),
+            json!(["job.update", "failed", object])
+        ]
+    );
+    let same = json!({"name": "ETL2", "definition": of(A)});
+    let taken = send(&app, "POST", &uri, Some(same), None).await?;
+    assert_eq!(taken.status, StatusCode::CONFLICT, "{}", taken.body);
+    assert_eq!(files.reads.load(Ordering::SeqCst), reads);
     let saved = send(&app, "PATCH", &job, Some(again), named.etag.as_deref()).await?;
     assert_eq!(saved.status, StatusCode::OK, "{}", saved.body);
     let two = format!("{:064x}", 2);

@@ -592,14 +592,18 @@ fn taken(error: sqlx::Error, name: &str) -> ApiError {
         .as_database_error()
         .is_some_and(|d| d.constraint() == Some("jobs_org_id_workspace_id_name_key_key"));
     if unique {
-        ApiError::new(
-            ErrorCode::Conflict,
-            format!("A job named `{name}` exists in this workspace."),
-        )
-        .with_class(KRISHIV_JOB_NAME_TAKEN, None)
+        name_taken(name)
     } else {
         sql_error(error)
     }
+}
+
+fn name_taken(name: &str) -> ApiError {
+    ApiError::new(
+        ErrorCode::Conflict,
+        format!("A job named `{name}` exists in this workspace."),
+    )
+    .with_class(KRISHIV_JOB_NAME_TAKEN, None)
 }
 
 /// A principal's id in its `usr_` or `sp_` form, as a uuid.
@@ -1277,24 +1281,69 @@ impl Jobs {
             .as_deref()
             .map(charge::team_id)
             .transpose()?;
-        let named = self.named(&caller, ws, None, &body.definition).await?;
-        let tx = self
-            .store
-            .workspace(caller.org_id, ws)
-            .await
-            .map_err(store_error)?;
-        let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
-        let asked = (&body, key.as_str(), team, named);
-        let made = self
-            .create_in(attempt.tx(), &by, ws, asked, reservation.as_ref())
-            .await;
-        let object = Object {
+        let object = || Object {
             kind: "job",
             id: None,
             name: Some(&body.name),
         };
-        let answer = by.end(attempt, &CREATE_JOB, object, made).await?;
+        let begin = || async {
+            let tx = self
+                .store
+                .workspace(caller.org_id, ws)
+                .await
+                .map_err(store_error)?;
+            Attempt::begin(tx).await.map_err(|HttpError(e)| e)
+        };
+        // Asked before the tasks' files are read, and again in the create's own transaction.
+        let mut attempt = begin().await?;
+        let may = self
+            .creatable(attempt.tx(), &caller, ws, (&body.name, &key, team))
+            .await;
+        if let Err(refused) = may {
+            let answer: StoredAnswer = by.end(attempt, &CREATE_JOB, object(), Err(refused)).await?;
+            return Ok(answer.into_response());
+        }
+        drop(attempt);
+        let named = self.named(&caller, ws, None, &body.definition).await?;
+        let mut attempt = begin().await?;
+        let asked = (&body, key.as_str(), team, named);
+        let made = self
+            .create_in(attempt.tx(), &by, ws, asked, reservation.as_ref())
+            .await;
+        let answer = by.end(attempt, &CREATE_JOB, object(), made).await?;
         Ok(answer.into_response())
+    }
+
+    /// The team of a new job with this name, when the workspace has room for the job and its name is free.
+    async fn creatable(
+        &self,
+        tx: &mut TenantTx,
+        caller: &Caller,
+        ws: Uuid,
+        (name, key, team): (&str, &str, Option<Uuid>),
+    ) -> Result<Option<Uuid>, ApiError> {
+        let (count, taken): (i64, bool) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT (SELECT count(*) FROM jobs j WHERE {OF_THE_USER}), \
+                    EXISTS (SELECT FROM jobs WHERE workspace_id = $1 AND name_key = $2)"
+        )))
+        .bind(ws)
+        .bind(key)
+        .fetch_one(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+        if count >= MAX_JOBS {
+            return Err(ApiError::new(
+                ErrorCode::QuotaExceeded,
+                "A workspace has at most 1,000 jobs.",
+            )
+            .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
+            .with_hint("Delete a job you no longer need."));
+        }
+        let team = self.team_at_create(tx, caller, ws, team).await?;
+        if taken {
+            return Err(name_taken(name));
+        }
+        Ok(team)
     }
 
     /// The create, in its transaction, with its answer.
@@ -1315,21 +1364,9 @@ impl Jobs {
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;
-        let count: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-            "SELECT count(*) FROM jobs j WHERE {OF_THE_USER}"
-        )))
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(sql_error)?;
-        if count >= MAX_JOBS {
-            return Err(ApiError::new(
-                ErrorCode::QuotaExceeded,
-                "A workspace has at most 1,000 jobs.",
-            )
-            .with_class(KRISHIV_JOB_LIMIT_EXCEEDED, None)
-            .with_hint("Delete a job you no longer need."));
-        }
-        let team = self.team_at_create(tx, caller, ws, team).await?;
+        let team = self
+            .creatable(tx, caller, ws, (&body.name, key, team))
+            .await?;
         let set = body
             .cost_tags
             .iter()
@@ -1593,7 +1630,26 @@ impl Jobs {
             None => None,
         };
         let named = match &patch.definition {
-            Some(definition) => self.named(&caller, ws, Some(job), definition).await?,
+            Some(definition) => {
+                // Asked before the task's files are read, and again in the change's own transaction.
+                let mut tx = self
+                    .store
+                    .workspace(caller.org_id, ws)
+                    .await
+                    .map_err(store_error)?;
+                let target = Target::read(&mut tx, job).await?;
+                let mut attempt = Attempt::begin(tx).await.map_err(|HttpError(e)| e)?;
+                let may = self
+                    .changeable(attempt.tx(), &caller, ws, job, if_match, &patch)
+                    .await;
+                if let Err(refused) = may {
+                    return by
+                        .end(attempt, &PATCH_JOB, target.object(), Err(refused))
+                        .await;
+                }
+                drop(attempt);
+                self.named(&caller, ws, Some(job), definition).await?
+            }
             None => Named::default(),
         };
         let mut tx = self
@@ -1616,17 +1672,16 @@ impl Jobs {
         by.end(attempt, &PATCH_JOB, target.object(), made).await
     }
 
-    /// The change, in its transaction; a patch that changes nothing writes nothing.
-    async fn patch_in(
+    /// The job `job`, locked, when `caller` may make the change `patch` to the version they name.
+    async fn changeable(
         &self,
         tx: &mut TenantTx,
-        by: &By,
+        caller: &Caller,
         ws: Uuid,
         job: &str,
         if_match: &IfMatch,
-        (patch, key, team, named): CheckedPatch<'_>,
-    ) -> Result<Job, ApiError> {
-        let caller = &by.caller;
+        patch: &PatchJob,
+    ) -> Result<Row, ApiError> {
         let row = self.readable(tx, caller, ws, job, true).await?;
         if !self.may(caller, "write", ws, row.owner, row.id).await? {
             return Err(ApiError::new(
@@ -1642,13 +1697,30 @@ impl Jobs {
                 "Send `run_as` with your own id too: later runs then execute as you.",
             ));
         }
-        let new_run_as = patch.run_as.is_some() && row.run_as != caller.principal_id;
         if_match
             .check(
                 u64::try_from(row.version)
                     .map_err(|_| internal("a stored number is out of range"))?,
             )
             .map_err(|HttpError(e)| e)?;
+        Ok(row)
+    }
+
+    /// The change, in its transaction; a patch that changes nothing writes nothing.
+    async fn patch_in(
+        &self,
+        tx: &mut TenantTx,
+        by: &By,
+        ws: Uuid,
+        job: &str,
+        if_match: &IfMatch,
+        (patch, key, team, named): CheckedPatch<'_>,
+    ) -> Result<Job, ApiError> {
+        let caller = &by.caller;
+        let row = self
+            .changeable(tx, caller, ws, job, if_match, patch)
+            .await?;
+        let new_run_as = patch.run_as.is_some() && row.run_as != caller.principal_id;
         // The name it has already is no change.
         let new_name = patch.name.as_ref().filter(|name| **name != row.name);
         let team = self

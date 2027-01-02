@@ -46,7 +46,8 @@ const SESSIONS: SessionLimits = SessionLimits {
 /// The rights of the owner of a sandbox, read from the store each time.
 ///
 /// The owner must be active and still in the workspace. The owner of a session that has a compute must also still hold
-/// `USE` on it, the compute it has **now**: a right lost on an earlier one ends nothing.
+/// `USE` on it, and the owner of a task `RUN`: on the compute it has **now**, as a right lost on an earlier one ends
+/// nothing.
 pub(crate) struct OwnerRights {
     check: RoleCheck,
     computes: Arc<dyn ComputeAccess>,
@@ -86,8 +87,13 @@ impl OwnerRights {
             Ok(Standing::Gone) => return Err(IdentityError::Refused),
             Err(error) => return Err(undecided(&store_cause(&error))),
         }
-        let (Profile::Session, Some(compute)) = (profile, compute) else {
+        let Some(compute) = compute else {
             return Ok(());
+        };
+        let needed = match profile {
+            Profile::Session => Privilege::Use,
+            // What the run's placement asked.
+            Profile::Task => Privilege::Run,
         };
         let held = self
             .computes
@@ -97,7 +103,7 @@ impl OwnerRights {
                 Some(cause) => undecided(cause),
                 None => undecided(&Cause::new("the rights on the compute cannot be read")),
             })?;
-        if held.contains(&Privilege::Use) {
+        if held.contains(&needed) {
             Ok(())
         } else {
             Err(IdentityError::Refused)
@@ -431,23 +437,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_session_needs_use_on_the_compute_it_has_now() -> TestResult {
+    async fn a_session_needs_use_and_a_task_run_on_the_compute_it_has_now() -> TestResult {
         let w = world().await?;
         let mut owners = OwnerRights::new(&w.db.store);
-        // `USE` on the compute of the nil id only.
+        // `USE` on the compute of the nil id, `RUN` too on that of id 1, and nothing on any other.
         owners.computes = Arc::new(Computes(|compute| {
-            Ok(if compute.is_nil() {
-                vec![Privilege::Use]
-            } else {
-                Vec::new()
+            Ok(match compute.as_u128() {
+                0 => vec![Privilege::Use],
+                1 => vec![Privilege::Use, Privilege::Run],
+                _ => Vec::new(),
             })
         }));
-        let [kept, lost] = [Uuid::nil(), Uuid::max()].map(|id| Some(ComputeId::from_uuid(id)));
+        let [kept, runs, lost] =
+            [Uuid::nil(), Uuid::from_u128(1), Uuid::max()].map(|id| Some(ComputeId::from_uuid(id)));
         for (profile, compute, may) in [
             (Profile::Session, kept, Ok(())),
             (Profile::Session, lost, Err(IdentityError::Refused)),
             (Profile::Session, None, Ok(())),
-            (Profile::Task, lost, Ok(())),
+            (Profile::Task, runs, Ok(())),
+            (Profile::Task, kept, Err(IdentityError::Refused)),
+            (Profile::Task, lost, Err(IdentityError::Refused)),
+            (Profile::Task, None, Ok(())),
         ] {
             let got = owners.decide(&w.key, w.asha, profile, compute).await;
             assert_eq!(got, may, "{profile:?} {compute:?}");
@@ -460,6 +470,46 @@ mod tests {
             Err(IdentityError::Unavailable("a timeout".to_owned())),
             "no answer is neither a yes nor a no"
         );
+        Ok(())
+    }
+
+    /// The rights as they are stored: a grant taken away ends the task, and the compute made for a run is the run-as
+    /// person's own, whatever their role.
+    #[tokio::test]
+    async fn a_task_goes_on_while_its_owner_may_run_on_the_compute() -> TestResult {
+        let w = world().await?;
+        let owners = OwnerRights::new(&w.db.store);
+        let may = |compute: Uuid| {
+            let compute = Some(ComputeId::from_uuid(compute));
+            owners.decide(&w.key, w.asha, Profile::Task, compute)
+        };
+        let [shared, own] = [Uuid::from_u128(1), Uuid::from_u128(2)];
+        w.run(
+            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+                                   backend, spark_version, owner_principal, created_by) \
+             SELECT $1, $2, '00000000-0000-0000-0000-000000000001', 's', 's', 'aaaaaaaaaaaaaaaaaaaaaaaaaa', 'shared', \
+                    'S', 'sql', 'local', '4.1', gen_random_uuid(), $3",
+        )
+        .await?;
+        w.run(
+            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
+                                   backend, spark_version, owner_principal, created_by, job_run_id) \
+             VALUES ($1, $2, '00000000-0000-0000-0000-000000000002', 'j', 'j', 'bbbbbbbbbbbbbbbbbbbbbbbbbb', 'job', \
+                     'S', 'batch', 'local', '4.1', $3, $3, gen_random_uuid())",
+        )
+        .await?;
+        assert_eq!(may(shared).await, Err(IdentityError::Refused), "no grant");
+        assert_eq!(may(own).await, Ok(()));
+        w.run(
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+             VALUES ($1, $2, gen_random_uuid(), 'compute', '00000000-0000-0000-0000-000000000001', 'RUN', '', $3, $3)",
+        )
+        .await?;
+        assert_eq!(may(shared).await, Ok(()));
+        w.run("DELETE FROM grants WHERE org_id = $1 AND workspace_id = $2 AND grantee_id = $3")
+            .await?;
+        assert_eq!(may(shared).await, Err(IdentityError::Refused), "taken away");
+        assert_eq!(may(own).await, Ok(()));
         Ok(())
     }
 

@@ -113,6 +113,34 @@ async fn a_lost_right_has_the_identity_asked_for_again() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_task_without_its_right_stops_and_the_next_one_gets_nothing() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let key = bench.start(&manager, bench.task()).await?;
+    manager.0.revocations().await?;
+    bench.world.said();
+    bench.world.state().identity = Some(IdentityError::Refused);
+    event(&bench, bench.org, "membership.ended", OWNER, "{}").await?;
+    manager.0.revocations().await?;
+    bench.advance(10);
+    pass(&manager).await?;
+    let (_, stop) = states(&manager, key).await?;
+    assert_eq!(stop, Some(StopReason::Admin));
+
+    let next = bench.task();
+    let key = next.key();
+    manager.create(next).await?;
+    bench.until(&manager, key, SandboxState::Stopping).await?;
+    assert_eq!(
+        states(&manager, key).await?,
+        (SandboxState::Stopping, Some(StopReason::Admin))
+    );
+    let said = bench.world.said();
+    assert!(!said.iter().any(|s| s.starts_with("files")), "{said:?}");
+    Ok(())
+}
+
+#[tokio::test]
 async fn events_removed_unread_have_everyone_ask_again() -> TestResult {
     let bench = Bench::new().await?;
     let manager = bench.manager();

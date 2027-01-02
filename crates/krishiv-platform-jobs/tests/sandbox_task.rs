@@ -63,8 +63,8 @@ enum Fate {
     Refused,
     /// No longer there.
     Vanishes,
-    /// Stopped at its deadline.
-    Deadline,
+    /// Stopped for this reason, with this end of its code.
+    Stopped(StopReason, Option<End>),
 }
 
 struct Manager {
@@ -198,9 +198,10 @@ impl SandboxService for Fake {
                         });
                     }
                     Fate::Refused => sandbox.state = SandboxState::Refused,
-                    Fate::Deadline => {
+                    Fate::Stopped(reason, end) => {
                         sandbox.state = SandboxState::Destroyed;
-                        sandbox.stop = Some(StopReason::Deadline);
+                        sandbox.stop = Some(reason);
+                        sandbox.end = end;
                     }
                     Fate::Runs | Fate::Unseen(..) | Fate::Vanishes => {}
                 }
@@ -454,12 +455,41 @@ async fn each_end_of_a_sandbox_is_recorded() -> TestResult {
         (Fate::Vanishes, format!("a 1 failed {SANDBOX_LOST}")),
         (Fate::NeverStarts, format!("a 1 lost {SANDBOX_LOST}")),
         (
-            Fate::Deadline,
+            Fate::Stopped(StopReason::Deadline, None),
             "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT".to_owned(),
         ),
     ] {
         let (db, w, _) = ended(fate).await?;
         assert_eq!(first(&db, w).await?, expected);
+    }
+    Ok(())
+}
+
+/// Code that exits with 0 because it was stopped did not succeed, and how it ended does not change what stopped it.
+#[tokio::test]
+async fn a_stopped_sandbox_ends_its_task_by_the_reason() -> TestResult {
+    let timed_out = "a 1 timed_out KRISHIV_JOB_TASK_TIMEOUT".to_owned();
+    let refused = format!("a 1 failed {SANDBOX_REFUSED}");
+    let lost = format!("a 1 failed {SANDBOX_LOST}");
+    for (reason, expected) in [
+        (StopReason::Lifetime, timed_out),
+        (StopReason::Owner, refused.clone()),
+        (StopReason::Admin, refused),
+        (StopReason::Lease, lost.clone()),
+    ] {
+        for end in [Some(End::Exited(0)), Some(End::Signalled(15)), None] {
+            let (db, w, _) = ended(Fate::Stopped(reason, end)).await?;
+            assert_eq!(first(&db, w).await?, expected, "{reason:?} {end:?}");
+        }
+    }
+    // Nothing told this code to end.
+    for (end, expected) in [
+        (Some(End::Exited(0)), "a 1 succeeded".to_owned()),
+        (Some(End::Exited(3)), format!("a 1 failed {TASK_FAILED}")),
+        (None, lost),
+    ] {
+        let (db, w, _) = ended(Fate::Stopped(StopReason::BackendLost, end)).await?;
+        assert_eq!(first(&db, w).await?, expected, "{end:?}");
     }
     Ok(())
 }
