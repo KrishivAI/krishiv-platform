@@ -75,22 +75,6 @@ test("a query of History answered after a newer run does not take its place", as
   expect(calls.filter((c) => c.path.includes("st-old"))).toEqual([]);
 });
 
-test("History that could not learn who is signed in asks for that again", async ({ page }) => {
-  const over: Overrides = {
-    ...lastList(lastRow()),
-    "GET /api/v1/me": { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "x" } } },
-  };
-  await open(page, {}, over);
-  const past = await history(page);
-  await expect(past.getByRole("alert")).toBeVisible({ timeout: 10_000 });
-  over["GET /api/v1/me"] = { json: ME };
-  await past.getByRole("button", { name: "Try again" }).click();
-  // Whoever it is may be another person: the page starts afresh, and History is closed.
-  await expect(past).toHaveCount(0);
-  await history(page);
-  await expect(past.getByRole("button", { name: LAST_TEXT })).toBeVisible();
-});
-
 test("History stays when a later read of who is signed in fails", async ({ page }) => {
   await page.clock.install({ time: new Date(NOW) });
   const over: Overrides = { ...lastList(lastRow()), "GET /api/v1/me": { json: ME } };
@@ -104,29 +88,19 @@ test("History stays when a later read of who is signed in fails", async ({ page 
   });
   await page.clock.fastForward(31_000);
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-  // The read and its two more tries.
-  await expect.poll(() => failed, { timeout: 10_000 }).toBe(3);
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+  // The page's read and the cover's, each with its two more tries.
+  await expect.poll(() => failed, { timeout: 15_000 }).toBe(6);
+  over["GET /api/v1/me"] = { json: ME };
+  await page.getByRole("dialog", { name: "Loading" }).getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("dialog", { name: "Loading" })).toHaveCount(0);
   await expect(past.getByRole("alert")).toHaveCount(0);
   await expect(past.getByRole("button", { name: LAST_TEXT })).toBeVisible();
 });
 
 test("a text of History opens alone in a new query nobody typed in, on a server without files", async ({ page }) => {
-  // Who is signed in is known only after the editor shows: the console's own text comes in then.
-  const { held, open: answer } = gate();
-  await page.route(
-    (url) => url.pathname === "/api/v1/me",
-    async (route) => {
-      await held;
-      return route.fallback();
-    },
-  );
   const error = { class: "UNRESOLVED_COLUMN", sqlstate: "42703", message: "There is no column model." };
-  const opened = open(page, { state: () => statement("failed", { error }) }, lastList(lastRow({ state: "failed" })));
+  await open(page, { state: () => statement("failed", { error }) }, lastList(lastRow({ state: "failed" })));
   const editor = page.getByRole("textbox", { name: "SQL statement" });
-  await expect(editor).toBeVisible();
-  answer();
-  await opened;
   await expect(editor).toContainText("current_date()");
   const past = await history(page);
   await past.getByRole("button", { name: LAST_TEXT }).click();

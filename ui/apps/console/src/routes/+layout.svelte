@@ -9,15 +9,21 @@
   import { navigating, page } from "$app/state";
   import { QueryClientProvider } from "@tanstack/svelte-query";
   import { enrolHref, loginHref, setOpening } from "#lib/nav.ts";
+  import { tellTabs } from "#lib/person.ts";
   import { chunkLoaded } from "#lib/prefs.ts";
   import { makeQueryClient } from "#lib/frame-query.ts";
+  import SignedIn from "#lib/frame/SignedIn.svelte";
 
   let { children } = $props();
 
   // TA5.4: a `401` anywhere goes to `/login?next=`; a restricted session's `403 second_factor_required` goes to
   // `/enrol?next=`. The pages before sign-in handle their own.
+  // The other tabs hear it once for each leave: one that asks then, and is refused too, leaves as well.
+  let leaving = false;
   const leaveFor = (href: (here: string) => string) => () => {
     if (page.route.id?.startsWith("/(public)")) return;
+    if (!leaving) tellTabs(null);
+    leaving = true;
     queryClient.clear();
     void goto(href(page.url.pathname + page.url.search), { replaceState: true });
   };
@@ -32,6 +38,7 @@
     complete.catch(() => setOpening(navigating.to?.url.href));
   });
   afterNavigate(() => {
+    leaving = false;
     setOpening(undefined);
     // An error page is not a load that worked: the one reload stays used, so a chunk still missing does not loop.
     if (!page.error) chunkLoaded(location.href);
@@ -39,5 +46,9 @@
 </script>
 
 <QueryClientProvider client={queryClient}>
-  {@render children()}
+  {#if page.route.id?.startsWith("/(app)")}
+    <SignedIn>{@render children()}</SignedIn>
+  {:else}
+    {@render children()}
+  {/if}
 </QueryClientProvider>

@@ -11,7 +11,6 @@
   import { getLive } from "#lib/api/live.svelte.ts";
   import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
   import { SECRET } from "#lib/api/secret.ts";
-  import Confirm from "#lib/computes/Confirm.svelte";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/people.ts";
@@ -24,6 +23,7 @@
     kindWord,
     nameProblem,
     newOwners,
+    notTheirs,
     type OneUseCode,
     ownedQuery,
     peopleQuery,
@@ -102,6 +102,8 @@
   const roleWindow = () => import("#lib/people/RoleWindow.svelte");
   const teamsWindow = () => import("#lib/people/TeamsWindow.svelte");
   const giveWindow = () => import("#lib/people/GiveWindow.svelte");
+  const question = () => import("#lib/computes/Confirm.svelte");
+  const resetWindow = () => import("#lib/people/ResetWindow.svelte");
   const linkWindow = () => import("#lib/people/LinkWindow.svelte");
   function show(next: Open) {
     done = "";
@@ -199,11 +201,13 @@
   // The actions. Suspend, Reset second step (`reset2`), Reset sign-in and Sign out everywhere ask first; Restore and
   // Resend do not.
   type Action = "suspend" | "restore" | "resend" | "reset2" | "reset" | "signout";
-  type Act = { person: Person; to: Action; reassign?: string };
+  type Act = { person: Person; to: Action; reassign?: string; emailTo?: string | undefined };
   let asking = $state<Action | undefined>();
   let askOpen = $state(false);
   // Suspend's new owner: "" keeps the person as owner (the request sends no `reassign_to`).
   let reassignTo = $state("");
+  // The address typed for a reset's email is not theirs: the window stays, and nothing was reset.
+  let wrongAddress = $state(false);
   let done = $state("");
   // A failure carries the person it is about: it can come after the page went to another one. `target` is the new owner
   // a refused Suspend named.
@@ -230,8 +234,9 @@
   // A resend or reset answers a one-use link: shown once in `code`, kept in no mutation (#lib/api/secret.ts).
   const act = createMutation(() => ({
     ...SECRET,
-    mutationFn: async ({ person, to, reassign }: Act) => {
+    mutationFn: async ({ person, to, reassign, emailTo }: Act) => {
       const path = { params: { path: { person: person.id } } };
+      const reset = { ...path, ...(emailTo !== undefined && { body: { email_to: emailTo } }) };
       if (to === "suspend")
         body(
           await api.POST("/api/v1/org/people/{person}:deactivate", {
@@ -241,8 +246,8 @@
         );
       else if (to === "restore") body(await api.POST("/api/v1/org/people/{person}:reactivate", path));
       else if (to === "resend") return body(await api.POST("/api/v1/org/people/{person}:reinvite", path));
-      else if (to === "reset2") return body(await api.POST("/api/v1/org/people/{person}:reset-second-step", path));
-      else if (to === "reset") return body(await api.POST("/api/v1/org/people/{person}:reset-credentials", path));
+      else if (to === "reset2") return body(await api.POST("/api/v1/org/people/{person}:reset-second-step", reset));
+      else if (to === "reset") return body(await api.POST("/api/v1/org/people/{person}:reset-credentials", reset));
       else await api.POST("/api/v1/org/people/{person}/sessions:revoke-all", path);
       return undefined;
     },
@@ -250,18 +255,26 @@
       failed = undefined;
       done = "";
       code = undefined;
+      wrongAddress = false;
     },
     onSuccess: (answer: OneUseCode | undefined, { person, to }: Act) => {
-      askOpen = false;
-      // Only a resend and the two resets answer a link.
+      act.reset();
+      // Only a resend and the two resets answer a link: it cannot be read again, so it is shown wherever the page went.
       if (answer) code = { for: to, code: answer, person };
-      else if (to === "suspend") done = m.suspended({ name: person.name });
+      // On another person's page by now, what is asked there stays open.
+      if (personId === person.id) askOpen = false;
+      if (to === "suspend") done = m.suspended({ name: person.name });
       else if (to === "restore") done = m.restored({ name: person.name });
       else if (to === "signout") done = m.signedOutAll({ name: person.name });
-      act.reset();
     },
-    onError: (error: unknown, { person, reassign }: Act) => {
-      askOpen = false;
+    onError: (error: unknown, { person, reassign, emailTo }: Act) => {
+      act.reset(); // the address typed is in its variables
+      const here = personId === person.id;
+      if (here && emailTo !== undefined && notTheirs(error)) {
+        wrongAddress = true;
+        return;
+      }
+      if (here) askOpen = false;
       const target = reassign === undefined ? undefined : others.data?.find((o) => o.id === reassign)?.name;
       failed = { error, name: person.name, target };
     },
@@ -270,6 +283,7 @@
 
   function ask(to: Action) {
     asking = to;
+    wrongAddress = false;
     reassignTo = "";
     askOpen = true;
   }
@@ -513,68 +527,68 @@
       {@const count = owned.data?.length ?? 0}
       <!-- Suspend waits for what the person owns: an unread list is not an empty one, and owned objects need the
            new-owner choice. -->
-      <Confirm
-        bind:open={askOpen}
-        title={m.suspendTitle({ name: p.name })}
-        action={m.suspend()}
-        danger
-        busy={act.isPending || !owned.isSuccess}
-        onconfirm={() => act.mutate({ person: p, to: "suspend", reassign: reassignTo || undefined })}
-      >
-        {#if owned.isPending}
-          <Loading lines={2} />
-        {:else if owned.isError}
-          <ErrorState error={owned.error} onRetry={() => owned.refetch()} />
-        {:else if count === 0}
-          <p>{m.suspendBody({ name: p.name })}</p>
-        {:else}
-          <p>{m.suspendBodyMove({ name: p.name })}</p>
-          <div class="k-field">
-            <label for="{id}-owner">{m.newOwner()}</label>
-            <span class="k-select-wrap">
-              <select id="{id}-owner" class="k-select" bind:value={reassignTo} aria-describedby="{id}-owner-h">
-                <option value="">{m.keepOwner({ name: p.name })}</option>
-                {#each owners as o (o.id)}<option value={o.id}>{o.name} ({o.email})</option>{/each}
-              </select>
-              <Icon name="cd" small />
-            </span>
-            <p class="help" id="{id}-owner-h">{m.newOwnerHelp({ count, name: p.name })}</p>
-          </div>
-        {/if}
-      </Confirm>
-    {:else if asking === "reset2"}
-      <Confirm
-        bind:open={askOpen}
-        title={m.resetSecondTitle({ name: p.name })}
-        action={m.resetSecondStep()}
-        danger
-        busy={act.isPending}
-        onconfirm={() => act.mutate({ person: p, to: "reset2" })}
-      >
-        <p>{m.resetSecondBody()}</p>
-      </Confirm>
-    {:else if asking === "reset"}
-      <Confirm
-        bind:open={askOpen}
-        title={m.resetTitle({ name: p.name })}
-        action={m.resetSignIn()}
-        danger
-        busy={act.isPending}
-        onconfirm={() => act.mutate({ person: p, to: "reset" })}
-      >
-        <p>{m.resetBody()}</p>
-      </Confirm>
+      <Lazy load={question}>
+        {#snippet children(Confirm)}
+          <Confirm
+            bind:open={askOpen}
+            title={m.suspendTitle({ name: p.name })}
+            action={m.suspend()}
+            danger
+            busy={act.isPending || !owned.isSuccess}
+            onconfirm={() => act.mutate({ person: p, to: "suspend", reassign: reassignTo || undefined })}
+          >
+            {#if owned.isPending}
+              <Loading lines={2} />
+            {:else if owned.isError}
+              <ErrorState error={owned.error} onRetry={() => owned.refetch()} />
+            {:else if count === 0}
+              <p>{m.suspendBody({ name: p.name })}</p>
+            {:else}
+              <p>{m.suspendBodyMove({ name: p.name })}</p>
+              <div class="k-field">
+                <label for="{id}-owner">{m.newOwner()}</label>
+                <span class="k-select-wrap">
+                  <select id="{id}-owner" class="k-select" bind:value={reassignTo} aria-describedby="{id}-owner-h">
+                    <option value="">{m.keepOwner({ name: p.name })}</option>
+                    {#each owners as o (o.id)}<option value={o.id}>{o.name} ({o.email})</option>{/each}
+                  </select>
+                  <Icon name="cd" small />
+                </span>
+                <p class="help" id="{id}-owner-h">{m.newOwnerHelp({ count, name: p.name })}</p>
+              </div>
+            {/if}
+          </Confirm>
+        {/snippet}
+      </Lazy>
+    {:else if (asking === "reset" || asking === "reset2") && askOpen}
+      {@const to = asking}
+      <Lazy load={resetWindow}>
+        {#snippet children(ResetWindow)}
+          <ResetWindow
+            bind:open={askOpen}
+            bind:wrong={wrongAddress}
+            name={p.name}
+            second={to === "reset2"}
+            busy={act.isPending}
+            onreset={(emailTo) => act.mutate({ person: p, to, emailTo })}
+          />
+        {/snippet}
+      </Lazy>
     {:else if asking === "signout"}
-      <Confirm
-        bind:open={askOpen}
-        title={m.signOutAllTitle({ name: p.name })}
-        action={m.signOutAll()}
-        danger
-        busy={act.isPending}
-        onconfirm={() => act.mutate({ person: p, to: "signout" })}
-      >
-        <p>{m.signOutAllBody({ name: p.name })}</p>
-      </Confirm>
+      <Lazy load={question}>
+        {#snippet children(Confirm)}
+          <Confirm
+            bind:open={askOpen}
+            title={m.signOutAllTitle({ name: p.name })}
+            action={m.signOutAll()}
+            danger
+            busy={act.isPending}
+            onconfirm={() => act.mutate({ person: p, to: "signout" })}
+          >
+            <p>{m.signOutAllBody({ name: p.name })}</p>
+          </Confirm>
+        {/snippet}
+      </Lazy>
     {/if}
   {/if}
   <!-- Apart from the page's own read: the person now open may still load, or not be there. -->
@@ -584,6 +598,7 @@
       {#snippet children(LinkWindow)}
         <LinkWindow
           code={made.code}
+          name={made.person.name}
           email={made.person.email}
           invitation={made.for === "resend"}
           label={made.for === "resend"

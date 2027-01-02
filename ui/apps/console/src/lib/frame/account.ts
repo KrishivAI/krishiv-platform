@@ -5,7 +5,7 @@
 import type { QueryClient } from "@tanstack/svelte-query";
 import { api, ApiError, body, ifMatch } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
-import { frameKeys as keys } from "#lib/frame-query.ts";
+import { frameKeys as keys, knowMe } from "#lib/frame-query.ts";
 import * as m from "#lib/i18n/gen/frame.ts";
 import { applyTheme, asTheme, type Theme } from "#lib/theme.ts";
 
@@ -30,7 +30,7 @@ export async function setTheme(client: QueryClient, next: Theme): Promise<void> 
     const updated = body(
       await api.PATCH("/api/v1/me", { params: { header: ifMatch(me.version) }, body: { theme: next } }),
     );
-    client.setQueryData(keys.me(), updated);
+    knowMe(client, updated);
   } catch {
     // Not saved (a conflict, the server down): the page keeps the old theme, as the server has it.
     applyTheme(theme);

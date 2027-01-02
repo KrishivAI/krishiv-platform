@@ -20,6 +20,7 @@
     wide = false,
     look,
     quiet = false,
+    danger = false,
     other,
     onsubmit,
     onback,
@@ -40,6 +41,8 @@
     look?: "window" | "small";
     /** Its last button only closes it: the main one stands among what it shows. */
     quiet?: boolean;
+    /** It deletes something. */
+    danger?: boolean;
     /** In place of Cancel: another button, or none (`null`) when there is nothing left to cancel. */
     other?: Snippet | null;
     onsubmit?: () => void;
@@ -136,7 +139,9 @@
           {onback ? m.back() : m.cancel()}
         </button>
       {/if}
-      {#if action}<button class={["k-btn", !quiet && "k-btn--primary"]} disabled={busy}>{action}</button>{/if}
+      {#if action}<button class={["k-btn", danger ? "k-btn--danger" : !quiet && "k-btn--primary"]} disabled={busy}>
+          {action}
+        </button>{/if}
     </footer>
   </form>
 </dialog>

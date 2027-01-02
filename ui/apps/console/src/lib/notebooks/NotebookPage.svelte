@@ -775,6 +775,8 @@
     clearInterval(renewTimer);
     py?.dispose();
     const s = saver;
+    // What the one before typed is not written in the next person's name.
+    if (leavesSession(null)) return s?.dispose();
     // Editing is not given back: the person's tabs and devices share the one hold, and a release from here would end
     // the save of another of them. Nothing renews it from now on, so it lapses.
     void (s ? s.flush() : Promise.resolve()).finally(() => s?.dispose());

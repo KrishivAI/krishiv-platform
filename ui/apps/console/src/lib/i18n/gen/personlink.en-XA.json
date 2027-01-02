@@ -1,8 +1,18 @@
 {
   "inviteTitle": "[Îñvîtátîöñ réádý ·····]",
-  "resetTitle": "[Réšét lîñk réádý ·····]",
+  "resetTitle": "[Šîgñ-îñ réšét ····]",
   "send": "[Šéñd thîš lîñk tö {email}. Ît wörkš öñçé, üñtîl {date}. ····················]",
+  "sendOld": "[{name} wáš šüšpéñdéd béföré, šö thé áddréšš šávéd för thém máý bélöñg tö šöméöñé élšé ñöw. Gîvé thém thîš lîñk îñ á wáý ýöü kñöw îš théîrš. Ît wörkš öñçé, üñtîl {date}. ··································································]",
   "inviteNote": "[Thé éárlîér lîñk ñö löñgér wörkš. Thîš öñé îš šhöwñ öñlý ñöw. ·······················]",
-  "resetNote": "[Théý çáññöt šîgñ îñ béföré théý üšéd ît. Ît îš šhöwñ öñlý ñöw. ·······················]",
-  "done": "[Döñé ·]"
+  "sendReset": "[Šéñd thîš lîñk tö {name}. ········]",
+  "done": "[Döñé ·]",
+  "inviteSent": "[Îñvîtátîöñ šéñt ····]",
+  "emailed": "[Ît wáš émáîléd tö {email}. Îf ît döéš ñöt árrîvé, šéñd thîš lîñk ýöüršélf: ····························]",
+  "resetEmailed": "[Thé lîñk wáš émáîléd tö {email}. Îf ît döéš ñöt árrîvé, šéñd ît ýöüršélf: ····························]",
+  "notSent": "[Thé émáîl wáš ñöt šéñt ·······]",
+  "late": "[Thé máîl šérvér dîd ñöt áñšwér îñ tîmé ··············]",
+  "notSentInvite": "[{reason}. Šéñd thîš lîñk tö {name} ýöüršélf. ················]",
+  "notSentReset": "[{reason}. Thé šîgñ-îñ îš réšét, šö šéñd thîš lîñk tö {name} ýöüršélf. ··························]",
+  "lateText": "[Thé émáîl máý štîll árrîvé. Îf ît döéš ñöt, šéñd thîš lîñk tö {name} ýöüršélf. ······························]",
+  "worksOnce": "[Thé lîñk wörkš öñçé, üñtîl {date}. Ît îš šhöwñ öñlý ñöw. ·····················]"
 }

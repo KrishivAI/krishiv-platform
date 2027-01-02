@@ -22,7 +22,6 @@ export const noRole = (): string => msg("invitepeople", "noRole", "They can sign
 export const make = (values: { count: number }): string => plural("invitepeople", "make", {"one":"Make the invitation","other":"Make {count} invitations"} as { other: string }, values);
 export const making = (values: { done: string | number; count: number }): string => msg("invitepeople", "making", "Making {done} of {count}…", values);
 export const ready = (values: { count: number }): string => plural("invitepeople", "ready", {"one":"Invitation ready","other":"{count} invitations ready"} as { other: string }, values);
-export const send = (values: { email: string | number; date: string | number }): string => msg("invitepeople", "send", "Send this link to {email}. It works once, until {date}.", values);
 export const sendAll = (values: { date: string | number }): string => msg("invitepeople", "sendAll", "Send each person their own link. Each works once, until {date}.", values);
 export const linkFor = (values: { name: string | number }): string => msg("invitepeople", "linkFor", "Invitation link for {name}", values);
 export const copy = (): string => msg("invitepeople", "copy", "Copy");
@@ -37,3 +36,9 @@ export const failedLine = (values: { email: string | number; reason: string | nu
 export const joinFailed = (): string => msg("invitepeople", "joinFailed", "Invited, but not everything was given:");
 export const joinFailedLine = (values: { email: string | number; what: string | number; reason: string | number }): string => msg("invitepeople", "joinFailedLine", "{email}, {what}: {reason}", values);
 export const whatData = (values: { name: string | number }): string => msg("invitepeople", "whatData", "access to {name}", values);
+export const readyAllSent = (values: { count: number }): string => plural("invitepeople", "readyAllSent", {"one":"Invitation sent","other":"{count} invitations sent"} as { other: string }, values);
+export const sendSent = (values: { date: string | number }): string => msg("invitepeople", "sendSent", "Each was emailed. If one does not arrive, send that link yourself. Each works once, until {date}.", values);
+export const sendRest = (values: { date: string | number }): string => msg("invitepeople", "sendRest", "Send each person who got no email their own link. Each works once, until {date}.", values);
+export const lineSent = (): string => msg("invitepeople", "lineSent", "Emailed");
+export const lineNotSent = (values: { reason: string | number }): string => msg("invitepeople", "lineNotSent", "Not emailed: {reason}", values);
+export const lineLate = (): string => msg("invitepeople", "lineLate", "The mail server did not answer in time. The email may still arrive");

@@ -41,6 +41,7 @@ use krishiv_platform_identity::{TokenKind, TokenScope};
 use krishiv_platform_identity::{own, passkey_routes};
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
 use krishiv_platform_store::owned::OwnedKind;
+use krishiv_platform_store::ways_in;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::{
     ApiError, CatalogId, ErrorCode, PersonId, PlatformId as _, TeamId, WorkspaceId,
@@ -1015,6 +1016,10 @@ async fn a_reset_ends_every_way_in_and_a_second_voids_the_first_code() -> TestRe
     assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
     let first = text(&reset.body, "/code")?.to_owned();
     assert!(first.starts_with("kinv_"), "{first}");
+    let soon = "SELECT count(*) FROM invitations WHERE org_id = $1 AND principal_id = $2 AND kind = 'reset' \
+                AND used_at IS NULL AND expires_at > now() + interval '23 hours' \
+                AND expires_at <= now() + interval '24 hours'";
+    assert_eq!(w.count(None, soon, bo).await?, 1, "good for 24 hours");
     for (what, sql) in [
         ("credentials", CREDENTIALS),
         ("sessions", SESSIONS),
@@ -2088,6 +2093,10 @@ async fn a_second_step_reset_keeps_the_password_and_the_tokens() -> TestResult {
     let reset = w.call(&write, "POST", &path, None, None).await?;
     assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
     let code = text(&reset.body, "/code")?.to_owned();
+    let soon = "SELECT count(*) FROM invitations WHERE org_id = $1 AND principal_id = $2 AND kind = 'reset' \
+                AND used_at IS NULL AND expires_at > now() + interval '23 hours' \
+                AND expires_at <= now() + interval '24 hours'";
+    assert_eq!(w.count(None, soon, bo).await?, 1, "good for 24 hours");
     assert_eq!(w.count(None, CREDENTIALS, bo).await?, 1, "the password");
     assert_eq!(w.count(None, SESSIONS, bo).await?, 0);
     let approved = "SELECT count(*) FROM device_requests WHERE org_id = $1 AND principal_id = $2 \
@@ -2119,6 +2128,55 @@ async fn a_second_step_reset_keeps_the_password_and_the_tokens() -> TestResult {
     let (state, _, window, passwords) = person_row(&w, "bo@example.com").await?;
     assert_eq!((state.as_str(), window, passwords), ("active", true, 1));
     assert_eq!(read(&w, &code).await?.status, StatusCode::NOT_FOUND);
+    Ok(())
+}
+
+/// A second-step code asks for the password, so it opens nothing where nobody signs in with one; the code of a full
+/// reset still does.
+#[tokio::test]
+async fn a_second_step_code_opens_nothing_without_the_password() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let bo = bo_with_password_and_app(&w, &write).await?;
+    let person = PersonId::from_uuid(bo);
+    let path = format!("{BASE}/{person}:reset-second-step");
+    let reset = w.call(&write, "POST", &path, None, None).await?;
+    assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
+    let code = text(&reset.body, "/code")?.to_owned();
+
+    // Set beside the route, which uses the code up: the code is still live here.
+    for methods in ["\"passkey_only\"", "\"oidc_only\""] {
+        let mut tx = w.db.store.organization(w.org).await?;
+        sqlx::query(
+            "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.methods', $2) \
+             ON CONFLICT (org_id, key) DO UPDATE SET value = EXCLUDED.value",
+        )
+        .bind(w.org)
+        .bind(methods)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        assert_eq!(read(&w, &code).await?.status, StatusCode::NOT_FOUND);
+        for body in [json!({}), json!({"password": NEW_PASSWORD})] {
+            let refused = accept(&w, &code, body).await?;
+            assert_eq!(refused.status, StatusCode::NOT_FOUND, "{methods}");
+        }
+        assert_eq!(w.count(None, SESSIONS, bo).await?, 0, "{methods}");
+    }
+
+    w.exec(
+        None,
+        "UPDATE org_settings SET value = '\"passkey_only\"' WHERE org_id = $1 AND key = 'sign_in.methods'",
+        &[w.org],
+    )
+    .await?;
+    let path = format!("{BASE}/{person}:reset-credentials");
+    let full = w.call(&write, "POST", &path, None, None).await?;
+    assert!(full.status.is_success(), "{}", full.body);
+    let code = text(&full.body, "/code")?.to_owned();
+    assert_eq!(read(&w, &code).await?.status, StatusCode::OK);
+    let done = accept(&w, &code, json!({})).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     Ok(())
 }
 
@@ -2235,5 +2293,54 @@ async fn a_second_step_the_organization_no_longer_allows_does_not_sign_in() -> T
         "{}",
         shown.body
     );
+    Ok(())
+}
+
+/// The method changes and is not committed yet when an admin asks for a reset of the second step: the reset waits, reads
+/// the new method and makes no link for the old one.
+#[tokio::test]
+async fn a_reset_waits_for_a_change_of_the_sign_in_method() -> TestResult {
+    let w = World::new().await?;
+    let write = w.session().await?;
+    let bo = bo_with_password_and_app(&w, &write).await?;
+    let mut tx = w.db.store.organization(w.org).await?;
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await?;
+    ways_in::lock_admins(&mut tx, w.org).await?;
+    sqlx::query(
+        "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.methods', '\"passkey_only\"')",
+    )
+    .bind(w.org)
+    .execute(&mut *tx)
+    .await?;
+
+    let path = format!("{BASE}/{}:reset-second-step", PersonId::from_uuid(bo));
+    let (reset, ()) = tokio::try_join!(w.call(&write, "POST", &path, None, None), async {
+        let mut admin = w.db.connect_admin().await?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))",
+            )
+            .bind(holder)
+            .fetch_one(&mut admin)
+            .await?;
+            if waits {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                return Err("the reset did not wait within 10 s".into());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tx.commit().await?;
+        Ok(())
+    })?;
+    assert_eq!(reset.status, StatusCode::CONFLICT, "{}", reset.body);
+    assert_eq!(class(&reset.body), Some(RESET_NO_PASSWORD));
+    let links = "SELECT count(*) FROM invitations \
+                 WHERE org_id = $1 AND principal_id = $2 AND kind = 'reset'";
+    assert_eq!(w.count(None, links, bo).await?, 0);
     Ok(())
 }

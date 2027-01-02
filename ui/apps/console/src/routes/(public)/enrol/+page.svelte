@@ -18,6 +18,7 @@
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import { openPath, safeNext, sessionEndedHref } from "#lib/nav.ts";
+  import { tellTabs } from "#lib/person.ts";
   import { keys } from "#lib/query.ts";
   import Loading from "#lib/states/Loading.svelte";
 
@@ -28,8 +29,12 @@
     queryFn: async () => body(await api.GET("/api/v1/auth/methods")),
   }));
 
+  // The identity provider may have led here: a restricted session began, and the other tabs have it too.
+  tellTabs(null);
+
   async function done() {
     queryClient.clear(); // the restricted session's answers are not kept
+    tellTabs(null);
     await openPath(next ?? resolve("/"), (path) => goto(path, { replaceState: true }));
   }
 </script>
