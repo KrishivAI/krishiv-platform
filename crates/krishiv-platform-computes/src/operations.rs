@@ -43,6 +43,9 @@ pub enum OperationKind {
     Resize,
 }
 
+/// The kind of the cancel of a query on a compute, which its request ends and not the pass.
+pub(crate) const QUERY_CANCEL: &str = "compute.query_cancel";
+
 impl OperationKind {
     /// The operation's `kind`.
     #[must_use]
@@ -261,7 +264,7 @@ pub(crate) async fn finish(
         .map_err(store_error)?;
     let operation = operation::finish(tx, Scope::Workspace(key.workspace_id), id, outcome).await?;
     // The column may name an operation that is none of a compute's (see [`PendingOperation::kind`]).
-    if OperationKind::of(&operation.kind).is_none() {
+    if OperationKind::of(&operation.kind).is_none() && operation.kind != QUERY_CANCEL {
         return Ok(operation);
     }
     let name = sqlx::query_scalar!(
@@ -270,7 +273,7 @@ pub(crate) async fn finish(
         key.workspace_id,
         key.compute_id,
     )
-    .fetch_one(&mut **tx)
+    .fetch_optional(&mut **tx)
     .await
     .map_err(|e| store_error(StoreError::from(e)))?;
     record_operation_end(
@@ -278,7 +281,7 @@ pub(crate) async fn finish(
         Scope::Workspace(key.workspace_id),
         &operation,
         outcome,
-        Some(&name),
+        name.as_deref(),
     )
     .await?;
     Ok(operation)

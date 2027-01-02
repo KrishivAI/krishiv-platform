@@ -64,6 +64,7 @@ w/{ws}/catalogs/{cat}:undrop
 w/{ws}/compute-policies
 w/{ws}/computes
 w/{ws}/computes/{compute}/report-tokens
+w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel
 w/{ws}/computes/{compute}/sessions/{session}:close
 w/{ws}/computes/{compute}/statement-tokens
 w/{ws}/computes/{compute}/tokens

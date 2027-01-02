@@ -1,121 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The writer over a store in memory that fails, loses answers and is written by others.
-
-use std::collections::BTreeMap;
+//! The writer over a log in memory that fails, loses answers and is written by others.
 
 use serde_json::Value;
 use uuid::Uuid;
 
 use super::*;
 use crate::outcome::Failure;
+use crate::tests::log_memory::Memory;
 
 type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-#[derive(Debug, Default)]
-struct Stored {
-    chunks: BTreeMap<u64, Vec<u8>>,
-    /// Stored before the test: a size without bytes.
-    before: u64,
-    /// The next calls that fail and do nothing.
-    refuses: u32,
-    /// The next writes that store and whose answer is lost.
-    silent: u32,
-    /// Written by another copy just before the next write.
-    ahead: Vec<u8>,
-    hangs: bool,
-    lists: u32,
-}
-
-#[derive(Debug, Default)]
-struct Memory(Mutex<Stored>);
-
-impl Memory {
-    fn lock(&self) -> MutexGuard<'_, Stored> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    fn call(&self) -> Result<MutexGuard<'_, Stored>, LogStoreError> {
-        let mut stored = self.lock();
-        if stored.refuses > 0 {
-            stored.refuses -= 1;
-            return Err(LogStoreError("refused".to_owned()));
-        }
-        Ok(stored)
-    }
-
-    fn starts(&self) -> Vec<u64> {
-        self.lock().chunks.keys().copied().collect()
-    }
-
-    /// The `message` of every stored line.
-    fn messages(&self) -> Result<Vec<String>, serde_json::Error> {
-        self.lock()
-            .chunks
-            .values()
-            .flatten()
-            .copied()
-            .collect::<Vec<u8>>()
-            .split_inclusive(|b| *b == b'\n')
-            .map(|line| {
-                serde_json::from_slice::<Value>(line)
-                    .map(|v| v["message"].as_str().unwrap_or_default().to_owned())
-            })
-            .collect()
-    }
-}
-
-impl LogStore for Memory {
-    fn write_output<'a>(&'a self, _: &'a LogKey, _: Vec<u8>) -> LogFuture<'a, Wrote> {
-        Box::pin(async { Ok(Wrote::Exists) })
-    }
-
-    fn read_output<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Option<Vec<u8>>> {
-        Box::pin(async { Ok(None) })
-    }
-
-    fn chunks<'a>(&'a self, _: &'a LogKey) -> LogFuture<'a, Vec<Chunk>> {
-        Box::pin(async move {
-            let mut stored = self.call()?;
-            stored.lists += 1;
-            let before = (stored.before > 0).then_some(Chunk {
-                start: 0,
-                size: stored.before,
-            });
-            let written = stored.chunks.iter().map(|(start, body)| Chunk {
-                start: *start,
-                size: body.len() as u64,
-            });
-            Ok(before.into_iter().chain(written).collect())
-        })
-    }
-
-    fn read<'a>(&'a self, _: &'a LogKey, start: u64) -> LogFuture<'a, Vec<u8>> {
-        Box::pin(async move { Ok(self.call()?.chunks.get(&start).cloned().unwrap_or_default()) })
-    }
-
-    fn write<'a>(&'a self, _: &'a LogKey, start: u64, body: Vec<u8>) -> LogFuture<'a, Wrote> {
-        Box::pin(async move {
-            if self.lock().hangs {
-                std::future::pending::<()>().await;
-            }
-            let mut stored = self.call()?;
-            let ahead = std::mem::take(&mut stored.ahead);
-            if !ahead.is_empty() {
-                stored.chunks.insert(start, ahead);
-            }
-            if stored.chunks.contains_key(&start) {
-                return Ok(Wrote::Exists);
-            }
-            stored.chunks.insert(start, body);
-            if stored.silent > 0 {
-                stored.silent -= 1;
-                return Err(LogStoreError("no answer".to_owned()));
-            }
-            Ok(Wrote::Written)
-        })
-    }
-}
 
 fn log(store: &Memory) -> TaskLog<'_> {
     let key = LogKey {
@@ -156,7 +50,7 @@ async fn lines_are_stored_while_the_task_runs_and_the_last_ones_before_its_end()
         class: "DIVIDE_BY_ZERO".to_owned(),
         message: "why".to_owned(),
     };
-    log.close(&End::Failed(why), CLOSE_WITHIN).await;
+    log.close(&End::Failed(why), false, CLOSE_WITHIN).await;
     assert_eq!(store.messages()?, ["one", "two", "why"]);
     // The second chunk is named by the length of the first; the log was listed once.
     let first = store.lock().chunks[&0].len() as u64;
@@ -222,7 +116,8 @@ async fn a_store_that_fails_or_hangs_costs_no_line_and_no_task() -> TestResult {
 
     store.lock().hangs = true;
     let started = tokio::time::Instant::now();
-    kept.close(&End::Succeeded, Duration::from_secs(60)).await;
+    kept.close(&End::Succeeded, false, Duration::from_secs(60))
+        .await;
     assert_eq!(started.elapsed(), CLOSE_WITHIN);
     assert_eq!(store.messages()?, ["one"]);
     Ok(())
@@ -270,7 +165,7 @@ async fn a_full_log_says_so_once() -> TestResult {
     first.line(&info("one"));
     first.store_waiting().await?;
     first.line(&info("two"));
-    first.close(&End::Succeeded, CLOSE_WITHIN).await;
+    first.close(&End::Succeeded, false, CLOSE_WITHIN).await;
     // A copy that takes the attempt over finds it full.
     let second = log(&store);
     second.line(&info("three"));
@@ -278,6 +173,79 @@ async fn a_full_log_says_so_once() -> TestResult {
     assert_eq!(
         store.messages()?,
         ["the log reached its largest size; later lines are not stored"]
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closing_line_is_stored_once_and_another_outcome_goes_behind_it() -> TestResult {
+    let store = Memory::default();
+    for _ in 0..2 {
+        log(&store)
+            .close(&End::Succeeded, false, CLOSE_WITHIN)
+            .await;
+    }
+    assert_eq!(store.messages()?, ["the task succeeded"]);
+    let why = |class: &str| {
+        End::Failed(Failure {
+            class: class.to_owned(),
+            message: "why".to_owned(),
+        })
+    };
+    for class in ["A", "A", "B"] {
+        log(&store).close(&why(class), false, CLOSE_WITHIN).await;
+    }
+    assert_eq!(store.messages()?, ["the task succeeded", "why", "why"]);
+    // A writer with lines of its own closes behind them.
+    let more = log(&store);
+    more.line(&info("one"));
+    more.close(&why("B"), false, CLOSE_WITHIN).await;
+    assert_eq!(store.messages()?[3..], ["one", "why"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_closing_line_with_late_output_behind_it_is_not_written_again() -> TestResult {
+    use krishiv_platform_sandbox_backend::{OutputLine, OutputPiece, OutputPlace};
+
+    let store = Memory::default();
+    log(&store)
+        .close(&End::Succeeded, false, CLOSE_WITHIN)
+        .await;
+    for n in 0..100 {
+        let key = log(&store).key;
+        let end = crate::sandbox_output::end_of(&store, &key).await?;
+        // What the task prints is never taken for the platform's line.
+        let text = r#"{"source":"platform","level":"info","message":"late","closing":true}"#;
+        let piece = OutputPiece {
+            lost: false,
+            lines: vec![OutputLine {
+                at: None,
+                text: text.into(),
+            }],
+            next: OutputPlace(n.to_string()),
+        };
+        let kept = crate::sandbox_output::append(&store, &key, &end, &piece).await?;
+        assert!(kept.is_some());
+    }
+    let count = store.messages()?.len();
+    // To read all of it would take longer than the log's end may.
+    store.lock().slow = CLOSE_WITHIN / 10;
+    log(&store).close(&End::Succeeded, true, CLOSE_WITHIN).await;
+    assert_eq!(store.messages()?.len(), count);
+
+    // Another outcome goes behind the output, and is the one that counts from then on.
+    for end in [&End::Cancelled, &End::Cancelled] {
+        log(&store).close(end, true, CLOSE_WITHIN).await;
+    }
+    assert_eq!(store.messages()?[count..], ["the task was cancelled"]);
+
+    // The last line is the closing one: one read tells that, however slow the store is.
+    store.lock().slow = CLOSE_WITHIN * 4 / 5;
+    log(&store).close(&End::Succeeded, true, CLOSE_WITHIN).await;
+    assert_eq!(
+        store.messages()?[count..],
+        ["the task was cancelled", "the task succeeded"]
     );
     Ok(())
 }
