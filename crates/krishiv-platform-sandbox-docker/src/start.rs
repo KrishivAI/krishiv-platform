@@ -8,7 +8,9 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use jiff::Timestamp;
-use krishiv_platform_sandbox_backend::{Egress, MountSource, SandboxError, SandboxSpec, label};
+use krishiv_platform_sandbox_backend::{
+    Egress, MountSource, Profile, SandboxError, SandboxSpec, label,
+};
 use krishiv_platform_types::{PlatformId as _, SandboxId};
 use krishiv_sandbox_protocol::{
     AgentConfig, EndRecord, Endpoint, Landlock, SandboxCommand, SandboxLimits, SandboxUser,
@@ -25,6 +27,9 @@ pub(crate) const PREFIX: &str = "krishiv-sbx-";
 
 /// The port of the agent in every sandbox.
 pub(crate) const AGENT_PORT: u16 = 17_423;
+
+/// The port of a session's server, on the loopback address of its own network namespace.
+const SERVER_PORT: u16 = 17_424;
 
 /// The sandbox's own folder: a volume without a name, which goes with the container.
 pub(crate) const OWN_FOLDER: &str = "/run/krishiv";
@@ -202,11 +207,12 @@ pub(crate) fn agent_config(
         },
         identity_dir: own("identity"),
         home,
-        values_file: spec.command.as_ref().map(|_| values.join("values")),
+        values_file: (spec.profile == Profile::Task).then(|| values.join("values")),
         user: Some(USER),
         command: spec.command.clone().map(|argv| SandboxCommand {
             argv,
-            is_work: true,
+            is_work: !spec.has_server(),
+            port: spec.has_server().then_some(SERVER_PORT),
         }),
         env,
         deadline_ms: spec.hard_limit_at.as_millisecond(),

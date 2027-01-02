@@ -237,7 +237,9 @@ pub struct SandboxSpec {
     pub image: Image,
     /// Its size.
     pub size: SandboxSize,
-    /// The command of a [`Profile::Task`]; the agent runs it at the start. A session has none.
+    /// What the agent runs at the start: the work of a [`Profile::Task`], or the server of a [`Profile::Session`]. The
+    /// server finds its port in `PORT`, listens on the loopback address and is reached over the data channel only. It
+    /// needs a network, and a session may do without one.
     pub command: Option<Vec<String>>,
     /// Variables of the user code. Never a secret: those are files of the identity directory.
     pub env: BTreeMap<String, String>,
@@ -271,9 +273,12 @@ pub enum SpecProblem {
     /// A size of 0.
     #[error("the size has a part that is 0")]
     Size,
-    /// A task without a command, a session with one, or an empty one.
-    #[error("a task has a command and a session has none")]
+    /// A task without a command, or an empty one.
+    #[error("a task has a command, and no command is empty")]
     Command,
+    /// A session's server with [`Egress::DenyAll`]: it could not listen.
+    #[error("a server needs a network")]
+    Server,
     /// A variable whose name is empty or holds `=`, or a NUL byte in a command, a name or a value.
     #[error("a command or a variable holds a character it cannot")]
     Text,
@@ -323,6 +328,12 @@ const OWN_FOLDER: &str = "/run/krishiv";
 const HASH_VERSION: &str = "krishiv-sandbox-spec-v1";
 
 impl SandboxSpec {
+    /// Whether its command is a server, and not the work itself.
+    #[must_use]
+    pub fn has_server(&self) -> bool {
+        self.profile == Profile::Session && self.command.is_some()
+    }
+
     /// Checks what holds on every backend.
     ///
     /// # Errors
@@ -340,7 +351,7 @@ impl SandboxSpec {
             .command
             .as_ref()
             .map(|c| c.first().is_some_and(|p| !p.is_empty()));
-        if program != (self.profile == Profile::Task).then_some(true) {
+        if program == Some(false) || (program.is_none() && self.profile == Profile::Task) {
             return Err(SpecProblem::Command);
         }
         let bad_name = |name: &String| name.is_empty() || name.contains(['=', '\0']);
@@ -359,6 +370,9 @@ impl SandboxSpec {
         }
         self.validate_mounts()?;
         self.validate_network()?;
+        if self.has_server() && self.egress == Egress::DenyAll {
+            return Err(SpecProblem::Server);
+        }
         self.validate_limits()?;
         if self.ingress_from.is_some() != (self.profile == Profile::Session) {
             return Err(SpecProblem::Ingress);
@@ -744,6 +758,12 @@ mod tests {
             ..session()
         };
         assert_eq!(no_hosts.validate(), Ok(()));
+        let server = SandboxSpec {
+            command: Some(vec!["python".into()]),
+            ..session()
+        };
+        assert_eq!(server.validate(), Ok(()));
+        assert!(server.has_server() && !session().has_server() && !task().has_server());
     }
 
     /// What the setting's write takes, a sandbox takes too: a list that was stored never fails the task that reads it.
@@ -770,7 +790,19 @@ mod tests {
             (|s| s.size.cpu_millis = 0, SpecProblem::Size),
             (|s| s.size.memory_bytes = 0, SpecProblem::Size),
             (|s| s.size.disk_bytes = 0, SpecProblem::Size),
-            (|s| s.command = Some(vec!["x".into()]), SpecProblem::Command),
+            (|s| s.command = Some(Vec::new()), SpecProblem::Command),
+            (
+                |s| s.command = Some(vec![String::new()]),
+                SpecProblem::Command,
+            ),
+            (
+                |s| {
+                    s.command = Some(vec!["x".into()]);
+                    s.egress = Egress::DenyAll;
+                    s.in_cell_endpoints = Vec::new();
+                },
+                SpecProblem::Server,
+            ),
             (
                 |s| {
                     s.env.insert("A=B".into(), "c".into());

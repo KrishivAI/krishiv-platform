@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 Krishiv AI
-//! The data channel: one command or one file operation on each connection.
+//! The data channel: one command, one file operation or one connection to the sandbox's server on each connection.
 //!
 //! A command gets what the caller sends as its standard input and its output goes back as it comes. The caller must
 //! keep its side of the connection open until it has the answer: a connection that closes, also only in the sending
@@ -27,8 +27,8 @@ use tokio::sync::OwnedSemaphorePermit;
 
 use crate::agent::{Agent, FIRST_FRAME};
 use crate::channel::{ChannelError, Reader, Writer, refusal};
-use crate::files;
 use crate::listen::{Access, Incoming};
+use crate::{files, server};
 
 /// How long an open connection has to say what it wants.
 const REQUEST: Duration = Duration::from_secs(60);
@@ -110,6 +110,9 @@ async fn operation(
     // A task's files have to be there before its command starts, and the identity starts it: the manager puts them into
     // the home. A session's ingress waits for the identity.
     let early = manager && matches!(&request, DataRequest::Put(_));
+    if request == DataRequest::Connect {
+        return server::connect(agent, reader, writer).await;
+    }
     // Counts as activity until this function returns.
     let _operation = agent.begin(early)?;
     match request {
@@ -117,7 +120,7 @@ async fn operation(
         DataRequest::Put(put) => files::put(agent, reader, writer, put).await,
         DataRequest::Get(get) => files::get(agent, reader, writer, get).await,
         DataRequest::List(list) => files::list(agent, reader, writer, list).await,
-        DataRequest::Open(_) | DataRequest::Chunk(_) | DataRequest::End => {
+        DataRequest::Open(_) | DataRequest::Chunk(_) | DataRequest::End | DataRequest::Connect => {
             Err(refusal(RefusalCode::Invalid, "an operation must come first").into())
         }
     }

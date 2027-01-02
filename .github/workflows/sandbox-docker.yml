@@ -5,6 +5,7 @@
 # machine's Docker engine, so this is GitHub-hosted only and never runs on vps2's shared runners. The merge queue runs
 # the same tests in `ci.yml` with the engine as it is; the nightly run calls this workflow, because its other jobs are
 # on vps2, whose rootless Docker the backend refuses.
+# It also builds the notebook kernel image and runs a cell, an interrupt and a restart in it, with both runtimes.
 # Not a required check: GitHub's image brings its own engine version, and a pull request of another crate has no use
 # for it.
 # A draft pull request skips the job; marking it ready for review starts it.
@@ -19,6 +20,10 @@ on:
       - crates/krishiv-platform-egress/**
       - crates/krishiv-sandbox-protocol/**
       - crates/krishiv-sandboxd/**
+      - deploy/images/image-layout.sh
+      - deploy/images/python*
+      - deploy/images/python/**
+      - deploy/kernel-bridge/**
       - .github/workflows/sandbox-docker.yml
   push:
     branches: [main]
@@ -29,6 +34,10 @@ on:
       - crates/krishiv-platform-egress/**
       - crates/krishiv-sandbox-protocol/**
       - crates/krishiv-sandboxd/**
+      - deploy/images/image-layout.sh
+      - deploy/images/python*
+      - deploy/images/python/**
+      - deploy/kernel-bridge/**
       - .github/workflows/sandbox-docker.yml
   workflow_dispatch:
   workflow_call:
@@ -102,6 +111,28 @@ jobs:
         run: >-
           cargo nextest run --locked --profile ci -p krishiv-platform-sandbox-docker --test docker
           --success-output immediate
+      - name: The notebook kernel image
+        # Built as a release does, for this machine and with the agent's programs of this commit.
+        id: kernel
+        if: ${{ !cancelled() }}
+        run: |
+          cargo build --locked -p krishiv-sandboxd --bins
+          mkdir -p "$RUNNER_TEMP/bin/amd64"
+          cp target/debug/krishiv-sandboxd target/debug/krishiv-sandbox-files "$RUNNER_TEMP/bin/amd64/"
+          strip "$RUNNER_TEMP/bin/amd64/"*
+          CRANE="$(.github/scripts/ci-tool.sh crane)"
+          UV="$(.github/scripts/ci-tool.sh uv)"
+          SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)
+          export CRANE UV SOURCE_DATE_EPOCH
+          deploy/images/python-image.sh "$RUNNER_TEMP/kernel" kernel krishiv-kernel:test 0.0.0 "$GITHUB_SHA" \
+            "$RUNNER_TEMP/bin" amd64
+          tar -C "$RUNNER_TEMP/kernel" -c . | docker load
+      - name: The kernel image with the engine's own runtime
+        if: ${{ !cancelled() && steps.kernel.outcome == 'success' }}
+        run: deploy/images/python-image-test.sh krishiv-kernel:test
+      - name: The kernel image with gVisor
+        if: ${{ !cancelled() && steps.kernel.outcome == 'success' }}
+        run: RUNTIME=runsc deploy/images/python-image-test.sh krishiv-kernel:test
       - name: Engine log on failure
         if: failure()
         run: sudo journalctl -u docker.service --no-pager | tail -100

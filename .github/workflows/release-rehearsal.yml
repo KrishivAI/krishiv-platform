@@ -22,9 +22,11 @@ on:
       - .github/scripts/release-binaries.sh
       - .github/scripts/glibc-floor.sh
       - .github/scripts/postgres-push.sh
+      - .github/scripts/python-push.sh
       - .github/scripts/sample-bundle.sh
       - .github/scripts/third-party-scan.sh
       - deploy/images/**
+      - deploy/kernel-bridge/**
       - deploy/samples/**
       - engine-version.toml
 permissions: {}
@@ -62,7 +64,7 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ] && git diff --quiet HEAD^1 HEAD -- \
             .github/workflows/release.yml .github/workflows/release-rehearsal.yml \
             .github/scripts/release-binaries.sh .github/scripts/glibc-floor.sh .github/scripts/sample-bundle.sh \
-            deploy/samples engine-version.toml deploy/images ':!deploy/images/postgres-image*' \
+            .github/scripts/python-push.sh deploy/kernel-bridge deploy/samples engine-version.toml deploy/images ':!deploy/images/postgres-image*' \
             ':!deploy/images/postgres-fixes.txt' ':!deploy/images/compute-image*' ':!deploy/images/*-test.sh' \
             ':!deploy/images/third-party.toml'; then
             binaries=false
@@ -210,6 +212,10 @@ jobs:
             deploy/images/program-image.sh "$program" "127.0.0.1:5000/$program" "$VERSION" "$GITHUB_SHA" "$RUNNER_TEMP/bin" \
               >> "$RUNNER_TEMP/images"
           done
+          UV="$(.github/scripts/ci-tool.sh uv)"
+          export UV
+          .github/scripts/python-push.sh "$RUNNER_TEMP/kernel" kernel 127.0.0.1:5000/kernel "$VERSION" "$GITHUB_SHA" \
+            "$RUNNER_TEMP/bin" >> "$RUNNER_TEMP/images"
       - name: Trivy on the images
         env:
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy
@@ -218,7 +224,7 @@ jobs:
           TRIVY_EXIT_CODE: "1"
         run: |
           trivy="$(.github/scripts/ci-tool.sh trivy)"
-          [ "$(wc -l < "$RUNNER_TEMP/images")" = 6 ] || { echo "::error::not six images"; exit 1; }
+          [ "$(wc -l < "$RUNNER_TEMP/images")" = 7 ] || { echo "::error::not seven images"; exit 1; }
           while read -r image; do
             for arch in amd64 arm64; do "$trivy" image --platform "linux/$arch" --scanners vuln,secret "$image" < /dev/null; done
           done < "$RUNNER_TEMP/images"

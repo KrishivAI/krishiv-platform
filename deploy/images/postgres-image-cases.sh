@@ -16,7 +16,7 @@ trap 'rm -rf "${dir:?}"' EXIT
 fails=0
 
 mkdir -p "$dir/s" "$dir/debs" "$dir/bin"
-cp "$here/postgres-image.sh" "$dir/s/"
+cp "$here/postgres-image.sh" "$here/image-layout.sh" "$dir/s/"
 digest="sha256:$(printf 'a%.0s' {1..64})"
 
 # make_base ENTRYPOINT-LINE: the base's file system as crane would export it.

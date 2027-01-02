@@ -444,7 +444,7 @@ fn the_managers_certificate_alone_opens_no_data_channel() {
     assert!(matches!(reply, DataReply::Opened(_)), "{reply:?}");
 }
 
-/// Files of the home, in and out, and nothing else: no command, no list and no other place.
+/// Files of the home, in and out, and nothing else: no command, no list, no server and no other place.
 #[test]
 fn the_manager_only_moves_files_of_the_home() {
     let task = Remote::with(Some(MANAGER), true);
@@ -474,6 +474,7 @@ fn the_manager_only_moves_files_of_the_home() {
             size: 0,
             mode: 0o600,
         }),
+        DataRequest::Connect,
     ];
     for request in &requests {
         match ask(request) {
