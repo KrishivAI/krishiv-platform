@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "#lib/api/client.ts";
 import { deployBody } from "./model.ts";
-import { confirmations, slotKey, slotsAtStake, type PlannedSlot } from "./slots.ts";
+import { confirmations, publicationText, slotKey, slotsAtStake, type PlannedSlot } from "./slots.ts";
 
 const create: PlannedSlot = {
   action: "create",
@@ -45,6 +45,14 @@ describe("the slots of a deploy", () => {
       { tables: ["public.orders", "public.lines"] },
     ])
       expect(confirmations([{ ...create, ...other }], ticked), JSON.stringify(other)).toEqual([]);
+  });
+
+  it("say what happens to the publication, and nothing where one that Krishiv did not make stays", () => {
+    const managed = { publication_mode: "managed" as const };
+    expect(publicationText(create)).toBe("It uses the publication krishiv_pub, which is there already.");
+    expect(publicationText({ ...create, ...managed })).toBe("Krishiv makes the publication krishiv_pub too.");
+    expect(publicationText({ ...drop, ...managed })).toBe("Krishiv drops its publication krishiv_pub too.");
+    expect(publicationText(drop)).toBeUndefined();
   });
 
   it("go with the deploy only when they are ticked", () => {

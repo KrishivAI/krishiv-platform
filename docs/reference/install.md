@@ -117,10 +117,13 @@ replaced or the compute is deleted.
 
 ## Signing in
 
-- **One person per install.** 0.1 has no way to invite or remove people. The recovery below adds an account for the same
-  person.
-- **Setup and every sign-in need a browser with passkeys**, on `http://localhost:8470` (not `127.0.0.1`). 0.1 takes no
-  one-time codes from an authenticator app and no recovery codes: a lost passkey is replaced on the machine.
+- **More people** join by invitation: an organization admin adds them under **Admin > People**
+  ([Administration](../console/admin.md#add-people)).
+- **Setup takes a password and a second step**: a passkey, or an authenticator app where the install has a
+  [root key](#the-root-key). A passkey needs `http://localhost:8470` (not `127.0.0.1`) and a browser that has them.
+- **After the password, sign-in takes** a passkey, a one-time code from the authenticator app or a recovery code
+  ([Passwords and the second step](identity/index.md#passwords-and-the-second-step)). With none of them
+  left, [a new admin account is made on the machine](#a-lost-passkey).
 
 ### A lost passkey
 
@@ -318,6 +321,12 @@ whole volume) and a `mode`. `read` needs `READ` on the volume; `write_files` and
   `409 KRISHIV_FILE_URL_UNAVAILABLE`. Ask for the folder above, or move the files.
 
 A key that is refused is written to the audit log; each key that is given is recorded in the table `vended_keys`.
+
+### Copies of volume files in an object store
+
+The platform gives each copy request to the store 60 seconds, and waits as long before it copies a file again after
+an answer was lost. A request that the store already holds can still land after that. If the same file was saved
+again in between, the older bytes can then replace the newer ones.
 
 ## Managed tables in an object store
 

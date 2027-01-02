@@ -168,28 +168,28 @@ export const streamsQuery = (ws: string, pipeline: string, removed = false) => (
     removed ? (false as const) : pollMs(q.state.data?.pages.flatMap((p) => p.items) ?? []),
 });
 
-/** Every table that gets no more changes until a person does something. Asked for on its own: the list is read page by
- *  page, and one that stopped can stand on any of them. */
+/** Every table that gets no more changes until a person does something, as `listAnswers` gives them. Asked for on its
+ *  own: the list is read page by page, and one that stopped can stand on any of them. */
 export const stoppedQuery = (ws: string, pipeline: string) => ({
   queryKey: [...streamsKey(ws, pipeline), "failed"] as const,
-  queryFn: async (): Promise<Answer> => {
-    const at = Date.now();
-    const streams: Stream[] = [];
+  queryFn: async (): Promise<Answer[]> => {
+    const pages: Page[] = [];
     let token: string | undefined;
     do {
+      const at = Date.now();
       try {
         const page = await streamsPage(ws, pipeline, "failed", token);
-        streams.push(...page.items);
+        pages.push({ ...page, at });
         token = page.next_page_token ?? undefined;
       } catch (error) {
         // A server in trouble on a later page does not hide what was found before. Any refusal goes on: the session
         // can have ended, or the right to read this.
-        if (streams.length === 0 || (error instanceof ApiError && error.status < 500 && error.status !== 429))
-          throw error;
-        return { streams, complete: false, at };
+        const none = pages.every((p) => p.items.length === 0);
+        if (none || (error instanceof ApiError && error.status < 500 && error.status !== 429)) throw error;
+        break;
       }
     } while (token);
-    return { streams, complete: true, at };
+    return listAnswers(pages);
   },
   refetchInterval: WATCH_POLL_MS,
 });
@@ -201,22 +201,33 @@ export interface Answer {
   at: number;
 }
 
-/** The list as far as it was read, oldest first. Each page counts from when it was read; that no other table has stopped
+interface Page {
+  items: readonly Stream[];
+  next_page_token?: string | null;
+  at: number;
+}
+
+/** A list, or the search for the stopped tables, as far as it was read, oldest first. Each page counts from when it was read; that no other table has stopped
  *  is known only once the list was read to its end, and from when its oldest page was read. */
-export function listAnswers(
-  pages: readonly { items: readonly Stream[]; next_page_token?: string | null; at: number }[] = [],
-): Answer[] {
+export function listAnswers(pages: readonly Page[] = []): Answer[] {
   const read = pages.map((p) => ({ streams: p.items, complete: false, at: p.at }));
   const whole = pages.length > 0 && !pages.at(-1)?.next_page_token;
   return whole ? [{ streams: [], complete: true, at: Math.min(...pages.map((p) => p.at)) }, ...read] : read;
 }
 
 /** Whether the stopped tables are all known. Of a question whose last try failed the answer is `stale`. A search that
- *  broke off may have missed some that stopped after the list was read. */
-export function allKnown(list: readonly Answer[], stale: boolean, asked: Answer | undefined, askedStale: boolean) {
-  if (asked?.complete && !askedStale) return true;
+ *  broke off may have missed some that stopped after the list was read, or at the same time: there `stoppedIn` believes
+ *  the search. */
+export function allKnown(
+  list: readonly Answer[],
+  stale: boolean,
+  asked: readonly Answer[] | undefined,
+  askedStale: boolean,
+) {
+  const searched = asked?.some((a) => a.complete) === true;
+  if (searched && !askedStale) return true;
   const whole = list.find((a) => a.complete);
-  return whole !== undefined && !stale && (asked === undefined || asked.complete || asked.at <= whole.at);
+  return whole !== undefined && !stale && (asked === undefined || searched || asked.every((a) => a.at < whole.at));
 }
 
 /** The stopped tables by all answers. A newer one wins for each table it names, and a complete one also for those it

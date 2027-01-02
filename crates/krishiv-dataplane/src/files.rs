@@ -20,7 +20,7 @@ use krishiv_platform_kernel_relay::{
     OutputStore, ReadVersion, Subject, Ticket, VersionName, Writer,
 };
 use krishiv_platform_outbound::{
-    Client, Egress, Limits, OutboundError, Request as StorageRequest, Rules,
+    Client, Egress, Http, Limits, OutboundError, Request as StorageRequest, Rules,
 };
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{FileId, PlatformId as _};
@@ -81,7 +81,11 @@ impl PlatformdFiles {
     pub fn new(config: &DataplaneConfig, egress: Egress) -> Result<Self, OutboundError> {
         let rules = Rules {
             egress,
-            allow_http: config.allow_http_storage,
+            http: if config.allow_http_storage {
+                Http::Always
+            } else {
+                Http::Never
+            },
         };
         let limits = Limits {
             deadline: STORAGE_TIMEOUT,

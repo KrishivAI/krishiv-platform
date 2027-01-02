@@ -6,7 +6,7 @@ use jiff::Timestamp;
 use krishiv_platform_store::{StoreError, TenantTx};
 use uuid::Uuid;
 
-/// One endpoint's row. The secret's references are not read: no answer carries them.
+/// One endpoint's row. The sealed secret is not read: no answer carries it.
 #[derive(Debug, Clone, sqlx::FromRow)]
 pub(super) struct Row {
     pub(super) id: Uuid,
@@ -78,7 +78,9 @@ pub(super) struct New<'a> {
     pub(super) name_key: &'a str,
     pub(super) url: &'a str,
     pub(super) event_types: &'a [String],
-    pub(super) secret_ref: &'a str,
+    pub(super) signing_sealed: &'a [u8],
+    pub(super) signing_org_key_version: i32,
+    pub(super) signing_generation: i64,
     pub(super) position: i64,
     pub(super) owner_id: Uuid,
 }
@@ -87,8 +89,9 @@ pub(super) struct New<'a> {
 pub(super) async fn insert(tx: &mut TenantTx, new: &New<'_>) -> Result<bool, StoreError> {
     let done = sqlx::query(
         "INSERT INTO webhook_endpoints \
-             (org_id, workspace_id, id, name, name_key, url, event_types, secret_ref, position, owner_id) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+             (org_id, workspace_id, id, name, name_key, url, event_types, signing_sealed, \
+              signing_org_key_version, signing_generation, position, owner_id) \
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12) \
          ON CONFLICT (org_id, workspace_id, name_key) DO NOTHING",
     )
     .bind(new.org_id)
@@ -98,7 +101,9 @@ pub(super) async fn insert(tx: &mut TenantTx, new: &New<'_>) -> Result<bool, Sto
     .bind(new.name_key)
     .bind(new.url)
     .bind(new.event_types)
-    .bind(new.secret_ref)
+    .bind(new.signing_sealed)
+    .bind(new.signing_org_key_version)
+    .bind(new.signing_generation)
     .bind(new.position)
     .bind(new.owner_id)
     .execute(&mut **tx)

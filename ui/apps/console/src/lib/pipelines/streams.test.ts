@@ -114,14 +114,30 @@ describe("what the server is asked for", () => {
       .spyOn(api, "GET")
       .mockImplementation((() => Promise.resolve({ data: answers.shift(), response: new Response() })) as never);
     const answer = await stoppedQuery("acme", "pl_1").queryFn();
-    expect(answer.streams.map((s) => s.id)).toEqual(["a", "z"]);
-    expect(answer.complete).toBe(true);
+    expect(stoppedIn(...answer).map((s) => s.id)).toEqual(["a", "z"]);
+    expect(answer.some((a) => a.complete)).toBe(true);
     const asked = get.mock.calls.map((c) => (c[1] as { params: { query: object } }).params.query);
     expect(asked).toMatchObject([
       { pipeline_id: "pl_1", state: "failed" },
       { page_token: "t2", state: "failed" },
       { page_token: "t3", state: "failed" },
     ]);
+  });
+
+  it("counts each page of that search from when it was asked for", async () => {
+    const [a, z] = [stream("a", { state: "failed" }), stream("z", { state: "failed" })];
+    const answers = [{ items: [a], next_page_token: "t2" }, { items: [z] }];
+    let now = 10;
+    vi.spyOn(Date, "now").mockImplementation(() => now);
+    vi.spyOn(api, "GET").mockImplementation((() => {
+      now += 10;
+      return Promise.resolve({ data: answers.shift(), response: new Response() });
+    }) as never);
+    const search = await stoppedQuery("acme", "pl_1").queryFn();
+    // Between the two pages the list had both as running: only "z" stopped after that.
+    const list = listAnswers([{ items: [stream("a"), stream("z")], at: 15 }]);
+    expect(stoppedIn(...list, ...search).map((s) => s.id)).toEqual(["z"]);
+    expect(allKnown(list, false, search, false)).toBe(true);
   });
 
   /** A first page with one stopped table, then `error` for whatever is asked next. */
@@ -142,8 +158,8 @@ describe("what the server is asked for", () => {
     async (_, error) => {
       firstPageThen(error);
       const answer = await stoppedQuery("acme", "pl_1").queryFn();
-      expect(answer.streams.map((s) => s.id)).toEqual(["a"]);
-      expect(answer.complete).toBe(false);
+      expect(stoppedIn(...answer).map((s) => s.id)).toEqual(["a"]);
+      expect(answer.some((a) => a.complete)).toBe(false);
       await expect(stoppedQuery("acme", "pl_1").queryFn()).rejects.toBe(error);
     },
   );
@@ -209,13 +225,16 @@ describe("what the server is asked for", () => {
 
     it("are all known by a complete answer, but not by a list older than a search that broke off", () => {
       const list = listAnswers([{ items: [bad("a")], at: 2 }]);
-      const part = (at: number) => ({ streams: [bad("a"), bad("b")], complete: false, at });
+      const part = (at: number) => [{ streams: [bad("a"), bad("b")], complete: false, at }];
+      const full = [{ streams: [], complete: true, at: 3 }, ...part(3)];
       expect(allKnown(list, false, part(3), false)).toBe(false);
+      expect(allKnown(list, false, part(2), false)).toBe(false);
       expect(allKnown(list, false, part(1), false)).toBe(true);
+      expect(allKnown(list, false, [...part(1), ...part(3)], false)).toBe(false);
       expect(allKnown(list, false, undefined, true)).toBe(true);
       expect(allKnown(list, true, part(1), false)).toBe(false);
-      expect(allKnown([], false, { ...part(3), complete: true }, false)).toBe(true);
-      expect(allKnown([], false, { ...part(3), complete: true }, true)).toBe(false);
+      expect(allKnown([], false, full, false)).toBe(true);
+      expect(allKnown([], false, full, true)).toBe(false);
     });
   });
 
