@@ -1,0 +1,27 @@
+{
+  "title": "[Öñ thé šöürçé dátábášé ·······]",
+  "create": "[Mákéš thé réplîçátîöñ šlöt {slot} ············]",
+  "drop": "[Dröpš thé réplîçátîöñ šlöt {slot} ············]",
+  "inDatabase": "[Îñ thé dátábášé {database} öñ {server}. ··············]",
+  "tables": "[Ît réádš {tables}. ······]",
+  "tablesMore": {
+    "one": "[Ît réádš {tables} áñd {count} möré táblé. ···············]",
+    "other": "[Ît réádš {tables} áñd {count} möré tábléš. ···············]"
+  },
+  "provided": "[Ît üšéš thé püblîçátîöñ {publication}, whîçh îš théré álréádý. ·······················]",
+  "managed": "[Krîšhîv mákéš thé püblîçátîöñ {publication} töö. ··················]",
+  "managedDrop": "[Krîšhîv dröpš îtš püblîçátîöñ {publication} töö. ··················]",
+  "limit": "[Thé dátábášé kéépš át möšt {bytes} öf îtš lög för ît. Pášt thát, çháñgéš áré löšt. ·······························]",
+  "noLimit": "[Ñö lîmît îš kñöwñ för thé lög thát thé dátábášé kéépš för ît, šö îtš dîšk çáñ fîll whéñ ñöthîñg réádš thé šlöt. ···········································]",
+  "dropLoses": "[Látér çháñgéš dö ñöt réáçh thé tábléš. Tö réád thém ágáîñ, thé tábléš áré çöpîéd fröm thé štárt. ·····································]",
+  "allowCreate": "[Máké thîš šlöt ····]",
+  "allowDrop": "[Dröp thîš šlöt ····]",
+  "missing": "[Šlötš štîll tö çöñfîrm: {count} ···········]",
+  "pauseTitle": "[Páüšé “{name}”? ····]",
+  "pause": "[Páüšé ·]",
+  "pauseBody": "[Whîlé ît îš páüšéd, thé dátábášé kéépš îtš lög för thé réplîçátîöñ šlöt {slot}. Thát çáñ fîll thé dîšk, ör löšé çháñgéš whéñ thé lög réáçhéš îtš lîmît; thé tábléš müšt théñ bé çöpîéd ágáîñ. ··········································································]",
+  "deleteBody": "[Krîšhîv álšö dröpš thé réplîçátîöñ šlöt {slot} öñ thé šöürçé dátábášé. ··························]",
+  "held": "[Ît höldš báçk {bytes} ñöw. ·········]",
+  "lossAt": "[Åt thé préšéñt páçé, çháñgéš áré löšt fröm {time}. ··················]",
+  "typeName": "[Týpé {name} tö çöñfîrm ·······]"
+}

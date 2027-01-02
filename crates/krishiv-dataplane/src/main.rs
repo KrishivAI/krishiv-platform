@@ -8,8 +8,9 @@ use std::process::ExitCode;
 use std::sync::Arc;
 
 use krishiv_dataplane::config::DataplaneConfig;
-use krishiv_dataplane::files::NotConnected;
+use krishiv_dataplane::files::PlatformdFiles;
 use krishiv_dataplane::server::Dataplane;
+use krishiv_platform_outbound::Egress;
 use krishiv_platform_telemetry::LevelFilter;
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -39,7 +40,10 @@ fn signals() -> std::io::Result<impl Future<Output = ()> + Send> {
 
 async fn serve(config: DataplaneConfig) -> Result<(), String> {
     let stop = signals().map_err(|e| format!("signals: {e}"))?;
-    let program = Dataplane::bind(config, Arc::new(NotConnected))
+    // The private hosts an admin named, such as an object store inside the network.
+    let egress = Egress::from_vars(|name| std::env::var(name).ok()).map_err(|e| e.to_string())?;
+    let files = PlatformdFiles::new(&config, egress).map_err(|e| e.to_string())?;
+    let program = Dataplane::bind(config, Arc::new(files))
         .await
         .map_err(|e| e.to_string())?;
     program.run(stop).await;

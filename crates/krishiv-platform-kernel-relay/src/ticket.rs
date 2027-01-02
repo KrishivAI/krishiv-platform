@@ -34,10 +34,30 @@ const SKEW: Duration = Duration::from_secs(60);
 /// The bytes a ticket may have. A real one has under 1 KiB.
 const MAX_TICKET_BYTES: usize = 4 * 1024;
 
+/// A ticket as it was presented. It is a credential, so it is never printed.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Presented(String);
+
+impl Presented {
+    /// The ticket's text, for `platformd`, which checks it again.
+    #[must_use]
+    pub fn reveal(&self) -> &str {
+        &self.0
+    }
+}
+
+impl fmt::Debug for Presented {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Presented(..)")
+    }
+}
+
 /// What a checked ticket allows. Only [`TicketKeys::verify`] makes one.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Ticket {
+    /// The text it was checked from.
+    pub presented: Presented,
     /// The ticket's own id.
     pub id: Uuid,
     /// The person it was given to.
@@ -273,7 +293,7 @@ impl TicketKeys {
             return Err(TicketError::Audience);
         }
         let claims: Claims = part(claims).ok_or(TicketError::Claims)?;
-        claims.checked(now)
+        claims.checked(token, now)
     }
 
     fn key(&self, kid: &str) -> Result<VerifyingKey, TicketError> {
@@ -299,7 +319,7 @@ fn part<T: for<'de> Deserialize<'de>>(text: &str) -> Option<T> {
 }
 
 impl Claims {
-    fn checked(self, now: SystemTime) -> Result<Ticket, TicketError> {
+    fn checked(self, token: &str, now: SystemTime) -> Result<Ticket, TicketError> {
         let now = now
             .duration_since(UNIX_EPOCH)
             .map_err(|_| TicketError::Time)?
@@ -329,6 +349,7 @@ impl Claims {
             return Err(TicketError::Claims);
         }
         Ok(Ticket {
+            presented: Presented(token.to_owned()),
             id: self.jti,
             person: self.sub,
             org: self.org_id,

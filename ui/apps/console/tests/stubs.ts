@@ -2181,6 +2181,7 @@ export const NOTEBOOK_SESSION = {
 export const relayNotebook = (token = "v1") => ({
   file_id: NB_FILE,
   volume: "me.files",
+  volume_id: "vol_notebooks",
   path: "reports/late devices.ipynb",
   version_token: token,
   size: 900,
@@ -2190,7 +2191,7 @@ export const relayNotebook = (token = "v1") => ({
 /** The notebook's kept versions (catalog `list_file_versions`), newest first: the head, Bea's earlier save and a write
  * from outside the platform. Volume and path go as one segment each. */
 export const NB_VERSIONS_PATH =
-  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/me.files/files/reports%2Flate%20devices.ipynb/versions";
+  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_notebooks/files/reports%2Flate%20devices.ipynb/versions";
 export const NB_VERSIONS = {
   versions: [
     {
