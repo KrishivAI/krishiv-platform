@@ -3141,6 +3141,53 @@ async fn a_repeats_reattach_is_never_cancelled_by_the_first_submit() -> TestResu
     Ok(())
 }
 
+/// A cancel can find nothing on the engine while the submit is on its way. Whatever that submit then answers, the
+/// operation is cancelled there, and the row stays cancelled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_cancelled_before_the_engine_had_it_is_cancelled_there() -> TestResult {
+    let accepted = Submitted::Accepted {
+        engine_handle: Some("h1".to_owned()),
+    };
+    for (label, answer) in [
+        ("stmtcanaccept", accepted),
+        ("stmtcanknown", Submitted::Known),
+    ] {
+        let w = World::new(label).await?;
+        let hold = Arc::new(tokio::sync::Notify::new());
+        {
+            let mut script = w.engine.script();
+            script.hold_first = Some(hold.clone());
+            script.submits.push_back(answer);
+            script.progress = Some(Progress::Running);
+            script.cancel = Some(CancelAnswer::Unknown);
+        }
+        serving(&w).await?;
+        let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+        let id = id_of(&body)?;
+        w.submits(1).await?;
+        w.cancel(&id).await?;
+        assert_eq!(w.stored(&id).await?.0, "cancelled", "{label}");
+        {
+            let mut script = w.engine.script();
+            script.cancelled.clear();
+            script.released.clear();
+            script.cancel = Some(CancelAnswer::Cancelled);
+        }
+        hold.notify_one();
+        w.tasks_ended().await?;
+        {
+            let script = w.engine.script();
+            let operation = script.submitted[0].target.operation_id;
+            let asked: Vec<_> = script.cancelled.iter().map(|t| t.operation_id).collect();
+            let released: Vec<_> = script.released.iter().map(|t| t.operation_id).collect();
+            assert_eq!(asked, [operation], "{label}");
+            assert_eq!(released, [operation], "{label}");
+        }
+        assert_eq!(w.stored(&id).await?.0, "cancelled", "{label}");
+    }
+    Ok(())
+}
+
 /// A submit can answer `Accepted` after the row is settled: a succeeded row's results stay on the engine.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_late_acceptance_never_releases_a_succeeded_rows_results() -> TestResult {

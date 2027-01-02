@@ -853,22 +853,22 @@ impl Task {
                 // `running` on this member. A succeeded row keeps its operation: a repeat attaches to it, so this
                 // answer can come after a read settled the row, and a release would drop the results its pages
                 // read.
-                let ended = matches!(recorded, Ok(false))
-                    && matches!(
-                        statements::get(&api.store, owner, id).await,
-                        Ok(Some(row)) if row.state.is_final() && row.state != StatementState::Succeeded
-                    );
-                if ended {
+                if matches!(recorded, Ok(false)) && ended_without_result(api, owner, id).await {
                     let target = Target {
                         engine_handle,
                         ..submission.target
                     };
-                    let _ = tokio::time::timeout(CANCEL_CALL, api.engine.cancel(&target)).await;
-                    release(api, &target).await;
+                    stop_ended(api, &target).await;
                 }
             }
+            // Another call took this submit's stream over, or the operation was there before. The engine has it, so a
+            // cancel from here on reaches it; one from before may have found nothing to cancel.
             Ok(Submitted::Known) => {
-                reattach(api, owner, &row, member_id, Sent::Known).await;
+                if ended_without_result(api, owner, id).await {
+                    stop_ended(api, &submission.target).await;
+                } else {
+                    reattach(api, owner, &row, member_id, Sent::Known).await;
+                }
             }
             Ok(Submitted::Abandoned) => {
                 let end = End::Failed {
@@ -899,4 +899,18 @@ impl Task {
             Err(_) => {}
         }
     }
+}
+
+/// Whether the row ended meanwhile with nothing left to read of its operation.
+async fn ended_without_result(api: &StatementApi, owner: &Owner, id: Uuid) -> bool {
+    matches!(
+        statements::get(&api.store, owner, id).await,
+        Ok(Some(row)) if row.state.is_final() && row.state != StatementState::Succeeded
+    )
+}
+
+/// Cancels the operation of a row that ended while it was submitted, and releases its session.
+async fn stop_ended(api: &StatementApi, target: &Target) {
+    let _ = tokio::time::timeout(CANCEL_CALL, api.engine.cancel(target)).await;
+    release(api, target).await;
 }
