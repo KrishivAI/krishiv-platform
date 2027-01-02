@@ -136,15 +136,6 @@ export async function switchCompute(ws: string, session: string, compute: string
   );
 }
 
-/** Gives up the person's editing row when the page goes; a failure is the row's 2 min lapse, never shown. */
-export async function releasePresence(ws: string, file: string): Promise<void> {
-  try {
-    await api.DELETE("/api/v1/w/{ws}/notebook-presence/{file}", { params: { path: { ws, file } }, keepalive: true });
-  } catch {
-    // The row lapses by itself.
-  }
-}
-
 /** The person's notebook session as it stands now: its kernels and their states (`kernel.state` is not on the stream yet). */
 export async function readSession(ws: string, session: string): Promise<NotebookSession> {
   return body(await api.GET("/api/v1/w/{ws}/notebook-sessions/{session}", { params: { path: { ws, session } } }));
