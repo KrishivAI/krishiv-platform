@@ -18,9 +18,13 @@
 //! A copy writes a temporary file in the target's folder (named [`TEMP_PREFIX`]`...`, which `list` never
 //! returns), syncs it, and links it to the target name, which fails when the target exists (the create-only
 //! rule); the temporary name is removed on every path, so a failed copy leaves no short object (finding 10).
-//! A copy over an existing key ([`TargetCondition::Etag`]) exchanges the temporary file with the target
-//! (`renameat2(RENAME_EXCHANGE)`) and hashes what came out: the named object is unlinked, any other is
-//! exchanged back, so an outside write is never lost (a reader may see the copy's bytes for that moment).
+//! A copy over an existing key ([`TargetCondition::Etag`]) holds the folder (see `folder/lock.rs`, with what
+//! holds on a network folder) and hashes the target first: any other object than the named one is left where
+//! it is. It then exchanges the temporary file with the target (`renameat2(RENAME_EXCHANGE)`) and hashes what
+//! came out: the named object is unlinked; any other landed in between and is exchanged back (a reader may
+//! see the copy's bytes for that moment). The way back looks at what it takes off the target: when that is not
+//! the file this copy put there, a newer write came in, so it is exchanged to the target again and the older
+//! one stays under the temporary name. So an outside write is never unlinked unless it is the named object.
 //! A crash between the create and the unlink still leaves one, which `list` hides from orphan removal, so
 //! housekeeping calls [`FolderBackend::sweep_temp`] to remove those older than [`TEMP_MAX_AGE`] (ST-T4 part 1).
 
@@ -43,6 +47,7 @@ use super::{
     check_put_new, check_put_new_data, check_staged_events, check_upload, within_write_timeout,
 };
 
+mod lock;
 mod remove;
 pub mod scratch;
 mod upload;
@@ -449,6 +454,8 @@ fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<boo
     let Some(dir) = open_folder(root, &parts, false).map_err(errno(key.as_str()))? else {
         return Ok(false);
     };
+    // Held while the name is away, so a copy over it does not find it missing.
+    let _held = lock::FolderLock::acquire(&dir, lock::WAIT).map_err(io(key.as_str()))?;
     // A name that holds another object is left untouched: the key never leaves its place (a create-only write
     // cannot take it) and no old-mtime temporary file exists for the sweep. Only a name that matches is moved
     // aside, which closes the window between this check and the removal.
@@ -624,8 +631,7 @@ fn write_new(
         .map_err(Placed::Refused)
         .and_then(|()| place(&dst_dir, &temp, dst_name, key, condition));
     let removed = match &written {
-        // An object that is not the named one came back under the temporary name and could not be exchanged
-        // back: it is kept there, never removed (an outside write is not lost; the sweep takes it after a day).
+        // An object that is not ours to remove is under the temporary name: it is kept there (an outside write is not lost; the sweep takes it after a day).
         Err(Placed::Stranded(_)) => return written.map_err(Placed::into_error),
         _ => match rustix::fs::unlinkat(&dst_dir, temp.as_str(), AtFlags::empty()) {
             // Already gone: the write is done all the same.
@@ -642,7 +648,8 @@ fn write_new(
 enum Placed {
     /// Nothing changed at the target; the temporary name holds the new bytes (or the target's, exchanged back).
     Refused(StorageError),
-    /// The target's object is under the temporary name and could not be exchanged back: keep that name.
+    /// The temporary name holds an object that is not ours to remove (one that could not be exchanged back, or
+    /// one a newer write replaced): keep that name.
     Stranded(StorageError),
 }
 
@@ -656,8 +663,9 @@ impl Placed {
 
 /// Puts the synced temporary file `temp` at `name` in `dir` under `condition`. [`TargetCondition::Absent`]:
 /// a hard link, which fails when the name exists ([`StorageError::AlreadyExists`]). [`TargetCondition::Etag`]:
-/// the two names are exchanged and the object that came out (now at `temp`) is hashed; when its `ETag` is the
-/// named one it is the caller's to unlink, else it is exchanged back and the answer is
+/// with the folder held, the target is hashed, and one that is not the named object is not touched. The two
+/// names are then exchanged and the object that came out (now at `temp`) is hashed; when its `ETag` is the
+/// named one it is the caller's to unlink, else it is exchanged back ([`back`]) and the answer is
 /// [`StorageError::TargetChanged`], also when the target is not there or is not a regular file.
 fn place(
     dir: &OwnedFd,
@@ -679,6 +687,14 @@ fn place(
     let changed = || StorageError::TargetChanged {
         key: key.to_owned(),
     };
+    let refused = |e: std::io::Error| Placed::Refused(io(key)(e));
+    let _held = lock::FolderLock::acquire(dir, lock::WAIT).map_err(refused)?;
+    if etag_of(dir, name).map_err(refused)?.as_ref() != Some(expected) {
+        return Err(Placed::Refused(changed()));
+    }
+    stop::at(stop::Point::Checked);
+    // This call's own file, to know it again on the way back.
+    let ours = Written::of(dir, temp).map_err(refused)?;
     match rustix::fs::renameat_with(dir, temp, dir, name, RenameFlags::EXCHANGE) {
         Ok(()) => {}
         Err(Errno::NOENT) => return Err(Placed::Refused(changed())),
@@ -705,17 +721,90 @@ fn place(
         Err(Errno::LOOP) => Ok(false),
         Err(e) => Err(e.into()),
     };
-    match found {
-        Ok(true) => Ok(()),
-        Ok(false) => back(dir, temp, name, key).and(Err(Placed::Refused(changed()))),
-        Err(e) => back(dir, temp, name, key).and(Err(Placed::Refused(io(key)(e)))),
+    let refusal = match found {
+        Ok(true) => return Ok(()),
+        Ok(false) => changed(),
+        Err(e) => io(key)(e),
+    };
+    stop::at(stop::Point::Exchanged);
+    back(dir, temp, name, key, ours)?;
+    Err(Placed::Refused(refusal))
+}
+
+/// A file as this process wrote it: which file it is, and its content's size and last change, which a write in
+/// place moves.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Written {
+    file: (u64, u64),
+    size: i64,
+    modified: (i64, u64),
+}
+
+impl Written {
+    fn of(dir: &OwnedFd, name: &str) -> std::io::Result<Self> {
+        let st = rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
+        Ok(Self {
+            file: (st.st_dev, st.st_ino),
+            size: st.st_size,
+            modified: (st.st_mtime, st.st_mtime_nsec),
+        })
     }
 }
 
-/// Exchanges `temp` and `name` back after [`place`] found another object than the named one.
-fn back(dir: &OwnedFd, temp: &str, name: &str, key: &str) -> Result<(), Placed> {
-    rustix::fs::renameat_with(dir, temp, dir, name, RenameFlags::EXCHANGE)
-        .map_err(|e| Placed::Stranded(errno(key)(e)))
+/// Exchanges `temp` and `name` back after [`place`] found another object than the named one. What comes off
+/// the target should be `ours`; anything else is a write that landed since, so it is exchanged to the target
+/// again, and the older object stays under the temporary name ([`Placed::Stranded`]).
+fn back(dir: &OwnedFd, temp: &str, name: &str, key: &str, ours: Written) -> Result<(), Placed> {
+    let exchange = || {
+        rustix::fs::renameat_with(dir, temp, dir, name, RenameFlags::EXCHANGE)
+            .map_err(|e| Placed::Stranded(errno(key)(e)))
+    };
+    exchange()?;
+    // Unreadable counts as not ours: what cannot be told apart is kept.
+    if Written::of(dir, temp).is_ok_and(|found| found == ours) {
+        return Ok(());
+    }
+    exchange()?;
+    Err(Placed::Stranded(StorageError::TargetChanged {
+        key: key.to_owned(),
+    }))
+}
+
+/// Where a unit test stops a copy over an object, to write the folder at that moment.
+mod stop {
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    pub(super) enum Point {
+        /// The target was found to be the named object; it is not exchanged yet.
+        Checked,
+        /// Another object came out of the exchange; it is not back yet.
+        Exchanged,
+    }
+
+    #[cfg(not(test))]
+    pub(super) fn at(_: Point) {}
+
+    #[cfg(test)]
+    type Hook = Box<dyn FnMut(Point)>;
+
+    #[cfg(test)]
+    thread_local! {
+        /// Of this thread only, so tests that run together do not stop each other's copies.
+        static HOOK: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[cfg(test)]
+    pub(super) fn set(hook: impl FnMut(Point) + 'static) {
+        HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    #[cfg(test)]
+    pub(super) fn at(point: Point) {
+        // Taken out while it runs: a copy made by the hook itself does not stop.
+        if let Some(mut hook) = HOOK.with(|h| h.borrow_mut().take()) {
+            hook(point);
+            HOOK.with(|h| *h.borrow_mut() = Some(hook));
+        }
+    }
 }
 
 /// Copies `source` to `target` under `condition`, hashing the bytes as they are read: when `source_etag` is
@@ -1298,6 +1387,8 @@ impl StorageBackend for FolderBackend {
 
 #[cfg(test)]
 mod tests {
+    use rustix::fs::FlockOperation;
+
     use super::*;
     use crate::storage::{AccessMode, Caller};
 
@@ -1351,6 +1442,179 @@ mod tests {
             "{got:?}"
         );
         assert!(settled("t/k", Ok(())).is_ok());
+    }
+
+    /// A folder store over `o/a/w/b/v/v1/`, with `x` holding "last 14" and two staged versions of it.
+    struct Volume {
+        root: PathBuf,
+        target: Prefix,
+    }
+
+    impl Volume {
+        fn new() -> Result<Self, StorageError> {
+            // A test-only scratch folder, created exclusively (0700); no security decision reads it.
+            // nosemgrep: rust.lang.security.temp-dir.temp-dir
+            let root = std::env::temp_dir().join(format!("krishiv-copy-over-{}", temp_name()));
+            std::os::unix::fs::DirBuilderExt::mode(&mut std::fs::DirBuilder::new(), 0o700)
+                .create(&root)
+                .map_err(io("root"))?;
+            std::fs::create_dir_all(root.join("o/a/w/b/v/v1/.staging")).map_err(io("root"))?;
+            let volume = Self {
+                target: Prefix::key("o/a/w/b/v/v1/x")?,
+                root,
+            };
+            for (name, bytes) in [
+                ("x", "last 14"),
+                (".staging/first", "first"),
+                (".staging/second", "last 15"),
+            ] {
+                std::fs::write(volume.folder().join(name), bytes).map_err(io(name))?;
+            }
+            Ok(volume)
+        }
+
+        fn folder(&self) -> PathBuf {
+            self.root.join("o/a/w/b/v/v1")
+        }
+
+        /// The copy of the staged version `name` over `x`, expecting `x` to hold `expected`.
+        fn copy(&self, name: &str, expected: &str) -> Result<String, StorageError> {
+            let source = Prefix::key(&format!("o/a/w/b/v/v1/.staging/{name}"))?;
+            let expected =
+                hash_into(&mut expected.as_bytes(), std::io::sink()).map_err(io(name))?;
+            let condition = TargetCondition::Etag(expected.etag());
+            copy_blocking(&self.root, &source, None, &self.target, &condition)
+        }
+
+        fn x(&self) -> String {
+            std::fs::read_to_string(self.folder().join("x")).unwrap_or_default()
+        }
+
+        /// What the temporary names hold.
+        fn kept(&self) -> Vec<String> {
+            let mut kept: Vec<String> = std::fs::read_dir(self.folder())
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|e| e.file_name().to_string_lossy().starts_with(TEMP_PREFIX))
+                .filter_map(|e| std::fs::read_to_string(e.path()).ok())
+                .collect();
+            kept.sort();
+            kept
+        }
+    }
+
+    impl Drop for Volume {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    /// A compute's write by rename: a new file takes the name.
+    fn outside_write(folder: &std::path::Path, bytes: &str) {
+        let staged = folder.join("outside");
+        let renamed = std::fs::write(&staged, bytes)
+            .and_then(|()| std::fs::rename(&staged, folder.join("x")));
+        assert!(renamed.is_ok(), "{renamed:?}");
+    }
+
+    fn changed(got: &Result<String, StorageError>) -> bool {
+        matches!(got, Err(StorageError::TargetChanged { .. }))
+    }
+
+    /// A second worker's late copy of a version already copied never takes the path, so the newer version a
+    /// first worker copies meanwhile cannot be taken off it and removed with the late copy's temporary file.
+    #[test]
+    fn a_late_second_copy_does_not_lose_the_newer_version() -> Result<(), StorageError> {
+        let v = std::rc::Rc::new(Volume::new()?);
+        v.copy("first", "last 14")?;
+        let during = std::rc::Rc::clone(&v);
+        let ran = std::rc::Rc::new(std::cell::Cell::new(false));
+        let mark = std::rc::Rc::clone(&ran);
+        stop::set(move |point| {
+            if point == stop::Point::Exchanged {
+                mark.set(true);
+                let newer = during.copy("second", "first");
+                assert!(newer.is_ok(), "{newer:?}");
+            }
+        });
+        assert!(changed(&v.copy("first", "last 14")));
+        if !ran.get() {
+            v.copy("second", "first")?;
+        }
+        assert_eq!(v.x(), "last 15");
+        assert_eq!(v.kept(), Vec::<String>::new());
+        Ok(())
+    }
+
+    /// An outside write that lands while a copy is taking back an older outside write stays on the path, whether
+    /// it was renamed there or written into the copy's file, and the older one is kept, not removed.
+    #[test]
+    fn a_write_that_lands_before_the_way_back_stays() -> Result<(), StorageError> {
+        for in_place in [false, true] {
+            let v = Volume::new()?;
+            let folder = v.folder();
+            stop::set(move |point| match point {
+                stop::Point::Checked => outside_write(&folder, "outside 1"),
+                stop::Point::Exchanged if in_place => {
+                    assert!(std::fs::write(folder.join("x"), "outside two").is_ok());
+                }
+                stop::Point::Exchanged => outside_write(&folder, "outside two"),
+            });
+            assert!(changed(&v.copy("first", "last 14")), "{in_place}");
+            assert_eq!(v.x(), "outside two", "{in_place}");
+            assert_eq!(v.kept(), ["outside 1"], "{in_place}");
+        }
+        Ok(())
+    }
+
+    /// With nothing newer, the outside write that came out of the exchange goes back and no file is left.
+    #[test]
+    fn an_outside_write_caught_by_the_exchange_goes_back() -> Result<(), StorageError> {
+        let v = Volume::new()?;
+        let folder = v.folder();
+        stop::set(move |point| {
+            if point == stop::Point::Checked {
+                outside_write(&folder, "outside 1");
+            }
+        });
+        assert!(changed(&v.copy("first", "last 14")));
+        assert_eq!(v.x(), "outside 1");
+        assert_eq!(v.kept(), Vec::<String>::new());
+        Ok(())
+    }
+
+    /// The folder is held from the check to the exchange, and a holder elsewhere (another process has its own
+    /// open descriptor, as here) makes a copy fail after its wait with the path untouched.
+    #[test]
+    fn one_writer_at_a_time_in_a_folder() -> Result<(), StorageError> {
+        let v = Volume::new()?;
+        let folder = v.folder();
+        stop::set(move |point| {
+            if point == stop::Point::Checked {
+                let other = std::fs::File::open(&folder).map(OwnedFd::from);
+                assert!(other.is_ok(), "{other:?}");
+                if let Ok(other) = other {
+                    let held = rustix::fs::flock(&other, FlockOperation::NonBlockingLockExclusive);
+                    assert_eq!(held, Err(Errno::WOULDBLOCK));
+                    let held = lock::FolderLock::acquire(&other, Duration::ZERO).map(|_| ());
+                    assert_eq!(held.map_err(|e| e.kind()), Err(ErrorKind::WouldBlock));
+                }
+            }
+        });
+        v.copy("first", "last 14")?;
+        let other = std::fs::File::open(v.folder()).map_err(io("folder"))?;
+        rustix::fs::flock(&other, FlockOperation::LockExclusive).map_err(errno("folder"))?;
+        let got = v.copy("second", "first");
+        assert!(
+            matches!(&got, Err(StorageError::Io { source, .. }) if source.to_string().contains("held")),
+            "{got:?}"
+        );
+        assert_eq!((v.x().as_str(), v.kept().len()), ("first", 0));
+        drop(other);
+        v.copy("second", "first")?;
+        assert_eq!(v.x(), "last 15");
+        Ok(())
     }
 
     /// A conditional delete removes the file it names, and leaves a different file where it was.

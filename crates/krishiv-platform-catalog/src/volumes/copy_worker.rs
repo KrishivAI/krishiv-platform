@@ -581,6 +581,10 @@ impl<B: StorageBackend> Worker<'_, B> {
     /// `ETag` is the content's SHA-256 (the folder store, which keeps no mark), the staging object's `ETag` and
     /// size at the target are this version's bytes. Bytes are hashed only where no checksum answers, and then by
     /// the store in bounded ranges.
+    ///
+    /// The folder store takes no lock for this look. Another copy's bytes stand at a target for a moment, to be
+    /// taken off again, only when an outside write landed between that copy's check and its exchange; the
+    /// outside write is on the target afterwards, as when it lands just after this version's own copy.
     async fn own_copy(
         &self,
         version: &Pending,
