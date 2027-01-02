@@ -32,7 +32,8 @@ pub mod upload;
 mod xml;
 
 use std::future::Future;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant, SystemTime};
 
 pub use error::StorageError;
 pub use mode::{AccessMode, Caller, KeyMode};
@@ -375,12 +376,50 @@ pub trait StorageBackend: Send + Sync {
         }
     }
 
+    /// [`StorageBackend::delete_match`], not sent once `deadline` has passed ([`StorageError::Expired`]).
+    fn delete_match_by(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        deadline: Option<&CopyDeadline>,
+    ) -> impl Future<Output = Result<bool, StorageError>> + Send {
+        async move {
+            if let Some(deadline) = deadline {
+                deadline.check(key.as_str())?;
+            }
+            self.delete_match(key, etag).await
+        }
+    }
+
+    /// How long a write of this store can still land after its caller's lease ended or its answer was lost, as far
+    /// as the store's own time limit on that request goes; zero where the store checks the deadline itself. A worker
+    /// that takes work over waits this long first. A request the store already holds can land later still.
+    fn late_write_window(&self) -> Duration {
+        Duration::ZERO
+    }
+
     /// Copies one exact key to another inside the store as `request` says: by default to a new key only,
     /// with no metadata of its own. Answers the target's `ETag` and store version where the store has them.
     fn copy_with(
         &self,
         request: &CopyRequest,
     ) -> impl Future<Output = Result<Copied, StorageError>> + Send;
+
+    /// [`StorageBackend::copy_with`], the target not written once `deadline` has passed
+    /// ([`StorageError::Expired`]). This default looks once, before the copy starts; the stores of this crate look
+    /// again right before the write of the target.
+    fn copy_by(
+        &self,
+        request: &CopyRequest,
+        deadline: Option<&CopyDeadline>,
+    ) -> impl Future<Output = Result<Copied, StorageError>> + Send {
+        async move {
+            if let Some(deadline) = deadline {
+                deadline.check(request.target.as_str())?;
+            }
+            self.copy_with(request).await
+        }
+    }
 
     /// Starts an upload in parts onto the staging key `key`, each part to carry its own SHA-256 and the
     /// object to get the store's composite; the upload id. Every upload call is checked by [`check_upload`]
@@ -514,6 +553,76 @@ pub trait StorageBackend: Send + Sync {
         async move { self.copy_with(&request).await }
     }
 }
+
+/// When a caller's right to write a target ends: a lease's end. Its clones share it, so a renewal moves the end of
+/// copies already running. A store looks at it just before the request or rename that writes the target.
+///
+/// The end is kept on both clocks: the monotonic one stands still while the machine sleeps, and a lease that
+/// other workers read runs on the wall clock.
+#[derive(Debug, Clone)]
+pub struct CopyDeadline(Arc<Mutex<Option<Moment>>>);
+
+/// One instant on the monotonic and the wall clock.
+#[derive(Debug, Clone, Copy)]
+pub struct Moment(Instant, SystemTime);
+
+impl Moment {
+    /// Now: take it **before** the claim or renewal is sent.
+    #[must_use]
+    pub fn now() -> Self {
+        Self(Instant::now(), SystemTime::now())
+    }
+
+    fn after(self, lease: Duration) -> Option<Self> {
+        Some(Self(self.0.checked_add(lease)?, self.1.checked_add(lease)?))
+    }
+}
+
+impl CopyDeadline {
+    /// `lease` after `sent`.
+    #[must_use]
+    pub fn new(sent: Moment, lease: Duration) -> Self {
+        Self(Arc::new(Mutex::new(sent.after(lease))))
+    }
+
+    /// Moves the end to `lease` after `sent`, unless [`Self::end`] ran.
+    pub fn renew(&self, sent: Moment, lease: Duration) {
+        let mut until = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        if until.is_some() {
+            *until = sent.after(lease);
+        }
+    }
+
+    /// Ends it now and for good: the lease is lost, or the work that held it is dropped.
+    pub fn end(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Refuses the write of `key` once the end has passed on either clock.
+    ///
+    /// # Errors
+    /// [`StorageError::Expired`].
+    pub fn check(&self, key: &str) -> Result<(), StorageError> {
+        let until = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match until {
+            Some(Moment(instant, wall)) if Instant::now() < instant && SystemTime::now() < wall => {
+                Ok(())
+            }
+            _ => Err(StorageError::Expired {
+                key: key.to_owned(),
+            }),
+        }
+    }
+}
+
+/// Equal when they are the same lease's end.
+impl PartialEq for CopyDeadline {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for CopyDeadline {}
 
 /// One server-side copy. The target takes its `Content-Type` from the source and its `x-amz-meta-*` from
 /// [`CopyRequest::metadata`] only: **the source's metadata is never carried**, since a client wrote the staging

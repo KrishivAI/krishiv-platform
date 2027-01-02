@@ -8,6 +8,7 @@
 //! under a root folder in the bucket. [`StaticBackend`] hands every compute the one configured key.
 
 use std::future::Future;
+use std::time::Duration;
 
 use super::read_url::{ReadUrl, read_url};
 use super::sigv4::{self, Credentials, HttpRequest, Method, Scope};
@@ -15,9 +16,9 @@ use super::sts::PROBE_PREFIX;
 use super::upload::{PartSpec, PartUrl, StoredPart, UploadedPart, check_upload, upload_key};
 use super::xml;
 use super::{
-    Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, ObjectVersion,
-    Prefix, StorageBackend, StorageError, TargetCondition, VendedKey, VersionCursor, VersionPage,
-    check_caller, check_put_new, within_write_timeout,
+    Copied, CopyDeadline, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat,
+    ObjectVersion, Prefix, StorageBackend, StorageError, TargetCondition, VendedKey, VersionCursor,
+    VersionPage, check_caller, check_put_new, within_write_timeout,
 };
 
 /// An HTTP answer. Its `Debug` prints the body's length only (an `AssumeRole` answer holds a secret key and a
@@ -654,7 +655,7 @@ impl<T: S3Transport> S3Store<T> {
     /// The probe's copy: as [`S3Store::copy`], and an error when the upload was not a SHA256 one.
     async fn probe_copy(&self, source: &Prefix, target: &Prefix) -> Result<(), StorageError> {
         let (_, sha256_upload) = self
-            .copy_way(&CopyRequest::new(source.clone(), target.clone()))
+            .copy_way(&CopyRequest::new(source.clone(), target.clone()), None)
             .await?;
         if sha256_upload {
             Ok(())
@@ -718,11 +719,29 @@ impl<T: S3Transport> S3Store<T> {
     /// `ConditionalRequestConflict` of the completion is one: the caller runs the whole copy again),
     /// [`StorageError::BadResponse`] or [`StorageError::Io`].
     pub async fn copy(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
-        self.copy_way(request).await.map(|(copied, _)| copied)
+        self.copy_by(request, None).await
+    }
+
+    /// [`S3Store::copy`], the target not written once `deadline` has passed ([`StorageError::Expired`]).
+    ///
+    /// # Errors
+    /// As [`S3Store::copy`].
+    pub async fn copy_by(
+        &self,
+        request: &CopyRequest,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<Copied, StorageError> {
+        self.copy_way(request, deadline)
+            .await
+            .map(|(copied, _)| copied)
     }
 
     /// [`S3Store::copy`], and whether its upload was created with `x-amz-checksum-algorithm: SHA256`.
-    async fn copy_way(&self, request: &CopyRequest) -> Result<(Copied, bool), StorageError> {
+    async fn copy_way(
+        &self,
+        request: &CopyRequest,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<(Copied, bool), StorageError> {
         let (source, target) = (&request.source, &request.target);
         exact(source)?;
         exact(target)?;
@@ -744,7 +763,7 @@ impl<T: S3Transport> S3Store<T> {
         }
         if head.size == 0 {
             return self
-                .put_empty(request, &to, &head, &metadata)
+                .put_empty(request, &to, &head, &metadata, deadline)
                 .await
                 .map(|copied| (copied, false));
         }
@@ -754,7 +773,8 @@ impl<T: S3Transport> S3Store<T> {
             let part = self
                 .upload_part_copy(request, &from, &to, &upload_id, &head)
                 .await?;
-            self.complete_upload(request, &to, &upload_id, &part).await
+            self.complete_upload(request, &to, &upload_id, &part, deadline)
+                .await
         }
         .await;
         if done.is_err() {
@@ -827,6 +847,70 @@ impl<T: S3Transport> S3Store<T> {
         })
     }
 
+    /// Sends the request that writes a copy's target: not after the request's deadline, and for at most
+    /// [`COPY_WRITE_TIMEOUT`]. An answer that did not come is [`StorageError::WriteUnknown`] or
+    /// [`StorageError::WriteTimeout`]: the store may hold the request and apply it later.
+    async fn send_write(
+        &self,
+        request: &CopyRequest,
+        http: HttpRequest,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<HttpResponse, StorageError> {
+        let key = request.target.as_str();
+        if let Some(deadline) = deadline {
+            deadline.check(key)?;
+        }
+        let response = tokio::time::timeout(COPY_WRITE_TIMEOUT, self.send(http, key))
+            .await
+            .map_err(|_| StorageError::WriteTimeout {
+                key: key.to_owned(),
+            })?
+            .map_err(|e| StorageError::WriteUnknown {
+                key: key.to_owned(),
+                source: Box::new(e),
+            })?;
+        if may_have_applied(response.status) {
+            return Err(StorageError::WriteUnknown {
+                key: key.to_owned(),
+                source: Box::new(StorageError::Refused {
+                    operation: "copy",
+                    key: key.to_owned(),
+                    status: response.status,
+                    code: error_code(&response.body),
+                }),
+            });
+        }
+        Ok(response)
+    }
+
+    /// [`S3Store::delete_match`] under a lease: not sent once `deadline` has passed, waited for at most
+    /// [`COPY_WRITE_TIMEOUT`], and an answer that does not say whether the object went is
+    /// [`StorageError::write_is_unknown`], as a copy's.
+    pub(super) async fn delete_match_by(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<bool, StorageError> {
+        if let Some(deadline) = deadline {
+            deadline.check(key.as_str())?;
+        }
+        let unknown = |source: StorageError| StorageError::WriteUnknown {
+            key: key.as_str().to_owned(),
+            source: Box::new(source),
+        };
+        tokio::time::timeout(COPY_WRITE_TIMEOUT, self.delete_match(key, etag))
+            .await
+            .map_err(|_| StorageError::WriteTimeout {
+                key: key.as_str().to_owned(),
+            })?
+            .map_err(|e| match e {
+                StorageError::Io { .. } => unknown(e),
+                StorageError::Refused { status, .. } if may_have_applied(status) => unknown(e),
+                e => e,
+            })
+    }
+
     /// The target's destination condition as a header.
     fn condition(request: &CopyRequest) -> (String, String) {
         match &request.target_condition {
@@ -862,6 +946,7 @@ impl<T: S3Transport> S3Store<T> {
         to: &Prefix,
         head: &SourceHead,
         metadata: &[(String, String)],
+        deadline: Option<&CopyDeadline>,
     ) -> Result<Copied, StorageError> {
         const OP: &str = "PutObject";
         let target = &request.target;
@@ -875,7 +960,7 @@ impl<T: S3Transport> S3Store<T> {
             EMPTY_SHA256_BASE64.to_owned(),
         ));
         http.headers.push(Self::condition(request));
-        let response = self.send(http, target.as_str()).await?;
+        let response = self.send_write(request, http, deadline).await?;
         let code = error_code(&response.body);
         match response.status {
             status if Self::is_condition_failed(request, status, &code) => {
@@ -1044,6 +1129,7 @@ impl<T: S3Transport> S3Store<T> {
         to: &Prefix,
         upload_id: &str,
         part: &CopiedPart,
+        deadline: Option<&CopyDeadline>,
     ) -> Result<Copied, StorageError> {
         const OP: &str = "CompleteMultipartUpload";
         let target = &request.target;
@@ -1062,7 +1148,7 @@ impl<T: S3Transport> S3Store<T> {
             xml::escape(&part.etag)
         )
         .into_bytes();
-        let response = self.send(http, target.as_str()).await?;
+        let response = self.send_write(request, http, deadline).await?;
         let code = error_code(&response.body);
         match response.status {
             status if Self::is_condition_failed(request, status, &code) => {
@@ -1095,6 +1181,12 @@ const PROBE_BODY_SHA256_BASE64: &str = "FytlEPVBXiJqW2SWEUlQwUPg418SMvb2IvAjD2R9
 /// The probe's `BadResponse` reason when its source's `HEAD` has no SHA-256.
 const NO_SOURCE_SHA256: &str =
     "no x-amz-checksum-sha256 on the probe's source (the store kept none of the put)";
+
+/// Whether a write answered with `status` may still have been applied, or be applied later: a timeout (`408`) or a
+/// server's or proxy's failure. A `501` says the store does not do what was asked, so nothing was written.
+const fn may_have_applied(status: u16) -> bool {
+    status == 408 || (status >= 500 && status != 501)
+}
 
 /// What to configure when the copy probe fails with `error`: by status first (a 401 or 403 of any step is the
 /// key's, whatever the step), then by step.
@@ -1171,6 +1263,10 @@ fn copy_metadata(metadata: &[(String, String)]) -> Result<Vec<(String, String)>,
         })
         .collect()
 }
+
+/// The longest a store is waited for on the request that writes a copy's target. The request copies no bytes: the
+/// parts were copied before it.
+pub const COPY_WRITE_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// The largest object one `UploadPartCopy` copies (5 GiB).
 pub const MAX_COPY_BYTES: u64 = 5 * 1024 * 1024 * 1024;
@@ -1362,8 +1458,29 @@ impl<T: S3Transport> StorageBackend for StaticBackend<T> {
         self.store.delete_match(key, etag).await
     }
 
+    async fn delete_match_by(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<bool, StorageError> {
+        self.store.delete_match_by(key, etag, deadline).await
+    }
+
     async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
         self.store.copy(request).await
+    }
+
+    async fn copy_by(
+        &self,
+        request: &CopyRequest,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<Copied, StorageError> {
+        self.store.copy_by(request, deadline).await
+    }
+
+    fn late_write_window(&self) -> Duration {
+        COPY_WRITE_TIMEOUT
     }
 
     async fn start_upload(

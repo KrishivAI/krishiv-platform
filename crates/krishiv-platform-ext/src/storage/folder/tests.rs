@@ -102,7 +102,7 @@ impl Volume {
         let source = Prefix::key(&format!("o/a/w/b/v/v1/.staging/{name}"))?;
         let expected = hash_into(&mut expected.as_bytes(), std::io::sink()).map_err(io(name))?;
         let condition = TargetCondition::Etag(expected.etag());
-        copy_blocking(&self.root, &source, None, &self.target, &condition)
+        copy_blocking(&self.root, &source, None, &self.target, &condition, None)
     }
 
     fn x(&self) -> String {
@@ -226,6 +226,26 @@ fn a_write_between_the_two_exchanges_back_is_kept() -> Result<(), StorageError> 
     });
     assert!(changed(&v.copy("first", "last 14")));
     assert_eq!(exchanges.get(), 1);
+    assert_eq!(v.x(), "outside three");
+    assert_eq!(v.kept(), ["outside two"]);
+    Ok(())
+}
+
+/// A write into the object that the way back put under the name, made there before the way back goes on, ends under
+/// the name: it is newer than what came off.
+#[test]
+fn a_write_in_place_on_the_way_back_wins() -> Result<(), StorageError> {
+    let v = Volume::new()?;
+    let folder = v.folder();
+    set_hook(move |point| match point {
+        stop::Point::Checked => outside_write(&folder, "outside 1"),
+        stop::Point::Exchanged => outside_write(&folder, "outside two"),
+        stop::Point::Returned => {
+            assert!(std::fs::write(folder.join("x"), "outside three").is_ok());
+        }
+        _ => {}
+    });
+    assert!(changed(&v.copy("first", "last 14")));
     assert_eq!(v.x(), "outside three");
     assert_eq!(v.kept(), ["outside two"]);
     Ok(())
@@ -418,7 +438,7 @@ fn a_chmod_during_the_hash_stops_neither_a_copy_nor_a_removal() -> Result<(), St
             }
         });
         if removal {
-            assert!(delete_match_blocking(&v.root, &v.target, &etag)?);
+            assert!(delete_match_blocking(&v.root, &v.target, &etag, None)?);
             assert_eq!(v.x(), "");
         } else {
             v.copy("first", "last 14")?;
@@ -459,7 +479,7 @@ fn a_file_renamed_over_the_kept_name_during_the_hash_stays() -> Result<(), Stora
             }
         });
         if removal {
-            assert!(!delete_match_blocking(&v.root, &v.target, &etag)?);
+            assert!(!delete_match_blocking(&v.root, &v.target, &etag, None)?);
         } else {
             assert!(changed(&v.copy("first", "last 14")));
         }
@@ -511,7 +531,7 @@ fn a_removal_keeps_what_it_does_not_name() -> Result<(), StorageError> {
                 }
             }
         });
-        assert!(!delete_match_blocking(&v.root, &v.target, &etag)?);
+        assert!(!delete_match_blocking(&v.root, &v.target, &etag, None)?);
         if taken {
             assert_eq!(v.x(), "outside two");
             assert_eq!(v.kept(), ["outside 1"]);
@@ -527,6 +547,49 @@ fn a_removal_keeps_what_it_does_not_name() -> Result<(), StorageError> {
 fn flocks(folder: &std::path::Path) -> bool {
     std::fs::File::open(folder)
         .is_ok_and(|f| rustix::fs::flock(&f, FlockOperation::NonBlockingLockExclusive).is_ok())
+}
+
+/// Once the caller's time has passed, nothing is written or removed: over an object, on a new key, and a
+/// removal.
+#[test]
+fn nothing_is_written_past_the_deadline() -> Result<(), StorageError> {
+    use crate::storage::Moment;
+
+    let v = Volume::new()?;
+    let over = TargetCondition::Etag(
+        hash_into(&mut &b"last 14"[..], std::io::sink())
+            .map_err(io("hash"))?
+            .etag(),
+    );
+    let source = Prefix::key("o/a/w/b/v/v1/.staging/first")?;
+    let new = Prefix::key("o/a/w/b/v/v1/y")?;
+    let ended = CopyDeadline::new(Moment::now(), std::time::Duration::from_secs(60));
+    ended.end();
+    ended.renew(Moment::now(), std::time::Duration::from_secs(60));
+    let passed = CopyDeadline::new(Moment::now(), std::time::Duration::ZERO);
+    let expired = |e| matches!(e, Some(StorageError::Expired { .. }));
+    for deadline in [&ended, &passed] {
+        let got = copy_blocking(&v.root, &source, None, &v.target, &over, Some(deadline));
+        assert!(expired(got.err()));
+        let got = copy_blocking(
+            &v.root,
+            &source,
+            None,
+            &new,
+            &TargetCondition::Absent,
+            Some(deadline),
+        );
+        assert!(expired(got.err()));
+        let etag = hash_into(&mut &b"last 14"[..], std::io::sink())
+            .map_err(io("hash"))?
+            .etag();
+        let got = delete_match_blocking(&v.root, &v.target, &etag, Some(deadline));
+        assert!(expired(got.err()));
+    }
+    assert_eq!(v.x(), "last 14");
+    assert!(!v.folder().join("y").exists());
+    assert!(v.kept().is_empty());
+    Ok(())
 }
 
 /// With nothing newer, the outside write that came out of the exchange goes back and no file is left.

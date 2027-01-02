@@ -74,7 +74,7 @@ impl<B: StorageBackend> Worker<'_, B> {
                 target_condition: TargetCondition::Absent,
                 metadata: vec![(COPY_MARK.to_owned(), self.keys.mark(&mark))],
             };
-            let copied = match self.backend.copy_with(&request).await {
+            let copied = match self.backend.copy_by(&request, self.deadline).await {
                 Ok(copied) => Some(copied),
                 Err(StorageError::AlreadyExists { .. } | StorageError::TargetChanged { .. }) => {
                     None
@@ -309,7 +309,7 @@ impl<B: StorageBackend> Worker<'_, B> {
         let mut request = CopyRequest::new(source_key.clone(), Prefix::key(&kept.key)?);
         request.source_version.clone_from(&moving.version_id);
         request.source_etag = Some(moving.etag.clone());
-        match self.backend.copy_with(&request).await {
+        match self.backend.copy_by(&request, self.deadline).await {
             Ok(_) | Err(StorageError::AlreadyExists { .. }) => Ok(Some(kept)),
             Err(StorageError::SourceGone { .. } | StorageError::SourceChanged { .. }) => Ok(None),
             Err(e) => Err(e.into()),

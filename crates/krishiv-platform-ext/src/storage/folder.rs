@@ -48,6 +48,7 @@ use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use sha2::{Digest as _, Sha256};
 
+use super::CopyDeadline;
 use super::{
     Copied, CopyRequest, KeyGrant, KeyMode, KeyRequest, ObjectEntry, ObjectStat, PartSpec, PartUrl,
     Prefix, StorageBackend, StorageError, StoredPart, TargetCondition, UploadedPart, check_caller,
@@ -493,7 +494,12 @@ fn etag_of(dir: &impl std::os::fd::AsFd, name: &str) -> std::io::Result<Option<S
 /// (one step, so no write lands between the check and the removal), the object there is hashed, and it is unlinked
 /// when it is the named one, else renamed back without replacing anything. When a newer object took the name in
 /// between, the other one stays under the kept name.
-fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
+fn delete_match_blocking(
+    root: &PathBuf,
+    key: &Prefix,
+    etag: &str,
+    deadline: Option<&CopyDeadline>,
+) -> Result<bool, StorageError> {
     let (parts, name) = split(key);
     if name.starts_with(TEMP_PREFIX) {
         return Ok(false);
@@ -510,6 +516,9 @@ fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<boo
         Ok(Some(found)) if found == etag => {}
         Ok(_) => return Ok(false),
         Err(e) => return Err(io(key.as_str())(e)),
+    }
+    if let Some(deadline) = deadline {
+        deadline.check(key.as_str())?;
     }
     let tomb = kept_name();
     match rustix::fs::renameat_with(&dir, name, &dir, tomb.as_str(), RenameFlags::NOREPLACE) {
@@ -651,6 +660,7 @@ fn write_new(
     root: &PathBuf,
     target: &Prefix,
     condition: &TargetCondition,
+    deadline: Option<&CopyDeadline>,
     fill: impl FnOnce(&mut File) -> Result<(), StorageError>,
 ) -> Result<(), StorageError> {
     let (dst_parts, dst_name) = split(target);
@@ -675,7 +685,7 @@ fn write_new(
     let mut to = File::from(to);
     let written = fill(&mut to)
         .and_then(|()| to.sync_all().map_err(io(key)))
-        .and_then(|()| place(&dst_dir, &temp, dst_name, key, condition));
+        .and_then(|()| place(&dst_dir, &temp, dst_name, key, condition, deadline));
     // Gone already when `place` gave it a kept name.
     let removed = match rustix::fs::unlinkat(&dst_dir, temp.as_str(), AtFlags::empty()) {
         Ok(()) | Err(Errno::NOENT) => Ok(()),
@@ -697,8 +707,12 @@ fn place(
     name: &str,
     key: &str,
     condition: &TargetCondition,
+    deadline: Option<&CopyDeadline>,
 ) -> Result<(), StorageError> {
+    // Directly before the step that writes the name: a run that was dropped leaves this thread running.
+    let in_time = || deadline.map_or(Ok(()), |d| d.check(key));
     let TargetCondition::Etag(expected) = condition else {
+        in_time()?;
         return rustix::fs::linkat(dir, temp, dir, name, AtFlags::empty()).map_err(|e| match e {
             Errno::EXIST => StorageError::AlreadyExists {
                 key: key.to_owned(),
@@ -720,6 +734,12 @@ fn place(
     rustix::fs::renameat_with(dir, temp, dir, kept.as_str(), RenameFlags::NOREPLACE)
         .map_err(errno(key))?;
     let unused = || unlink(dir, OsStr::new(&kept), AtFlags::empty());
+    // Under the folder's lock, so no other copy comes between this and the exchange. Without `flock` on a folder a
+    // copy of another process can.
+    if let Err(late) = in_time() {
+        unused().map_err(errno(key))?;
+        return Err(late);
+    }
     match rustix::fs::renameat_with(dir, kept.as_str(), dir, name, RenameFlags::EXCHANGE) {
         Ok(()) => {}
         Err(e) => {
@@ -765,7 +785,7 @@ fn place(
 /// An object under a name: which file it is, and the SHA-256 of a regular file's bytes.
 #[derive(Clone, Copy)]
 struct Seen {
-    file: (u64, u64),
+    file: lock::FileId,
     digest: Option<[u8; 32]>,
 }
 
@@ -778,10 +798,10 @@ impl Seen {
     }
 
     /// Which file `name` is, and whether it is a regular one; a link is the link.
-    fn identity(dir: &OwnedFd, name: &str) -> std::io::Result<((u64, u64), bool)> {
+    fn identity(dir: &OwnedFd, name: &str) -> std::io::Result<(lock::FileId, bool)> {
         let st = rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW)?;
         let regular = FileType::from_raw_mode(st.st_mode) == FileType::RegularFile;
-        Ok(((st.st_dev, st.st_ino), regular))
+        Ok((lock::file_id(st.st_dev, st.st_ino), regular))
     }
 
     /// Whether `name` still holds what was seen, unchanged; an error when that cannot be told. A file that cannot
@@ -869,18 +889,26 @@ fn wait_past((seconds, nanos): (i64, i64)) {
 /// Takes `ours` off the target again after [`place`] found another object than the named one, which is at
 /// `kept`. One exchange puts that object back; when what comes off is not this call's untouched copy, it is a
 /// newer write and one more exchange puts it on the target again. When that one takes off something else than the
-/// first object, a still newer write came in, and a last exchange puts it back. `true` only when `kept` holds
+/// first object as it was, a still newer write came in, and a last exchange puts it back. `true` only when `kept` holds
 /// `ours`, the one thing to unlink. What cannot be read is not exchanged again and is not taken for `ours`.
 fn back(dir: &OwnedFd, kept: &str, name: &str, ours: Seen) -> std::io::Result<bool> {
     let exchange = || rustix::fs::renameat_with(dir, kept, dir, name, RenameFlags::EXCHANGE);
-    let (first, _) = Seen::identity(dir, kept)?;
+    // Its bytes too, so a write into it while it is back under the name is seen. One that cannot be read is known
+    // by its file alone.
+    let first = match Seen::of(dir, kept) {
+        Ok(seen) => seen,
+        Err(_) => Seen {
+            file: Seen::identity(dir, kept)?.0,
+            digest: None,
+        },
+    };
     exchange()?;
     stop::at(stop::Point::Returned);
     if ours.is_at(dir, kept)? {
         return Ok(true);
     }
     exchange()?;
-    if Seen::identity(dir, kept)?.0 != first {
+    if !first.is_at(dir, kept)? {
         exchange()?;
     }
     Ok(false)
@@ -930,6 +958,7 @@ fn copy_blocking(
     source_etag: Option<&str>,
     target: &Prefix,
     condition: &TargetCondition,
+    deadline: Option<&CopyDeadline>,
 ) -> Result<String, StorageError> {
     let mut from = open_file(root, source)?.ok_or_else(|| StorageError::SourceGone {
         key: source.to_string(),
@@ -938,7 +967,7 @@ fn copy_blocking(
         return Err(not_regular(source));
     }
     let mut etag = String::new();
-    write_new(root, target, condition, |to| {
+    write_new(root, target, condition, deadline, |to| {
         let hashed = hash_into(&mut from, to).map_err(io(target.as_str()))?;
         etag = hashed.etag();
         match source_etag {
@@ -1187,7 +1216,7 @@ impl FolderBackend {
             let root = self.root.clone();
             let k = key.clone();
             blocking(key.as_str(), move || {
-                Ok(write_new(&root, &k, &TargetCondition::Absent, |to| {
+                Ok(write_new(&root, &k, &TargetCondition::Absent, None, |to| {
                     to.write_all(&body).map_err(io(k.as_str()))
                 }))
             })
@@ -1342,7 +1371,7 @@ impl StorageBackend for FolderBackend {
             let k = key.clone();
             // The outer error is the thread's own end, which does not say how far the write came.
             blocking(key.as_str(), move || {
-                Ok(write_new(&root, &k, &TargetCondition::Absent, |to| {
+                Ok(write_new(&root, &k, &TargetCondition::Absent, None, |to| {
                     to.write_all(&body).map_err(io(k.as_str()))
                 }))
             })
@@ -1374,12 +1403,22 @@ impl StorageBackend for FolderBackend {
 
     /// Removes the file only while it still holds `etag`: see `delete_match_blocking`; a replacement stays.
     async fn delete_match(&self, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
+        self.delete_match_by(key, etag, None).await
+    }
+
+    async fn delete_match_by(
+        &self,
+        key: &Prefix,
+        etag: &str,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<bool, StorageError> {
         exact(key)?;
         let root = self.root.clone();
         let k = key.clone();
         let etag = etag.to_owned();
+        let deadline = deadline.cloned();
         blocking(key.as_str(), move || {
-            delete_match_blocking(&root, &k, &etag)
+            delete_match_blocking(&root, &k, &etag, deadline.as_ref())
         })
         .await
     }
@@ -1389,6 +1428,14 @@ impl StorageBackend for FolderBackend {
     /// (the quoted hex SHA-256, as in `stat`): a source `ETag` is checked against the bytes copied, a target
     /// `ETag` against the object the copy replaces (see the module doc). Answers the written `ETag`, no version.
     async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
+        self.copy_by(request, None).await
+    }
+
+    async fn copy_by(
+        &self,
+        request: &CopyRequest,
+        deadline: Option<&CopyDeadline>,
+    ) -> Result<Copied, StorageError> {
         let (source, target) = (&request.source, &request.target);
         exact(source)?;
         exact(target)?;
@@ -1404,8 +1451,16 @@ impl StorageBackend for FolderBackend {
             request.source_etag.clone(),
             request.target_condition.clone(),
         );
+        let deadline = deadline.cloned();
         let etag = blocking(target.as_str(), move || {
-            copy_blocking(&root, &s, judged.as_deref(), &t, &condition)
+            copy_blocking(
+                &root,
+                &s,
+                judged.as_deref(),
+                &t,
+                &condition,
+                deadline.as_ref(),
+            )
         })
         .await?;
         Ok(Copied {

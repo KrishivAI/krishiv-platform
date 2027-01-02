@@ -166,7 +166,7 @@ pub(super) fn complete(
     let dir = open_folder(root, &upload_folder(key, id)?, false)
         .map_err(errno(k))?
         .ok_or_else(|| no_upload("CompleteMultipartUpload", key))?;
-    write_new(root, key, &TargetCondition::Absent, |to| {
+    write_new(root, key, &TargetCondition::Absent, None, |to| {
         for part in parts {
             let file = match rustix::fs::openat(
                 &dir,

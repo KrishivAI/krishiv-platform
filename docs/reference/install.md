@@ -322,6 +322,12 @@ whole volume) and a `mode`. `read` needs `READ` on the volume; `write_files` and
 
 A key that is refused is written to the audit log; each key that is given is recorded in the table `vended_keys`.
 
+### Copies of volume files in an object store
+
+The platform gives each copy request to the store 60 seconds, and waits as long before it copies a file again after
+an answer was lost. A request that the store already holds can still land after that. If the same file was saved
+again in between, the older bytes can then replace the newer ones.
+
 ### Volume files in a folder
 
 Where the files of volumes are a folder that a program reads and writes directly, one write can be lost. A program

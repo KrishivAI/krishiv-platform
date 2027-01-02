@@ -68,6 +68,12 @@ pub enum StorageError {
         /// The source key.
         key: String,
     },
+    /// The caller's time to write `key` had passed ([`super::CopyDeadline`]): nothing was changed.
+    #[error("storage object {key:?} was not written: the caller's time to write it had passed")]
+    Expired {
+        /// The target key.
+        key: String,
+    },
     /// A copy over an existing key found another object there than the one named (`If-Match` failed, or the
     /// key is gone).
     #[error("storage object {key:?} is not the object the copy was to replace")]

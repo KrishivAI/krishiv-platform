@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-//! The loop that calls the copy worker ([`copy_next`]) for every file with a `pending` version.
+//! The loop that calls the copy worker ([`copy_next_by`]) for every file with a `pending` version.
 //!
 //! **The work item is the version's own row.** A commit and a delete write their `pending` row in the transaction
 //! that makes the change, so the row is there exactly when the change is; a notification on [`CHANNEL`]
@@ -13,7 +13,8 @@
 //!
 //! **Files run side by side, up to [`WIDTH`]; one file's versions run in order** ([`drain`]). When a new file waits
 //! for an older one's delete or move away from its path ([`Step::Blocked`]), that file is run first, then the new one
-//! again.
+//! again. No run touches a file that another run of the pass is on, nor one whose write got no answer: that write
+//! can still land, so the file is left until the pass has waited it out.
 //!
 //! **While the install is held after a restore, nothing runs**: a delete, a replace and a move take away bytes that
 //! the install from before, which an undo goes back to, still lists. The rows wait, and run after the release.
@@ -24,11 +25,11 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::future::Future;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
-use krishiv_platform_ext::storage::StorageBackend;
+use krishiv_platform_ext::storage::{CopyDeadline, Moment, StorageBackend};
 use krishiv_platform_store::clock::Clock;
 use krishiv_platform_store::listen::Wakes;
 use krishiv_platform_store::queue::{self, Claim, Fenced};
@@ -38,7 +39,7 @@ use tokio::task::{Id, JoinSet};
 use uuid::Uuid;
 
 use super::copy_mark::CopyKeys;
-use super::copy_worker::{CopyError, Step, copy_next};
+use super::copy_worker::{CopyError, Step, copy_next_by};
 
 /// The loop's row in `queue_tasks`.
 pub const TASK: &str = "catalog.file_copy";
@@ -101,25 +102,93 @@ pub async fn drain<B: StorageBackend>(
     keys: &CopyKeys,
     file: DueFile,
 ) -> Result<Drained, CopyError> {
-    let mut finished = HashSet::new();
+    drain_by(store, backend, keys, file, None).await
+}
+
+/// [`drain`] for a caller that holds a lease: see [`copy_next_by`].
+///
+/// # Errors
+/// As [`drain`].
+pub async fn drain_by<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    keys: &CopyKeys,
+    file: DueFile,
+    deadline: Option<&CopyDeadline>,
+) -> Result<Drained, CopyError> {
+    let claims = Claims::default();
+    claims.take(file.file_id);
+    match drain_among(store, backend, keys, file, deadline, &claims).await? {
+        Ran::Drained(drained) => Ok(drained),
+        Ran::Parked(_) => Ok(Drained::Again),
+    }
+}
+
+/// [`drain_by`] as one run of a pass, which holds `file` in `claims`. A file it runs on the way is claimed too; one
+/// whose write got no answer stays claimed.
+async fn drain_among<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    keys: &CopyKeys,
+    file: DueFile,
+    deadline: Option<&CopyDeadline>,
+    claims: &Claims,
+) -> Result<Ran, CopyError> {
     let mut waiting = vec![file.file_id];
+    let ran = steps(store, backend, keys, file, deadline, claims, &mut waiting).await;
+    if matches!(&ran, Err(CopyError::Storage(e)) if e.write_is_unknown()) {
+        // The last one is the file whose write it was.
+        waiting.pop();
+    }
+    for file in waiting {
+        claims.free(file);
+    }
+    ran
+}
+
+/// The steps of [`drain_among`]: `waiting` holds the files it has claimed and not finished, the one it runs last.
+async fn steps<B: StorageBackend>(
+    store: &Store,
+    backend: &B,
+    keys: &CopyKeys,
+    file: DueFile,
+    deadline: Option<&CopyDeadline>,
+    claims: &Claims,
+    waiting: &mut Vec<Uuid>,
+) -> Result<Ran, CopyError> {
+    let mut finished = HashSet::new();
     let mut moves = 0;
     while let Some(&next) = waiting.last() {
-        let step = copy_next(store, file.org_id, file.workspace_id, backend, keys, next).await?;
+        let step = copy_next_by(
+            store,
+            file.org_id,
+            file.workspace_id,
+            backend,
+            keys,
+            next,
+            deadline,
+        )
+        .await?;
         match step {
             Step::Idle => {
                 waiting.pop();
+                claims.free(next);
                 finished.insert(next);
             }
             // Only an older delete or move blocks, so `by` is never in `waiting`; checked, so a wrong row cannot spin here.
             Step::Blocked { by, .. } if finished.contains(&by) || waiting.contains(&by) => {
-                return Ok(Drained::Again);
+                return Ok(Ran::Drained(Drained::Again));
             }
-            Step::Blocked { by, .. } => waiting.push(by),
+            Step::Blocked { by, .. } => {
+                if !claims.take(by) {
+                    return Ok(Ran::Parked(by));
+                }
+                waiting.push(by);
+            }
             Step::Moved(_) => {
                 moves += 1;
                 if moves == MOVES {
-                    return Ok(Drained::Again);
+                    return Ok(Ran::Drained(Drained::Again));
                 }
             }
             Step::Skipped(_)
@@ -131,7 +200,7 @@ pub async fn drain<B: StorageBackend>(
             }
         }
     }
-    Ok(Drained::Done)
+    Ok(Ran::Drained(Drained::Done))
 }
 
 /// The wait after `attempts` failures running: 1 s, doubled each time, at most 5 minutes.
@@ -167,6 +236,15 @@ pub struct CopyPass {
     pub failed: Vec<Failure>,
 }
 
+/// Ends a pass's deadline however the pass ends: its runs are dropped with it, but their file work is not.
+struct EndsWithPass(CopyDeadline);
+
+impl Drop for EndsWithPass {
+    fn drop(&mut self) {
+        self.0.end();
+    }
+}
+
 /// The copy loop of one process.
 pub struct CopyLoop<B> {
     store: Store,
@@ -191,10 +269,36 @@ impl<B> fmt::Debug for CopyLoop<B> {
     }
 }
 
+/// How a run ended.
+enum Ran {
+    Drained(Drained),
+    /// The file waits for this one, which another run is on or whose write got no answer.
+    Parked(Uuid),
+}
+
+/// The files that runs of one pass are on, and those whose write got no answer: no other run touches them.
+#[derive(Clone, Default)]
+struct Claims(Arc<Mutex<HashSet<Uuid>>>);
+
+impl Claims {
+    fn files(&self) -> MutexGuard<'_, HashSet<Uuid>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether `file` was free, and is now the caller's.
+    fn take(&self, file: Uuid) -> bool {
+        self.files().insert(file)
+    }
+
+    fn free(&self, file: Uuid) {
+        self.files().remove(&file);
+    }
+}
+
 /// The runs of one pass; dropped, they stop (as a killed process would: the next run finds what they did).
 #[derive(Default)]
 struct Runs {
-    set: JoinSet<Result<Drained, CopyError>>,
+    set: JoinSet<Result<Ran, CopyError>>,
     files: HashMap<Id, DueFile>,
 }
 
@@ -245,6 +349,10 @@ impl<B: StorageBackend + 'static> CopyLoop<B> {
 
     /// Runs every file that is due, [`WIDTH`] at a time, until none is left.
     ///
+    /// Where the store can still apply a write after its lease ([`StorageBackend::late_write_window`]), a pass that
+    /// takes a lapsed lease over first holds it that long, and one that lost an answer holds it that long before it
+    /// frees it.
+    ///
     /// # Errors
     /// The database; a file's failure is in the pass instead.
     pub async fn pass(&mut self) -> Result<CopyPass, StoreError> {
@@ -255,6 +363,14 @@ impl<B: StorageBackend + 'static> CopyLoop<B> {
             return Ok(pass);
         }
         let names = [TASK.to_owned()];
+        // A lease that is still written on the row was not freed: its worker stopped or lost it.
+        let held_before: Option<bool> = sqlx::query_scalar(
+            "SELECT lease_expires_at IS NOT NULL FROM queue_tasks WHERE name = $1 FOR UPDATE",
+        )
+        .bind(TASK)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let sent = Moment::now();
         let claimed =
             queue::claim(&mut tx, &names, self.holder, self.clock.now(), self.lease).await?;
         tx.commit().await?;
@@ -263,18 +379,35 @@ impl<B: StorageBackend + 'static> CopyLoop<B> {
             return Ok(pass);
         };
         let third = self.lease.unsigned_abs() / 3;
-        let mut renew = tokio::time::interval(third.min(self.tick).max(Duration::from_millis(1)));
+        let every = third.min(self.tick).max(Duration::from_millis(1));
+        let deadline = EndsWithPass(CopyDeadline::new(sent, self.lease.unsigned_abs()));
+        let window = self.backend.late_write_window();
+        if held_before == Some(true) && !self.hold(&claim, &deadline.0, window, every).await? {
+            pass.lost = true;
+            return Ok(pass);
+        }
+        let mut unanswered = false;
+        let mut renew = tokio::time::interval(every);
         renew.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut runs = Runs::default();
+        let claims = Claims::default();
+        // A file that waits for a claimed one, by what it waits for.
+        let mut parked: HashMap<Uuid, Uuid> = HashMap::new();
         let mut started = 0;
         loop {
             let room = (WIDTH - runs.files.len()).min(PASS_RUNS - started);
-            for file in self.due(&runs, room).await? {
+            let mut held = claims.files().clone();
+            parked.retain(|_, by| held.contains(by));
+            held.extend(parked.keys().copied());
+            for file in self.due(&runs, &held, room).await? {
+                claims.take(file.file_id);
                 let (store, backend, keys) =
                     (self.store.clone(), self.backend.clone(), self.keys.clone());
-                let run = runs
-                    .set
-                    .spawn(async move { drain(&store, backend.as_ref(), &keys, file).await });
+                let (deadline, claims) = (deadline.0.clone(), claims.clone());
+                let run = runs.set.spawn(async move {
+                    let backend = backend.as_ref();
+                    drain_among(&store, backend, &keys, file, Some(&deadline), &claims).await
+                });
                 runs.files.insert(run.id(), file);
                 started += 1;
             }
@@ -288,12 +421,25 @@ impl<B: StorageBackend + 'static> CopyLoop<B> {
                         // A panic: the file waits like any other failure.
                         Err(e) => (e.id(), None),
                     };
+                    unanswered |= matches!(
+                        &answer,
+                        Some(Err(CopyError::Storage(e))) if e.write_is_unknown()
+                    );
                     if let Some(file) = runs.files.remove(&id) {
+                        let answer = match answer {
+                            Some(Ok(Ran::Parked(by))) => {
+                                parked.insert(file.file_id, by);
+                                continue;
+                            }
+                            Some(Ok(Ran::Drained(drained))) => Some(Ok(drained)),
+                            Some(Err(e)) => Some(Err(e)),
+                            None => None,
+                        };
                         self.ended(file, answer, &mut pass);
                     }
                 }
                 _ = renew.tick() => {
-                    if !self.renew(&claim).await? {
+                    if !self.renew(&claim, &deadline.0).await? {
                         pass.lost = true;
                         return Ok(pass);
                     }
@@ -301,6 +447,10 @@ impl<B: StorageBackend + 'static> CopyLoop<B> {
             }
         }
         pass.more = started == PASS_RUNS;
+        if unanswered && !self.hold(&claim, &deadline.0, window, every).await? {
+            pass.lost = true;
+            return Ok(pass);
+        }
         let mut tx = self.store.cross_organization().await?;
         pass.lost = !queue::finish(&mut tx, &claim, self.clock.now()).await?;
         tx.commit().await?;
@@ -324,11 +474,12 @@ impl<B: StorageBackend + 'static> CopyLoop<B> {
             Some(Err(e)) => Some(e),
         };
         let attempts = self.waits.get(&file).map_or(0, |(n, _)| *n) + 1;
-        let next = self
-            .clock
-            .now()
-            .checked_add(backoff(attempts))
-            .unwrap_or(Timestamp::MAX);
+        let mut wait = backoff(attempts);
+        if matches!(&error, Some(CopyError::Storage(e)) if e.write_is_unknown()) {
+            let window = SignedDuration::try_from(self.backend.late_write_window());
+            wait = wait.max(window.unwrap_or(SignedDuration::MAX));
+        }
+        let next = self.clock.now().checked_add(wait).unwrap_or(Timestamp::MAX);
         self.waits.insert(file, (attempts, next));
         pass.failed.push(Failure {
             file,
@@ -337,21 +488,47 @@ impl<B: StorageBackend + 'static> CopyLoop<B> {
         });
     }
 
-    /// Renews the lease; `false` when another worker has it.
-    async fn renew(&self, claim: &Claim) -> Result<bool, StoreError> {
+    /// Keeps the lease for `window`, running nothing; `false` when another worker took it.
+    async fn hold(
+        &self,
+        claim: &Claim,
+        deadline: &CopyDeadline,
+        window: Duration,
+        every: Duration,
+    ) -> Result<bool, StoreError> {
+        let start = tokio::time::Instant::now();
+        while let Some(left) = window.checked_sub(start.elapsed()).filter(|d| !d.is_zero()) {
+            tokio::time::sleep(left.min(every)).await;
+            if !self.renew(claim, deadline).await? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Renews the lease, and moves `deadline` with it; `false` when another worker has it.
+    async fn renew(&self, claim: &Claim, deadline: &CopyDeadline) -> Result<bool, StoreError> {
+        let sent = Moment::now();
         let mut tx = self.store.cross_organization().await?;
         let held = queue::fence(&mut tx, claim, self.clock.now(), self.lease).await?;
         if held == Fenced::Lost {
             tx.rollback().await?;
+            deadline.end();
             return Ok(false);
         }
         tx.commit().await?;
+        deadline.renew(sent, self.lease.unsigned_abs());
         Ok(true)
     }
 
-    /// Up to `room` files with a `pending` version, the longest waiting first, without those that run now or wait
-    /// after a failure.
-    async fn due(&mut self, runs: &Runs, room: usize) -> Result<Vec<DueFile>, StoreError> {
+    /// Up to `room` files with a `pending` version, the longest waiting first, without those that run now, wait
+    /// after a failure or are in `held`.
+    async fn due(
+        &mut self,
+        runs: &Runs,
+        held: &HashSet<Uuid>,
+        room: usize,
+    ) -> Result<Vec<DueFile>, StoreError> {
         if room == 0 {
             return Ok(Vec::new());
         }
@@ -366,6 +543,7 @@ impl<B: StorageBackend + 'static> CopyLoop<B> {
                     .map(|(file, _)| file),
             )
             .map(|file| file.file_id)
+            .chain(held.iter().copied())
             .collect();
         let mut tx = self.store.cross_organization().await?;
         let rows: Vec<(Uuid, Uuid, Uuid)> = sqlx::query_as(
