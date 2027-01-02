@@ -29,7 +29,7 @@ use krishiv_platform_catalog::connections::{
 };
 use krishiv_platform_catalog::context::store::Tenant;
 use krishiv_platform_store::{Store, StoreError, TenantTx};
-use krishiv_platform_types::{ConnectionId, PlatformId as _};
+use krishiv_platform_types::{ConnectionId, PlatformId as _, names};
 use sqlx::PgConnection;
 use uuid::Uuid;
 
@@ -71,9 +71,12 @@ impl ConnectionRights for ConnectionGrants {
             let full = read_workspace_in(tx, workspace_id, caller.principal_id).await?;
             let mut data = full.clone();
             data.subject.org_admin = false;
+            let mut roles = data.clone();
+            roles.rows.clear();
             Ok(Box::new(View {
                 full,
                 data,
+                roles,
                 workspace_id,
             }) as Box<dyn RightsView>)
         })
@@ -98,6 +101,8 @@ struct View {
     full: Read,
     /// The same without the organization admin role.
     data: Read,
+    /// The same without the grants either: what the public access check decides the operations route on.
+    roles: Read,
     workspace_id: Uuid,
 }
 
@@ -112,22 +117,9 @@ impl View {
             Outcome::Hidden | Outcome::Inactive(_) => Right::Hidden,
         }
     }
-}
 
-impl RightsView for View {
-    fn may_create(&self) -> bool {
-        self.right(&self.full, [], Verb::Create(Kind::Connection)) == Right::Allowed
-    }
-
-    fn connection(&self, id: Uuid, owner: Uuid, need: Need) -> Right {
-        let verb = match need {
-            Need::Use => Verb::Use,
-            Need::Manage => Verb::Manage,
-        };
-        self.right(&self.full, [node(id, owner)], verb)
-    }
-
-    fn secret(&self, path: &[Step]) -> Right {
+    /// A right to the secret at the end of the path, which the organization admin role does not give.
+    fn on_secret(&self, path: &[Step], verb: Verb) -> Right {
         let below: Option<Vec<Node>> = path
             .iter()
             .map(|step| {
@@ -140,9 +132,35 @@ impl RightsView for View {
             .collect();
         // A path that the access model cannot name, or an empty one, must not be decided on a node above the secret.
         match below {
-            Some(below) if !below.is_empty() => self.right(&self.data, below, Verb::Read),
+            Some(below) if !below.is_empty() => self.right(&self.data, below, verb),
             _ => Right::Hidden,
         }
+    }
+}
+
+impl RightsView for View {
+    fn may_create(&self) -> bool {
+        self.right(&self.full, [], Verb::Create(Kind::Connection)) == Right::Allowed
+    }
+
+    fn uses_workspace(&self) -> bool {
+        self.right(&self.roles, [], Verb::Use) == Right::Allowed
+    }
+
+    fn connection(&self, id: Uuid, owner: Uuid, need: Need) -> Right {
+        let verb = match need {
+            Need::Use => Verb::Use,
+            Need::Manage => Verb::Manage,
+        };
+        self.right(&self.full, [node(id, owner)], verb)
+    }
+
+    fn secret(&self, path: &[Step]) -> Right {
+        self.on_secret(path, Verb::Read)
+    }
+
+    fn may_rotate(&self, path: &[Step]) -> Right {
+        self.on_secret(path, Verb::Manage)
     }
 
     fn sees_catalog(&self, id: Uuid, owner: Uuid) -> bool {
@@ -173,6 +191,27 @@ async fn read_row(
     .await?;
     tx.commit().await?;
     Ok(row)
+}
+
+/// The id of the connection `name` names, or the nil id, which is no connection's: a name that names nothing is read
+/// as one that does, so the two cost the same.
+async fn id_named(
+    store: &Store,
+    org: Uuid,
+    workspace: Uuid,
+    name: &str,
+) -> Result<Uuid, StoreError> {
+    if name.contains('\0') {
+        return Ok(Uuid::nil());
+    }
+    let mut tx = store.workspace(org, workspace).await?;
+    let tenant = Tenant {
+        org_id: org,
+        workspace_id: workspace,
+    };
+    let id = rows::id_of_name(&mut tx, tenant, &names::name_key(name)).await?;
+    tx.commit().await?;
+    Ok(id.unwrap_or_default())
 }
 
 /// The path of the connection a route names by `{con}`.
@@ -221,6 +260,10 @@ fn named(workspace: Uuid, row: &ConnectionRow) -> Vec<Named> {
 }
 
 impl ObjectPath for ConnectionObject {
+    fn is_id(&self, id: &str) -> bool {
+        id.parse::<ConnectionId>().is_ok()
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,
@@ -229,10 +272,11 @@ impl ObjectPath for ConnectionObject {
         id: &'a str,
     ) -> PathFuture<'a> {
         Box::pin(async move {
-            let Ok(id) = id.parse::<ConnectionId>() else {
-                return Ok(None);
+            let id = match id.parse::<ConnectionId>() {
+                Ok(id) => id.as_uuid(),
+                Err(_) => id_named(store, org, workspace, id).await?,
             };
-            let row = read_row(store, org, workspace, id.as_uuid()).await?;
+            let row = read_row(store, org, workspace, id).await?;
             Ok(row.map(|row| named(workspace, &row)))
         })
     }

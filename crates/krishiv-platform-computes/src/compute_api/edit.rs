@@ -46,7 +46,7 @@ use serde::Deserialize;
 use serde_json::{Map, Value};
 use uuid::Uuid;
 
-use super::act::find;
+use super::act::{find, unseen};
 use super::audit::{attempted, record};
 use super::create::{
     bad_field, bounds, engine_setting, idle_timeout, limits, mode, present, refused_field,
@@ -207,7 +207,7 @@ pub(super) async fn managed(
         .await
         .map_err(HttpError)?;
     if !rights.contains(&Privilege::Use) {
-        return Err(HttpError(ApiError::hidden()));
+        return Err(HttpError(unseen()));
     }
     if !rights.contains(&Privilege::Manage) {
         return Err(HttpError(ApiError::permission_denied(

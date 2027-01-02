@@ -114,7 +114,7 @@ pub struct AccessRequestPage {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AccessRequestCreate {
-    /// The object, `<kind>/<id>`.
+    /// The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).
     pub object: String,
     /// The verbs asked for, at least one: those the kind takes of `USE`, `READ`, `WRITE` and `RUN`.
     pub verbs: Vec<String>,

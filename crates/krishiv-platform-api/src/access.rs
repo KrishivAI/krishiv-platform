@@ -32,7 +32,7 @@ use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, WorkspaceId};
 
 use crate::audited::Recorder;
 use crate::caller::{Caller, CallerSession, CapScope, Restricted, TOKEN_SCOPE, TokenCap};
-use crate::denials::Denials;
+use crate::denials::{Denials, Refuser};
 use crate::respond::{HttpError, answered_error};
 use crate::route::{
     Audit, Credential, Method, RouteEntry, SECOND_FACTOR_REQUIRED, SESSION_REQUIRED, Stage,
@@ -141,7 +141,7 @@ fn pairs(params: &RawPathParams) -> Vec<(String, String)> {
         .collect()
 }
 
-/// The answer for `refused`, once its audit record is written ([`Denials`]).
+/// The answer for a refusal before the handler, once its audit record is written ([`Denials`]).
 async fn refuse(
     denials: Option<&Denials>,
     recorder: &Recorder,
@@ -150,7 +150,11 @@ async fn refuse(
     refused: ApiError,
 ) -> Response {
     let recorded = match denials {
-        Some(denials) => denials.record(recorder, entry, params, &refused).await,
+        Some(denials) => {
+            denials
+                .record(recorder, entry, params, (Refuser::Gate, &refused))
+                .await
+        }
         None => Ok(()),
     };
     HttpError(recorded.err().unwrap_or(refused)).into_response()
@@ -231,7 +235,10 @@ pub(crate) async fn gate(
         return response;
     };
     // The handler's own response goes out, with the headers that were put on it.
-    match denials.record(&recorder, recorded, &params, &refused).await {
+    match denials
+        .record(&recorder, recorded, &params, (Refuser::Handler, &refused))
+        .await
+    {
         Ok(()) => response,
         Err(unrecorded) => HttpError(unrecorded).into_response(),
     }

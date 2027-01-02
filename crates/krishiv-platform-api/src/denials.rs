@@ -17,10 +17,14 @@
 //! tell the two apart, so the second runs the same transaction and rolls it back: a record that cannot be written
 //! answers `503` for both.
 //!
+//! **A `404` for a name** ([`ApiError::unseen_name`]) always leaves a record, the same one whether an object has the
+//! name or none has: a member reads the records of their own calls.
+//!
 //! **What the record names** is never the text of the path, which may be anything (a token's secret, pasted where its
 //! id belongs): a parameter counts only when it parses as an id of its kind, is a key on the list of settings or is the
 //! name of a compute, a job, a project or a target that is there, and the record holds its canonical form. With none, it names the next one before
-//! it in the path, and at last the caller or the organization.
+//! it in the path, and at last the caller or the organization. A name counts only in a `403` of the handler
+//! (`Refuser::Handler`), which looked at the object first: a refusal before it, and a `404`, leave the name out.
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -146,10 +150,20 @@ pub struct Denials {
     settings: Arc<[&'static str]>,
 }
 
+/// What refused a call.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Refuser {
+    /// The sign-in stage, the token's limits or the access check: none of them looked up a name of the path.
+    Gate,
+    /// The handler, which answers `403` only for what its caller may see.
+    Handler,
+}
+
 /// The object a record names.
 struct Named {
     kind: &'static str,
-    id: String,
+    /// `None` when the call gave a name that names nothing the caller may see.
+    id: Option<String>,
     name: Option<String>,
 }
 
@@ -157,7 +171,7 @@ impl Named {
     const fn new(kind: &'static str, id: String) -> Self {
         Self {
             kind,
-            id,
+            id: Some(id),
             name: None,
         }
     }
@@ -191,7 +205,7 @@ impl Denials {
         recorder: &Recorder,
         (entry, audit): (&'static RouteEntry, Audit),
         params: &[(String, String)],
-        refused: &ApiError,
+        (refuser, refused): (Refuser, &ApiError),
     ) -> Result<(), ApiError> {
         let (Audit::Action(action) | Audit::AuditedRead(action), Some(caller)) =
             (audit, recorder.caller())
@@ -201,9 +215,15 @@ impl Denials {
         if !refuses(refused) {
             return Ok(());
         }
-        self.write(recorder, caller, (entry, action), params, refused)
-            .await
-            .map_err(|e| unrecorded(&e))
+        self.write(
+            recorder,
+            caller,
+            (entry, action),
+            params,
+            (refuser, refused),
+        )
+        .await
+        .map_err(|e| unrecorded(&e))
     }
 
     async fn write(
@@ -212,7 +232,7 @@ impl Denials {
         caller: Caller,
         (entry, action): (&'static RouteEntry, &'static str),
         params: &[(String, String)],
-        refused: &ApiError,
+        (refuser, refused): (Refuser, &ApiError),
     ) -> Result<(), ApiError> {
         let (mut tx, table, live) = self.place(caller, entry, params).await?;
         let (kind, principal) = party(&mut tx, caller.principal_id).await?;
@@ -223,13 +243,16 @@ impl Denials {
         };
         // A `404` refuses only what is there. A checker may mark one of a workspace that is not (the decision over
         // grants does not read whether it is), and a compute that the body names may be deleted since the handler found
-        // it. One that the path names is not told from a hidden workspace's here: its record names the workspace.
+        // it. One that the path names is not told from a hidden workspace's here: its record names the workspace. A
+        // name that names nothing the caller may see is always recorded.
         let nothing_refused = refused.code() == ErrorCode::NotFound
             && (refused.hides().is_none() || !live || (hidden.is_some() && of_body.is_none()));
         let object = match of_body {
             Some(object) => object,
             None => {
-                self.object(&mut tx, entry, params, (caller, &principal))
+                let names =
+                    refuser == Refuser::Handler && refused.code() == ErrorCode::PermissionDenied;
+                self.object(&mut tx, entry, (params, names), (caller, &principal))
                     .await?
             }
         };
@@ -253,10 +276,13 @@ impl Denials {
         });
         record.object = Some(Object {
             kind: object.kind,
-            id: Some(&object.id),
+            id: object.id.as_deref(),
             name: object.name.as_deref(),
         });
-        record.compute_id = (object.kind == ComputeId::KIND.name).then_some(object.id.as_str());
+        record.compute_id = object
+            .id
+            .as_deref()
+            .filter(|_| object.kind == ComputeId::KIND.name);
         let privilege = match (hidden, entry.credential) {
             (Some(object), _) => Some(object.privilege.to_owned()),
             (None, Credential::Needs { verb, .. }) => Some(verb.to_ascii_uppercase()),
@@ -264,17 +290,19 @@ impl Denials {
         };
         record.privilege = privilege.as_deref();
         recorder.fill(&mut record);
+        // Refusals of a name count as one object of their kind.
+        let counted = object.id.as_deref().unwrap_or(object.kind);
         let denial = match table {
             RecordTable::Workspace => Denial::Data {
                 principal_id: &principal,
                 action,
-                object_id: &object.id,
+                object_id: counted,
                 reason_class: reason,
             },
             RecordTable::Organization => Denial::OrgData {
                 principal_id: &principal,
                 action,
-                object_id: &object.id,
+                object_id: counted,
                 reason_class: reason,
             },
         };
@@ -296,12 +324,12 @@ impl Denials {
     }
 
     /// What the call asked for: the last of the path's `params` that names an object ([the module](self)), else the
-    /// caller for a route of their own, else the organization.
+    /// caller for a route of their own, else the organization. A parameter that is a name is looked up when `names`.
     async fn object(
         &self,
         tx: &mut TenantTx,
         entry: &RouteEntry,
-        params: &[(String, String)],
+        (params, names): (&[(String, String)], bool),
         (caller, principal): (Caller, &str),
     ) -> Result<Named, ApiError> {
         for (name, text) in params.iter().rev() {
@@ -314,6 +342,8 @@ impl Denials {
                 continue;
             };
             let named = match name.as_str() {
+                "compute" | "project" | "target" if !names => None,
+                "job" if !names => canonical(name, text).map(|id| Named::new(kind, id)),
                 "compute" => compute(tx, None, Some(text)).await?,
                 "job" => job(tx, text).await?,
                 "project" => project(tx, text).await?,
@@ -492,7 +522,7 @@ async fn compute(
     .map_err(|e| store_error(StoreError::from(e)))?;
     Ok(row.map(|(id, name)| Named {
         kind: ComputeId::KIND.name,
-        id: ComputeId::from_uuid(id).to_string(),
+        id: Some(ComputeId::from_uuid(id).to_string()),
         name: Some(name),
     }))
 }
@@ -515,7 +545,7 @@ async fn job(tx: &mut TenantTx, text: &str) -> Result<Option<Named>, ApiError> {
     .map_err(|e| store_error(StoreError::from(e)))?;
     Ok(row.map(|(id, name)| Named {
         kind: "job",
-        id: JobId::from_uuid(id).to_string(),
+        id: Some(JobId::from_uuid(id).to_string()),
         name: Some(name),
     }))
 }
@@ -536,7 +566,7 @@ async fn project(tx: &mut TenantTx, name: &str) -> Result<Option<Named>, ApiErro
     .map_err(|e| store_error(StoreError::from(e)))?;
     Ok(row.map(|(id, name)| Named {
         kind: "project",
-        id: id.to_string(),
+        id: Some(id.to_string()),
         name: Some(name),
     }))
 }
@@ -567,7 +597,7 @@ async fn target(
     .map_err(|e| store_error(StoreError::from(e)))?;
     Ok(row.map(|(id, name)| Named {
         kind: "project_target_name",
-        id: id.to_string(),
+        id: Some(id.to_string()),
         name: Some(name),
     }))
 }
@@ -575,11 +605,16 @@ async fn target(
 /// The object a hidden answer names; `None` for a compute that is no longer there.
 async fn of_body(tx: &mut TenantTx, object: &HiddenObject) -> Result<Option<Named>, ApiError> {
     if object.kind == ComputeId::KIND.name
-        && let Ok(id) = object.id.parse::<ComputeId>()
+        && let Some(id) = &object.id
+        && let Ok(id) = id.parse::<ComputeId>()
     {
         return compute(tx, Some(id.as_uuid()), None).await;
     }
-    Ok(Some(Named::new(object.kind, object.id.clone())))
+    Ok(Some(Named {
+        kind: object.kind,
+        id: object.id.clone(),
+        name: None,
+    }))
 }
 
 /// A refusal whose record could not be written: `503 unavailable`, with the cause kept for the log.

@@ -12,6 +12,7 @@
 //! - [`program_secret`]: the hashes of the programs' bootstrap secrets.
 //! - [`install`]: the install's identity (organization id, region, cell), written once by `platformd init`.
 //! - [`restore`]: what a restored database's rows become, table by table, and the hold that follows.
+//! - [`rights_session`]: the id of an engine session, with a mark of its principal's rights.
 //! - [`roles`]: the five database roles and the SQL that makes them.
 //! - [`migrate`](mod@migrate): the embedded, forward-only migrations and the schema's compatibility row.
 //! - [`queue`]: leases with a fencing epoch, and the one housekeeping loop other areas register work in.
@@ -47,6 +48,7 @@ pub mod records;
 pub mod report_token;
 pub mod restore;
 pub mod result_shares;
+pub mod rights_session;
 pub mod roles;
 pub mod session_grants;
 mod session_lock;

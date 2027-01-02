@@ -708,7 +708,9 @@ pub(crate) async fn lock_securable(
         | Kind::Alert
         | Kind::App
         | Kind::Project
-        | Kind::Branch => return Ok(Securable::NoTrash),
+        | Kind::Branch
+        | Kind::SavedQuery
+        | Kind::Dashboard => return Ok(Securable::NoTrash),
     };
     // A folder of a volume has no row of its own: its volume's is locked.
     let object_id = match kind {

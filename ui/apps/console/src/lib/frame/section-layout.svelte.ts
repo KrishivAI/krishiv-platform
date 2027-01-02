@@ -44,6 +44,10 @@ class SectionLayout {
     this.#layout = { ...this.#layout, open: { ...this.#layout.open, [side]: open } };
     this.keep();
   }
+  /** Open, for what the person just asked to see; not kept for the next page load. */
+  show(side: Side): void {
+    this.#layout = { ...this.#layout, open: { ...this.#layout.open, [side]: true } };
+  }
   reset(side: Side): void {
     this.resize(side, START[side]);
   }

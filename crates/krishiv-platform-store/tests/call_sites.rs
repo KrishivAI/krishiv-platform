@@ -60,6 +60,13 @@ const ALLOWED: &[(&str, &str)] = &[
         "crates/krishiv-platform-catalog/src/table_loads/recover.rs",
         ".cross_organization()",
     ),
+    // A data plane that asks for a connection's task names no organization: the oldest waiting tasks, and the task an
+    // instance has claimed, are found by id in every organization, and whether there is one organization only is
+    // counted. Each task is then read and ended in its own workspace.
+    (
+        "crates/krishiv-platform-catalog/src/connections/tasks.rs",
+        ".cross_organization()",
+    ),
     (
         "crates/krishiv-platform-store/src/outbox/relay.rs",
         ".position()",
@@ -713,6 +720,8 @@ const ALLOWED_CONNECT: &[(&str, &str)] = &[
     // A Unix socket probe, no database: `bind_unix` refuses to take over a program socket that a running
     // `platformd` still answers (API1-5).
     ("crates/krishiv-platform-api/src/serve.rs", "::connect("),
+    // The notebook relay asks `platformd` over its program Unix socket; no database.
+    ("crates/krishiv-dataplane/src/files.rs", "::connect("),
     // The router's wake call: one HTTP request to `platformd` over its program Unix socket (router.md 5.3); no
     // database.
     ("crates/krishiv-router/src/wake_call.rs", "::connect("),

@@ -21,6 +21,7 @@ use super::*;
 
 mod apply;
 mod deploy;
+mod drift;
 mod plan;
 mod reads;
 

@@ -16,8 +16,9 @@
 //!
 //! The writes group's engine role may also run client code and write outside the workspace's catalogs, which only the
 //! no-paths session refuses: the two always go together ([`groups`]), and the mode is confirmed before every plan.
-//! **A person's agent** reads over the member's Flight SQL instead ([`StatementEngine::agent_query`]): the
-//! platform's MCP server's certificate, one read-only call, no operation to keep or release.
+//! **A person's agent** reads over the member's Flight SQL only where [`ConnectEngine::with_agent_tls`] gives the
+//! certificate for it: one read-only call, no operation to keep or release, and no groups, so no mark of the person's
+//! rights. `platformd` gives none.
 //!
 //! A table load's session ([`SessionMode::Load`]) has neither refusal. It is no statement's: the client sends no text into
 //! one, and only a load's own row names one ([`crate::statements::submitting`]), which no statement route reads.
@@ -26,7 +27,8 @@
 //!   reattachable), then `ExecutePlan` reattachable under the row's operation id. The first response (or error)
 //!   answers: an error with the engine's class is [`Submitted::Refused`], except
 //!   `INVALID_HANDLE.OPERATION_ALREADY_EXISTS` ([`Submitted::Known`]: another text under the id; the engine attaches
-//!   the same text to its operation, which is accepted again) and `.OPERATION_ABANDONED`
+//!   the same text to its operation, which is accepted again; and `INVALID_CURSOR.DISCONNECTED`, when another attach
+//!   took the stream over before its first response) and `.OPERATION_ABANDONED`
 //!   ([`Submitted::Abandoned`]). **Until its first response the engine cancels an operation whose call is
 //!   dropped**, so the call runs in its own task and a caller that stops waiting drops nothing; after it, a
 //!   reattachable operation outlives its stream.
@@ -89,7 +91,7 @@ use super::rows::{self, ResultTypes, RowError};
 use super::session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
     NOT_BY_NAME, NOT_BY_NAME_MESSAGE, OPERATION_CANCELED, POSITION_MESSAGE, READ_ONLY,
-    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, groups,
+    READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE, groups, rights_group, session_groups,
 };
 use crate::statements::Sqlstate;
 

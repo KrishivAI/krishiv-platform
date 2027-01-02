@@ -502,6 +502,10 @@ const CATALOG_WORKSPACE_ROWS: &str = "\
     INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
     SELECT org_id, workspace_id, gen_random_uuid(), id, 'shop', 'watched', 'active', created_by FROM connections \
     WHERE org_id = {org} AND workspace_id = {ws}; \
+    INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id, \
+                                  secret_version, connection_version, deadline, created_by) \
+    SELECT org_id, workspace_id, gen_random_uuid(), id, 'test', '{}', 'password', gen_random_uuid(), 1, 1, now(), \
+           created_by FROM connections WHERE org_id = {org} AND workspace_id = {ws}; \
     WITH c AS (INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
                                                 created_by) \
                VALUES ({org}, {ws}, gen_random_uuid(), 'lake', 'lake', 'aws', '{}', {p}, {p}) RETURNING id) \
@@ -864,6 +868,7 @@ const TENANT_TABLES: &[(&str, &str, &str)] = &[
     // After `principals`: its owner is one.
     ("connections", "org_id", "read_default = true"),
     ("cdc_slots", "org_id", "version = 2"),
+    ("connection_tasks", "org_id", "deadline = now()"),
     ("storage_credentials", "org_id", "cloud = 'other'"),
     // After `storage_credentials`: it names one.
     ("external_locations", "org_id", "read_only = true"),
@@ -1332,6 +1337,47 @@ async fn a_cannot_point_a_foreign_key_at_a_row_of_b() -> TestResult {
         "a row of A pointed its organization key at B"
     );
     tx.rollback().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_workspace_snapshot_is_of_one_workspace_and_one_state_and_refuses_a_write() -> TestResult
+{
+    const NAME: &str = "SELECT name FROM workspaces";
+    let f = fixture().await?;
+    let mut snapshot = f.db.store.workspace_snapshot(f.a.0, f.a.1).await?;
+    let ws: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM workspaces")
+        .fetch_all(&mut *snapshot)
+        .await?;
+    assert_eq!(ws, vec![f.a.1]);
+    let before: String = sqlx::query_scalar(NAME).fetch_one(&mut *snapshot).await?;
+
+    let mut tx = f.db.store.workspace(f.a.0, f.a.1).await?;
+    sqlx::query("UPDATE workspaces SET name = name || '-renamed'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let still: String = sqlx::query_scalar(NAME).fetch_one(&mut *snapshot).await?;
+    assert_eq!(still, before);
+
+    let refused = sqlx::query("UPDATE workspaces SET name = name")
+        .execute(&mut *snapshot)
+        .await;
+    let code = refused
+        .as_ref()
+        .err()
+        .and_then(|e| e.as_database_error()?.code());
+    assert_eq!(code.as_deref(), Some("25006"), "{refused:?}");
+    snapshot.rollback().await?;
+
+    // The connection goes back to the pool as it was: the next transactions write.
+    for _ in 0..4 {
+        let mut tx = f.db.store.workspace(f.a.0, f.a.1).await?;
+        sqlx::query("UPDATE workspaces SET name = name")
+            .execute(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+    }
     Ok(())
 }
 

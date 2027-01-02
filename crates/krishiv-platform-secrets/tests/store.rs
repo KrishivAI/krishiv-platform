@@ -8,8 +8,10 @@ use std::fmt::{Debug, Write as _};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use common::{Fixture, SHARED, TestResult, read_with, value};
-use krishiv_platform_secrets::{Binding, MAX_VALUE_LEN, Purpose, SecretError, SecretValue};
+use common::{Fixture, SHARED, TestResult, id, read_with, value};
+use krishiv_platform_secrets::{
+    Binding, MAX_VALUE_LEN, Purpose, SecretError, SecretValue, insert_waiting_version,
+};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt as _};
 use uuid::Uuid;
@@ -192,5 +194,95 @@ async fn no_value_is_logged_or_shown_in_an_error() -> TestResult {
         assert!(!text.contains(MARK), "{text}");
         assert!(!text.contains(bytes.trim_matches(['[', ']'])), "{text}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_version_reads_back_only_while_it_is_the_newest() -> TestResult {
+    let f = Fixture::new().await?;
+    let at = f.place(None).await?;
+    let secret = f.create(at, G, "one").await?;
+    let read = async |org, ws, version| {
+        let value = f
+            .secrets
+            .resolve_version(org, ws, secret, version, G)
+            .await?;
+        Ok::<_, SecretError>(String::from_utf8_lossy(value.expose()).into_owned())
+    };
+    assert_eq!(read(at.org, at.ws, 1).await?, "one");
+    assert_eq!(f.rotate(at, secret, G, "two").await?, 2);
+    for version in [0, 1, 3] {
+        assert!(
+            matches!(
+                read(at.org, at.ws, version).await,
+                Err(SecretError::NotFound(_))
+            ),
+            "{version}"
+        );
+    }
+    assert_eq!(read(at.org, at.ws, 2).await?, "two");
+    let elsewhere = read(at.org, Uuid::new_v4(), 2).await;
+    assert!(matches!(elsewhere, Err(SecretError::NotFound(_))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_waiting_version_changes_no_read_and_a_rotation_removes_it() -> TestResult {
+    let f = Fixture::new().await?;
+    let at = f.place(None).await?;
+    let secret = f.create(at, G, "one").await?;
+    let wait = async |text| {
+        let active = f.secrets.ensure_active(at.org).await?;
+        let mut tx = f.db.store.workspace(at.org, at.ws).await?;
+        let version =
+            insert_waiting_version(&mut tx, &active, id(at, secret), G, &value(text)).await?;
+        tx.commit().await?;
+        version.ok_or_else(|| Box::<dyn std::error::Error>::from("the key was replaced"))
+    };
+    let read = async |version| {
+        let value = f
+            .secrets
+            .resolve_version(at.org, at.ws, secret, version, G)
+            .await?;
+        Ok::<_, SecretError>(String::from_utf8_lossy(value.expose()).into_owned())
+    };
+    assert_eq!(wait("two").await?, 2);
+    assert_eq!(f.read(at, secret).await?, "one");
+    assert_eq!(read(1).await?, "one");
+    assert_eq!(read(2).await?, "two");
+    // Its data key counts as any other's.
+    assert_eq!(f.org_key(at.org, 1).await?.1, 2);
+
+    // The rotation has a number of its own, so work with the waiting version cannot get its value.
+    assert_eq!(f.rotate(at, secret, G, "three").await?, 3);
+    assert_eq!(f.read(at, secret).await?, "three");
+    for gone in [1, 2] {
+        assert!(matches!(read(gone).await, Err(SecretError::NotFound(_))));
+    }
+    assert_eq!(wait("four").await?, 4);
+    assert_eq!(f.read(at, secret).await?, "three");
+    // One that is deleted unused leaves its number taken: the next value is not what the first reader asked for.
+    let mut admin = f.db.connect_admin().await?;
+    sqlx::query("DELETE FROM secret_versions WHERE secret_id = $1 AND version = 4")
+        .bind(secret)
+        .execute(&mut admin)
+        .await?;
+    assert_eq!(wait("five").await?, 5);
+    assert!(matches!(read(4).await, Err(SecretError::NotFound(_))));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_waiting_version_needs_its_secret_and_a_value() -> TestResult {
+    let f = Fixture::new().await?;
+    let at = f.place(None).await?;
+    let secret = f.create(at, G, "one").await?;
+    let active = f.secrets.ensure_active(at.org).await?;
+    let mut tx = f.db.store.workspace(at.org, at.ws).await?;
+    let none = Uuid::new_v4();
+    let gone = insert_waiting_version(&mut tx, &active, id(at, none), G, &value("two")).await;
+    assert!(matches!(gone, Err(SecretError::NotFound(id)) if id == none));
+    let empty = insert_waiting_version(&mut tx, &active, id(at, secret), G, &value("")).await;
+    assert!(matches!(empty, Err(SecretError::EmptyValue)));
     Ok(())
 }

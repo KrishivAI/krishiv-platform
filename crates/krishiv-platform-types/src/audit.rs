@@ -457,6 +457,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("catalog.create", &["create_catalog"]),
     action("catalog.drop", &["drop_catalog"]),
     action("catalog.purge", &["purge_catalog"]),
+    action("catalog.refresh", &["refresh_catalog"]),
     action("catalog.undrop", &["undrop_catalog"]),
     action("catalog.update", &["patch_catalog"]),
     action("cdc_slot.unwatch", &["unwatch_cdc_slot"]),
@@ -467,6 +468,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
+    action("compute.query_cancel", &["cancel_compute_query"]),
     action(
         "compute.report_token_create",
         &["create_compute_report_token"],
@@ -509,6 +511,21 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     ),
     action("connection.create", &["create_connection"]),
     action("connection.delete", &["delete_connection"]),
+    action("connection.release_refused", &[]),
+    starting(
+        "connection.rotate",
+        &["rotate_connection"],
+        "connection.rotate",
+    ),
+    AuditAction {
+        audited_read: true,
+        ..action("connection.secret_released", &["resolve_external_task"])
+    },
+    starting(
+        "connection.test",
+        &["finish_external_task", "test_connection"],
+        "connection.test",
+    ),
     changing("connection.update", &["update_connection"], CONNECTION),
     action("context_item.create", &["create_context_item"]),
     action("context_item.delete", &["delete_context_item"]),
@@ -545,7 +562,10 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
         &["update_external_location"],
         EXTERNAL_LOCATION,
     ),
-    action("file.commit", &["complete_file_upload"]),
+    action(
+        "file.commit",
+        &["complete_file_upload", "commit_notebook_file"],
+    ),
     action("file.delete", &["delete_file"]),
     AuditAction {
         audited_read: true,
@@ -943,7 +963,7 @@ mod tests {
                 entry.action
             );
         }
-        assert_eq!(starts, 9);
+        assert_eq!(starts, 11);
     }
 
     #[test]

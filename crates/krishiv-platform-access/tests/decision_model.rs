@@ -45,7 +45,7 @@ fn verbs_of(kind: Kind) -> &'static [Verb] {
         Kind::Function | Kind::Compute => &[Run],
         Kind::Job | Kind::Pipeline => &[Read, Write, Run],
         Kind::Project => &[],
-        Kind::Branch => &[],
+        Kind::Branch | Kind::SavedQuery | Kind::Dashboard => &[],
     }
 }
 
@@ -71,6 +71,9 @@ fn role_rights(role: Role) -> Vec<(Verb, Kind)> {
                 (Verb::Create(Kind::Catalog), Kind::Workspace),
                 (Verb::Create(Kind::Compute), Kind::Workspace),
                 (Verb::Create(Kind::Job), Kind::Workspace),
+                (Verb::Create(Kind::Branch), Kind::Workspace),
+                (Verb::Create(Kind::SavedQuery), Kind::Workspace),
+                (Verb::Create(Kind::Dashboard), Kind::Workspace),
                 (Verb::Run, Kind::Job),
             ]);
             rights

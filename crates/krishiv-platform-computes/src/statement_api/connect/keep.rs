@@ -95,6 +95,8 @@ pub(super) struct OwnedIds {
     session: String,
     operation: String,
     user: String,
+    /// The session's rights group, from its id.
+    rights: Option<String>,
     mode: SessionMode,
     /// The trace of the request that makes the call; none for a call no request waits for.
     pub(super) traceparent: Option<String>,
@@ -110,9 +112,11 @@ impl ConnectEngine {
     /// The ids of `target`'s calls in `mode`, with the assertion for `mode`'s groups when the target acts for a
     /// statement. One that cannot be signed is left out: the member then refuses the statement's catalogs.
     pub(super) fn owned_as(&self, target: &Target, mode: SessionMode) -> OwnedIds {
+        let rights = rights_group(target.session_id);
         let assertion = match (&self.0.signer, target.act_as) {
             (Some(signer), Some(act_as)) => {
-                signer.assertion(target.member_id, target.principal, groups(mode), act_as)
+                let groups = session_groups(mode, rights.as_deref());
+                signer.assertion(target.member_id, target.principal, &groups, act_as)
             }
             _ => None,
         };
@@ -120,6 +124,7 @@ impl ConnectEngine {
             session: target.session_id.to_string(),
             operation: target.operation_id.to_string(),
             user: target.principal.to_string(),
+            rights,
             mode,
             assertion,
             traceparent: trace::current().map(|t| t.traceparent_text()),
@@ -133,6 +138,7 @@ impl OwnedIds {
             session: self.session.clone(),
             operation: operation.to_string(),
             user: self.user.clone(),
+            rights: self.rights.clone(),
             mode: self.mode,
             traceparent: self.traceparent.clone(),
             assertion: self.assertion.clone(),
@@ -145,6 +151,7 @@ impl OwnedIds {
             operation_id: &self.operation,
             user_id: &self.user,
             groups: groups(self.mode),
+            rights_group: self.rights.as_deref(),
             mode: self.mode,
             assertion: self.assertion.as_deref(),
             observed: None,

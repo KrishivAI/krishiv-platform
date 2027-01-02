@@ -10,7 +10,10 @@ use krishiv_platform_engine_client::admin::{
 };
 use krishiv_platform_engine_client::fake::{self, Fake};
 use krishiv_platform_engine_client::load::{Format, LoadStep, Source, preview};
-use krishiv_platform_engine_client::proto::{AdminSession, ExecutePlanResponse, ResourceGroup};
+use krishiv_platform_engine_client::proto::{
+    AdminSession, ExecutePlanResponse, OPERATION_STATE_CANCELLED, OPERATION_STATE_RUNNING,
+    ResourceGroup,
+};
 use krishiv_platform_engine_client::{
     AdminClient, CLIENT_TYPE, CallError, EngineClient, EngineError, ErrorKept, Ids, OperationState,
     ParamValue, Parameters, Release, SessionMode, Version, is_query,
@@ -31,6 +34,7 @@ const IDS: Ids<'static> = Ids {
     operation_id: "0193a9a0-0000-7000-8000-000000000002",
     user_id: "0193a9a0-0000-7000-8000-0000000000aa",
     groups: &["team a,b", "zürich"],
+    rights_group: None,
     mode: SessionMode::Read,
     assertion: None,
     observed: None,
@@ -542,6 +546,45 @@ async fn the_admin_calls_list_every_open_session_and_end_one() -> TestResult {
     assert!(admin.kill_session("s-3", "r-1").await?);
     assert_eq!(ids(admin.open_sessions().await?), ["s-1", "s-5"]);
     assert!(!admin.kill_session("s-9", "r-2").await?);
+    Ok(())
+}
+
+/// The cancel of a query stops the one of the session it names. `false` is the engine's own answer that it has none;
+/// anything else that is not its answer is no answer.
+#[tokio::test]
+async fn a_query_is_cancelled_by_its_session_and_id() -> TestResult {
+    let (fake, address) = fake::serve().await?;
+    let admin = AdminClient::connect_lazy(&address.to_string(), None)?;
+    let client = EngineClient::connect_lazy(&address.to_string(), None)?;
+    drop(client.execute_sql(IDS, "RUNNING", true).await?);
+    let (session, query) = (IDS.session_id, IDS.operation_id);
+    let state = || fake.lock().ops.get(query).map(|o| o.state);
+    assert!(!admin.cancel_query("another", query).await?);
+    assert!(!admin.cancel_query(session, "another").await?);
+    assert_eq!(state(), Some(OPERATION_STATE_RUNNING));
+
+    fake.lock().no_cancel_route = true;
+    let unserved = admin.cancel_query(session, query).await;
+    assert!(
+        matches!(unserved, Err(CallError::NoAnswer(_))),
+        "{unserved:?}"
+    );
+    assert_eq!(state(), Some(OPERATION_STATE_RUNNING));
+    fake.lock().no_cancel_route = false;
+
+    assert!(admin.cancel_query(session, query).await?);
+    assert_eq!(state(), Some(OPERATION_STATE_CANCELLED));
+    // It has ended.
+    assert!(!admin.cancel_query(session, query).await?);
+
+    let ids = Ids {
+        operation_id: "0193a9a0-0000-7000-8000-00000000000e",
+        ..IDS
+    };
+    drop(client.execute_sql(ids, "RUNNING", true).await?);
+    fake.lock().cancel_unanswered = true;
+    let lost = admin.cancel_query(session, ids.operation_id).await;
+    assert!(matches!(lost, Err(CallError::NoAnswer(_))), "{lost:?}");
     Ok(())
 }
 

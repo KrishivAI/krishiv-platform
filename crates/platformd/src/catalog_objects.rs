@@ -6,18 +6,24 @@
 //!
 //! **The trash**: a securable in the trash is absent to every route (`404`), but for the removal
 //! of a grant, which finds it through [`ObjectPath::removable`].
+//!
+//! **A foreign catalog's schemas and tables** have no row: a grant on one is on its *name* ([`ForeignObject`]), is
+//! there when the catalog is, and is not checked against the database. A view of the database is a `table` here.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use krishiv_platform_access::decision::{Kind, Node, folder_nodes};
+use krishiv_platform_access::foreign::ForeignObject;
 use krishiv_platform_access::grant_read::Named;
 use krishiv_platform_access::grant_routes::{
     Dropped, GrantRoutes, Listed, ListedFuture, ObjectPath, PathFuture, Removable, RemovableFuture,
     workspace_named,
 };
-use krishiv_platform_catalog::api::securable::{Securable, securables};
+use krishiv_platform_catalog::api::securable::{Securable, securable_named, securables};
 use krishiv_platform_catalog::api::wire::SecurableKind;
+use krishiv_platform_catalog::connections::foreign::{hidden_schema, is_name};
+use krishiv_platform_catalog::names::RESERVED_PREFIX;
 use krishiv_platform_catalog::volumes::path::{FilePath, VolumePathError};
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::clock::{Clock, SystemClock};
@@ -72,7 +78,23 @@ struct CatalogObject {
 }
 
 impl CatalogObject {
-    /// The securables among `ids`, live and in the trash.
+    /// The id of the live securable `name` names (`main.ops.readings`), or the nil id, which is no securable's: a name
+    /// that names nothing is read as one that does, so the two cost the same.
+    async fn id_named(
+        &self,
+        store: &Store,
+        org: Uuid,
+        workspace: Uuid,
+        name: &str,
+    ) -> Result<Uuid, StoreError> {
+        let mut tx = store.workspace(org, workspace).await?;
+        let id = securable_named(&mut tx, self.of, name).await?;
+        tx.commit().await?;
+        Ok(id.unwrap_or_default())
+    }
+
+    /// The securables among `ids`, live and in the trash. Krishiv's own ones (the names under [`RESERVED_PREFIX`])
+    /// are left out, by id as by name: each belongs to one service, and no grant or answer is about them.
     async fn read(
         &self,
         store: &Store,
@@ -85,10 +107,73 @@ impl CatalogObject {
         tx.commit().await?;
         Ok(found
             .into_iter()
+            .filter(|(_, one)| !one.name.starts_with(RESERVED_PREFIX))
             .filter_map(|(id, one)| Some((id, (named(workspace, &one)?, one))))
             .filter(|(_, (path, _))| path.last().is_some_and(|n| n.node.kind == self.kind))
             .collect())
     }
+
+    /// The schema or the table that `id` names in a foreign catalog, when this is the object of its kind.
+    fn foreign(&self, id: &str) -> Option<ForeignObject> {
+        let object = ForeignObject::parse(id)?;
+        let kind = match object.table {
+            None => Kind::Schema,
+            Some(_) => Kind::Table,
+        };
+        (kind == self.kind).then_some(object)
+    }
+
+    /// The live foreign catalogs of `objects`, each with its path from the workspace down.
+    async fn foreign_catalogs(
+        &self,
+        store: &Store,
+        org: Uuid,
+        workspace: Uuid,
+        objects: impl Iterator<Item = &ForeignObject>,
+    ) -> Result<BTreeMap<Uuid, Vec<Named>>, StoreError> {
+        let mut ids: Vec<Uuid> = objects.map(|o| o.catalog).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        if ids.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let catalogs = CatalogObject {
+            kind: Kind::ForeignCatalog,
+            of: SecurableKind::Catalog,
+            clock: Arc::clone(&self.clock),
+        };
+        let found = catalogs.read(store, org, workspace, &ids).await?;
+        Ok(found
+            .into_iter()
+            .filter(|(_, (_, one))| one.in_trash.is_none())
+            .map(|(id, (path, _))| (id, path))
+            .collect())
+    }
+}
+
+/// `catalog`'s path with the schema of `object`, and its table, below it. Neither has an owner.
+fn foreign_path(catalog: &[Named], object: &ForeignObject) -> Vec<Named> {
+    let schema = ForeignObject {
+        table: None,
+        ..object.clone()
+    };
+    let named = |kind, object: &ForeignObject| {
+        let id = object.object_id();
+        Named {
+            wire: id.clone(),
+            node: Node {
+                kind,
+                id,
+                owner: None,
+            },
+        }
+    };
+    let mut path = catalog.to_vec();
+    path.push(named(Kind::Schema, &schema));
+    if object.table.is_some() {
+        path.push(named(Kind::Table, object));
+    }
+    path
 }
 
 /// The path of `one` from its workspace down; `None` when the access model has no word for a kind on it.
@@ -112,6 +197,31 @@ pub(crate) fn named(workspace: Uuid, one: &Securable) -> Option<Vec<Named>> {
 }
 
 impl ObjectPath for CatalogObject {
+    /// A schema or a table of a foreign catalog is given by the catalog's id and its own name: that is its wire id.
+    fn is_id(&self, id: &str) -> bool {
+        Uuid::parse_str(id).is_ok() || self.foreign(id).is_some()
+    }
+
+    fn check_id(&self, id: &str) -> Result<(), ApiError> {
+        let Some(object) = self.foreign(id) else {
+            return Ok(());
+        };
+        let problem = if hidden_schema(&object.schema) {
+            "is in a schema that is never shown"
+        } else if !is_name(&object.schema) || object.table.is_some_and(|t| !is_name(&t)) {
+            "has a name no schema or table can have"
+        } else {
+            return Ok(());
+        };
+        Err(ApiError::invalid_fields(
+            "The object is not one of a database that can be granted on.",
+            vec![FieldProblem {
+                field: "object".to_owned(),
+                problem: problem.to_owned(),
+            }],
+        ))
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,
@@ -133,8 +243,18 @@ impl ObjectPath for CatalogObject {
         id: &'a str,
     ) -> RemovableFuture<'a> {
         Box::pin(async move {
-            let Ok(id) = Uuid::parse_str(id) else {
-                return Ok(None);
+            if let Some(object) = self.foreign(id) {
+                let found = self
+                    .foreign_catalogs(store, org, workspace, std::iter::once(&object))
+                    .await?;
+                return Ok(found.get(&object.catalog).map(|catalog| Removable {
+                    path: foreign_path(catalog, &object),
+                    dropped: None,
+                }));
+            }
+            let id = match Uuid::parse_str(id) {
+                Ok(id) => id,
+                Err(_) => self.id_named(store, org, workspace, id).await?,
             };
             let mut found = self.read(store, org, workspace, &[id]).await?;
             Ok(found.remove(&id).map(|(path, one)| Removable {
@@ -152,12 +272,23 @@ impl ObjectPath for CatalogObject {
         ids: &'a [String],
     ) -> ListedFuture<'a> {
         Box::pin(async move {
+            let foreign: Vec<_> = ids.iter().map(|id| self.foreign(id)).collect();
+            let catalogs = self
+                .foreign_catalogs(store, org, workspace, foreign.iter().flatten())
+                .await?;
             let ids: Vec<Option<Uuid>> = ids.iter().map(|id| Uuid::parse_str(id).ok()).collect();
             let asked: Vec<Uuid> = ids.iter().copied().flatten().collect();
             let found = self.read(store, org, workspace, &asked).await?;
             Ok(ids
                 .iter()
-                .map(|id| {
+                .zip(foreign)
+                .map(|(id, foreign)| {
+                    if let Some(object) = foreign {
+                        return Some(Listed {
+                            path: foreign_path(catalogs.get(&object.catalog)?, &object),
+                            name: object.table.unwrap_or(object.schema),
+                        });
+                    }
                     let (path, one) = found.get(id.as_ref()?)?;
                     one.in_trash.is_none().then(|| Listed {
                         path: path.clone(),
@@ -169,15 +300,28 @@ impl ObjectPath for CatalogObject {
     }
 }
 
-/// The folders of volumes, named `<volume id>/<prefix>`. A folder has no row: it is there when its volume is, whether
+/// The folders of volumes, named `<volume id>/<prefix>` or `<volume name>/<prefix>`. A folder has no row: it is there when its volume is, whether
 /// or not a file lies under it.
 struct VolumePathObject {
     volumes: CatalogObject,
 }
 
+/// `id` at its first `/` outside backquotes: a quoted part of a volume's name may hold one.
+fn split_folder(id: &str) -> (&str, &str) {
+    let mut quoted = false;
+    for (at, c) in id.char_indices() {
+        match c {
+            '`' => quoted = !quoted,
+            '/' if !quoted => return (&id[..at], &id[at + 1..]),
+            _ => {}
+        }
+    }
+    (id, "")
+}
+
 /// The volume and the normalised prefix (ending in `/`) of the folder `id`.
 fn folder_of(id: &str) -> Result<(&str, String), ApiError> {
-    let (volume, prefix) = id.split_once('/').unwrap_or((id, ""));
+    let (volume, prefix) = split_folder(id);
     let prefix = prefix.strip_suffix('/').unwrap_or(prefix);
     let path = FilePath::new(prefix).map_err(|e| prefix_refusal(&e))?;
     if !path.visible() {
@@ -208,6 +352,10 @@ impl ObjectPath for VolumePathObject {
         folder_of(id).map(|_| ())
     }
 
+    fn is_id(&self, id: &str) -> bool {
+        self.volumes.is_id(split_folder(id).0)
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,
@@ -232,15 +380,17 @@ impl ObjectPath for VolumePathObject {
             let Ok((volume, prefix)) = folder_of(id) else {
                 return Ok(None);
             };
-            let Ok(volume) = Uuid::parse_str(volume) else {
-                return Ok(None);
-            };
-            let volume = volume.to_string();
             let found = self
                 .volumes
-                .removable(store, org, workspace, &volume)
+                .removable(store, org, workspace, volume)
                 .await?;
             Ok(found.map(|mut found| {
+                // The stored id, whether `id` gives it or the volume's name.
+                let volume = found
+                    .path
+                    .last()
+                    .map_or("", |n| n.node.id.as_str())
+                    .to_owned();
                 found
                     .path
                     .extend(folder_nodes(&volume, &prefix).map(|node| Named {
@@ -287,5 +437,28 @@ impl ObjectPath for VolumePathObject {
                 })
                 .collect())
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A schema or a table of a foreign catalog is an id, each for its own kind only; a dotted name is none.
+    #[test]
+    fn the_object_of_a_foreign_catalog_is_an_id() {
+        let of = |kind, of| CatalogObject {
+            kind,
+            of,
+            clock: Arc::new(SystemClock),
+        };
+        let schemas = of(Kind::Schema, SecurableKind::Schema);
+        let tables = of(Kind::Table, SecurableKind::Table);
+        let catalog = Uuid::from_u128(7);
+        let (schema, table) = (format!("{catalog}/public"), format!("{catalog}/public/t"));
+        assert!(schemas.is_id(&schema) && !schemas.is_id(&table));
+        assert!(tables.is_id(&table) && !tables.is_id(&schema));
+        assert!(tables.is_id(&catalog.to_string()));
+        assert!(!tables.is_id("main.sales.orders"));
     }
 }

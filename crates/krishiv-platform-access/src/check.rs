@@ -157,6 +157,9 @@ pub fn created_in_workspace(resource_kind: &str) -> Option<Kind> {
                 | Kind::Alert
                 | Kind::App
                 | Kind::Project
+                | Kind::Branch
+                | Kind::SavedQuery
+                | Kind::Dashboard
                 | Kind::Tag
         )
     })

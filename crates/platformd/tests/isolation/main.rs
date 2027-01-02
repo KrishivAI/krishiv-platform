@@ -133,6 +133,9 @@ enum Class {
     /// A live securable of the catalog by id or by name: the other organization's is absent, also inside the caller's
     /// own workspace ([`catalog::the_other_organizations_securables_are_absent`]).
     Securable,
+    /// The tables of a database by the names it gives them, under its catalog's id: the other organization's catalog is
+    /// absent ([`catalog::the_other_organizations_databases_are_absent`]).
+    ForeignDatabase,
     /// An OIDC provider by id: the other organization's is absent, to a read and to a change
     /// ([`organization::the_other_organizations_oidc_providers_are_absent`]).
     Provider,
@@ -257,6 +260,8 @@ struct Side {
     /// A connection of the workspace, and a replication slot watched on it.
     connection: Uuid,
     slot: Uuid,
+    /// A test of the connection that waits.
+    connection_task: Uuid,
     /// A storage credential of the workspace, and the external location on it.
     storage_credential: Uuid,
     location: Uuid,
@@ -298,6 +303,7 @@ impl Side {
             self.branch,
             self.connection,
             self.slot,
+            self.connection_task,
             self.storage_credential,
             self.location,
         ] {
@@ -444,6 +450,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         branch,
         connection,
         slot,
+        connection_task,
         storage_credential,
         location,
     ] = std::array::from_fn(|_| Uuid::new_v4());
@@ -501,6 +508,16 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
              VALUES ($1, $2, $4, 'dev', 'dev', 'table', $5, $3, now() + interval '1 day')",
             vec![branch, table],
         ),
+        // So `GET .../secrets` has a row of its own to show.
+        (
+            "WITH made AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
+                                                owner_id, created_by) \
+                           VALUES ($1, $2, gen_random_uuid(), $4, 'secret', 'secret', 'pg', 'pg', $3, $3) \
+                           RETURNING id) \
+             INSERT INTO secrets (org_id, workspace_id, object_id, secret_kind, current_version, created_by) \
+             SELECT $1, $2, id, 'generic', 1, $3 FROM made",
+            vec![schema],
+        ),
         // So `GET .../access-requests` has a row of its own to show.
         (
             "INSERT INTO access_requests (org_id, workspace_id, id, requester_id, object_type, object_id, verbs) \
@@ -519,6 +536,13 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
             "INSERT INTO cdc_slots (org_id, workspace_id, id, connection_id, slot_name, origin, state, created_by) \
              VALUES ($1, $2, $4, $5, 'shop', 'watched', 'created', $3)",
             vec![slot, connection],
+        ),
+        (
+            "INSERT INTO connection_tasks (org_id, workspace_id, id, connection_id, kind, options, slot, secret_id, \
+                                           secret_version, connection_version, deadline, created_by) \
+             VALUES ($1, $2, $4, $5, 'test', jsonb_build_object('host', $4::text), 'password', $4, 1, 1, \
+                     now() + interval '1 day', $3)",
+            vec![connection_task, connection],
         ),
         (
             "INSERT INTO storage_credentials (org_id, workspace_id, id, name, name_key, cloud, identity, owner_id, \
@@ -686,6 +710,7 @@ async fn side(db: &TestDb, name: &str) -> Result<Side, Box<dyn Error>> {
         figure,
         connection,
         slot,
+        connection_task,
         storage_credential,
         location,
         token: made.text.expose().to_owned(),
@@ -1023,6 +1048,8 @@ const NAMES_NO_OBJECT: &[&str] = &[
     "/api/v1/w/{ws}/tables/{id}/maintenance",
     // The grades and figures of the table the path names.
     "/api/v1/w/{ws}/tables/{id}/health",
+    // No worker holds a session of the world's connection: the list is empty.
+    "/api/v1/w/{ws}/connections/{con}/sessions",
     // The world makes no tag: the list is empty.
     "/api/v1/w/{ws}/tags",
     // The world sets no default compute: the settings name no object.
@@ -1158,7 +1185,7 @@ async fn the_other_organizations_workspace_is_absent() -> TestResult {
             }
         }
     }
-    assert_eq!(tested, 25, "the workspace GETs served");
+    assert_eq!(tested, 26, "the workspace GETs served");
     assert_eq!(figures, 5, "the workspace GETs of figures served");
     // The other side's workspace as the object of the caller's own workspace's grants is an absent object.
     let absent_object = format!("?object=workspace/{absent}");

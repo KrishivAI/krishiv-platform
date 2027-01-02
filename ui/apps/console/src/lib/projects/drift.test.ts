@@ -22,6 +22,14 @@ describe("the rows of the changes", () => {
     expect(new Set(rows.map((r) => r.key)).size).toBe(2);
   });
 
+  it("have a key each where two hidden names read the same, and keep it when another field comes before", () => {
+    const secret = { name: "(an argument name)", hidden: true, deployed: null, now: null };
+    const keys = (fields: DriftItem["fields"]) => driftRows([item({ fields })]).map((r) => r.key);
+    const two = keys([secret, secret]);
+    expect(new Set(two).size).toBe(2);
+    expect(keys([field("a"), secret, secret]).slice(1)).toEqual(two);
+  });
+
   it("are one for a deleted object, which has no page", () => {
     expect(driftRows([item({ change: "deleted", object_id: "job_1", fields: [] })])).toEqual([
       { key: "job/daily", address: "job/daily", gone: true },

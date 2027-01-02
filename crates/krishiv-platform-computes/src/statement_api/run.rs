@@ -14,8 +14,8 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::{IDEMPOTENCY_KEY, MAX_KEY_LEN};
 use krishiv_platform_api::{ApiJson, Caller, CapScope, HttpError, TokenCap, TraceContext, trace};
 use krishiv_platform_engine_client::{Parameters, SessionMode};
-use krishiv_platform_store::cost_tags;
-use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, HiddenObject, PlatformId};
+use krishiv_platform_store::{cost_tags, rights_session};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, PlatformId};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -23,9 +23,12 @@ use super::engine::{ActAs, CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Targ
 use super::load::LoadPlace;
 use super::params;
 use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
+use super::start_row::{NotRenewed, renew};
+use super::turns::Turn;
 use super::{
-    Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RunDecision, RunRequest, StatementApi,
-    StatementBody, body, caller, internal, invalid, store_internal, wait, workspace,
+    Caught, DEFAULT_RUN_WAIT_SECONDS, KEPT_RESULTS, RefusalRecord, RestsOn, RunDecision,
+    RunRequest, StatementApi, StatementBody, body, caller, internal, invalid, store_internal, wait,
+    workspace,
 };
 use crate::claims::ComputeKey;
 use crate::quota::KRISHIV_COMPUTE_QUOTA_EXCEEDED;
@@ -33,12 +36,13 @@ use crate::refusal::GateRefusal;
 use crate::start::{AskError, AskedStart, Outside};
 use crate::statement_history::keep_error;
 use crate::statements::{
-    self, End, ErrorDetail, Inserted, NewStatement, NotRun, OUTCOME_UNKNOWN,
+    self, End, ErrorDetail, Inserted, NOT_RUN, NewStatement, NotRun, OUTCOME_UNKNOWN,
     OUTCOME_UNKNOWN_MESSAGE, Origin, Owner, RESUBMIT_WINDOW, Statement, StatementError,
     StatementState, Submitting, Unsubmitted, Waiting,
 };
 
-/// `POST /api/v1/w/{ws}/statements`. With a token, only the scope `write` lets the statement write.
+/// `POST /api/v1/w/{ws}/statements`. A request with `read_only` cannot write; with a token, only the scope `write` lets
+/// the statement write.
 pub(super) async fn run(
     State(api): State<StatementApi>,
     caught: Caught,
@@ -68,7 +72,8 @@ pub(super) async fn run(
     let key = idempotency_key(&headers)?;
 
     let compute = allowed(&api, &caller, &recorder, workspace_id, &request.compute).await?;
-    let only_reads = cap.is_some_and(|Extension(cap)| cap.scope != CapScope::Write);
+    let only_reads =
+        request.read_only || cap.is_some_and(|Extension(cap)| cap.scope != CapScope::Write);
     let request_hash = request_hash(&request, compute.id, only_reads);
     let row = begin(
         &api,
@@ -82,6 +87,7 @@ pub(super) async fn run(
             parameters,
             query_tag: request.query_tag,
             only_reads,
+            only_running: false,
         },
     )
     .await?;
@@ -105,6 +111,8 @@ pub(super) struct Allowed {
     outside: Outside,
     /// The caller's statements may write.
     may_write: bool,
+    /// What else the request rests on.
+    rests: RestsOn,
 }
 
 impl Allowed {
@@ -115,8 +123,15 @@ impl Allowed {
             owner: self.owner,
             outside: self.outside,
             may_write: self.may_write,
+            rests: self.rests,
         }
     }
+}
+
+/// The `404` of a compute a statement names: no live one has the name, or the caller may not see it. The answer and
+/// the record of the refusal are the same.
+fn unseen() -> ApiError {
+    ApiError::unseen_name(ComputeId::KIND.name, "RUN")
 }
 
 /// The compute `name` of the workspace, once the caller's `RUN` on it is decided.
@@ -133,7 +148,7 @@ pub(super) async fn allowed(
             .await
             .map_err(store_internal)?
     else {
-        return Err(HttpError(ApiError::not_found()));
+        return Err(HttpError(unseen()));
     };
     let may_write = match api
         .access
@@ -143,11 +158,7 @@ pub(super) async fn allowed(
     {
         RunDecision::Allowed { may_write } => may_write,
         RunDecision::Hidden => {
-            return Err(HttpError(ApiError::hidden_object(HiddenObject {
-                kind: ComputeId::KIND.name,
-                id: ComputeId::from_uuid(id).to_string(),
-                privilege: "RUN",
-            })));
+            return Err(HttpError(unseen()));
         }
         RunDecision::Denied { chain } => {
             return Err(HttpError(ApiError::permission_denied(
@@ -169,6 +180,11 @@ pub(super) async fn allowed(
         owner,
         outside,
         may_write,
+        rests: RestsOn {
+            token: recorder.token(),
+            session: recorder.signed_in(),
+            ..RestsOn::default()
+        },
     })
 }
 
@@ -190,6 +206,8 @@ pub(super) struct NewRun {
     pub(super) query_tag: Option<String>,
     /// Whether it only reads, whatever its owner may: its session is then never one that writes.
     pub(super) only_reads: bool,
+    /// Whether it is refused where it would start its compute.
+    pub(super) only_running: bool,
 }
 
 /// Commits the statement's row and hands its submit to a task of its own; the row, or the gate's refusal.
@@ -199,6 +217,14 @@ pub(super) async fn begin(
     run: NewRun,
 ) -> Result<Statement, HttpError> {
     let owner = &allowed.owner;
+    let session_id = rights_session::new(
+        &api.store,
+        owner.org_id,
+        owner.workspace_id,
+        owner.principal,
+    )
+    .await
+    .map_err(store_internal)?;
     // The row first, so a repeat finds it; the gate's refusal then ends it with the refusal's class, which a
     // repeat answers.
     let now = api.clock.now();
@@ -206,7 +232,7 @@ pub(super) async fn begin(
         id: Uuid::now_v7(),
         origin: Origin::Console,
         compute_id: allowed.id,
-        session_id: Uuid::now_v7(),
+        session_id,
         operation_id: Uuid::now_v7(),
         idempotency_key: run.key,
         request_hash: run.request_hash,
@@ -214,9 +240,11 @@ pub(super) async fn begin(
         may_write: allowed.may_write && !run.only_reads,
         created_at: now,
     };
-    let row = match statements::insert(&api.store, owner, &new).await {
-        Ok(Inserted::New) => console_row(api, owner, new.id).await?,
-        Ok(Inserted::Repeat(row)) => *row,
+    // Before the row can be seen: a repeat waits for this request's task.
+    let turn = api.turns.first(new.id);
+    let (row, turn) = match statements::insert(&api.store, owner, &new).await {
+        Ok(Inserted::New) => (console_row(api, owner, new.id).await?, turn),
+        Ok(Inserted::Repeat(row)) => (*row, None),
         Err(StatementError::KeyMismatch) => {
             return Err(HttpError(ApiError::new(
                 ErrorCode::IdempotencyMismatch,
@@ -236,6 +264,9 @@ pub(super) async fn begin(
         schema: run.schema,
         parameters: run.parameters,
         may_write: new.may_write,
+        only_running: run.only_running,
+        rests: allowed.rests.clone(),
+        turn,
     };
     go_on(api, owner, allowed.outside, &row, text, now).await?;
     Ok(row)
@@ -253,6 +284,12 @@ pub(super) struct RunText {
     pub(super) parameters: Parameters,
     /// Whether it may write.
     pub(super) may_write: bool,
+    /// What the request rests on besides the owner's `RUN`.
+    pub(super) rests: RestsOn,
+    /// Whether it is refused where it would start its compute.
+    pub(super) only_running: bool,
+    /// The row's turn, when the request wrote the row; else its task waits for it.
+    pub(super) turn: Option<Turn>,
 }
 
 /// A committed row's way on: the start gate, then its submit in a task of its own. A refusal ends the row and is the
@@ -273,9 +310,16 @@ pub(super) async fn go_on(
             workspace_id: owner.workspace_id,
             compute_id: row.compute_id,
         };
-        match statements::start_for_statement(&api.store, &compute, &outside, &api.admission).await
-        {
-            Ok(_) => {
+        let asked = if run.only_running {
+            statements::serves_statements(&api.store, &compute, &outside).await
+        } else {
+            statements::start_for_statement(&api.store, &compute, &outside, &api.admission)
+                .await
+                .map(|_| ())
+        };
+        match asked {
+            Ok(()) => {
+                // The task waits and never asks for a start: a compute that stops now ends the row.
                 let task = Task {
                     api: api.clone(),
                     owner: *owner,
@@ -288,6 +332,8 @@ pub(super) async fn go_on(
                     parameters: run.parameters,
                     trace: trace::current(),
                     may_write: run.may_write,
+                    rests: run.rests,
+                    turn: run.turn,
                 };
                 // Detached: the console's `wait_timeout: 0` answers before the submit, and a client gone does
                 // not stop it.
@@ -356,8 +402,18 @@ pub(super) async fn go_on(
                 }
             }
             Err(AskError::Store(e)) => return Err(store_internal(e)),
-            // Only a `:restart` answers it.
-            Err(AskError::NotRunning) => return Err(internal(crate::start::STOPPED)),
+            Err(AskError::NotRunning) => {
+                statements::not_run(&api.store, owner, row.id, NotRun::NoMember, now)
+                    .await
+                    .map_err(store_internal)?;
+                return Err(HttpError(
+                    ApiError::new(
+                        ErrorCode::NotReady,
+                        "The compute does not run, and the statement was not to start it: it did not run.",
+                    )
+                    .with_class(NOT_RUN, None),
+                ));
+            }
         }
     }
     Ok(())
@@ -383,8 +439,8 @@ fn idempotency_key(headers: &HeaderMap) -> Result<String, HttpError> {
 
 /// SHA-256 of the request as the route reads it: the text, the compute, the catalog, the schema, and the parameters
 /// and the tag as sent (each only when there is one, so a request without any hashes as it did before they were
-/// taken). The wait is not part of it (a repeat may wait another time). A token that only reads is: a repeat with a
-/// token of another scope is another request, never the first one run in the other mode.
+/// taken). The wait is not part of it (a repeat may wait another time). That it only reads is, by its `read_only` or its
+/// token's scope: a repeat that may write is another request, never the first one run in the other mode.
 fn request_hash(request: &RunRequest, compute_id: Uuid, only_reads: bool) -> [u8; 32] {
     let mut canonical = serde_json::json!({
         "text": request.text,
@@ -474,6 +530,10 @@ struct Task {
     /// The owner's statements may write (the decision of this request), and this one was not started as one that
     /// only reads.
     may_write: bool,
+    /// What the request rests on besides the owner's `RUN`.
+    rests: RestsOn,
+    /// Held until the submit was answered and the row says so; `None` until the task has it.
+    turn: Option<Turn>,
     text: String,
     catalog: Option<String>,
     schema: Option<String>,
@@ -488,12 +548,82 @@ impl Task {
         let _ = statements::not_run(&self.api.store, &self.owner, self.row.id, why, at).await;
     }
 
+    /// Ends the row as refused, which [`renew`] tried once: again after a store error, until `edge`. The turn is held
+    /// meanwhile: a repeat that found the row `pending` would take the refused statement on under its own rights. Past
+    /// `edge` nobody submits it.
+    async fn refused(&self, edge: Timestamp) {
+        let (api, id) = (&self.api, self.row.id);
+        loop {
+            let now = api.clock.now();
+            let ended =
+                statements::not_run(&api.store, &self.owner, id, NotRun::NotAllowed, now).await;
+            if ended.is_ok() || now >= edge {
+                return;
+            }
+            tokio::time::sleep(api.start_poll).await;
+        }
+    }
+
+    /// The turn, once the tasks before have given it up. A submit has no time limit, so meanwhile a row that names its
+    /// member is followed there: an answer that got lost does not leave it `pending`. That sends and decides nothing.
+    /// `None`: the row is not `pending` any more.
+    async fn wait_for_turn(&self) -> Option<Turn> {
+        let api = &self.api;
+        let mut turn = std::pin::pin!(api.turns.wait(self.row.id));
+        loop {
+            if let Ok(turn) = tokio::time::timeout(api.start_poll, &mut turn).await {
+                return Some(turn);
+            }
+            match statements::get(&api.store, &self.owner, self.row.id).await {
+                Ok(Some(row)) if row.state == StatementState::Pending => {
+                    if let Some(member) = row.member_id {
+                        reattach(api, &self.owner, &row, member, Sent::Maybe).await;
+                    }
+                }
+                Ok(_) => return None,
+                Err(_) => {}
+            }
+        }
+    }
+
+    /// The row as the task before this one left it, asked until the store answers or `edge` passes. `None`: nothing is
+    /// left to submit.
+    async fn left(&self, edge: Timestamp) -> Option<Statement> {
+        let api = &self.api;
+        loop {
+            match statements::get(&api.store, &self.owner, self.row.id).await {
+                Ok(row) => return row.filter(|r| r.state == StatementState::Pending),
+                Err(_) if api.clock.now() >= edge => return None,
+                Err(_) => tokio::time::sleep(api.start_poll).await,
+            }
+        }
+    }
+
     /// Waits for a serving member and submits to it; past the edge, or when the start is off, the row ends
     /// with the [`NotRun`] class of why (only while it names no member: a member recorded elsewhere is that caller's).
-    async fn drive(self) {
+    async fn drive(mut self) {
         let Some(edge) = submit_edge(self.row.created_at) else {
             return;
         };
+        if self.turn.is_none() {
+            let Some(turn) = self.wait_for_turn().await else {
+                return;
+            };
+            self.turn = Some(turn);
+            let Some(row) = self.left(edge).await else {
+                return;
+            };
+            self.row = row;
+            if let Some(member) = self.row.member_id {
+                // It was submitted, and the answer did not come: what the engine has of it was allowed then. Only one
+                // that it does not know may go again, and that rests on this request.
+                reattach(&self.api, &self.owner, &self.row, member, Sent::Maybe).await;
+                let Some(row) = self.left(edge).await else {
+                    return;
+                };
+                self.row = row;
+            }
+        }
         loop {
             let now = self.api.clock.now();
             let waiting =
@@ -525,10 +655,33 @@ impl Task {
                     };
                     // Before `mode`, which opens the new statement's session.
                     self.make_room(&target, act_as_statement).await;
-                    if let Some(mode) = self.mode(&target).await {
-                        target.mode = mode;
-                        self.submit(target).await;
-                        return;
+                    let (id, session) = (self.row.id, self.row.session_id);
+                    let compute = self.compute.compute_id;
+                    let record = RefusalRecord::Decision;
+                    let renewed = renew(
+                        &self.api,
+                        &self.owner,
+                        compute,
+                        id,
+                        session,
+                        &self.rests,
+                        record,
+                    );
+                    match renewed.await {
+                        Ok(now) => {
+                            target.session_id = now.session_id;
+                            let may_write = self.may_write && now.may_write;
+                            if let Some(mode) = self.mode(&target, may_write).await {
+                                target.mode = mode;
+                                self.submit(target).await;
+                                return;
+                            }
+                        }
+                        Err(NotRenewed::Refused(_)) => {
+                            self.refused(edge).await;
+                            return;
+                        }
+                        Err(NotRenewed::Unanswered(_)) => {}
                     }
                     // Nothing was recorded or sent: ask again, the member may be replaced meanwhile.
                     tokio::time::sleep(self.api.start_poll).await;
@@ -594,11 +747,11 @@ impl Task {
         let _ = tokio::time::timeout(ROOM_WAIT, releases).await;
     }
 
-    /// What the statement's session may do on `target`'s member: it writes when the owner's statements may and the
+    /// What the statement's session may do on `target`'s member: it writes when the owner's statements `may_write` and the
     /// member takes such sessions, else it only reads (so a read runs on every engine, and a write is refused with the
     /// reason). `None`: the member gave no answer.
-    async fn mode(&self, target: &Target) -> Option<SessionMode> {
-        if !self.may_write {
+    async fn mode(&self, target: &Target, may_write: bool) -> Option<SessionMode> {
+        if !may_write {
             return Some(SessionMode::Read);
         }
         let asked = tokio::time::timeout(PROGRESS_SLACK, self.api.engine.takes_writes(target));
@@ -609,40 +762,50 @@ impl Task {
         })
     }
 
-    /// Records the member with the session's mode, then submits under the row's ids.
+    /// Records the member with the session's mode, then submits under the row's ids. The turn is held until the row says
+    /// what came of it.
     async fn submit(self, mut target: Target) {
         let api = &self.api;
         let owner = &self.owner;
         let id = self.row.id;
         let member_id = target.member_id;
         let now = api.clock.now();
-        match statements::submitting(&api.store, owner, id, member_id, target.mode, now).await {
-            Ok(Submitting::Recorded) => {}
-            // It may have been sent, and may have written: a second send could write the same rows again.
-            Ok(Submitting::Same(SessionMode::Write)) => {
-                let row = Statement {
-                    mode: SessionMode::Write,
-                    ..self.row.clone()
-                };
-                reattach(api, owner, &row, member_id, Sent::Maybe).await;
+        let (session, mode) = (target.session_id, target.mode);
+        let found =
+            statements::submitting(&api.store, owner, id, member_id, session, mode, now).await;
+        let (at, mode) = match found {
+            Ok(Submitting::Recorded) => (None, mode),
+            Ok(Submitting::Same(mode)) => (Some(member_id), mode),
+            Ok(Submitting::Other(stored, mode)) => (Some(stored), mode),
+            Ok(Submitting::Closed) | Err(_) => return,
+        };
+        let mut row = Statement {
+            session_id: session,
+            mode,
+            ..self.row.clone()
+        };
+        if let Some(stored) = at {
+            // The row's session was written with its member, by the submit that was first.
+            let Ok(Some(first)) = statements::get(&api.store, owner, id).await else {
                 return;
+            };
+            row.session_id = first.session_id;
+            if first.session_id != session {
+                // `mode` may have opened it on this member; nothing runs in it.
+                release(api, &target).await;
             }
-            Ok(Submitting::Same(stored)) => target.mode = stored,
-            Ok(Submitting::Other(stored, mode)) => {
-                // A row's member is written once: follow the operation where it went.
-                let row = Statement {
-                    mode,
-                    ..self.row.clone()
-                };
+            // It goes again only to the same member, when it only reads, and under the rights it was sent with. One that
+            // may have written could write the same rows again, and a row's member is written once: follow the
+            // operation where it went.
+            let same_rights =
+                rights_session::mark(first.session_id) == rights_session::mark(session);
+            if stored != member_id || mode == SessionMode::Write || !same_rights {
                 reattach(api, owner, &row, stored, Sent::Maybe).await;
                 return;
             }
-            Ok(Submitting::Closed) | Err(_) => return,
+            target.session_id = first.session_id;
+            target.mode = mode;
         }
-        let row = Statement {
-            mode: target.mode,
-            ..self.row.clone()
-        };
         let submission = Submission {
             target,
             text: self.text,

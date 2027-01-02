@@ -6,15 +6,14 @@ description: "Make a table from a file or add its rows to one, connect to Postgr
 
 ## Load a file into a table
 
-> **Draft.** Nothing yet lets you create a volume to hold the file, so a load needs a volume that is already there.
-
 **Load data** takes one CSV, JSON or Parquet file from a volume and makes a table of it. You choose the file, and then
 check its rows and load it on one page. To add the rows to a table that exists, see [Appends](#appends).
 
 There are two ways to start:
 
-- Choose **+ New**, then **Load data**.
-- In a volume, choose **Load into a table** next to a file. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
+- On **Data**, choose **Add data**. The file goes into a volume; if there is none yet, make one with **New volume** on
+  the **Files** tab.
+- In a volume, choose **Load into a table** on a file's row. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
   `.jsonl`, `.ndjson`, `.parquet` or `.pq` have it.
 
 ### What you need
@@ -237,9 +236,11 @@ a load that the compute refuses is there as `compute.run`.
 
 ## Connections
 
-> **Draft.** The console and the API list, create, change and drop connections, but a connection needs a secret with the
-> password, and nothing yet lets you create a secret, in the console or through the API. Nothing connects to the
-> database yet either: a connection cannot be tested, and a database cannot be registered in the catalog with it.
+> **Draft.** The console and the API list, create, change and drop connections, and [store their
+> passwords](#store-a-password). Nothing connects to the database yet. The API takes a [test](#test-one), but the part of
+> the data plane that runs it is not in this release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database can
+> be [registered](#register-a-database) in the catalog, but its schemas and tables are read by the same part, so opening
+> it answers `KRISHIV_FOREIGN_NO_WORKER`.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
 database, which user, and which secret holds the password. It belongs to a workspace. A connection is for reading; it
@@ -252,7 +253,7 @@ who manage it also see the user, the read limits and which secrets it uses.
 
 - **`CREATE CONNECTION`** on the workspace. Workspace admins can grant it.
 - **A secret with the password**, with `READ` on it and `USE` on its catalog and schema. A request names the secret,
-  `catalog.schema.secret`, and never holds the password.
+  `catalog.schema.secret`, and never holds the password. [Store a password](#store-a-password) says how to create one.
 - **A database user that can only read.** Krishiv does not need more.
 
 ### Options
@@ -263,7 +264,7 @@ who manage it also see the user, the read limits and which secrets it uses.
 | `port` | 5432 | The server's port |
 | `database` | required | One database, as PostgreSQL names it |
 | `user` | required | The database user |
-| `tls` | `verify-full` | How the server's certificate is checked: `verify-full` or `verify-ca`. A connection without TLS is not possible |
+| `tls` | `verify-full` | How the server's certificate is checked: `verify-full`, or `verify-ca`, which does not check the host name. `verify-ca` needs a certificate authority of your own, which a connection cannot have yet. A connection without TLS is not possible |
 | `read.replica_host` | none | A replica to read from in place of `host` |
 | `read.max_sessions` | 4 | The most sessions that the workspace opens at once, 1 to 64 |
 | `read.statement_timeout_seconds` | 300 | After how many seconds the server ends a statement, at most 86,400 |
@@ -283,6 +284,47 @@ a form. `GET /api/v1/w/{ws}/connectors` lists the kinds of connection.
 | `replication_password` | no | The password for change data capture, kept apart from the one for reads |
 
 A change that leaves a slot out keeps its secret. `replication_password` sent as `null` is emptied.
+
+### Store a password
+
+A secret is an object of a schema, like a table. Its value is stored encrypted, and no call gives it back: a list, a
+secret's own entry, the audit log and the events name the secret and never its value. You need `CREATE SECRET` and `USE`
+on the schema, or to be a workspace admin. The schema cannot be one of a foreign catalog.
+
+In the console, **Settings > Secrets** lists the secrets that you may see. There you add one, replace its value, change
+its comment and drop it. The API does the same:
+
+`POST /api/v1/w/{ws}/secrets` creates one:
+
+```json
+{
+  "schema_id": "0197f0c2-7d3e-7c11-9a53-2f6b8f0e4c21",
+  "name": "orders_password",
+  "kind": "generic",
+  "value": "…",
+  "comment": "The reader of the orders database"
+}
+```
+
+| Field | What it is |
+|---|---|
+| `schema_id` | The schema's id, as `GET /api/v1/w/{ws}/catalogs/{cat}/schemas` lists it |
+| `kind` | `generic` for a password or a key, `git_credential` for a token of a Git server |
+| `host` | Only for a `git_credential`, and required there: the server, such as `git.example.com` or `git.example.com:8443`, without `https://`, user or path. The credential goes to this host and no other |
+| `value` | The value, at most 64 KiB |
+
+- **List them** with `GET /api/v1/w/{ws}/secrets`, which takes `schema` and `kind` as filters. It shows the secrets that
+  you may see, with the number of the current version and when it was last replaced.
+- **Replace the value** with `POST /api/v1/w/{ws}/secrets/{id}:rotate` and `{"value": "…"}`. You need `MANAGE` on the
+  secret, or to own it. The older values are deleted. A new `kind` or `host` is taken only here, together with a new
+  value, so nobody can point a stored credential at another server.
+- **Change the comment** with `PATCH /api/v1/w/{ws}/secrets/{id}`.
+- **Drop it** with `DELETE /api/v1/w/{ws}/objects/{id}`. A dropped secret does not go to **Recently deleted**.
+
+An answer `503` with the class `KRISHIV_SECRET_KEY_UNAVAILABLE` says that the install has no
+[root key](../reference/install.md#the-root-key), or cannot read it. With the class
+`KRISHIV_SECRET_KEY_REFUSED`, the key service that protects your organization's secrets refused to use the key: ask
+whoever manages it to allow it again. Nothing was stored in either case.
 
 ### Create one
 
@@ -316,11 +358,86 @@ grants.
 | To | You need |
 |---|---|
 | See the connection with its host, port and database, and use it | `USE` on the connection |
+| Test it as it is saved | `USE` on the connection, and to be a member of the workspace or hold a role there |
+| Test it with changes that are not saved | The rights that saving these changes needs |
 | See and change every option, rename it, delete it | `MANAGE` on the connection |
+| Rotate its password | `MANAGE` on the connection and on the secret with the password, and to be a member of the workspace or hold a role there |
 | Change `host`, `port`, `tls` or `read.replica_host` | `MANAGE`, and `READ` on every secret that the request does not replace, because the passwords are then sent to the new place |
 | Name another secret | `MANAGE`, and `READ` on the new secret |
+| Register a database with it | `CREATE FOREIGN CATALOG` on the connection, and `CREATE CATALOG` on the workspace |
+| See who holds sessions on the database | `MANAGE` on the connection |
 
 If you do not see a connection that others use, ask its owner for `USE`.
+
+### Test one
+
+`POST /api/v1/w/{ws}/connections/{con}:test` asks the platform's data plane to sign in to the database and look at what
+the user may read. No table is read. A test without a body uses the connection as it is saved. To try changes before you
+save them, send them in the body, as `options` and `secret_refs`; nothing of the body is saved. The result is read in
+the workspace, so an organization admin who is not in the workspace joins it first. The server in
+`read.replica_host` is not tested, so a test that succeeds says nothing about it.
+
+The answer is an operation. Ask for it until it has ended; its `progress` then lists each check with its result and,
+for one that failed, what to do about it:
+
+| Check | It passes when |
+|---|---|
+| `reach` | The server's name is found and the server answers on the port |
+| `tls` | The connection is encrypted and the server's certificate is as `tls` asks |
+| `login` | The server takes the user and the password |
+| `database` | The database is there |
+| `read_tables` | The user may read at least one table |
+| `cdc_setup` | The server is set up for following changes. It only informs: a test succeeds without it |
+
+A test waits about 10 seconds for the data plane, usually less than 15, and then runs for at most 30. One connection
+runs one test at a time, and two more may wait. A workspace may begin 10 tests a minute; past that the API answers
+`429`, and `Retry-After` says when to try again. A test that fails for another reason than a check has one of these
+classes:
+
+| Class | What it means | What to do |
+|---|---|---|
+| `KRISHIV_CONNECTION_NO_WORKER` | No data plane took the test in time | Nothing in this release runs tests yet |
+| `KRISHIV_CONNECTION_BUSY` | Another test of the connection ran while this one waited | Test again when that one has ended |
+| `KRISHIV_CONNECTION_CHANGED` | The connection was deleted, or its secret changed, before the test ran | Test again |
+| `KRISHIV_CONNECTION_SECRET_UNAVAILABLE` | The secret could not be opened | Ask the platform's administrator |
+| `KRISHIV_CONNECTION_TEST_LOST` | The test did not end in time | Test again |
+
+The password goes to the data plane once for each test, and the audit log has a record of it
+(`connection.secret_released`, with the name the asking process gave itself) beside
+the one of the test (`connection.test`).
+
+### Rotate the password
+
+First change the user's password in the database. Then send the new one, with the connection's version in `If-Match`. Without it
+the answer is `400`: the password goes to the host of the connection as you read it, and to no other.
+
+```http
+POST /api/v1/w/{ws}/connections/{con}:rotate
+If-Match: "3"
+
+{"value": "the new password"}
+```
+
+The platform tests the connection with the new password, as described under [Test one](#test-one), and saves it only when
+the test passes. Until then, and when the test fails or does not run, the old password stays in use. The answer is an
+operation; ask for it until it has ended.
+
+- The password is a value of the connection's secret, so every connection with the same secret gets the new one. Only
+  the connection that you name is tested. The answer lists the others that you manage in `shared_with`, at most 20. Other people's
+  connections may have the secret too; the answer does not tell you.
+- A secret has one rotation at a time. Another one meanwhile is answered with `409`. So is a repeat of the same request:
+  the call takes no `Idempotency-Key`, so that nothing of the password is kept.
+- If the connection is changed, or the secret gets another value, before the rotation ends, the new password is not
+  saved and the operation ends with `KRISHIV_CONNECTION_CHANGED`. Start again.
+- If the platform cannot store a value now, the answer is `503` with `KRISHIV_CONNECTION_SECRET_UNAVAILABLE`.
+- A rotation counts as one of the workspace's 10 tests a minute.
+- The password for replication is not rotated here. If the connection uses one secret for both, the answer is `409`;
+  give each its own secret first.
+
+The database refuses the old password from the moment you change it there. To avoid a gap, give the connection a second
+database user with its own secret instead, and drop the first user later.
+
+The audit log has `connection.rotate` for the beginning and the end. No record, log or answer has the password.
 
 ### Change or drop one
 
@@ -337,6 +454,114 @@ Dropping a connection is final: it does not go to **Recently deleted**, and its 
 connection that a catalog reads through cannot be dropped; the answer names the catalogs that you may see.
 
 When a person leaves, their connections go to the person named to take over their objects.
+
+### Live changes
+
+> **Draft.** Nothing checks a slot or copies changes yet: a slot that you watch stays at **Not checked yet**.
+
+A PostgreSQL connection has a **Live changes** tab. Copying the changes of a database as they happen needs a
+*replication slot* on its server. PostgreSQL keeps its log until every slot has read it, so a slot that nobody reads can
+fill the server's disk. A server that limits this with `max_slot_wal_keep_size` drops the slot's log instead, and the
+slot is lost.
+
+The tab lists the slots that Krishiv knows on this server and what is wrong with each:
+
+| It says | When | What to do |
+|---|---|---|
+| Log left before the server drops what it needs | Less than half of the limit, or less than two hours at the present pace. Red below a quarter or 30 minutes | Start what reads the slot, or raise `max_slot_wal_keep_size` |
+| No limit, so the disk can fill | More than 10 GiB held back on a server without a limit. Red above 40 GiB | Start what reads the slot, or drop the slot if nothing needs it |
+| Lost | The log is gone | What reads the slot has to start again from a full copy |
+| Last checked at a time | No answer from the server for three and a half minutes | See that Krishiv can reach the server |
+
+**Watch a slot** adds one that another program uses. Krishiv only reads it and never drops it. **Stop watching**, in the
+slot's menu, takes it off the list and leaves it on the server.
+
+**Write the script** gives the SQL that an admin of the database runs once: a role that may read changes, its rights on
+the tables you name, and a publication of them. Use a role of its own and not the connection's user, because a role that
+reads changes may drop any slot of the server. The admin puts the password in where the script says so. Krishiv does not
+run the script or keep it.
+
+Everybody who may use the connection sees the slots. The rest needs `MANAGE` on it. With the API:
+`GET /api/v1/w/{ws}/cdc/slots`, `POST …/connections/{con}/slots`, `DELETE …/connections/{con}/slots/{slot}` and
+`POST …/connections/{con}:cdc-script`.
+
+## Register a database
+
+A registered database is a catalog of kind `foreign`. The catalog then shows the database's schemas, tables and
+columns. Nothing is copied: the lists come from the database, with the connection's user. Queries cannot read these
+tables yet.
+
+1. Open the connection and choose **Register a database with it**.
+2. Enter the name that the database gets in the catalog. To show only some schemas, enter their names with commas
+   between them.
+3. Choose **Register the database**.
+
+With the API, this is the body of `POST /api/v1/w/{ws}/catalogs`:
+
+```json
+{
+  "name": "crm",
+  "kind": "foreign",
+  "connection": "con_…",
+  "options": {
+    "database": "orders",
+    "schemas": ["public", "sales"],
+    "settings": { "read.statement_timeout_seconds": "60" }
+  }
+}
+```
+
+`schemas` left out shows all of them. `settings` holds `read.` options of the connection that this catalog makes
+stricter; a value that is looser than the connection's is refused. `PATCH /api/v1/w/{ws}/catalogs/{cat}` changes the
+comment, `schemas` and `settings`, and needs `MANAGE` on the catalog. To show a schema that the catalog does not show
+yet, you also need `CREATE FOREIGN CATALOG` on the connection. The connection and the database cannot change.
+
+### Browse it
+
+Open the catalog to see its schemas, then a schema for its tables. A table shows its columns, its primary key and
+about how many rows it has. The number is the database's own estimate, and it is empty for a table that the database
+never analyzed.
+
+With the API, a schema and a table are named in the path, percent-encoded, because they have no id. The
+`id` in an answer is that name too:
+
+- `GET /api/v1/w/{ws}/catalogs/{cat}/schemas`
+- `GET /api/v1/w/{ws}/catalogs/{cat}/schemas/{schema}/tables`
+- `GET /api/v1/w/{ws}/catalogs/{cat}/schemas/{schema}/tables/{table}`
+
+The lists are kept in memory for five minutes. **Read the lists again**, or `POST /api/v1/w/{ws}/catalogs/{cat}:refresh`,
+asks the database again, at most once in 10 seconds. A workspace may begin to read 20 databases a minute, and four
+catalogs of one connection may wait at once; past that the API answers `429`, and `Retry-After` says when to try again.
+
+A database with a very large number of tables is not listed whole. For someone who sees every table of the schema, the
+answer then has `truncated` set to `true`.
+
+### Who sees what
+
+A list holds only what the connection's user may read in the database and what you have access to in Krishiv.
+
+| To see | You need |
+|---|---|
+| The catalog | `USE` on it. The workspace role `viewer` does not give it |
+| The names of its schemas | `USE` on the catalog |
+| That a table exists | `USE` on the catalog, and a right on the table, such as `READ` |
+| A table's columns | `READ` on the table |
+
+A right on the catalog also counts for all that is in it. A grant on one schema or table goes by its exact name. If
+the table is dropped in the database and another one gets its name, the grant holds for the new one. PostgreSQL's own
+schemas are never shown.
+
+What you may not see is answered as if it were not there, with `404`.
+
+### When the lists cannot be read
+
+| Class | What it means | What to do |
+|---|---|---|
+| `KRISHIV_FOREIGN_NO_WORKER` | No data plane answered in time | Try again in a minute, then ask the platform's administrator |
+| `KRISHIV_FOREIGN_LISTING_FAILED` | The database, or the way to it, did not allow it | The message says which step failed, such as the password or the server's name. Correct the connection or the secret, then try again |
+
+The database's own message is not shown, because it may hold data. The connection's page lists, under
+**Who holds sessions**, what is signed in to the database now.
 
 ## Storage credentials and external locations
 

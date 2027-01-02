@@ -57,6 +57,7 @@ mod start_row;
 mod starts;
 mod task_output;
 mod task_sessions;
+mod turns;
 mod wire;
 
 use std::sync::Arc;
@@ -67,8 +68,8 @@ use axum::extract::rejection::PathRejection;
 use axum::{Extension, extract::Path};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{
-    ApiRouter, Audit, Caller, Credential, HttpError, Method, MountError, QueryKind, QueryParam,
-    RouteEntry,
+    ApiRouter, Audit, Caller, CallerSession, CallerToken, Credential, HttpError, Method,
+    MountError, QueryKind, QueryParam, RouteEntry,
     openapi::{Answer, Doc, schema},
     store_cause,
 };
@@ -105,7 +106,7 @@ pub use rows::{ResultTypes, STORED_TYPES_MAX};
 pub use session_mode::{
     ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, ERROR_LOST, NO_PATH_GRANT_MESSAGE,
     NOT_BY_NAME, NOT_BY_NAME_MESSAGE, READ_ONLY, READ_ONLY_MESSAGE, READ_ONLY_POSITION_MESSAGE,
-    STATEMENT_GROUPS, WRITE_GROUPS, groups,
+    RIGHTS_GROUP, STATEMENT_GROUPS, WRITE_GROUPS, groups, rights_group, session_groups,
 };
 pub use starts::KRISHIV_COMPUTE_NOT_FOUND;
 pub use task_sessions::{
@@ -167,6 +168,62 @@ pub enum RunDecision {
     },
 }
 
+/// Who writes the audit record when [`StatementAccess::run_again`] refuses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusalRecord {
+    /// The decision does, with its answer: nothing else records the statement's end.
+    Decision,
+    /// The caller does, as the one record of its call: the decision writes none.
+    Caller,
+}
+
+/// A refusal of a statement or a load that waited for its compute.
+#[derive(Debug)]
+pub struct RefusedAgain {
+    /// The answer.
+    pub answer: ApiError,
+    /// Why, as its audit record says it.
+    pub reason: &'static str,
+    /// The access checker's chain, when it has one.
+    pub chain: Option<Value>,
+}
+
+/// What a statement or a load was allowed by besides its owner's `RUN`, as its request had it. All of it can end while
+/// the compute starts ([`StatementAccess::still_rests`]). The default names nothing, as for an alert's query.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RestsOn {
+    /// The API token the request came with.
+    pub token: Option<CallerToken>,
+    /// The browser session the request came with.
+    pub session: Option<CallerSession>,
+    /// The agent's call that the statement answers.
+    pub agent: Option<AgentCall>,
+    /// The volume whose file a load reads.
+    pub volume: Option<Uuid>,
+}
+
+impl RestsOn {
+    /// Whether there is nothing to ask again.
+    #[must_use]
+    pub const fn is_nothing(&self) -> bool {
+        self.token.is_none()
+            && self.session.is_none()
+            && self.agent.is_none()
+            && self.volume.is_none()
+    }
+}
+
+/// The tool call of an agent that a statement answers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentCall {
+    /// The `jti` of the agent's token.
+    pub jti: String,
+    /// The client the token was given to.
+    pub client_id: String,
+    /// The tool's name.
+    pub tool: &'static str,
+}
+
 /// What the statement routes ask outside the compute manager: the decision function (identity's, a module crate
 /// this one never depends on), the catalog's name key, and the start gate's outside causes. `platformd` implements
 /// it; the tests over a fixed list.
@@ -196,6 +253,40 @@ pub trait StatementAccess: Send + Sync {
         compute_id: Uuid,
     ) -> BoxFuture<'a, Result<(), ApiError>>;
 
+    /// The `RUN` of a row's owner on the compute, and whether its statements may write, as they are now: for a statement
+    /// that waited for its compute after [`Self::run`] allowed it. With [`RefusalRecord::Decision`] a refusal,
+    /// [`RunDecision::Hidden`] too, has been recorded as [`Self::run`] records a denied one; when it cannot be, the
+    /// answer is an `unavailable` error.
+    fn run_again<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>>;
+
+    /// Whether what the request was allowed by besides `RUN` still holds, for a statement or a load that waited for its
+    /// compute: `None` when it does, else the refusal to answer. With [`RefusalRecord::Decision`] the refusal has been
+    /// recorded; when it cannot be, the answer is an `unavailable` error.
+    fn still_rests<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+        rests: &'a RestsOn,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>>;
+
+    /// Records a refusal that was decided already, with its `reason` and `chain`, whatever holds by now: of an agent's
+    /// call that [`Self::run_again`] or [`Self::still_rests`] answered with [`RefusalRecord::Caller`], when the caller
+    /// did not come to record it, and of an append whose owner may run but not write any more. The record names the
+    /// compute, so it is not for a load's volume.
+    fn record_refusal<'a>(
+        &'a self,
+        owner: &'a Owner,
+        compute_id: Uuid,
+        reason: &'static str,
+        chain: Option<&'a Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>>;
+
     /// The start gate's outside causes for the organization: the admin run state, the
     /// certificate, the operations workspace.
     fn outside(&self, org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>>;
@@ -218,6 +309,8 @@ pub struct StatementApi {
     pub row_poll: Duration,
     /// The messages of the statements the engine refused; shared by the clones.
     refusals: Arc<refusals::Refusals>,
+    /// Which task takes a pending row to its submit; shared by the clones.
+    turns: Arc<turns::Turns>,
     /// The install's bounds and waits of the queue of starts; the defaults unless the mount sets them.
     pub admission: Admission,
     /// Counts the starts the full queue refused; its own registry unless the mount sets `serve`'s.
@@ -252,6 +345,7 @@ impl StatementApi {
             start_poll: START_POLL,
             row_poll: ROW_POLL,
             refusals: Arc::default(),
+            turns: Arc::default(),
             admission: Admission::default(),
             metrics: Arc::default(),
         }
@@ -615,10 +709,11 @@ mod tests {
         assert_eq!(
             fixed_message(READ_ONLY, None),
             "This statement ran in a session that only reads tables by name. Reading a file path, writing, creating \
-             or dropping objects, SET and temporary views are refused. Writing needs the role operator or admin in \
-             the workspace, the scope write when a token is used, and a compute whose engine takes writes: restart a \
-             compute that was started before the last upgrade. Each statement runs in a session of its own, so a \
-             setting or a temporary view would not last to the next statement. If the request had a \
+             or dropping objects, SET and temporary views are refused. Writing needs a request without `read_only`, \
+             the role operator or admin in the workspace, the scope write when a token is used, and a compute whose \
+             engine takes writes: restart a compute that was started before the last upgrade. Each statement runs in \
+             a session of its own, so a setting or a temporary view would not last to the next statement. If the \
+             request had a \
              `catalog` or a `schema`, that may be the cause. The compute's engine version takes no `catalog` or \
              `schema` with a statement. Leave both out, and name each table in full: catalog.schema.table."
         );

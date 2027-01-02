@@ -11,14 +11,14 @@ use krishiv_platform_api::HttpError;
 use krishiv_platform_api::alert_statement::{
     AlertStatement, AlertStatementFuture, AlertStatements, Progress,
 };
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, rights_session};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, StatementId};
 use uuid::Uuid;
 
-use super::StatementApi;
 use super::read::{Cancels, cancel_row, follow, live_row, not_succeeded, place, release};
 use super::run::{RunText, go_on};
+use super::{RestsOn, StatementApi};
 use crate::home::DEFAULT_COMPUTE;
 use crate::statements::{self, EXPIRED, NewStatement, Origin, Owner, StatementState};
 
@@ -41,7 +41,7 @@ impl StatementApi {
             id: s.id.as_uuid(),
             origin: Origin::Alert,
             compute_id: s.compute,
-            session_id: Uuid::now_v7(),
+            session_id: rights_session::new_in(tx, s.org_id, s.workspace_id, s.principal).await?,
             operation_id: Uuid::now_v7(),
             idempotency_key: Uuid::new_v4().to_string(),
             request_hash: [0; 32],
@@ -69,6 +69,10 @@ impl StatementApi {
             schema: None,
             parameters: s.statement.parameters,
             may_write: false,
+            only_running: false,
+            // Its owner's rights alone: no request asked for it.
+            rests: RestsOn::default(),
+            turn: None,
         };
         go_on(self, &owner, outside, &row, run, self.clock.now()).await
     }

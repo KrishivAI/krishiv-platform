@@ -7,7 +7,10 @@
 //! connection's, [`CredentialResolver`] and [`LocationResolver`] the other two's): roles, grants, teams and
 //! ownership count. So is the kind `object` of the grants routes ([`BODY_OBJECT`]): `USE` on the workspace here,
 //! and the handler decides `MANAGE` on the object the body names, so an owner may share an object without being an
-//! admin of the workspace. Every other kind keeps [`RoleCheck`]'s answer, the kind `workspace` too:
+//! admin of the workspace. Making an object directly in the workspace (`create` on a kind of [`created_in_workspace`])
+//! is decided there too, as `CREATE <kind>` on the workspace: by a role or by a grant, to the caller or to a team of it.
+//! It takes `USE` on the workspace by [`RoleCheck`] first, so a grant alone admits nobody from outside the workspace.
+//! Everything else keeps [`RoleCheck`]'s answer, the kind `workspace` too:
 //! [`DecisionCheck`] would also decide that one, and there an organization admin outside the workspace holds `USE`,
 //! which [`RoleCheck`] refuses (`403`).
 //!
@@ -30,7 +33,7 @@ use std::time::Duration;
 
 use krishiv_platform_access::cache::Cache;
 use krishiv_platform_access::check::{
-    BODY_OBJECT, DecisionCheck, Resolve, ResolveFuture, workspace_node,
+    BODY_OBJECT, DecisionCheck, Resolve, ResolveFuture, created_in_workspace, workspace_node,
 };
 use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::decision::{Kind, Node, folder_nodes};
@@ -63,6 +66,9 @@ const CREDENTIAL: &str = "storage_credential";
 /// The routes' kind of an external location.
 const LOCATION: &str = "external_location";
 
+/// The routes' kind of a workspace.
+const WORKSPACE: &str = "workspace";
+
 /// The access check of the public router (see the module documentation).
 #[derive(Debug)]
 pub struct PublicCheck {
@@ -94,6 +100,12 @@ pub fn volume_check(store: &Store) -> DecisionCheck {
     DecisionCheck::new(store.clone(), cache).with(VOLUME, Arc::new(VolumeResolver))
 }
 
+/// Whether `verb` on `resource_kind` makes an object directly in the workspace, which `CREATE <kind>` there gives. An
+/// alert is not one of them: only an admin makes one, whatever the grants say.
+fn makes(verb: &str, resource_kind: &str) -> bool {
+    verb == "create" && created_in_workspace(resource_kind).is_some_and(|kind| kind != Kind::Alert)
+}
+
 impl AccessCheck for PublicCheck {
     fn check<'a>(
         &'a self,
@@ -104,6 +116,16 @@ impl AccessCheck for PublicCheck {
         params: &'a [(String, String)],
     ) -> CheckFuture<'a> {
         if resource_kind != VOLUME {
+            if makes(verb, resource_kind) {
+                return Box::pin(async move {
+                    self.roles
+                        .check(caller, "use", WORKSPACE, entry, params)
+                        .await?;
+                    self.objects
+                        .check(caller, verb, resource_kind, entry, params)
+                        .await
+                });
+            }
             return if [CONNECTION, CREDENTIAL, LOCATION, BODY_OBJECT].contains(&resource_kind) {
                 self.objects
                     .check(caller, verb, resource_kind, entry, params)
@@ -156,6 +178,15 @@ impl HoldsCheck for PublicCheck {
         resource_kind: &'static str,
         params: &'a [(String, String)],
     ) -> HoldsFuture<'a> {
+        if makes(verb, resource_kind) {
+            return Box::pin(async move {
+                Ok(self.roles.holds(caller, "use", WORKSPACE, params).await?
+                    && self
+                        .objects
+                        .holds(caller, verb, resource_kind, params)
+                        .await?)
+            });
+        }
         if resource_kind == VOLUME {
             self.objects.holds(caller, verb, resource_kind, params)
         } else {

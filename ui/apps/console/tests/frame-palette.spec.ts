@@ -56,13 +56,13 @@ test.describe("palette", () => {
     const top = await page.getByRole("banner").boundingBox();
     const said = await main.getByRole("heading", NOT_LOADED).boundingBox();
     expect(said?.y ?? 0).toBeGreaterThanOrEqual((top?.y ?? 0) + (top?.height ?? Infinity));
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
     expect(chunks.refused).toBeGreaterThan(0);
     chunks.failing = false;
     await main.getByRole("button", { name: "Reload" }).click();
     await expect(main.getByRole("heading", NOT_LOADED)).toHaveCount(0);
     // The page is back: before that, nothing listens for the key.
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
     await page.keyboard.press("Control+k");
     const palette = page.getByRole("dialog", { name: "Search and commands" });
     await expect(palette.getByRole("combobox")).toBeFocused();
@@ -71,10 +71,12 @@ test.describe("palette", () => {
   test("its code does not load: the message goes with the next page", async ({ page }) => {
     const chunks = await refuseNewChunks(page);
     const stubs = await stubApi(page);
-    await page.goto("/w/acme/queries");
+    await page.goto("/w/acme/activity");
     await stubs.settled();
+    // The list is a part of its own: all of the next page's code is here.
+    await expect(page.getByRole("main").getByRole("listitem").first()).toBeVisible();
     await page.goto("/w/acme");
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
     chunks.failing = true;
     await page.keyboard.press("Control+k");
     await expect(page.getByRole("heading", NOT_LOADED)).toBeVisible();
@@ -197,7 +199,7 @@ test.describe("what the palette lists in a workspace", () => {
     await page.keyboard.press("Escape");
     await expect(palette).toBeHidden();
     await page.goBack();
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText(/^Good (morning|afternoon|evening), Asha$/);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Home");
     chunks.failing = true;
     await page.keyboard.press("Control+k");
     await expect.poll(() => chunks.refused).toBeGreaterThan(0);

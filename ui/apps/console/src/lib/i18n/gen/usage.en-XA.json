@@ -37,6 +37,14 @@
   "percentUsed": "[{n} pérçéñt üšéd ·····]",
   "costLine": "[Çöšt {n}, át tödáý'š rátéš ·········]",
   "costHelp": "[Îñ thé šmálléšt üñît öf ýöür öpérátör'š çürréñçý. ··················]",
+  "expected": "[Éxpéçtéd çöšt thîš möñth: áböüt {amount} ··············]",
+  "expectedTopic": "[Éxpéçtéd çöšt ····]",
+  "expectedHow": {
+    "one": "[Thé çöšt šö fár, áñd thé çöšt öf thé lášt füll dáý för éáçh dáý léft, át thé rátéš šét ñöw. ···································]",
+    "other": "[Thé çöšt šö fár, áñd thé médîáñ dáîlý çöšt öf thé lášt {count} dáýš för éáçh dáý léft, át thé rátéš šét ñöw. Å dáý wîthöüt üšé çöüñtš áš 0. ······················································]"
+  },
+  "costsMissing": "[Thé çöšt áñd thé éxpéçtéd çöšt áré ñöt kñöwñ, béçáüšé théšé šîzéš hávé ñö ráté: {sizes}. ··································]",
+  "expectedNoRate": "[Thé éxpéçtéd çöšt îš ñöt kñöwñ, béçáüšé théšé šîzéš hávé ñö ráté: {sizes}. ····························]",
   "ownOnly": "[Öñlý ýöür öwñ üšé ·····]",
   "usedBy": "[Üšéd bý ·]",
   "byPerson": "[péršöñ ·]",
@@ -60,7 +68,7 @@
   "notMeteredLine": "[Ñöt météréd, šö îñ ñö tötál héré: {names}. ···············]",
   "reportedLine": "[Répörtéd bý çömpütéš thát áré ñöt rüñ héré, šö ñöt çhéçkéd áñd îñ ñö tötál: {names}. ································]",
   "coresMissing": "[Šömé çöré höürš áré mîššîñg, béçáüšé thé çöréš öf théšé šîzéš áré ñöt kñöwñ: {sizes}. ································]",
-  "costMissing": "[Šömé çöšt îš mîššîñg, béçáüšé théšé šîzéš hávé ñö ráté: {sizes}. ························]",
+  "costMissing": "[Thé çöšt îš ñöt kñöwñ, béçáüšé théšé šîzéš hávé ñö ráté: {sizes}. ························]",
   "truncated": "[Öñlý {shown} röwš áré lîštéd, áñd ñöt álwáýš thé lárgéšt. Thé tötál çöüñtš áll. ······························]",
   "jobHours": "[Höürš áré kñöwñ bý jöb för théšé kîñdš öf tášk öñlý: {kinds}. ·······················]",
   "jobNoHours": "[Höürš áré ñöt méášüréd bý jöb ýét. ············]",

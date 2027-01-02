@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // External Postgres databases: connections, their test, and a registered database as a catalog
-// whose schemas and tables the database lists live through a compute. Shapes marked "not yet in openapi.json" in
-// api/openapi.stub.json are the console's proposal until the server routes them. The console holds no password: a
-// connection names a secret.
+// whose schemas and tables the database lists live. Shapes marked "not yet in openapi.json" in api/openapi.stub.json
+// are the console's proposal until the server routes them. The console holds no password: a connection names a secret.
 import { api, ApiError, body } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import { catalogKeys as keys } from "./keys.ts";
@@ -61,17 +60,14 @@ const ENDED: readonly string[] = ["succeeded", "failed", "cancelled"];
 /** A test has two minutes on the compute; six waits of 25 seconds cover it and the way there. */
 const WAITS = 6;
 
-/**
- * Starts a connection's test (or joins the one running) and waits for its end. Undefined when it has not ended
- * after the time a test has; `signal` stops the waiting, not the test.
- */
-export async function testConnection(
+/** Waits for an operation's end. Undefined when it has not ended in that time; `signal` stops the waiting, not it. */
+export async function untilEnded(
   ws: string,
-  con: string,
+  started: Operation,
   signal: AbortSignal,
   pauseMs = 1000,
 ): Promise<Operation | undefined> {
-  let op = body(await api.POST("/api/v1/w/{ws}/connections/{con}:test", { params: { path: { ws, con } }, signal }));
+  let op = started;
   for (let i = 0; i < WAITS && !ENDED.includes(op.state); i++) {
     // A server that answers before the wait is over is not asked again at once.
     if (i > 0) await new Promise((r) => setTimeout(r, pauseMs));
@@ -84,6 +80,20 @@ export async function testConnection(
     );
   }
   return ENDED.includes(op.state) ? op : undefined;
+}
+
+/**
+ * Starts a connection's test (or joins the one running) and waits for its end. Undefined when it has not ended
+ * after the time a test has; `signal` stops the waiting, not the test.
+ */
+export async function testConnection(
+  ws: string,
+  con: string,
+  signal: AbortSignal,
+  pauseMs = 1000,
+): Promise<Operation | undefined> {
+  const op = body(await api.POST("/api/v1/w/{ws}/connections/{con}:test", { params: { path: { ws, con } }, signal }));
+  return untilEnded(ws, op, signal, pauseMs);
 }
 
 /** A registered database's schemas. The database gives them no id: the name, unique in a catalog, stands in for it. */
@@ -125,8 +135,8 @@ export const foreignTableQuery = (ws: string, cat: string, sch: string, tbl: str
     ),
 });
 
-/** No compute took the listing, or the one that did has not answered: the person can start one. */
-export const needsCompute = (error: unknown): boolean => error instanceof ApiError && error.code === "not_ready";
+/** No process that reads outside databases took the listing: nothing about the database is known. */
+export const noReader = (error: unknown): boolean => error instanceof ApiError && error.code === "not_ready";
 
 /** The schema names typed with commas between them, each once. */
 export const schemaNames = (text: string): string[] => [

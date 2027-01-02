@@ -257,6 +257,10 @@ pub struct NotebookPresence {
 pub enum NotebookFileVerb {
     /// Read the notebook as it is saved.
     Read,
+    /// Save the notebook: one upload, then `notebook-files:commit`. Needs an `edit` ticket of the person editing.
+    Write,
+    /// Ask which version the notebook is and where, after its bytes were read: no URL, and no download recorded.
+    Check,
 }
 
 /// `POST /internal/v1/notebook-files:authorize`.
@@ -268,6 +272,73 @@ pub struct AuthorizeNotebookFile {
     pub verb: NotebookFileVerb,
     /// The person's ticket for the notebook, as the relay was given it.
     pub ticket: String,
+    /// With `write`: the version token of the notebook the save changes.
+    #[serde(default)]
+    pub base_version: Option<String>,
+    /// With `write`: the bytes to be uploaded.
+    #[serde(default)]
+    pub size: Option<u64>,
+    /// With `write`: the SHA-256 of those bytes, in base64.
+    #[serde(default)]
+    pub checksum_sha256: Option<String>,
+}
+
+/// What `notebook-files:authorize` answers: by the verb asked.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+#[serde(untagged)]
+pub enum NotebookFileAnswer {
+    /// For `read`.
+    Read(NotebookFileRead),
+    /// For `write`.
+    Write(NotebookFileWrite),
+}
+
+/// Where a save's bytes are uploaded.
+#[derive(Clone, Serialize, ToSchema)]
+pub struct NotebookFileWrite {
+    /// `PUT` the bytes to it with no credentials, once. Anyone who has it can use it.
+    pub url: String,
+    /// The headers the `PUT` must carry, as name and value.
+    pub headers: Vec<(String, String)>,
+    /// Names this save to `notebook-files:commit`.
+    pub handle_id: String,
+}
+
+/// The URL is a credential, so it is never printed.
+impl std::fmt::Debug for NotebookFileWrite {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NotebookFileWrite")
+            .field("handle_id", &self.handle_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// `POST /internal/v1/notebook-files:commit`.
+#[derive(Clone, Deserialize, ToSchema)]
+pub struct CommitNotebookFile {
+    /// The notebook's file.
+    pub file_id: String,
+    /// The `handle_id` of the save.
+    pub handle_id: String,
+    /// The person's `edit` ticket for the notebook.
+    pub ticket: String,
+}
+
+/// The ticket is a credential, so it is never printed.
+impl std::fmt::Debug for CommitNotebookFile {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CommitNotebookFile")
+            .field("file_id", &self.file_id)
+            .field("handle_id", &self.handle_id)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The saved notebook's new version.
+#[derive(Debug, Clone, Serialize, ToSchema)]
+pub struct NotebookFileCommitted {
+    /// The token the next save names as its base.
+    pub version: String,
 }
 
 /// The ticket is a credential, so it is never printed.
@@ -284,7 +355,36 @@ impl std::fmt::Debug for AuthorizeNotebookFile {
 #[derive(Clone, Serialize, ToSchema)]
 pub struct NotebookFileRead {
     /// `GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.
-    pub url: String,
+    /// Absent for `check`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The `ETag` the object at `url` has, when the catalog records one: bytes with another are not this version's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
+    /// The volume's full name, `<catalog>.<schema>.<volume>`.
+    pub volume: String,
+    /// The volume's id.
+    pub volume_id: String,
+    /// The path in the volume.
+    pub path: String,
+    /// The version's size in bytes.
+    pub size: u64,
+    /// The version's token: what a save names as its base.
+    pub version: String,
+    /// When the version was written (RFC 3339).
+    pub modified_at: String,
+    /// Who wrote the version, when the catalog knows the person and their name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified_by: Option<NotebookWriter>,
+}
+
+/// The person who wrote a notebook's version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct NotebookWriter {
+    /// The person's id.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
 }
 
 /// The URL is a credential, so it is never printed.

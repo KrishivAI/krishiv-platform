@@ -4,6 +4,8 @@
 
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::LoadStep;
+use krishiv_platform_store::rights_session;
+use uuid::Uuid;
 
 /// The groups the calls of a statement that only reads act with. The engine binds a session to them, so they never change in a
 /// row's life: they follow the row's mode ([`groups`]), not the person's teams. The member's configuration (`platformd` writes it)
@@ -23,6 +25,23 @@ pub const fn groups(mode: SessionMode) -> &'static [&'static str] {
     }
 }
 
+/// What the name of a session's rights group starts with.
+pub const RIGHTS_GROUP: &str = "krishiv-platform-rights-";
+
+/// The rights group of session `session`, from the mark in its id ([`rights_session`]). It gives nothing: the member's
+/// configuration does not name it. It keeps what the engine kept for the principal under other rights from this
+/// session. `None` for a session from before the marks, which goes on with the groups it was opened with.
+#[must_use]
+pub fn rights_group(session: Uuid) -> Option<String> {
+    rights_session::mark(session).map(|mark| format!("{RIGHTS_GROUP}{mark}"))
+}
+
+/// Every group session `session` of `mode` acts with: those of [`groups`], then its `rights` group.
+#[must_use]
+pub fn session_groups(mode: SessionMode, rights: Option<&str>) -> Vec<&str> {
+    groups(mode).iter().copied().chain(rights).collect()
+}
+
 /// The class of a statement the engine says failed and whose error it no longer has.
 pub const ERROR_LOST: &str = "KRISHIV_STATEMENT_ERROR_LOST";
 /// The engine's class of an operation that a cancel ended.
@@ -34,10 +53,10 @@ pub const READ_ONLY: &str = "KRISHIV_STATEMENT_READ_ONLY";
 
 /// What a [`READ_ONLY`] refusal says.
 pub const READ_ONLY_MESSAGE: &str = "This statement ran in a session that only reads tables by name. Reading a file \
-     path, writing, creating or dropping objects, SET and temporary views are refused. Writing needs the role operator \
-     or admin in the workspace, the scope write when a token is used, and a compute whose engine takes writes: restart \
-     a compute that was started before the last upgrade. Each statement runs in a session of its own, so a setting or \
-     a temporary view would not last to the next statement.";
+     path, writing, creating or dropping objects, SET and temporary views are refused. Writing needs a request \
+     without `read_only`, the role operator or admin in the workspace, the scope write when a token is used, and a \
+     compute whose engine takes writes: restart a compute that was started before the last upgrade. Each statement \
+     runs in a session of its own, so a setting or a temporary view would not last to the next statement.";
 
 /// The class of a statement refused because its session, which may write, names every table (the engine's
 /// `KRISHIV_SESSION_MODE_NOT_ALLOWED`, whose text names the engine's header).

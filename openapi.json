@@ -121,7 +121,7 @@
             "type": "string"
           },
           "object": {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "type": "string"
           },
           "verbs": {
@@ -1553,6 +1553,13 @@
               "null"
             ]
           },
+          "compute_name": {
+            "description": "That compute's name now, a deleted one's too; null when there is none or the reader is not an admin.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "details": {
             "description": "Other facts, by name."
           },
@@ -1692,7 +1699,7 @@
             "type": "string"
           },
           "name": {
-            "description": "Its name at the time, when the record holds it.",
+            "description": "Its name at the time, when the record holds it; else, for an admin, the compute's name now, even if deleted.",
             "type": [
               "string",
               "null"
@@ -1708,7 +1715,7 @@
         "description": "Who acted, or for whom.",
         "properties": {
           "id": {
-            "description": "Its id (`usr_` or `sp_`).",
+            "description": "Its id (`usr_`, `sp_`, or `mcpc_` for a connected program).",
             "type": "string"
           },
           "kind": {
@@ -3255,7 +3262,7 @@
       },
       "CatalogCreate": {
         "additionalProperties": false,
-        "description": "`POST /catalogs` body: a new managed catalog of the workspace, its tables under the workspace's managed root.",
+        "description": "`POST /catalogs` body: a new catalog of the workspace, a managed one unless `kind` says otherwise.",
         "properties": {
           "comment": {
             "description": "Its comment, 4,000 characters at most.",
@@ -3264,9 +3271,31 @@
               "null"
             ]
           },
+          "connection": {
+            "description": "A foreign catalog's connection (`con_…`), which it needs and no other kind takes.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/NewCatalogKind",
+            "description": "What it is."
+          },
           "name": {
             "description": "Its name, by the rules of a catalog's name.",
             "type": "string"
+          },
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ForeignOptions",
+                "description": "A foreign catalog's options, which it needs and no other kind takes."
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -3279,6 +3308,13 @@
         "properties": {
           "comment": {
             "description": "The comment, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "connection": {
+            "description": "A foreign catalog's connection (`con_…`); `null` for every other kind.",
             "type": [
               "string",
               "null"
@@ -3300,9 +3336,27 @@
             "description": "Its name as created (the case kept).",
             "type": "string"
           },
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ForeignOptions",
+                "description": "What a foreign catalog shows and how it reads; `null` for every other kind."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "owner": {
             "description": "Its owner's principal id.",
             "type": "string"
+          },
+          "refreshed_at": {
+            "description": "When a foreign catalog was last refreshed; `null` when it never was, and for every other kind.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "version": {
             "description": "The row's version (`ETag`, TA4.5).",
@@ -3317,6 +3371,48 @@
           "owner",
           "created_at",
           "version"
+        ],
+        "type": "object"
+      },
+      "CatalogPatch": {
+        "additionalProperties": false,
+        "description": "`PATCH /catalogs/{cat}` body: a JSON merge patch; a field left out is unchanged. Takes `If-Match`.",
+        "properties": {
+          "comment": {
+            "description": "The new comment; `null` removes it; left out, it stays.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "options": {
+            "$ref": "#/components/schemas/ForeignPatch",
+            "description": "A foreign catalog's options; no other kind has them."
+          }
+        },
+        "type": "object"
+      },
+      "CatalogRefresh": {
+        "description": "`POST /catalogs/{cat}:refresh` answer.",
+        "properties": {
+          "generation": {
+            "description": "The number of the catalog's listing. The next look at its schemas or tables reads the database again.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "refreshed": {
+            "description": "`false` when the last refresh is under 10 seconds old, and nothing changed.",
+            "type": "boolean"
+          },
+          "refreshed_at": {
+            "description": "When it was last refreshed.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "generation",
+          "refreshed_at",
+          "refreshed"
         ],
         "type": "object"
       },
@@ -5110,6 +5206,87 @@
         ],
         "type": "object"
       },
+      "ComputeQuery": {
+        "description": "A query running or queued on a compute.",
+        "properties": {
+          "id": {
+            "description": "The engine's id of it, unique within its session.",
+            "type": "string"
+          },
+          "principal": {
+            "$ref": "#/components/schemas/SessionPrincipal",
+            "description": "Who it runs as."
+          },
+          "session_id": {
+            "description": "The engine session it is in.",
+            "type": "string"
+          },
+          "started_at": {
+            "description": "When it started to run; absent while it waits.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "state": {
+            "description": "`queued` or `running`.",
+            "type": "string"
+          },
+          "statement_class": {
+            "description": "`READ`, `WRITE`, `DDL`, `SESSION` or `ADMIN`; absent while the engine has not classified it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "submitted_at": {
+            "description": "When it was submitted.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "text": {
+            "description": "Its text, which the engine may have cut, with every literal as `?`; absent when the engine has none. A text\nwhose literals cannot be told apart, or that takes a value without quotes (`SET key=value`), is `?` as a whole.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "session_id",
+          "principal",
+          "state"
+        ],
+        "type": "object"
+      },
+      "ComputeQueryList": {
+        "description": "A page of a compute's running and queued queries, the oldest first.",
+        "properties": {
+          "items": {
+            "description": "The queries.",
+            "items": {
+              "$ref": "#/components/schemas/ComputeQuery"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "description": "The next page's token; absent on the last page.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "type": "object"
+      },
       "ComputeResize": {
         "additionalProperties": false,
         "description": "The body of `:resize`.",
@@ -5638,6 +5815,44 @@
             ]
           }
         },
+        "type": "object"
+      },
+      "ConnectionSession": {
+        "description": "Some sessions of a connection that are in use, or were a moment ago.",
+        "properties": {
+          "compute": {
+            "description": "The compute that has them; `null` for the platform's own.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "granted_at": {
+            "description": "When they were given out.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "id": {
+            "description": "Tells it from the others.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "What they are for: `check` (a test of the connection) or `listing` (the schemas and tables of a catalog).",
+            "type": "string"
+          },
+          "slots": {
+            "description": "How many of the connection's sessions they count for.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "kind",
+          "slots",
+          "granted_at"
+        ],
         "type": "object"
       },
       "Connector": {
@@ -8161,7 +8376,7 @@
         "description": "`POST /api/v1/w/{ws}/access:explain`.",
         "properties": {
           "object": {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "type": "string"
           },
           "principal": {
@@ -8840,6 +9055,229 @@
         ],
         "type": "object"
       },
+      "ForeignColumn": {
+        "description": "One column of a [`ForeignTableDetail`].",
+        "properties": {
+          "comment": {
+            "description": "The comment in the database, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "key_position": {
+            "description": "Its place in the primary key, from 1; `null` for a column that is not in it.",
+            "format": "int32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "Its name in the database.",
+            "type": "string"
+          },
+          "nullable": {
+            "description": "Whether it may hold `NULL`.",
+            "type": "boolean"
+          },
+          "type": {
+            "description": "Its type as the database writes it (`numeric(10,2)`, `timestamp with time zone`).",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "type",
+          "nullable"
+        ],
+        "type": "object"
+      },
+      "ForeignOptions": {
+        "additionalProperties": false,
+        "description": "What a foreign catalog shows and how it reads, as `POST /catalogs` takes it, the catalog's row stores it and the\nanswers show it.",
+        "properties": {
+          "database": {
+            "description": "The database, on the connection's server. It cannot change later.",
+            "type": "string"
+          },
+          "schemas": {
+            "description": "The schemas it shows, by their names in the database; left out or `null`, all of them.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settings": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "The connection's `read.*` options that this catalog makes stricter, as text.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "required": [
+          "database"
+        ],
+        "type": "object"
+      },
+      "ForeignPatch": {
+        "additionalProperties": false,
+        "description": "A change of a foreign catalog's options. Its database and its connection never change.",
+        "properties": {
+          "schemas": {
+            "description": "The schemas it shows from now on; `null` shows all of them; left out, they stay.",
+            "items": {
+              "type": "string"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "settings": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "The `read.*` options to set; one that is `null` goes back to the connection's; one left out stays.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": "object"
+          }
+        },
+        "type": "object"
+      },
+      "ForeignTable": {
+        "description": "One table or view of a foreign catalog, as its database has it now.",
+        "properties": {
+          "comment": {
+            "description": "The comment in the database, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "estimated_rows": {
+            "description": "The database's own estimate; `null` for a table it never analyzed.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "has_primary_key": {
+            "description": "Whether it has a primary key.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "It has no id: this is its name in the database, as a foreign catalog's schema has it.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ListedKind",
+            "description": "What it is in the database."
+          },
+          "name": {
+            "description": "Its name in the database, which is also its `{tbl}` in a path, percent-encoded.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "has_primary_key"
+        ],
+        "type": "object"
+      },
+      "ForeignTableDetail": {
+        "description": "`GET /catalogs/{cat}/schemas/{sch}/tables/{tbl}` answer.",
+        "properties": {
+          "columns": {
+            "description": "The columns that the connection's user may read, in the table's order. Absent for a caller without `READ` on\nthe table.",
+            "items": {
+              "$ref": "#/components/schemas/ForeignColumn"
+            },
+            "type": "array"
+          },
+          "comment": {
+            "description": "The comment in the database, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "estimated_rows": {
+            "description": "The database's own estimate; `null` for a table it never analyzed.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "has_primary_key": {
+            "description": "Whether it has a primary key.",
+            "type": "boolean"
+          },
+          "id": {
+            "description": "It has no id: this is its name in the database, as a foreign catalog's schema has it.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ListedKind",
+            "description": "What it is in the database."
+          },
+          "name": {
+            "description": "Its name in the database.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "has_primary_key"
+        ],
+        "type": "object"
+      },
+      "ForeignTableList": {
+        "description": "`GET /catalogs/{cat}/schemas/{sch}/tables` answer: tables of one schema of a foreign catalog, by name.",
+        "properties": {
+          "items": {
+            "description": "The tables and views of this page.",
+            "items": {
+              "$ref": "#/components/schemas/ForeignTable"
+            },
+            "type": "array"
+          },
+          "next_page_token": {
+            "$ref": "#/components/schemas/PageToken",
+            "description": "The token for the next page; absent on the last."
+          },
+          "truncated": {
+            "description": "The schema holds more than the platform lists, and some tables are left out of every page. A grant and a query\nstill take their names. Told only to a caller who sees every table of the schema.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "truncated"
+        ],
+        "type": "object"
+      },
       "GitChange": {
         "description": "A file that differs from the last commit.",
         "properties": {
@@ -9204,7 +9642,7 @@
             "type": "string"
           },
           "object": {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "type": "string"
           },
           "verbs": {
@@ -9924,6 +10362,17 @@
           "id": {
             "description": "`job_…`.",
             "type": "string"
+          },
+          "last_ended_run": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/RunBrief",
+                "description": "Its run that ended last, a skipped one apart: the one the filters `failing` and `last_result` judge it by. It may\nbe older than `recent_runs`; null before a run ended."
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "managed_by": {
             "description": "`console`, or the project that manages it.",
@@ -10947,6 +11396,25 @@
           }
         ],
         "description": "A kernel of the workspace's list."
+      },
+      "ListedKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "table",
+              "partitioned",
+              "view",
+              "materialized_view",
+              "foreign"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a relation of the database is.",
+        "x-krishiv-open": true
       },
       "LoadColumn": {
         "additionalProperties": false,
@@ -12462,6 +12930,15 @@
         ],
         "type": "object"
       },
+      "NewCatalogKind": {
+        "description": "The kinds of catalog that can be made.",
+        "enum": [
+          "managed",
+          "foreign"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "NewCredential": {
         "allOf": [
           {
@@ -13851,6 +14328,45 @@
         ],
         "type": "string",
         "x-krishiv-open": true
+      },
+      "OrgGrantChange": {
+        "additionalProperties": false,
+        "description": "The body of `POST` (adds) and `DELETE` (removes) of `/org/grants`. An add that exists and a remove that does not\nare no change and write nothing.",
+        "properties": {
+          "expires_at": {
+            "description": "Not taken here: a grant on the organization has no end.",
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "grantee": {
+            "description": "The grantee's id.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "Not taken here: it goes with `CREATE`, which no object of the organization has.",
+            "type": "string"
+          },
+          "object": {
+            "description": "The object, `<kind>/<id>`: a team or a service principal, by its id only.",
+            "type": "string"
+          },
+          "verbs": {
+            "description": "The verbs to add or remove.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "object",
+          "grantee",
+          "verbs"
+        ],
+        "type": "object"
       },
       "OrgId": {
         "description": "A organization id.",
@@ -16055,6 +16571,98 @@
         ],
         "type": "object"
       },
+      "ProjectDrift": {
+        "description": "What differs in the workspace from what was last deployed to a target.",
+        "properties": {
+          "checked_at": {
+            "description": "When the workspace was read.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "deployment": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ProjectDeployment",
+                "description": "The deployment in force. Null before the first."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "items": {
+            "description": "The objects that differ, by address.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectDriftItem"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "checked_at",
+          "items"
+        ],
+        "type": "object"
+      },
+      "ProjectDriftField": {
+        "description": "A field that differs.",
+        "properties": {
+          "deployed": {
+            "description": "The value as last deployed. Null when it was not set; a field that is null on one side and absent on the other\nis not listed."
+          },
+          "hidden": {
+            "description": "Whether the values are left out: both are null then. True for every field of a secret, and wherever either\nvalue, the field's name or a name inside a value is one a plan would refuse as a secret.",
+            "type": "boolean"
+          },
+          "name": {
+            "description": "Its name. Where the name itself looks like a secret, a fixed text that several fields of an object can have.",
+            "type": "string"
+          },
+          "now": {
+            "description": "The value now. Null when it is not set."
+          }
+        },
+        "required": [
+          "name",
+          "hidden",
+          "deployed",
+          "now"
+        ],
+        "type": "object"
+      },
+      "ProjectDriftItem": {
+        "description": "An object that was changed outside the project since it was last deployed.",
+        "properties": {
+          "address": {
+            "description": "Its address in the project, `kind/name`.",
+            "type": "string"
+          },
+          "change": {
+            "description": "`edited`: fields differ. `deleted`: the object is gone.",
+            "type": "string"
+          },
+          "fields": {
+            "description": "The fields that differ. Empty when the object is gone.",
+            "items": {
+              "$ref": "#/components/schemas/ProjectDriftField"
+            },
+            "type": "array"
+          },
+          "object_id": {
+            "description": "The object's id, or null when it is gone.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "address",
+          "change",
+          "fields"
+        ],
+        "type": "object"
+      },
       "ProjectPlan": {
         "description": "A plan, as `deployments:plan` answers it.",
         "properties": {
@@ -17872,6 +18480,44 @@
         ],
         "type": "object"
       },
+      "RotateConnection": {
+        "additionalProperties": false,
+        "description": "The new password.",
+        "properties": {
+          "value": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The new password, at most 64 KiB. It must be the user's password in the database already, or the rotation\nfails."
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "type": "object"
+      },
+      "RotationStarted": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Operation",
+            "description": "The rotation's operation."
+          },
+          {
+            "properties": {
+              "shared_with": {
+                "description": "The other connections with the same secret that the caller manages, by name, at most 20 of them. They get the\nnew password too, and it is not tested for them. Connections that the caller does not manage may have the secret\nas well; the answer does not say so.",
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            },
+            "required": [
+              "shared_with"
+            ],
+            "type": "object"
+          }
+        ],
+        "description": "A rotation that began."
+      },
       "RuleCoverage": {
         "description": "How many failures the rules explained, by week.",
         "properties": {
@@ -18049,8 +18695,15 @@
         "type": "object"
       },
       "RunBrief": {
-        "description": "A run in [`Job::recent_runs`].",
+        "description": "A run in [`Job::recent_runs`] and [`Job::last_ended_run`].",
         "properties": {
+          "ended_at": {
+            "description": "When it ended.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "id": {
             "description": "`run_…`.",
             "type": "string"
@@ -18075,6 +18728,10 @@
         "additionalProperties": false,
         "description": "`POST /dashboards/{dashboard}:run`: one statement a panel, each run as the caller.",
         "properties": {
+          "only_running": {
+            "description": "Only while the compute runs: a stopped compute is not started, and each panel says that it did not run.",
+            "type": "boolean"
+          },
           "panels": {
             "description": "Only these panels, by `id`; every panel when absent.",
             "items": {
@@ -18101,6 +18758,15 @@
               "type": "string"
             },
             "type": "object"
+          },
+          "version": {
+            "description": "Only this version of the dashboard: when another one is stored, nothing starts (`412`). The stored one,\nwhichever it is, when absent.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "type": "object"
@@ -18237,6 +18903,10 @@
               "string",
               "null"
             ]
+          },
+          "read_only": {
+            "description": "The statement may only read, whatever you may do: one that would change anything is refused and changes\nnothing.",
+            "type": "boolean"
           },
           "schema": {
             "description": "The session's current schema. Engine 0.3.2 refuses a statement with it, as with `catalog`.",
@@ -18705,11 +19375,11 @@
             "type": "string"
           },
           "id": {
-            "description": "The schema's id.",
+            "description": "The schema's id. A foreign catalog's schema has none, and this is its name in the database.",
             "type": "string"
           },
           "name": {
-            "description": "Its name as created.",
+            "description": "Its name as created. The owner, the time and the version of a foreign catalog's schema are its catalog's.",
             "type": "string"
           },
           "owner": {
@@ -18796,6 +19466,201 @@
       "Secret": {
         "format": "password",
         "type": "string"
+      },
+      "SecretCreate": {
+        "additionalProperties": false,
+        "description": "`POST /secrets` body: a new secret and its first value. The console and the CLI send it; SQL from a console\ncell is refused, as the value would sit in the query history.",
+        "properties": {
+          "comment": {
+            "description": "A comment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "host": {
+            "description": "A `git_credential`'s host (`example.com`, `example.com:8088`); required for that kind, refused for the other.\nNo scheme, user or path; an international name in its `xn--` form. It is kept in lower case, without port 443.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "description": "The kind; `generic` when left out.",
+            "enum": [
+              "generic",
+              "git_credential"
+            ],
+            "type": "string",
+            "x-krishiv-open": true
+          },
+          "name": {
+            "description": "Its name, one bare part.",
+            "type": "string"
+          },
+          "schema_id": {
+            "description": "The schema it goes in.",
+            "type": "string"
+          },
+          "value": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The value. Never in an answer, a log line or an audit record."
+          }
+        },
+        "required": [
+          "schema_id",
+          "name",
+          "value"
+        ],
+        "type": "object"
+      },
+      "SecretItem": {
+        "description": "`GET /secrets` item and the answer of the writes: a secret's facts, **never its value**.",
+        "properties": {
+          "comment": {
+            "description": "The comment, if any.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "description": "When it was created.",
+            "type": "string"
+          },
+          "current_version": {
+            "description": "The version of the value the resolve reads; older ones are deleted at the rotate.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "full_name": {
+            "description": "The dotted name, `catalog.schema.name`, quoted as the wire module says.",
+            "type": "string"
+          },
+          "host": {
+            "description": "A `git_credential`'s host, else `null`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "id": {
+            "description": "The secret's id, an object's.",
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SecretKind",
+            "description": "The kind."
+          },
+          "name": {
+            "description": "Its name as created.",
+            "type": "string"
+          },
+          "owner": {
+            "description": "Its owner's principal id.",
+            "type": "string"
+          },
+          "rotated_at": {
+            "description": "When the value was last replaced; `null` before the first `:rotate`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schema_id": {
+            "description": "The schema's id.",
+            "type": "string"
+          },
+          "updated_at": {
+            "description": "When it last changed.",
+            "type": "string"
+          },
+          "version": {
+            "description": "The row's version (`ETag`, TA4.5).",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "schema_id",
+          "name",
+          "full_name",
+          "kind",
+          "owner",
+          "current_version",
+          "created_at",
+          "updated_at",
+          "version"
+        ],
+        "type": "object"
+      },
+      "SecretKind": {
+        "anyOf": [
+          {
+            "enum": [
+              "generic",
+              "git_credential"
+            ],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "What a secret is for: the store's `secrets.secret_kind`.",
+        "x-krishiv-open": true
+      },
+      "SecretPatch": {
+        "additionalProperties": false,
+        "description": "`PATCH /secrets/{id}` body: a JSON merge patch of the comment only; takes `If-Match`. The kind and the host are\nnever changed here: read the body with [`SecretPatch::read`], which refuses them with\n[`SECRET_BINDING_FIXED`] before any other field.",
+        "properties": {
+          "comment": {
+            "description": "The new comment; `null` removes it; left out, it stays.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "SecretRotate": {
+        "additionalProperties": false,
+        "description": "`POST /secrets/{id}:rotate` body: a new value, and with it, only here, a new kind or host.",
+        "properties": {
+          "host": {
+            "description": "A new host, written as at the creation; left out, the current one when the kind stays `git_credential`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "oneOf": [
+              {
+                "description": "A new kind; left out, the current one.",
+                "enum": [
+                  "generic",
+                  "git_credential"
+                ],
+                "type": "string",
+                "x-krishiv-open": true
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "value": {
+            "$ref": "#/components/schemas/Secret",
+            "description": "The new value."
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "type": "object"
       },
       "SecurableKind": {
         "anyOf": [
@@ -20609,6 +21474,40 @@
           "id",
           "name"
         ],
+        "type": "object"
+      },
+      "TestConnection": {
+        "additionalProperties": false,
+        "description": "What to test in place of what is saved. Nothing of it is saved.",
+        "properties": {
+          "options": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ConnectionOptions",
+                "description": "The options to test with in place of the saved ones. `null` puts an option back to its default. This needs\n`MANAGE` on the connection."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "secret_refs": {
+            "additionalProperties": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "description": "The secrets to test with in place of the saved ones: the full name of a secret, on which the caller needs\n`READ`. This needs `MANAGE` on the connection.",
+            "propertyNames": {
+              "type": "string"
+            },
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "Theme": {
@@ -24308,18 +25207,6 @@
         "operationId": "change_my_password",
         "parameters": [
           {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
-          {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
             "name": "X-Krishiv-Csrf",
@@ -24529,18 +25416,6 @@
       "post": {
         "operationId": "add_totp_finish",
         "parameters": [
-          {
-            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
-            "in": "header",
-            "name": "Idempotency-Key",
-            "required": false,
-            "schema": {
-              "maxLength": 255,
-              "minLength": 1,
-              "pattern": "^[!-~]{1,255}$",
-              "type": "string"
-            }
-          },
           {
             "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
             "in": "header",
@@ -27717,7 +28592,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GrantChange"
+                "$ref": "#/components/schemas/OrgGrantChange"
               }
             }
           },
@@ -27766,7 +28641,7 @@
         "operationId": "list_org_grants",
         "parameters": [
           {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>`: a team or a service principal, by its id only.",
             "in": "query",
             "name": "object",
             "required": true,
@@ -27775,7 +28650,7 @@
             }
           },
           {
-            "description": "Only the rows of this principal's id (and of the teams it is in); the owner and warnings likewise.",
+            "description": "Only the rows of this principal's id (and of the teams it is in).",
             "in": "query",
             "name": "grantee",
             "required": false,
@@ -27859,7 +28734,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/GrantChange"
+                "$ref": "#/components/schemas/OrgGrantChange"
               }
             }
           },
@@ -36980,7 +37855,7 @@
             }
           },
           "400": {
-            "description": "The name or the comment is not one a catalog takes.",
+            "description": "A field is not one a catalog takes, or the connection is none the caller sees.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -36992,7 +37867,7 @@
             }
           },
           "403": {
-            "description": "The caller may not create a catalog in the workspace.",
+            "description": "The caller may not create a catalog in the workspace, or not over the connection.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -37035,7 +37910,7 @@
             }
           }
         },
-        "summary": "CREATE CATALOG: a managed catalog, owned by the caller. Needs `CREATE CATALOG` on the workspace (a workspace admin has it).",
+        "summary": "CREATE CATALOG: a managed catalog, or a foreign one that shows a database of a connection, owned by the caller. Needs `CREATE CATALOG` on the workspace (a workspace admin has it), and for a foreign one `CREATE FOREIGN CATALOG` on the connection too. Making one does not reach the database.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -37323,7 +38198,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/ObjectPatch"
+                "$ref": "#/components/schemas/CatalogPatch"
               }
             }
           },
@@ -37356,7 +38231,7 @@
             }
           },
           "400": {
-            "description": "The comment is longer than 4,000 characters or holds U+0000.",
+            "description": "The comment or an option is not one the catalog takes.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -37423,7 +38298,7 @@
             }
           }
         },
-        "summary": "Changes a catalog's comment; `If-Match` on its version. Needs `MANAGE` on it or ownership.",
+        "summary": "Changes a catalog's comment, and which schemas a foreign catalog shows and how it reads; `If-Match` on its version. Needs `MANAGE` on it or ownership, and `CREATE FOREIGN CATALOG` on the connection to show a schema that it does not show yet.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -37522,6 +38397,42 @@
               }
             }
           },
+          "409": {
+            "description": "The database cannot be read now: no data plane runs, or the connection or its secret is gone or changed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many databases are read in this workspace now. Retry-After says when to try again.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database could not be reached or refused the connection's user. The answer says which.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
           "default": {
             "content": {
               "application/json": {
@@ -37542,7 +38453,7 @@
             }
           }
         },
-        "summary": "The schemas of a catalog the caller may see, by name then id.",
+        "summary": "The schemas of a catalog the caller may see, by name then id. A foreign catalog's are read from its database, when that was not done for 5 minutes.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -37696,6 +38607,313 @@
         }
       }
     },
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables": {
+      "get": {
+        "operationId": "list_foreign_tables",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "cat",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "sch",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForeignTableList"
+                }
+              }
+            },
+            "description": "A page of tables.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The catalog is not a foreign one.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The database cannot be read now: no data plane runs, or the connection or its secret is gone or changed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many databases are read in this workspace now. Retry-After says when to try again.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database could not be reached or refused the connection's user. The answer says which.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The tables and views of a foreign catalog's schema that the caller may see, by name. `{sch}` is the schema's name in the database, percent-encoded. Reads the database when it was not read for 5 minutes.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables/{tbl}": {
+      "get": {
+        "operationId": "get_foreign_table",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "cat",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "sch",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tbl",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ForeignTableDetail"
+                }
+              }
+            },
+            "description": "The table.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The catalog is not a foreign one.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The database cannot be read now: no data plane runs, or the connection or its secret is gone or changed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many databases are read in this workspace now. Retry-After says when to try again.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The database could not be reached or refused the connection's user. The answer says which.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "One table or view of a foreign catalog, with its columns for a caller who may `READ` it. `{sch}` and `{tbl}` are the names in the database, percent-encoded.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/catalogs/{cat}:purge": {
       "post": {
         "operationId": "purge_catalog",
@@ -37817,6 +39035,121 @@
           }
         },
         "summary": "Purges a dropped catalog and everything in the trash under it for good, also what was dropped before it. Not undoable.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/catalogs/{cat}:refresh": {
+      "post": {
+        "operationId": "refresh_catalog",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "cat",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CatalogRefresh"
+                }
+              }
+            },
+            "description": "The catalog's refresh.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The catalog is not a foreign one.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such securable, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Makes the next look at a foreign catalog read its schemas and tables from the database again, for everybody. Does nothing when the last refresh is under 10 seconds old. Needs `USE` on the catalog.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -39514,6 +40847,96 @@
         "summary": "Takes the query events a registered compute's engine reports, one JSON event a line, with a report token of that compute (`Authorization: Bearer`) and the headers `Krishiv-Ring`, `Krishiv-From` and `Krishiv-To`: at most 500 events and 4 MiB."
       }
     },
+    "/api/v1/w/{ws}/computes/{compute}/queries": {
+      "get": {
+        "operationId": "list_compute_queries",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "compute",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order submitted_at, session_id, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ComputeQueryList"
+                }
+              }
+            },
+            "description": "A page of queries.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The queries running or queued on the compute, oldest first (RUN: the caller's own; MANAGE: everybody's).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/computes/{compute}/report-tokens": {
       "get": {
         "operationId": "list_compute_report_tokens",
@@ -39848,6 +41271,115 @@
           }
         },
         "summary": "The engine sessions open on the compute, oldest first (RUN: the caller's own; MANAGE: everybody's).",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel": {
+      "post": {
+        "operationId": "cancel_compute_query",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "compute",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "session",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The cancel's operation, whose end says whether the query was cancelled.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Cancels a query running or queued on a compute (RUN: the caller's own; MANAGE: anybody's).",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -41051,6 +42583,113 @@
         }
       }
     },
+    "/api/v1/w/{ws}/connections/{con}/sessions": {
+      "get": {
+        "operationId": "list_connection_sessions",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order granted_at, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/ConnectionSession"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "The sessions.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What has the connection's sessions now, the oldest first. Needs `MANAGE` on the connection. A session whose end nobody told counts until 10 seconds after its deadline.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
     "/api/v1/w/{ws}/connections/{con}/slots": {
       "post": {
         "operationId": "watch_cdc_slot",
@@ -41331,6 +42970,377 @@
         "x-krishiv-needs": {
           "resource_kind": "connection",
           "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}:rotate": {
+      "post": {
+        "operationId": "rotate_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the change is refused (`400`).",
+            "in": "header",
+            "name": "If-Match",
+            "required": true,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RotateConnection"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotationStarted"
+                }
+              }
+            },
+            "description": "The rotation's operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "This kind of connection has no test yet, the value is empty, or `If-Match` is missing or `*`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The connection has no secret to sign in with, its secret is gone or not a generic one, the connection has the same secret for replication too, or a rotation of the secret has not ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The connection was changed since the version in `If-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many tests; `Retry-After` says when the next one may begin.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "`KRISHIV_CONNECTION_SECRET_UNAVAILABLE`: no value can be stored now.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Replaces the password of the connection's secret, when a test of the connection passes with the new one. Until then, and when the test does not pass, the old password stays in use. It needs `MANAGE` on the connection and on its secret, and to be a member of the workspace or hold a role there; a grant of `USE` on the workspace is not enough. Every connection with the same secret gets the new password and is not tested with it; the answer names those that the caller manages. The password for replication is not rotated here. A repeat while the rotation has not ended is `409`. The operation's `progress` is the one of a test, and a rotation counts as one of the 10 tests that a workspace may begin a minute.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "manage"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/connections/{con}:test": {
+      "post": {
+        "operationId": "test_connection",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "con",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TestConnection"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The test's operation.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "This kind of connection has no test yet, or a change cannot be used.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The connection has no secret to sign in with, or its secret is gone.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Too many tests; `Retry-After` says when the next one may begin.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Tests whether the connection reaches its database, signs in and may read, from the platform's data plane. It needs `USE` on the connection, and the caller must be in the workspace. A body tests changes that are not saved, which needs `MANAGE`, and `READ` on the secret when they send it to another place. `read.replica_host` is not tested. The operation's `progress` has `checked_from` and `checks`: each with `name`, `result` (`passed`, `failed` or `not_run`) and, when it failed, `reason`, `message`, `fix` and perhaps `sqlstate`. A workspace may begin 10 tests a minute.",
+        "x-krishiv-needs": {
+          "resource_kind": "connection",
+          "verb": "use"
         }
       }
     },
@@ -45231,7 +47241,7 @@
             }
           },
           {
-            "description": "The object, `<kind>/<id>`.",
+            "description": "The object, `<kind>/<id>` or `<kind>/<name>` (`table/main.ops.readings`).",
             "in": "query",
             "name": "object",
             "required": true,
@@ -45289,7 +47299,7 @@
             }
           }
         },
-        "summary": "The grants of `object` (`<kind>/<id>`) the caller may see, with inherited and role rows.",
+        "summary": "The grants of `object` (`<kind>/<id or name>`) the caller may see, with inherited and role rows.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -53669,6 +55679,94 @@
         }
       }
     },
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/drift": {
+      "get": {
+        "operationId": "get_project_drift",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "project",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "On a target with a row for each person: whose row (`usr_...` or `sp_...`). Absent, the caller's own. Only an admin of the workspace may name another.",
+            "in": "query",
+            "name": "person",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProjectDrift"
+                }
+              }
+            },
+            "description": "The differences, by address.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/projects:suffix": {
       "post": {
         "operationId": "make_project_suffix",
@@ -56420,8 +58518,8 @@
         },
         "summary": "Installs the bundled sample data (TPC-H at scale 0.1) as catalog `samples`, schema `tpch`.",
         "x-krishiv-needs": {
-          "resource_kind": "workspace",
-          "verb": "create-catalog"
+          "resource_kind": "catalog",
+          "verb": "create"
         }
       }
     },
@@ -58737,6 +60835,579 @@
           }
         },
         "summary": "The securables whose name holds a text: the exact name first, then the names that start with it.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/secrets": {
+      "get": {
+        "operationId": "list_secrets",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order the names of its catalog, schema and itself, by their bytes, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only the secrets of this schema id; one the caller cannot see has none.",
+            "in": "query",
+            "name": "schema",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only secrets of this kind.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "enum": [
+                "generic",
+                "git_credential"
+              ],
+              "type": "string",
+              "x-krishiv-open": true
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/SecretItem"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": [
+                    "items"
+                  ],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of secrets.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The secrets the caller may see, by the names of their catalog, schema and themselves; no value in any item.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      },
+      "post": {
+        "operationId": "create_secret",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretItem"
+                }
+              }
+            },
+            "description": "The secret, without its value.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: a `git_credential` without a host or with one that is not a host and a port, a host on a `generic` secret, or an empty value.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`permission_denied`: no `CREATE SECRET` or no `USE` on the schema. `quota_exceeded`: objects per schema.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such schema, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`conflict`: a live secret of the schema has the name.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`KRISHIV_SECRET_KEY_UNAVAILABLE`: the install has no root key, or it does not answer. `KRISHIV_SECRET_KEY_REFUSED`: the organization's root key refused. Nothing was changed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema. `Idempotency-Key` is ignored, so that nothing of the value is kept: a repeat is `409`.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/secrets/{id}": {
+      "patch": {
+        "operationId": "patch_secret",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The `ETag` the change is based on; a stale one is `412`. Without it the last write wins.",
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "pattern": "^[ \\t]*(\\*|(\"[0-9]{1,19}\"|W/[^,]*)([ \\t]*,[ \\t]*(\"[0-9]{1,19}\"|W/[^,]*))*)[ \\t]*$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretPatch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretItem"
+                }
+              }
+            },
+            "description": "The secret after the change, without its value.",
+            "headers": {
+              "ETag": {
+                "description": "The resource's `version`.",
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`KRISHIV_SECRET_BINDING_FIXED`: the body names `kind` or `host` (change them with `:rotate` and a new value). `invalid_request`: the comment is longer than 4,000 characters or holds U+0000.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller sees the secret but has neither `MANAGE` on it nor owns it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such secret, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "412": {
+            "description": "The secret changed since the version in `If-Match`.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Changes a secret's comment; `If-Match` on its version. Never the kind or host. Needs `MANAGE` on it or ownership.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/secrets/{id}:rotate": {
+      "post": {
+        "operationId": "rotate_secret",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SecretRotate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SecretItem"
+                }
+              }
+            },
+            "description": "The secret after the rotate, without its value.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: a `git_credential` without a host or with one that is not a host and a port, a host on a `generic` secret, or an empty value.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The caller sees the secret but has neither `MANAGE` on it nor owns it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such secret, or the caller cannot see it.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`KRISHIV_SECRET_KEY_UNAVAILABLE`: the install has no root key, or it does not answer. `KRISHIV_SECRET_KEY_REFUSED`: the organization's root key refused. Nothing was changed.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Replaces the value, and with it only, the kind or host; the older versions are deleted. Needs `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current. `Idempotency-Key` is ignored, so that nothing of the value is kept.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "use"
@@ -63522,7 +66193,7 @@
             }
           }
         },
-        "summary": "Adds a webhook. The signing secret is in this answer only. `503` while the server has no secrets store.",
+        "summary": "Adds a webhook. The signing secret is in this answer only. `503` while the install has no root key.",
         "x-krishiv-needs": {
           "resource_kind": "workspace",
           "verb": "manage"

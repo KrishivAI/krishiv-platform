@@ -10,7 +10,9 @@ use std::sync::atomic::Ordering;
 
 use krishiv_platform_api::serve::{serve_tcp, serve_unix};
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
+use krishiv_platform_catalog::connections::tasks::TaskExpiry;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
+use krishiv_platform_computes::compute_api::query_cancels_work;
 use krishiv_platform_computes::statement_api::{BudgetStops, EngineReattach};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
@@ -178,6 +180,7 @@ impl Started {
             &(Arc::new(|held: &str| log("agent_removal_held", held)) as Held),
         ))
         .chain([Arc::new(BranchExpiry::new(self.store.clone())) as _])
+        .chain([Arc::new(TaskExpiry::new(self.store.clone())) as _])
         .chain([Arc::new(WorkspacePurge::new(
             Kinds {
                 rows_only: &ROWS_ONLY_KINDS,
@@ -188,6 +191,7 @@ impl Started {
         )) as _])
         .chain([Arc::new(ChangesRemoval) as _])
         .chain(wake_route::wakes_work())
+        .chain([query_cancels_work(&self.store)])
         .chain(self.extra_work)
         {
             loop_.register(work)?;
@@ -336,6 +340,17 @@ impl Started {
                 }
             }
         });
+        // The webhooks' sender, which ends what it is sending.
+        let mut webhooks = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let sender = self.webhooks;
+            async move {
+                match sender {
+                    Some(sender) => sender.run(stop).await,
+                    None => stop.await,
+                }
+            }
+        });
         // The secrets' rotations, asked for and stopped the same way.
         let mut rotations = tokio::spawn({
             let stop = at(staged.clone(), 1);
@@ -480,6 +495,8 @@ impl Started {
         if let Some(relay) = &self.router_relay {
             relay.close();
         }
+        // And a claim that waits for a connection's task.
+        self.external.close();
         log("stopping", "draining the public listener");
         let public_ended = match public_ended {
             Some(ended) => ended,
@@ -531,6 +548,9 @@ impl Started {
         }
         if let Err(e) = (&mut rotations).await {
             log("secret_rotations_ended", &e.to_string());
+        }
+        if let Err(e) = (&mut webhooks).await {
+            log("webhook_sender_ended", &e.to_string());
         }
         if let Err(e) = (&mut events).await {
             log("product_events_failed", &e.to_string());

@@ -191,6 +191,17 @@ async fn a_claim_writes_the_lease_the_compute_and_the_timeline_once() -> TestRes
     let sessions: HashSet<_> = pass.claimed.iter().map(|c| c.engine_session_id).collect();
     assert_eq!(sessions.len(), 2, "a session of its own per attempt");
     assert!(!sessions.contains(&None));
+    let marks: HashSet<_> = sessions
+        .iter()
+        .flatten()
+        .map(|s| krishiv_platform_store::rights_session::mark(*s))
+        .collect();
+    assert_eq!(
+        marks.len(),
+        1,
+        "both of one principal, with one set of rights"
+    );
+    assert!(!marks.contains(&None));
     for claim in &pass.claimed {
         assert_eq!((claim.attempt.run_id, claim.lease_epoch), (id, 1));
         assert_eq!((claim.compute_id, claim.job_version_id), (COMPUTE, of.1));

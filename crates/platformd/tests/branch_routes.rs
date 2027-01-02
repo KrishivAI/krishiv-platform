@@ -110,9 +110,10 @@ impl World {
     async fn catalog(&self, id: Uuid, name: &str, kind: &str, role: Option<&str>) -> TestResult {
         let mut tx = self.db.store.workspace(self.org, self.ws).await?;
         sqlx::query(
-            "INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, connection_id, owner_id, \
-                                   created_by) \
-             VALUES ($1, $2, $3, $4, $4, $5, $6, CASE $5 WHEN 'foreign' THEN $3 END, $7, $7)",
+            r#"INSERT INTO catalogs (org_id, workspace_id, id, name, name_key, kind, role, connection_id, owner_id,
+                                   created_by, options)
+             VALUES ($1, $2, $3, $4, $4, $5, $6, CASE $5 WHEN 'foreign' THEN $3 END, $7, $7,
+                     CASE $5 WHEN 'foreign' THEN '{"database": "db"}'::jsonb ELSE '{}' END)"#,
         )
         .bind(self.org)
         .bind(self.ws)
@@ -437,16 +438,21 @@ async fn a_workspace_branch_takes_create_branch_and_shows_to_every_member() -> T
 }
 
 #[tokio::test]
-async fn an_admin_holds_create_branch_by_role_and_an_operator_does_not() -> TestResult {
+async fn an_admin_and_an_operator_hold_create_branch_by_role_and_a_viewer_does_not() -> TestResult {
     let w = world().await?;
-    w.role(w.reader, "operator").await?;
-    w.admin(w.boss).await?;
+    w.role(w.reader, "viewer").await?;
     let (status, refused) = w.create(w.reader, &dev()).await?;
     assert_eq!(
         (status, &refused["error"]["code"]),
         (403, &json!("permission_denied"))
     );
-    let (status, made) = w.create(w.boss, &dev()).await?;
+    w.role(w.reader, "operator").await?;
+    let (status, made) = w.create(w.reader, &dev()).await?;
+    assert_eq!(status, 201, "{made}");
+    w.admin(w.boss).await?;
+    let mut other = dev();
+    other["name"] = json!("dev-of-the-admin");
+    let (status, made) = w.create(w.boss, &other).await?;
     assert_eq!(status, 201, "{made}");
     Ok(())
 }

@@ -28,8 +28,10 @@ function partProblems(part: Locator): Promise<string[]> {
     const texts: { el: Element; r: DOMRect; row: Element | null | undefined; seen: DOMRect }[] = [];
     // A long form's buttons stay at the bottom of the window and it scrolls under them (FormPage, the job form): no fault.
     // At the end of the page the bar ends with its form, and lies over nothing.
+    // A page's main button on a phone stands in a bar above the menu, and the page ends above it.
     // So does a page over its bar of buttons on a phone (PageHead's `bar`), until the page is at its end.
     const pinned = (el: Element) => {
+      if (el.closest(".o-bar")) return true;
       const head = el.closest(".actions--bar");
       if (head && getComputedStyle(head).position === "fixed")
         return wide.scrollHeight - wide.scrollTop > wide.clientHeight + 1;
@@ -52,8 +54,8 @@ function partProblems(part: Locator): Promise<string[]> {
       const r = el.getBoundingClientRect();
       if (!el.checkVisibility({ visibilityProperty: true }) || (r.width <= 1 && r.height <= 1)) continue;
       const name = `${el.tagName} "${el.textContent?.trim().slice(0, 40)}"`;
-      // A page's tabs scroll sideways in their row; the row itself must be on the screen.
-      const strip = el.parentElement?.closest(".k-page-tabs");
+      // A page's tabs, and its steps back on a phone, scroll sideways in their row; the row itself must be on the screen.
+      const strip = el.parentElement?.closest(".k-page-tabs, .k-crumbs");
       if (!strip && (r.left < -0.5 || r.right > wide.clientWidth + 0.5))
         out.push(`off-screen: ${name} ${r.left}-${r.right}`);
       const s = getComputedStyle(el);

@@ -909,8 +909,9 @@ async fn request_limits_hold_through_serve() -> TestResult {
     running.stop().await
 }
 
-/// Over serve, the capabilities report says who may create dashboards, alerts, budgets and catalogs: the admin may,
-/// and a member without a role may not, so the console offers each button only to a caller whose request would pass.
+/// Over serve, the capabilities report says who may create dashboards, alerts, budgets and catalogs: the admin may, an
+/// operator may but for alerts and budgets, and a member without a role may not, so the console offers each button only
+/// to a caller whose request would pass.
 #[tokio::test]
 async fn the_report_says_who_may_create_dashboards_alerts_and_catalogs_through_serve() -> TestResult
 {
@@ -938,9 +939,47 @@ async fn the_report_says_who_may_create_dashboards_alerts_and_catalogs_through_s
         let (status, _, body) = call(running.public, "GET", &path, auth, "").await?;
         assert_eq!(status, 200, "{body}");
         let report: serde_json::Value = serde_json::from_str(&body)?;
-        for kind in ["dashboard", "alert", "budget", "catalog"] {
+        for kind in [
+            "dashboard",
+            "saved_query",
+            "branch",
+            "alert",
+            "budget",
+            "catalog",
+        ] {
             assert_eq!(report["verbs"][kind], held, "{kind}: {body}");
         }
+    }
+    let mut tx = db.store.workspace(acme.org, acme.ws.as_uuid()).await?;
+    sqlx::query(
+        "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+         VALUES ($1, $2, $3, 'operator', $4)",
+    )
+    .bind(acme.org)
+    .bind(acme.ws.as_uuid())
+    .bind(acme.ravi)
+    .bind(acme.admin)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    let (status, _, body) = call(running.public, "GET", &path, &member, "").await?;
+    assert_eq!(status, 200, "{body}");
+    let report: serde_json::Value = serde_json::from_str(&body)?;
+    for (kind, held) in [
+        ("compute", true),
+        ("dashboard", true),
+        ("saved_query", true),
+        ("branch", true),
+        ("catalog", true),
+        ("alert", false),
+        ("budget", false),
+    ] {
+        let want = if held {
+            serde_json::json!(["CREATE"])
+        } else {
+            serde_json::json!([])
+        };
+        assert_eq!(report["verbs"][kind], want, "{kind}: {body}");
     }
     running.stop().await
 }
@@ -2380,9 +2419,9 @@ async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() 
     use platformd::compute_loop::{Computes, LocalComputes};
     use platformd::compute_specs::MemberEngine;
 
-    /// The operations, the housekeeping, the relay, the computes, the copy worker, the router table and the job
-    /// scheduler's two.
-    const LISTENERS: usize = 8;
+    /// The operations, the housekeeping, the relay, the computes, the copy worker, the router table, the webhook
+    /// sender and the job scheduler's two.
+    const LISTENERS: usize = 9;
     /// What stays for the loops' transactions.
     const FREE: usize = 8;
 
@@ -2402,6 +2441,13 @@ async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() 
         domain: "krishiv.test".to_owned(),
         socket_uid: None,
     });
+    // The webhook sender runs with a root key.
+    let root_key = base.join("root.key");
+    krishiv_platform_secrets::file_root::create_root_key_file(&root_key)?;
+    config.root_key = Some(platformd::root_key::RootKeyFiles {
+        current: root_key,
+        old: Vec::new(),
+    });
     // No compute exists, so the engine is never started.
     config.computes = Some(Computes::Local(LocalComputes {
         engine: MemberEngine {
@@ -2412,6 +2458,7 @@ async fn every_loop_on_leaves_free_connections_in_the_cross_organization_pool() 
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -3027,6 +3074,7 @@ async fn the_compute_loop_publishes_its_signer_after_init_once_and_retires_a_rem
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -3167,6 +3215,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
             access_check: false,
             statements: false,
             pipelines: false,
+            metric_views: false,
         },
         local: LocalConfig {
             root: base.join("computes"),
@@ -3252,6 +3301,7 @@ async fn a_setup_default_compute_starts_a_real_member_that_runs_a_statement() ->
         operation_id: &operation,
         user_id: &user,
         groups: STATEMENT_GROUPS,
+        rights_group: None,
         mode: krishiv_platform_engine_client::SessionMode::Read,
         assertion: None,
         observed: None,

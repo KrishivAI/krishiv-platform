@@ -1,9 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A registered database, `/w/{ws}/catalog/__database/{catalog}[/{schema}[/{table}]]`: its
-     schemas, a schema's tables and a table's columns, listed live by the database through a compute and filtered by
-     the caller's grants. With no compute to ask, the page says so and leads to one. Nothing here is a copy, so there
-     is no comment, history or Recently deleted. -->
+     schemas, a schema's tables and a table's columns, listed live by the database and filtered by the caller's grants.
+     Nothing here is a copy, so there is no comment, history or Recently deleted. -->
 <script lang="ts">
   import { resolve } from "$app/paths";
   import { page } from "$app/state";
@@ -11,6 +10,7 @@
   import { ApiError } from "#lib/api/client.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
   import { catalogQuery, lookupQuery } from "#lib/catalog/objects.ts";
+  import { FOREIGN_QUERY_SERVED } from "#lib/catalog/served.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as c from "#lib/i18n/gen/catalog.ts";
   import * as m from "#lib/i18n/gen/external.ts";
@@ -47,11 +47,13 @@
   // The lookup calls every catalog a catalog; its own record, which the view below reads too, says it is a database's.
   const catalog = createQuery(() => ({ ...catalogQuery(ws, found?.id ?? ""), enabled: found !== undefined }));
   const external = $derived(catalog.data?.kind === "foreign");
-  // Access is given on the database as a whole: its schemas and tables have no grants of their own.
+  // Access is given here on the database as a whole. A grant on one schema or table goes by its name, through the API.
   const whole = $derived(external && parts.length === 1);
   const tab = $derived(whole ? openTab(page.url, ["overview", "access"]) : "overview");
   const caps = createQuery(() => capabilitiesQuery(ws));
-  const canQuery = $derived(external && parts.length === 3 && caps.data?.menu.includes("sql") === true);
+  const canQuery = $derived(
+    FOREIGN_QUERY_SERVED && external && parts.length === 3 && caps.data?.menu.includes("sql") === true,
+  );
   const queryHref = $derived(
     `${resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })}?from=${encodeURIComponent(addressName(parts) ?? "")}`,
   );

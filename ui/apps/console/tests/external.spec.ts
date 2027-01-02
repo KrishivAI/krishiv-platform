@@ -6,6 +6,7 @@ import AxeBuilder from "@axe-core/playwright";
 import { expect, test, type Page } from "@playwright/test";
 import { CONNECTION_SESSIONS_SERVED, CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "../src/lib/catalog/served";
 import { CAPABILITIES, CRM, FOREIGN, NOW, stubApi, type Overrides } from "./stubs";
+import { POSTGRES_MANIFEST } from "./stubs-connectors";
 
 const DB_NOTHING = "Nothing to show here";
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -268,10 +269,10 @@ test.describe("register an external Postgres and browse it", () => {
 
   test("the catalog's first page lists the connections with where they lead", async ({ page }) => {
     await open(page, "/w/acme/catalog", { ...ONE, ...CREATOR });
-    const list = page.getByRole("table", { name: "Connections" });
+    const list = page.getByRole("region", { name: "Connections" });
     await expect(list).toContainText(CONNECTION.options.host);
     await expect(list).toContainText(CONNECTION.options.database);
-    await page.getByRole("button", { name: "More actions: Catalog" }).click();
+    await page.getByRole("button", { name: "More actions: Data" }).click();
     await expect(
       page.getByRole("menuitem", { name: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection" }),
     ).toHaveAttribute("href", "/w/acme/catalog/__connect");
@@ -290,6 +291,34 @@ test.describe("register an external Postgres and browse it", () => {
     await page.getByLabel("Connection", { exact: true }).selectOption("crm_pg");
     await page.getByRole("button", { name: "Continue" }).click();
     await expect(page).toHaveURL(/(connection=|__connections\/)con_crm$/);
+  });
+
+  test("only a database is offered for a catalog, and another kind ends on its own page", async ({ page }) => {
+    const KAFKA = { ...CONNECTION, id: "con_events", name: "events", kind: "kafka", options: {} };
+    const MANIFEST = {
+      ...POSTGRES_MANIFEST,
+      kind: "kafka",
+      fields: POSTGRES_MANIFEST.fields.filter((f) => f.name === "host"),
+      secrets: [],
+    };
+    await open(page, "/w/acme/catalog/__connect", {
+      ...CREATOR,
+      [`GET ${W}/connections`]: { json: { items: [KAFKA, CONNECTION] } },
+      [`POST ${W}/connections`]: { status: 201, json: KAFKA },
+      [`GET ${W}/connections/con_events`]: { json: KAFKA },
+      [`GET ${W}/connectors/kafka/manifest`]: { json: MANIFEST },
+    });
+    if (FOREIGN_CATALOGS_SERVED) {
+      await expect(page.getByLabel("Connection", { exact: true }).locator("option")).toHaveText([
+        "Choose a connection",
+        "crm_pg",
+      ]);
+    }
+    await page.goto("/w/acme/catalog/__connect?kind=kafka");
+    await field(page, "Connection name").fill("events");
+    await field(page, "Host").fill("broker.example.com");
+    await page.getByRole("button", { name: /^Create/ }).click();
+    await expect(page).toHaveURL(/__connections\/con_events$/);
   });
 
   test("with no right and no connection, the page says who can help", async ({ page }) => {
@@ -536,11 +565,12 @@ test.describe("register an external Postgres and browse it", () => {
       ...CRM,
       [`GET ${W}/catalogs/cat_crm/schemas/sales/tables/orders`]: {
         json: {
+          id: "orders",
           name: "orders",
           kind: "table",
           estimated_rows: 120000,
-          last_analyzed_at: null,
-          columns: [{ name: "id", type: "BIGINT", nullable: false, comment: "The order's number." }],
+          has_primary_key: true,
+          columns: [{ name: "id", type: "BIGINT", nullable: false, comment: "The order's number.", key_position: 1 }],
         },
       },
     });
@@ -554,23 +584,51 @@ test.describe("register an external Postgres and browse it", () => {
       .getByRole("navigation")
       .filter({ has: page.getByRole("link", { name: "sales", exact: true }) });
     await expect(steps.getByRole("link")).toHaveText(["Catalog", "crm", "sales"]);
-    await expect(page.locator(".k-facts")).toContainText("Not yet");
-    await expect(page.getByRole("link", { name: "Query", exact: true })).toHaveAttribute(
-      "href",
-      "/w/acme/sql?from=crm.sales.orders",
-    );
+    await expect(page.locator(".k-facts")).toContainText("About 120,000");
+    // No compute reads such a table yet (`FOREIGN_QUERY_SERVED`).
+    await expect(page.getByRole("link", { name: "Query", exact: true })).toHaveCount(0);
     await expect(page.getByRole("cell", { name: "BIGINT" })).toBeVisible();
-    await expect(page.getByText("has not counted its rows yet")).toBeVisible();
+    await expect(page.getByText("Primary key", { exact: true })).toBeVisible();
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
   });
 
-  test("with no compute to ask, the page leads to one", async ({ page }) => {
+  test("a table whose columns the caller may not read says so", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__database/crm/sales/orders", {
+      ...CRM,
+      [`GET ${W}/catalogs/cat_crm/schemas/sales/tables/orders`]: {
+        json: { id: "orders", name: "orders", kind: "table", has_primary_key: true },
+      },
+    });
+    await expect(page.getByText("but not its columns")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Columns" })).toHaveCount(0);
+  });
+
+  test("a list the database had to cut says so", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__database/crm/sales", {
+      ...CRM,
+      [`GET ${W}/catalogs/cat_crm/schemas/sales/tables`]: {
+        json: { items: [{ id: "orders", name: "orders", kind: "table", has_primary_key: true }], truncated: true },
+      },
+    });
+    await expect(page.getByText("more tables than one list can hold")).toBeVisible();
+  });
+
+  test("a cut list with nothing the reader may see does not say the schema is empty", async ({ page }) => {
+    await open(page, "/w/acme/catalog/__database/crm/sales", {
+      ...CRM,
+      [`GET ${W}/catalogs/cat_crm/schemas/sales/tables`]: { json: { items: [], truncated: true } },
+    });
+    await expect(page.getByText("more tables than one list can hold")).toBeVisible();
+    await expect(page.getByText(DB_NOTHING)).toHaveCount(0);
+  });
+
+  test("when nothing could read the database, the page says so and offers to try again", async ({ page }) => {
     await open(page, "/w/acme/catalog/__database/crm", {
       ...CRM,
       [`GET ${W}/catalogs/cat_crm/schemas`]: refusal(409, "not_ready"),
     });
-    await expect(page.getByRole("heading", { name: "Start a compute to browse crm" })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Go to computes" })).toHaveAttribute("href", "/w/acme/computes");
+    await expect(page.getByRole("heading", { name: "crm cannot be read now" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
   });
 
   test("reading the lists again says when, and that a refresh just ran", async ({ page }) => {
@@ -590,9 +648,8 @@ test.describe("register an external Postgres and browse it", () => {
   }) => {
     const all = { ...ONE, ...CRM, [`GET ${W}/catalogs`]: { json: { items: [FOREIGN] } } };
     await open(page, "/w/acme/catalog", all);
-    await expect(page.getByRole("table", { name: "Catalogs" })).toContainText("External database");
     await expect(
-      page.getByRole("table", { name: "Catalogs" }).getByRole("link", { name: "crm", exact: true }),
+      page.getByRole("region", { name: "Connected databases" }).getByRole("link", { name: "crm", exact: true }),
     ).toHaveAttribute("href", "/w/acme/catalog/__database/crm");
     await expect(page.getByRole("link", { name: "crm_pg" })).toHaveAttribute(
       "href",

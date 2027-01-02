@@ -43,7 +43,7 @@ use crate::decide::failure;
 use crate::decision::{Decision, How, Link, Node, Outcome, Verb};
 use crate::grant_read::Named;
 use crate::grant_routes::{
-    GrantRoutes, Refusal, grantee_of, hidden, parse_object, prefix_fits, principal_party, problem,
+    GrantRoutes, Refusal, grantee_of, parse_object, prefix_fits, principal_party, problem,
     signed_in, workspace_of,
 };
 use crate::grants::{self, ChainLink, ExplainRequest, Explanation};
@@ -79,7 +79,7 @@ impl GrantRoutes {
 
         let managed = self.manage(caller, workspace, &nodes).await?;
         let Some(path) = found else {
-            return Err(ApiError::not_found());
+            return Err(self.unseen(&body.object, None, "MANAGE"));
         };
         let wire_id = path.last().map_or("", |named| named.wire.as_str());
         let refusal = Refusal {
@@ -92,7 +92,9 @@ impl GrantRoutes {
         };
         match managed {
             Outcome::Allowed => {}
-            Outcome::Hidden => return Err(hidden(kind, wire_id)),
+            Outcome::Hidden => {
+                return Err(self.unseen(&body.object, Some(wire_id), "MANAGE"));
+            }
             Outcome::Denied | Outcome::Inactive(_) => {
                 self.refused(&refusal, None).await?;
                 return Err(ApiError::new(

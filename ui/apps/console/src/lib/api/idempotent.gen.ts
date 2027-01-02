@@ -59,10 +59,14 @@ w/{ws}/budgets
 w/{ws}/catalogs
 w/{ws}/catalogs/{cat}/schemas
 w/{ws}/catalogs/{cat}:purge
+w/{ws}/catalogs/{cat}:refresh
 w/{ws}/catalogs/{cat}:undrop
+w/{ws}/cdc/slots/{slot}:drop
+w/{ws}/cdc/slots/{slot}:mark-handled
 w/{ws}/compute-policies
 w/{ws}/computes
 w/{ws}/computes/{compute}/report-tokens
+w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel
 w/{ws}/computes/{compute}/sessions/{session}:close
 w/{ws}/computes/{compute}/statement-tokens
 w/{ws}/computes/{compute}/tokens
@@ -72,7 +76,9 @@ w/{ws}/computes/{compute}:start
 w/{ws}/computes/{compute}:stop
 w/{ws}/connections
 w/{ws}/connections/{con}/slots
+w/{ws}/connections/{con}:cdc-check
 w/{ws}/connections/{con}:cdc-script
+w/{ws}/connections/{con}:test
 w/{ws}/context
 w/{ws}/dashboards
 w/{ws}/dashboards/{dashboard}:restore
@@ -88,6 +94,8 @@ w/{ws}/git-copies/{copy}:push
 w/{ws}/git-copies/{copy}:resolve
 w/{ws}/git-copies/{copy}:status
 w/{ws}/grants
+w/{ws}/ingest/streams/{stream}:detach
+w/{ws}/ingest/streams/{stream}:resync
 w/{ws}/job-definitions/check
 w/{ws}/jobs
 w/{ws}/jobs/{job}:backfill
@@ -123,6 +131,7 @@ w/{ws}/proposals/{proposal}:accept
 w/{ws}/proposals/{proposal}:reject
 w/{ws}/proposals/{proposal}:withdraw
 w/{ws}/result-shares
+w/{ws}/resync-requests/{resync}:confirm
 w/{ws}/runs/{run}:cancel
 w/{ws}/runs/{run}:repair
 w/{ws}/runs/{run}:replay
