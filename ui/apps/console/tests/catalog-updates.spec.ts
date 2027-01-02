@@ -234,8 +234,22 @@ test.describe("a view that policies block", () => {
   const BLOCK = "01939a3e-7b1c-7c41-9a55-0c5b6a1d2e01";
   const OTHER = "01939a3e-7b1c-7c41-9a55-0c5b6a1d2e02";
   const blocks = [
-    { since, source: "tbl_order", source_name: "main.sales.orders", policy: "pol_1", block_id: BLOCK, may_release: true },
-    { since, source: "tbl_people", source_name: "main.sales.people", policy: "pol_2", block_id: OTHER, may_release: false },
+    {
+      since,
+      source: "tbl_order",
+      source_name: "main.sales.orders",
+      policy: "pol_1",
+      block_id: BLOCK,
+      may_release: true,
+    },
+    {
+      since,
+      source: "tbl_people",
+      source_name: "main.sales.people",
+      policy: "pol_2",
+      block_id: OTHER,
+      may_release: false,
+    },
     { since, block_id: "01939a3e-7b1c-7c41-9a55-0c5b6a1d2e03", may_release: false },
   ];
   const blocked = () => stateIs({ state: "blocked_by_policy", blocks });
