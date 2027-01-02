@@ -13,10 +13,14 @@
   import { productName } from "#lib/i18n/gen/frame.ts";
   import { workspacesShown } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/opening.ts";
+  import { tellTabs } from "#lib/person.ts";
   import { lastWorkspace } from "#lib/prefs.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+
+  // An identity provider leads here after its sign-in: a session began, and the other tabs have it too.
+  tellTabs(null);
 
   const CREATING_POLL_MS = 3_000;
 

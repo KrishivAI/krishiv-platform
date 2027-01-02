@@ -38,6 +38,7 @@
     sortSessions,
   } from "#lib/profile/model.ts";
   import type { Naming } from "#lib/profile/names.ts";
+  import { knowMe } from "#lib/frame-query.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -230,7 +231,7 @@
       report("");
       applyTheme(next);
     },
-    onSuccess: (updated) => client.setQueryData(keys.me(), updated),
+    onSuccess: (updated) => knowMe(client, updated),
     onError: (error: unknown) => {
       applyTheme(theme);
       picked = theme;
@@ -265,7 +266,7 @@
       save: async (name) => {
         report("");
         const updated = await patchMe({ name });
-        client.setQueryData(keys.me(), updated);
+        knowMe(client, updated);
         report(m.nameSaved({ name: updated.name }));
       },
       refused: (error) => {
@@ -290,7 +291,7 @@
     mutationFn: (next: string) => patchMe({ time_zone: next === "" ? null : next }),
     onMutate: () => report(""),
     onSuccess: (updated: Me) => {
-      client.setQueryData(keys.me(), updated);
+      knowMe(client, updated);
       setTimeZone(updated.time_zone);
       report(updated.time_zone ? m.timeZoneSaved({ zone: updated.time_zone }) : m.timeZoneSavedBrowser());
     },

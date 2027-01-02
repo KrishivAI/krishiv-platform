@@ -12,13 +12,13 @@
     defaultOf,
     filterFlags,
     FLAG_EVENTS,
-    flagsQuery,
     type StateFilter,
     stateOf,
     STATES,
     stateWord,
     valueWord,
   } from "#lib/flags/model.ts";
+  import { flagsQuery } from "#lib/flags/query.ts";
   import * as m from "#lib/i18n/gen/flags.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import "#lib/people/people.css";

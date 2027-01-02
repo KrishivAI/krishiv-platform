@@ -4,9 +4,19 @@
 // what they can use and own; Give access; Rename with If-Match (a 412 says so); Suspend asks who takes over what they
 // own; the resets and a new invitation show their link once; Sign out everywhere; Restore; the server's refusals; what
 // an admin has not got on themself; an unknown id.
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { ALL_WORKSPACES, NOW, ONE_WORKSPACE, PEOPLE, RESET_CODE, stubApi, WORKSPACE, type Overrides } from "./stubs";
+import {
+  ALL_WORKSPACES,
+  ME,
+  NOW,
+  ONE_WORKSPACE,
+  PEOPLE,
+  RESET_CODE,
+  stubApi,
+  WORKSPACE,
+  type Overrides,
+} from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const ASHA = PEOPLE.items[0];
@@ -343,15 +353,16 @@ test("Reset sign-in asks first and shows the reset link once", async ({ page }) 
   await press(page, "Reset sign-in");
   const dialog = page.getByRole("dialog", { name: "Reset sign-in for Priya Shah?" });
   await fitsEverywhere(page, dialog, { modal: true });
-  await expect(dialog).toContainText("every session and token of theirs ends");
-  await dialog.getByRole("button", { name: "Reset sign-in" }).click();
+  await expect(dialog).toContainText("Priya Shah is signed out everywhere, and their tokens stop");
+  await dialog.getByRole("button", { name: "Reset" }).click();
   await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveValue(RESET_CODE.url);
   await expect(
-    page.getByText("Send this link to priya.shah@example.com. It works once, until December 8."),
+    page.getByText("The link works once, until November 29 at 5:41 PM. It is shown only now."),
   ).toBeVisible();
   const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-credentials`);
   expect(sent).toHaveLength(1);
   expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+  expect(sent[0]?.request.postData()).toBeNull();
   await page.getByRole("button", { name: "Done" }).click();
   await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveCount(0);
 });
@@ -361,7 +372,7 @@ test("a reset the identity provider owns is said in the page's words", async ({ 
     [`POST /api/v1/org/people/${PRIYA?.id}:reset-credentials`]: { status: 409, json: ERROR("reset_oidc_only") },
   });
   await press(page, "Reset sign-in");
-  await page.getByRole("dialog").getByRole("button", { name: "Reset sign-in" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Reset" }).click();
   await expect(page.getByRole("alert")).toHaveText(/^Priya Shah signs in with single sign-on/);
 });
 
@@ -370,12 +381,13 @@ test("Reset second step asks first, says what stays, and shows the reset link on
   await press(page, "Reset second step");
   const dialog = page.getByRole("dialog", { name: "Reset the second step for Priya Shah?" });
   await fitsEverywhere(page, dialog, { modal: true });
-  await expect(dialog).toContainText("Their password stays, and their API tokens keep working");
-  await dialog.getByRole("button", { name: "Reset second step" }).click();
+  await expect(dialog).toContainText("The password and the tokens stay");
+  await dialog.getByRole("button", { name: "Reset" }).click();
   await expect(page.getByRole("textbox", { name: "Reset link for Priya Shah" })).toHaveValue(RESET_CODE.url);
   const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-second-step`);
   expect(sent).toHaveLength(1);
   expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+  expect(sent[0]?.request.postData()).toBeNull();
   expect(sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}:reset-credentials`)).toHaveLength(0);
 });
 
@@ -386,7 +398,7 @@ test("a second step of someone without a password is not reset alone, and the pa
     [`POST /api/v1/org/people/${PRIYA?.id}:reset-second-step`]: { status: 409, json: ERROR("reset_no_password") },
   });
   await press(page, "Reset second step");
-  await page.getByRole("dialog").getByRole("button", { name: "Reset second step" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Reset" }).click();
   await expect(page.getByRole("alert")).toHaveText(
     /^Priya Shah has no password to keep.* Use Reset sign-in instead\.$/,
   );
@@ -401,6 +413,7 @@ test("Sign out everywhere asks first and ends their sessions and tokens", async 
   const sent = sentTo(stubs, "POST", `/api/v1/org/people/${PRIYA?.id}/sessions:revoke-all`);
   expect(sent).toHaveLength(1);
   expect(await sent[0]?.request.headerValue("Idempotency-Key")).toBeTruthy();
+  expect(sent[0]?.request.postData()).toBeNull();
 });
 
 test("on their own page an admin can rename themself, and finds their sign-in in their account", async ({ page }) => {
@@ -590,4 +603,149 @@ test("a stale rename refused after its page went to another person says nothing 
   await expect.poll(reads).toBeGreaterThan(before);
   await expect(page.getByRole("textbox", { name: "Name" })).toHaveValue("Meera Kapoor");
   await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+const LINK_FOR = `/api/v1/org/people/${PRIYA?.id ?? ""}:reset-credentials`;
+/** The next answer of `GET /me` is about another administrator; the tab comes back to the front. */
+async function anotherSignsIn(page: Page, overrides: Overrides) {
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_01jde6x3rgf8xsrbaebxn7q35b", name: "Omar Haddad" } };
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+}
+
+test("a one-use link does not stay for another person who signs in in this browser", async ({ page }) => {
+  const overrides: Overrides = { [`POST ${LINK_FOR}`]: { json: RESET_CODE } };
+  await open(page, PRIYA?.id, overrides);
+  await press(page, "Reset sign-in");
+  await page.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
+  const link = page.getByRole("textbox", { name: "Reset link for Priya Shah" });
+  await expect(link).toHaveValue(RESET_CODE.url);
+  await anotherSignsIn(page, overrides);
+  await expect(page.getByRole("button", { name: /^Signed in as Omar Haddad/ })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText("Priya Shah");
+  await expect(link).toHaveCount(0);
+});
+
+test("a typed mail password does not stay for another person who signs in in this browser", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/org/mail");
+  await stubs.settled();
+  const password = page.getByLabel("Password", { exact: true });
+  await password.fill("not-a-real-password");
+  await anotherSignsIn(page, overrides);
+  await expect(page.getByRole("button", { name: /^Signed in as Omar Haddad/ })).toBeVisible();
+  await expect(password).toHaveValue("");
+});
+
+/** The cover over the whole window while it is not known who is signed in. */
+const cover = (page: Page) => page.getByRole("dialog", { name: "Loading" });
+/** What a click or a look at the middle of `what` meets. */
+const metAt = (what: Locator) =>
+  what.evaluate((el) => {
+    const { x, y, width, height } = el.getBoundingClientRect();
+    return document
+      .elementFromPoint(x + width / 2, y + height / 2)
+      ?.closest("dialog")
+      ?.getAttribute("aria-label");
+  });
+
+test("without an answer to who is signed in, a one-use link stays covered; for the same person it is there again", async ({
+  page,
+}) => {
+  const overrides: Overrides = { [`POST ${LINK_FOR}`]: { json: RESET_CODE } };
+  await open(page, PRIYA?.id, overrides);
+  await press(page, "Reset sign-in");
+  await page.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
+  const link = page.getByRole("textbox", { name: "Reset link for Priya Shah" });
+  await expect(link).toHaveValue(RESET_CODE.url);
+  await link.focus();
+  overrides["GET /api/v1/me"] = { status: 503, json: ERROR("unavailable") };
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  const again = cover(page).getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible({ timeout: 15_000 });
+  expect(await metAt(link)).toBe("Loading");
+  // Neither Escape nor Tab gets past it.
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(again).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(link).not.toBeFocused();
+  await fitsEverywhere(page, cover(page));
+  overrides["GET /api/v1/me"] = { json: ME };
+  await again.click();
+  await expect(cover(page)).toHaveCount(0);
+  await expect(link).toHaveValue(RESET_CODE.url);
+  await expect(link).toBeFocused();
+});
+
+test("a one-use link that arrives while the page is covered opens under the cover", async ({ page }) => {
+  const overrides: Overrides = { [`POST ${LINK_FOR}`]: { json: RESET_CODE } };
+  await open(page, PRIYA?.id, overrides);
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route(`**${LINK_FOR}`, async (route) => {
+    await held;
+    await route.fallback();
+  });
+  await press(page, "Reset sign-in");
+  await page.getByRole("dialog").getByRole("button", { name: "Reset", exact: true }).click();
+  overrides["GET /api/v1/me"] = { status: 503, json: ERROR("unavailable") };
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  const again = cover(page).getByRole("button", { name: "Try again" });
+  await expect(again).toBeVisible({ timeout: 15_000 });
+  answer();
+  const link = page.getByRole("textbox", { name: "Reset link for Priya Shah" });
+  await expect(link).toBeAttached();
+  expect(await metAt(link)).toBe("Loading");
+  await page.keyboard.press("Tab");
+  await expect(link).not.toBeFocused();
+  overrides["GET /api/v1/me"] = { json: ME };
+  await again.click();
+  await expect(cover(page)).toHaveCount(0);
+  await expect(link).toHaveValue(RESET_CODE.url);
+  expect(await page.evaluate(() => document.activeElement?.closest("dialog") !== null)).toBe(true);
+});
+
+test("someone who is no administrator any more does not get the page back", async ({ page }) => {
+  const overrides: Overrides = {};
+  await open(page, PRIYA?.id, overrides);
+  overrides["GET /api/v1/me"] = { json: { ...ME, organization_admin: false } };
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByRole("heading", { level: 1, name: "Priya Shah" })).toHaveCount(0);
+  await expect(cover(page)).toHaveCount(0);
+  await expect(page.getByText("Priya Shah")).toHaveCount(0);
+  await expect(page.locator("main")).toBeVisible();
+});
+
+test("a sign-out in another tab covers a typed password before the server has said who is there now", async ({
+  context,
+  page,
+}) => {
+  const overrides: Overrides = {};
+  const stubs = await stubApi(page, overrides);
+  await page.goto("/org/mail");
+  await stubs.settled();
+  const password = page.getByLabel("Password", { exact: true });
+  await password.fill("not-a-real-password");
+  let answer = () => {};
+  const held = new Promise<void>((done) => (answer = done));
+  await page.route("**/api/v1/me", async (route) => {
+    await held;
+    await route.fallback();
+  });
+
+  const other = await context.newPage();
+  const there = await stubApi(other);
+  await other.goto("/w/acme");
+  await there.settled();
+  await other.getByRole("button", { name: /^Signed in as/ }).click();
+  await other.getByRole("menuitem", { name: "Sign out", exact: true }).click();
+  await expect(other).toHaveURL(/\/login$/);
+
+  await expect(cover(page)).toBeVisible();
+  expect(await metAt(password)).toBe("Loading");
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_01jde6x3rgf8xsrbaebxn7q35b", name: "Omar Haddad" } };
+  answer();
+  await expect(page.getByRole("button", { name: /^Signed in as Omar Haddad/ })).toBeVisible();
+  await expect(password).toHaveValue("");
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 // The page gates of the Admin area: see `page-gates.ts`.
+import { mailSet } from "./mail-stubs";
 import { ME } from "./stubs";
 import { pageGates } from "./page-gates";
 
@@ -24,6 +25,7 @@ pageGates([
     controls: 17,
   },
   { path: "/org/sign-in", ready: "Sign-in", controls: 19 },
+  { path: "/org/mail", ready: "Email", controls: 19, overrides: mailSet() },
   { path: "/org/workspaces", ready: "Workspaces", controls: 11 },
   { path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", longReady: "acme", controls: 17 },
   { path: "/org/settings", ready: "Settings", controls: 15 },

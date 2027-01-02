@@ -13,6 +13,21 @@ let who: { id?: string } = {};
 /** Counts the sessions: one more with each that ends and with each other person. */
 let session = 0;
 
+/** The console's other tabs in this browser, which share its session. They hear who was found signed in, never more. */
+const tabs = typeof BroadcastChannel === "undefined" ? undefined : new BroadcastChannel("krishiv-person");
+
+/** Tells the other tabs who is signed in now; `null` when a session ended or began, and who it is must be asked. */
+export const tellTabs = (id: string | null): void => tabs?.postMessage(id);
+
+/** Calls `heard` when another tab tells of someone other than the person known here. Returns the call that stops it. */
+export function onOtherTab(heard: () => void): () => void {
+  const told = ({ data }: MessageEvent) => {
+    if (data === null || data !== current) heard();
+  };
+  tabs?.addEventListener("message", told);
+  return () => tabs?.removeEventListener("message", told);
+}
+
 /** Calls `drop` when somebody else signs in. Returns the call that stops it. */
 export function onOtherPerson(drop: () => void): () => void {
   drops.push(drop);
@@ -26,6 +41,7 @@ export function personIs(me: { id: string } | null): void {
     session++;
     for (const drop of [...drops]) drop();
   }
+  if (id !== null && current !== id) tellTabs(id);
   current = id;
   if (id === null) {
     if (who.id !== undefined) who = {};

@@ -1,8 +1,18 @@
 {
   "inviteTitle": "Invitation ready",
-  "resetTitle": "Reset link ready",
+  "resetTitle": "Sign-in reset",
   "send": "Send this link to {email}. It works once, until {date}.",
+  "sendOld": "{name} was suspended before, so the address saved for them may belong to someone else now. Give them this link in a way you know is theirs. It works once, until {date}.",
   "inviteNote": "The earlier link no longer works. This one is shown only now.",
-  "resetNote": "They cannot sign in before they used it. It is shown only now.",
-  "done": "Done"
+  "sendReset": "Send this link to {name}.",
+  "done": "Done",
+  "inviteSent": "Invitation sent",
+  "emailed": "It was emailed to {email}. If it does not arrive, send this link yourself:",
+  "resetEmailed": "The link was emailed to {email}. If it does not arrive, send it yourself:",
+  "notSent": "The email was not sent",
+  "late": "The mail server did not answer in time",
+  "notSentInvite": "{reason}. Send this link to {name} yourself.",
+  "notSentReset": "{reason}. The sign-in is reset, so send this link to {name} yourself.",
+  "lateText": "The email may still arrive. If it does not, send this link to {name} yourself.",
+  "worksOnce": "The link works once, until {date}. It is shown only now."
 }

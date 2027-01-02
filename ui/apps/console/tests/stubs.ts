@@ -1282,11 +1282,12 @@ export const explained = (sent: { principal: string; verb: string; object: strin
     : { allowed: false, chain: [link, { object: sent.object, verb: sent.verb, held_by: "missing" }] };
 };
 
-/** `:reset-credentials`' answer: the reset link, shown once, good 7 days. */
+/** `:reset-credentials`' answer: the reset link, shown once, good 24 hours. */
 export const RESET_CODE = {
   code: "rst-priya",
   url: "https://console.example.com/invite/rst-priya",
-  expires_at: "2026-12-08T09:00:00Z",
+  expires_at: "2026-11-29T17:41:00Z",
+  email: { outcome: "not_requested" },
 };
 
 /** `POST /api/v1/org/people`'s answer for a `NewPerson`: the pending person and their invitation (7 days on). */
@@ -1306,6 +1307,7 @@ export const addedPerson = (sent: { name: string; email: string }) => ({
     code: `inv-${sent.email}`,
     url: `https://console.example.com/invite/inv-${sent.email.replace(/\W/g, "")}`,
     expires_at: "2026-12-05T17:41:00Z",
+    email: { outcome: "not_configured" },
   },
 });
 
@@ -2241,7 +2243,7 @@ export type Stubs = {
   idle: () => Promise<void>;
 };
 
-export type Answer = { status?: number; json?: unknown };
+export type Answer = { status?: number; json?: unknown; headers?: Record<string, string> };
 /**
  * Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204).
  * A key with the request's query (`…/lookup?name=a`) goes before the one without.
@@ -2584,6 +2586,7 @@ const WORKSPACE_READS = ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilitie
 
 /** Follows a link inside the open page, as a link on the page would: the router moves, the page is not reloaded. */
 export async function followLink(page: Page, href: string): Promise<void> {
+  await page.locator(".k-main").waitFor({ state: "attached" }); // a page that is being loaded anew has none yet
   await page.evaluate((to) => {
     const link = document.createElement("a");
     link.href = to;
@@ -2662,6 +2665,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         ? route.fulfill({ status: override.status ?? 200 })
         : route.fulfill({
             status: override.status ?? 200,
+            ...(override.headers && { headers: override.headers }),
             json: typeof override.json === "function" ? override.json(url.searchParams) : override.json,
           }));
       answer(url);

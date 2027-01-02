@@ -190,6 +190,7 @@
   "aSession": "a notebook session",
   "theProvider": "the sign-in provider {name}",
   "aProvider": "a sign-in provider",
+  "theMailServer": "the mail server",
   "anOrganization": "the organization",
   "thePerson": "{name}",
   "aPerson": "a person",

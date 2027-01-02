@@ -31,6 +31,7 @@ use krishiv_platform_identity::sign_in::STEP_COOKIE;
 use krishiv_platform_identity::throttle::{Limit, SignInLimits};
 use krishiv_platform_identity::totp_routes;
 use krishiv_platform_store::install::{LinkKind, init_identity, mint_link};
+use krishiv_platform_store::ways_in;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use serde_json::{Value, json};
 use tower::ServiceExt;
@@ -430,6 +431,78 @@ async fn under_passkey_only_an_enrolment_session_takes_no_app() -> TestResult {
     assert!(finish.cookies.is_empty());
     let begin = w.post(BEGIN, Some(&w.enrol), None).await?;
     assert_eq!(begin.status, StatusCode::FORBIDDEN, "{}", begin.body);
+    assert_eq!(w.apps().await?, 0);
+    Ok(())
+}
+
+/// Only the provider signs people in: an `enrol` session takes no app, also when it began one before. A full session
+/// still does.
+#[tokio::test]
+async fn under_oidc_only_an_enrolment_session_takes_no_app() -> TestResult {
+    let w = World::new().await?;
+    let pending = w.begin().await?;
+    w.set_methods("oidc_only").await?;
+
+    let typed = code(&pending.seed, w.step()?);
+    let finish = w.finish(&pending, &typed).await?;
+    assert_eq!(finish.status, StatusCode::FORBIDDEN, "{}", finish.body);
+    assert!(finish.cookies.is_empty());
+    let begin = w.post(BEGIN, Some(&w.enrol), None).await?;
+    assert_eq!(begin.status, StatusCode::FORBIDDEN, "{}", begin.body);
+    assert_eq!(w.apps().await?, 0);
+
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query("UPDATE sessions SET stage = 'full'")
+        .execute(&mut admin)
+        .await?;
+    let finish = w.finish(&pending, &typed).await?;
+    assert_eq!(finish.status, StatusCode::CREATED, "{}", finish.body);
+    assert_eq!(w.apps().await?, 1);
+    Ok(())
+}
+
+/// The method changes and is not committed yet when an enrolment ends: the end waits, reads the new method and opens no
+/// full session.
+#[tokio::test]
+async fn the_end_of_an_enrolment_waits_for_a_change_of_the_sign_in_method() -> TestResult {
+    let w = World::new().await?;
+    let pending = w.begin().await?;
+    let typed = code(&pending.seed, w.step()?);
+    let mut tx = w.db.store.organization(w.org).await?;
+    let holder: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
+        .fetch_one(&mut *tx)
+        .await?;
+    ways_in::lock_admins(&mut tx, w.org).await?;
+    sqlx::query(
+        "INSERT INTO org_settings (org_id, key, value) VALUES ($1, 'sign_in.methods', '\"oidc_only\"')",
+    )
+    .bind(w.org)
+    .execute(&mut *tx)
+    .await?;
+
+    let (finish, ()) = tokio::try_join!(w.finish(&pending, &typed), async {
+        let mut admin = w.db.connect_admin().await?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            let waits: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE $1 = ANY (pg_blocking_pids(pid)))",
+            )
+            .bind(holder)
+            .fetch_one(&mut admin)
+            .await?;
+            if waits {
+                break;
+            }
+            if tokio::time::Instant::now() > deadline {
+                return Err("the end of the enrolment did not wait within 10 s".into());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        tx.commit().await?;
+        Ok(())
+    })?;
+    assert_eq!(finish.status, StatusCode::FORBIDDEN, "{}", finish.body);
+    assert!(finish.cookies.is_empty());
     assert_eq!(w.apps().await?, 0);
     Ok(())
 }

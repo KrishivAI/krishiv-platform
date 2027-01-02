@@ -12,12 +12,8 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/serviceaccounts.ts";
   import AccountRow from "#lib/serviceprincipals/AccountRow.svelte";
-  import {
-    SERVICE_PRINCIPAL_EVENTS,
-    SERVICE_TOKEN_EVENTS,
-    servicePrincipalsQuery,
-    TRUST_RULE_EVENTS,
-  } from "#lib/serviceprincipals/model.ts";
+  import { SERVICE_PRINCIPAL_EVENTS, SERVICE_TOKEN_EVENTS, TRUST_RULE_EVENTS } from "#lib/serviceprincipals/model.ts";
+  import { servicePrincipalsQuery } from "#lib/serviceprincipals/query.ts";
   import { everyRoleQuery } from "#lib/serviceprincipals/roles.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";

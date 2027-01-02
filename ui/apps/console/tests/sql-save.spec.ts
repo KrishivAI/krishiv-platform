@@ -1522,7 +1522,10 @@ for (const who of ["the same person", "another person"])
     if (who === "another person") answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
     await page.getByLabel("Email").fill("someone@example.test");
     await page.getByLabel("Password", { exact: true }).fill("a long pass phrase");
+    // For another person the page is loaded anew.
+    const anew = who === "another person" ? page.waitForEvent("load") : undefined;
     await page.getByRole("button", { name: "Sign in", exact: true }).click();
+    await anew;
     await expect(page).toHaveURL(/\/w\/acme\/alerts/);
     await followLink(page, `/w/acme/sql/query:${NAME}`);
     await expect(least).toHaveValue(who === "the same person" ? "5" : "");
@@ -1570,7 +1573,7 @@ test("another person who signed in in another tab finds nothing of the last one 
   expect(writes).toEqual([]);
 });
 
-test("nothing can be typed while the console could not learn who is signed in", async ({ page }) => {
+test("the editor is not there while the console could not learn who is signed in", async ({ page }) => {
   const answers: NonNullable<Parameters<typeof stubApi>[1]> = {
     "GET /api/v1/me": { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "x" } } },
   };
@@ -1578,15 +1581,12 @@ test("nothing can be typed while the console could not learn who is signed in", 
   await statements(page, {});
   await page.goto("/w/acme/sql");
   const editor = page.getByRole("textbox", { name: "SQL statement" });
-  const again = page.locator(".sqlx-res").getByRole("button", { name: "Try again" });
+  const again = page.getByRole("main").getByRole("button", { name: "Try again" });
   await expect(again).toBeVisible({ timeout: 10_000 });
-  await expect(editor).toHaveAttribute("aria-readonly", "true");
-  await typeSql(page, "SELECT 'private'");
-  await expect(editor).not.toContainText("private");
+  await expect(editor).toHaveCount(0);
   answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
   await again.click();
   await expect(again).toHaveCount(0);
-  await expect(editor).not.toContainText("private");
   await typeSql(page, "SELECT 1");
   await expect(editor).toContainText("SELECT 1");
 });
@@ -2049,6 +2049,38 @@ test("a save is not made for the person who signed in while its workspace was lo
   expect(writes).toEqual([]);
 });
 
+test("a save is not made for the next person when the first one was learnt from the return to the tab", async ({
+  page,
+}) => {
+  const answers: Overrides = {};
+  await stubApi(page, answers);
+  await statements(page, {});
+  const writes = await savedQueries(page, {});
+  const { held, open: answer } = gate();
+  let asked = 0;
+  // The page's own first question is answered late, after the one that the return to the tab asks.
+  await page.route("**/api/v1/me", async (route) => {
+    if (asked++ === 0) await held;
+    return route.fallback();
+  });
+  await page.goto("/w/acme/sql");
+  await expect.poll(() => asked).toBe(1);
+  await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
+  await typeSql(page, "SELECT 'private'");
+  expect(asked).toBe(2);
+  await actions(page).getByRole("button", { name: "Save", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByRole("textbox", { name: "Name" }).fill(TITLE);
+  answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
+  const read = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/me");
+  await dialog.getByRole("button", { name: "Save", exact: true }).click();
+  await read;
+  await expect(page.getByRole("textbox", { name: "SQL statement" })).not.toContainText("private");
+  answer();
+  await settle(page);
+  expect(writes).toEqual([]);
+});
+
 test("an edit that waits to be saved is not written for the person who signed in in another tab", async ({ page }) => {
   const answers: NonNullable<Parameters<typeof stubApi>[1]> = {};
   await stubApi(page, answers);
@@ -2145,9 +2177,9 @@ test("no job is made for the person who signed in in another tab during the look
   await dialog.getByRole("button", { name: "Schedule" }).click();
   await expect.poll(() => count.asked).toBeGreaterThan(0);
   answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
-  const me = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/me");
+  const anew = page.waitForEvent("load"); // the page is loaded anew for the other person
   answer();
-  await me;
+  await anew;
   await settle(page);
   expect(stubs.sent.filter((s) => s.path === `${WS}/jobs` && s.method === "POST")).toEqual([]);
 });

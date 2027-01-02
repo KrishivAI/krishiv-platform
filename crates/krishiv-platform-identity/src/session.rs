@@ -397,6 +397,22 @@ pub(crate) async fn end_enrol(
     Ok(())
 }
 
+/// Ends the `enrol` sessions of everyone in the organization: a change of `sign_in.methods` starts every enrolment
+/// again under the new method. Full sessions stay.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn end_every_enrol(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("DELETE FROM sessions WHERE org_id = $1 AND stage = 'enrol'")
+        .bind(org_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
+}
+
 /// Ends every session and every CLI token of the person (sign out everywhere, section 3 rule 5; deactivation),
 /// and any sign-in waiting for its second step ([`crate::sign_in`]); personal and service tokens stay. Answers how
 /// many sessions and CLI tokens ended.
