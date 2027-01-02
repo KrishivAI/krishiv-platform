@@ -834,10 +834,12 @@ fn digest_of(dir: &OwnedFd, name: &str) -> std::io::Result<[u8; 32]> {
 /// How often [`steady_digest`] reads a file that changes while it is read.
 const STEADY_TRIES: usize = 3;
 
-/// The SHA-256 of the regular file `name`, from a read during which it did not change; `None` when it changed during
-/// each of [`STEADY_TRIES`] reads, or is not a regular file. Size, mtime and ctime are compared before and after a
-/// read (ctime cannot be set back). A read starts once the file system's clock has left the file's ctime, so that a
-/// later write shows in it; a rename over the name shows in the ctime of the file it replaces. A `chmod` changes the ctime alone, and the next read then succeeds.
+/// The SHA-256 of the regular file `name`, from a read during which the name held one file and that file did not
+/// change; `None` when not so in each of [`STEADY_TRIES`] reads, or when it is not a regular file. The file's number,
+/// size, mtime and ctime (which cannot be set back) are compared before and after a read, the second time through
+/// the name, so another file renamed over it shows at any point of the read. A read starts once the file system's
+/// clock has left the file's ctime, so that a later write shows in it. A `chmod` changes the ctime alone, and the
+/// next read then succeeds. What happens to the name after the last look is not seen.
 fn steady_digest(dir: &OwnedFd, name: &str) -> std::io::Result<Option<[u8; 32]>> {
     let look = |file: &File| -> std::io::Result<_> {
         let m = file.metadata()?;
@@ -846,11 +848,13 @@ fn steady_digest(dir: &OwnedFd, name: &str) -> std::io::Result<Option<[u8; 32]>>
             m.len(),
             (m.mtime(), m.mtime_nsec()),
             (m.ctime(), m.ctime_nsec()),
+            (m.dev(), m.ino()),
         ))
     };
     for _ in 0..STEADY_TRIES {
         // Opened for each read: a retry reads what has the name now, which is what an unlink would remove.
         let mut file = open_to_read(dir, name)?;
+        stop::at(stop::Point::Opened);
         let first = look(&file)?;
         if !first.0 {
             return Ok(None);
@@ -860,7 +864,7 @@ fn steady_digest(dir: &OwnedFd, name: &str) -> std::io::Result<Option<[u8; 32]>>
         let before = look(&file)?;
         let digest = hash_into(&mut file, std::io::sink())?.digest;
         stop::at(stop::Point::Hashed);
-        if before == first && look(&file)? == before {
+        if before == first && look(&open_to_read(dir, name)?)? == before {
             return Ok(Some(digest));
         }
     }
@@ -912,6 +916,8 @@ mod stop {
         Exchanged,
         /// The first exchange of the way back is made; what came off the target is not looked at yet.
         Returned,
+        /// A file is opened to be read; it is not looked at yet.
+        Opened,
         /// A file is read through; it is not looked at a second time yet.
         Hashed,
         /// A removal has renamed the object away; it is not read yet.
