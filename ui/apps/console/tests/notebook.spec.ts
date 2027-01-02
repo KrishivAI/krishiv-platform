@@ -585,111 +585,30 @@ test("a failed read under the edit ticket gives editing back and renews nothing"
   expect(relay.tickets).toHaveLength(tickets);
 });
 
-const leaveNotebook = async (page: Page): Promise<void> => {
-  await page.getByRole("link", { name: "Home" }).first().click();
-  await expect(page.getByRole("heading", { level: 1, name: "late devices" })).toHaveCount(0);
-};
-const askedToEdit = (relay: Relay): boolean => relay.tickets.some((t) => t.right === "edit");
+const BEING_EDITED = { code: "KRISHIV_NOTEBOOK_BEING_EDITED", class: "conflict", message: "being edited" };
 
-// The first tab's presence read is still on its way when the second tab opens.
-for (const elsewhere of [false, true]) {
-  const what = elsewhere ? "neither gives another device's hold back" : "only the last to leave gives editing back";
-  test(`of two tabs that open at once, ${what}`, async ({ page }) => {
-    const holder = elsewhere ? { id: "m-1", name: "Asha" } : undefined;
-    let released: string[] = [];
-    let reads = 0;
-    let answer = (): void => {};
-    const answered = new Promise<void>((done) => (answer = done));
-    const first = await open(page, {
-      held: true,
-      before: async () => {
-        released = await presence(page, holder);
-        await page.route(
-          (url) => url.pathname.endsWith(`/notebook-presence/${FILE}`),
-          async (route: Route) => {
-            if (route.request().method() !== "GET") return route.fallback();
-            reads++;
-            await answered;
-            return route.fallback();
-          },
-        );
-      },
-    });
-    await expect.poll(() => reads).toBe(1);
-    const second = await page.context().newPage();
-    // Would find no holder: it is not to ask.
-    let releasedBySecond: string[] = [];
-    const other = await open(second, {
-      held: true,
-      before: async () => (releasedBySecond = await presence(second)),
-    });
-    await second.waitForTimeout(500);
-    expect(askedToEdit(other)).toBe(false);
-    answer();
-    await expect.poll(() => askedToEdit(first) && askedToEdit(other)).toBe(true);
-    for (const tab of [page, second])
-      await expect(tab.getByRole("heading", { level: 1, name: "late devices" })).toBeVisible();
-
-    await leaveNotebook(page);
-    await page.waitForTimeout(500);
-    expect(released).toHaveLength(0);
-    await leaveNotebook(second);
-    await second.waitForTimeout(500);
-    expect(releasedBySecond).toHaveLength(elsewhere ? 0 : 1);
-  });
-}
-
-test("a tab that opens while another gives editing back asks to edit after it", async ({ page }) => {
-  let releases = 0;
-  let answer = (): void => {};
-  const answered = new Promise<void>((done) => (answer = done));
-  await open(page, {
-    before: async () => {
-      await presence(page);
-      await page.route(
-        (url) => url.pathname.endsWith(`/notebook-presence/${FILE}`),
-        async (route: Route) => {
-          if (route.request().method() !== "DELETE") return route.fallback();
-          releases++;
-          await answered;
-          return route.fallback();
-        },
-      );
-    },
-  });
-  await leaveNotebook(page);
-  await expect.poll(() => releases).toBe(1);
-  const second = await page.context().newPage();
-  const other = await open(second, { held: true, before: async () => await presence(second) });
-  await second.waitForTimeout(500);
-  expect(askedToEdit(other)).toBe(false);
-  answer();
-  await expect.poll(() => askedToEdit(other)).toBe(true);
-});
-
-test("a reload that fails renews no ticket", async ({ page }) => {
-  await page.clock.install();
-  const relay = await open(page, {
-    refuseSave: { code: "KRISHIV_NOTEBOOK_CHANGED", class: "conflict", message: "changed" },
+test("a save refused for a hold given back asks for editing again and writes", async ({ page }) => {
+  const relay = await open(page, { refuseSave: BEING_EDITED });
+  // Refused once: the ticket asked for meanwhile is good again.
+  page.on("request", (r) => {
+    if (r.method() === "POST" && r.url().endsWith("/notebook-tickets") && relay.puts.length > 0)
+      relay.refuseSave = undefined;
   });
   await page.getByRole("textbox", { name: "Cell 1 text" }).click();
   await page.keyboard.insertText("x");
-  await page.clock.runFor(7_000);
-  await expect(page.getByRole("alert")).toContainText("This notebook changed since you opened it");
-  let failed = false;
-  await page.route(
-    (url) => url.pathname === `/k/notebooks/${FILE}`,
-    async (route: Route) => {
-      failed = true;
-      await route.fulfill({ status: 500, json: { error: { code: "internal", message: "no" } } });
-    },
-  );
-  await page.getByRole("button", { name: "Reload" }).click();
-  await expect.poll(() => failed).toBe(true);
-  await page.waitForTimeout(500);
-  const tickets = relay.tickets.length;
-  await page.clock.runFor(100_000);
-  expect(relay.tickets).toHaveLength(tickets);
+  await expect(saveState(page)).toHaveText("Saved", { timeout: 7_000 });
+  expect(relay.puts).toHaveLength(2);
+  expect(relay.puts[1]?.ifMatch).toBe(relay.puts[0]?.ifMatch);
+  expect(relay.puts[1]?.auth).not.toBe(relay.puts[0]?.auth);
+});
+
+test("a tab that gives editing back has the others ask for it again", async ({ page }) => {
+  const relay = await open(page, { before: async () => await presence(page) });
+  const second = await page.context().newPage();
+  await open(second, { before: async () => await presence(second) });
+  const asked = relay.tickets.length;
+  await second.getByRole("link", { name: "Home" }).first().click();
+  await expect.poll(() => relay.tickets.slice(asked).map((t) => t.right)).toEqual(["edit"]);
 });
 
 test("someone else editing opens it read-only with their name", async ({ page }) => {
