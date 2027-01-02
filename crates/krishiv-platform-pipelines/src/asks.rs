@@ -13,6 +13,7 @@ use uuid::Uuid;
 
 use crate::{
     checks::sql_error,
+    owner::run_owner,
     seams::{EngineRun, Generation, SentAsk},
 };
 
@@ -119,6 +120,42 @@ pub(crate) async fn blocked(
     .fetch_one(&mut **tx)
     .await
     .map_err(sql_error)
+}
+
+/// The generations that [`blocked`] is about and that may still write for someone: whoever the engine runs the work as
+/// may act in the workspace, or nobody knows who that is. One without a generation is `None`.
+pub(crate) async fn writers(
+    tx: &mut TenantTx,
+    pipeline: Uuid,
+) -> Result<Vec<Option<Generation>>, ApiError> {
+    sqlx::query(concat!(
+        "SELECT DISTINCT w.compute_id, w.number FROM (\
+         SELECT u.workspace_id, u.org_id, u.compute_id, u.compute_generation AS number, \
+         CASE WHEN u.engine_run_id IS NOT NULL AND u.run_as IS NOT NULL THEN u.run_as ELSE ",
+        run_owner!("u"),
+        "::text END AS who FROM updates u WHERE u.pipeline_id = $1 AND u.ended_at IS NOT NULL \
+         AND u.settled_at IS NULL AND (u.asked_at IS NOT NULL OR u.engine_run_id IS NOT NULL) \
+         UNION ALL SELECT k.workspace_id, k.org_id, k.compute_id, k.compute_generation, \
+         CASE WHEN k.engine_run_id = u.engine_run_id THEN coalesce(u.run_as, k.owner_principal::text) END \
+         FROM update_asks k JOIN updates u ON u.org_id = k.org_id AND u.workspace_id = k.workspace_id \
+         AND u.id = k.update_id WHERE k.pipeline_id = $1 AND k.closed_at IS NULL) w \
+         WHERE w.who IS NULL OR EXISTS (SELECT 1 FROM principals a WHERE a.org_id = w.org_id \
+         AND a.id::text = w.who AND a.state = 'active' AND (a.kind <> 'person' OR EXISTS (SELECT 1 FROM \
+         workspace_memberships_of(w.workspace_id, a.id))))"
+    ))
+    .bind(pipeline)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(sql_error)?
+    .iter()
+    .map(|row| {
+        let compute: Option<Uuid> = row.try_get("compute_id").map_err(sql_error)?;
+        let number: Option<i64> = row.try_get("number").map_err(sql_error)?;
+        Ok(compute
+            .zip(number)
+            .map(|(compute_id, number)| Generation { compute_id, number }))
+    })
+    .collect()
 }
 
 /// Whether a restore marked `pipeline`: a run that the database does not know of may still write.

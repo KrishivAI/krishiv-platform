@@ -133,6 +133,114 @@ async fn a_run_ends_when_its_owner_may_not_use_its_compute_any_more() -> Fallibl
 }
 
 #[tokio::test]
+async fn a_run_that_was_told_to_stop_is_not_saved_by_its_owners_return() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    let token = it.token().await?;
+    it.sql(DEACTIVATED).await?;
+    // The engine hears of no stop and says nothing.
+    it.work.shop().unreachable = true;
+    it.step(job_run).await?;
+    assert_eq!(it.last("cancel").await?, "true");
+    it.sql(ACTIVE).await?;
+    it.work.shop().unreachable = false;
+    it.work.shop().stops.clear();
+    assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
+    assert_eq!(it.step(job_run).await?, Progress::Running);
+    assert_eq!(it.work.shop().stops, ["run-1"]);
+    it.work.says(0, "CANCELLED", vec![dataset("CANCELLED")])?;
+    assert_eq!(it.step(job_run).await?, CANCELLED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_loss_of_a_compute_is_stored_whatever_else_fails_in_the_step() -> Fallible {
+    for silent in [true, false] {
+        let it = Running::new().await?;
+        let job_run = it.started().await?;
+        let token = it.token().await?;
+        it.work.shop().no_right = Some(ErrorCode::Conflict);
+        if silent {
+            it.work.shop().unreachable = true;
+            it.step(job_run).await?;
+        } else {
+            it.work.says(0, "RUNNING", vec![committed()])?;
+            it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
+            assert!(it.try_step(job_run).await.is_err(), "no lineage");
+        }
+        assert_eq!(it.last("class").await?, OWNER_MAY_NOT_USE_COMPUTE);
+        assert_eq!(it.last("cancel").await?, "true", "{silent}");
+        assert_eq!(it.work.shop().stops, ["run-1"], "{silent}");
+        assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_engine_that_does_not_answer_ends_no_run_of_an_owner_with_all_rights() -> Fallible {
+    for no_right in [None, Some(ErrorCode::Unavailable)] {
+        let it = Running::new().await?;
+        let job_run = it.started().await?;
+        it.work.shop().no_right = no_right;
+        it.work.shop().unreachable = true;
+        assert!(it.try_step(job_run).await.is_err());
+        assert_eq!(it.last("cancel").await?, "false");
+        assert!(it.work.shop().stops.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_run_stopped_for_its_compute_says_so_however_the_engine_ends_it() -> Fallible {
+    for status in ["SUCCEEDED", "FAILED", "CANCELLED"] {
+        let it = Running::new().await?;
+        let job_run = it.started().await?;
+        it.work.shop().no_right = Some(ErrorCode::Conflict);
+        assert_eq!(it.step(job_run).await?, Progress::Running);
+        it.work.says(0, status, vec![committed()])?;
+        let ended = it.step(job_run).await?;
+        assert_eq!(ended, failed(OWNER_MAY_NOT_USE_COMPUTE), "{status}");
+        assert_eq!(it.datasets().await?, ["orders completed"], "{status}");
+    }
+    // One that was done before anybody saw the loss keeps its end.
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    it.work.shop().no_right = Some(ErrorCode::Conflict);
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    assert_eq!(it.step(job_run).await?, COMPLETED);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_earlier_owners_run_keeps_the_pipeline_until_its_compute_is_stopped() -> Fallible {
+    // With `earlier`, whoever the run works for may act no more either.
+    for earlier in [false, true] {
+        let it = Running::new().await?;
+        it.owned().await?;
+        let job_run = it.started().await?;
+        it.work.shop().runs.clear();
+        assert_eq!(it.step(job_run).await?, failed(RUN_LOST));
+        let ana = someone(&it, "person", "active", true).await?;
+        let ben = person(someone(&it, "person", "active", true).await?);
+        if earlier {
+            it.sql(DEACTIVATED).await?;
+        }
+        moved(&it, ana).await?;
+        it.sql(DEACTIVATED).await?;
+        let manager = it.other(ALL)?;
+        if !earlier {
+            let refused = give(&it, &manager, &ben).await?;
+            assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.body);
+            assert_eq!(refused.class(), RUN_ACTIVE, "{}", refused.body);
+            it.work.shop().stopped = true;
+        }
+        let given = give(&it, &manager, &ben).await?;
+        assert_eq!(given.status, StatusCode::OK, "{}", given.body);
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_pipeline_whose_earlier_run_may_still_write_is_not_given_away() -> Fallible {
     let it = Running::new().await?;
     let job_run = it.started().await?;

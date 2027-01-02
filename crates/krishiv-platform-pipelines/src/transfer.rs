@@ -21,11 +21,13 @@ use crate::{
     api::TransferPipeline,
     asks,
     checks::{bad_field, object_body, principal, principal_uuid, sql_error},
+    deploy::subject_of,
     measure::MEASURED_WITHIN,
-    pipelines::{Pipelines, Target, Which, by_id, denied, not_by_project, stored},
+    pipelines::{Pipelines, Row, Target, Which, by_id, denied, not_by_project, stored},
     record::By,
     routes::TRANSFER,
     runs::RUN_ACTIVE,
+    seams::Subject,
 };
 
 impl Pipelines {
@@ -111,17 +113,16 @@ impl Pipelines {
                 .with_class(RUN_ACTIVE, None)
                 .with_hint("Stop the run, or wait for its end, then transfer the pipeline."));
             }
-            // An earlier run that the engine may still have writes as its owner of then. Where that owner may act no more,
-            // the catalog refuses it, and nobody could run the pipeline to settle it.
-            if row.owner_acts && asks::blocked(tx, row.id, Uuid::nil()).await? {
+            if let Some(hint) = self
+                .may_write(tx, &subject_of(by.caller.org_id, ws, &row), &row)
+                .await?
+            {
                 return Err(ApiError::new(
                     ErrorCode::Conflict,
                     "An earlier run of this pipeline may still write.",
                 )
                 .with_class(RUN_ACTIVE, None)
-                .with_hint(
-                    "Stop or restart the compute of that run, run the pipeline once, then transfer it.",
-                ));
+                .with_hint(hint));
             }
             // Its checks read with the owner's rights. Those that nobody measures hold nothing back for ever.
             let measured: bool = sqlx::query_scalar(
@@ -160,6 +161,43 @@ impl Pipelines {
         let answer = stored(StatusCode::OK, &row.answer()?, ws, false)?;
         idempotency::store_answer(tx, reservation, &answer).await?;
         Ok(answer)
+    }
+
+    /// Whether an earlier run of the pipeline `row` may still write with somebody's rights, and then what settles it. The
+    /// pipeline's next run settles it, but nobody can run the pipeline of an owner who may not act. There it is enough
+    /// that whoever the earlier run works for may not act either, or that its compute is stopped.
+    async fn may_write(
+        &self,
+        tx: &mut TenantTx,
+        subject: &Subject,
+        row: &Row,
+    ) -> Result<Option<&'static str>, ApiError> {
+        if !asks::blocked(tx, row.id, Uuid::nil()).await? {
+            return Ok(None);
+        }
+        if row.owner_acts {
+            return Ok(Some(
+                "Stop or restart the compute of that run, run the pipeline once, then transfer it.",
+            ));
+        }
+        let refused = Some("Stop or restart the compute of that run, then transfer the pipeline.");
+        let writers = asks::writers(tx, row.id).await?;
+        if writers.is_empty() {
+            return Ok(None);
+        }
+        // After a restore, the compute that the database names may be another one than the engine that got the ask.
+        if asks::unproven(tx, row.id).await? {
+            return Ok(refused);
+        }
+        for generation in writers {
+            let Some(generation) = generation else {
+                return Ok(refused);
+            };
+            if !self.working()?.runs.is_stopped(subject, generation).await? {
+                return Ok(refused);
+            }
+        }
+        Ok(None)
     }
 }
 

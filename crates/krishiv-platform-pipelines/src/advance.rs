@@ -393,7 +393,9 @@ impl Pipelines {
         } else if run.state == "resolving" {
             self.launch(run, &subject).await
         } else {
-            let stop = is_known_to_end(&run, pipeline, &subject);
+            // Stored before the engine hears of it: an owner who may act again before the stop arrives does not save it.
+            let stop = is_known_to_end(&run, pipeline, &subject)
+                && (run.cancel || self.ends(&run, &subject, None).await?);
             self.follow(run, &subject, stop).await
         }
     }
@@ -451,16 +453,7 @@ impl Pipelines {
             over(tx, &now, ending).await?;
             return Ok(true);
         }
-        sqlx::query(
-            "UPDATE updates SET cancel_requested_at = now(), error_class = $2, error_message = $3 \
-             WHERE id = $1 AND cancel_requested_at IS NULL",
-        )
-        .bind(now.id)
-        .bind(ending.class)
-        .bind(ending.message)
-        .execute(&mut *tx)
-        .await
-        .map_err(sql_error)?;
+        to_stop(&mut tx, now.id, ending.class, ending.message).await?;
         tx.commit().await.map_err(store_error)?;
         Ok(false)
     }
@@ -1170,12 +1163,7 @@ impl Pipelines {
                 // Asked again at every step until the run is over, so an error here needs no answer.
                 let _ = working.runs.stop(subject, id).await;
             }
-            match working.runs.read(subject, id).await {
-                Err(e) if !refused(&e) && (!stop || e.code() == ErrorCode::Internal) => {
-                    return Err(e);
-                }
-                other => other,
-            }
+            working.runs.read(subject, id).await
         };
         // Every read says it again, because the answer to the start may not have, or nobody heard it.
         let who = match &read {
@@ -1202,17 +1190,24 @@ impl Pipelines {
             let _ = working.runs.stop(subject, id).await;
             asked = true;
         }
-        // The right to use the compute may be taken away during the run. Not to know is no reason to end it.
-        let barred = match run.generation {
-            Some(generation) if going && !asked => working
-                .runs
-                .may_use(subject, generation.compute_id)
-                .await
-                .err()
-                .filter(refused),
-            _ => None,
+        // The right to use the compute may be taken away during the run. Not to know is no reason to end it. An engine that
+        // does not answer may still be at work on it.
+        let silent = matches!(&read, Err(e) if !refused(e));
+        if let Some(generation) = run.generation
+            && (going || silent)
+            && !asked
+            && let Err(why) = working.runs.may_use(subject, generation.compute_id).await
+            && refused(&why)
+            && self.ends(&run, subject, Some(&why)).await?
+        {
+            let _ = working.runs.stop(subject, id).await;
+            asked = true;
+        }
+        let read = match read {
+            Err(e) if silent && (!asked || e.code() == ErrorCode::Internal) => return Err(e),
+            other => other,
         };
-        let (mut tx, pipeline, now) = self.relock(&run).await?;
+        let (mut tx, mut pipeline, mut now) = self.relock(&run).await?;
         if now.over().is_some() || now.engine_run != run.engine_run {
             return Ok(now.progress());
         }
@@ -1223,6 +1218,15 @@ impl Pipelines {
             } else {
                 is_known_to_end(&now, &pipeline, subject)
             };
+        if stop && !now.cancel && going {
+            // What follows may fail, and that must not take this back.
+            to_stop(&mut tx, now.id, None, None).await?;
+            tx.commit().await.map_err(store_error)?;
+            (tx, pipeline, now) = self.relock(&run).await?;
+            if now.over().is_some() || now.engine_run != run.engine_run {
+                return Ok(now.progress());
+            }
+        }
         let engine = match read {
             Ok(engine) => engine,
             // The run may still write, so its stop waits for the compute, and the page says so.
@@ -1262,21 +1266,8 @@ impl Pipelines {
                     .await
                     .map_err(sql_error)?;
             }
-            if let Some(why) = &barred {
-                // Every later step sees that it is to end, and its end says why.
-                sqlx::query(
-                    "UPDATE updates SET cancel_requested_at = now(), error_class = $2, error_message = $3 \
-                     WHERE id = $1 AND cancel_requested_at IS NULL",
-                )
-                .bind(now.id)
-                .bind(why.class().unwrap_or(OWNER_MAY_NOT_USE_COMPUTE))
-                .bind(why.message())
-                .execute(&mut *tx)
-                .await
-                .map_err(sql_error)?;
-            }
             tx.commit().await.map_err(store_error)?;
-            if (stop || barred.is_some()) && !asked {
+            if stop && !asked {
                 // Only this read told it. As above, the next step asks again.
                 let _ = working.runs.stop(subject, id).await;
             }
@@ -1298,7 +1289,8 @@ impl Pipelines {
         };
         let ending = if let Some(ending) = ending {
             ending
-        } else if end == RunEnd::Cancelled {
+        } else if end == RunEnd::Cancelled || (now.cancel && now.error_class.is_some()) {
+            // It was stopped for a failure, and the engine may have been done before it heard of that.
             now.stopped()
         } else {
             ending_of(end, &engine)
@@ -1320,8 +1312,34 @@ impl Pipelines {
             .await
             .map_err(sql_error)?;
         let (pipeline, now) = self.locked(&mut tx, run).await?;
+        let ends = is_to_end(&now, &pipeline, subject);
+        if ends {
+            to_stop(&mut tx, now.id, None, None).await?;
+        }
         tx.commit().await.map_err(store_error)?;
-        Ok(is_to_end(&now, &pipeline, subject))
+        Ok(ends)
+    }
+
+    /// Stores that `run`, which is under way, is to stop, and says whether it is: because of `why`, or else when its
+    /// pipeline still does not work for its owner. In a transaction of its own, before the engine is told: once decided, a
+    /// run stops, also when its owner gets back what they lost or the rest of the step fails.
+    async fn ends(
+        &self,
+        run: &Run,
+        subject: &Subject,
+        why: Option<&ApiError>,
+    ) -> Result<bool, ApiError> {
+        let (mut tx, pipeline, now) = self.relock(run).await?;
+        if now.over().is_some() || now.engine_run != run.engine_run {
+            return Ok(false);
+        }
+        if why.is_none() && !is_known_to_end(&now, &pipeline, subject) {
+            return Ok(false);
+        }
+        let class = why.map(|why| why.class().unwrap_or(OWNER_MAY_NOT_USE_COMPUTE));
+        to_stop(&mut tx, now.id, class, why.map(ApiError::message)).await?;
+        tx.commit().await.map_err(store_error)?;
+        Ok(true)
     }
 
     /// Records what each dataset that committed read, unless that is recorded already.
@@ -1481,6 +1499,26 @@ async fn under_way(mut tx: TenantTx, run: &Run, engine: &EngineRun) -> Result<Pr
     event(&mut tx, run.key(), "started", None, &json!({})).await?;
     tx.commit().await.map_err(store_error)?;
     Ok(Progress::Running)
+}
+
+/// Writes down that the run `id` is to stop, and the failure it is stopped for. The first who asks decides that.
+async fn to_stop(
+    tx: &mut TenantTx,
+    id: Uuid,
+    class: Option<&str>,
+    message: Option<&str>,
+) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE updates SET cancel_requested_at = now(), error_class = $2, error_message = $3 \
+         WHERE id = $1 AND cancel_requested_at IS NULL",
+    )
+    .bind(id)
+    .bind(class)
+    .bind(message)
+    .execute(&mut **tx)
+    .await
+    .map(drop)
+    .map_err(sql_error)
 }
 
 /// Writes down that `run` waits, and for what.

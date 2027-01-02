@@ -172,7 +172,8 @@ async fn acting(
                      WHERE m.id = $1 AND r.run_as_principal = $2 AND u.workspace_id = $3 \
                      AND p.owner_principal = $2 AND p.deleted_at IS NULL AND NOT p.owner_unasked \
                      AND p.engine_state IS DISTINCT FROM 'awaiting_owner' \
-                     AND u.state IN ('resolving', 'running') AND m.state IN ('running', 'draining') \
+                     AND u.state IN ('resolving', 'running') \
+                     AND (u.cancel_requested_at IS NULL OR u.error_class IS NULL) AND m.state IN ('running', 'draining') \
                      AND (u.compute_generation IS NULL OR u.compute_generation = ",
                 made_us!("m."),
                 ") \
@@ -771,6 +772,24 @@ mod tests {
         );
         set("UPDATE pipelines SET owner_unasked = false WHERE $1::uuid IS NOT NULL").await?;
         assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
+        set("UPDATE updates SET cancel_requested_at = now() WHERE $1::uuid IS NOT NULL").await?;
+        assert_eq!(
+            scope(w.member, w.asha).await,
+            Some(CapScope::Write),
+            "someone stopped it: it ends after the dataset it is at"
+        );
+        set(
+            "UPDATE updates SET error_class = 'KRISHIV_PIPELINE_OWNER_MAY_NOT_USE_COMPUTE' \
+             WHERE $1::uuid IS NOT NULL",
+        )
+        .await?;
+        assert_eq!(
+            scope(w.member, w.asha).await,
+            None,
+            "it was stopped for a failure"
+        );
+        set("UPDATE updates SET cancel_requested_at = NULL, error_class = NULL WHERE $1::uuid IS NOT NULL")
+            .await?;
         set("UPDATE updates SET state = 'completed', ended_at = now() \
              WHERE compute_id = (SELECT compute_id FROM compute_members WHERE id = $1)")
         .await?;
