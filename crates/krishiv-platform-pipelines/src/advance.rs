@@ -12,10 +12,7 @@
 
 use std::collections::BTreeMap;
 
-use krishiv_platform_api::{
-    lineage::{LineageNode, LineageObject, LineagePrincipalKind, LineageRecord, LineageRun},
-    store_error,
-};
+use krishiv_platform_api::store_error;
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId as _};
 use serde_json::json;
@@ -24,7 +21,7 @@ use uuid::Uuid;
 
 use crate::{
     asks::{self, Ask, Closed},
-    checks::{internal, principal, sql_error},
+    checks::{internal, sql_error},
     datasets::{Seen, emptied, held_by_another, release_holds, saw, take_holds, write_datasets},
     deploy::{refused, subject_of, write_sources},
     lease,
@@ -41,6 +38,10 @@ use crate::{
         Source, Subject,
     },
 };
+
+mod lineage;
+
+pub use lineage::Told;
 
 /// What a run waits for that is to stop while nobody knows whether the engine started it.
 const START_UNCONFIRMED: &str = "start_unconfirmed";
@@ -706,7 +707,7 @@ impl Pipelines {
             }
             // One without asks was started by an older process, which stored none.
             let known = *asked || self.known_over(earlier, subject, marked).await;
-            let (mut tx, pipeline, _) = self.relock(run).await?;
+            let (mut tx, _, _) = self.relock(run).await?;
             for (token, became) in &found {
                 match became {
                     Became::Over(how) => {
@@ -721,11 +722,7 @@ impl Pipelines {
                     Became::Unknown => {}
                 }
             }
-            // Nobody comes back to a run that is settled, so its lineage is told before that.
-            if known
-                && asks::unclosed(&mut tx, earlier.id).await?.is_empty()
-                && self.told(&mut tx, earlier, &pipeline).await?
-            {
+            if known && asks::unclosed(&mut tx, earlier.id).await?.is_empty() {
                 sqlx::query(
                     "UPDATE updates SET settled_at = now() WHERE id = $1 AND settled_at IS NULL",
                 )
@@ -1044,7 +1041,10 @@ impl Pipelines {
             return Ok(now.progress());
         }
         match answer {
-            Ok(Answer::Run(engine)) => self.started(tx, run, subject, token, &engine).await,
+            Ok(Answer::Run(engine)) => {
+                let left = !pipeline.works_for(Some(subject.owner));
+                self.started(tx, run, subject, token, &engine, left).await
+            }
             Ok(Answer::Refused(e)) => {
                 asks::close(&mut tx, now.pipeline, token, Closed::Refused).await?;
                 let ending = if ends {
@@ -1087,7 +1087,8 @@ impl Pipelines {
     }
 
     /// Writes down that the ask `token` of `run` started `engine`, and ends the run when that one is over already: the
-    /// next read may get no answer, or the compute is gone by then. One that works for nobody who may act now is stopped.
+    /// next read may get no answer, or the compute is gone by then. One that works for nobody who may act now is stopped,
+    /// and so is one whose owner was seen to have `left`, also when they are back.
     async fn started(
         &self,
         mut tx: TenantTx,
@@ -1095,13 +1096,14 @@ impl Pipelines {
         subject: &Subject,
         token: i64,
         engine: &EngineRun,
+        left: bool,
     ) -> Result<Progress, ApiError> {
         asks::started(&mut tx, run.pipeline, token, engine).await?;
         under_way(&mut tx, run, engine).await?;
         let is_over = RunEnd::of_engine(&engine.status).is_some();
         // Read again, with whom the engine runs it as: that may be somebody else, and the owner may have left meanwhile.
         let (pipeline, now) = self.locked(&mut tx, run).await?;
-        let lost = is_known_lost(&now, &pipeline, subject);
+        let lost = left || is_known_lost(&now, &pipeline, subject);
         if is_over {
             keep_end(&mut tx, run.id, engine).await?;
         } else if lost {
@@ -1176,7 +1178,11 @@ impl Pipelines {
             return Ok(now.progress());
         }
         match found {
-            Ok(Found::Run(engine)) => self.started(tx, run, subject, sent.token, &engine).await,
+            Ok(Found::Run(engine)) => {
+                let left = !pipeline.works_for(Some(subject.owner));
+                self.started(tx, run, subject, sent.token, &engine, left)
+                    .await
+            }
             Ok(Found::Never) => {
                 if !ask.stop_counts(asks::unproven(&mut tx, now.pipeline).await?) {
                     return open_still(tx, &now, &pipeline, subject, START_UNCONFIRMED).await;
@@ -1282,7 +1288,7 @@ impl Pipelines {
             Err(e) if silent && (!asked || e.code() == ErrorCode::Internal) => return Err(e),
             other => other,
         };
-        let (mut tx, mut pipeline, mut now) = self.relock(&run).await?;
+        let (mut tx, pipeline, mut now) = self.relock(&run).await?;
         if now.over().is_some() || now.engine_run != run.engine_run {
             return Ok(now.progress());
         }
@@ -1303,7 +1309,7 @@ impl Pipelines {
             to_stop(&mut tx, now.id, None, None).await?;
             lose_rights(&mut tx, now.id).await?;
             tx.commit().await.map_err(store_error)?;
-            (tx, pipeline, now) = self.relock(&run).await?;
+            (tx, _, now) = self.relock(&run).await?;
             if now.over().is_some() || now.engine_run != run.engine_run {
                 return Ok(now.progress());
             }
@@ -1321,18 +1327,16 @@ impl Pipelines {
                 let ending = now.stopped_unsettled().unwrap_or_else(|| {
                     Ending::failed(e.class().unwrap_or(RUN_FAILED), e.message(), false)
                 });
-                self.told(&mut tx, &now, &pipeline).await?;
+                self.told(&mut tx, &now).await?;
                 return over(tx, &now, &ending).await;
             }
         };
         let Some(engine) = engine else {
             if lost {
                 asks::close_run(&mut tx, now.id, id, Closed::Stopped).await?;
-                // What it committed before is known, and nobody comes back to this run to tell it.
-                self.tell_lineage(&mut tx, &now, &pipeline).await?;
-            } else {
-                self.told(&mut tx, &now, &pipeline).await?;
             }
+            // What it committed before is known.
+            self.told(&mut tx, &now).await?;
             let ending = if lost && stop {
                 now.stopped()
             } else if lost {
@@ -1364,9 +1368,9 @@ impl Pipelines {
                 let _ = working.runs.stop(subject, id).await;
             }
             // In a transaction of its own: when it fails, what the engine committed is known all the same.
-            let (mut tx, pipeline, now) = self.relock(&run).await?;
+            let (mut tx, _, now) = self.relock(&run).await?;
             if now.over().is_none() && now.engine_run == run.engine_run {
-                self.tell_lineage(&mut tx, &now, &pipeline).await?;
+                self.tell_lineage(&mut tx, &now).await?;
                 tx.commit().await.map_err(store_error)?;
             }
             return Ok(Progress::Running);
@@ -1386,7 +1390,7 @@ impl Pipelines {
         let (now, end) = (&now, *end);
         let stop = is_to_end(now, &pipeline, subject);
         datasets(&mut tx, now, &engine.datasets).await?;
-        self.tell_lineage(&mut tx, now, &pipeline).await?;
+        self.tell_lineage(&mut tx, now).await?;
         asks::close_run(&mut tx, now.id, &engine.run_id, Closed::Ended).await?;
         if end == RunEnd::Failed && now.stale && !stop {
             return again(tx, now).await;
@@ -1415,10 +1419,12 @@ impl Pipelines {
     /// Stores that the engine runs `run` as `who`, and says whether the run is to end now. In a transaction of its own:
     /// commits, checks and lineage go by it, so nothing that fails later in the step may take it back.
     async fn works_as(&self, run: &Run, subject: &Subject, who: &str) -> Result<bool, ApiError> {
-        let (mut tx, _, now) = self.relock(run).await?;
+        let (mut tx, pipeline, now) = self.relock(run).await?;
         if now.over().is_some() || now.engine_run != run.engine_run {
             return Ok(false);
         }
+        // Seen once, it counts also when the owner is back at the next look.
+        let left = !pipeline.works_for(Some(subject.owner));
         sqlx::query("UPDATE updates SET run_as = $2 WHERE id = $1")
             .bind(now.id)
             .bind(who)
@@ -1426,7 +1432,7 @@ impl Pipelines {
             .await
             .map_err(sql_error)?;
         let (pipeline, now) = self.locked(&mut tx, run).await?;
-        let lost = is_lost(&now, &pipeline, subject);
+        let lost = left || is_lost(&now, &pipeline, subject);
         if lost {
             to_stop(&mut tx, now.id, None, None).await?;
             lose_rights(&mut tx, now.id).await?;
@@ -1476,145 +1482,6 @@ impl Pipelines {
         tx.commit().await.map_err(store_error)?;
         Ok(true)
     }
-
-    /// As [`Self::tell_lineage`], for a run that may still write or is over: a failure keeps nothing else from being
-    /// stored, and the answer says whether all of it was told. [`Self::prove_past`] asks again before it settles the run.
-    async fn told(&self, tx: &mut TenantTx, run: &Run, pipeline: &Row) -> Result<bool, ApiError> {
-        sqlx::query("SAVEPOINT told")
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-        let told = self.tell_lineage(tx, run, pipeline).await.is_ok();
-        let end = if told {
-            "RELEASE SAVEPOINT told"
-        } else {
-            "ROLLBACK TO SAVEPOINT told"
-        };
-        sqlx::query(end)
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-        Ok(told)
-    }
-
-    /// Records what each dataset that committed read, unless that is recorded already.
-    async fn tell_lineage(
-        &self,
-        tx: &mut TenantTx,
-        run: &Run,
-        pipeline: &Row,
-    ) -> Result<(), ApiError> {
-        let sink = &self.working()?.lineage;
-        // It read with the rights of whoever the engine ran it as, who may not be the pipeline's owner any more.
-        let ran_as = run.ran_as.as_deref().and_then(|id| id.parse().ok());
-        let Some(owner) = ran_as.or(run.owner) else {
-            // Naming the owner of now would say that somebody read what they did not.
-            return Ok(());
-        };
-        let kind: Option<String> = if owner == pipeline.owner {
-            pipeline.owner_kind.clone()
-        } else {
-            sqlx::query_scalar("SELECT kind FROM principals WHERE id = $1")
-                .bind(owner)
-                .fetch_optional(&mut **tx)
-                .await
-                .map_err(sql_error)?
-        };
-        let committed = sqlx::query(
-            "SELECT t.dataset_name, (extract(epoch FROM t.committed_at) * 1000000)::bigint AS committed_us, \
-             (SELECT s.target_table_id FROM dataset_sources s WHERE s.pipeline_id = $2 \
-             AND s.dataset_name = t.dataset_name AND s.retired_at IS NULL AND s.target_table_id IS NOT NULL LIMIT 1) \
-             AS target FROM table_refreshes t WHERE t.update_id = $1 AND t.committed_at IS NOT NULL \
-             AND NOT t.lineage_recorded ORDER BY t.dataset_name",
-        )
-        .bind(run.id)
-        .bind(run.pipeline)
-        .fetch_all(&mut **tx)
-        .await
-        .map_err(sql_error)?;
-        for row in committed {
-            let name: String = row.try_get("dataset_name").map_err(sql_error)?;
-            let target: Option<Uuid> = row.try_get("target").map_err(sql_error)?;
-            let Some(target) = target else { continue };
-            let at: i64 = row.try_get("committed_us").map_err(sql_error)?;
-            let record = LineageRecord {
-                org: run.org,
-                workspace: run.ws,
-                run: LineageRun::Pipeline { update_id: run.id },
-                stream: name.clone(),
-                at: jiff::Timestamp::from_microsecond(at)
-                    .map_err(|_| internal("a value of a run has no stored form"))?,
-                principal_id: principal(owner, kind.as_deref(), None).id,
-                principal_kind: match kind.as_deref() {
-                    Some("service") => LineagePrincipalKind::Service,
-                    Some("agent") => LineagePrincipalKind::Agent,
-                    _ => LineagePrincipalKind::Person,
-                },
-                job_id: None,
-                job_run_id: run.job_run,
-                pipeline_id: Some(run.pipeline),
-                sources: run
-                    .sources
-                    .iter()
-                    .filter(|s| s.dataset == name)
-                    .filter_map(node)
-                    .collect(),
-                targets: vec![LineageNode {
-                    object: LineageObject::Table { object_id: target },
-                    branch_id: None,
-                    name_at_time: Some(name.clone()),
-                }],
-            };
-            // A refusal can come from a statement that failed, and that would end the whole transaction.
-            sqlx::query("SAVEPOINT lineage")
-                .execute(&mut **tx)
-                .await
-                .map_err(sql_error)?;
-            let recorded = sink.record(tx, &record).await;
-            let undo = match &recorded {
-                Ok(_) => "RELEASE SAVEPOINT lineage",
-                // It will be refused each time, and the run does not depend on it.
-                Err(e) if refused(e) => "ROLLBACK TO SAVEPOINT lineage",
-                Err(_) => return recorded.map(|_| ()),
-            };
-            sqlx::query(undo)
-                .execute(&mut **tx)
-                .await
-                .map_err(sql_error)?;
-            if recorded.is_err() {
-                continue;
-            }
-            sqlx::query(
-                "UPDATE table_refreshes SET lineage_recorded = true WHERE update_id = $1 AND dataset_name = $2",
-            )
-            .bind(run.id)
-            .bind(&name)
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-        }
-        Ok(())
-    }
-}
-
-/// What a dataset read, as lineage names it; `None` for a source without anything to name it by.
-fn node(source: &Source) -> Option<LineageNode> {
-    let object = match (source.table_id, source.connection_id, source.path.as_ref()) {
-        (Some(object_id), _, _) => LineageObject::Table { object_id },
-        (None, Some(connection_id), _) => LineageObject::Outside {
-            connection_id,
-            remote_name: source.name.clone(),
-        },
-        (None, None, Some(path)) => LineageObject::Path {
-            redacted_url: path.clone(),
-        },
-        (None, None, None) => return None,
-    };
-    Some(LineageNode {
-        name_at_time: source.table_id.map(|_| source.name.clone()),
-        object,
-        branch_id: None,
-    })
 }
 
 fn ending_of(end: RunEnd, engine: &EngineRun) -> Ending<'_> {
@@ -1929,16 +1796,19 @@ async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(
         }
         sqlx::query(
             "INSERT INTO table_refreshes (org_id, workspace_id, update_id, dataset_name, state, refresh_id, method, \
-             reason, reason_text, error_class, committed_at, started_at, ended_at) \
+             reason, reason_text, error_class, committed_at, started_at, ended_at, target_table_id) \
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, \
              timestamptz 'epoch' + $11::bigint * interval '1 microsecond', \
-             CASE WHEN $5 <> 'queued' THEN now() END, CASE WHEN $12 THEN now() END) \
+             CASE WHEN $5 <> 'queued' THEN now() END, CASE WHEN $12 THEN now() END, \
+             (SELECT s.target_table_id FROM dataset_sources s WHERE s.pipeline_id = $13 AND s.dataset_name = $4 \
+             AND s.target_table_id IS NOT NULL ORDER BY s.retired_at DESC NULLS FIRST LIMIT 1)) \
              ON CONFLICT (org_id, workspace_id, update_id, dataset_name) DO UPDATE SET state = excluded.state, \
              refresh_id = excluded.refresh_id, method = excluded.method, reason = excluded.reason, \
              reason_text = excluded.reason_text, error_class = excluded.error_class, \
              committed_at = coalesce(table_refreshes.committed_at, excluded.committed_at), \
              started_at = coalesce(table_refreshes.started_at, excluded.started_at), \
-             ended_at = CASE WHEN $12 THEN coalesce(table_refreshes.ended_at, now()) END",
+             ended_at = CASE WHEN $12 THEN coalesce(table_refreshes.ended_at, now()) END, \
+             target_table_id = coalesce(table_refreshes.target_table_id, excluded.target_table_id)",
         )
         .bind(run.org)
         .bind(run.ws)
@@ -1952,6 +1822,7 @@ async fn datasets(tx: &mut TenantTx, run: &Run, said: &[DatasetRun]) -> Result<(
         .bind(&dataset.error_class)
         .bind(dataset.committed_us)
         .bind(dataset_is_over(state))
+        .bind(run.pipeline)
         .execute(&mut **tx)
         .await
         .map_err(sql_error)?;

@@ -91,6 +91,14 @@ pub(crate) async fn sweep_deploys(pipelines: Pipelines, stop: impl Future<Output
                 }
                 Err(e) => log_error("pipeline_run_sweep_failed", None, &e),
             }
+            match pipelines.tell_left_lineage().await {
+                Ok(told) => {
+                    for (run, why) in &told.skipped {
+                        log("pipeline_lineage_not_told", &format!("{run}: {why}"));
+                    }
+                }
+                Err(e) => log_error("pipeline_lineage_pass_failed", None, &e),
+            }
             if look.is_multiple_of(COUNT_EVERY) {
                 count_use(&pipelines).await;
             }

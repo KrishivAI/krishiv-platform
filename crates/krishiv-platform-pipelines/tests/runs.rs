@@ -88,6 +88,8 @@ struct Shop {
     unreachable: bool,
     /// The engine takes this call, and never answers it.
     hangs: Option<&'static str>,
+    /// Holds the next answer to this call.
+    held_call: Option<(&'static str, Arc<Held>)>,
     /// How long the question whether the owner may use the compute takes.
     thinks: std::time::Duration,
     /// The engine is done with a run before it answers the start, with this status.
@@ -190,6 +192,15 @@ impl Work {
         }
     }
 
+    /// Keeps an answer to `call` back while the test holds it.
+    async fn on_its_way(&self, call: &str) {
+        let held = self.shop().held_call.take_if(|(held, _)| *held == call);
+        if let Some((_, held)) = held {
+            held.asked.notify_one();
+            held.let_go.notified().await;
+        }
+    }
+
     fn shop(&self) -> MutexGuard<'_, Shop> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -237,6 +248,7 @@ impl Runs for Work {
             self.shop().runs_as = Some(subject.owner);
             let answer = self.answer(ask);
             self.answers("start").await;
+            self.on_its_way("start").await;
             let held = self.shop().held.take();
             if let Some(held) = held {
                 held.asked.notify_one();
@@ -249,6 +261,7 @@ impl Runs for Work {
     fn find<'a>(&'a self, _subject: &'a Subject, ask: &'a SentAsk) -> SeamFuture<'a, Found> {
         Box::pin(async move {
             self.answers("find").await;
+            self.on_its_way("find").await;
             let shop = self.shop();
             assert!(ask.asked_us > 0 && ask.token > 0);
             let run = shop.runs.get(&ask.request_id);
@@ -272,6 +285,7 @@ impl Runs for Work {
     ) -> SeamFuture<'a, Option<EngineRun>> {
         Box::pin(async move {
             self.answers("read").await;
+            self.on_its_way("read").await;
             let mut shop = self.shop();
             if shop.unreachable || std::mem::take(&mut shop.misses) {
                 return Err(no_answer());
@@ -476,6 +490,13 @@ impl Running {
         self.pipelines
             .advance(place.org, place.ws, job_run, &guard)
             .await
+    }
+
+    /// How many runs a pass told lineage of, and how many it could not.
+    async fn tell_left(&self) -> Fallible<(u32, usize)> {
+        let pass = self.pipelines.tell_left_lineage().await;
+        let told = pass.map_err(|e| e.message().to_owned())?;
+        Ok((told.told, told.skipped.len()))
     }
 
     /// Every ask in order: its token and its outcome.

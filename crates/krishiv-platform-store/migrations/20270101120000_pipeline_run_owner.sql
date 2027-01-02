@@ -20,6 +20,10 @@ ALTER TABLE update_asks ADD COLUMN owner_principal uuid;
 -- not write it, which only a person finishes.
 ALTER TABLE pipeline_versions ADD COLUMN owner_principal uuid;
 
+-- The dataset's table when the run refreshed it, so that lineage can be told after a later deploy or the pipeline's
+-- deletion. NULL: a dataset that reads nothing, or a server that did not write it.
+ALTER TABLE table_refreshes ADD COLUMN target_table_id uuid;
+
 -- It got another owner before its first deploy: a deploy by anybody else leaves it waiting for that owner. A deployed
 -- one waits with its state, 'awaiting_owner'.
 ALTER TABLE pipelines ADD COLUMN owner_unasked boolean NOT NULL DEFAULT false;

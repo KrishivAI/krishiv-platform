@@ -416,7 +416,8 @@ async fn a_commit_of_a_run_under_way_stays_known_when_lineage_fails_and_the_engi
 }
 
 #[tokio::test]
-async fn a_run_that_cannot_be_read_ends_without_its_lineage_which_the_next_run_tells() -> Fallible {
+async fn a_run_ends_without_its_lineage_which_is_told_later_and_keeps_no_run_from_starting()
+-> Fallible {
     for gone in [Gone::Unknown, Gone::Refused] {
         let it = Running::new().await?;
         let job_run = it.started().await?;
@@ -430,17 +431,56 @@ async fn a_run_that_cannot_be_read_ends_without_its_lineage_which_the_next_run_t
         assert_eq!(it.last("state").await?, "failed", "{gone:?}");
         assert_eq!(it.last("settled").await?, "false", "{gone:?}");
 
-        // Its compute is stopped. It is not settled before its lineage is told, and that is told once.
+        // Its compute is stopped, so the next run starts, whatever lineage says.
         Gone::Stopped.happens(&it);
         it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
         let next = it.queued().await?;
-        let waits = Progress::Waiting("compute_unreachable");
-        assert_eq!(it.step(next).await?, waits, "{gone:?}");
+        assert_eq!(it.step(next).await?, Progress::Running, "{gone:?}");
+        assert_eq!(it.tell_left().await?, (0, 1), "{gone:?}");
         assert!(it.work.shop().recorded.is_empty(), "{gone:?}");
         it.work.shop().no_lineage = None;
-        assert_eq!(it.step(next).await?, Progress::Running, "{gone:?}");
+        assert_eq!(it.tell_left().await?, (1, 0), "{gone:?}");
+        assert_eq!(it.tell_left().await?, (0, 0), "told once: {gone:?}");
         assert_eq!(it.work.shop().recorded.len(), 1, "{gone:?}");
     }
+    Ok(())
+}
+
+/// What a deploy does to the sources that are not read any more.
+const RETIRED: &str = "UPDATE dataset_sources SET retired_at = now()";
+
+#[tokio::test]
+async fn lineage_is_told_of_a_pipeline_that_never_runs_again() -> Fallible {
+    for after in [RETIRED, "UPDATE pipelines SET deleted_at = now()"] {
+        let it = Running::new().await?;
+        let job_run = it.started().await?;
+        it.work.says(0, "RUNNING", vec![committed()])?;
+        it.step(job_run).await?;
+        let target = it.work.shop().recorded.pop().ok_or("told")?.targets;
+        // As if that had failed.
+        it.sql("UPDATE table_refreshes SET lineage_recorded = false")
+            .await?;
+        assert_eq!(it.tell_left().await?, (0, 0), "under way: {after}");
+        it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
+        it.work.shop().stopped = true;
+        assert_eq!(it.step(job_run).await?, failed(COMPUTE_LOST), "{after}");
+        it.sql(after).await?;
+        it.work.shop().no_lineage = None;
+        assert_eq!(it.tell_left().await?, (1, 0), "{after}");
+        let told = it.work.shop().recorded.pop().ok_or("told later")?;
+        assert_eq!(told.targets, target, "{after}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn lineage_that_is_refused_is_not_asked_for_again() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.started().await?;
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    it.work.shop().no_lineage = Some(ErrorCode::InvalidRequest);
+    assert_eq!(it.step(job_run).await?, COMPLETED);
+    assert_eq!(it.tell_left().await?, (0, 0));
     Ok(())
 }
 
@@ -560,6 +600,25 @@ async fn a_run_whose_owner_left_during_its_start_stops_also_when_they_are_back()
     Ok(())
 }
 
+/// Carries the run one step on, and does `change` while the engine is asked for `call`.
+async fn during(
+    it: &Running,
+    call: &'static str,
+    job_run: Uuid,
+    change: &'static str,
+) -> Fallible<Progress> {
+    let held = Arc::new(Held::default());
+    it.work.shop().held_call = Some((call, Arc::clone(&held)));
+    let (stepped, changed) = tokio::join!(it.step(job_run), async {
+        held.asked.notified().await;
+        let done = it.sql(change).await;
+        held.let_go.notify_one();
+        done
+    });
+    changed?;
+    stepped
+}
+
 #[tokio::test]
 async fn a_loss_is_stored_when_a_start_is_looked_for() -> Fallible {
     // The engine may not know it yet, may not answer, or may have it.
@@ -574,10 +633,52 @@ async fn a_loss_is_stored_when_a_start_is_looked_for() -> Fallible {
             "run" => it.work.lands(0)?,
             _ => {}
         }
-        it.sql(REMOVED).await?;
-        it.step(job_run).await?;
+        during(&it, "find", job_run, REMOVED).await?;
         assert_eq!(it.last("lost").await?, "true", "{found}");
         assert_eq!(it.work.shop().asks.len(), 1, "{found}: sent again");
+    }
+    Ok(())
+}
+
+/// Brings the owner back while the answer to a start is written down.
+const BACK_AT_THE_ANSWER: [&str; 2] = [
+    "CREATE FUNCTION back() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER AS $$ BEGIN \
+     INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+     SELECT org_id, workspace_id, owner_principal, owner_principal FROM pipelines WHERE id = NEW.pipeline_id \
+     ON CONFLICT DO NOTHING; RETURN NEW; END $$",
+    "CREATE TRIGGER back AFTER UPDATE OF run_as ON updates FOR EACH ROW EXECUTE FUNCTION back()",
+];
+
+#[tokio::test]
+async fn an_owner_who_is_back_while_the_answer_is_written_down_still_lost_the_run() -> Fallible {
+    for call in ["start", "find", "read"] {
+        let it = Running::new().await?;
+        let mut admin = it.case.db.connect_admin().await?;
+        for statement in BACK_AT_THE_ANSWER {
+            sqlx::query(statement).execute(&mut admin).await?;
+        }
+        it.work.shop().silent = call == "read";
+        let job_run = if call == "read" {
+            it.started().await?
+        } else {
+            let job_run = it.queued().await?;
+            assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+            job_run
+        };
+        if call == "find" {
+            it.work.shop().lost = true;
+            assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
+            it.work.shop().lost = false;
+        }
+        assert_eq!(
+            during(&it, call, job_run, REMOVED).await?,
+            Progress::Running
+        );
+        let members = "SELECT m.principal_id::text FROM workspace_members m \
+                       JOIN pipelines p ON p.owner_principal = m.principal_id";
+        assert_eq!(it.texts(members).await?.len(), 1, "back: {call}");
+        assert_eq!(it.last("lost").await?, "true", "{call}");
+        assert_eq!(it.work.shop().stops, ["run-1"], "{call}");
     }
     Ok(())
 }
@@ -608,9 +709,8 @@ async fn a_loss_is_stored_when_the_engine_cannot_be_read() -> Fallible {
         let it = Running::new().await?;
         let job_run = it.started().await?;
         it.work.shop().unreachable = true;
-        it.sql(left).await?;
         let waits = Progress::Waiting("compute_unreachable");
-        assert_eq!(it.step(job_run).await?, waits, "{left}");
+        assert_eq!(during(&it, "read", job_run, left).await?, waits, "{left}");
         assert_eq!(it.last("lost").await?, "true", "{left}");
         assert_eq!(it.work.shop().stops, ["run-1"], "{left}");
     }
