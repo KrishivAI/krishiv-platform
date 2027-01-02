@@ -328,6 +328,14 @@ The platform gives each copy request to the store 60 seconds, and waits as long 
 an answer was lost. A request that the store already holds can still land after that. If the same file was saved
 again in between, the older bytes can then replace the newer ones.
 
+### Volume files in a folder
+
+Where the files of volumes are a folder that a program reads and writes directly, one write can be lost. A program
+that has a volume file mapped into memory (shared and writable) can change it without changing the file's times, so
+the platform cannot see that write. From the moment the platform starts to replace or remove the file, such a write
+to the old file is lost. The same holds for a program that opened the file before that moment and writes to it after
+the platform has looked at it for the last time.
+
 ## Managed tables in an object store
 
 `KRISHIV_STORAGE_ROOT` names where managed tables are kept. It is a folder of the machine

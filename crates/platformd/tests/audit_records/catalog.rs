@@ -15,12 +15,12 @@ use platformd::trash::trash;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-use super::{Area, Run, TestResult, World, leaves_its_records, stale, text, to, with};
+use super::{Area, Call, Run, TestResult, World, leaves_its_records, stale, text, to, with};
 
 pub(crate) const AREA: Area = Area {
     name: "catalog",
     operations: &OPERATIONS,
-    without_allowed: &[],
+    without_allowed: &WITHOUT_ALLOWED,
     without_failed: &WITHOUT_FAILED,
     elsewhere: &[&FILES, &CATALOG, &RESULT_SHARES, &SECRETS],
 };
@@ -36,7 +36,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 54] = [
+const OPERATIONS: [&str; 55] = [
     "abort_file_upload",
     "change_result_share",
     "complete_file_upload",
@@ -76,6 +76,7 @@ const OPERATIONS: [&str; 54] = [
     "read_result_share",
     "rename_object",
     "restore_file",
+    "rotate_connection",
     "rotate_secret",
     "set_table_maintenance",
     "set_workspace_maintenance",
@@ -91,6 +92,13 @@ const OPERATIONS: [&str; 54] = [
     "update_external_location",
     "update_storage_credential",
     "watch_cdc_slot",
+];
+
+/// No allowed call here, and why.
+const WITHOUT_ALLOWED: [&str; 1] = [
+    // It stores the new password, and the server here has no secrets store. `platformd`'s `connection_routes` tests
+    // hold the records of its beginning and its end.
+    "rotate_connection",
 ];
 
 /// No failing call here, and why.
@@ -264,6 +272,16 @@ async fn connections(run: &mut Run<'_>) -> TestResult {
     run.fails(
         "test_connection",
         with(&id, json!({"options": {"port": 0}})),
+    )
+    .await?;
+    run.fails_with(
+        503,
+        "rotate_connection",
+        Call {
+            // The version after the change of its name.
+            extra: "If-Match: \"2\"\r\n",
+            ..with(&id, json!({"value": "another"}))
+        },
     )
     .await?;
     run.fails("delete_connection", stale(&id, Value::Null))

@@ -263,6 +263,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     entries.extend(crate::slots::routes::entries());
     entries.push(&crate::slots::script::CDC_SCRIPT);
     entries.push(&super::test_route::TEST_CONNECTION);
+    entries.push(&super::rotate_route::ROTATE_CONNECTION);
     entries
 }
 
@@ -688,7 +689,7 @@ impl Connections {
     }
 
     /// The connection, locked, for a caller who manages it, at the version that they name.
-    async fn locked(
+    pub(super) async fn locked(
         &self,
         tx: &mut TenantTx,
         asked: &Asked<'_>,
@@ -912,6 +913,7 @@ where
     let router = crate::slots::routes::mount(router, connections)?;
     let router = crate::slots::script::mount(router, connections)?;
     let router = super::test_route::mount(router, connections)?;
+    let router = super::rotate_route::mount(router, connections)?;
     router
         .mount(
             &LIST_CONNECTIONS,

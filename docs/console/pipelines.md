@@ -32,6 +32,15 @@ deploy the project again, not here.
    | `configuration` | Spark settings, one value for each. |
    | `libraries` | The files that belong to the pipeline: a list of `glob` entries, each with an `include`. |
 
+   Of the engine's settings (`spark.`, `krishiv.`, `hive.`, `fs.`) a pipeline may use these: `spark.sql.adaptive.*`,
+   `spark.sql.ansi.enabled`, `spark.sql.autoBroadcastJoinThreshold`, `spark.sql.files.maxPartitionBytes`,
+   `spark.sql.legacy.timeParserPolicy`, `spark.sql.mapKeyDedupPolicy`, `spark.sql.session.timeZone`,
+   `spark.sql.shuffle.partitions`, `spark.sql.storeAssignmentPolicy`, `spark.sql.timestampType`, and for streaming
+   `krishiv.stream.recovery.closeTimeout`, `krishiv.stream.recovery.maxAncestors`,
+   `krishiv.stream.recovery.maxFailedStarts`, `krishiv.stream.recovery.onCorruptCheckpoint` and
+   `krishiv.stream.recovery.verifyState`. Any other is refused with
+   `KRISHIV_PIPELINE_CONF_NOT_SETTABLE`, in `configuration` and after `SET` in a SQL file, also in a comment there.
+
 3. Add your files with **New file**. A new pipeline includes everything under `transformations/`, for example
    `transformations/orders.sql`. A path ends in `.sql`, `.py`, `.yml` or `.yaml`.
 4. Select **Save**, or press Ctrl+S. Each save makes a new version. A version holds at most 1,000 files and 10 MiB.
