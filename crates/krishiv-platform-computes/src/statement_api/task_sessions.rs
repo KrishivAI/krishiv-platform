@@ -42,7 +42,7 @@ use uuid::Uuid;
 use super::connect::{ConnectEngine, session_unknown};
 use super::definite::wrote_nothing;
 use super::session_mode::{
-    ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, NOT_BY_NAME, groups,
+    ENGINE_NOT_READ_ONLY, ENGINE_NOT_READ_ONLY_MESSAGE, NOT_BY_NAME, groups, rights_group,
 };
 use super::task_output::Collector;
 use super::{RunDecision, StatementAccess};
@@ -131,8 +131,7 @@ enum Ended {
 struct Call<'a> {
     session: &'a TaskSession,
     engine: &'a EngineSession,
-    session_id: String,
-    run_as: String,
+    who: Who,
     sql: &'a str,
     parameters: Parameters,
     tags: Vec<String>,
@@ -140,32 +139,46 @@ struct Call<'a> {
 
 impl Call<'_> {
     fn ids<'b>(&'b self, operation_id: &'b str) -> Ids<'b> {
-        ids(
-            &self.session_id,
-            operation_id,
-            &self.run_as,
-            Some(&self.engine.server_id),
-        )
+        self.who.ids(operation_id, Some(&self.engine.server_id))
     }
 }
 
-fn ids<'a>(
-    session_id: &'a str,
-    operation_id: &'a str,
-    user_id: &'a str,
-    observed: Option<&'a str>,
-) -> Ids<'a> {
-    Ids {
-        session_id,
-        operation_id,
-        user_id,
-        groups: groups(SessionMode::Write),
-        mode: SessionMode::Write,
-        // An attempt has no signed assertion: on a member that asks for one, its catalog calls are refused.
-        assertion: None,
-        observed,
-        // A job runs without a request that waits for it.
-        traceparent: None,
+/// Who the calls of an attempt's session are for.
+struct Who {
+    session: String,
+    run_as: String,
+    /// The session's rights group, from its id.
+    rights: Option<String>,
+}
+
+impl Who {
+    fn of(session: &TaskSession) -> Self {
+        Self {
+            session: session.session_id.to_string(),
+            run_as: session.run_as.to_string(),
+            rights: rights_group(session.session_id),
+        }
+    }
+
+    /// The ids of a call that names no operation that exists.
+    fn session_ids<'a>(&'a self, observed: Option<&'a str>) -> Ids<'a> {
+        self.ids(&self.session, observed)
+    }
+
+    fn ids<'a>(&'a self, operation_id: &'a str, observed: Option<&'a str>) -> Ids<'a> {
+        Ids {
+            session_id: &self.session,
+            operation_id,
+            user_id: &self.run_as,
+            groups: groups(SessionMode::Write),
+            rights_group: self.rights.as_deref(),
+            mode: SessionMode::Write,
+            // An attempt has no signed assertion: on a member that asks for one, its catalog calls are refused.
+            assertion: None,
+            observed,
+            // A job runs without a request that waits for it.
+            traceparent: None,
+        }
     }
 }
 
@@ -419,8 +432,7 @@ impl ConnectSessions {
         let call = Call {
             session,
             engine,
-            session_id: session.session_id.to_string(),
-            run_as: session.run_as.to_string(),
+            who: Who::of(session),
             sql: statement.sql,
             parameters: bound(statement.parameters),
             tags: session
@@ -541,9 +553,9 @@ impl ConnectSessions {
             // No decision is no permission.
             Err(_) => return OpenAnswer::NoAnswer,
         }
-        let (id, run_as) = (session.session_id.to_string(), session.run_as.to_string());
+        let who = Who::of(session);
         // `Config` and the mode's check name no operation that exists.
-        let ids = ids(&id, &id, &run_as, None);
+        let ids = who.session_ids(None);
         let (class, message) = match timeout(CALL, client.open_session(ids)).await {
             Ok(Ok(server_id)) => {
                 return OpenAnswer::Open(EngineSession {
@@ -576,22 +588,22 @@ impl ConnectSessions {
         let Ok(client) = self.engine.client_of(engine.member_id, &address) else {
             return;
         };
-        let (id, run_as) = (session.session_id.to_string(), session.run_as.to_string());
+        let who = Who::of(session);
         let query = query_operation(query_id);
         for operation in [query_id, &query] {
-            let ids = ids(&id, operation, &run_as, Some(&engine.server_id));
+            let ids = who.ids(operation, Some(&engine.server_id));
             let _ = timeout(CALL, client.interrupt(ids)).await;
         }
     }
 
     async fn close_inner(&self, session: &TaskSession) -> bool {
-        let (id, run_as) = (session.session_id.to_string(), session.run_as.to_string());
+        let who = Who::of(session);
         let Some(engine) = &session.engine else {
             // No statement was sent. An open whose answer was lost may have left a session: free it when it is reached.
             if let Ok((member_id, Place::At(address))) = self.serving(session).await
                 && let Ok(client) = self.engine.client_of(member_id, &address)
             {
-                let _ = timeout(CALL, client.release_session(ids(&id, &id, &run_as, None))).await;
+                let _ = timeout(CALL, client.release_session(who.session_ids(None))).await;
             }
             return true;
         };
@@ -603,7 +615,7 @@ impl ConnectSessions {
         let Ok(client) = self.engine.client_of(engine.member_id, &address) else {
             return false;
         };
-        let ids = ids(&id, &id, &run_as, Some(&engine.server_id));
+        let ids = who.session_ids(Some(&engine.server_id));
         if let Ok(Ok(Some(released))) = timeout(CALL, client.release_session(ids)).await
             && released == engine.server_id
         {

@@ -27,7 +27,7 @@ use krishiv_platform_pipelines::project::{self, Files};
 use krishiv_platform_pipelines::seams::{
     DeployAsk, Deployed, DryRun, Engine, GraphProblem, SeamFuture, Subject, graph_refused,
 };
-use krishiv_platform_store::Store;
+use krishiv_platform_store::{Store, rights_session};
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode, PipelineId, PlatformId as _};
@@ -139,13 +139,17 @@ impl PipelineEngine {
         .fetch_optional(&mut *tx)
         .await
         .map_err(sql_error)?;
+        let session_id =
+            rights_session::new_in(&mut tx, subject.org_id, subject.workspace_id, run_as)
+                .await
+                .map_err(store_error)?;
         tx.rollback().await.map_err(store_error)?;
         let compute_id = compute.flatten().ok_or_else(no_compute)?;
         Ok(TaskSession {
             org_id: subject.org_id,
             workspace_id: subject.workspace_id,
             compute_id,
-            session_id: Uuid::now_v7(),
+            session_id,
             engine: None,
             run_as,
             tags: BTreeMap::from([(

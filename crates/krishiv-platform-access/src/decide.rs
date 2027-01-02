@@ -32,8 +32,8 @@
 //!    settings, grants: managing the workspace, section 4 rule 2), `use` on its `audit` kind (who did what there,
 //!    which is no data) and no data right (rule 2: "gives no data right"); anything else goes by the caller's
 //!    workspace roles: `admin` holds every verb (`MANAGE` covers the rest; `run_code` is granted by name, access
-//!    model section 6, so never by a role), `operator` `use`, `run` and the `create` of a catalog, a compute and a
-//!    job, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
+//!    model section 6, so never by a role), `operator` `use`, `run` and the `create` of a catalog, a compute, a
+//!    job, a branch, a saved query and a dashboard, `viewer` `use` and `run` on a `compute`, a member with no role `use`. A caller who is neither
 //!    a member nor holds a role nor is the organization admin gets `404` (hidden means absent, rule 5); one who
 //!    sees the workspace but lacks the verb gets `403`.
 //!    **Which roles count** is the full decision's rule, so this gate is never wider than it: a person's own only
@@ -408,7 +408,11 @@ fn role_holds(role: WsRole, verb: &str, kind: &str) -> bool {
         // The kinds `decision::Role::gives` names: an operator makes no project, for one, without a grant.
         WsRole::Operator => {
             matches!(verb, "use" | "run")
-                || (verb == "create" && matches!(kind, "catalog" | "compute" | "job"))
+                || (verb == "create"
+                    && matches!(
+                        kind,
+                        "catalog" | "compute" | "job" | "branch" | "saved_query" | "dashboard"
+                    ))
         }
         WsRole::Viewer => verb == "use" || (verb == "run" && kind == "compute"),
     }
@@ -622,14 +626,39 @@ mod tests {
 
         let operator = facts(false, true, &[WsRole::Operator]);
         assert_eq!(rule(&operator, ws, "run", "job"), Outcome::Allowed);
-        for kind in ["catalog", "compute", "job"] {
+        for kind in [
+            "catalog",
+            "compute",
+            "job",
+            "branch",
+            "saved_query",
+            "dashboard",
+        ] {
             assert_eq!(rule(&operator, ws, "create", kind), Outcome::Allowed);
         }
         // Not the operator role's (access model section 5): an admin's, or a grant's.
-        for kind in ["project", "connection", "app"] {
+        for kind in [
+            "project",
+            "connection",
+            "app",
+            "alert",
+            "pipeline",
+            "budget",
+        ] {
             assert_eq!(rule(&operator, ws, "create", kind), Outcome::Denied);
         }
         assert_eq!(rule(&operator, ws, "read", "job"), Outcome::Denied);
+        // Making its own gives no right on what others made.
+        for kind in ["branch", "saved_query", "dashboard"] {
+            for verb in ["read", "write", "manage"] {
+                assert_eq!(
+                    rule(&operator, ws, verb, kind),
+                    Outcome::Denied,
+                    "{verb} {kind}"
+                );
+            }
+            assert_eq!(rule(&viewer, ws, "create", kind), Outcome::Denied);
+        }
         assert_eq!(rule(&operator, ws, "manage", "workspace"), Outcome::Denied);
 
         let admin = facts(false, true, &[WsRole::Admin]);

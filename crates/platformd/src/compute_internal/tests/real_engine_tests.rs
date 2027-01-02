@@ -76,6 +76,7 @@ mod load_route;
 mod loads;
 mod metric_views;
 mod pipeline_checks;
+mod rights;
 mod task_sessions;
 mod writes;
 

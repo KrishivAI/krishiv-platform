@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! `POST /api/v1/w/{ws}/samples:install` (AO1-5): the console's "Load sample data" button. It needs
-//! `create-catalog` on the workspace, takes no fields, and answers by the workspace's `sample_installs` row
+//! `CREATE CATALOG` on the workspace, takes no fields, and answers by the workspace's `sample_installs` row
 //! ([`record`]), read and claimed under the install's lock:
 //!
 //! - none, or `failed`: a new `sample.install` operation and the row `installing`, in one transaction with the
@@ -22,7 +22,7 @@
 //! the spawn of the run. The run ends the row and the operation even when its start fails, retrying the ending
 //! transaction; an install a stopped `platformd` left `installing` is ended by [`crate::samples::sweep`].
 //!
-//! A retry by another principal with `create-catalog` removes what the first person's failed install made, with
+//! A retry by another principal with `CREATE CATALOG` removes what the first person's failed install made, with
 //! no check on those objects beyond their being empty of anyone else's: they are the sample's, made by the
 //! install for the workspace.
 //!
@@ -70,8 +70,8 @@ pub const KIND: &str = "sample.install";
 
 /// `CREATE CATALOG` on the workspace: the install makes catalog `samples`.
 const CREATE_CATALOG: Credential = Credential::Needs {
-    verb: "create-catalog",
-    resource_kind: "workspace",
+    verb: "create",
+    resource_kind: "catalog",
 };
 
 /// `POST /api/v1/w/{ws}/samples:install`.

@@ -3187,6 +3187,17 @@ class Operation(TypedDict):
     target: Required["ResourceRef"]
 
 
+class OrgGrantChange(TypedDict):
+    """The body of `POST` (adds) and `DELETE` (removes) of `/org/grants`. An add that exists and a remove that does not
+    are no change and write nothing."""
+
+    expires_at: NotRequired[Union[str, None]]
+    grantee: Required[str]
+    kind: NotRequired[str]
+    object: Required[str]
+    verbs: Required[list[str]]
+
+
 class OrgNamed(TypedDict):
     """The body that renames the organization: the same wire shape as the other name bodies (one `name`), with the
     organization name's rules in its schema."""
@@ -5960,6 +5971,7 @@ __all__ = [
     "OperationId",
     "OperationState",
     "Operator",
+    "OrgGrantChange",
     "OrgId",
     "OrgNamed",
     "OrgQuotaValues",

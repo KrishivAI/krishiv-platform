@@ -7,7 +7,8 @@
 //! line fails, so a new route comes with its refusals.
 //!
 //! Each call names things that exist and has a body the route accepts, and the admin sends the same one last. So a
-//! member's 403 or 404 is a refusal, not a mistake in the request.
+//! member's 403 or 404 is a refusal, not a mistake in the request. An operator, who may make some things, walks alone and
+//! is compared with the viewer ([`OPERATOR`]).
 //!
 //! Not here: what a session may do before its second factor and what a token's scope leaves out (`audit_records/`
 //! and the crates' own tests).
@@ -21,6 +22,7 @@ mod dashboards;
 mod git;
 mod identity;
 mod jobs;
+mod names;
 mod notebooks;
 mod organization;
 mod pipelines;
@@ -99,6 +101,18 @@ const AREAS: &[Area] = &[
     projects::AREA,
     records::AREA,
     sandboxes::AREA,
+];
+
+/// What an operator of the workspace is answered where it is not a viewer's answer ([`Area::answers`]): what the role
+/// gives on top. A route that is not here answers both alike, so one that opens to operators needs its line.
+const OPERATOR: &[(&str, u16)] = &[
+    ("create_branch", 201),
+    ("create_catalog", 201),
+    ("create_compute", 201),
+    ("create_dashboard", 201),
+    ("create_job", 201),
+    ("create_saved_query", 201),
+    ("install_samples", 202),
 ];
 
 /// The served operations that need a caller, by their id.
@@ -451,6 +465,56 @@ fn only_one<T: Default>(operation: &str, mut given: impl Iterator<Item = T>) -> 
     first.unwrap_or_default()
 }
 
+/// `operations` in the order of a walk: what removes things comes last, and what ends the caller's own session after
+/// everything else.
+fn in_order(
+    operations: &BTreeMap<&'static str, &'static RouteEntry>,
+) -> Vec<(&'static str, &'static RouteEntry)> {
+    let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
+    all.sort_by_key(|(id, e)| {
+        // A tag is taken off its object while both are there, and a policy off its tag.
+        let removes = (e.method.as_str() == "DELETE"
+            && !["unassign_tag", "delete_tag_policy"].contains(id))
+            || id.starts_with("purge");
+        (*id == "revoke_my_sessions", removes, *id)
+    });
+    all
+}
+
+/// An operator walks a platform of its own, since its calls make things under the names the admin's would take.
+#[tokio::test]
+async fn an_operator_is_answered_as_a_viewer_but_for_what_its_role_gives() -> TestResult {
+    let mut w = World::new().await?;
+    let boss = w.session(w.admin).await?;
+    let token = w.token(w.admin).await?;
+    w.fill(&boss, token).await?;
+    let operator = w.member("operator", Some("operator")).await?;
+    let operator = w.session(operator).await?;
+    let all = in_order(&operations()?);
+    let answers = w.walk(&operator, &all).await?;
+    w.stop().await?;
+
+    let more: BTreeMap<&str, u16> = OPERATOR.iter().copied().collect();
+    let viewers: BTreeMap<&str, u16> = AREAS
+        .iter()
+        .flat_map(|area| area.answers)
+        .map(|(id, statuses)| (*id, statuses[1]))
+        .collect();
+    let mut wrong: Vec<String> = more
+        .keys()
+        .filter(|id| !viewers.contains_key(*id))
+        .map(|id| format!("{id}: no such operation is served"))
+        .collect();
+    for ((id, _), (status, body)) in all.iter().zip(answers) {
+        let want = more.get(id).or_else(|| viewers.get(id));
+        if want != Some(&status) {
+            wrong.push(format!("{id}: {status}, not {want:?}: {body}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    Ok(())
+}
+
 #[tokio::test]
 async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
     let mut w = World::new().await?;
@@ -473,15 +537,7 @@ async fn every_operation_refuses_those_who_may_not_use_it() -> TestResult {
         assert_eq!(status, want, "{answer}");
     }
     let operations = operations()?;
-    let mut all: Vec<_> = operations.iter().map(|(id, e)| (*id, *e)).collect();
-    // What removes things comes last, and what ends the caller's own session after everything else.
-    all.sort_by_key(|(id, e)| {
-        // A tag is taken off its object while both are there, and a policy off its tag.
-        let removes = (e.method.as_str() == "DELETE"
-            && !["unassign_tag", "delete_tag_policy"].contains(id))
-            || id.starts_with("purge");
-        (*id == "revoke_my_sessions", removes, *id)
-    });
+    let all = in_order(&operations);
     // These three change nothing but what is their own, so they walk at the same time. The admin, who changes and
     // removes what the calls name, comes after them.
     let (member, viewer, outsider) = tokio::try_join!(

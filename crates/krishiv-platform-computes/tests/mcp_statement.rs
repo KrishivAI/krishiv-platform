@@ -16,20 +16,23 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
 use krishiv_platform_computes::statement_api::{
-    AgentQuery, CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure, EngineReattach,
-    McpRefused, McpRows, McpStatement, NoAnswer, Page, PageLimits, PageRead, Progress, Queried,
-    READ_ONLY, ReadFor, ResultTypes, RunDecision, StatementAccess, StatementApi, StatementEngine,
-    Submission, Submitted, Target, run_read_only,
+    AgentCall, AgentQuery, CancelAnswer, Column, ENGINE_NOT_READ_ONLY, EngineFailure,
+    EngineReattach, McpRefused, McpRows, McpStatement, NoAnswer, Page, PageLimits, PageRead,
+    Progress, Queried, READ_ONLY, ReadFor, RefusalRecord, RefusedAgain, RestsOn, ResultTypes,
+    RunDecision, StatementAccess, StatementApi, StatementEngine, Submission, Submitted, Target,
+    run_read_only,
 };
 use krishiv_platform_computes::statements::{
-    self, HeldOperation, NewStatement, OUTCOME_UNKNOWN, Origin, Owner, Reattach, Sqlstate,
+    self, HeldOperation, NewStatement, OUTCOME_UNKNOWN, Origin, Owner, RUN_REFUSED, Reattach,
+    Sqlstate,
 };
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::flight::Named;
 use krishiv_platform_engine_client::load::LoadPlan;
 use krishiv_platform_store::queue::housekeeping::BoxFuture;
+use krishiv_platform_store::rights_session;
 use krishiv_platform_testkit::{ManualClock, TestDb};
-use krishiv_platform_types::ApiError;
+use krishiv_platform_types::{ApiError, ErrorCode};
 use serde_json::{Value, json};
 use tokio::sync::mpsc;
 use uuid::Uuid;
@@ -63,6 +66,8 @@ struct Script {
     released: Vec<Target>,
     /// The answer over Flight SQL; `None` never answers.
     flight: Option<Result<Queried, NoAnswer>>,
+    /// The client has no Flight SQL, as `platformd`'s.
+    no_flight: bool,
     /// What a Flight SQL read hands over before it answers.
     messages: Vec<Vec<u8>>,
     /// Each Flight SQL call's user, agent, token and text.
@@ -89,6 +94,9 @@ impl StatementEngine for Engine {
         _max_bytes: usize,
         messages: mpsc::Sender<Vec<u8>>,
     ) -> Option<AgentQuery<'a>> {
+        if self.script().no_flight {
+            return None;
+        }
         Some(Box::pin(async move {
             let (answer, sent) = {
                 let mut script = self.script();
@@ -181,10 +189,47 @@ impl StatementEngine for Engine {
     }
 }
 
-/// The runner is given a decided statement: it asks nothing here.
-struct Unasked;
+/// The runner is given a decided statement, so it only asks again, once a member serves: for this.
+struct Access {
+    decision: Mutex<RunDecision>,
+    /// How long it takes to answer.
+    slow: Mutex<Duration>,
+    /// Who was to record a refusal, for each time it was asked.
+    asked: Mutex<Vec<RefusalRecord>>,
+    /// The refusals recorded for a caller that did not come: reason and chain.
+    recorded: Mutex<Vec<(&'static str, Option<Value>)>>,
+    rests: Rests,
+}
 
-impl StatementAccess for Unasked {
+/// What a request rested on, and whether it still holds: the answer when it ended, and each time it was asked.
+#[derive(Default)]
+struct Rests {
+    ended: Mutex<Option<ErrorCode>>,
+    asked: Mutex<Vec<(RestsOn, RefusalRecord)>>,
+}
+
+impl Rests {
+    fn still(&self, rests: &RestsOn, record: RefusalRecord) -> Option<RefusedAgain> {
+        held(&self.asked).push((rests.clone(), record));
+        held(&self.ended).map(|code| RefusedAgain {
+            answer: ApiError::new(code, "ended"),
+            reason: "ended",
+            chain: None,
+        })
+    }
+}
+
+fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    of.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+impl Access {
+    fn now(&self, decision: RunDecision) {
+        *held(&self.decision) = decision;
+    }
+}
+
+impl StatementAccess for Access {
     fn name_key(&self, name: &str) -> String {
         name.to_owned()
     }
@@ -209,8 +254,53 @@ impl StatementAccess for Unasked {
         Box::pin(async { Err(ApiError::not_found()) })
     }
 
+    fn run_again<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        held(&self.asked).push(record);
+        let (decision, slow) = (held(&self.decision).clone(), *held(&self.slow));
+        Box::pin(async move {
+            tokio::time::sleep(slow).await;
+            Ok(decision)
+        })
+    }
+
+    fn still_rests<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        rests: &'a RestsOn,
+        record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>> {
+        let ended = self.rests.still(rests, record);
+        Box::pin(async move { Ok(ended) })
+    }
+
+    fn record_refusal<'a>(
+        &'a self,
+        _owner: &'a Owner,
+        _compute_id: Uuid,
+        reason: &'static str,
+        chain: Option<&'a Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        held(&self.recorded).push((reason, chain.cloned()));
+        Box::pin(async { Ok(()) })
+    }
+
     fn outside(&self, _org_id: Uuid) -> BoxFuture<'_, Result<Outside, ApiError>> {
         Box::pin(async { Err(ApiError::not_found()) })
+    }
+}
+
+/// The call each statement of an agent answers.
+fn call() -> AgentCall {
+    AgentCall {
+        jti: "j1".to_owned(),
+        client_id: "cli_1".to_owned(),
+        tool: "run_query",
     }
 }
 
@@ -219,6 +309,7 @@ struct World {
     key: ComputeKey,
     api: StatementApi,
     engine: Arc<Engine>,
+    access: Arc<Access>,
 }
 
 /// A row as its end left it.
@@ -239,14 +330,36 @@ impl World {
         let clock = Arc::new(ManualClock::at(Timestamp::from_microsecond(
             Timestamp::now().as_microsecond(),
         )?));
-        let mut api = StatementApi::new(db.store.clone(), Arc::new(Unasked), engine.clone(), clock);
+        let access = Arc::new(Access {
+            decision: Mutex::new(RunDecision::Allowed { may_write: false }),
+            slow: Mutex::default(),
+            asked: Mutex::default(),
+            recorded: Mutex::default(),
+            rests: Rests::default(),
+        });
+        let mut api = StatementApi::new(db.store.clone(), access.clone(), engine.clone(), clock);
         api.start_poll = Duration::from_millis(20);
         Ok(Self {
             db,
             key,
             api,
             engine,
+            access,
         })
+    }
+
+    /// A right of someone in the workspace changes, as every writer of grants and roles raises this.
+    async fn rights_change(&self) -> TestResult {
+        let mut admin = self.db.connect_admin().await?;
+        sqlx::query(
+            "INSERT INTO workspace_permission_versions (org_id, workspace_id, version) VALUES ($1, $2, 1) \
+             ON CONFLICT (org_id, workspace_id) DO UPDATE SET version = workspace_permission_versions.version + 1",
+        )
+        .bind(self.key.org_id)
+        .bind(self.key.workspace_id)
+        .execute(&mut admin)
+        .await?;
+        Ok(())
     }
 
     /// With a member that takes sessions.
@@ -255,6 +368,21 @@ impl World {
         w.member().await?;
         w.engine.script().pages = pages.into();
         Ok(w)
+    }
+
+    /// The compute should run: its start got its slot.
+    async fn starting(&self) -> TestResult {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org_id, self.key.workspace_id)
+            .await?;
+        sqlx::query("UPDATE computes SET desired_state = 'running' WHERE id = $1")
+            .bind(self.key.compute_id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
     }
 
     async fn member(&self) -> Result<Uuid, Box<dyn Error>> {
@@ -285,7 +413,7 @@ impl World {
             workspace_id: self.key.workspace_id,
             principal: Uuid::new_v4(),
             read_for: ReadFor::Tool {
-                jti: "j1".to_owned(),
+                call: call(),
                 actor: None,
             },
             compute_id: self.key.compute_id,
@@ -301,7 +429,7 @@ impl World {
     fn agents(&self, max_rows: u32, max_bytes: u64, time: Duration) -> McpStatement {
         McpStatement {
             read_for: ReadFor::Tool {
-                jti: "j1".to_owned(),
+                call: call(),
                 actor: Some("cli_1".to_owned()),
             },
             ..self.statement(max_rows, max_bytes, time)
@@ -310,6 +438,20 @@ impl World {
 
     async fn run(&self, statement: McpStatement) -> Result<McpRows, McpRefused> {
         run_read_only(&self.api, statement).await
+    }
+
+    /// The session the one row names.
+    async fn session(&self) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self
+            .db
+            .store
+            .workspace(self.key.org_id, self.key.workspace_id)
+            .await?;
+        Ok(
+            sqlx::query_scalar("SELECT session_id FROM console_statements WHERE origin = 'mcp'")
+                .fetch_one(&mut *tx)
+                .await?,
+        )
     }
 
     async fn row(&self) -> Result<Option<Row>, Box<dyn Error>> {
@@ -927,6 +1069,304 @@ async fn a_start_slower_than_the_time_never_submits_the_statement() -> TestResul
     Ok(())
 }
 
+/// The statement of an agent goes as every other where the client has no Flight SQL: in a session with the mark of the
+/// person's rights, which is what makes the engine ask the catalog again once they change.
+#[tokio::test]
+async fn an_agents_statement_without_flight_sql_carries_the_persons_rights() -> TestResult {
+    let w = World::serving("mcpf20", vec![PageRead::Page(page(0, 2, None))]).await?;
+    w.engine.script().no_flight = true;
+    let rows = w
+        .run(w.agents(10, 1_000, AMPLE))
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(rows.rows.len(), 2);
+    assert_eq!(w.closed().await?.0, "succeeded");
+    let script = w.engine.script();
+    assert!(script.queried.is_empty());
+    let targets: Vec<_> = script.submitted.iter().map(|s| &s.target).collect();
+    assert_eq!(targets.len(), 1);
+    assert!(rights_session::mark(targets[0].session_id).is_some());
+    assert_eq!(targets[0].mode, SessionMode::Read);
+    Ok(())
+}
+
+/// Runs `statement` on a stopped compute; once its row is there, `meanwhile` happens and then a member serves.
+async fn after_a_wait(
+    w: &World,
+    statement: McpStatement,
+    meanwhile: impl Future<Output = TestResult>,
+) -> Result<Result<McpRows, McpRefused>, Box<dyn Error>> {
+    let serve = async {
+        for _ in 0..500 {
+            if w.row().await?.is_some() {
+                meanwhile.await?;
+                w.starting().await?;
+                w.member().await?;
+                return Ok::<_, Box<dyn Error>>(());
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        Err("no row".into())
+    };
+    let (answered, served) = tokio::join!(w.run(statement), serve);
+    served?;
+    Ok(answered)
+}
+
+/// What the person may do is read again once a member serves: a statement that may not run any more is sent to nobody.
+#[tokio::test]
+async fn a_statement_that_may_not_run_any_more_when_the_compute_serves_did_not_run() -> TestResult {
+    for (label, decision, code) in [
+        (
+            "mcp20",
+            RunDecision::Denied { chain: json!([]) },
+            ErrorCode::PermissionDenied,
+        ),
+        ("mcp21", RunDecision::Hidden, ErrorCode::NotFound),
+    ] {
+        let w = World::new(label).await?;
+        let taken = async {
+            w.access.now(decision);
+            Ok(())
+        };
+        let answered = after_a_wait(&w, w.agents(10, 1_000, AMPLE), taken).await?;
+        let Err(McpRefused::Api(refused)) = answered else {
+            return Err(format!("{label}: {answered:?}").into());
+        };
+        assert_eq!(refused.code(), code, "{label}");
+        let (state, class, member) = w.closed().await?;
+        assert_eq!(
+            (state.as_str(), class.as_deref(), member),
+            ("failed", Some(RUN_REFUSED), None),
+            "{label}"
+        );
+        let script = w.engine.script();
+        assert!(script.submitted.is_empty() && script.queried.is_empty());
+        // The tool call's own record says so, so the decision writes none.
+        assert_eq!(*held(&w.access.asked), [RefusalRecord::Caller], "{label}");
+        assert!(held(&w.access.recorded).is_empty(), "{label}");
+    }
+    Ok(())
+}
+
+/// The agent's token and the workspace's agent settings are read again too: a call they end is sent to nobody, one they
+/// still allow runs.
+#[tokio::test]
+async fn an_agents_call_that_ended_while_the_compute_started_did_not_run() -> TestResult {
+    let named = RestsOn {
+        agent: Some(call()),
+        ..RestsOn::default()
+    };
+    for (label, ended) in [("mcp27", Some(ErrorCode::NotFound)), ("mcp28", None)] {
+        let w = World::new(label).await?;
+        let meanwhile = async {
+            *held(&w.access.rests.ended) = ended;
+            Ok(())
+        };
+        let answered = after_a_wait(&w, w.agents(10, 1_000, AMPLE), meanwhile).await?;
+        assert_eq!(
+            *held(&w.access.rests.asked),
+            [(named.clone(), RefusalRecord::Caller)],
+            "{label}"
+        );
+        let Some(code) = ended else {
+            assert!(!w.engine.script().queried.is_empty(), "{answered:?}");
+            continue;
+        };
+        let Err(McpRefused::Api(refused)) = answered else {
+            return Err(format!("{label}: {answered:?}").into());
+        };
+        assert_eq!(refused.code(), code);
+        let (state, class, member) = w.closed().await?;
+        assert_eq!(
+            (state.as_str(), class.as_deref(), member),
+            ("failed", Some(RUN_REFUSED), None)
+        );
+        let script = w.engine.script();
+        assert!(script.submitted.is_empty() && script.queried.is_empty());
+    }
+    Ok(())
+}
+
+/// A client that hung up before it had its refusal: the call's record says cancelled, so the refusal is recorded as it
+/// was decided, though the right is back by then. The client goes while the rights are read, or with the refusal sent
+/// and not read.
+#[tokio::test]
+async fn a_refusal_that_no_client_received_is_recorded_as_it_was_decided() -> TestResult {
+    let chain = json!([{"missing": "RUN"}]);
+    for (label, sent) in [("mcp26", false), ("mcp29", true)] {
+        let w = World::serving(label, Vec::new()).await?;
+        w.access.now(RunDecision::Denied {
+            chain: chain.clone(),
+        });
+        *held(&w.access.slow) = Duration::from_millis(500);
+        let asked = async {
+            while held(&w.access.asked).is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let mut call = Box::pin(w.run(w.statement(10, 1_000, AMPLE)));
+        tokio::select! {
+            answered = &mut call => {
+                return Err(format!("{label}: answered: {answered:?}").into());
+            }
+            () = asked => {}
+        }
+        w.access.now(RunDecision::Allowed { may_write: false });
+        if sent {
+            // The call is there and not polled: the answer waits in its channel.
+            w.closed().await?;
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            assert!(held(&w.access.recorded).is_empty(), "{label}");
+        }
+        drop(call);
+        let recorded = async {
+            while held(&w.access.recorded).is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        tokio::time::timeout(AMPLE, recorded).await?;
+        let (state, class, member) = w.closed().await?;
+        assert_eq!(
+            (state.as_str(), class.as_deref(), member),
+            ("failed", Some(RUN_REFUSED), None),
+            "{label}"
+        );
+        assert_eq!(
+            *held(&w.access.recorded),
+            [("permission_denied", Some(chain.clone()))],
+            "{label}"
+        );
+        assert_eq!(*held(&w.access.asked), [RefusalRecord::Caller], "{label}");
+        let script = w.engine.script();
+        assert!(script.submitted.is_empty() && script.queried.is_empty());
+    }
+    Ok(())
+}
+
+/// The time that runs out, or the client that hangs up, while the rights are read again: nothing is sent.
+#[tokio::test]
+async fn a_statement_that_is_over_when_its_rights_are_read_did_not_run() -> TestResult {
+    let w = World::serving("mcp24", Vec::new()).await?;
+    *held(&w.access.slow) = Duration::from_millis(2_500);
+    let refused = w.run(w.statement(10, 1_000, Duration::from_secs(2))).await;
+    assert!(matches!(refused, Err(McpRefused::Starting)), "{refused:?}");
+    let (state, _, member) = w.closed().await?;
+    assert_eq!((state.as_str(), member), ("not_started", None));
+
+    let gone = World::serving("mcp25", Vec::new()).await?;
+    *held(&gone.access.slow) = Duration::from_millis(500);
+    let asked = async {
+        while held(&gone.access.asked).is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        answered = gone.run(gone.statement(10, 1_000, AMPLE)) => {
+            return Err(format!("answered: {answered:?}").into());
+        }
+        () = asked => {}
+    }
+    let (state, _, member) = gone.closed().await?;
+    assert_eq!((state.as_str(), member), ("not_started", None));
+
+    for w in [w, gone] {
+        assert_eq!(held(&w.access.asked).len(), 1, "the renewal was reached");
+        let script = w.engine.script();
+        assert!(script.submitted.is_empty() && script.queried.is_empty());
+    }
+    Ok(())
+}
+
+/// The same while the member is recorded: that write can wait for the row past the statement's time.
+#[tokio::test]
+async fn a_statement_that_is_over_when_its_member_is_recorded_did_not_run() -> TestResult {
+    for (label, time, hangs_up) in [
+        ("mcp41", Duration::from_secs(5), false),
+        ("mcp42", AMPLE, true),
+    ] {
+        let w = World::serving(label, Vec::new()).await?;
+        *held(&w.access.slow) = Duration::from_secs(2);
+        let locked = async {
+            while held(&w.access.asked).is_empty() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            let mut admin = w.db.connect_admin().await?;
+            sqlx::raw_sql("BEGIN; SELECT 1 FROM console_statements FOR UPDATE")
+                .execute(&mut admin)
+                .await?;
+            // The renewal has answered by then, and the time of the first case is up.
+            let held_for = if hangs_up { 3_000 } else { 5_500 };
+            tokio::time::sleep(Duration::from_millis(held_for)).await;
+            Ok::<_, Box<dyn Error>>(admin)
+        };
+        let commit = async |mut admin: sqlx::PgConnection| {
+            sqlx::raw_sql("COMMIT").execute(&mut admin).await?;
+            Ok::<_, Box<dyn Error>>(())
+        };
+        let running = w.run(w.statement(10, 1_000, time));
+        if hangs_up {
+            let admin = tokio::select! {
+                answered = running => {
+                    return Err(format!("{label} answered: {answered:?}").into());
+                }
+                admin = locked => admin?,
+            };
+            commit(admin).await?;
+        } else {
+            let (refused, released) = tokio::join!(running, async { commit(locked.await?).await });
+            released?;
+            assert!(matches!(refused, Err(McpRefused::Starting)), "{refused:?}");
+        }
+        let (state, _, member) = w.closed().await?;
+        assert_eq!(state, "not_started", "{label}");
+        assert!(member.is_some(), "{label}: the write was reached");
+        let script = w.engine.script();
+        assert!(script.submitted.is_empty() && script.queried.is_empty());
+    }
+    Ok(())
+}
+
+/// A right that changed during the wait gives the session another mark than the row was written with.
+#[tokio::test]
+async fn a_statement_that_waited_is_submitted_with_the_rights_of_that_time() -> TestResult {
+    for (label, change) in [("mcp22", false), ("mcp23", true)] {
+        let w = World::new(label).await?;
+        w.engine.script().pages = vec![PageRead::Page(page(0, 1, None))].into();
+        let first = Mutex::new(Uuid::nil());
+        let meanwhile = async {
+            let session = w.session().await?;
+            *first
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = session;
+            if change {
+                w.rights_change().await?;
+            }
+            Ok(())
+        };
+        let statement = w.statement(10, 1_000, AMPLE);
+        after_a_wait(&w, statement, meanwhile)
+            .await?
+            .map_err(|e| format!("{label}: {e:?}"))?;
+        w.closed().await?;
+        let before = *first
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let stored = w.session().await?;
+        let script = w.engine.script();
+        let sent: Vec<_> = script
+            .submitted
+            .iter()
+            .map(|s| s.target.session_id)
+            .collect();
+        assert_eq!(sent, [stored], "{label}");
+        let marks = [before, stored].map(rights_session::mark);
+        assert!(marks.iter().all(Option::is_some), "{label}");
+        assert_eq!(marks[0] != marks[1], change, "{label}");
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_client_that_hangs_up_during_the_start_leaves_nothing_to_run() -> TestResult {
     let w = World::new("mcp12").await?;
@@ -1242,7 +1682,16 @@ async fn a_failure_the_housekeeping_reads_first_keeps_the_engines_message() -> T
             created_at: now,
         };
         statements::insert(&w.db.store, &owner, &new).await?;
-        statements::submitting(&w.db.store, &owner, new.id, member, SessionMode::Read, now).await?;
+        statements::submitting(
+            &w.db.store,
+            &owner,
+            new.id,
+            member,
+            new.session_id,
+            SessionMode::Read,
+            now,
+        )
+        .await?;
         let held = HeldOperation {
             org_id: owner.org_id,
             workspace_id: owner.workspace_id,

@@ -32,13 +32,15 @@ use uuid::Uuid;
 use crate::db::{INTERNAL_MESSAGE, store_error};
 use crate::denials::refuses;
 use crate::operation::{self, Operation, Scope};
-use crate::{Audit, Caller, CallerClient, CallerToken, HttpError, RouteEntry};
+use crate::{Audit, Caller, CallerClient, CallerSession, CallerToken, HttpError, RouteEntry};
 
 /// What a record needs from the request. Extracting it never fails; a request with no caller cannot record.
 #[derive(Debug, Clone, Default)]
 pub struct Recorder {
     caller: Option<Caller>,
     token: Option<String>,
+    caller_token: Option<CallerToken>,
+    caller_session: Option<CallerSession>,
     client: Option<CallerClient>,
     address: Option<IpAddr>,
     user_agent: Option<String>,
@@ -381,6 +383,8 @@ impl Recorder {
         Self {
             caller: extensions.get::<Caller>().copied(),
             token: extensions.get::<CallerToken>().map(|t| t.0.to_string()),
+            caller_token: extensions.get::<CallerToken>().copied(),
+            caller_session: extensions.get::<CallerSession>().copied(),
             client: extensions.get::<CallerClient>().copied(),
             address: extensions
                 .get::<ConnectInfo<SocketAddr>>()
@@ -407,6 +411,18 @@ impl Recorder {
     #[must_use]
     pub fn support(&self) -> Option<&str> {
         self.support.as_deref()
+    }
+
+    /// The API token the request came with, for work that outlives the request and asks again whether the token lives.
+    #[must_use]
+    pub const fn token(&self) -> Option<CallerToken> {
+        self.caller_token
+    }
+
+    /// The browser session the request came with, for the same work: it asks again whether the person is still signed in.
+    #[must_use]
+    pub const fn signed_in(&self) -> Option<CallerSession> {
+        self.caller_session
     }
 
     /// This recorder for a statement: its records name the engine session and the query it ran as.

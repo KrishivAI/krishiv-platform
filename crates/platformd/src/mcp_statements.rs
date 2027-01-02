@@ -29,8 +29,8 @@ use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::onboarding::announce;
 use krishiv_platform_catalog::names;
 use krishiv_platform_computes::statement_api::{
-    McpRefused, McpStatement, ReadFor, RunDecision, StatementApi, StatementEngine, TYPE_NOT_SHOWN,
-    is_one_query, run_read_only,
+    AgentCall, McpRefused, McpStatement, ReadFor, RunDecision, StatementApi, StatementEngine,
+    TYPE_NOT_SHOWN, is_one_query, run_read_only,
 };
 use krishiv_platform_computes::statements::{OUTCOME_UNKNOWN, OUTCOME_UNKNOWN_MESSAGE};
 use krishiv_platform_mcp::errors::{
@@ -60,7 +60,7 @@ use serde::Deserialize as _;
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::statement_access::DecisionStatements;
+use crate::statement_access::{DESCRIBE_TABLE, DecisionStatements, EXPLAIN};
 
 /// The route's backends over `store`, running on `engine` (`serve`'s, the public statement routes' too).
 #[must_use]
@@ -314,6 +314,16 @@ fn agent_of(request: &StatementRequest) -> Option<String> {
     }
 }
 
+/// The tool whose call a statement of this `form` answers.
+const fn tool_of(form: Option<StatementForm>) -> &'static str {
+    match form {
+        None => "run_query",
+        Some(StatementForm::Explain) => EXPLAIN,
+        Some(StatementForm::ExplainAnalyze) => "explain_analyze",
+        Some(StatementForm::Sample) => DESCRIBE_TABLE,
+    }
+}
+
 /// The live compute `named` (an id or a name) of the workspace.
 async fn named_compute(
     store: &Store,
@@ -471,7 +481,11 @@ impl StatementComputes for StoreComputes {
                 workspace_id,
                 principal,
                 read_for: ReadFor::Tool {
-                    jti: request.jti.clone(),
+                    call: AgentCall {
+                        jti: request.jti.clone(),
+                        client_id: request.client_id.clone(),
+                        tool: tool_of(request.form),
+                    },
                     actor: agent_of(request),
                 },
                 compute_id,

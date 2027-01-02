@@ -145,6 +145,25 @@ pub async fn get(
     row.as_ref().map(connection).transpose()
 }
 
+/// The id of the connection whose name has the key `name_key`.
+///
+/// # Errors
+/// The store failed.
+pub async fn id_of_name(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    name_key: &str,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM connections WHERE name_key = $1 AND org_id = $2 AND workspace_id = $3",
+    )
+    .bind(name_key)
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
 /// The connection of the id, locked until the transaction ends. Whoever makes something that needs the connection
 /// takes a key-share lock of the row, so it waits for this one.
 ///

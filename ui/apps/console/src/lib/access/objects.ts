@@ -8,15 +8,33 @@ import { endText } from "./ends.ts";
 import { roleWord, type ChainLink, type Grant, type ObjectGrants } from "./model.ts";
 import { nameOf } from "./name.ts";
 
+/** One part of a dotted name: in backquotes, where a doubled one stands for itself, or without `.` and backquotes. */
+const PART = /`(?:[^`]|``)+`|[^.`]+/y;
+
+/** The parts of a dotted name as they are written, backquotes included; `undefined` when it is not one. */
+function partsOf(name: string): string[] | undefined {
+  const parts: string[] = [];
+  for (let at = 0; ; at++) {
+    PART.lastIndex = at;
+    const part = PART.exec(name)?.[0];
+    if (part === undefined) return undefined;
+    parts.push(part);
+    at += part.length;
+    if (at === name.length) return parts;
+    if (name[at] !== ".") return undefined;
+  }
+}
+
 /**
- * An object reference, `<kind>/<id>`, from what a person typed: a name without a kind is a catalog (`main`), a schema
- * (`main.ops`) or a table (`main.ops.readings`) by its parts. `undefined` when a part is missing.
+ * An object reference, `<kind>/<id or name>`, from what a person typed: a name without a kind is a catalog (`main`), a
+ * schema (`main.ops`) or a table (`main.ops.readings`) by its parts, and a part with a space, a `.` or a `/` in it is
+ * then in backquotes. `undefined` when a part is missing.
  */
 export function objectRef(text: string): string | undefined {
   const t = text.trim();
-  if (/^[^/\s]+\/\S+$/.test(t)) return t;
-  const parts = t.split(".");
-  if (/[/\s]/.test(t) || parts.includes("")) return undefined;
+  if (/^[^/\s`]+\/\S/.test(t)) return t;
+  const parts = partsOf(t);
+  if (!parts || parts.some((part) => !part.startsWith("`") && /[/\s]/.test(part))) return undefined;
   return `${["catalog", "schema"][parts.length - 1] ?? "table"}/${t}`;
 }
 
@@ -30,8 +48,8 @@ export function objectWord(ref: string): string {
 export function parentRef(ref: string): string | undefined {
   const at = ref.indexOf("/");
   const kind = ref.slice(0, at);
-  const parts = ref.slice(at + 1).split(".");
-  if (at < 0 || parts.includes("")) return undefined;
+  const parts = partsOf(ref.slice(at + 1));
+  if (at < 0 || !parts) return undefined;
   if (kind === "schema") return parts.length === 2 ? `catalog/${parts[0]}` : undefined;
   return parts.length === 3 ? `schema/${parts[0]}.${parts[1]}` : undefined;
 }

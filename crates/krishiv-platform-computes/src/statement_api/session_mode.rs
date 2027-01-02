@@ -4,6 +4,8 @@
 
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::LoadStep;
+use krishiv_platform_store::rights_session;
+use uuid::Uuid;
 
 /// The groups the calls of a statement that only reads act with. The engine binds a session to them, so they never change in a
 /// row's life: they follow the row's mode ([`groups`]), not the person's teams. The member's configuration (`platformd` writes it)
@@ -21,6 +23,23 @@ pub const fn groups(mode: SessionMode) -> &'static [&'static str] {
         SessionMode::Read | SessionMode::Load(LoadStep::Preview) => STATEMENT_GROUPS,
         SessionMode::Write | SessionMode::Load(LoadStep::Append) => WRITE_GROUPS,
     }
+}
+
+/// What the name of a session's rights group starts with.
+pub const RIGHTS_GROUP: &str = "krishiv-platform-rights-";
+
+/// The rights group of session `session`, from the mark in its id ([`rights_session`]). It gives nothing: the member's
+/// configuration does not name it. It keeps what the engine kept for the principal under other rights from this
+/// session. `None` for a session from before the marks, which goes on with the groups it was opened with.
+#[must_use]
+pub fn rights_group(session: Uuid) -> Option<String> {
+    rights_session::mark(session).map(|mark| format!("{RIGHTS_GROUP}{mark}"))
+}
+
+/// Every group session `session` of `mode` acts with: those of [`groups`], then its `rights` group.
+#[must_use]
+pub fn session_groups(mode: SessionMode, rights: Option<&str>) -> Vec<&str> {
+    groups(mode).iter().copied().chain(rights).collect()
 }
 
 /// The class of a statement the engine says failed and whose error it no longer has.

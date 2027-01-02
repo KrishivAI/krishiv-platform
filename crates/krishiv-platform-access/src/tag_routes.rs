@@ -67,7 +67,7 @@ use crate::decision::{Kind, Node, Outcome, Verb};
 use crate::grant_read::{Named, principal_refs};
 use crate::grant_routes::{
     GrantRoutes, ListedFuture, ObjectPath, PathFuture, Removable, RemovableFuture, action,
-    denial_minute, hidden, principal_party, problem, signed_in, workspace_named, workspace_of,
+    denial_minute, hidden_from, principal_party, problem, signed_in, workspace_named, workspace_of,
     write_denied,
 };
 use crate::purge::purge_grants;
@@ -173,11 +173,11 @@ pub(crate) fn tag_nodes(workspace: Uuid, tag: Uuid, owner: Uuid) -> [Node; 2] {
     ]
 }
 
-/// The tag a wire id names and, for `tag_…=<value>`, the value in NFC, as a tag's values are stored.
-fn tag_and_value(wire: &str) -> Option<(Uuid, Option<String>)> {
+/// The tag's id or key and, for `<tag>=<value>`, the value in NFC, as a tag's values are stored. No key holds a `=`.
+fn tag_and_value(wire: &str) -> (&str, Option<String>) {
     match wire.split_once('=') {
-        Some((tag, value)) => Some((tag_of(tag)?, Some(nfc(value)))),
-        None => Some((tag_of(wire)?, None)),
+        Some((tag, value)) => (tag, Some(nfc(value))),
+        None => (wire, None),
     }
 }
 
@@ -558,7 +558,7 @@ impl TagRoutes {
         let nodes = tag_nodes(workspace, tag, owner);
         match GrantRoutes::manage_in(&mut tx, caller, workspace, &nodes).await? {
             Outcome::Allowed => {}
-            Outcome::Hidden => return Err(hidden(Kind::Tag, wire)),
+            Outcome::Hidden => return Err(hidden_from(Kind::Tag, wire, "MANAGE")),
             Outcome::Denied | Outcome::Inactive(_) => {
                 drop(tx);
                 let wire = TagId::from_uuid(tag).to_string();
@@ -1008,8 +1008,8 @@ async fn delete_tag(
     Ok((assignments, grants, policies))
 }
 
-/// The kind `tag` for the grant routes: a tag of the route's workspace by its `tag_…` id, or one of its values as
-/// `tag_…=<value>` (module doc).
+/// The kind `tag` for the grant routes: a tag of the route's workspace by its `tag_…` id or its key, or one of its
+/// values as `tag_…=<value>` or `<key>=<value>` (module doc).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct TagObject;
 
@@ -1022,27 +1022,37 @@ async fn resolve(
     wire: &str,
     any_value: bool,
 ) -> Result<Option<Vec<Named>>, StoreError> {
-    let Some((tag, value)) = tag_and_value(wire) else {
-        return Ok(None);
-    };
+    let (tag, value) = tag_and_value(wire);
     let value = value.as_deref();
     // A text column takes no U+0000, and no value has a control character.
     if value.is_some_and(|v| v.is_empty() || has_control(v)) {
         return Ok(None);
     }
+    let (id, key) = match tag_of(tag) {
+        Some(id) => (Some(id), None),
+        None if tag.contains('\0') => return Ok(None),
+        None => (None, Some(name_key(tag))),
+    };
     let mut tx = store.workspace(org, workspace).await?;
-    let row: Option<(Uuid, Vec<String>)> =
-        sqlx::query_as("SELECT owner_id, allowed_values FROM tags WHERE id = $1")
-            .bind(tag)
-            .fetch_optional(&mut *tx)
-            .await?;
+    let row: Option<(Uuid, Uuid, Vec<String>)> = sqlx::query_as(
+        "SELECT id, owner_id, allowed_values FROM tags WHERE id = $1 OR key_norm = $2",
+    )
+    .bind(id)
+    .bind(key)
+    .fetch_optional(&mut *tx)
+    .await?;
     tx.commit().await?;
     Ok(row
-        .filter(|(_, values)| value.is_none_or(|v| any_value || values.iter().any(|a| a == v)))
-        .map(|(owner, _)| tag_path(workspace, tag, owner, value)))
+        .filter(|(.., values)| value.is_none_or(|v| any_value || values.iter().any(|a| a == v)))
+        .map(|(tag, owner, _)| tag_path(workspace, tag, owner, value)))
 }
 
 impl ObjectPath for TagObject {
+    fn is_id(&self, id: &str) -> bool {
+        // With a value it counts as a name: an answer never tells which values a hidden tag takes.
+        tag_of(id).is_some()
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,

@@ -60,6 +60,8 @@ pub trait LoadSeat: Send + 'static {
 pub struct EngineLoad {
     /// The load's operation; its statement has the same id, and so has an append's idempotency key.
     pub operation_id: Uuid,
+    /// The volume the file was copied from.
+    pub volume: Uuid,
     /// The file on this machine.
     pub file: String,
     /// How it is read.
