@@ -89,7 +89,7 @@ export function summaryOf(
     error_class: r.error_class ?? null,
     query_tag: r.query_tag ?? null,
     cancel_by:
-      r.phase === "live" && r.source !== "agent" && me !== undefined && r.principal_id === me && r.statement_id
+      r.phase === "live" && r.source === "sql_editor" && me !== undefined && r.principal_id === me && r.statement_id
         ? r.statement_id
         : null,
   };

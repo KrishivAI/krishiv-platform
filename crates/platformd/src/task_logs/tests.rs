@@ -9,6 +9,7 @@ use jiff::Timestamp;
 use krishiv_platform_catalog::iceberg::store::{self, SchemaRow, Writer};
 use krishiv_platform_catalog::volumes::create::create_workspace_volumes;
 use krishiv_platform_jobs::scheduler::AttemptKey;
+use krishiv_platform_sandbox_backend::{OutputLine, OutputPlace};
 use krishiv_platform_store::queue::housekeeping::{Step, Work};
 use krishiv_platform_testkit::TestDb;
 use krishiv_platform_types::{JobId, OrgId, RunId, SandboxId, WorkspaceId};
@@ -204,6 +205,32 @@ async fn a_result_lies_beside_the_log_of_its_attempt_and_is_written_once() -> Te
     ));
     assert_eq!(tokio::fs::read(stored).await?, b"first");
     assert!(logs.chunks(&log).await?.is_empty(), "it is no chunk");
+
+    // What the sandbox printed is the log itself.
+    let start = logs.output_end(sandbox, &by).await?;
+    assert_eq!(start, KeptOutput::default());
+    let piece = OutputPiece {
+        lost: false,
+        lines: vec![OutputLine {
+            at: None,
+            text: b"hello".to_vec(),
+        }],
+        next: OutputPlace("6".to_owned()),
+    };
+    let kept = logs.append_output(sandbox, &by, &start, &piece).await?;
+    assert_eq!(
+        kept.as_ref().and_then(|k| k.place.as_ref()),
+        Some(&piece.next)
+    );
+    assert_eq!(
+        logs.append_output(sandbox, &by, &start, &piece).await?,
+        None
+    );
+    assert_eq!(Some(logs.output_end(sandbox, &by).await?), kept);
+    let line: serde_json::Value = serde_json::from_slice(&logs.read(&log, 0).await?)?;
+    assert_eq!(line["message"], "hello");
+    let other = RequestedBy::Notebook(Uuid::nil());
+    assert!(logs.output_end(sandbox, &other).await.is_err());
     Ok(())
 }
 
@@ -276,6 +303,20 @@ async fn a_result_that_comes_after_its_runs_logs_were_deleted_is_not_kept() -> T
             .is_err()
     );
     assert!(!stored.exists(), "nothing would delete it");
+
+    // Nor is what it printed; the manager is told that the log takes no more, so it stops asking.
+    let piece = OutputPiece {
+        lost: false,
+        lines: vec![OutputLine {
+            at: None,
+            text: b"late".to_vec(),
+        }],
+        next: OutputPlace("5".to_owned()),
+    };
+    let from = KeptOutput::default();
+    let kept = logs.append_output(sandbox, &by, &from, &piece).await?;
+    assert_eq!(kept, Some(KeptOutput { full: true, ..from }));
+    assert!(logs.chunks(&old).await?.is_empty());
 
     // A run that is not there has no logs to go with.
     let (sandbox, by) = asked(&key(writer, 1));

@@ -136,6 +136,11 @@ export async function switchCompute(ws: string, session: string, compute: string
   );
 }
 
+/** Who is editing the notebook now. */
+export async function readPresence(ws: string, file: string): Promise<components["schemas"]["NotebookPresence"]> {
+  return body(await api.GET("/api/v1/w/{ws}/notebook-presence/{file}", { params: { path: { ws, file } } }));
+}
+
 /** Gives up the person's editing row when the page goes; a failure is the row's 2 min lapse, never shown. */
 export async function releasePresence(ws: string, file: string): Promise<void> {
   try {

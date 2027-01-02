@@ -9,11 +9,11 @@ import { pageGates } from "./page-gates";
 pageGates([
   {
     path: "/w/acme/monitoring",
-    ready: "Activity",
-    controls: ACCESS_REQUESTS_SERVED ? 16 : 15,
+    ready: "Health",
+    controls: ACCESS_REQUESTS_SERVED ? 14 : 13,
     overrides: MONITORING_OVERRIDES,
   },
-  { path: "/w/acme/alerts", ready: "Activity", controls: ACCESS_REQUESTS_SERVED ? 23 : 22, overrides: alertPages() },
+  { path: "/w/acme/alerts", ready: "Activity", controls: ACCESS_REQUESTS_SERVED ? 22 : 21, overrides: alertPages() },
   {
     path: "/w/acme/alerts/new",
     ready: "New alert",

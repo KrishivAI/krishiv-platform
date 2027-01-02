@@ -1,0 +1,13 @@
+{
+  "title": "New volume",
+  "create": "Create",
+  "creating": "Creating",
+  "nameLabel": "Name",
+  "nameHelp": "Small letters, digits and _",
+  "nameRequired": "Enter a name.",
+  "schemaLabel": "Schema",
+  "schemaChoose": "Choose a schema",
+  "schemaNone": "There is no schema you can use.",
+  "schemaRequired": "Choose a schema.",
+  "moreSchemas": "Look in more schemas"
+}

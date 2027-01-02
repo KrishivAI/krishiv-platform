@@ -18,7 +18,7 @@ use std::pin::{Pin, pin};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio::time::{sleep, timeout};
 
@@ -33,6 +33,8 @@ pub const FLUSH_EVERY: Duration = Duration::from_secs(5);
 pub const LOG_BYTES: u64 = 1 << 30;
 /// How long the last lines of an attempt may take.
 pub const CLOSE_WITHIN: Duration = Duration::from_secs(5);
+/// What the log says where it was cut.
+pub(crate) const TOO_LARGE: &str = "the log reached its largest size; later lines are not stored";
 /// The most bytes that wait for a store that does not answer; later lines are dropped and counted.
 const WAITING_BYTES: usize = 8 * CHUNK_BYTES;
 /// How often one pass moves behind chunks another copy wrote before it gives up.
@@ -113,6 +115,9 @@ pub(crate) struct Line<'a> {
     pub(crate) sql: Option<&'a str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) error_class: Option<&'a str>,
+    /// It says how the attempt ended. Output can still come behind it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) closing: bool,
 }
 
 #[derive(Serialize)]
@@ -135,12 +140,51 @@ fn text(line: &Line<'_>) -> Vec<u8> {
     text
 }
 
+/// A log's last line.
+#[derive(Deserialize)]
+struct LastLine {
+    source: String,
+    #[serde(default)]
+    level: String,
+    #[serde(default)]
+    message: String,
+    #[serde(default)]
+    error_class: Option<String>,
+    #[serde(default)]
+    closing: bool,
+    /// Of a line of a sandbox's output: the chunk of the newest closing line in front of it.
+    #[serde(default)]
+    closed_at: Option<u64>,
+}
+
+/// What the end of a log says about the line that is to close it.
+enum Closed {
+    /// An earlier writer closed it with the same line.
+    Same,
+    /// An earlier writer closed it with another outcome, and nothing is behind that.
+    Other,
+    /// The newest closing line is in this chunk, with output behind it.
+    At(u64),
+    /// Its last line does not tell.
+    Open,
+}
+
+impl LastLine {
+    /// Whether the platform wrote it and it says what `line` says.
+    fn says(&self, line: &Line<'_>) -> bool {
+        self.source == "platform"
+            && self.level == line.level
+            && self.message == line.message
+            && self.error_class.as_deref() == line.error_class
+    }
+}
+
 /// The lines that are not known to be stored.
 #[derive(Default)]
 struct Waiting {
     bytes: Vec<u8>,
     dropped: u64,
-    /// The log reached [`LOG_BYTES`]: it takes no more lines.
+    /// The log reached [`LOG_BYTES`], or says that it was cut: it takes no more lines.
     full: bool,
 }
 
@@ -224,7 +268,14 @@ impl<'a> TaskLog<'a> {
     }
 
     /// Writes how the attempt ends and stores what waits, for no longer than `within`.
-    pub(crate) async fn close(&self, end: &End, within: Duration) {
+    ///
+    /// A runner that ended between this and the attempt's final state leaves the line behind, and the next runner comes
+    /// here again: a line that says the same is not written twice, and another outcome goes behind it, so the last
+    /// line is the one that counts.
+    ///
+    /// The output of a sandbox can come behind the line of the earlier runner. With `again`, for a runner that took the
+    /// attempt over, the newest closing line counts then, however much output is behind it.
+    pub(crate) async fn close(&self, end: &End, again: bool, within: Duration) {
         let (level, message, class) = match end {
             End::Succeeded => ("info", "the task succeeded", None),
             End::Cancelled => ("info", "the task was cancelled", None),
@@ -232,13 +283,106 @@ impl<'a> TaskLog<'a> {
                 ("error", f.message.as_str(), Some(f.class.as_str()))
             }
         };
-        self.line(&Line {
+        let line = Line {
             level,
             message,
             error_class: class,
+            closing: true,
             ..Line::default()
+        };
+        let within = within.min(CLOSE_WITHIN);
+        let all = async {
+            let closed = match self.closed_with(&line).await? {
+                Closed::Same => true,
+                Closed::At(start) if again => self.closed_in(start, &line).await?,
+                Closed::Open if again => self.closed_before(&line).await?,
+                _ => false,
+            };
+            if !closed {
+                self.line(&line);
+                self.store_waiting().await?;
+            }
+            Ok::<_, LogStoreError>(())
+        };
+        let _ = timeout(within, all).await;
+    }
+
+    /// How the log ends, for a writer that closes it with `line`. A writer that has lines of its own does not ask.
+    async fn closed_with(&self, line: &Line<'_>) -> Result<Closed, LogStoreError> {
+        let Some(store) = self.store else {
+            return Ok(Closed::Other);
+        };
+        let mut end = self.end.lock().await;
+        if !self.waiting().bytes.is_empty() {
+            return Ok(Closed::Other);
+        }
+        if end.is_some() {
+            return Ok(Closed::Open);
+        }
+        let (at, last) = self.find_end(store).await?;
+        *end = Some(at);
+        Ok(match last {
+            Some(last) if last.says(line) => Closed::Same,
+            Some(last) if last.source == "platform" && last.closing => Closed::Other,
+            Some(LastLine {
+                closed_at: Some(start),
+                ..
+            }) => Closed::At(start),
+            _ => Closed::Open,
+        })
+    }
+
+    /// Whether the newest closing line says what `line` says, with output behind it, for a log whose last line does not
+    /// tell where that one is.
+    async fn closed_before(&self, line: &Line<'_>) -> Result<bool, LogStoreError> {
+        let Some(store) = self.store else {
+            return Ok(false);
+        };
+        match crate::sandbox_output::end_of(store, &self.key)
+            .await?
+            .closed_at
+        {
+            Some(start) => self.closed_in(start, line).await,
+            None => Ok(false),
+        }
+    }
+
+    /// Whether the last closing line of the chunk at `start` says what `line` says.
+    async fn closed_in(&self, start: u64, line: &Line<'_>) -> Result<bool, LogStoreError> {
+        let Some(store) = self.store else {
+            return Ok(false);
+        };
+        let body = store.read(&self.key, start).await?;
+        let closing = body.rsplit(|byte| *byte == b'\n').find_map(|stored| {
+            let stored = serde_json::from_slice::<LastLine>(stored).ok()?;
+            (stored.source == "platform" && stored.closing).then_some(stored)
         });
-        let _ = timeout(within.min(CLOSE_WITHIN), self.store_waiting()).await;
+        Ok(closing.is_some_and(|closing| closing.says(line)))
+    }
+
+    /// The end of what is stored, and its last line when that can be read. A log that says that it was cut takes no
+    /// more lines, whoever cut it.
+    async fn find_end(
+        &self,
+        store: &dyn LogStore,
+    ) -> Result<(u64, Option<LastLine>), LogStoreError> {
+        let chunks = store.chunks(&self.key).await?;
+        let Some(chunk) = chunks.last() else {
+            return Ok((0, None));
+        };
+        let body = store.read(&self.key, chunk.start).await?;
+        let body = body.strip_suffix(b"\n").unwrap_or(&body);
+        let last = body.rsplit(|byte| *byte == b'\n').next();
+        let last = last.and_then(|line| serde_json::from_slice::<LastLine>(line).ok());
+        if let Some(last) = &last
+            && last.source == "platform"
+            && last.message == TOO_LARGE
+        {
+            let mut waiting = self.waiting();
+            waiting.full = true;
+            waiting.bytes.clear();
+        }
+        Ok((length(&chunks), last))
     }
 
     /// Stores what waits, chunk after chunk.
@@ -252,9 +396,9 @@ impl<'a> TaskLog<'a> {
             if self.waiting().bytes.is_empty() {
                 return Ok(());
             }
-            let at = match *end {
-                Some(at) => at,
-                None => *end.insert(length(&store.chunks(&self.key).await?)),
+            let Some(at) = *end else {
+                *end = Some(self.find_end(store).await?.0);
+                continue;
             };
             let Some(body) = self.next_chunk(at) else {
                 return Ok(());
@@ -297,7 +441,7 @@ impl<'a> TaskLog<'a> {
         waiting.bytes = if at < LOG_BYTES {
             text(&Line {
                 level: "error",
-                message: "the log reached its largest size; later lines are not stored",
+                message: TOO_LARGE,
                 ..Line::default()
             })
         } else {

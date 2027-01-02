@@ -73,10 +73,10 @@ test("on a phone the fields are 16 px, so the browser does not zoom in", async (
 });
 
 test("filters stand in the row, and behind one button on a phone that counts those that are set", async ({ page }) => {
-  await open(page, "/w/acme/queries?status=failed");
-  const group = page.getByRole("group", { name: "Filter queries" });
-  const status = group.getByLabel("Status");
-  await expect(status).toHaveValue("failed");
+  await open(page, "/w/acme/computes");
+  const group = page.getByRole("group", { name: "Filter computes" });
+  const status = group.getByLabel("State");
+  await status.selectOption("running");
   await expect(group.getByRole("button")).toHaveCount(0);
 
   await page.setViewportSize(PHONE);
