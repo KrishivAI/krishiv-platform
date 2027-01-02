@@ -7,6 +7,11 @@ use rustix::fs::FlockOperation;
 use super::*;
 use crate::storage::{AccessMode, Caller};
 
+/// Runs `hook` at every [`stop::Point`] that this thread reaches.
+fn set_hook(hook: impl FnMut(stop::Point) + 'static) {
+    stop::HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+}
+
 /// `make_folder` makes a workspace's folder and its parents, leaves an existing one, refuses an exact key, and
 /// never goes through a symbolic link or a file below the root.
 #[tokio::test]
@@ -165,7 +170,7 @@ fn a_late_second_copy_does_not_lose_the_newer_version() -> Result<(), StorageErr
     let during = std::rc::Rc::clone(&v);
     let ran = std::rc::Rc::new(std::cell::Cell::new(false));
     let mark = std::rc::Rc::clone(&ran);
-    stop::set(move |point| {
+    set_hook(move |point| {
         if point == stop::Point::Exchanged {
             mark.set(true);
             let newer = during.copy("second", "first");
@@ -188,7 +193,7 @@ fn a_write_that_lands_before_the_way_back_stays() -> Result<(), StorageError> {
     for in_place in [false, true] {
         let v = Volume::new()?;
         let folder = v.folder();
-        stop::set(move |point| match point {
+        set_hook(move |point| match point {
             stop::Point::Checked => outside_write(&folder, "outside 1"),
             stop::Point::Exchanged if in_place => {
                 assert!(std::fs::write(folder.join("x"), "outside two").is_ok());
@@ -210,7 +215,7 @@ fn a_write_between_the_two_exchanges_back_is_kept() -> Result<(), StorageError> 
     let folder = v.folder();
     let exchanges = std::rc::Rc::new(std::cell::Cell::new(0));
     let seen = std::rc::Rc::clone(&exchanges);
-    stop::set(move |point| match point {
+    set_hook(move |point| match point {
         stop::Point::Checked => outside_write(&folder, "outside 1"),
         stop::Point::Exchanged => outside_write(&folder, "outside two"),
         stop::Point::Returned => {
@@ -231,7 +236,7 @@ fn a_write_between_the_two_exchanges_back_is_kept() -> Result<(), StorageError> 
 fn a_write_in_place_that_keeps_length_and_time_stays() -> Result<(), StorageError> {
     let v = Volume::new()?;
     let folder = v.folder();
-    stop::set(move |point| match point {
+    set_hook(move |point| match point {
         stop::Point::Checked => outside_write(&folder, "outside 1"),
         stop::Point::Exchanged => {
             let path = folder.join("x");
@@ -271,7 +276,7 @@ fn a_write_over_an_unreadable_file_is_kept() -> Result<(), StorageError> {
         let folder = v.folder();
         let read_anyway = std::rc::Rc::new(std::cell::Cell::new(false));
         let mark = std::rc::Rc::clone(&read_anyway);
-        stop::set(move |point| match point {
+        set_hook(move |point| match point {
             stop::Point::Checked => outside_write(&folder, "outside 1"),
             stop::Point::Exchanged => {
                 let x = folder.join("x");
@@ -317,7 +322,7 @@ fn a_write_while_a_file_is_read_is_seen() -> Result<(), StorageError> {
         let returned = std::rc::Rc::new(std::cell::Cell::new(false));
         let exchanged = std::rc::Rc::clone(&returned);
         let mut written = false;
-        stop::set(move |point| match point {
+        set_hook(move |point| match point {
             stop::Point::Checked if own_copy => outside_write(&folder, "outside 1"),
             stop::Point::Returned => exchanged.set(true),
             // The object that came out, or (after the exchange back) this call's copy.
@@ -407,7 +412,7 @@ fn a_chmod_during_the_hash_stops_neither_a_copy_nor_a_removal() -> Result<(), St
         let v = Volume::new()?;
         let folder = v.folder();
         let mut first = true;
-        stop::set(move |point| {
+        set_hook(move |point| {
             if point == stop::Point::Hashed && std::mem::take(&mut first) {
                 chmod_kept(&folder);
             }
@@ -437,7 +442,7 @@ fn a_file_renamed_over_the_kept_name_during_the_hash_stays() -> Result<(), Stora
         let v = Volume::new()?;
         let folder = v.folder();
         let mut first = true;
-        stop::set(move |point| {
+        set_hook(move |point| {
             if point == at && std::mem::take(&mut first) {
                 let done = std::fs::read_dir(&folder).ok().and_then(|mut all| {
                     all.find_map(|e| {
@@ -490,7 +495,7 @@ fn a_removal_keeps_what_it_does_not_name() -> Result<(), StorageError> {
         let v = Volume::new()?;
         let folder = v.folder();
         let mut first = true;
-        stop::set(move |point| {
+        set_hook(move |point| {
             if point == stop::Point::Aside && std::mem::take(&mut first) {
                 let aside = std::fs::read_dir(&folder).ok().and_then(|mut all| {
                     all.find_map(|e| {
@@ -529,7 +534,7 @@ fn flocks(folder: &std::path::Path) -> bool {
 fn an_outside_write_caught_by_the_exchange_goes_back() -> Result<(), StorageError> {
     let v = Volume::new()?;
     let folder = v.folder();
-    stop::set(move |point| {
+    set_hook(move |point| {
         if point == stop::Point::Checked {
             outside_write(&folder, "outside 1");
         }
@@ -550,7 +555,7 @@ fn one_writer_at_a_time_in_a_folder() -> Result<(), StorageError> {
     if !flocks(&folder) {
         return Ok(());
     }
-    stop::set(move |point| {
+    set_hook(move |point| {
         if point == stop::Point::Checked {
             let other = std::fs::File::open(&folder).map(OwnedFd::from);
             assert!(other.is_ok(), "{other:?}");
@@ -565,6 +570,8 @@ fn one_writer_at_a_time_in_a_folder() -> Result<(), StorageError> {
     v.copy("first", "last 14")?;
     let other = std::fs::File::open(v.folder()).map_err(io("folder"))?;
     rustix::fs::flock(&other, FlockOperation::LockExclusive).map_err(errno("folder"))?;
+    // CI ends a test after the 60 seconds that a writer waits.
+    lock::WAIT_HERE.set(Duration::from_millis(200));
     let got = v.copy("second", "first");
     assert!(
         matches!(&got, Err(StorageError::Io { source, .. }) if source.to_string().contains("held")),

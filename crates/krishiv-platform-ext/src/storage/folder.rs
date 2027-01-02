@@ -502,7 +502,7 @@ fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<boo
         return Ok(false);
     };
     // Held while the name is away, so a copy over it does not find it missing.
-    let _held = lock::FolderLock::acquire(&dir, lock::WAIT).map_err(io(key.as_str()))?;
+    let _held = lock::FolderLock::acquire(&dir, lock::WAIT_HERE.get()).map_err(io(key.as_str()))?;
     // A name that holds another object is left untouched: the key never leaves its place (a create-only write
     // cannot take it) and no old-mtime temporary file exists for the sweep. Only a name that matches is moved
     // aside, which closes the window between this check and the removal.
@@ -709,7 +709,7 @@ fn place(
     let changed = || StorageError::TargetChanged {
         key: key.to_owned(),
     };
-    let _held = lock::FolderLock::acquire(dir, lock::WAIT).map_err(io(key))?;
+    let _held = lock::FolderLock::acquire(dir, lock::WAIT_HERE.get()).map_err(io(key))?;
     if etag_of(dir, name).map_err(io(key))?.as_ref() != Some(expected) {
         return Err(changed());
     }
@@ -904,24 +904,14 @@ mod stop {
         Aside,
     }
 
-    #[cfg(not(test))]
-    pub(super) fn at(_: Point) {}
+    pub(super) type Hook = Box<dyn FnMut(Point)>;
 
-    #[cfg(test)]
-    type Hook = Box<dyn FnMut(Point)>;
-
-    #[cfg(test)]
     thread_local! {
-        /// Of this thread only, so tests that run together do not stop each other's copies.
-        static HOOK: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
+        /// Empty outside the unit tests, which set it. Of this thread only, so tests that run together do not
+        /// stop each other's copies.
+        pub(super) static HOOK: std::cell::RefCell<Option<Hook>> = const { std::cell::RefCell::new(None) };
     }
 
-    #[cfg(test)]
-    pub(super) fn set(hook: impl FnMut(Point) + 'static) {
-        HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
-    }
-
-    #[cfg(test)]
     pub(super) fn at(point: Point) {
         // Taken out while it runs: a copy made by the hook itself does not stop.
         if let Some(mut hook) = HOOK.with(|h| h.borrow_mut().take()) {

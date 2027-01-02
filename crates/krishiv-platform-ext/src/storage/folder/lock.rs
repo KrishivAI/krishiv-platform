@@ -21,11 +21,12 @@ use rustix::io::Errno;
 
 /// How long a writer waits for the folder before it fails and is retried later. A holder reads the target twice,
 /// so this is past what a file of many gigabytes takes.
-#[cfg(not(test))]
 pub(super) const WAIT: Duration = Duration::from_secs(60);
-/// Short in unit tests, where only a test of the wait itself finds a folder held.
-#[cfg(test)]
-pub(super) const WAIT: Duration = Duration::from_millis(200);
+
+thread_local! {
+    /// [`WAIT`], unless a unit test of the wait itself set a shorter one for its own thread.
+    pub(super) static WAIT_HERE: std::cell::Cell<Duration> = const { std::cell::Cell::new(WAIT) };
+}
 
 /// The folders held in this process.
 static HELD: Mutex<Option<HashSet<(u64, u64)>>> = Mutex::new(None);
