@@ -34,15 +34,12 @@
     ws,
     onInsert,
     at,
-    kind,
     files = false,
   }: {
     ws: string;
     onInsert?: (text: string) => void;
     /** Explorer only: the names of the page being shown, from the catalog down; none on the catalog list. */
     at?: readonly string[];
-    /** The kind in the page's address, for a table and a function of one name. */
-    kind?: string;
     /** Explorer only: a volume leads to its files. */
     files?: boolean;
   } = $props();
@@ -50,7 +47,6 @@
   const tree = setTree(new TreeState());
   $effect.pre(() => {
     tree.at = at;
-    tree.kind = kind;
   });
   const linked = $derived(at !== undefined);
   /** A row's names and page; nothing in the SQL editor. */

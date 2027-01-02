@@ -44,7 +44,7 @@
 <svelte:head>
   <title>{chosen ? (parts.at(-1) ?? "") : f.menuFiles()} · {inWorkspace(ws)}{f.productName()}</title>
 </svelte:head>
-<DataTree {ws} at={parts} kind="volume" inFiles />
+<DataTree {ws} at={parts} inFiles />
 <div class="k-page">
   {#if chosen}
     <Lazy load={volume} loading={Loading}>

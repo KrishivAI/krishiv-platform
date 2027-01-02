@@ -21,6 +21,7 @@ hyper-util = { workspace = true, features = ["service", "tokio"] }
 krishiv-notebook-format = { workspace = true }
 krishiv-platform-http = { workspace = true }
 krishiv-platform-kernel-relay = { workspace = true }
+krishiv-platform-outbound = { workspace = true }
 krishiv-platform-telemetry = { workspace = true }
 krishiv-platform-types = { workspace = true }
 serde = { workspace = true }

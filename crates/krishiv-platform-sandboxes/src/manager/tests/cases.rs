@@ -42,6 +42,7 @@ use crate::store::{self, SessionLimits};
 mod api;
 mod backends;
 mod files;
+mod output;
 mod revocations;
 
 type TestResult = Result<(), Box<dyn Error>>;
@@ -1161,6 +1162,8 @@ async fn a_sandbox_that_a_restore_ended_lives_until_the_hold_ends() -> TestResul
     let bench = Bench::new().await?;
     let manager = bench.manager();
     let key = bench.start(&manager, bench.task()).await?;
+    bench.world.state().printed = vec!["after the backup"];
+    bench.world.said();
     bench.db.hold(bench.now()).await?;
     // What the restore rule of `sandboxes` writes.
     let mut admin = bench.db.connect_admin().await?;
@@ -1182,6 +1185,9 @@ async fn a_sandbox_that_a_restore_ended_lives_until_the_hold_ends() -> TestResul
     bench.advance(60);
     assert_eq!(pass(&manager).await?, 1);
     assert!(bench.world.state().objects.is_empty());
+    // The log its run has now is of the time before the backup.
+    assert!(bench.world.state().log.is_empty());
+    assert!(!bench.world.said().contains(&"stop".to_owned()));
     Ok(())
 }
 

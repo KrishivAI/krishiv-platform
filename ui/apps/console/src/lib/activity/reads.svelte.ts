@@ -49,6 +49,10 @@ import { goingRunsQuery, runsQuery } from "./runs-query.ts";
 import { eventsQuery, ofTable, tableRow, tablesOf } from "./table-alerts.ts";
 import type { ActivityTab, Asked } from "./tabs.ts";
 
+/** How often the runs are read again while none goes on, so that a new one shows. */
+const QUIET_POLL_MS = 30_000;
+/** More runs in progress than this take several answers to read, so they are read less often. */
+const MANY_RUNS = 1000;
 /** Pages read without being asked where the ones before hold no row to show, or are in no order of time. */
 const PAGES_ALONE = 5;
 
@@ -92,15 +96,17 @@ export function activityReads(
     enabled: has("runs"),
     placeholderData: keepPreviousData,
     refetchInterval: (q: { state: { data?: { pages: { items: Run[] }[] } } }) =>
-      q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : false,
+      q.state.data?.pages.some((p) => p.items.some((r) => runStateView(r.state).busy)) ? LIVE_POLL_MS : QUIET_POLL_MS,
   }));
-  // Needed only where the pages above do not hold every run.
-  const aside = $derived(has("runs") && !o.asked.run.state && runs.hasNextPage);
+  // Needed only where one page does not hold every run. It goes on once the last page is read: a run it found may be
+  // in none of them yet.
+  const aside = $derived(has("runs") && !o.asked.run.state && (runs.hasNextPage || (runs.data?.pages.length ?? 0) > 1));
   const goingRuns = createQuery(() => ({
     ...goingRunsQuery(o.ws, o.asked.run),
     enabled: aside,
     staleTime: 0,
-    refetchInterval: LIVE_POLL_MS,
+    refetchInterval: (q: { state: { data?: Run[] } }) =>
+      (q.state.data?.length ?? 0) > MANY_RUNS ? QUIET_POLL_MS : LIVE_POLL_MS,
   }));
   const alerts = createInfiniteQuery(() => ({ ...alertsQuery(o.ws, o.asked.mine), enabled: has("alerts") }));
   // Krishiv's own findings on tables are nobody's: "Only mine" leaves them out.
@@ -196,6 +202,26 @@ export function activityReads(
       void client.invalidateQueries({ queryKey: keys.queryList(o.ws, "finished", { f: filters, ids }) });
   });
 
+  // The same for a run: the pages may have been read before it was queued, and then hold it in no state.
+  let seenRuns: { key: string; rows: Set<string> } | undefined;
+  let stale = $state(false);
+  $effect(() => {
+    if (!aside || !goingRuns.data) return void (seenRuns = undefined);
+    const key = JSON.stringify([o.ws, o.asked.run]);
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- made anew each time, never changed
+    const rows = new Set(goingRuns.data.map((r) => r.id));
+    const before = seenRuns?.key === key ? seenRuns.rows : undefined;
+    seenRuns = { key, rows };
+    if (before && ended(before, rows)) stale = true;
+  });
+  // After what is being read, never in its place: that would throw away the page "Show more" asked for, and with runs
+  // that end often a slow read would never be done.
+  $effect(() => {
+    if (!stale || runs.isFetching) return;
+    stale = false;
+    if (has("runs")) void runs.refetch({ cancelRefetch: false });
+  });
+
   const lists = $derived([
     { id: "queries", on: ready && showsFinished(filters), list: finished, title: m.queriesFailed },
     { id: "runs", on: has("runs"), list: runs, title: m.runsFailed },
@@ -270,8 +296,11 @@ export function activityReads(
           !list.isError &&
           !list.isFetchingNextPage &&
           (!own?.more || horizon([own]) >= from)
-        )
+        ) {
+          // The next page takes the place of a read of them all, which is then still to be done.
+          if (id === "runs" && list.isFetching) stale = true;
           void list.fetchNextPage();
+        }
       }
     },
   };

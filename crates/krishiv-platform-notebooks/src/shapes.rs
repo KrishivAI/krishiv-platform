@@ -257,6 +257,8 @@ pub struct NotebookPresence {
 pub enum NotebookFileVerb {
     /// Read the notebook as it is saved.
     Read,
+    /// Ask which version the notebook is and where, after its bytes were read: no URL, and no download recorded.
+    Check,
 }
 
 /// `POST /internal/v1/notebook-files:authorize`.
@@ -284,7 +286,36 @@ impl std::fmt::Debug for AuthorizeNotebookFile {
 #[derive(Clone, Serialize, ToSchema)]
 pub struct NotebookFileRead {
     /// `GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.
-    pub url: String,
+    /// Absent for `check`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
+    /// The `ETag` the object at `url` has, when the catalog records one: bytes with another are not this version's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub etag: Option<String>,
+    /// The volume's full name, `<catalog>.<schema>.<volume>`.
+    pub volume: String,
+    /// The volume's id.
+    pub volume_id: String,
+    /// The path in the volume.
+    pub path: String,
+    /// The version's size in bytes.
+    pub size: u64,
+    /// The version's token: what a save names as its base.
+    pub version: String,
+    /// When the version was written (RFC 3339).
+    pub modified_at: String,
+    /// Who wrote the version, when the catalog knows the person and their name.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub modified_by: Option<NotebookWriter>,
+}
+
+/// The person who wrote a notebook's version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
+pub struct NotebookWriter {
+    /// The person's id.
+    pub id: String,
+    /// The name to show.
+    pub name: String,
 }
 
 /// The URL is a credential, so it is never printed.

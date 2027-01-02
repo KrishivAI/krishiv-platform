@@ -12,8 +12,8 @@ export const MAX_SERIES = 8;
 /** Bars a chart draws; more cannot be read. */
 export const MAX_BARS = 50;
 
-/** The most rows each form reads: a number its two, a bar chart its bars, a table what the page draws. */
-export const MOST = { number: 2, bar: MAX_BARS, line: 5_000, table: 200, text: 0, unknown: 0 } as const;
+/** The most rows each form reads: a number its two, a bar chart its bars over time, a table what the page draws. */
+export const MOST = { number: 2, bar: 400, line: 5_000, table: 200, text: 0, unknown: 0 } as const;
 
 /** A value as a number; the engine sends 64-bit integers and decimals as text. Null for anything else. */
 export function numberOf(cell: Cell): number | null {
@@ -63,6 +63,15 @@ export function numberData(r: Rows, value: string): NumberData | "empty" | null 
 export function change(now: number, before: number): { way: "up" | "down" | "same"; share: number | null; by: number } {
   const by = now - before;
   return { way: by > 0 ? "up" : by < 0 ? "down" : "same", share: before === 0 ? null : by / Math.abs(before), by };
+}
+
+/**
+ * Whether bars over a column stand upright in the order of time: it holds dates or times, and every row has one. A row
+ * without has no place there, so with one the bars are named, and it is the bar `NULL`.
+ */
+export function overTime(r: Rows, name: string): boolean {
+  const at = columnIndex(r.columns, name);
+  return /^(date|timestamp)/i.test(r.columns[at]?.type ?? "") && r.rows.every((row) => wallTime(row[at]) !== null);
 }
 
 export type Axis = "time" | "number" | "name";

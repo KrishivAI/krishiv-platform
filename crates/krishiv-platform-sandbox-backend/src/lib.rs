@@ -14,6 +14,7 @@ mod caps;
 mod check;
 mod choice;
 mod hosts;
+mod output;
 mod spec;
 
 use std::future::Future;
@@ -30,6 +31,10 @@ pub use choice::{Candidate, InstallKind, Missing, Need, NoBackend, Policy, Rejec
 pub use hosts::HostListProblem;
 pub use krishiv_platform_compute_backend::InstallId;
 pub use krishiv_sandbox_protocol::End;
+pub use output::{
+    KeptOutput, OUTPUT_LINE, OUTPUT_PIECES, Output, OutputLine, OutputPiece, OutputPlace,
+    PIECE_BYTES, PIECE_LINES, Pieces,
+};
 pub use spec::{
     AllowedHost, BootstrapCredential, Egress, Image, InCellEndpoint, IngressRole, IpRange, Mount,
     MountSource, Profile, SandboxSize, SandboxSpec, SpecHash, SpecProblem,
@@ -191,6 +196,10 @@ pub trait SandboxBackend: Send + Sync {
         port: u16,
     ) -> impl Future<Output = Result<Endpoint, SandboxError>> + Send;
 
+    /// End every process of the sandbox and keep what it printed, for [`output`](Self::output) until it is destroyed.
+    /// For a sandbox whose agent cannot be asked to end it. `Ok` means its code runs no more, or nothing was there.
+    fn halt(&self, r: &SandboxRef) -> impl Future<Output = Result<(), SandboxError>> + Send;
+
     /// End the sandbox and remove its object. `Ok` means **it has ended**, or nothing was there; a backend that
     /// only asks for the end waits for it here or answers [`SandboxError::Unavailable`].
     fn destroy(&self, r: &SandboxRef) -> impl Future<Output = Result<(), SandboxError>> + Send;
@@ -210,4 +219,15 @@ pub trait SandboxBackend: Send + Sync {
         &self,
         install: &InstallId,
     ) -> impl Future<Output = Result<Vec<Listed>, SandboxError>> + Send;
+
+    /// What the sandbox's processes printed after `from`, standard output and standard error as one stream; from its
+    /// first line without a place. It can be read until the sandbox is destroyed.
+    ///
+    /// A backend holds the newest part of the output only. What was dropped before it was read shows as
+    /// [`OutputPiece::lost`].
+    fn output(
+        &self,
+        r: &SandboxRef,
+        from: Option<&OutputPlace>,
+    ) -> impl Future<Output = Result<Output, SandboxError>> + Send;
 }

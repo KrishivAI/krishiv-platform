@@ -21,13 +21,14 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use krishiv_dataplane::config::DataplaneConfig;
-use krishiv_dataplane::files::NotConnected;
+use krishiv_dataplane::files::PlatformdFiles;
 use krishiv_dataplane::server::Dataplane;
 use krishiv_notebook_format::CellId;
 use krishiv_platform_kernel_relay::{
     FilePlace, FilesError, FilesFuture, KernelOrder, NotebookFiles, OpenedFile, OutputStore,
     ReadVersion, Ticket, VersionName,
 };
+use krishiv_platform_outbound::{Client, Limits, Rules};
 use serde_json::json;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpStream, UnixListener};
@@ -35,7 +36,7 @@ use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep, timeout};
 
-use common::{FILE, KID, changed, claims, key, listed, token};
+use common::{FILE, KID, changed, claims, file_id, key, listed, token};
 
 /// The bytes of the largest notebook.
 const LARGEST: usize = 64 * 1024 * 1024;
@@ -74,6 +75,7 @@ impl NotebookFiles for Memory {
             Ok(OpenedFile {
                 place: FilePlace {
                     file_id: FILE.to_owned(),
+                    volume_id: "vol_1".to_owned(),
                     volume: "main.default.files".to_owned(),
                     path: "a.ipynb".to_owned(),
                     written_by: None,
@@ -245,15 +247,17 @@ fn ticket(n: u8, edit: bool) -> String {
 
 fn get(n: u8, connection: &str) -> String {
     format!(
-        "GET /k/notebooks/{FILE} HTTP/1.1\r\nhost: r\r\nconnection: {connection}\r\nauthorization: Bearer {}\r\n\r\n",
+        "GET /k/notebooks/{} HTTP/1.1\r\nhost: r\r\nconnection: {connection}\r\nauthorization: Bearer {}\r\n\r\n",
+        file_id(),
         ticket(n, false)
     )
 }
 
 fn put(n: u8, length: usize) -> String {
     format!(
-        "PUT /k/notebooks/{FILE} HTTP/1.1\r\nhost: r\r\nconnection: close\r\nif-match: \"t1\"\r\n\
+        "PUT /k/notebooks/{} HTTP/1.1\r\nhost: r\r\nconnection: close\r\nif-match: \"t1\"\r\n\
          content-type: application/json\r\ncontent-length: {length}\r\nauthorization: Bearer {}\r\n\r\n",
+        file_id(),
         ticket(n, true)
     )
 }
@@ -266,7 +270,10 @@ async fn a_notebook_is_read_through_the_program() {
     assert!(answer.contains("SELECT 1"), "{answer}");
     let refused = ask(
         program.relay,
-        &format!("GET /k/notebooks/{FILE} HTTP/1.1\r\nhost: r\r\nconnection: close\r\n\r\n"),
+        &format!(
+            "GET /k/notebooks/{} HTTP/1.1\r\nhost: r\r\nconnection: close\r\n\r\n",
+            file_id()
+        ),
     )
     .await;
     assert!(refused.starts_with("HTTP/1.1 401"), "{refused}");
@@ -290,7 +297,10 @@ async fn a_notebook_is_read_through_the_program() {
 
 #[tokio::test]
 async fn it_is_not_ready_before_it_has_the_keys() {
-    let program = Running::new(Arc::new(NotConnected), |_| {}).await;
+    // A storage whose `platformd` socket is not there.
+    let storage = Client::new(Rules::default(), Limits::default()).expect("a client");
+    let files = PlatformdFiles::with_client(PathBuf::from("/nonexistent/socket"), storage);
+    let program = Running::new(Arc::new(files), |_| {}).await;
     let probe = program.probe("/readyz").await;
     assert!(probe.starts_with("HTTP/1.1 503"), "{probe}");
     assert!(program.probe("/livez").await.starts_with("HTTP/1.1 200"));
@@ -298,7 +308,7 @@ async fn it_is_not_ready_before_it_has_the_keys() {
     assert!(!early.starts_with("HTTP/1.1 200"), "{early}");
 
     let program = program.with_keys().await;
-    // There is no storage yet, and the answer says so.
+    // The storage does not answer, and the answer says so.
     let answer = ask(program.relay, &get(1, "close")).await;
     assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
 }

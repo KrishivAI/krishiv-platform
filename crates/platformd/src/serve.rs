@@ -84,6 +84,7 @@ use axum::http::HeaderValue;
 use krishiv_platform_api::operation::CancelRule;
 use krishiv_platform_api::operation_routes::Operations;
 use krishiv_platform_api::{FrameConfig, Metrics, RouteTable};
+use krishiv_platform_catalog::connections::external::External;
 use krishiv_platform_catalog::samples::route::Samples;
 use krishiv_platform_computes::compute_api::{ComputeApi, MemberAdmin};
 use krishiv_platform_computes::local;
@@ -115,6 +116,7 @@ use crate::compute_internal;
 use crate::compute_loop::Computes;
 use crate::computes_mount::RoleComputes;
 use crate::config::CONSOLE_URL;
+use crate::connection_secrets::RootConnectionSecrets;
 use crate::ext::Extensions;
 use crate::install_authority::InstallAuthority;
 use crate::job_container::SandboxSlot;
@@ -127,6 +129,7 @@ use crate::program_engine::{Assertions, ProgramEngine};
 use crate::result_shares::StatementShares;
 use crate::root_key::RootKeys;
 use crate::sandbox_loop::{SandboxSettings, Setup};
+use crate::secret_vault::RootVault;
 use crate::seed_sealer::RootSeeds;
 use crate::table_loads;
 use crate::task_logs::VolumeLogs;
@@ -373,6 +376,10 @@ async fn prepare(
             krishiv_platform_catalog::table_loads::KIND,
             CancelRule::Never,
         )
+        .kind(
+            krishiv_platform_catalog::connections::tasks::TEST,
+            CancelRule::Never,
+        )
         .listen()
         .await;
     // The one size list of the process, with the settings file's rates on it.
@@ -483,6 +490,7 @@ fn routes(
         events,
         records,
         sizes,
+        root_keys,
         ..
     } = prepared;
     let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
@@ -528,6 +536,10 @@ fn routes(
         health: storage_health,
     } = ManagedStorage::open(config, store)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
+    let browse = match root_keys {
+        Some(root_keys) => browse.with_vault(Arc::new(RootVault(Arc::clone(root_keys)))),
+        None => browse,
+    };
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work = branch_work(&iceberg_state);
     // Runs need the job loops, so an installation without the compute loop has none.
@@ -673,6 +685,10 @@ async fn finish(
     if let Some(contents) = contents {
         relay_notebooks = relay_notebooks.with_contents(contents);
     }
+    let external = External::new(
+        store.clone(),
+        Arc::new(RootConnectionSecrets::new(root_keys.clone())),
+    );
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
     // A plain function: the routers it assembles stay off this future's stack frame.
@@ -690,6 +706,7 @@ async fn finish(
         authority.as_ref().map(|authority| authority.install_id()),
         router_routes.as_ref(),
         &relay_notebooks,
+        &external,
     )?;
     let McpRoutes {
         public_router,
@@ -775,6 +792,7 @@ async fn finish(
         pipelines,
         run_logs,
         router_relay: router_routes.map(|r| r.relay),
+        external,
         root_keys,
         sandbox_slot,
     })

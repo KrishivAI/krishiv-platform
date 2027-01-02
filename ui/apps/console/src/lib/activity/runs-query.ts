@@ -7,9 +7,8 @@ import { RUN_STATES, runStateView, type Run } from "#lib/jobs/model.ts";
 import type { RunPage } from "#lib/jobs/queries.ts";
 
 const PAGE_SIZE = 50;
-/** The most the server gives in one answer, and how many such answers are read for each state that goes on. */
+/** The most the server gives in one answer. */
 const GOING_SIZE = 200;
-const GOING_PAGES = 5;
 
 /** The runs of all jobs the person may read, the last queued first, a page at a time, in one state or started one way if asked. */
 export const runsQuery = (ws: string, asked: { state?: string; trigger?: string }) => ({
@@ -29,7 +28,7 @@ export const runsQuery = (ws: string, asked: { state?: string; trigger?: string 
 
 /**
  * The runs that go on, whenever they were queued: the pages above reach one that was queued long ago only late. The
- * server takes one state at a time.
+ * server takes one state at a time. Each is read to its end: a run left out would be missing without a word.
  */
 export const goingRunsQuery = (ws: string, asked: { trigger?: string }) => ({
   queryKey: [...jobKeys.allRuns(ws, asked), "going"] as const,
@@ -37,7 +36,7 @@ export const goingRunsQuery = (ws: string, asked: { trigger?: string }) => ({
     const ofState = async (state: string): Promise<Run[]> => {
       const items: Run[] = [];
       let token: string | undefined;
-      for (let page = 0; page < GOING_PAGES; page++) {
+      do {
         const read: RunPage = body(
           await api.GET("/api/v1/w/{ws}/runs", {
             params: {
@@ -48,8 +47,7 @@ export const goingRunsQuery = (ws: string, asked: { trigger?: string }) => ({
         );
         items.push(...read.items);
         token = read.next_page_token ?? undefined;
-        if (!token) break;
-      }
+      } while (token);
       return items;
     };
     return (await Promise.all(RUN_STATES.filter((s) => runStateView(s).busy).map(ofState))).flat();

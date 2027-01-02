@@ -134,7 +134,7 @@ pub(crate) fn loops(
         sessions: Arc::new(sessions),
         timing: Timing::default(),
         metrics: Arc::clone(metrics),
-        logs: runners.logs,
+        logs: runners.logs.clone(),
     };
     let jobs = Jobs::new(
         store.clone(),
@@ -162,6 +162,7 @@ pub(crate) fn loops(
             Arc::new(containers.sandboxes),
             Arc::new(containers.launch),
             Arc::clone(metrics),
+            runners.logs,
         )));
     }
     Loops {

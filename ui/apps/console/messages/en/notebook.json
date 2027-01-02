@@ -17,6 +17,7 @@
   "beingEdited": "{name} is editing: you can read this notebook and run its cells.",
   "readOnlyRights": "Read-only: you can read this notebook but not change it.",
   "readOnlyNewer": "Read-only: this notebook was saved by a newer version of Krishiv.",
+  "readOnlyNoSaving": "Read-only: saving this notebook is not there yet.",
   "readOnlyLarge": "Read-only: this notebook is over 16 MiB.",
   "readOnlyNotNotebook": "This file is not a notebook this page can read.",
   "idsNote": "Outputs follow cell order until the file is saved.",

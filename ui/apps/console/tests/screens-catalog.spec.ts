@@ -18,6 +18,7 @@ import {
   NOW,
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
+  SLOTS,
 } from "./stubs";
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
@@ -160,6 +161,14 @@ pagePictures([
     at: NOW,
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
+  },
+  {
+    name: "catalog-connection-changes",
+    path: "/w/acme/catalog/__connections/con_crm?tab=changes",
+    ready: "crm_pg",
+    at: NOW,
+    part: ".k-list",
+    overrides: SLOTS,
   },
   ...(LINEAGE_SERVED
     ? [{ name: "catalog-lineage", path: LINEAGE_PATH, ready: "order", at: NOW, overrides: lineagePage() }]

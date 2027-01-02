@@ -326,6 +326,16 @@
         ],
         "type": "object"
       },
+      "CheckResult": {
+        "description": "How one check ended.",
+        "enum": [
+          "passed",
+          "failed",
+          "not_run"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
       "CloseRequest": {
         "additionalProperties": false,
         "description": "One session's end.",
@@ -456,6 +466,113 @@
         ],
         "type": "object"
       },
+      "ExternalInstance": {
+        "additionalProperties": false,
+        "description": "An instance of the data plane, as it names itself in each call.",
+        "properties": {
+          "instance": {
+            "description": "The id that the instance drew at its start: 1 to 64 letters, digits, `-` or `_`. It tells two copies apart\nand gives no right.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance"
+        ],
+        "type": "object"
+      },
+      "ExternalReport": {
+        "additionalProperties": false,
+        "description": "What a task found.",
+        "properties": {
+          "checks": {
+            "description": "The checks that were made. One that is left out was not run.",
+            "items": {
+              "$ref": "#/components/schemas/ReportedCheck"
+            },
+            "type": "array"
+          },
+          "instance": {
+            "description": "The instance that has the task.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "instance",
+          "checks"
+        ],
+        "type": "object"
+      },
+      "ExternalTarget": {
+        "description": "Where a task connects, and with what. It is given out once.",
+        "properties": {
+          "database": {
+            "description": "The database.",
+            "type": "string"
+          },
+          "expires_in_seconds": {
+            "description": "The seconds until the task's deadline, when its session has to be closed.",
+            "format": "double",
+            "type": "number"
+          },
+          "host": {
+            "description": "The server's name or IP address.",
+            "type": "string"
+          },
+          "password": {
+            "description": "The user's password.",
+            "type": "string"
+          },
+          "port": {
+            "description": "Its port.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "tls": {
+            "description": "How the server's certificate is checked: `verify-full` or `verify-ca`.",
+            "type": "string"
+          },
+          "user": {
+            "description": "The user to sign in as.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "host",
+          "port",
+          "database",
+          "user",
+          "password",
+          "tls",
+          "expires_in_seconds"
+        ],
+        "type": "object"
+      },
+      "ExternalTask": {
+        "description": "A claimed task.",
+        "properties": {
+          "expires_in_seconds": {
+            "description": "The seconds until the task's deadline.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "description": "What to do: `test`.",
+            "type": "string"
+          },
+          "task": {
+            "$ref": "#/components/schemas/OperationId",
+            "description": "The task: the id of its operation."
+          }
+        },
+        "required": [
+          "task",
+          "kind",
+          "expires_in_seconds"
+        ],
+        "type": "object"
+      },
       "FieldProblem": {
         "description": "One problem with one request field, for `invalid_request`.",
         "properties": {
@@ -547,20 +664,73 @@
       "NotebookFileRead": {
         "description": "Where the notebook's bytes are read.",
         "properties": {
+          "etag": {
+            "description": "The `ETag` the object at `url` has, when the catalog records one: bytes with another are not this version's.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "modified_at": {
+            "description": "When the version was written (RFC 3339).",
+            "type": "string"
+          },
+          "modified_by": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/NotebookWriter",
+                "description": "Who wrote the version, when the catalog knows the person and their name."
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "path": {
+            "description": "The path in the volume.",
+            "type": "string"
+          },
+          "size": {
+            "description": "The version's size in bytes.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "url": {
-            "description": "`GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.",
+            "description": "`GET` it with no credentials. It reads this one file for at most 5 minutes; anyone who has it can use it.\nAbsent for `check`.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "version": {
+            "description": "The version's token: what a save names as its base.",
+            "type": "string"
+          },
+          "volume": {
+            "description": "The volume's full name, `<catalog>.<schema>.<volume>`.",
+            "type": "string"
+          },
+          "volume_id": {
+            "description": "The volume's id.",
             "type": "string"
           }
         },
         "required": [
-          "url"
+          "volume",
+          "volume_id",
+          "path",
+          "size",
+          "version",
+          "modified_at"
         ],
         "type": "object"
       },
       "NotebookFileVerb": {
         "description": "What the relay asks to do with a notebook's bytes.",
         "enum": [
-          "read"
+          "read",
+          "check"
         ],
         "type": "string",
         "x-krishiv-open": true
@@ -586,6 +756,32 @@
           "keys"
         ],
         "type": "object"
+      },
+      "NotebookWriter": {
+        "description": "The person who wrote a notebook's version.",
+        "properties": {
+          "id": {
+            "description": "The person's id.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name to show.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
+      },
+      "OperationId": {
+        "description": "A operation id.",
+        "examples": [
+          "op_01jde6x3rgf8xsrbaebxn7q34x"
+        ],
+        "pattern": "^op_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+        "type": "string"
       },
       "PrincipalKind": {
         "description": "The kinds of principal.",
@@ -1096,6 +1292,39 @@
         ],
         "type": "object"
       },
+      "ReportedCheck": {
+        "additionalProperties": false,
+        "description": "One check of a test, as the data plane reports it.",
+        "properties": {
+          "name": {
+            "description": "The check's name in the kind's manifest.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why it failed: one of the words the platform knows. Required for a failed check, refused for another.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "result": {
+            "$ref": "#/components/schemas/CheckResult",
+            "description": "How it ended."
+          },
+          "sqlstate": {
+            "description": "The SQLSTATE of the server's refusal, when there was one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "name",
+          "result"
+        ],
+        "type": "object"
+      },
       "Secret": {
         "format": "password",
         "type": "string"
@@ -1488,6 +1717,392 @@
             "compute"
           ],
           "object": "itself"
+        }
+      }
+    },
+    "/internal/v1/external/tasks/{op}:finish": {
+      "post": {
+        "operationId": "finish_external_task",
+        "parameters": [
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "op",
+            "required": true,
+            "schema": {
+              "pattern": "^op_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The task has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The body is not a report, or it has an unknown check or reason, or a malformed SQLSTATE.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The instance has no such task.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The test passed, but its secret was never given out.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ends a claimed task with what it found.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:external"
+          ],
+          "object": "checked by the handler: a task that the instance in the body has claimed"
+        }
+      }
+    },
+    "/internal/v1/external/tasks/{op}:resolve": {
+      "post": {
+        "operationId": "resolve_external_task",
+        "parameters": [
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "op",
+            "required": true,
+            "schema": {
+              "pattern": "^op_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalInstance"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalTarget"
+                }
+              }
+            },
+            "description": "Where to connect, and with what.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The instance's name cannot be used.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The instance has no such task, or the secret was given out already.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The install has more than one organization.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The secret cannot be opened now.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The address and the password of a claimed task, once.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:external"
+          ],
+          "object": "checked by the handler: a task that the instance in the body has claimed"
+        }
+      }
+    },
+    "/internal/v1/external/tasks:claim": {
+      "post": {
+        "operationId": "claim_external_task",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExternalInstance"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExternalTask"
+                }
+              }
+            },
+            "description": "The task.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "204": {
+            "description": "No task waits. Ask again.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The instance's name cannot be used.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The install has more than one organization.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Gives a waiting task of a connection to an instance of the data plane, without any secret. It waits up to 25 seconds for one.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:external"
+          ],
+          "object": "checked by the handler: a waiting task of the install's one organization"
         }
       }
     },

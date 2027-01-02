@@ -4,7 +4,7 @@
 // that is refused, late or against somebody else's.
 import { expect, test, type Page } from "@playwright/test";
 import { NOT_LOADED, refuseNewChunks } from "./chunks";
-import { ALL_RIGHTS, DOCUMENT, editPage, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
+import { ALL_RIGHTS, DOCUMENT, editPage, LATE, MEERA, SALES, SALES_PAGE, WS } from "./dashboards-stubs";
 import { NOW, stubApi, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
@@ -43,42 +43,49 @@ const held = (version: number, document: object) => ({
 const handle = (page: Page, title: string) => page.getByRole("button", { name: `Move or edit: ${title}`, exact: true });
 const save = (page: Page) => page.getByRole("button", { name: "Save", exact: true });
 const settings = (page: Page) => page.getByRole("complementary", { name: "Dashboard settings" });
-const panel = (page: Page) => page.getByRole("complementary", { name: "Panel settings" });
+const panel = (page: Page) => page.getByRole("complementary", { name: "Chart settings" });
 
-test("a new dashboard: the name follows the title, one in use is said, and it opens in the editor", async ({
+test("a new dashboard asks for its name only, takes the next free one, and opens ready to be arranged", async ({
   page,
 }) => {
+  const overrides = editPage({ title: "Weekly sales", panels: [], variables: [] });
   const create = `POST ${WS}/dashboards`;
-  const overrides: Overrides = {
-    ...editPage({ title: "Weekly sales", panels: [], variables: [] }),
-    [create]: { status: 409, json: { error: { code: "CONFLICT", message: "in use" } } },
-  };
   const { stubs } = await open(page, overrides, "/w/acme/dashboards");
-  await page.getByRole("button", { name: "New dashboard" }).click();
-  const dialog = page.getByRole("dialog");
+  // The server holds `weekly_sales` already.
+  await page.route(`**${WS}/dashboards`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { name, document } = route.request().postDataJSON() as { name: string; document: object };
+    overrides[create] =
+      name === "weekly_sales"
+        ? { status: 409, json: { error: { code: "CONFLICT", class: "KRISHIV_OBJECT_NAME_TAKEN", message: "in use" } } }
+        : { status: 201, json: { ...held(1, document), name } };
+    return route.fallback();
+  });
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New dashboard" });
   await fitsEverywhere(page, dialog, { modal: true });
-  await dialog.getByLabel("Title").fill("Weekly sales");
-  await expect(dialog.getByLabel("Name")).toHaveValue("weekly_sales");
-  await dialog.getByRole("button", { name: "Create dashboard" }).click();
-  await expect(dialog.getByText("A dashboard with this name exists. Choose another name.")).toBeVisible();
-
-  overrides[create] = { status: 201, json: held(1, { ...DOCUMENT, title: "Weekly sales", panels: [], variables: [] }) };
-  await dialog.getByLabel("Name").fill("weekly_sales_2");
-  await dialog.getByRole("button", { name: "Create dashboard" }).click();
-  await expect(page).toHaveURL(`${SALES_PAGE}/edit`);
-  await expect(page.getByRole("heading", { level: 1, name: "Edit Weekly sales" })).toBeVisible();
-  await expect(page.getByText("Nothing on this dashboard yet")).toBeVisible();
-  const sent = stubs.sent.filter((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST").at(-1);
-  expect(sent?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
-  expect(sent?.request.postDataJSON()).toMatchObject({
-    name: "weekly_sales_2",
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toHaveText("Give it a name.");
+  await dialog.getByLabel("Name").fill("Weekly sales");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  await expect(page.getByRole("heading", { level: 1, name: "Weekly sales" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "New chart from a query" })).toBeVisible();
+  const sent = stubs.sent.filter((s) => s.path === `${WS}/dashboards` && s.request.method() === "POST");
+  expect(sent.map((s) => (s.request.postDataJSON() as { name: string }).name)).toEqual([
+    "weekly_sales",
+    "weekly_sales_2",
+  ]);
+  expect(sent.at(-1)?.request.headers()["idempotency-key"]).toMatch(/^[0-9a-f-]{36}$/);
+  expect(sent.at(-1)?.request.postDataJSON()).toMatchObject({
     document: { version: 1, title: "Weekly sales", panels: [] },
   });
 });
 
-test("the view has a link to the editor, and Done goes back", async ({ page }) => {
+test("the change mode has a link to the editor, and Done goes back", async ({ page }) => {
   await open(page, editPage(), SALES_PAGE);
-  await page.getByRole("link", { name: "Edit", exact: true }).click();
+  await page.getByRole("link", { name: "Change", exact: true }).click();
+  await page.getByRole("link", { name: "Filters, SQL and compute" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Edit Sales" })).toBeVisible();
   await expect(save(page)).toBeDisabled();
   await page.getByRole("link", { name: "Done" }).click();
@@ -90,7 +97,7 @@ test("a reader gets no way into the editor, and its address says why", async ({ 
   reader[`GET ${ONE}`] = { json: { ...held(3, DOCUMENT), privileges: ["READ"] } };
   await open(page, reader, SALES_PAGE);
   await expect(page.getByRole("heading", { level: 1, name: "Sales" })).toBeVisible();
-  await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Change", exact: true })).toHaveCount(0);
   await page.goto(`${SALES_PAGE}/edit`);
   await expect(page.getByText("You cannot change this dashboard")).toBeVisible();
   await expect(save(page)).toHaveCount(0);
@@ -103,10 +110,11 @@ test("a panel from a saved query shows its rows before the save, and the save se
 }) => {
   const overrides = editPage();
   const { stubs, saves } = await open(page, overrides);
-  await settings(page).getByRole("button", { name: "Add a panel" }).click();
+  await settings(page).getByRole("button", { name: "Add a chart" }).click();
   await expect(panel(page).getByLabel("Title")).toBeFocused();
   await panel(page).getByLabel("Title").fill("Who waits");
   await panel(page).getByRole("combobox", { name: "Saved query" }).selectOption("late_orders_by_customer");
+  await panel(page).getByRole("button", { name: "Run", exact: true }).click();
   const made = page.getByRole("region", { name: "Who waits", exact: true });
   await expect(made.getByText("Lindqvist AB")).toBeVisible();
   const ran = stubs.sent.find((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
@@ -132,6 +140,29 @@ test("a panel from a saved query shows its rows before the save, and the save se
     source: { type: "saved_query", name: "late_orders_by_customer" },
     viz: { type: "table" },
   });
+});
+
+test("another saved query that has not run offers no columns of the one before", async ({ page }) => {
+  await open(page);
+  await settings(page).getByRole("button", { name: "Add a chart" }).click();
+  const query = panel(page).getByRole("combobox", { name: "Saved query" });
+  const across = (role: "combobox" | "textbox") => panel(page).getByRole(role, { name: "Across", exact: true });
+  const form = (name: string) => panel(page).getByRole("button", { name, exact: true });
+  await query.selectOption("late_orders_by_customer");
+  await form("Run").click();
+  await form("Bars").click();
+  await expect(across("combobox")).toHaveValue("customer");
+  await query.selectOption("shops");
+  await expect(across("textbox")).toHaveValue("");
+  await form("Table").click();
+  await form("Bars").click();
+  await expect(across("textbox")).toHaveValue("");
+  // The first one has run: its columns are there at once. As SQL of the chart they stay while it is edited.
+  await query.selectOption("late_orders_by_customer");
+  await expect(across("combobox")).toBeVisible();
+  await form("SQL").click();
+  await panel(page).getByRole("textbox", { name: "SQL" }).fill("SELECT customer FROM late");
+  await expect(across("combobox")).toBeVisible();
 });
 
 test("the arrows move a panel and Shift sizes it; Escape puts it back, Undo takes one step", async ({ page }) => {
@@ -186,7 +217,7 @@ test("the pointer drags a panel to a place, and the others make room", async ({ 
 
 test("what is missing is listed, and leads to its field", async ({ page }) => {
   const { saves } = await open(page);
-  await settings(page).getByRole("button", { name: "Add a panel" }).click();
+  await settings(page).getByRole("button", { name: "Add a chart" }).click();
   await panel(page).getByLabel("Title").fill("Empty one");
   await panel(page).getByRole("button", { name: "Dashboard settings" }).click();
   await settings(page).getByLabel("Title", { exact: true }).fill("");
@@ -197,6 +228,182 @@ test("what is missing is listed, and leads to its field", async ({ page }) => {
   await list.getByRole("button", { name: "Empty one: choose a saved query" }).click();
   await expect(panel(page).getByLabel("Title")).toHaveValue("Empty one");
   expect(saves()).toHaveLength(0);
+});
+
+test("a new dashboard whose answer was lost is asked for again, not made twice", async ({ page }) => {
+  const overrides = editPage({ title: "Weekly sales", panels: [], variables: [] });
+  await open(page, overrides, "/w/acme/dashboards");
+  const tries: { name: string; key: string | undefined }[] = [];
+  await page.route(`**${WS}/dashboards`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { name, document } = route.request().postDataJSON() as { name: string; document: object };
+    tries.push({ name, key: route.request().headers()["idempotency-key"] });
+    return tries.length === 1 ? route.abort() : route.fulfill({ status: 201, json: { ...held(1, document), name } });
+  });
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New dashboard" });
+  await dialog.getByLabel("Name").fill("Weekly sales");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(tries).toHaveLength(2);
+  expect(tries[0]?.key).toBeTruthy();
+  expect(tries[1]).toEqual(tries[0]);
+});
+
+test("a name that is taken many times over is left for one that ends in chance", async ({ page }) => {
+  const overrides = editPage({ title: "売上", panels: [], variables: [] });
+  await open(page, overrides, "/w/acme/dashboards");
+  const tries: { name: string; key: string | undefined }[] = [];
+  let lost = false;
+  await page.route(`**${WS}/dashboards`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { name, document } = route.request().postDataJSON() as { name: string; document: object };
+    tries.push({ name, key: route.request().headers()["idempotency-key"] });
+    if (/^[a-z]+(_\d)?$/.test(name))
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: "CONFLICT", class: "KRISHIV_OBJECT_NAME_TAKEN", message: "in use" } },
+      });
+    if (lost) return route.fulfill({ status: 201, json: { ...held(1, document), name } });
+    lost = true;
+    return route.abort();
+  });
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New dashboard" });
+  await dialog.getByLabel("Name").fill("売上");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(tries).toHaveLength(6);
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(tries.at(-1)).toEqual(tries[5]);
+  expect(tries[5]?.name).toMatch(/_[0-9a-f]{8}$/);
+});
+
+test("a new dashboard whose first request still runs is asked for again under the same name", async ({ page }) => {
+  await open(page, editPage({ title: "Weekly sales", panels: [], variables: [] }), "/w/acme/dashboards");
+  const running = { error: { code: "CONFLICT", class: "KRISHIV_IDEMPOTENCY_IN_PROGRESS", message: "still running" } };
+  const tries: { name: string; key: string | undefined }[] = [];
+  await page.route(`**${WS}/dashboards`, (route) => {
+    if (route.request().method() !== "POST") return route.fallback();
+    const { name, document } = route.request().postDataJSON() as { name: string; document: object };
+    tries.push({ name, key: route.request().headers()["idempotency-key"] });
+    return route.fulfill(
+      tries.length === 1 ? { status: 409, json: running } : { status: 201, json: { ...held(1, document), name } },
+    );
+  });
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New dashboard" });
+  await dialog.getByLabel("Name").fill("Weekly sales");
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  expect(tries).toHaveLength(1);
+  await dialog.getByRole("button", { name: "Create" }).click();
+  await expect(page).toHaveURL(`${SALES_PAGE}?change=1`);
+  expect(tries).toHaveLength(2);
+  expect(tries[1]).toEqual(tries[0]);
+});
+
+test("a run of somebody else's newer version brings that version into the editor", async ({ page }) => {
+  const overrides = editPage();
+  const theirs = DOCUMENT.panels.map((p) => (p.id === "orders" ? { ...p, title: "Paid orders" } : p));
+  const run = `POST ${ONE}:run`;
+  overrides[run] = [
+    { status: 412, json: { error: { code: "stale_version", message: "it changed" } } },
+    { json: { ...(overrides[run] as { json: object }).json, version: 5 } },
+  ];
+  overrides[`GET ${ONE}`] = [{ json: held(3, DOCUMENT) }, { json: held(5, { ...DOCUMENT, panels: theirs }) }];
+  const { stubs } = await open(page, overrides);
+  await expect(handle(page, "Paid orders")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Late orders", exact: true }).getByText("Lindqvist AB")).toBeVisible();
+  await expect(save(page)).toBeDisabled();
+  // Each run names the version it is for: the server refused the first, and nothing of theirs ran unseen.
+  const runs = stubs.sent.filter((s) => s.path === `${ONE}:run`).map((s) => s.request.postDataJSON() as object);
+  expect(runs).toMatchObject([{ version: 3 }, { version: 5 }]);
+});
+
+test("Run on a saved panel runs that panel alone, at the version that is open", async ({ page }) => {
+  const overrides = editPage();
+  const { stubs } = await open(page, overrides);
+  const late = page.getByRole("region", { name: "Late orders", exact: true });
+  await expect(late.getByText("Lindqvist AB")).toBeVisible();
+  const runs = () =>
+    stubs.sent.filter((s) => s.path === `${ONE}:run`).map((s) => s.request.postDataJSON() as Record<string, unknown>);
+  expect(runs()).toHaveLength(1);
+  // The first answer was the open's own.
+  overrides[`POST ${ONE}:run`] = [
+    overrides[`POST ${ONE}:run`] as { json: object },
+    { json: { version: 3, panels: [{ panel: "late", error_class: "KRISHIV_BUSY", error_message: "try again" }] } },
+    { status: 412, json: { error: { code: "stale_version", message: "it changed" } } },
+  ];
+  await handle(page, "Late orders").click();
+  await panel(page).getByRole("button", { name: "Run", exact: true }).click();
+  await expect(late).toContainText("KRISHIV_BUSY");
+  // The others keep the rows they had.
+  await expect(page.getByRole("region", { name: "Orders", exact: true })).toContainText("1,284");
+  expect(runs()).toHaveLength(2);
+  expect(runs()[1]).toMatchObject({ panels: ["late"], version: 3 });
+  // Somebody saved meanwhile, and something is changed here too: nothing of theirs is run or taken.
+  await panel(page).getByLabel("Title").fill("Late ones");
+  await panel(page).getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Late ones", exact: true })).toContainText(
+    "Somebody else saved this dashboard meanwhile.",
+  );
+  expect(runs()).toHaveLength(3);
+});
+
+test("Run after another default period runs the panel with that period", async ({ page }) => {
+  const sql = "SELECT * FROM late WHERE at >= :time_from AND at < :time_to";
+  const parameters = ["time_from", "time_to"].map((name) => ({ name, type: "timestamp" }));
+  const [first] = DOCUMENT.panels;
+  const source = { type: "saved_query", name: "late_orders_by_customer" };
+  const waits = { ...first, id: "late", title: "Who waits", source, viz: { type: "table" } };
+  const { stubs } = await open(page, {
+    ...editPage({ panels: [waits], variables: [] }),
+    [`GET ${WS}/saved-queries/${LATE}`]: {
+      json: { ...held(1, { version: 1, title: "Late", sql, parameters }), id: LATE },
+    },
+  });
+  const statements = () => stubs.sent.filter((s) => s.path === `${WS}/statements` && s.request.method() === "POST");
+  await expect(page.getByRole("region", { name: "Who waits", exact: true }).getByText("Lindqvist AB")).toBeVisible();
+  await settings(page).getByRole("combobox", { name: "Period" }).selectOption("last_24h");
+  await handle(page, "Who waits").click();
+  await panel(page).getByRole("button", { name: "Run", exact: true }).click();
+  await expect.poll(() => statements().length).toBe(1);
+  const sent = statements()[0]?.request.postDataJSON() as { parameters: Record<string, { value: string }> };
+  const at = (name: string) => Date.parse(sent.parameters[name]?.value ?? "");
+  expect(at("time_to") - at("time_from")).toBe(86_400_000);
+});
+
+test("Run after another period does not show the rows of a query that was deleted and made again", async ({ page }) => {
+  const sql = "SELECT * FROM late WHERE at >= :time_from";
+  const parameters = [{ name: "time_from", type: "timestamp" }];
+  const source = { type: "saved_query", name: "late_orders_by_customer" };
+  const waits = { ...DOCUMENT.panels[0], id: "late", title: "Who waits", source, viz: { type: "table" } };
+  const overrides = editPage({ panels: [waits], variables: [] });
+  await open(page, overrides);
+  const shown = page.getByRole("region", { name: "Who waits", exact: true });
+  await expect(shown.getByText("Lindqvist AB")).toBeVisible();
+  const queries = (overrides[`GET ${WS}/saved-queries`] as { json: { items: { id: string }[] } }).json.items;
+  const again = "sqry_01jf0aga1n0000000000000000";
+  overrides[`GET ${WS}/saved-queries`] = {
+    json: { items: queries.map((q) => (q.id === LATE ? { ...q, id: again } : q)) },
+  };
+  overrides[`GET ${WS}/saved-queries/${again}`] = {
+    json: { ...held(1, { version: 1, title: "Late", sql, parameters }), id: again },
+  };
+  const next = { id: "st-slow", compute: "bi", submitted_at: NOW };
+  overrides[`POST ${WS}/statements`] = { json: { ...next, state: "queued" } };
+  overrides[`GET ${WS}/statements/st-slow`] = { json: { ...next, state: "running" } };
+  await settings(page).getByRole("combobox", { name: "Period" }).selectOption("last_24h");
+  await handle(page, "Who waits").click();
+  const asked = page.waitForRequest((r) => r.url().endsWith("/statements/st-slow"));
+  await panel(page).getByRole("button", { name: "Run", exact: true }).click();
+  await asked;
+  await expect(shown.getByText(/^Loading /)).toBeAttached();
+  await expect(shown.getByText("Lindqvist AB")).toHaveCount(0);
 });
 
 test("a filter of listed values is added and taken away", async ({ page }) => {
@@ -299,10 +506,10 @@ test("after staying with unsaved changes, resting the pointer on a link whose pa
 test("the form of a new dashboard does not load: the list stays, and a reload brings the form", async ({ page }) => {
   const chunks = await refuseNewChunks(page);
   await open(page, editPage(), "/w/acme/dashboards");
-  const rows = page.getByRole("region", { name: "List of dashboards" }).locator("tbody tr");
+  const rows = page.getByRole("list", { name: "Dashboards" }).getByRole("listitem");
   await expect(rows).not.toHaveCount(0);
   chunks.failing = true;
-  await page.getByRole("button", { name: "New dashboard" }).click();
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
   await expect(page.getByRole("heading", NOT_LOADED)).toBeInViewport();
   expect(chunks.refused).toBeGreaterThan(0);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("Dashboards");
@@ -310,8 +517,8 @@ test("the form of a new dashboard does not load: the list stays, and a reload br
   chunks.failing = false;
   await page.getByRole("button", { name: "Reload", exact: true }).click();
   await expect(page.getByRole("heading", NOT_LOADED)).toHaveCount(0);
-  await page.getByRole("button", { name: "New dashboard" }).click();
-  await expect(page.getByRole("dialog").getByLabel("Title")).toBeVisible();
+  await page.getByRole("main").getByRole("button", { name: "New", exact: true }).click();
+  await expect(page.getByRole("dialog").getByLabel("Name")).toBeVisible();
 });
 
 test("a phone is sent to the view", async ({ page }) => {

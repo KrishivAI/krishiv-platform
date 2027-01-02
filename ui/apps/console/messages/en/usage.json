@@ -37,6 +37,14 @@
   "percentUsed": "{n} percent used",
   "costLine": "Cost {n}, at today's rates",
   "costHelp": "In the smallest unit of your operator's currency.",
+  "expected": "Expected cost this month: about {amount}",
+  "expectedTopic": "Expected cost",
+  "expectedHow": {
+    "one": "The cost so far, and the cost of the last full day for each day left, at the rates set now.",
+    "other": "The cost so far, and the median daily cost of the last {count} days for each day left, at the rates set now. A day without use counts as 0."
+  },
+  "costsMissing": "The cost and the expected cost are not known, because these sizes have no rate: {sizes}.",
+  "expectedNoRate": "The expected cost is not known, because these sizes have no rate: {sizes}.",
   "ownOnly": "Only your own use",
   "usedBy": "Used by",
   "byPerson": "person",
@@ -60,7 +68,7 @@
   "notMeteredLine": "Not metered, so in no total here: {names}.",
   "reportedLine": "Reported by computes that are not run here, so not checked and in no total: {names}.",
   "coresMissing": "Some core hours are missing, because the cores of these sizes are not known: {sizes}.",
-  "costMissing": "Some cost is missing, because these sizes have no rate: {sizes}.",
+  "costMissing": "The cost is not known, because these sizes have no rate: {sizes}.",
   "truncated": "Only {shown} rows are listed, and not always the largest. The total counts all.",
   "jobHours": "Hours are known by job for these kinds of task only: {kinds}.",
   "jobNoHours": "Hours are not measured by job yet.",
