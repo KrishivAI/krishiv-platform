@@ -1,0 +1,46 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+# Copyright 2026 Krishiv AI
+# What our Python images are made of (python-image.sh), in the format of postgres-packages.txt. `base` is the official
+# Python image they start from, by digest (amd64 and arm64); Python itself is not a Debian package there, the script
+# takes it. Of openssl only the links by which the library finds the root certificates go in. The programs are the ones a
+# shell line of a notebook cell expects; apt, dpkg and perl stay out. A base bump that makes something need another
+# library stops the build with the library's name: add its package.
+base python@sha256:8ecf205d1da0963036b80808e1d91b2a92c6eb305ecf9e663b5b4934e33d0f1f
+base-files
+bash
+ca-certificates usr/share/ca-certificates/*
+coreutils
+dash
+diffutils
+findutils
+gcc-14-base
+grep
+gzip
+libacl1
+libattr1
+libbz2-1.0
+libc-bin
+libc6
+libcap2
+libffi8
+libgcc-s1
+libgmp10
+liblzma5
+libncursesw6
+libpcre2-8-0
+libselinux1
+libsqlite3-0
+libssl3t64
+libstdc++6
+libsystemd0
+libtinfo6
+libuuid1
+libzstd1
+mawk
+ncurses-base
+netbase
+openssl usr/lib/ssl/c*
+sed
+tar
+tzdata
+zlib1g

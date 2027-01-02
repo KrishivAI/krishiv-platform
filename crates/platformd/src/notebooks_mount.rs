@@ -20,6 +20,7 @@ use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Verb as
 use krishiv_platform_access::read::{Read, read_workspace_in};
 use krishiv_platform_api::access::AccessCheck as _;
 use krishiv_platform_api::audited::Recorder;
+use krishiv_platform_api::sandboxes::KEEP_EVERY;
 use krishiv_platform_api::{Caller, new_support_id};
 use krishiv_platform_catalog::names::name_key;
 use krishiv_platform_catalog::volumes::api::FileEntry;
@@ -49,7 +50,45 @@ use krishiv_platform_types::{
 use uuid::Uuid;
 
 use crate::git_mount::OwnCopies;
+use crate::job_container::SandboxSlot;
+use crate::log_text::error_text;
+use crate::sandbox_loop::SandboxSettings;
+use crate::serve::log;
 use crate::volume_access::PublicCheck;
+
+/// `notebooks`, running its kernels in the sandboxes of `slot` where `settings` have an image for them.
+pub(crate) fn with_kernels(
+    notebooks: Notebooks,
+    settings: Option<&SandboxSettings>,
+    slot: &SandboxSlot,
+) -> Notebooks {
+    match settings.and_then(SandboxSettings::kernel_image) {
+        Some(image) => notebooks.with_kernels(Arc::new(slot.clone()), image),
+        None => notebooks,
+    }
+}
+
+/// Looks at the starting kernels often and keeps every live one each [`KEEP_EVERY`], until `stop`.
+pub(crate) async fn keep_kernels(notebooks: Notebooks, stop: impl Future<Output = ()> + Send) {
+    let mut stop = std::pin::pin!(stop);
+    let mut kept: Option<tokio::time::Instant> = None;
+    loop {
+        let all = kept.is_none_or(|at| at.elapsed() >= KEEP_EVERY);
+        if all {
+            kept = Some(tokio::time::Instant::now());
+        }
+        if let Err(e) = notebooks.keep_kernels(all).await {
+            log("notebook_kernels_failed", &error_text(&e));
+        }
+        tokio::select! {
+            () = &mut stop => return,
+            () = tokio::time::sleep(KERNEL_TICK) => {}
+        }
+    }
+}
+
+/// How soon a starting kernel is seen to run.
+const KERNEL_TICK: Duration = Duration::from_secs(2);
 
 /// The notebook routes' state over this process's modules.
 pub(crate) fn notebooks(store: &Store, signer: SignerSlot) -> Notebooks {
@@ -691,6 +730,7 @@ impl TicketMint for SignerMint {
             file,
             person: ticket.person,
             generation: ticket.generation.filter(|_| ticket.right == Right::Edit),
+            run: ticket.right == Right::Run,
         })
     }
 }
@@ -742,6 +782,7 @@ mod tests {
                 file,
                 person: claims.person,
                 generation: None,
+                run: false,
             }
         );
         let refused = |result: Result<Presented, ApiError>| {
@@ -755,7 +796,8 @@ mod tests {
             kernel: Some(Uuid::new_v4()),
             ..claims
         })?;
-        assert_eq!(mint.verify(&kernel, now)?.file, file, "every right reads");
+        let run = mint.verify(&kernel, now)?;
+        assert_eq!((run.file, run.run), (file, true), "every right reads");
         Ok(())
     }
 

@@ -13,15 +13,17 @@ use krishiv_platform_api::{
 };
 use krishiv_platform_ext::storage::checksum::full_sha256_digest;
 use krishiv_platform_store::records::audit::{Object as Audited, RecordTable};
-use krishiv_platform_types::{ApiError, ErrorCode, FileId, PlatformId, VolumeId, WorkspaceId};
+use krishiv_platform_types::{
+    ApiError, ErrorCode, FileId, KernelId, PlatformId, VolumeId, WorkspaceId,
+};
 use uuid::Uuid;
 
 use crate::Notebooks;
-use crate::common::{MAX_SAVE_BYTES, file_field};
+use crate::common::{MAX_SAVE_BYTES, file_field, session_of};
 use crate::seams::{FileFacts, Presented, Save, Upload};
 use crate::shapes::{
-    AuthorizeNotebookFile, CommitNotebookFile, NotebookFileAnswer, NotebookFileCommitted,
-    NotebookFileRead, NotebookFileVerb, NotebookFileWrite, NotebookTicketKeys,
+    AuthorizeNotebookFile, CommitNotebookFile, Kernel, NotebookFileAnswer, NotebookFileCommitted,
+    NotebookFileRead, NotebookFileVerb, NotebookFileWrite, NotebookTicketKeys, StartNotebookKernel,
 };
 
 /// The relay: the data plane's `relay` role over the TLS listener, and, when it runs beside `platformd` as
@@ -103,6 +105,30 @@ pub static FILE_COMMIT: RouteEntry = RouteEntry::internal(
         "The new version.",
         schema::<NotebookFileCommitted>,
     )],
+});
+
+/// A kernel is started for a browser's channels only, which the relay holds: no other program starts one.
+const KERNEL_CALLERS: &[CallerKind] = &[CallerKind::Program {
+    program: Program::Dataplane,
+    role: Some("relay"),
+}];
+
+/// `POST /internal/v1/kernels:start`.
+pub static KERNEL_START: RouteEntry = RouteEntry::internal(
+    Method::Post,
+    "/internal/v1/kernels:start",
+    Listener::ProgramInternal,
+    KERNEL_CALLERS,
+    Object::CheckedByHandler("the notebook session of the ticket's person"),
+    Audit::Action("kernel.start"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "start_notebook_kernel",
+    summary: "Starts the Python kernel of a notebook session for the person whose ticket to run the relay holds, or \
+              answers the one that is live.",
+    request: Some(schema::<StartNotebookKernel>),
+    answers: &[Answer::json(200, "The kernel.", schema::<Kernel>)],
 });
 
 /// How long a URL of a notebook's bytes reads, and a save's handle lives.
@@ -342,6 +368,45 @@ impl Notebooks {
 }
 
 impl Notebooks {
+    async fn start_for_ticket(
+        &self,
+        request: &StartNotebookKernel,
+        recorder: Recorder,
+    ) -> Result<Kernel, HttpError> {
+        let presented = self
+            .mint
+            .verify(&request.ticket, self.clock.now())
+            .map_err(HttpError)?;
+        if !presented.run {
+            return Err(HttpError(ApiError::new(
+                ErrorCode::PermissionDenied,
+                "Starting a kernel needs a ticket to run.",
+            )));
+        }
+        let caller = Caller {
+            org_id: presented.org,
+            principal_id: presented.person,
+        };
+        let session = session_of(&request.session_id).map_err(HttpError)?;
+        let recorder = recorder.by(caller);
+        let workspace = presented.workspace;
+        match self
+            .start_kernel(&caller, workspace, session, presented.file, &recorder)
+            .await
+        {
+            Ok(kernel) => Ok(kernel),
+            Err(error) => Err(self
+                .failed(
+                    (&caller, workspace),
+                    &recorder,
+                    &KERNEL_START,
+                    (KernelId::KIND.name, None),
+                    error,
+                )
+                .await),
+        }
+    }
+
     /// Frees the take over's last save that `handle` took.
     async fn give_back(
         &self,
@@ -403,7 +468,7 @@ fn not_editing() -> ApiError {
 /// The entries [`mount`] mounts.
 #[must_use]
 pub fn entries() -> Vec<&'static RouteEntry> {
-    vec![&TICKET_KEYS, &FILE_AUTHORIZE, &FILE_COMMIT]
+    vec![&TICKET_KEYS, &FILE_AUTHORIZE, &FILE_COMMIT, &KERNEL_START]
 }
 
 /// Mounts [`entries`].
@@ -429,6 +494,13 @@ where
                 .await
                 .map(ApiJson)
                 .map_err(HttpError)
+        },
+    )?;
+    let n = notebooks.clone();
+    let router = router.mount(
+        &KERNEL_START,
+        move |recorder: Recorder, ApiJson(body): ApiJson<StartNotebookKernel>| async move {
+            n.start_for_ticket(&body, recorder).await.map(ApiJson)
         },
     )?;
     let n = notebooks.clone();

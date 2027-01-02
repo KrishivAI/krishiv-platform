@@ -602,6 +602,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("job.resume", &["resume_job"]),
     action("job.run", &["run_job"]),
     changing("job.update", &["update_job"], JOB),
+    action("kernel.start", &["start_notebook_kernel"]),
     action("kernel.stop", &["stop_kernel"]),
     changing("legal_hold.create", &[], HOLD_REASON),
     changing("legal_hold.lift", &[], STATE),

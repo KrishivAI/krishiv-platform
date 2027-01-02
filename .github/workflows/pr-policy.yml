@@ -69,6 +69,8 @@ jobs:
         run: deploy/images/program-image-test.sh
       - name: postgres image cases
         run: deploy/images/postgres-image-cases.sh
+      - name: python image cases
+        run: deploy/images/python-image-cases.sh
       - name: sample bundle check cases
         run: deploy/samples/check-test.sh
       - name: mutation memory guard cases

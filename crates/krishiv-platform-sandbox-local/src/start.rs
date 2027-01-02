@@ -13,6 +13,7 @@
 
 use std::fs::OpenOptions;
 use std::io;
+use std::net::{Ipv4Addr, TcpListener};
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
@@ -20,7 +21,7 @@ use std::process::{Child, Command};
 use std::time::Duration;
 
 use krishiv_platform_backend_common::{cgroup, cgroup::Cgroups, files, procfs};
-use krishiv_platform_sandbox_backend::{Egress, SandboxError, SandboxSpec};
+use krishiv_platform_sandbox_backend::{Egress, Profile, SandboxError, SandboxSpec};
 use krishiv_platform_types::PlatformId as _;
 use krishiv_sandbox_protocol::{
     AgentConfig, Endpoint, Landlock, SandboxCommand, SandboxLimits, Sensitive,
@@ -91,10 +92,11 @@ impl Inner {
         for dir in [place.home(), place.identity(), place.tmp(), place.logs()] {
             make_dir(&dir)?;
         }
-        if spec.command.is_some() {
+        if spec.profile == Profile::Task {
             make_dir(&place.values())?;
         }
-        let config = self.agent_config(place, spec);
+        let port = spec.has_server().then(free_port).transpose()?;
+        let config = self.agent_config(place, spec, port);
         config
             .check()
             .map_err(|e| invalid(format!("the sandbox cannot be started: {e}")))?;
@@ -264,8 +266,8 @@ impl Inner {
         Err(problem)
     }
 
-    /// What the agent is told.
-    fn agent_config(&self, place: &Place, spec: &SandboxSpec) -> AgentConfig {
+    /// What the agent is told. `port` is the one of the spec's server.
+    fn agent_config(&self, place: &Place, spec: &SandboxSpec, port: Option<u16>) -> AgentConfig {
         let mut env = spec.env.clone();
         // `/tmp` is closed to the sandbox: it belongs to everybody on this machine.
         env.entry("TMPDIR".to_owned())
@@ -276,7 +278,7 @@ impl Inner {
         read.extend(self.config.runtimes.iter().cloned());
         read.retain(|path| path.exists());
         let mut write = vec![place.home(), place.tmp()];
-        if spec.command.is_some() {
+        if spec.profile == Profile::Task {
             write.push(place.values());
         }
         AgentConfig {
@@ -289,11 +291,12 @@ impl Inner {
             },
             identity_dir: place.identity(),
             home: place.home(),
-            values_file: spec.command.as_ref().map(|_| place.values().join("values")),
+            values_file: (spec.profile == Profile::Task).then(|| place.values().join("values")),
             user: None,
             command: spec.command.clone().map(|argv| SandboxCommand {
                 argv,
-                is_work: true,
+                is_work: port.is_none(),
+                port,
             }),
             env,
             deadline_ms: spec.hard_limit_at.as_millisecond(),
@@ -314,6 +317,15 @@ impl Inner {
             start_mark: None,
         }
     }
+}
+
+/// A loopback port nobody has now. Every sandbox here shares this machine's ports: another program may take it before
+/// the server does, and can open the server's port. That is one of the reasons why this backend separates nobody.
+fn free_port() -> Result<u16, SandboxError> {
+    TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+        .and_then(|listener| listener.local_addr())
+        .map(|address| address.port())
+        .map_err(|e| unavailable(format!("no port for the sandbox's server: {e}")))
 }
 
 fn make_dir(path: &Path) -> Result<(), SandboxError> {

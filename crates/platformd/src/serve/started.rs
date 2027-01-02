@@ -18,6 +18,7 @@ use krishiv_platform_identity::compute_token::SignerSlot as TokenSignerSlot;
 use krishiv_platform_identity::verifier::PlatformKeys;
 use krishiv_platform_jobs::logs::RunLogs;
 use krishiv_platform_mcp::spool::Spool;
+use krishiv_platform_notebooks::Notebooks;
 use krishiv_platform_records::serve::IngestService;
 use krishiv_platform_store::Store;
 use krishiv_platform_store::queue::housekeeping::Work;
@@ -78,6 +79,8 @@ pub struct Started {
     pub(super) sandbox_manager: Option<Setup>,
     /// Where the started sandbox manager is put, for the job loops.
     pub(super) sandbox_slot: SandboxSlot,
+    /// The notebooks, whose kernels `run` keeps.
+    pub(super) notebooks: Notebooks,
     /// The compute loop's part of `[admission]`.
     pub(super) admission: Admission,
     /// The size list, with the rates: what the compute loop sizes members by.

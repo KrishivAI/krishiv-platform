@@ -197,6 +197,7 @@ impl Sandbox {
             c.command = Some(SandboxCommand {
                 argv: sh(script),
                 is_work: true,
+                port: None,
             });
         });
         let mut control = sandbox.first_control();
@@ -217,6 +218,7 @@ impl Sandbox {
             c.command = Some(SandboxCommand {
                 argv: sh(script),
                 is_work: true,
+                port: None,
             });
         });
         let mut control = sandbox.first_control();

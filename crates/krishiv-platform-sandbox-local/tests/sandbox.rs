@@ -327,6 +327,53 @@ async fn a_port_needs_a_network() -> Result {
     result
 }
 
+/// A session's command is a server: it gets a port nobody has, and leaves no values.
+#[tokio::test]
+async fn a_session_runs_its_server() -> Result {
+    let local = Local::new(None)?;
+    let backend = local.backend()?;
+    let program = r#"
+import os, socket, time
+server = socket.create_server(("127.0.0.1", int(os.environ["PORT"])))
+with open("part", "w") as f:
+    f.write(os.environ["PORT"])
+os.rename("part", "port")
+time.sleep(600)
+"#;
+    let open = SandboxSpec {
+        command: Some(["python3", "-c", program].map(str::to_owned).to_vec()),
+        egress: Egress::OpenMinus(vec![IpRange {
+            network: Ipv4Addr::new(10, 0, 0, 0).into(),
+            prefix: 8,
+        }]),
+        ..local.spec()
+    };
+    let other = SandboxSpec {
+        id: SandboxId::from_uuid(fresh()),
+        ..open.clone()
+    };
+    let result = async {
+        let mut ports = Vec::new();
+        for spec in [&open, &other] {
+            let r = backend.create(spec).await?;
+            suite::claim(&local, &r.channel, spec).await?;
+            let file = local.dir(spec.id).join("home/port");
+            assert!(wait(|| file.exists()), "the server does not listen");
+            let port: u16 = fs::read_to_string(file)?.parse()?;
+            tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port)).await?;
+            assert!(!local.dir(spec.id).join("values").exists());
+            ports.push(port);
+        }
+        ports.dedup();
+        assert_eq!(ports.len(), 2);
+        Ok(())
+    };
+    let result: Result = result.await;
+    backend.destroy_id(open.id).await?;
+    backend.destroy_id(other.id).await?;
+    result
+}
+
 /// What a `platformd` that was killed while it made a sandbox left behind is gone when the next one starts. What is
 /// not a sandbox's directory stays.
 #[test]

@@ -9,7 +9,9 @@ use axum::Extension;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::access::HoldsCheck;
 use krishiv_platform_api::audited::{Attempt, Changed, Recorder};
+use krishiv_platform_api::sandboxes::SandboxService;
 use krishiv_platform_api::{Caller, HttpError, RouteEntry, not_a_workspace_id, store_error};
+use krishiv_platform_sandbox_backend::Image;
 use krishiv_platform_store::records::audit::{
     self, AuditRecord, Object, Outcome, Party, PrincipalKind, RecordTable,
 };
@@ -21,6 +23,7 @@ use krishiv_platform_types::{
 };
 use uuid::Uuid;
 
+use crate::run::Runtime;
 use crate::seams::{Computes, Contents, FileFacts, Files, GitCopies, NoContents, TicketMint};
 use crate::shapes::NotebookPerson;
 
@@ -52,6 +55,7 @@ pub struct Notebooks {
     pub(crate) contents: Arc<dyn Contents>,
     pub(crate) mint: Arc<dyn TicketMint>,
     pub(crate) clock: Arc<dyn Clock>,
+    pub(crate) runtime: Option<Runtime>,
 }
 
 impl fmt::Debug for Notebooks {
@@ -84,6 +88,7 @@ impl Notebooks {
             contents: Arc::new(NoContents),
             mint,
             clock,
+            runtime: None,
         }
     }
 
@@ -91,6 +96,13 @@ impl Notebooks {
     #[must_use]
     pub fn with_contents(mut self, contents: Arc<dyn Contents>) -> Self {
         self.contents = contents;
+        self
+    }
+
+    /// The same module, running Python kernels in `sandboxes` from `image`; without it no kernel starts.
+    #[must_use]
+    pub fn with_kernels(mut self, sandboxes: Arc<dyn SandboxService>, image: Image) -> Self {
+        self.runtime = Some(Runtime { sandboxes, image });
         self
     }
 

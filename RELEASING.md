@@ -144,8 +144,8 @@ calls the same workflow, so while it fails on `main`, every tag fails too, befor
 ## The release's images
 
 The compose form names three images, every one by digest (`cargo xtask install-bundle` refuses a tag). The release
-also builds six it does not name, compute, the egress proxy, the sandbox probe, the dataplane, the collector and the
-router:
+also builds seven it does not name, compute, the egress proxy, the sandbox probe, the dataplane, the collector, the
+router and the notebook kernel:
 
 - **platformd** `ghcr.io/krishivai/platformd`: `release.yml`'s `images` job assembles it with crane from the two
   release archives' `platformd` and `krishiv-logwriter` (`deploy/images/platformd-image.sh`: distroless `cc-debian12` at the engine image's
@@ -159,8 +159,8 @@ router:
   attestation beside it. A new GHCR package is private: the owner makes it public after publishing the draft. The
   tags are pushed before the scans and `sign`, so a tag run that fails after `images` leaves unsigned images under
   the version tags (in the private package; compose.yml names digests, never tags): delete them, or let the rerun
-  of the tag replace them. The same holds for the compute, egress-proxy, sandbox-probe, dataplane, collector
-  and router images below, each in its own package: delete their version tags too.
+  of the tag replace them. The same holds for the compute, egress-proxy, sandbox-probe, dataplane, collector,
+  router and kernel images below, each in its own package: delete their version tags too.
 - **the engine** `ghcr.io/krishivai/krishiv`, not named by compose.yml: the engine release in `engine-version.toml`,
   resolved to its digest and accepted only with the attestation the engine's `publish-docker.yml` pushed for that tag.
   The release does not change or retag it.
@@ -200,6 +200,14 @@ router:
 - **router** `ghcr.io/krishivai/router`, not named by compose.yml: the two release archives' `krishiv-router` on the
   same base (`deploy/images/program-image.sh router`), at `/usr/local/bin/krishiv-router`. Scanned, signed and attested
   as platformd's is (a new, private GHCR package, made public by the owner with platformd's).
+- **kernel** `ghcr.io/krishivai/kernel`, not named by compose.yml: what a notebook's Python session runs in
+  (`deploy/images/python-image.sh kernel`): the official Python image cut down to the packages of
+  `deploy/images/python-packages.txt`, with the updates of `python-fixes.txt` when its base lacks any; the wheels of two
+  lock files (`deploy/kernel-bridge`, `deploy/images/python/kernel`), checked against their hashes; and the two release
+  archives' `krishiv-sandboxd` and `krishiv-sandbox-files` in `/opt/krishiv`. A Python package or version whose licence
+  is not in `deploy/images/python-licences.txt` stops the build: read its licence text, then add the line.
+  `python-image-test.sh` runs cells in it, in `sandbox-docker.yml` also under gVisor. Scanned, signed and attested as
+  platformd's is (a new, private GHCR package, made public by the owner with platformd's).
 - **postgres**: our own image, `ghcr.io/krishivai/postgres:<postgres version>-<version>`, amd64 and arm64
   (`deploy/images/postgres-image.sh`): the official image cut down to the packages of
   `deploy/images/postgres-packages.txt`, with the updates of `postgres-fixes.txt` when its base lacks any. The server's
@@ -216,7 +224,7 @@ https://github.com/KrishivAI/krishiv-platform/.github/workflows/release.yml@refs
 digest).
 
 **Image scans.** The `images` job scans the images we build (platformd, compute, egress proxy, sandbox probe, dataplane,
-collector, router, postgres) strictly, for amd64 and arm64: any
+collector, router, postgres, kernel) strictly, for amd64 and arm64: any
 HIGH or CRITICAL with a fix fails, and there is no exception list. The third-party images the compose form only
 references (`deploy/images/third-party.toml`: minio) are scanned for both architectures too. The release
 fails on a HIGH or CRITICAL finding that the newer image of the tag the pin follows (`<name>_track`) no longer has

@@ -342,6 +342,8 @@ pub struct Presented {
     pub person: Uuid,
     /// The editing row's generation, on an `edit` ticket: what makes it a ticket to save.
     pub generation: Option<i64>,
+    /// A ticket to run code: what may start a kernel.
+    pub run: bool,
 }
 
 /// Signs and checks tickets.

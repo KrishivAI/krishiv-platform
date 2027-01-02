@@ -33,7 +33,7 @@ use crate::deadline::{Deadline, now_ms};
 use crate::listen::{Access, Caller, Connection, Listener};
 use crate::processes::{self, Registry, Running};
 use crate::record::Record;
-use crate::{control, data, enter, files, note, trust};
+use crate::{control, data, enter, files, note, server, trust};
 
 /// How long a new connection has to send its first frame.
 pub(crate) const FIRST_FRAME: Duration = Duration::from_secs(10);
@@ -47,6 +47,8 @@ const LINGER: Duration = Duration::from_secs(2);
 const OPENING: usize = 64;
 /// Operations of the data channel at the same time, at most.
 const OPERATIONS: usize = 64;
+/// Connections to the sandbox's server at the same time, at most. They do not take the places of the operations.
+const CONNECTIONS: usize = 64;
 /// What the user code has when the agent itself is told to end with `SIGTERM`.
 const TERM_GRACE: Duration = Duration::from_secs(5);
 /// How long a stop waits for the command's end to be recorded once everything is dead.
@@ -63,6 +65,8 @@ const TRUST_VARIABLES: [&str; 4] = [
     "GRPC_DEFAULT_SSL_ROOTS_FILE_PATH",
 ];
 const VALUES_VARIABLE: &str = "KRISHIV_TASK_VALUES_FILE";
+/// Where the sandbox's server finds its port.
+const PORT_VARIABLE: &str = "PORT";
 const PATH: &str = "/usr/local/bin:/usr/bin:/bin";
 
 /// Runs the agent until a stop. Returns the exit code.
@@ -217,6 +221,8 @@ enum Phase {
 struct State {
     phase: Phase,
     operations: u32,
+    /// What the sandbox's server said last.
+    server_busy: bool,
     last_activity_ms: Option<i64>,
     /// Set by a stop: when what still runs is killed.
     stop_by: Option<Instant>,
@@ -247,6 +253,7 @@ pub(crate) struct Agent {
     /// What [`Self::values`] answers once the command has ended.
     values: Mutex<Option<Result<Vec<u8>, Refusal>>>,
     operations: Arc<Semaphore>,
+    connections: Arc<Semaphore>,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -272,6 +279,7 @@ impl Agent {
             state: watch::Sender::new(State {
                 phase: Phase::Waiting,
                 operations: 0,
+                server_busy: false,
                 last_activity_ms: None,
                 stop_by: None,
             }),
@@ -280,6 +288,7 @@ impl Agent {
             endpoints: Mutex::default(),
             values: Mutex::default(),
             operations: Arc::new(Semaphore::new(OPERATIONS)),
+            connections: Arc::new(Semaphore::new(CONNECTIONS)),
         }
     }
 
@@ -336,8 +345,8 @@ impl Agent {
         self.deadline.set(at_ms);
     }
 
-    /// `busy` is what keeps an idle sandbox from being stopped: a command or a file operation runs, or the sandbox's
-    /// own command is its work (a task, and not a server that waits for requests).
+    /// `busy` is what keeps an idle sandbox from being stopped: a command or a file operation runs, the sandbox's own
+    /// command is its work (a task, and not a server that waits for requests), or its server says that it works.
     pub(crate) fn status(&self) -> Status {
         let state = *self.state.borrow();
         let works = self.config.command.as_ref().is_some_and(|c| c.is_work);
@@ -350,7 +359,8 @@ impl Agent {
             state: user,
             end,
             ended_at_ms,
-            busy: state.operations > 0 || (works && state.phase == Phase::Ready),
+            busy: state.operations > 0
+                || (state.phase == Phase::Ready && (works || state.server_busy)),
             last_activity_ms: state.last_activity_ms,
         }
     }
@@ -394,12 +404,23 @@ impl Agent {
         let mut process = self.user_command(&command.argv, &BTreeMap::new(), None)?;
         // Its output is the agent's: the launcher's log takes both.
         process.stdin(Stdio::null());
+        let mut reports = None;
+        if let Some(port) = command.port {
+            let (reading, writing) = std::io::pipe()
+                .map_err(|e| refusal(RefusalCode::Internal, format!("a pipe: {e}")))?;
+            reports = Some(data::receiver(Some(reading.into()))?);
+            process.stdin(writing);
+            process.env(variable(PORT_VARIABLE), port.to_string());
+        }
         let before = self.memory_kills();
         let (_, running) = self.spawn(&mut process)?;
         self.state.send_modify(|s| {
             s.phase = Phase::Ready;
             s.last_activity_ms = Some(now_ms());
         });
+        if let Some(reports) = reports {
+            tokio::spawn(server::reports(Arc::clone(self), reports));
+        }
         let agent = Arc::clone(self);
         tokio::spawn(async move { agent.watch(running, before).await });
         Ok(())
@@ -517,6 +538,43 @@ impl Agent {
             agent: Arc::clone(self),
             _permit: permit,
         })
+    }
+
+    /// The port of the sandbox's server, and a place for one connection to it, given back when it is dropped. Neither
+    /// work nor activity: see [`crate::server`].
+    pub(crate) fn server(&self) -> Result<(u16, OwnedSemaphorePermit), Refusal> {
+        self.not_stopping()?;
+        let port = self.config.command.as_ref().and_then(|c| c.port);
+        let Some(port) = port else {
+            return Err(refusal(RefusalCode::NotFound, "this sandbox has no server"));
+        };
+        match self.state.borrow().phase {
+            Phase::Waiting => Err(refusal(
+                RefusalCode::NotReady,
+                "the sandbox has no identity yet",
+            )),
+            Phase::Ended { .. } => Err(refusal(RefusalCode::NotFound, "the server has ended")),
+            Phase::Ready => Arc::clone(&self.connections)
+                .try_acquire_owned()
+                .map(|place| (port, place))
+                .map_err(|_| refusal(RefusalCode::NotReady, "too many connections at once")),
+        }
+    }
+
+    /// The sandbox's server says whether it works.
+    pub(crate) fn reported(&self, busy: bool) {
+        self.state.send_modify(|s| {
+            s.server_busy = busy;
+            s.last_activity_ms = Some(now_ms());
+        });
+    }
+
+    /// The sandbox's server can say nothing any more: it is not taken as working. One that had said so worked until
+    /// now.
+    pub(crate) fn reports_no_more(&self) {
+        if self.state.borrow().server_busy {
+            self.reported(false);
+        }
     }
 
     /// A command as the user code runs: its limits, its variables, its folder. The variables for the trust file and,

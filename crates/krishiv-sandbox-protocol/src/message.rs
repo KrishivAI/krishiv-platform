@@ -255,6 +255,12 @@ impl From<WireEnd> for End {
     }
 }
 
+/// What a sandbox's server writes to its standard input when it starts to work. See
+/// [`SandboxCommand::port`](crate::SandboxCommand::port).
+pub const SERVER_BUSY: u8 = b'1';
+/// What it writes there when it has nothing to do any more.
+pub const SERVER_IDLE: u8 = b'0';
+
 /// The agent's report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
@@ -266,7 +272,8 @@ pub struct Status {
     /// When it ended, in milliseconds since 1970-01-01 UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at_ms: Option<i64>,
-    /// Whether the user code says it is working: a busy sandbox is never idle.
+    /// Whether the user code is working: a command that is the work runs, an operation of the data channel does, or the
+    /// sandbox's server says so. A busy sandbox is never idle. An open [`DataRequest::Connect`] alone is not work.
     pub busy: bool,
     /// When the user code last did something, in milliseconds since 1970-01-01 UTC.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -520,12 +527,19 @@ frames! {
         List(ListFiles) = 0x44,
     }
     bytes {
-        /// Input of the command, or the next bytes of the file.
+        /// Input of the command, the next bytes of the file, or the next bytes for the server.
         Chunk = 0x45,
     }
     empty {
         /// No more input.
         End = 0x46,
+        /// Connect to the sandbox's server ([`SandboxCommand::port`](crate::SandboxCommand::port)). It names no port: no
+        /// other can be reached. Answered with [`DataReply::Connected`]; then bytes go both ways in `Chunk` frames until
+        /// the server closes its side, which is [`DataReply::Done`]. [`DataRequest::End`] closes the caller's side only.
+        ///
+        /// Refused with [`RefusalCode::NotReady`] while the server does not listen yet, and with
+        /// [`RefusalCode::NotFound`] in a sandbox that has none or whose server has ended.
+        Connect = 0x47,
     }
 }
 
@@ -547,11 +561,13 @@ frames! {
         Stdout = 0x64,
         /// Standard error of the command.
         Stderr = 0x65,
-        /// The next bytes of the file.
+        /// The next bytes of the file, or from the server.
         Chunk = 0x66,
     }
     empty {
-        /// The file is stored, or all of it or of the list was sent. The operation is over.
+        /// The file is stored, all of it or of the list was sent, or the server sends no more. The operation is over.
         Done = 0x67,
+        /// The connection to the server is open.
+        Connected = 0x68,
     }
 }

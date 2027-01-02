@@ -22,6 +22,9 @@ use crate::sandbox_loop::SINGLE_PERSON;
 use crate::sandbox_wall::extra_ports;
 use crate::serve::ServeError;
 
+/// The image Python notebook kernels run in; unset: `docker` sandboxes run no kernel.
+pub const KERNEL_IMAGE: &str = "KRISHIV_NOTEBOOKS_KERNEL_IMAGE";
+
 /// The socket of the Docker Engine. Setting it turns `docker` sandboxes on.
 pub const DOCKER_SOCKET: &str = "KRISHIV_SANDBOXES_DOCKER_SOCKET";
 /// The path of `krishiv-sandboxd` in the sandbox images (required with the socket).
@@ -55,6 +58,8 @@ pub struct DockerSandboxSettings {
     pub helper: PathBuf,
     /// The image for a workspace that has set none.
     pub image: Option<PinnedImage>,
+    /// The image of the Python notebook kernels ([`KERNEL_IMAGE`]).
+    pub kernel_image: Option<PinnedImage>,
     /// The image gVisor and the wall are checked with.
     pub probe_image: PinnedImage,
     /// The egress proxy.
@@ -97,6 +102,9 @@ impl DockerSandboxSettings {
             helper: required(DOCKER_HELPER)?.into(),
             image: set(DOCKER_IMAGE)
                 .map(|text| image(DOCKER_IMAGE, &text))
+                .transpose()?,
+            kernel_image: set(KERNEL_IMAGE)
+                .map(|text| image(KERNEL_IMAGE, &text))
                 .transpose()?,
             probe_image: pinned(DOCKER_PROBE_IMAGE)?,
             proxy: EgressProxy {

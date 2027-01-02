@@ -6,7 +6,7 @@
 #            Syft SBOM of the source tree. It refuses a commit that is not on main.
 #   images   the container images, pushed to GHCR: the engine's image, resolved by digest and accepted only with the
 #            engine's own provenance; compute (that image with the base's Debian security updates); platformd and the
-#            program images from the release archives; postgres. Then Trivy on all of them.
+#            program images from the release archives; postgres; the notebook kernel. Then Trivy on all of them.
 #   render   compose.yml and install.sh, with every image by digest.
 #   scans    security-scans.yml with `require: true`: every target present, every job run and green. `live` installs
 #            this release's bundle, runs a query on its default compute and scans it. Nothing is signed before it passes.
@@ -152,7 +152,8 @@ jobs:
     # resolved to its digest and accepted only with the engine's own GHCR provenance, with the base's Debian security
     # updates laid over it (deploy/images/compute-image.sh; `sign` signs and attests it). The token's `packages: write`
     # pushes `ghcr.io/krishivai/platformd:<version>` and `ghcr.io/krishivai/compute:<version>` (and `-amd64`, `-arm64`),
-    # and our postgres (deploy/images/postgres-image.sh) as `ghcr.io/krishivai/postgres:<postgres version>-<version>`,
+    # our postgres (deploy/images/postgres-image.sh) as `ghcr.io/krishivai/postgres:<postgres version>-<version>` and the
+    # notebook kernel (deploy/images/python-image.sh) as `ghcr.io/krishivai/kernel:<version>`,
     # when the draft is made: a new GHCR package stays private until the owner makes it public, after publishing the
     # release. No OIDC token here.
     needs: build
@@ -173,6 +174,7 @@ jobs:
       COLLECTOR_REPO: ghcr.io/krishivai/collector
       ROUTER_REPO: ghcr.io/krishivai/router
       POSTGRES_REPO: ghcr.io/krishivai/postgres
+      KERNEL_REPO: ghcr.io/krishivai/kernel
       ENGINE_IMAGE_REPO: ghcr.io/krishivai/krishiv
       ENGINE_REPO: KrishivAI/krishiv-engine
     outputs:
@@ -184,6 +186,7 @@ jobs:
       collector: ${{ steps.collector.outputs.image }}
       router: ${{ steps.router.outputs.image }}
       postgres: ${{ steps.postgres.outputs.image }}
+      kernel: ${{ steps.kernel.outputs.image }}
       engine: ${{ steps.engine.outputs.version }}
       engine_image: ${{ steps.engine.outputs.image }}
       known_issues: ${{ steps.third-party.outputs.known }}
@@ -329,9 +332,20 @@ jobs:
           image=$(SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" .github/scripts/postgres-push.sh \
             "$RUNNER_TEMP/postgres" "$POSTGRES_REPO" "${TAG#v}" "$GITHUB_SHA")
           echo "image=$image" >> "$GITHUB_OUTPUT"
+      - id: kernel
+        name: the notebook kernel image (linux/amd64 and linux/arm64)
+        # The official Python image cut down, the kernel and its bridge from their lock files, and each archive's sandbox
+        # agent (deploy/images/python-image.sh); the pushed digest is compared with the one built. compose.yml does not
+        # name it.
+        run: |
+          UV="$(.github/scripts/ci-tool.sh uv)"
+          export UV
+          image=$(SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)" .github/scripts/python-push.sh \
+            "$RUNNER_TEMP/kernel" kernel "$KERNEL_REPO" "${TAG#v}" "$GITHUB_SHA" "$RUNNER_TEMP/bin")
+          echo "image=$image" >> "$GITHUB_OUTPUT"
       - name: Trivy on the images we build
         # platformd, the compute image, the egress proxy, the sandbox probe, the dataplane, the collector, the
-        # router and postgres, by digest (platform 0.1 R8): HIGH and CRITICAL with a fix fail, as in
+        # router, postgres and the notebook kernel, by digest (platform 0.1 R8): HIGH and CRITICAL with a fix fail, as in
         # security-scans.yml; there is no exception list. Registry auth comes from DOCKER_CONFIG above. Both
         # architectures: Trivy reads the other architecture's image without running it.
         env:
@@ -343,13 +357,14 @@ jobs:
           COLLECTOR: ${{ steps.collector.outputs.image }}
           ROUTER: ${{ steps.router.outputs.image }}
           POSTGRES: ${{ steps.postgres.outputs.image }}
+          KERNEL: ${{ steps.kernel.outputs.image }}
           TRIVY_CACHE_DIR: ${{ runner.temp }}/trivy
           TRIVY_SEVERITY: HIGH,CRITICAL
           TRIVY_IGNORE_UNFIXED: "true"
           TRIVY_EXIT_CODE: "1"
         run: |
           trivy="$(.github/scripts/ci-tool.sh trivy)"
-          for image in "$PLATFORMD" "$COMPUTE" "$EGRESS" "$PROBE" "$DATAPLANE" "$COLLECTOR" "$ROUTER" "$POSTGRES"; do
+          for image in "$PLATFORMD" "$COMPUTE" "$EGRESS" "$PROBE" "$DATAPLANE" "$COLLECTOR" "$ROUTER" "$POSTGRES" "$KERNEL"; do
             for arch in amd64 arm64; do
               "$trivy" image --platform "linux/$arch" --scanners vuln,secret "$image"
             done
@@ -442,8 +457,8 @@ jobs:
 
   sign:
     # The OIDC token lives only here: no cargo, no build scripts, no repository code but the pinned ci-tool.sh.
-    # It also signs and attests the platformd, compute, egress proxy, sandbox probe, dataplane, collector, router and
-    # postgres images (`packages: write` to push both beside each in GHCR);
+    # It also signs and attests the platformd, compute, egress proxy, sandbox probe, dataplane, collector, router,
+    # postgres and notebook kernel images (`packages: write` to push both beside each in GHCR);
     # the engine image the compute image is made from keeps the engine release's own attestation.
     needs: [build, images, render, scans]
     runs-on: ubuntu-latest
@@ -474,6 +489,8 @@ jobs:
       ROUTER_REPO: ghcr.io/krishivai/router
       POSTGRES: ${{ needs.images.outputs.postgres }}
       POSTGRES_REPO: ghcr.io/krishivai/postgres
+      KERNEL: ${{ needs.images.outputs.kernel }}
+      KERNEL_REPO: ghcr.io/krishivai/kernel
     steps:
       - name: Harden the runner (audit egress)
         # The agent runs on GitHub-hosted runners only.
@@ -526,7 +543,7 @@ jobs:
         run: |
           cosign="$(.github/scripts/ci-tool.sh cosign)"
           for f in dist/*; do "$cosign" sign-blob --yes --bundle "$f.sigstore.json" "$f" > /dev/null; done
-      - name: the platformd, compute, egress proxy, sandbox probe, dataplane, collector, router and postgres images' signatures
+      - name: the platformd, compute, egress proxy, sandbox probe, dataplane, collector, router, postgres and kernel images' signatures
         # The registry credential in the job's temp folder (emptied after). attest-build-provenance below reads only
         # $HOME/.docker/config.json (never DOCKER_CONFIG), so the credential goes in $RUNNER_TEMP/attest-home/.docker and
         # the image attest steps run with HOME=$RUNNER_TEMP/attest-home: it never lands in the runner user's home.
@@ -539,6 +556,7 @@ jobs:
           case "$COLLECTOR" in "$COLLECTOR_REPO"@sha256:*) ;; *) echo "::error::images gave '$COLLECTOR'"; exit 1 ;; esac
           case "$ROUTER" in "$ROUTER_REPO"@sha256:*) ;; *) echo "::error::images gave '$ROUTER'"; exit 1 ;; esac
           case "$POSTGRES" in "$POSTGRES_REPO"@sha256:*) ;; *) echo "::error::images gave '$POSTGRES'"; exit 1 ;; esac
+          case "$KERNEL" in "$KERNEL_REPO"@sha256:*) ;; *) echo "::error::images gave '$KERNEL'"; exit 1 ;; esac
           echo "DOCKER_CONFIG=$RUNNER_TEMP/attest-home/.docker" >> "$GITHUB_ENV"
           export DOCKER_CONFIG="$RUNNER_TEMP/attest-home/.docker"
           cosign="$(.github/scripts/ci-tool.sh cosign)"
@@ -551,6 +569,7 @@ jobs:
           "$cosign" sign --yes "$COLLECTOR" > /dev/null
           "$cosign" sign --yes "$ROUTER" > /dev/null
           "$cosign" sign --yes "$POSTGRES" > /dev/null
+          "$cosign" sign --yes "$KERNEL" > /dev/null
           echo "PLATFORMD_DIGEST=${PLATFORMD#*@}" >> "$GITHUB_ENV"
           echo "COMPUTE_DIGEST=${COMPUTE#*@}" >> "$GITHUB_ENV"
           echo "EGRESS_DIGEST=${EGRESS#*@}" >> "$GITHUB_ENV"
@@ -559,6 +578,7 @@ jobs:
           echo "COLLECTOR_DIGEST=${COLLECTOR#*@}" >> "$GITHUB_ENV"
           echo "ROUTER_DIGEST=${ROUTER#*@}" >> "$GITHUB_ENV"
           echo "POSTGRES_DIGEST=${POSTGRES#*@}" >> "$GITHUB_ENV"
+          echo "KERNEL_DIGEST=${KERNEL#*@}" >> "$GITHUB_ENV"
       - name: build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -627,6 +647,14 @@ jobs:
           push-to-registry: true
         env:
           HOME: ${{ runner.temp }}/attest-home
+      - name: the notebook kernel image's build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.KERNEL_REPO }}
+          subject-digest: ${{ env.KERNEL_DIGEST }}
+          push-to-registry: true
+        env:
+          HOME: ${{ runner.temp }}/attest-home
       - name: SHA-256 of every file uploaded (the job output the next jobs check)
         id: digests
         run: |
@@ -658,6 +686,7 @@ jobs:
       COLLECTOR: ${{ needs.images.outputs.collector }}
       ROUTER: ${{ needs.images.outputs.router }}
       POSTGRES: ${{ needs.images.outputs.postgres }}
+      KERNEL: ${{ needs.images.outputs.kernel }}
       ENGINE: ${{ needs.images.outputs.engine }}
       ENGINE_IMAGE: ${{ needs.images.outputs.engine_image }}
       KNOWN_ISSUES: ${{ needs.images.outputs.known_issues }}
@@ -688,6 +717,7 @@ jobs:
           notes="$RUNNER_TEMP/notes.md"
           echo "Draft of $TAG: files, SBOMs (SPDX JSON), cosign bundles (*.sigstore.json) and SHA256SUMS. Verify a file with: cosign verify-blob --bundle <file>.sigstore.json --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com <file>; or gh attestation verify <file> -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG. Images (compose.yml names them by digest): platformd $PLATFORMD, verify with: cosign verify $PLATFORMD --certificate-identity https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$TAG --certificate-oidc-issuer https://token.actions.githubusercontent.com; or gh attestation verify oci://$PLATFORMD -R $REPO --signer-workflow $REPO/.github/workflows/release.yml --source-ref refs/tags/$TAG --bundle-from-oci. Compute $COMPUTE is the engine $ENGINE image with patched base packages, built and signed by this release; verify it as platformd above. It is $ENGINE_IMAGE (gh attestation verify oci://$ENGINE_IMAGE -R KrishivAI/krishiv-engine --bundle-from-oci --signer-workflow KrishivAI/krishiv-engine/.github/workflows/publish-docker.yml --source-ref refs/tags/v$ENGINE) with one layer of Debian security updates added: its label io.krishiv.engine.image names that image, and crane manifest of both shows the engine's layers, in order, followed by the one added (deploy/images/compute-image.sh checks this when it builds the image). Egress proxy $EGRESS (the image of a Docker sandbox's proxy container; compose.yml does not name it), verify it as platformd above. Sandbox probe $PROBE (the agent and file helper the Docker backend checks an engine with; compose.yml does not name it), verify it as platformd above. Dataplane $DATAPLANE, collector $COLLECTOR and router $ROUTER (compose.yml names none of the three), verify them as platformd above." > "$notes"
           printf '\nPostgres image (the official PostgreSQL image without the packages the server does not need): %s, verified the same way.\n' "$POSTGRES" >> "$notes"
+          printf '\nNotebook kernel image (Python, the kernel and the sandbox agent; compose.yml does not name it): %s, verified the same way.\n' "$KERNEL" >> "$notes"
           # Known issues in third-party images (the images job's scan), when there are any.
           if [ -n "$KNOWN_ISSUES" ]; then printf '\n%s\n' "$KNOWN_ISSUES" >> "$notes"; fi
           gh release create "$TAG" -R "$REPO" --draft --verify-tag --title "$TAG" --notes-file "$notes" \
