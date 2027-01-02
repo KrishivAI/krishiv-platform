@@ -965,6 +965,8 @@ const ACCESS_WRITERS: &[(&str, &[&str])] = &[
             "crates/krishiv-platform-access/src/purge.rs",
             "crates/krishiv-platform-access/src/write.rs",
             "crates/krishiv-platform-identity/src/principal_state.rs",
+            // A module of tests only: grants in a test database.
+            "crates/platformd/src/view_lineage/tests.rs",
         ],
     ),
     (

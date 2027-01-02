@@ -1265,8 +1265,8 @@ mod tests {
         .await?;
         assert_eq!(named, 1);
 
-        // An administrator of the organization whose statement was let through is let through again. Work that no
-        // request asked for does not go by that role.
+        // An administrator of the organization who is no member, with `RUN` on the compute: their statement that waited
+        // still runs. Work that no request asked for does not go by that role.
         let mut tx = db.store.organization(org).await?;
         sqlx::query(
             "INSERT INTO org_role_bindings (org_id, principal_id, role, bound_by) VALUES ($1, $2, 'org_admin', $2)",
@@ -1276,15 +1276,28 @@ mod tests {
         .execute(&mut *tx)
         .await?;
         tx.commit().await?;
+        let mut tx = db.store.workspace(org, ws).await?;
+        sqlx::query("DELETE FROM workspace_members WHERE principal_id = $1")
+            .bind(person)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query(
+            "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
+             VALUES ($1, $2, gen_random_uuid(), 'compute', $3, 'RUN', '', $4, $4)",
+        )
+        .bind(org)
+        .bind(ws)
+        .bind(compute.to_string())
+        .bind(person)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
         let again = access
             .run_again(&owner, compute, RefusalRecord::Decision)
             .await?;
-        assert_eq!(again, RunDecision::Allowed { may_write: true });
+        assert_eq!(again, RunDecision::Allowed { may_write: false });
         let unasked = access.decide_for_pipeline(org, person, ws, compute).await?;
-        assert!(
-            !matches!(unasked, RunDecision::Allowed { .. }),
-            "{unasked:?}"
-        );
+        assert_eq!(unasked, RunDecision::Hidden);
         Ok(())
     }
 
