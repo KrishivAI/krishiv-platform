@@ -57,7 +57,19 @@ impl Bench {
         Err("no listing waits".into())
     }
 
-    async fn report(&self, task: Uuid, body: Value) -> Result<StatusCode, Box<dyn Error>> {
+    /// Reports `body` with the receipt of the task, if its password was given out by now.
+    async fn report(&self, task: Uuid, mut body: Value) -> Result<StatusCode, Box<dyn Error>> {
+        let receipt = {
+            let receipts = self.receipts.lock().map_err(|e| e.to_string())?;
+            receipts.get(&task).cloned()
+        };
+        if let Some(receipt) = receipt {
+            body["receipt"] = receipt;
+        }
+        self.report_as_is(task, body).await
+    }
+
+    async fn report_as_is(&self, task: Uuid, body: Value) -> Result<StatusCode, Box<dyn Error>> {
         let path = format!("tasks/{}:listing", OperationId::from_uuid(task));
         Ok(self.call(&path, &body).await?.0)
     }
@@ -625,5 +637,58 @@ async fn a_failure_from_before_the_last_change_is_not_told() -> TestResult {
     let read = read?;
     assert_eq!(names(&read), ["after"], "{}", read.body);
     assert_eq!(b.listings().await?, 3);
+    Ok(())
+}
+
+/// Schemas are taken only with the receipt that came with the password, also from the instance that has the listing.
+#[tokio::test]
+async fn schemas_need_the_receipt_that_came_with_the_password() -> TestResult {
+    let b = bench().await?;
+    let path = b.foreign(json!({})).await?;
+    let schemas = format!("{path}/schemas");
+    let schema = |name: &str| json!([{"name": name, "tables": []}]);
+    let work = async {
+        let task = b.listing(ONE).await?;
+        let wrong = json!(Uuid::nil().to_string());
+        for resolved in [false, true] {
+            if resolved {
+                assert_eq!(b.resolve(task, ONE).await?.0, StatusCode::OK);
+            }
+            for receipt in [
+                None,
+                Some(Value::Null),
+                Some(json!("")),
+                Some(wrong.clone()),
+            ] {
+                let mut body = json!({"instance": ONE, "schemas": schema("guessed")});
+                if let Some(receipt) = receipt {
+                    body["receipt"] = receipt;
+                }
+                assert_eq!(b.report_as_is(task, body).await?, StatusCode::CONFLICT);
+            }
+        }
+        let told = b.report(task, json!({"instance": ONE, "schemas": schema("read")}));
+        assert_eq!(told.await?, StatusCode::NO_CONTENT);
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (read, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), work);
+    worked?;
+    let read = read?;
+    assert_eq!(names(&read), ["read"], "{}", read.body);
+    assert_eq!(b.listings().await?, 1);
+
+    // A failure needs none.
+    let refresh = format!("{path}:refresh");
+    let refreshed = b.w.send(b.w.maker, "POST", &refresh, None, None).await?;
+    assert_eq!(refreshed.status, 200, "{}", refreshed.body);
+    let work = async {
+        let task = b.listing(ONE).await?;
+        let body = json!({"instance": ONE, "reason": "auth_failed"});
+        assert_eq!(b.report_as_is(task, body).await?, StatusCode::NO_CONTENT);
+        Ok::<_, Box<dyn Error>>(())
+    };
+    let (read, worked) = tokio::join!(b.w.get(b.w.maker, &schemas), work);
+    worked?;
+    assert_ne!(read?.status, 200);
     Ok(())
 }

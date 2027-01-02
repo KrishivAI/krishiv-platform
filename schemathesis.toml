@@ -231,6 +231,7 @@ include-name = [
   "PATCH /api/v1/w/{ws}/computes/{compute}",
   "DELETE /api/v1/w/{ws}/connections/{con}",
   "PATCH /api/v1/w/{ws}/connections/{con}",
+  "POST /api/v1/w/{ws}/connections/{con}:rotate",
   "PUT /api/v1/w/{ws}/context/{item}",
   "DELETE /api/v1/w/{ws}/dashboards/{dashboard}",
   "PATCH /api/v1/w/{ws}/dashboards/{dashboard}",

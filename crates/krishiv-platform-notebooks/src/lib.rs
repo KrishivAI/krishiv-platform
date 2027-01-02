@@ -16,4 +16,4 @@ pub mod tickets;
 
 mod common;
 
-pub use common::Notebooks;
+pub use common::{MAX_SAVE_BYTES, Notebooks};

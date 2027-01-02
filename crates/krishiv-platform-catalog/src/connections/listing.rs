@@ -155,6 +155,9 @@ pub struct ListingReport {
     /// The SQLSTATE of the server's refusal, when there was one.
     #[serde(default)]
     pub sqlstate: Option<String>,
+    /// The `receipt` that came with the password. A listing cannot have schemas without it; a failure needs none.
+    #[serde(default)]
+    pub receipt: Option<String>,
 }
 
 /// It holds names from a customer's database, so it prints none.
@@ -434,15 +437,18 @@ impl Listings {
             ),
         };
         let mut tx = tasks::begin(&self.store, tenant).await?;
-        let opened = tasks::hold(&mut tx, at, &report.instance)
+        tasks::hold(&mut tx, at, &report.instance)
             .await
             .map_err(db_failed)?
             .ok_or_else(ApiError::not_found)?;
-        if read.is_some() && !opened {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "A listing cannot have schemas before its secret was given out.",
-            ));
+        if read.is_some() {
+            let given = tasks::receipt(&mut tx, at).await.map_err(db_failed)?;
+            if given.is_none() || given != report.receipt {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "A listing cannot have schemas without the receipt that came with its secret.",
+                ));
+            }
         }
         let failure = report.reason.map(|reason| match report.sqlstate {
             Some(state) => format!("{reason}:{state}"),
@@ -613,6 +619,7 @@ impl Listings {
             slot,
             secret,
             secret_version,
+            rotates: false,
             by,
         };
         tasks::count_alone(&mut tx, tenant, Kind::LISTING)

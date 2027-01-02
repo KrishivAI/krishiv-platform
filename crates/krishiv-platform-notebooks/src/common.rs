@@ -38,6 +38,9 @@ macro_rules! micros {
 }
 pub(crate) use {at, micros};
 
+/// The largest notebook a save uploads: what the relay opens.
+pub const MAX_SAVE_BYTES: u64 = 64 * 1024 * 1024;
+
 /// The notebook routes' state.
 #[derive(Clone)]
 pub struct Notebooks {

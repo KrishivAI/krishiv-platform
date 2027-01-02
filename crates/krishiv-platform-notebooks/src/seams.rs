@@ -53,13 +53,9 @@ pub trait Files: Send + Sync + 'static {
         generation: i64,
     ) -> SeamFuture<'a, ()>;
 
-    /// Whether the write handle is still open: neither saved, voided nor expired at `now`.
-    fn save_open<'a>(
-        &'a self,
-        tx: &'a mut TenantTx,
-        handle: Uuid,
-        now: Timestamp,
-    ) -> SeamFuture<'a, bool>;
+    /// Whether the write handle has not ended: neither saved nor voided. One that only expired has not: a take over
+    /// then still waits out its time, since a save that got no URL may be asked for again.
+    fn save_open<'a>(&'a self, tx: &'a mut TenantTx, handle: Uuid) -> SeamFuture<'a, bool>;
 }
 
 /// A file's current version and where its bytes are read.
@@ -90,6 +86,55 @@ impl std::fmt::Debug for ContentsRead {
     }
 }
 
+/// A save to start.
+#[derive(Debug, Clone, Copy)]
+pub struct Save<'a> {
+    /// The notebook's file, which the caller may write.
+    pub file: &'a FileFacts,
+    /// The token of the version the save replaces.
+    pub base: Uuid,
+    /// The generation of the editing row: the handle is voided when the row goes to somebody else.
+    pub generation: i64,
+    /// How long the handle is good for, in seconds.
+    pub seconds: u32,
+}
+
+/// A handle of one save.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveHandle {
+    /// Its id.
+    pub id: Uuid,
+    /// The one store key its bytes go to.
+    pub staging_key: String,
+}
+
+/// The bytes a save is to upload.
+#[derive(Debug, Clone, Copy)]
+pub struct Upload<'a> {
+    /// How many.
+    pub size: u64,
+    /// Their SHA-256, in base64.
+    pub checksum_sha256: &'a str,
+    /// How long the URL is good for, in seconds.
+    pub seconds: u32,
+}
+
+/// Where a save's bytes are uploaded.
+#[derive(Clone)]
+pub struct UploadUrl {
+    /// Takes one `PUT` with no credentials.
+    pub url: String,
+    /// The headers it must carry.
+    pub headers: Vec<(String, String)>,
+}
+
+/// The URL is a credential, so it is never printed.
+impl std::fmt::Debug for UploadUrl {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("UploadUrl").finish_non_exhaustive()
+    }
+}
+
 /// A file's bytes, as the storage holds them.
 pub trait Contents: Send + Sync + 'static {
     /// A URL that reads the file's current bytes for `seconds`, recorded as a download by `caller`. The caller of
@@ -111,6 +156,36 @@ pub trait Contents: Send + Sync + 'static {
         workspace: Uuid,
         file: &'a FileFacts,
     ) -> SeamFuture<'a, ContentsRead>;
+
+    /// Cuts the handle of a save in `tx`: a stale `base` is `409 KRISHIV_NOTEBOOK_CHANGED`. The head is replaced
+    /// without keeping it when this person saved a kept version under a minute ago.
+    fn cut_save<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        save: Save<'a>,
+    ) -> SeamFuture<'a, SaveHandle>;
+
+    /// A URL that writes the handle's staging object with exactly these bytes. Called with no
+    /// transaction open.
+    fn upload_url<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        file: &'a FileFacts,
+        handle: &'a SaveHandle,
+        upload: Upload<'a>,
+    ) -> SeamFuture<'a, UploadUrl>;
+
+    /// Commits the caller's save `handle` of `file`: the new version's token, with the transaction still open for
+    /// the record. Only a handle this person was given by [`Contents::cut_save`] is committed.
+    fn commit_save<'a>(
+        &'a self,
+        caller: &'a Caller,
+        workspace: Uuid,
+        file: &'a FileFacts,
+        handle: Uuid,
+    ) -> SeamFuture<'a, (TenantTx, Uuid)>;
 }
 
 /// An install with no store for file bytes.
@@ -118,6 +193,36 @@ pub trait Contents: Send + Sync + 'static {
 pub(crate) struct NoContents;
 
 impl Contents for NoContents {
+    fn cut_save<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        _caller: &'a Caller,
+        _save: Save<'a>,
+    ) -> SeamFuture<'a, SaveHandle> {
+        Box::pin(async { Err(no_storage("saved")) })
+    }
+
+    fn upload_url<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _workspace: Uuid,
+        _file: &'a FileFacts,
+        _handle: &'a SaveHandle,
+        _upload: Upload<'a>,
+    ) -> SeamFuture<'a, UploadUrl> {
+        Box::pin(async { Err(no_storage("saved")) })
+    }
+
+    fn commit_save<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _workspace: Uuid,
+        _file: &'a FileFacts,
+        _handle: Uuid,
+    ) -> SeamFuture<'a, (TenantTx, Uuid)> {
+        Box::pin(async { Err(no_storage("saved")) })
+    }
+
     fn read_url<'a>(
         &'a self,
         _caller: &'a Caller,
@@ -126,7 +231,7 @@ impl Contents for NoContents {
         _seconds: u32,
         _recorder: &'a Recorder,
     ) -> SeamFuture<'a, ContentsRead> {
-        Box::pin(async { Err(no_storage()) })
+        Box::pin(async { Err(no_storage("opened")) })
     }
 
     fn current<'a>(
@@ -135,14 +240,14 @@ impl Contents for NoContents {
         _workspace: Uuid,
         _file: &'a FileFacts,
     ) -> SeamFuture<'a, ContentsRead> {
-        Box::pin(async { Err(no_storage()) })
+        Box::pin(async { Err(no_storage("opened")) })
     }
 }
 
-fn no_storage() -> ApiError {
+fn no_storage(what: &str) -> ApiError {
     ApiError::new(
         ErrorCode::NotReady,
-        "This install has no file storage, so notebooks cannot be opened.",
+        format!("This install has no file storage, so notebooks cannot be {what}."),
     )
     .with_hint("Ask the person who runs the install to give it an object store.")
 }
@@ -224,7 +329,7 @@ pub struct TicketClaims {
     pub expires_at: i64,
 }
 
-/// What a presented ticket for a notebook proves. Its right is not repeated: every right reads.
+/// What a presented ticket for a notebook proves. Every right reads; only an `edit` ticket has a generation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Presented {
     /// The organization.
@@ -235,6 +340,8 @@ pub struct Presented {
     pub file: Uuid,
     /// Whose ticket it is.
     pub person: Uuid,
+    /// The editing row's generation, on an `edit` ticket: what makes it a ticket to save.
+    pub generation: Option<i64>,
 }
 
 /// Signs and checks tickets.

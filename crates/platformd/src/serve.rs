@@ -664,7 +664,7 @@ async fn finish(
     let (router, copies, contents) =
         Box::pin(files_routes(router, &store, volumes, shares, loads)).await?;
     let (router, context) = features::proposals::mount(router, &store, &iceberg_state)?;
-    let router = features::connections::mount(router, config, &store)?;
+    let router = features::connections::mount(router, config, &store, root_keys.clone())?;
     let mcp_reads = features::mcp::reads(
         &store,
         computes,

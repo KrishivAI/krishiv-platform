@@ -8,8 +8,11 @@
 //!   committed before the value is opened, so an answer that is lost costs the test and never makes a second release.
 //!   When the value is open, the task's row is asked again: one that ended meanwhile, or whose connection or workspace
 //!   is gone, gets nothing.
-//! - `tasks/{op}:finish` takes what a test found ([`super::verdict`]).
-//! - `tasks/{op}:listing` takes what a listing read, or why it could not ([`super::listing`]).
+//!   The answer has a receipt, drawn for it, that nothing else tells.
+//! - `tasks/{op}:finish` takes what a test found ([`super::verdict`]). A test passes only with the receipt: a
+//!   report without it was made without the password, whenever it came and however long it waited.
+//! - `tasks/{op}:listing` takes what a listing read, or why it could not ([`super::listing`]). Schemas need the
+//!   receipt too.
 //!
 //! A task that is not there, has ended, is past its deadline or belongs to another instance answers `404` on each.
 //! Neither the password nor a body that holds it is logged, printed or stored here.
@@ -115,6 +118,9 @@ pub struct ExternalTarget<'a> {
     pub statement_timeout_seconds: u64,
     /// The seconds until the task's deadline, when its session has to be closed.
     pub expires_in_seconds: f64,
+    /// What the report of a test that passed, or of a listing with schemas, has to repeat: it shows that the task was
+    /// done with this answer.
+    pub receipt: String,
 }
 
 impl std::fmt::Debug for ExternalTarget<'_> {
@@ -132,6 +138,9 @@ pub struct ExternalReport {
     /// The checks that were made. One that is left out was not run.
     #[serde(deserialize_with = "objects")]
     pub checks: Vec<ReportedCheck>,
+    /// The `receipt` that came with the password. A test cannot pass without it; a failure needs none.
+    #[serde(default)]
+    pub receipt: Option<String>,
 }
 
 /// `POST /internal/v1/external/tasks:claim`.
@@ -221,7 +230,7 @@ pub static FINISH: RouteEntry = RouteEntry::internal(
         Answer::json(404, "The instance has no such task.", schema::<ErrorEnvelope>),
         Answer::json(
             409,
-            "The test passed, but its secret was never given out.",
+            "The test passed, but the report does not have the receipt that came with its secret.",
             schema::<ErrorEnvelope>,
         ),
     ],
@@ -247,7 +256,7 @@ pub static LISTED: RouteEntry = RouteEntry::internal(
         Answer::empty(204, "The listing has ended."),
         Answer::empty(400, "The body has not exactly one of `schemas` and `reason`, or it has an unknown reason."),
         Answer::empty(404, "The instance has no such listing."),
-        Answer::empty(409, "The listing has schemas, but its secret was never given out."),
+        Answer::empty(409, "The listing has schemas, but the report does not have the receipt that came with its secret."),
     ],
 });
 
@@ -515,7 +524,7 @@ impl External {
             .ok_or_else(ApiError::not_found)?;
         // Before the database reads its clock, so what is left is never told too long.
         let asked = Instant::now();
-        let left = tasks::opened(&mut tx, at, instance)
+        let (left, receipt) = tasks::opened(&mut tx, at, instance)
             .await
             .map_err(db_failed)?
             .ok_or_else(ApiError::not_found)?;
@@ -536,6 +545,7 @@ impl External {
             return Err(ApiError::not_found());
         }
         tasks::commit(tx).await?;
+        target.receipt = receipt;
         target.expires_in_seconds = left();
         if target.expires_in_seconds <= 0.0 {
             self.too_late(at, instance).await?;
@@ -556,16 +566,20 @@ impl External {
             .await
             .map_err(super::store_failed)?;
         let mut tx = tasks::begin(&self.store, at.tenant).await?;
-        let opened = tasks::hold(&mut tx, at, &report.instance)
+        tasks::hold(&mut tx, at, &report.instance)
             .await
             .map_err(db_failed)?
             .ok_or_else(ApiError::not_found)?;
-        // Nothing signed in without the password.
-        if verdict.failure.is_none() && !opened {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "A test cannot pass before its secret was given out.",
-            ));
+        // Nothing signed in without the password. Whether it is out by now does not tell that the report was made with
+        // it: the report may have waited, here or for a connection to the database, while it went out.
+        if verdict.failure.is_none() {
+            let given = tasks::receipt(&mut tx, at).await.map_err(db_failed)?;
+            if given.is_none() || given != report.receipt {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "A test cannot pass without the receipt that came with its secret.",
+                ));
+            }
         }
         let how = verdict.failure.map_or(End::Passed, End::Failed);
         tasks::end(&mut tx, at, how, Some(&verdict.progress)).await?;
@@ -593,7 +607,8 @@ fn more_organizations() -> ApiError {
     )
 }
 
-/// Where a task with these options connects, with no time yet. `None`: an option or the password cannot be sent.
+/// Where a task with these options connects, with no time and no receipt yet. `None`: an option or the password cannot
+/// be sent.
 fn target_of<'a>(options: &'a Options, password: &'a [u8]) -> Option<ExternalTarget<'a>> {
     let text = |name: &str| options.get(name)?.as_str();
     Some(ExternalTarget {
@@ -605,6 +620,7 @@ fn target_of<'a>(options: &'a Options, password: &'a [u8]) -> Option<ExternalTar
         tls: text("tls")?,
         statement_timeout_seconds: options.get(STATEMENT_TIMEOUT)?.as_u64()?,
         expires_in_seconds: 0.0,
+        receipt: String::new(),
     })
 }
 
@@ -634,7 +650,7 @@ fn report_of(body: &Bytes) -> Result<ExternalReport, ApiError> {
     object_in(body).map_err(|_| {
         field(
             "body",
-            "It must be a JSON object with `instance` and `checks`, and nothing else.",
+            "It must be a JSON object with `instance`, `checks` and, for a pass, `receipt`, and nothing else.",
         )
     })
 }
