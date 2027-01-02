@@ -16,7 +16,7 @@ import type { AccessRequest } from "#lib/requests/queries.ts";
 import { askedLevel, type Level } from "#lib/share/levels.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 
-export const KINDS = ["query", "run", "alert", "request", "proposal"] as const;
+export const KINDS = ["query", "run", "alert", "request", "proposal", "table"] as const;
 export type Kind = (typeof KINDS)[number];
 
 export type Row = {
@@ -24,6 +24,8 @@ export type Row = {
   id: string;
   /** A run's job, whose page the run is under. */
   job?: string;
+  /** Where the row leads, where its kind and id do not say it. */
+  href?: string;
   /** It goes on now; `at` is then when it began. */
   now?: boolean;
   /** It waits for the answer of the person who reads. */
