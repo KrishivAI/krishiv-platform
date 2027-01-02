@@ -4657,6 +4657,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/projects/{project}/targets/{target}/drift": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. */
+        get: operations["get_project_drift"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/projects:suffix": {
         parameters: {
             query?: never;
@@ -12578,6 +12595,45 @@ export interface components {
             object_id?: string | null;
             /** @description `pending`, `done`, `failed` or `not_run`. */
             state: string;
+        };
+        /** @description What differs in the workspace from what was last deployed to a target. */
+        ProjectDrift: {
+            /**
+             * Format: date-time
+             * @description When the workspace was read.
+             */
+            checked_at: string;
+            deployment?: components["schemas"]["ProjectDeployment"] | null;
+            /** @description The objects that differ, by address. */
+            items: components["schemas"]["ProjectDriftItem"][];
+        };
+        /** @description A field that differs. */
+        ProjectDriftField: {
+            /**
+             * @description The value as last deployed. Null when it was not set; a field that is null on one side and absent on the other
+             *     is not listed.
+             */
+            deployed: unknown;
+            /**
+             * @description Whether the values are left out: both are null then. True for every field of a secret, and wherever either
+             *     value, the field's name or a name inside a value is one a plan would refuse as a secret.
+             */
+            hidden: boolean;
+            /** @description Its name. Where the name itself looks like a secret, a fixed text that several fields of an object can have. */
+            name: string;
+            /** @description The value now. Null when it is not set. */
+            now: unknown;
+        };
+        /** @description An object that was changed outside the project since it was last deployed. */
+        ProjectDriftItem: {
+            /** @description Its address in the project, `kind/name`. */
+            address: string;
+            /** @description `edited`: fields differ. `deleted`: the object is gone. */
+            change: string;
+            /** @description The fields that differ. Empty when the object is gone. */
+            fields: components["schemas"]["ProjectDriftField"][];
+            /** @description The object's id, or null when it is gone. */
+            object_id?: string | null;
         };
         /** @description A plan, as `deployments:plan` answers it. */
         ProjectPlan: {
@@ -31645,6 +31701,49 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ProjectPlan"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    get_project_drift: {
+        parameters: {
+            query?: {
+                /** @description On a target with a row for each person: whose row (`usr_...` or `sp_...`). Absent, the caller's own. Only an admin of the workspace may name another. */
+                person?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                project: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                target: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The differences, by address. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProjectDrift"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */

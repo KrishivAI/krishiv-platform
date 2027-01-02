@@ -54,8 +54,6 @@ const WAITING: Record<string, readonly string[]> = {
   "DI1-b1b": ["POST /w/{}/tickets"],
   // What a connection's test found.
   "PG-1 piece 12": ["GET /w/{}/connections/{}/capabilities"],
-  // What changed outside a project: `projects/served.ts` keeps the page out of reach.
-  "VC3-S": ["GET /w/{}/projects/{}/targets/{}/drift"],
 };
 
 /** What the notebook page's Git panel calls; `notebooks/served.ts` keeps it out of reach (NB2-6). */

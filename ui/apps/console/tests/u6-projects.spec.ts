@@ -24,7 +24,7 @@ pageGates([
         {
           path: "/w/acme/projects/sales/targets/prod/drift",
           ready: "Changes outside the project",
-          controls: 13,
+          controls: ACCESS_REQUESTS_SERVED ? 16 : 15,
         },
       ]
     : []),

@@ -10,6 +10,7 @@ pub mod by;
 pub mod compare;
 pub mod deploy;
 pub mod download;
+pub mod drift;
 pub mod order;
 pub mod plan;
 pub mod planned;
