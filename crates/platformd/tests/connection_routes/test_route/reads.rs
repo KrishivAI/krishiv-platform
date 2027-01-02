@@ -7,6 +7,7 @@ use super::listing::database;
 use super::*;
 use krishiv_platform_catalog::api::browse::compute::{self, ForeignReads};
 use krishiv_platform_catalog::connections::reads::Reader;
+use krishiv_platform_http::{answered_error, new_support_id};
 
 /// What a route told an engine.
 struct Said {
@@ -66,7 +67,11 @@ impl Bench {
             .uri(path)
             .header("content-type", "application/json")
             .body(body.map_or_else(Body::empty, |b| Body::from(b.to_string())))?;
-        let response = app.oneshot(request).await?;
+        let mut response = app.oneshot(request).await?;
+        // The listener's frame writes the body of these errors.
+        if let Some(error) = answered_error(&response) {
+            response = compute::frame_error(error, new_support_id());
+        }
         let header = |name: &str| {
             let value = response.headers().get(name)?;
             value.to_str().ok().map(str::to_owned)
