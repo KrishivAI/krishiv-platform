@@ -196,6 +196,23 @@ impl Store {
         self.tenant(org_id, Some(workspace_id)).await
     }
 
+    /// [`Store::workspace`] for an answer put together from several reads: all of them see the database as it was at
+    /// the first one, whatever commits in between, and the database refuses a write or a row lock.
+    ///
+    /// # Errors
+    /// The database refused the connection or the settings.
+    pub async fn workspace_snapshot(
+        &self,
+        org_id: Uuid,
+        workspace_id: Uuid,
+    ) -> Result<TenantTx, StoreError> {
+        let tx = self
+            .app
+            .begin_with("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            .await?;
+        set_tenant(tx, org_id, Some(workspace_id)).await
+    }
+
     /// The key that signs an OIDC sign-in's `state` ([`crate::install::OIDC_STATE_KEY`]), as the application role;
     /// `None` before an `init` that draws it.
     ///
@@ -476,18 +493,7 @@ impl Store {
         org_id: Uuid,
         workspace_id: Option<Uuid>,
     ) -> Result<TenantTx, StoreError> {
-        let mut tx = self.app.begin().await?;
-        let org = org_id.to_string();
-        let workspace = workspace_id.map(|w| w.to_string()).unwrap_or_default();
-        sqlx::query!(
-            "SELECT set_config('krishiv.org_id', $1, true) AS org, \
-             set_config('krishiv.workspace_id', $2, true) AS workspace",
-            org,
-            workspace,
-        )
-        .fetch_one(&mut *tx)
-        .await?;
-        Ok(TenantTx { tx })
+        set_tenant(self.app.begin().await?, org_id, workspace_id).await
     }
 
     /// A transaction of the cross-organization role. **Every call site is listed by a test** (rule 1.1.3), so a
@@ -539,6 +545,25 @@ impl Store {
             tx: self.housekeeping.begin().await?,
         })
     }
+}
+
+/// Names the organization, and the workspace if there is one, to the row security of `tx`.
+async fn set_tenant(
+    mut tx: Transaction<'static, Postgres>,
+    org_id: Uuid,
+    workspace_id: Option<Uuid>,
+) -> Result<TenantTx, StoreError> {
+    let org = org_id.to_string();
+    let workspace = workspace_id.map(|w| w.to_string()).unwrap_or_default();
+    sqlx::query!(
+        "SELECT set_config('krishiv.org_id', $1, true) AS org, \
+             set_config('krishiv.workspace_id', $2, true) AS workspace",
+        org,
+        workspace,
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    Ok(TenantTx { tx })
 }
 
 macro_rules! transaction_wrapper {

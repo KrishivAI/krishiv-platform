@@ -31,7 +31,7 @@ export function tabHref(
 
 /** Scrolls a row sideways, and only the row, no further than its open link (`aria-current`) needs to be in view. `from`
  * is where the row stands; with 0 the place does not depend on the order in which names, counts and the font arrived. */
-export function showCurrent(row: HTMLElement, from = row.scrollLeft): void {
+function showCurrent(row: HTMLElement, from = row.scrollLeft): void {
   const link = row.querySelector("[aria-current]");
   if (!link) return;
   const at = link.getBoundingClientRect();

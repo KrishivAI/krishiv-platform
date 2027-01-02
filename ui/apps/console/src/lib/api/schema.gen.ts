@@ -2649,7 +2649,7 @@ export interface paths {
       path?: never;
       cookie?: never;
     };
-    /** What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. Not listed in openapi.json yet: from `krishiv-platform-projects`. */
+    /** What differs in the workspace from what was last deployed to the target: fields edited and objects deleted outside the project. */
     get: operations["get_project_drift"];
     put?: never;
     post?: never;
@@ -8686,9 +8686,9 @@ export interface components {
     };
     /** @description A field that differs. */
     ProjectDriftField: {
-      /** @description The field's name. */
+      /** @description Its name. Where the name itself looks like a secret, a fixed text that several fields of an object can have. */
       name: string;
-      /** @description Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, or the field's name, is one a plan would refuse as a secret. */
+      /** @description Whether the values are left out: both are null then. True for every field of a secret, and wherever either value, the field's name or a name inside a value is one a plan would refuse as a secret. */
       hidden: boolean;
       /** @description The value that was last deployed. Null when it was not set; a field that is null on one side and absent on the other is not listed. */
       deployed: unknown;
