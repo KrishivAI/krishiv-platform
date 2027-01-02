@@ -470,7 +470,7 @@ async fn workspace_catalogs(
 const OPEN_WORK: &str = concat!(
     "SELECT EXISTS (SELECT 1 FROM console_statements WHERE member_id = $1 AND workspace_id = $2 AND ((",
     open_statement!(),
-    ") OR (state = 'succeeded' AND coalesce(result_read_at, finished_at) > now() - interval '5 minutes' \
+    ") OR (state = 'succeeded' AND greatest(result_read_at, finished_at) > now() - interval '5 minutes' \
            AND (page_cursor IS NOT NULL \
                 OR (result_read_at IS NULL AND origin NOT IN ('mcp', 'lineage', 'check') \
                     AND NOT (origin = 'load' AND writes)))))) \

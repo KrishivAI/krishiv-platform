@@ -878,12 +878,13 @@ mod tests {
                  WHERE member_id = $1 \
                  AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
             ),
-            // A page was read and more are left; then nobody reads them.
+            // A page was read long before the statement ended and more are left; then nobody reads them.
             (
-                "UPDATE console_statements SET page_cursor = 'p', result_read_at = now() \
+                "UPDATE console_statements SET page_cursor = 'p', finished_at = now(), \
+                 result_read_at = now() - interval '6 minutes' \
                  WHERE member_id = $1 \
                  AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
-                "UPDATE console_statements SET result_read_at = now() - interval '6 minutes', updated_at = now() \
+                "UPDATE console_statements SET finished_at = now() - interval '6 minutes', updated_at = now() \
                  WHERE member_id = $1 \
                  AND org_id = $2 AND workspace_id = $3 AND owner_principal = $4",
             ),
