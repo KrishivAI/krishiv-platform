@@ -375,7 +375,7 @@ async fn look(
     if !row.may(rights.as_ref(), Need::See)? {
         return Err(ApiError::hidden_object(HiddenObject {
             kind: kind.word(),
-            id: id.to_string(),
+            id: Some(id.to_string()),
             privilege,
         })
         .into());

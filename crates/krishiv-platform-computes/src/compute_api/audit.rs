@@ -70,7 +70,7 @@ pub(super) const fn attempted<'a>(id: Option<&'a str>, name: Option<&'a str>) ->
 pub(super) fn others(id: uuid::Uuid) -> HttpError {
     HttpError(ApiError::hidden_object(HiddenObject {
         kind: ComputeId::KIND.name,
-        id: ComputeId::from_uuid(id).to_string(),
+        id: Some(ComputeId::from_uuid(id).to_string()),
         privilege: "MANAGE",
     }))
 }
