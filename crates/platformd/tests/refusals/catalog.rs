@@ -51,6 +51,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("get_connector_manifest", [200, 200, 404, 200]),
     ("get_external_location", [404, 404, 404, 404]),
     ("get_file_upload", [404, 404, 404, 404]),
+    // The catalog named here is a managed one, whose tables have ids.
+    ("get_foreign_table", [404, 400, 404, 400]),
     ("get_object", [404, 404, 404, 200]),
     ("get_result_share", [404, 404, 404, 404]),
     ("get_schema", [404, 404, 404, 200]),
@@ -66,6 +68,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_branches", [200, 200, 404, 200]),
     ("list_catalogs", [200, 200, 404, 200]),
     ("list_cdc_slots", [200, 200, 404, 200]),
+    ("list_connection_sessions", [404, 404, 404, 404]),
     ("list_connections", [200, 200, 404, 200]),
     ("list_connectors", [200, 200, 404, 200]),
     ("list_context_items", [200, 200, 404, 200]),
@@ -73,6 +76,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_external_locations", [200, 200, 404, 200]),
     ("list_file_versions", [404, 404, 404, 404]),
     ("list_files", [404, 404, 404, 404]),
+    ("list_foreign_tables", [404, 400, 404, 400]),
     ("list_objects", [404, 404, 404, 200]),
     ("list_result_shares", [404, 404, 404, 404]),
     ("list_schemas", [404, 200, 404, 200]),
@@ -92,6 +96,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("purge_schema", [404, 404, 404, 202]),
     ("read_file", [404, 404, 404, 404]),
     ("read_result_share", [404, 404, 404, 404]),
+    ("refresh_catalog", [404, 400, 404, 400]),
     ("rename_object", [404, 404, 404, 412]),
     ("restore_file", [404, 404, 404, 404]),
     ("rotate_connection", [404, 404, 404, 404]),
@@ -181,6 +186,7 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
     w.name("get_connector_manifest.kind", "postgres");
     w.name("cat", cat);
     w.name("sch", sch);
+    w.name("tbl", "orders");
     w.name("id", table);
     for verb in ["purge", "undrop"] {
         let id = w.plant(&catalog(&format!("{verb}_c"), trash)).await?;
