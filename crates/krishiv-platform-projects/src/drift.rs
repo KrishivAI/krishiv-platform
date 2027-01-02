@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 
 use crate::compare::Held;
 use crate::plan::Kinds;
-use crate::planned::held;
+use crate::planned::declared;
 use crate::reads::{Found, ProjectDeployment, current, object_text};
 
 /// What differs in the workspace from what was last deployed to a target.
@@ -47,7 +47,7 @@ pub struct ProjectDriftItem {
 /// A field that differs.
 #[derive(Debug, Clone, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct ProjectDriftField {
-    /// Its name.
+    /// Its name. Where the name itself looks like a secret, a fixed text that several fields of an object can have.
     pub name: String,
     /// Whether the values are left out: both are null then. True for every field of a secret, and wherever either
     /// value, the field's name or a name inside a value is one a plan would refuse as a secret.
@@ -59,10 +59,12 @@ pub struct ProjectDriftField {
     pub now: Value,
 }
 
-/// The drift of the target `found`, as `kinds` read its objects now.
+/// The drift of the target `found`, as `kinds` read its objects now. `tx` is the snapshot `found` was read in, so a
+/// deployment that runs meanwhile does not show. An object that the last deployment did not declare is left out: every
+/// field of it can be edited.
 ///
 /// # Errors
-/// `503` (`unavailable`) for a managed object of a kind this platform does not serve. The store refused.
+/// `503` (`unavailable`) for a declared object of a kind this platform does not serve. The store refused.
 pub async fn read(
     tx: &mut TenantTx,
     kinds: &Kinds,
@@ -74,7 +76,7 @@ pub async fn read(
         .await
         .map_err(|e| store_error(e.into()))?;
     let items = match (found.row, &deployment) {
-        (Some(row), Some(_)) => items(&held(tx, kinds, row).await?),
+        (Some(row), Some(_)) => items(&declared(tx, kinds, row).await?),
         _ => Vec::new(),
     };
     Ok(ProjectDrift {
@@ -84,13 +86,9 @@ pub async fn read(
     })
 }
 
-/// The objects of `held` that differ, in the order given. One that the last deployment did not declare is left out:
-/// every field of it can be edited.
+/// The objects of `held` that differ, in the order given.
 fn items(held: &[Held]) -> Vec<ProjectDriftItem> {
-    held.iter()
-        .filter(|h| h.declared)
-        .filter_map(item)
-        .collect()
+    held.iter().filter_map(item).collect()
 }
 
 fn item(h: &Held) -> Option<ProjectDriftItem> {
@@ -213,13 +211,11 @@ mod tests {
     }
 
     #[test]
-    fn a_dropped_object_is_deleted_and_what_is_the_same_or_kept_is_left_out() {
+    fn a_dropped_object_is_deleted_and_what_is_the_same_is_left_out() {
         let dropped = held("schema/w.dropped", json!({"comment": "a"}), None);
         let same = held("schema/w.same", json!({"c": null}), Some(json!({})));
-        let mut kept = held("schema/w.kept", json!({"c": 1}), Some(json!({"c": 2})));
-        kept.declared = false;
         assert_eq!(
-            items(&[dropped, same, kept]),
+            items(&[dropped, same]),
             [ProjectDriftItem {
                 address: "schema/w.dropped".to_owned(),
                 object_id: None,

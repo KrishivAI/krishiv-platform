@@ -550,7 +550,17 @@ impl Projects {
         at: &TargetPath,
         person: Option<&str>,
     ) -> Result<ProjectDrift, ApiError> {
-        let (mut tx, _, found) = self.find(caller, at, person).await?;
+        let person = person.map(reads::person_of).transpose()?;
+        let sees = self.sees(caller, &at.ws).await?;
+        // One state for the target, its deployment, what was applied and the objects: a step of a deployment that
+        // commits between two of these reads would show as a change made by hand.
+        let ws = workspace_of(&at.ws)?.as_uuid();
+        let mut tx = self
+            .store
+            .workspace_snapshot(caller.org_id, ws)
+            .await
+            .map_err(store_error)?;
+        let found = reads::find(&mut tx, sees, (&at.project, &at.target), person).await?;
         let drift = drift::read(&mut tx, &self.kinds, &found).await?;
         tx.rollback().await.map_err(store_error)?;
         Ok(drift)

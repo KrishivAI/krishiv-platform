@@ -16576,7 +16576,7 @@
             "type": "boolean"
           },
           "name": {
-            "description": "Its name.",
+            "description": "Its name. Where the name itself looks like a secret, a fixed text that several fields of an object can have.",
             "type": "string"
           },
           "now": {

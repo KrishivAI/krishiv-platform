@@ -12619,7 +12619,7 @@ export interface components {
              *     value, the field's name or a name inside a value is one a plan would refuse as a secret.
              */
             hidden: boolean;
-            /** @description Its name. */
+            /** @description Its name. Where the name itself looks like a secret, a fixed text that several fields of an object can have. */
             name: string;
             /** @description The value now. Null when it is not set. */
             now: unknown;

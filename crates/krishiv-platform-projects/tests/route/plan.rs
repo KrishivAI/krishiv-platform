@@ -23,6 +23,8 @@ pub(super) struct Schemas {
     pub(super) blocked: Mutex<bool>,
     /// The name whose next changes are refused, or fail as an internal error.
     pub(super) failing: Mutex<Option<(String, ErrorCode)>>,
+    /// The object whose read fails.
+    pub(super) unreadable: Mutex<Option<Uuid>>,
     /// Every change made, as `<action> <name>`.
     pub(super) applied: Mutex<Vec<String>>,
 }
@@ -87,7 +89,16 @@ impl ProjectKind for Schemas {
                     fields: fields.clone(),
                 })
         });
-        Box::pin(async move { Ok(found) })
+        let fails = self.unreadable.lock().is_ok_and(|u| *u == Some(id));
+        Box::pin(async move {
+            if fails {
+                return Err(ApiError::new(
+                    ErrorCode::Internal,
+                    "The fake kind cannot read.",
+                ));
+            }
+            Ok(found)
+        })
     }
 
     fn named<'a>(&'a self, _: &'a mut TenantTx, name: &'a str) -> KindFuture<'a, Option<Uuid>> {
@@ -134,6 +145,15 @@ pub(super) fn app_kinds(
     access: Access,
     kinds: &Arc<Schemas>,
 ) -> TestResult<Router> {
+    app_kind(w, who, access, kinds.clone())
+}
+
+pub(super) fn app_kind(
+    w: &World,
+    who: Uuid,
+    access: Access,
+    kind: Arc<dyn ProjectKind>,
+) -> TestResult<Router> {
     let access = Arc::new(access);
     let table = RouteTable::new(project_entries()).map_err(|p| format!("{p:?}"))?;
     let router = ApiRouter::new(table, Listener::Public)
@@ -142,7 +162,6 @@ pub(super) fn app_kinds(
             org_id: w.org,
             principal_id: who,
         }));
-    let kind: Arc<dyn ProjectKind> = kinds.clone();
     let projects = Projects::new(w.db.store.clone(), access, ROOMY).with_kinds([kind]);
     Ok(mount_projects(router, &projects)?.finish((), FrameConfig::default())?)
 }

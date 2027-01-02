@@ -37731,7 +37731,7 @@
         "description": "A field that differs.",
         "properties": {
           "name": {
-            "description": "The field's name.",
+            "description": "Its name. Where the name itself looks like a secret, a fixed text that several fields of an object can have.",
             "type": "string"
           },
           "hidden": {
