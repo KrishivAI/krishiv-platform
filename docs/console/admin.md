@@ -129,6 +129,9 @@ place where the client secret is stored; the console never asks for the secret i
 
 The platform refuses a change that would leave no admin able to sign in.
 
+After a change, people who are still setting up their sign-in start again with their link, or with a new one from an
+administrator. People who are fully signed in stay signed in.
+
 ### Sessions and tokens
 
 Choose after how long without activity a session ends, 12 hours by default. A session ends after 7 days at the
