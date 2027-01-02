@@ -27,12 +27,14 @@
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/notebook.ts";
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
+  import { meQuery } from "#lib/session.ts";
   import { NotebookSaver, type NotebookSaveState } from "#lib/notebooks/autosave.ts";
   import {
     holderOf,
     openSession,
     readRelayNotebook,
     readSession,
+    readPresence,
     releasePresence,
     requestTicket,
     saveRelayNotebook,
@@ -100,6 +102,7 @@
   import PageHead from "#lib/ui/PageHead.svelte";
 
   const props: { ws: string; file: string } = $props();
+  const me = createQuery(() => meQuery());
   // Fixed for this page's life: a save or a release that ends after the person left is still this notebook's.
   const { ws, file } = untrack(() => ({ ws: props.ws, file: props.file }));
 
@@ -124,6 +127,8 @@
   let saver: NotebookSaver | undefined;
   let renewTimer: ReturnType<typeof setInterval> | undefined;
   let gone = false;
+  // Editing was given to an `open()` that has not taken it on, and it is this tab's to give back.
+  let pending = false;
 
   const editable = $derived(right === "edit" && nb !== undefined && nb.readOnly === undefined && !stoppedSaving());
   function stoppedSaving(): boolean {
@@ -414,12 +419,31 @@
     return a.ticket.ticket;
   }
 
+  /**
+   * The person holds editing already, so from another tab: a ticket only renews that hold, and this page must not
+   * give it back. Not known counts as held; a hold nobody renews lapses by itself.
+   */
+  async function heldByMe(): Promise<boolean> {
+    try {
+      const { holder } = await readPresence(ws, file);
+      return holder !== undefined && (me.data === undefined || holder.id === me.data.id);
+    } catch {
+      return true;
+    }
+  }
+
+  function giveBack(): void {
+    if (!pending) return;
+    pending = false;
+    void releasePresence(ws, file);
+  }
+
   async function open(): Promise<void> {
     loading = true;
     openError = undefined;
     holder = undefined;
-    // Editing was given to this call and the page has not taken it on yet.
-    let acquired = false;
+    // A renewal of the read before would take editing again, also when this one fails.
+    clearInterval(renewTimer);
     try {
       // Read first, edit asked for after: a notebook that does not open is then never held against other people,
       // and nothing has to be given back that another tab of the person holds.
@@ -430,23 +454,22 @@
       // Nothing can be saved, so the page does not hold editing against other people.
       let r: TicketRight = "read";
       if (!doc.saving_unavailable) {
+        const elsewhere = right !== "edit" && (await heldByMe());
+        if (gone) return;
         try {
           ticket = await ticketOf("edit");
           r = "edit";
-          acquired = true;
+          pending = !elsewhere;
         } catch (e) {
           holder = holderOf(e);
           // Someone else edits, or the person may only read: the page stays read-only.
           if (holder === undefined && !(e instanceof ApiError && e.status === 403)) throw e;
         }
         // Another editor may have saved and left since the first read: what is edited is read while editing is held.
-        if (acquired && !gone) doc = await readRelayNotebook(file, ticket);
+        if (r === "edit" && !gone) doc = await readRelayNotebook(file, ticket);
       }
-      if (gone) {
-        if (acquired) void releasePresence(ws, file);
-        return;
-      }
-      acquired = false;
+      if (gone) return giveBack();
+      pending = false;
       right = r;
       meta = doc;
       py?.dispose();
@@ -488,7 +511,8 @@
           : undefined;
       startRenewal(r);
     } catch (e) {
-      if (acquired) void releasePresence(ws, file);
+      if (pending) right = "read"; // given back here, so leaving does not do it again
+      giveBack();
       openError = e;
     } finally {
       loading = false;
@@ -768,6 +792,11 @@
     py?.dispose();
     const s = saver;
     const editing = right === "edit";
+    // The page as "Back" may show it again holds nothing.
+    right = "read";
+    // A read still on its way must not keep others waiting: what it acquired goes back now.
+    if (editing) pending = false;
+    else giveBack();
     void (s ? s.flush() : Promise.resolve()).finally(() => {
       s?.dispose();
       if (editing) void releasePresence(ws, file);

@@ -2612,6 +2612,11 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
           : relayNotebook(),
       }),
   );
+  // Nobody is editing the notebook.
+  await page.route(
+    (url) => url.pathname.endsWith(`/notebook-presence/${NB_FILE}`),
+    (route) => (route.request().method() === "GET" ? route.fulfill({ json: { file_id: NB_FILE } }) : route.fallback()),
+  );
   await page.route(
     (url) => url.pathname === `/k/notebooks/${NB_FILE}/outputs`,
     (route) => route.fulfill({ json: route.request().method() === "PUT" ? { object_version: "o1" } : { cells: [] } }),
