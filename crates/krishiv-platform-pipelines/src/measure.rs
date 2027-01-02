@@ -19,7 +19,7 @@ use crate::{
     advance::{COMPUTE_LOST, Progress, RUN_LOST},
     api::PipelineCheck,
     checks::{internal, sql_error},
-    owner::{run_owner, waits_for_owner},
+    owner::{owner_acts, run_owner, waits_for_owner},
     pipelines::Pipelines,
     plan::Planned,
     run_state::RunEnd,
@@ -426,8 +426,8 @@ impl Pipelines {
         Ok(over)
     }
 
-    /// Whether `subject` has the owner that the run `update` was asked for by, who owns the pipeline still and agreed.
-    /// The checks are that owner's code, so they never read with the rights of another one.
+    /// Whether `subject` has the owner that the run `update` was asked for by, who owns the pipeline still,
+    /// may act, and agreed. The checks are that owner's code, so they never read with the rights of another one.
     async fn is_the_owners(&self, subject: &Subject, update: Uuid) -> Result<bool, ApiError> {
         let mut tx = self
             .store
@@ -441,6 +441,8 @@ impl Pipelines {
             run_owner!("u"),
             " = $2 AND p.owner_principal = $2 AND NOT ",
             waits_for_owner!("p"),
+            " AND ",
+            owner_acts!("p"),
             ")"
         ))
         .bind(update)

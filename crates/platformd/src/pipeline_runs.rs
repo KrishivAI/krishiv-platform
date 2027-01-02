@@ -475,11 +475,14 @@ impl EngineRuns {
         }
         // A cancelled run leaves the pipeline stopped, and a stopped one takes no run.
         if matches!(live.state.as_str(), "paused" | "stopped") {
+            may_use(&self.access, subject, ask.generation.compute_id).await?;
             client
                 .resume_pipeline(&id, &ask.request_id.to_string())
                 .await
                 .map_err(call_error)?;
         }
+        // Asked again: the right may be gone since the first time, and the engine took its time to answer.
+        may_use(&self.access, subject, ask.generation.compute_id).await?;
         Ok((client, id))
     }
 
@@ -564,6 +567,10 @@ struct Reached {
 impl Runs for EngineRuns {
     fn place<'a>(&'a self, subject: &'a Subject, update: Uuid) -> SeamFuture<'a, Place> {
         Box::pin(self.placed(subject, update))
+    }
+
+    fn may_use<'a>(&'a self, subject: &'a Subject, compute: Uuid) -> SeamFuture<'a, ()> {
+        Box::pin(may_use(&self.access, subject, compute))
     }
 
     fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, Answer> {

@@ -9,6 +9,9 @@ ALTER TABLE updates ADD COLUMN owner_principal uuid;
 -- The owner for whom the engine was asked to start it, compared with the one that the engine has. NULL: an ask of a
 -- server that compared nothing, so only the engine can say whom that run works for.
 ALTER TABLE update_asks ADD COLUMN owner_principal uuid;
+-- The pipeline's owner when the version's deploy began, whose rights its plan used. NULL: a deploy of a server that did
+-- not write it, which only a person finishes.
+ALTER TABLE pipeline_versions ADD COLUMN owner_principal uuid;
 
 -- It got another owner before its first deploy: a deploy by anybody else leaves it waiting for that owner. A deployed
 -- one waits with its state, 'awaiting_owner'.

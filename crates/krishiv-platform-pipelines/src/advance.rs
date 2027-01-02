@@ -1202,6 +1202,16 @@ impl Pipelines {
             let _ = working.runs.stop(subject, id).await;
             asked = true;
         }
+        // The right to use the compute may be taken away during the run. Not to know is no reason to end it.
+        let barred = match run.generation {
+            Some(generation) if going && !asked => working
+                .runs
+                .may_use(subject, generation.compute_id)
+                .await
+                .err()
+                .filter(refused),
+            _ => None,
+        };
         let (mut tx, pipeline, now) = self.relock(&run).await?;
         if now.over().is_some() || now.engine_run != run.engine_run {
             return Ok(now.progress());
@@ -1252,8 +1262,21 @@ impl Pipelines {
                     .await
                     .map_err(sql_error)?;
             }
+            if let Some(why) = &barred {
+                // Every later step sees that it is to end, and its end says why.
+                sqlx::query(
+                    "UPDATE updates SET cancel_requested_at = now(), error_class = $2, error_message = $3 \
+                     WHERE id = $1 AND cancel_requested_at IS NULL",
+                )
+                .bind(now.id)
+                .bind(why.class().unwrap_or(OWNER_MAY_NOT_USE_COMPUTE))
+                .bind(why.message())
+                .execute(&mut *tx)
+                .await
+                .map_err(sql_error)?;
+            }
             tx.commit().await.map_err(store_error)?;
-            if stop && !asked {
+            if (stop || barred.is_some()) && !asked {
                 // Only this read told it. As above, the next step asks again.
                 let _ = working.runs.stop(subject, id).await;
             }

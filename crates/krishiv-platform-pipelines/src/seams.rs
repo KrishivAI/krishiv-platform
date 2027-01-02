@@ -523,6 +523,9 @@ pub trait Runs: Send + Sync + 'static {
     /// Where the run `update` of `subject` goes.
     fn place<'a>(&'a self, subject: &'a Subject, update: Uuid) -> SeamFuture<'a, Place>;
 
+    /// Whether the owner of `subject` may use `compute` now: a refusal says that they may not.
+    fn may_use<'a>(&'a self, subject: &'a Subject, compute: Uuid) -> SeamFuture<'a, ()>;
+
     /// Starts a run, on the generation that `ask` names and no other. An error is no answer: the run may have begun, or
     /// may still begin.
     fn start<'a>(&'a self, subject: &'a Subject, ask: &'a RunAsk) -> SeamFuture<'a, Answer>;

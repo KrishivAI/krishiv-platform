@@ -27,7 +27,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use axum::Router;
 use axum::http::StatusCode;
 use common::{ALL, Answer, Fallible, Setup, Workspace, app, pipelines, send, send_with};
-use deployed::{Case, FILTERED, member};
+use deployed::{Case, FILTERED, join_as_owner, member};
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::lineage::{
     LineageObject, LineageRecord, LineageRecorded, LineageRun, LineageSink, RecordedFuture,
@@ -41,8 +41,8 @@ use krishiv_platform_pipelines::seams::{
     SentAsk, Subject, Unmeasured, UsedName,
 };
 use krishiv_platform_pipelines::{
-    AWAITING_OWNER, COMPUTE_LOST, Left, MAY_LOSE_DATA, NOT_DEPLOYED, PAUSED, Pipelines, Progress,
-    RUN_FAILED, RUN_LOST, RUN_STALE,
+    AWAITING_OWNER, COMPUTE_LOST, Left, MAY_LOSE_DATA, NOT_DEPLOYED, OWNER_MAY_NOT_USE_COMPUTE,
+    PAUSED, Pipelines, Progress, RUN_FAILED, RUN_LOST, RUN_STALE,
 };
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::restore::pipelines::{marked, start};
@@ -70,6 +70,8 @@ struct Shop {
     refuses: Option<&'static str>,
     /// The engine takes no run yet, and says so before it wrote anything down.
     not_yet: bool,
+    /// What the question whether the owner may use the compute gets instead of a yes.
+    no_right: Option<ErrorCode>,
     /// The compute has no started generation.
     no_place: bool,
     /// How often the compute was started again.
@@ -195,6 +197,15 @@ impl Runs for Work {
             Ok(Place {
                 compute_id: Uuid::from_u128(7),
                 number: (!shop.no_place).then_some(1 + shop.started_again),
+            })
+        })
+    }
+
+    fn may_use<'a>(&'a self, _subject: &'a Subject, _compute: Uuid) -> SeamFuture<'a, ()> {
+        Box::pin(async {
+            self.shop().no_right.map_or(Ok(()), |code| {
+                Err(ApiError::new(code, "May the owner use it?")
+                    .with_class(OWNER_MAY_NOT_USE_COMPUTE, None))
             })
         })
     }
@@ -557,6 +568,8 @@ const CANCELLED: Progress = Progress::Over {
 mod agreement;
 #[path = "runs/events.rs"]
 mod events;
+#[path = "runs/left.rs"]
+mod left;
 
 #[tokio::test]
 async fn a_run_goes_to_its_end_and_its_commit_is_in_the_lineage_once() -> Fallible {
@@ -1398,19 +1411,7 @@ impl Running {
 
     /// Makes the pipeline's owner a member of the workspace, whom its triggers can run as.
     async fn owned(&self) -> Fallible {
-        let place = self.case.place;
-        let mut tx = self.case.db.store.workspace(place.org, place.ws).await?;
-        for statement in [
-            "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
-             SELECT org_id, owner_principal, 'person', 'Olga', 'olga', 'olga@example.com', 'olga@example.com' \
-             FROM pipelines ON CONFLICT DO NOTHING",
-            "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
-             SELECT org_id, workspace_id, owner_principal, owner_principal FROM pipelines ON CONFLICT DO NOTHING",
-        ] {
-            sqlx::query(statement).execute(&mut *tx).await?;
-        }
-        tx.commit().await?;
-        Ok(())
+        join_as_owner(&self.case.db, self.case.place).await
     }
 
     /// Why a pass over the triggers could not start a run, for each that it speaks of. It starts none.

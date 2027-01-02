@@ -19,6 +19,7 @@ use uuid::Uuid;
 
 use crate::{
     api::TransferPipeline,
+    asks,
     checks::{bad_field, object_body, principal, principal_uuid, sql_error},
     measure::MEASURED_WITHIN,
     pipelines::{Pipelines, Target, Which, by_id, denied, not_by_project, stored},
@@ -109,6 +110,18 @@ impl Pipelines {
                 )
                 .with_class(RUN_ACTIVE, None)
                 .with_hint("Stop the run, or wait for its end, then transfer the pipeline."));
+            }
+            // An earlier run that the engine may still have writes as its owner of then. Where that owner may act no more,
+            // the catalog refuses it, and nobody could run the pipeline to settle it.
+            if row.owner_acts && asks::blocked(tx, row.id, Uuid::nil()).await? {
+                return Err(ApiError::new(
+                    ErrorCode::Conflict,
+                    "An earlier run of this pipeline may still write.",
+                )
+                .with_class(RUN_ACTIVE, None)
+                .with_hint(
+                    "Stop or restart the compute of that run, run the pipeline once, then transfer it.",
+                ));
             }
             // Its checks read with the owner's rights. Those that nobody measures hold nothing back for ever.
             let measured: bool = sqlx::query_scalar(

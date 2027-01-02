@@ -34,7 +34,7 @@ use crate::{
     checks::{after_of, bad_field, internal, object_body, principal, sql_error},
     deploy::{MAX_REASON, refused, subject_of},
     measure,
-    owner::run_owner,
+    owner::{owner_inactive, run_owner},
     pause::may_start,
     pipelines::{PageQuery, Pipelines, Row, Target, Which, denied},
     plan::Planned,
@@ -301,6 +301,10 @@ impl Pipelines {
         let working = self.working()?;
         let (version, plan) = live_plan(tx, row.id).await?;
         may_start(row)?;
+        // A request is let in by its session, but the run has the owner's rights, and nobody has looked at the owner.
+        if !row.owner_acts {
+            return Err(owner_inactive());
+        }
         if is_continuous(tx, row.id).await? {
             return Err(
                 ApiError::new(ErrorCode::Conflict, "This pipeline runs continuously.")

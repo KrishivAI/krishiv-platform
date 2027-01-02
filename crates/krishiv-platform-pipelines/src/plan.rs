@@ -553,6 +553,7 @@ mod tests {
             deleted_us: None,
             engine_state: None,
             owner_unasked: false,
+            owner_acts: true,
         };
         let by = |principal_id| Caller {
             org_id: Uuid::now_v7(),

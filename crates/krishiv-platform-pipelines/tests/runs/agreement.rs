@@ -5,13 +5,13 @@
 //! name of the owner before goes on.
 
 use krishiv_platform_pipelines::seams::DatasetClass;
-use krishiv_platform_pipelines::{PLAN_STALE, Swept, USER_CODE_UNSUPPORTED};
+use krishiv_platform_pipelines::{PLAN_STALE, USER_CODE_UNSUPPORTED};
 use tokio::sync::Semaphore;
 
 use crate::deployed::{Fake, Gate, STOPPED_AFTER_BIND, member};
 
 use super::supervisor::{at_work, claim, continuous, runs, step};
-use super::transfer::{deploy, moved, person, reassigned, resumed_by, someone};
+use super::transfer::{as_owner, deploy, moved, person, reassigned, resumed_by, someone};
 use super::*;
 
 /// The state of a pipeline that is active to a server which knows nothing of the wait.
@@ -403,7 +403,7 @@ async fn a_start_that_the_engine_put_off_is_over_when_the_owner_changed_meanwhil
         assert_eq!(it.last("state").await?, "cancelled", "{resumes}");
         if resumes {
             // The new owner's request is a run of its own.
-            let own = super::transfer::as_owner(&it, ana)?;
+            let own = as_owner(&it, ana)?;
             let asked = send(&own, "POST", &it.case.at(":run"), Some(&json!({}))).await?;
             assert_eq!(asked.status, StatusCode::ACCEPTED, "{}", asked.body);
             assert_eq!(it.work.shop().queued.len(), 2);
@@ -491,7 +491,7 @@ async fn a_deploy_makes_no_further_table_once_the_owner_changed() -> Fallible {
 }
 
 #[tokio::test]
-async fn the_sweeper_goes_on_for_the_new_owner_who_agreed() -> Fallible {
+async fn only_the_new_owner_finishes_a_deploy_of_the_one_before() -> Fallible {
     let (fake, gate) = gated();
     gate.go.add_permits(1);
     let it = Running::over(Case::with(fake).await?)?;
@@ -514,14 +514,15 @@ async fn the_sweeper_goes_on_for_the_new_owner_who_agreed() -> Fallible {
     left?;
     assert_eq!(swept?.finished, 0);
     assert_eq!(it.case.states().await?, ["1 pending"]);
+    // It was planned with the rights of the owner before, so its new owner says yes to it, and nobody else does.
     let swept = it.case.fake.sweep(&it.case.db).await?;
-    assert_eq!(
-        swept,
-        Swept {
-            finished: 1,
-            ..Swept::default()
-        }
-    );
+    assert_eq!(swept.finished, 0);
+    assert_eq!(it.case.states().await?, ["1 pending"]);
+    let path = it.case.at(":resume-deploy");
+    let refused = send(&it.other(ALL)?, "POST", &path, None).await?;
+    assert_eq!(refused.class(), AWAITING_OWNER, "{}", refused.body);
+    let done = send(&as_owner(&it, ana)?, "POST", &path, None).await?;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.body);
     assert_eq!(
         it.case.fake.world().made_as,
         [it.case.maker.principal_id, ana]

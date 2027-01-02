@@ -233,12 +233,14 @@ The owner of a pipeline may do all of this. Anyone else needs a privilege on it:
 Its owner cannot give it to somebody else by that alone: a transfer (`POST
 /api/v1/w/{ws}/pipelines/{pipeline}:transfer`) needs `MANAGE` on the workspace, and a pipeline that you can see. After a
 transfer the new owner has to resume it. Until then nobody else can deploy it, and a deploy that stopped half-way is
-not finished by itself. One that was never deployed waits for a deploy by its new owner. A transfer waits for the end of
-a run and of its checks. When an owner is deactivated, a run of theirs is stopped and commits nothing more. An engine
+finished only by the new owner. One that was never deployed waits for a deploy by its new owner. A transfer waits for the end of
+a run and of its checks. When an owner is deactivated or leaves the workspace, a run of theirs is stopped and commits nothing
+more. An engine
 that still has the former owner refuses its runs with `KRISHIV_PIPELINE_OWNER_DIFFERS`, also after that: the platform
 cannot change the owner in the engine yet.
 
 A run works with the rights of the pipeline's owner, whoever started it. The owner needs `RUN` on the compute of the
-run, or the run fails with `KRISHIV_PIPELINE_OWNER_MAY_NOT_USE_COMPUTE`.
+run, or the run fails with `KRISHIV_PIPELINE_OWNER_MAY_NOT_USE_COMPUTE`. If that right is taken away during the run, the run
+is stopped.
 
 What each privilege holds is in the [access reference](../reference/identity/access.md).

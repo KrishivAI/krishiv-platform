@@ -52,7 +52,7 @@ pub(super) fn person(id: Uuid) -> String {
     PersonId::from_uuid(id).to_string()
 }
 
-async fn give(it: &Running, by: &Router, to: &str) -> Fallible<Answer> {
+pub(super) async fn give(it: &Running, by: &Router, to: &str) -> Fallible<Answer> {
     let body = json!({ "owner": to });
     send(by, "POST", &it.case.at(":transfer"), Some(&body)).await
 }
@@ -746,7 +746,9 @@ async fn a_transfer_and_a_deploy_do_not_run_beside_each_other() -> Fallible {
             assert_eq!(state, ["none"]);
             assert!(it.case.fake.world().made_as.is_empty());
             let own = as_owner(&it, ana)?;
-            let done = send(&own, "POST", &it.case.at(":resume-deploy"), None).await?;
+            // The new owner begins their own.
+            gate.go.add_permits(1);
+            let done = send(&own, "POST", &it.case.at(":deploy"), Some(&ask)).await?;
             assert_eq!(done.status, StatusCode::OK, "{}", done.body);
             assert_eq!(it.case.fake.world().made_as, [ana]);
         } else {

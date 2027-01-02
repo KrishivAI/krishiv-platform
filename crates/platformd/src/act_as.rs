@@ -167,7 +167,11 @@ async fn acting(
                      ON r.org_id = u.org_id AND r.workspace_id = u.workspace_id AND r.id = u.job_run_id \
                      JOIN compute_members m \
                      ON m.org_id = r.org_id AND m.workspace_id = r.workspace_id AND m.compute_id = r.compute_id \
+                     JOIN pipelines p \
+                     ON p.org_id = u.org_id AND p.workspace_id = u.workspace_id AND p.id = u.pipeline_id \
                      WHERE m.id = $1 AND r.run_as_principal = $2 AND u.workspace_id = $3 \
+                     AND p.owner_principal = $2 AND p.deleted_at IS NULL AND NOT p.owner_unasked \
+                     AND p.engine_state IS DISTINCT FROM 'awaiting_owner' \
                      AND u.state IN ('resolving', 'running') AND m.state IN ('running', 'draining') \
                      AND (u.compute_generation IS NULL OR u.compute_generation = ",
                 made_us!("m."),
@@ -752,6 +756,21 @@ mod tests {
         .await?;
         assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
         assert_eq!(scope(other, w.asha).await, None, "another member");
+        set("UPDATE pipelines SET owner_principal = m.id FROM compute_members m WHERE m.id = $1")
+            .await?;
+        assert_eq!(
+            scope(w.member, w.asha).await,
+            None,
+            "the pipeline is another's"
+        );
+        set("UPDATE pipelines SET owner_principal = created_by WHERE $1::uuid IS NOT NULL").await?;
+        assert_eq!(
+            scope(w.member, w.asha).await,
+            None,
+            "who has it again was not asked"
+        );
+        set("UPDATE pipelines SET owner_unasked = false WHERE $1::uuid IS NOT NULL").await?;
+        assert_eq!(scope(w.member, w.asha).await, Some(CapScope::Write));
         set("UPDATE updates SET state = 'completed', ended_at = now() \
              WHERE compute_id = (SELECT compute_id FROM compute_members WHERE id = $1)")
         .await?;

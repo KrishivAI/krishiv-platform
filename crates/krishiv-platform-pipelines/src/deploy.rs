@@ -29,7 +29,7 @@ use crate::api::DeployPipeline;
 use crate::checks::{bad_field, internal, not_found, sql_error};
 use crate::datasets::{bind_table, retire, write_datasets};
 use crate::owner::deploys_for;
-use crate::pause::awaiting_owner;
+use crate::pause::{AWAITING_OWNER, awaiting_owner};
 use crate::pipelines::{
     Pipelines, Row, Target, VERSION_SELECT, Which, denied, next_number, not_by_project, version_of,
 };
@@ -286,6 +286,7 @@ impl Pipelines {
                     .clone()
                     .ok_or_else(|| internal("a deployed version has no plan"))?;
                 owners_code(caller, row, &Planned::of(plan)?.run)?;
+                self.taken_over(caller, &subject, &version).await?;
                 *version
             }
             (None, Standing::Clear) => {
@@ -306,6 +307,44 @@ impl Pipelines {
             .await?;
         lock.check().await.map_err(store_error)?;
         Ok((subject, version))
+    }
+
+    /// Lets `caller` finish the open `version`. One that began for another owner was planned with that owner's rights, so
+    /// only the owner of now may say yes to it. It is theirs from then on.
+    async fn taken_over(
+        &self,
+        caller: &Caller,
+        subject: &Subject,
+        version: &Version,
+    ) -> Result<(), ApiError> {
+        if version.owner == Some(subject.owner) {
+            return Ok(());
+        }
+        if caller.principal_id != subject.owner {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "This deploy began for another owner of the pipeline.",
+            )
+            .with_class(AWAITING_OWNER, None)
+            .with_hint(
+                "The pipeline's owner finishes it, or somebody deploys the pipeline again.",
+            ));
+        }
+        let mut tx = self
+            .store
+            .workspace(subject.org_id, subject.workspace_id)
+            .await
+            .map_err(store_error)?;
+        deploys_for(&mut tx, subject, Some(caller.principal_id)).await?;
+        sqlx::query(
+            "UPDATE pipeline_versions SET owner_principal = $2 WHERE id = $1 AND state = 'pending'",
+        )
+        .bind(version.id)
+        .bind(subject.owner)
+        .execute(&mut *tx)
+        .await
+        .map_err(sql_error)?;
+        tx.commit().await.map_err(store_error)
     }
 
     /// Steps 1 to 3: answers the pending version once the engine has it.
@@ -340,12 +379,20 @@ impl Pipelines {
             }
         };
         // From here on the engine may have been asked, whatever becomes of this process.
-        self.may_be_sent(subject, version, &planned, ask).await?;
+        self.may_be_sent(caller, subject, version, &planned, ask)
+            .await?;
         lock.check().await.map_err(store_error)?;
         let now = deploys.engine.live(subject).await?;
-        if now.map(|now| now.version) != parent {
-            let error = stale();
-            self.close(subject, version, &error, None).await?;
+        // A change of owner waits for no deploy, and the engine is to get nothing in the name of the one before.
+        let goes_on = if now.map(|now| now.version) == parent {
+            self.still_for(caller, subject).await
+        } else {
+            Err(stale())
+        };
+        if let Err(error) = goes_on {
+            if refused(&error) {
+                self.close(subject, version, &error, None).await?;
+            }
             return Err(error);
         }
         let order = DeployAsk {
@@ -379,6 +426,17 @@ impl Pipelines {
         if same { Ok(version) } else { Err(diverged()) }
     }
 
+    /// Refuses a step that `caller` may not take in the name of `subject`'s owner any more: see [`deploys_for`].
+    async fn still_for(&self, caller: &Caller, subject: &Subject) -> Result<(), ApiError> {
+        let mut tx = self
+            .store
+            .workspace(subject.org_id, subject.workspace_id)
+            .await
+            .map_err(store_error)?;
+        deploys_for(&mut tx, subject, Some(caller.principal_id)).await?;
+        tx.rollback().await.map_err(store_error)
+    }
+
     /// Step 1: the newest version becomes `pending`, or a copy of it where it was deployed before. An open deploy ends
     /// as superseded: the engine has it, and this one replaces it there. It opens again where this one never gets there.
     async fn open(
@@ -393,6 +451,7 @@ impl Pipelines {
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
+        deploys_for(&mut tx, subject, Some(caller.principal_id)).await?;
         let found = sqlx::query(
             "SELECT v.id, v.state FROM pipelines p \
              JOIN pipeline_versions v ON v.id = p.current_version_id AND v.pipeline_id = p.id \
@@ -444,13 +503,14 @@ impl Pipelines {
         };
         sqlx::query(
             "UPDATE pipeline_versions SET state = 'pending', deploy_id = $2, deploy_step = 1, deployed_by = $3, \
-             parent_engine_version = $4, deploy_started_at = now(), deploy_ended_at = NULL, step_error = NULL \
-             WHERE id = $1",
+             parent_engine_version = $4, deploy_started_at = now(), deploy_ended_at = NULL, step_error = NULL, \
+             owner_principal = $5 WHERE id = $1",
         )
         .bind(id)
         .bind(deploy_id)
         .bind(caller.principal_id)
         .bind(parent.map(|parent| parent.to_string()))
+        .bind(subject.owner)
         .execute(&mut *tx)
         .await
         .map_err(sql_error)?;
@@ -496,8 +556,10 @@ impl Pipelines {
         }
     }
 
+    /// Writes the plan down before the engine is asked, or ends the version where it may not be.
     async fn may_be_sent(
         &self,
+        caller: &Caller,
         subject: &Subject,
         version: Uuid,
         planned: &Planned,
@@ -510,6 +572,13 @@ impl Pipelines {
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
+        if let Err(error) = deploys_for(&mut tx, subject, Some(caller.principal_id)).await {
+            tx.rollback().await.map_err(store_error)?;
+            if refused(&error) {
+                self.close(subject, version, &error, Some(planned)).await?;
+            }
+            return Err(error);
+        }
         let done = sqlx::query(
             "UPDATE pipeline_versions SET deploy_step = 2, plan = $2, graph_fingerprint = $3, decisions = $4 \
              WHERE id = $1 AND state = 'pending' AND deploy_step = 1",
@@ -589,7 +658,8 @@ impl Pipelines {
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
-        // A refusal that comes from a change of owner says nothing of the version: the next owner goes on with it.
+        // A refusal that comes from a change of owner says nothing of the version: the next owner goes on with it,
+        // once they say so.
         if let Err(e) = deploys_for(&mut tx, subject, by).await {
             return made.and(Err(e));
         }

@@ -92,6 +92,8 @@ pub(crate) struct Gate {
 pub(crate) struct Fake {
     pub(crate) world: Arc<Mutex<World>>,
     pub(crate) gate: Option<Arc<Gate>>,
+    /// The same for each question what is live.
+    pub(crate) live_gate: Option<Arc<Gate>>,
     /// The same once a table is made.
     pub(crate) made_gate: Option<Arc<Gate>>,
 }
@@ -108,6 +110,7 @@ impl Fake {
                 ..World::default()
             })),
             gate: None,
+            live_gate: None,
             made_gate: None,
         }
     }
@@ -192,6 +195,12 @@ pub(crate) fn refusal(class: &str) -> ApiError {
 impl Engine for Fake {
     fn live<'a>(&'a self, subject: &'a Subject) -> SeamFuture<'a, Option<Deployed>> {
         Box::pin(async {
+            if let Some(gate) = &self.live_gate {
+                gate.reached.add_permits(1);
+                if let Ok(permit) = gate.go.acquire().await {
+                    permit.forget();
+                }
+            }
             let world = self.world();
             if world.unaskable.contains(&subject.pipeline_id) {
                 return Err(ApiError::new(
@@ -423,6 +432,22 @@ impl Tables for Fake {
     }
 }
 
+/// Makes the pipeline's owner an active member of the workspace, without whom nothing runs.
+pub(crate) async fn join_as_owner(db: &TestDb, place: Workspace) -> Fallible {
+    let mut tx = db.store.workspace(place.org, place.ws).await?;
+    for statement in [
+        "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+         SELECT org_id, owner_principal, 'person', 'Olga', 'olga', 'olga@example.com', 'olga@example.com' \
+         FROM pipelines ON CONFLICT DO NOTHING",
+        "INSERT INTO workspace_members (org_id, workspace_id, principal_id, added_by) \
+         SELECT org_id, workspace_id, owner_principal, owner_principal FROM pipelines ON CONFLICT DO NOTHING",
+    ] {
+        sqlx::query(statement).execute(&mut *tx).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
 /// A pipeline, its owner's routes and the engine behind them.
 pub(crate) struct Case {
     pub(crate) db: TestDb,
@@ -453,6 +478,7 @@ impl Case {
         .await?;
         assert_eq!(made.status, StatusCode::CREATED, "{}", made.body);
         let id = made.text("id")?;
+        join_as_owner(&db, place).await?;
         Ok(Self {
             db,
             place,

@@ -537,22 +537,6 @@ impl Pipelines {
         row: &Row,
         trigger: &PipelineTrigger,
     ) -> Result<(), ApiError> {
-        // A request is let in by its session; nobody has looked at this one yet.
-        let acts: bool = sqlx::query_scalar(
-            "SELECT EXISTS (SELECT FROM principals p WHERE p.id = $2 AND p.state = 'active' \
-             AND (p.kind <> 'person' OR EXISTS (SELECT FROM workspace_memberships_of($1, $2))))",
-        )
-        .bind(ws)
-        .bind(row.owner)
-        .fetch_one(&mut **tx)
-        .await
-        .map_err(sql_error)?;
-        if !acts {
-            return Err(ApiError::new(
-                ErrorCode::Conflict,
-                "The owner of the pipeline is no longer active in this workspace, and its runs run as the owner.",
-            ));
-        }
         let caller = Caller {
             org_id: org,
             principal_id: row.owner,

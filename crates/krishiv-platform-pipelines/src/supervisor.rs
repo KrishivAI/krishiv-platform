@@ -31,7 +31,7 @@ use crate::asks::unclosed;
 use crate::checks::sql_error;
 use crate::lease;
 use crate::measure::Limits;
-use crate::owner::starts_by_itself;
+use crate::owner::{owner_acts, starts_by_itself};
 use crate::pipelines::Pipelines;
 use crate::runs::event;
 use crate::seams::PipelineLease;
@@ -196,11 +196,14 @@ impl Pipelines {
     }
 }
 
-/// Holds the pipeline and its lease, and reads both. `None` when the lease is no longer in force.
+/// Holds the pipeline and its lease, and reads both. One whose owner may not act in the workspace is not to run, which
+/// only this connection of the workspace can tell. `None` when the lease is no longer in force.
 async fn standing(tx: &mut TenantTx, lease: &PipelineLease) -> Result<Option<Standing>, ApiError> {
     let pipeline = sqlx::query(concat!(
         "SELECT p.owner_principal, p.mode = 'continuous' AND p.deleted_at IS NULL AND ",
         starts_by_itself!("p"),
+        " AND ",
+        owner_acts!("p"),
         " AS wanted FROM pipelines p WHERE p.id = $1 FOR UPDATE"
     ))
     .bind(lease.pipeline)

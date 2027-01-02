@@ -120,6 +120,10 @@ impl Pipelines {
             Standing::Open(version) if version.step_error.is_some() => {
                 return Ok(Outcome::Settled);
             }
+            // Its plan used the rights of whoever owned the pipeline then. Another owner finishes it, or deploys anew.
+            Standing::Open(version) if version.owner != Some(subject.owner) => {
+                return Ok(Outcome::Settled);
+            }
             Standing::Open(version) => version,
         };
         // Asked again: a deactivation does not wait for the lock.
