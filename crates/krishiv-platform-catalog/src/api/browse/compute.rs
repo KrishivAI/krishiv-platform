@@ -534,6 +534,8 @@ async fn finish(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::panic, reason = "tests")]
+
     use super::*;
 
     fn picked(names: &[&str], wanted: &str) -> Result<Option<String>, Vec<String>> {

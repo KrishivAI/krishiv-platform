@@ -621,6 +621,8 @@ async fn insert(
 
 #[cfg(test)]
 mod tests {
+    #![expect(clippy::unwrap_used, clippy::panic, reason = "tests")]
+
     use serde_json::json;
 
     use super::*;
