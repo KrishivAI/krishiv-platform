@@ -322,10 +322,18 @@ impl Work<'_> {
                     return Ok(session_id);
                 }
                 not_run(api, &self.owner, self.id, NotRun::MayNotWrite).await;
-                ApiError::permission_denied(
-                    "You cannot load into tables in this workspace any more.",
-                    serde_json::json!([]),
-                )
+                let reason = ErrorCode::PermissionDenied.as_str();
+                // The decision allowed the run, so it recorded nothing.
+                let recorded = api
+                    .access
+                    .record_refusal(&self.owner, compute, reason, None)
+                    .await;
+                recorded.err().unwrap_or_else(|| {
+                    ApiError::permission_denied(
+                        "You cannot load into tables in this workspace any more.",
+                        serde_json::json!([]),
+                    )
+                })
             }
             Err(NotRenewed::Refused(refused)) => refused.answer,
             Err(NotRenewed::Unanswered(error)) => {

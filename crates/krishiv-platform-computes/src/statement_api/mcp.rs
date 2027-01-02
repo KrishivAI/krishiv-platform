@@ -630,6 +630,11 @@ impl Work {
         )
         .await
         {
+            // The write may have waited past the statement's time, or its client's.
+            Ok(Submitting::Recorded | Submitting::Same(_)) if self.is_over(answer) => {
+                self.finish(&End::NotStarted).await;
+                Err(McpRefused::Starting.into())
+            }
             Ok(Submitting::Recorded | Submitting::Same(_)) => Ok(Reached {
                 member_id,
                 address,

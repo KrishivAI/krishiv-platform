@@ -144,6 +144,8 @@ impl StatementEngine for Engine {
 struct Access {
     decision: Mutex<RunDecision>,
     rests: Rests,
+    /// The refusals recorded beside the decision's own.
+    recorded: Mutex<Vec<&'static str>>,
 }
 
 fn held<T>(of: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -224,9 +226,10 @@ impl StatementAccess for Access {
         &'a self,
         _owner: &'a Owner,
         _compute_id: Uuid,
-        _reason: &'static str,
+        reason: &'static str,
         _chain: Option<&'a serde_json::Value>,
     ) -> BoxFuture<'a, Result<(), ApiError>> {
+        held(&self.recorded).push(reason);
         Box::pin(async { Ok(()) })
     }
 
@@ -266,6 +269,7 @@ impl World {
         let access = Arc::new(Access {
             decision: Mutex::new(RunDecision::Allowed { may_write: true }),
             rests: Rests::default(),
+            recorded: Mutex::default(),
         });
         let mut api = StatementApi::new(db.store.clone(), access.clone(), engine.clone(), clock);
         api.start_poll = Duration::from_millis(20);
@@ -672,6 +676,12 @@ async fn a_load_that_may_not_go_on_when_the_compute_serves_did_not_run() -> Test
         let (state, error, member) = w.row().await?;
         let loads = usize::from(refused.is_none());
         assert_eq!(w.engine.script().loads.len(), loads, "{label}");
+        // The decision records a refused run itself; that the run may not write is the runner's to record.
+        let recorded: &[&str] = match refused {
+            Some(WRITE_REFUSED) => &["permission_denied"],
+            _ => &[],
+        };
+        assert_eq!(*held(&w.access.recorded), recorded, "{label}");
         if let Some(refused) = refused {
             assert!(matches!(end, LoadEnd::NotRun(_)), "{label}: {end:?}");
             assert_eq!(
@@ -726,7 +736,7 @@ async fn a_load_whose_token_or_volume_ended_while_it_waited_did_not_run() -> Tes
         let rests = RestsOn {
             token: Some(CallerToken(TokenId::from_uuid(Uuid::from_u128(5)))),
             volume: Some(Uuid::from_u128(6)),
-            agent: None,
+            ..RestsOn::default()
         };
         let load = TableLoad {
             rests: rests.clone(),
