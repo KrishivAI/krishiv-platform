@@ -226,15 +226,15 @@ test("a Python cell starts the kernel with its stages, sends the ticket first an
   await expect(page.getByRole("group", { name: "Python starts" })).toBeVisible();
   await expect(page.getByRole("group", { name: "Python starts" })).toHaveCount(0);
 
-  expect(s.starts).toEqual([{ auth: "Bearer nbt-2", cookie: undefined, body: { language: "python" } }]);
+  expect(s.starts).toEqual([{ auth: "Bearer nbt-3", cookie: undefined, body: { language: "python" } }]);
   // The stages go before the socket asks for its ticket; the execute request comes only after it.
   const req = await executed(s);
-  expect(s.tickets.slice(1, 3)).toEqual([
+  expect(s.tickets.slice(2, 4)).toEqual([
     { file_id: NB_FILE, right: "run" },
     { file_id: NB_FILE, right: "run", kernel_id: KERNEL.id },
   ]);
   expect(s.bridge.sockets).toHaveLength(1);
-  expect(s.bridge.frames[0]?.slice(0, 2)).toEqual([{ ticket: "nbt-3" }, "krishiv_replay_request"]);
+  expect(s.bridge.frames[0]?.slice(0, 2)).toEqual([{ ticket: "nbt-4" }, "krishiv_replay_request"]);
   expect(new URL(s.bridge.last?.url() ?? "").search).toBe("");
   expect(s.bridge.replays[0]).toEqual({ executions: [] });
   expect(req.metadata).toEqual({ cellId: "py1" });

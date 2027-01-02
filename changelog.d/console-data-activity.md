@@ -10,3 +10,5 @@
   and its notice speaks of uses you cannot see.
 - Fixed: a query, alert, table or request that you may no longer see does not come back in its details when a later read
   fails, and an answered request does not stay for the next person who signs in.
+- Fixed: the console asks who is signed in at each return to its tab. Whoever signed in as somebody else in another
+  tab a moment before no longer sees what the first person had open.

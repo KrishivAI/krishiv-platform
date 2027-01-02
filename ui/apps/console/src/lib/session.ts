@@ -9,6 +9,8 @@ import { frameKeys as keys, readMe } from "./frame-query";
 export const meQuery = () => ({
   queryKey: keys.me(),
   queryFn: readMe,
+  // Another tab may have signed in somebody else a moment ago: asked at each return, however new the last answer is.
+  refetchOnWindowFocus: "always" as const,
 });
 
 export const workspacesQuery = () => ({

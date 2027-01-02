@@ -3,6 +3,7 @@
 // What the pipeline pages decide without drawing: the files of a version, the problems the server names, and what a
 // deploy still needs. The server checks everything again.
 import type { components } from "#lib/api/schema.gen.ts";
+import { confirmations } from "./slots.ts";
 
 export type Pipeline = components["schemas"]["Pipeline"];
 export type PipelineFile = components["schemas"]["PipelineFile"];
@@ -151,14 +152,16 @@ export function undecided(plan: PipelinePlan, decisions: Readonly<Record<string,
 }
 
 /**
- * The body of `:deploy`: the plan the person saw, by its fingerprint, and the decisions made on it. The server refuses
- * the deploy when another version was saved or deployed since.
+ * The body of `:deploy`: the plan the person saw, by its fingerprint, and the decisions and slots confirmed on it. The
+ * server refuses the deploy when another version was saved or deployed since.
  */
 export function deployBody(
   plan: PipelinePlan,
   decisions: Readonly<Record<string, Decision>>,
   overDiverged: boolean,
+  ticked: Readonly<Record<string, boolean>> = {},
 ): Deploy {
+  const confirmed = confirmations(plan.slots ?? [], ticked);
   const made = Object.fromEntries(
     plan.datasets.flatMap((d) => {
       const choice = decisions[d.name];
@@ -169,5 +172,6 @@ export function deployBody(
     fingerprint: plan.fingerprint,
     ...(Object.keys(made).length > 0 ? { decisions: made as NonNullable<Deploy["decisions"]> } : {}),
     ...(overDiverged ? { accept_diverged: true } : {}),
+    ...(confirmed.length > 0 ? { slot_confirmations: confirmed } : {}),
   };
 }

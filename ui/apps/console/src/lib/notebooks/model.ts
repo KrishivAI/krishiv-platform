@@ -20,7 +20,7 @@ export interface NotebookCell {
 }
 
 /** Why a file opens read-only; the page says which. */
-export type ReadOnlyReason = "newer-format" | "too-large" | "not-notebook";
+export type ReadOnlyReason = "newer-format" | "too-large" | "not-notebook" | "no-saving";
 
 export interface Notebook {
   cells: NotebookCell[];

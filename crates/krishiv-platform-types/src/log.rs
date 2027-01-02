@@ -307,6 +307,7 @@ pub const LOG_FIELDS: &[LogField] = &[
     ),
     field("code", FieldSource::Event, "The API's error code."),
     field("sandbox_id", FieldSource::Event, "The sandbox's id."),
+    field("catalog_id", FieldSource::Event, "The catalog's id."),
     field(
         "endpoint",
         FieldSource::Event,

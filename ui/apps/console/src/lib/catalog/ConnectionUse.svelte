@@ -73,9 +73,14 @@
           </tr>
         </thead>
         <tbody>
-          {#each held as s, i (i)}
+          {#each held as s (s.id)}
             <tr>
-              <td class="lead" data-label={m.sessionsCompute()}>{s.compute}</td>
+              <td class="lead" data-label={m.sessionsCompute()}>
+                {s.compute ?? m.sessionsOwn()}
+                {#if s.kind === "check" || s.kind === "listing"}
+                  <span class="k-badge">{s.kind === "check" ? m.sessionsCheck() : m.sessionsListing()}</span>
+                {/if}
+              </td>
               <td data-label={m.sessionsCount()}>{number.format(s.slots)}</td>
               <td data-label={m.sessionsSince()}>{when.format(Date.parse(s.granted_at))}</td>
             </tr>

@@ -1876,7 +1876,7 @@ export const EXTERNAL: Overrides = {
     },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/connections/con_crm/sessions": {
-    json: { items: [{ compute: "etl-m", kind: "read", slots: 2, granted_at: NOW }] },
+    json: { items: [{ id: "ses_1", compute: null, kind: "listing", slots: 1, granted_at: NOW }] },
   },
 };
 
@@ -2189,6 +2189,7 @@ export const NOTEBOOK_SESSION = {
 export const relayNotebook = (token = "v1") => ({
   file_id: NB_FILE,
   volume: "me.files",
+  volume_id: "vol_notebooks",
   path: "reports/late devices.ipynb",
   version_token: token,
   size: 900,
@@ -2198,7 +2199,7 @@ export const relayNotebook = (token = "v1") => ({
 /** The notebook's kept versions (catalog `list_file_versions`), newest first: the head, Bea's earlier save and a write
  * from outside the platform. Volume and path go as one segment each. */
 export const NB_VERSIONS_PATH =
-  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/me.files/files/reports%2Flate%20devices.ipynb/versions";
+  "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/volumes/vol_notebooks/files/reports%2Flate%20devices.ipynb/versions";
 export const NB_VERSIONS = {
   versions: [
     {
@@ -2399,12 +2400,43 @@ export const DAILY = job("daily_device_stats", ["failed", "succeeded"], {
   },
 });
 
-/** `GET …/jobs/fires/preview`: every day at 02:00 in Asia/Kolkata, from 27 November. */
-export const FIRES_PREVIEW = {
-  items: [27, 28, 29, 30, 31].map((d) => {
-    const day = new Date(Date.UTC(2026, 10, d - 1, 20, 30));
-    return { fire_time: day.toISOString().replace(".000Z", "Z"), local_time: "", dst: "none" };
-  }),
+/** Whether a cron field takes a number: a star, a number, a range, a list, or one of these with a step. */
+const cronTakes = (field: string, n: number) =>
+  field.split(",").some((part) => {
+    const [range = "*", step] = part.split("/");
+    const [from = 0, to = from] = range === "*" ? [0, 59] : range.split("-").map(Number);
+    return n >= from && n <= to && (n - from) % Number(step ?? 1) === 0;
+  });
+
+/** `GET …/jobs/fires/preview`: the next five times of the asked schedule in the asked zone, after `NOW`. For zones
+ * without a change of their clock in those days. */
+export const firesPreviewFor = (params: URLSearchParams) => {
+  const [minute = "*", hour = "*", day = "*", month = "*", weekday = "*"] = (params.get("expression") ?? "").split(" ");
+  const zone = new Intl.DateTimeFormat("en", {
+    timeZone: params.get("time_zone") ?? "UTC",
+    timeZoneName: "longOffset",
+  });
+  const offset =
+    zone
+      .formatToParts(new Date(NOW))
+      .find((p) => p.type === "timeZoneName")
+      ?.value.slice(3) || "+00:00";
+  const ahead = Date.parse(`2026-01-01T00:00:00Z`) - Date.parse(`2026-01-01T00:00:00${offset}`);
+  const items = [];
+  const start = Math.floor(Date.parse(NOW) / 60_000) + 1;
+  for (let at = start; items.length < 5 && at < start + 366 * 24 * 60; at++) {
+    const local = new Date(at * 60_000 + ahead);
+    const fits =
+      cronTakes(minute, local.getUTCMinutes()) &&
+      cronTakes(hour, local.getUTCHours()) &&
+      cronTakes(day, local.getUTCDate()) &&
+      cronTakes(month, local.getUTCMonth() + 1) &&
+      cronTakes(weekday, local.getUTCDay());
+    if (!fits) continue;
+    const fire_time = new Date(at * 60_000).toISOString().replace(".000Z", "Z");
+    items.push({ fire_time, local_time: local.toISOString().slice(0, 19) + offset, dst: "none" });
+  }
+  return { items };
 };
 
 /** `GET …/runs/run_212`: the failed run of `JOB_RUNS`. */
@@ -2869,6 +2901,8 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         return FAILURE_CAUSES;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/home":
         return HOME;
+      case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/alert-events":
+        return { items: [] };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries":
         return queryList(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_wait1":
@@ -2889,7 +2923,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         if (!(url.searchParams.get("job") ?? "job_").startsWith("job_")) return undefined;
         return { items: JOB_RUNS.items.filter((r) => r.state === (url.searchParams.get("state") ?? r.state)) };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview":
-        return FIRES_PREVIEW;
+        return firesPreviewFor(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212":
         return RUN_212;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/tasks":
@@ -3237,16 +3271,22 @@ export const CRM = {
     json: { items: [{ id: "cat_crm", kind: "catalog", full_name: "crm" }] },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm": { json: FOREIGN },
-  // As the server lists them: no id, a schema is its name.
+  // As the server lists them: the id of a schema or a table is its name.
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas": {
-    json: { items: [{ name: "public" }, { name: "sales" }] },
+    json: {
+      items: [
+        { id: "public", name: "public" },
+        { id: "sales", name: "sales" },
+      ],
+    },
   },
   "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/catalogs/cat_crm/schemas/sales/tables": {
     json: {
       items: [
-        { name: "orders", kind: "table", estimated_rows: 120000, has_primary_key: true },
-        { name: "log", kind: "table", estimated_rows: null, has_primary_key: false },
+        { id: "orders", name: "orders", kind: "table", estimated_rows: 120000, has_primary_key: true },
+        { id: "log", name: "log", kind: "table", estimated_rows: null, has_primary_key: false },
       ],
+      truncated: false,
     },
   },
 };

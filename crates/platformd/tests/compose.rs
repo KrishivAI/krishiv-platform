@@ -37,7 +37,7 @@ fn compose_sets_what_the_default_compute_needs() -> Result<(), Box<dyn Error>> {
     let mut vars = platformd_environment()?;
     // The image's, never the compose file's: the version names the binary the image carries.
     assert!(!vars.contains_key(LOCAL_ENGINE_VERSION), "{vars:?}");
-    vars.insert(LOCAL_ENGINE_VERSION.to_owned(), "0.4.0".to_owned());
+    vars.insert(LOCAL_ENGINE_VERSION.to_owned(), "0.3.2".to_owned());
 
     let computes = LocalComputes::from_vars(&|name: &str| vars.get(name).cloned())?
         .ok_or("compose.yml configures no local engine")?;

@@ -12,6 +12,7 @@ use krishiv_platform_api::serve::{serve_tcp, serve_unix};
 use krishiv_platform_catalog::branches::expiry::BranchExpiry;
 use krishiv_platform_catalog::connections::tasks::TaskExpiry;
 use krishiv_platform_catalog::trash::{HARD_KINDS, ROWS_ONLY_KINDS};
+use krishiv_platform_computes::compute_api::query_cancels_work;
 use krishiv_platform_computes::statement_api::{BudgetStops, EngineReattach};
 use krishiv_platform_computes::statements::statements_work;
 use krishiv_platform_computes::{router_stream::ChangesRemoval, wake_route};
@@ -190,6 +191,7 @@ impl Started {
         )) as _])
         .chain([Arc::new(ChangesRemoval) as _])
         .chain(wake_route::wakes_work())
+        .chain([query_cancels_work(&self.store)])
         .chain(self.extra_work)
         {
             loop_.register(work)?;
@@ -334,6 +336,17 @@ impl Started {
             async move {
                 match authority {
                     Some(authority) => authority.keep(stop).await,
+                    None => stop.await,
+                }
+            }
+        });
+        // The webhooks' sender, which ends what it is sending.
+        let mut webhooks = tokio::spawn({
+            let stop = at(staged.clone(), 1);
+            let sender = self.webhooks;
+            async move {
+                match sender {
+                    Some(sender) => sender.run(stop).await,
                     None => stop.await,
                 }
             }
@@ -535,6 +548,9 @@ impl Started {
         }
         if let Err(e) = (&mut rotations).await {
             log("secret_rotations_ended", &e.to_string());
+        }
+        if let Err(e) = (&mut webhooks).await {
+            log("webhook_sender_ended", &e.to_string());
         }
         if let Err(e) = (&mut events).await {
             log("product_events_failed", &e.to_string());

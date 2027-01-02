@@ -24,7 +24,7 @@ import type { AccessRequest } from "#lib/requests/queries.ts";
 import { askedLevel, type Level } from "#lib/share/levels.ts";
 import type { IconName } from "#lib/ui/icons.ts";
 
-export const KINDS = ["query", "run", "alert", "request", "proposal"] as const;
+export const KINDS = ["query", "run", "alert", "request", "proposal", "table"] as const;
 export type Kind = (typeof KINDS)[number];
 
 export type Row = {
@@ -32,6 +32,8 @@ export type Row = {
   id: string;
   /** A run's job, whose page the run is under. */
   job?: string;
+  /** Where the row leads, where its kind and id do not say it. */
+  href?: string;
   /** It goes on now; `at` is then when it began. */
   now?: boolean;
   /** It waits for the answer of the person who reads. */
@@ -309,9 +311,32 @@ export function find(rows: readonly Row[], typed: string, onlyProblems: boolean)
   });
 }
 
-/** The runs of two reads, each once: what the newer read says of a run stands. */
+/** How far a run is within one pass: it only goes forward. Undefined for a state this console does not know. */
+function stepOf(r: Run): number | undefined {
+  const { state, busy } = runStateView(r.state);
+  if (state === "unknown") return undefined;
+  if (!busy) return 3;
+  return state === "cancelling" ? 2 : state === "running" ? 1 : 0;
+}
+
+/** Whether `a` was read earlier in the run's life than `b`; a repair queues the run again, in a new pass. */
+function isBehind(a: Run, b: Run): boolean {
+  if (a.repair_pass !== b.repair_pass) return a.repair_pass < b.repair_pass;
+  const [from, to] = [stepOf(a), stepOf(b)];
+  return from !== undefined && to !== undefined && from < to;
+}
+
+/**
+ * The runs of two reads, each once, as far as either read saw it: a list of several pages is as new as its last page
+ * only. What the newer read says stands where that does not tell.
+ */
 export function runsOf(older: readonly Run[], newer: readonly Run[]): Run[] {
-  return [...new Map([...older, ...newer].map((r) => [r.id, r])).values()];
+  const runs = new Map(older.map((r) => [r.id, r]));
+  for (const r of newer) {
+    const was = runs.get(r.id);
+    if (!was || !isBehind(r, was)) runs.set(r.id, r);
+  }
+  return [...runs.values()];
 }
 
 /**

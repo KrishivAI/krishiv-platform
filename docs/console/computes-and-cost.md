@@ -113,6 +113,22 @@ engine, and its page says so: "Set to 0.4, runs 0.5.1: this release has no 0.4".
 
 The [access model](../reference/identity/access.md) explains the verbs and roles.
 
+## Queries running on a compute
+
+The API lists what runs or waits on a compute now, the oldest first, whichever client sent it:
+`GET /api/v1/w/{ws}/computes/{compute}/queries`. You need `RUN` on the compute and see your own queries. With `MANAGE`
+you see everybody's. The text has `?` in place of every value, your own queries' too, as in the query
+history, and a long one may be cut. When the values cannot be told apart, the whole text is `?`. Queries that have
+ended are in the query history.
+
+`POST /api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel` cancels one of them: your own with
+`RUN`, anybody's with `MANAGE`. A query id is unique only within its session, so name the session the list gives for
+it: a query of another session with the same id runs on. The answer is an operation. Read it to see how the cancel
+ended: `succeeded` when the query no longer runs, `failed` when it may still run. The audit log records who asked for
+the cancel and how it ended. The query's own client gets the engine's error `KRISHIV_QUERY_KILLED`.
+
+The compute must be running, and the platform must run it. The console has no page for this yet.
+
 ## Compute policies
 
 A policy limits the computes that a team, a person or a service principal may own. Workspace admins set them under

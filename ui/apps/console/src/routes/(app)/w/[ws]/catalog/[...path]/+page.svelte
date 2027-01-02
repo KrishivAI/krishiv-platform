@@ -16,7 +16,7 @@
   import { certifiesQuery } from "#lib/catalog/certifies.ts";
   import { addressName, addressParts } from "#lib/catalog/address.ts";
   import { droppedSearch, HAS_LINEAGE, lookupQuery, SAMPLED } from "#lib/catalog/objects.ts";
-  import { LINEAGE_SERVED } from "#lib/catalog/served.ts";
+  import { LINEAGE_SERVED, LIVE_CHANGES_SERVED } from "#lib/catalog/served.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as f from "#lib/i18n/gen/frame.ts";
@@ -35,13 +35,14 @@
   const branches = $derived(page.params.path === "__branches");
   const deleted = $derived(page.params.path === "__deleted");
   const newTable = $derived(page.params.path === "__new-table");
+  const live = $derived(LIVE_CHANGES_SERVED && page.params.path === "__live");
   const kind = $derived(page.url.searchParams.get("kind") ?? undefined);
   // An object dropped here: its name leads nowhere now, and is not looked up again while the page says so.
   let gone = $state(false);
   afterNavigate(() => (gone = false));
   const lookup = createQuery(() => ({
     ...lookupQuery(ws, name ?? "", kind),
-    enabled: name !== undefined && !gone && !branches && !deleted && !newTable,
+    enabled: name !== undefined && !gone && !branches && !deleted && !newTable && !live,
     retry: false,
   }));
   const found = $derived(lookup.data?.items[0]);
@@ -146,6 +147,7 @@
   const branchesPage = () => import("#lib/catalog/BranchesPage.svelte");
   const deletedPage = () => import("#lib/catalog/DeletedPage.svelte");
   const addData = () => import("#lib/data/AddData.svelte");
+  const liveWizard = () => import("#lib/catalog/LiveWizard.svelte");
   const folderView = () => import("#lib/catalog/FolderView.svelte");
   const objectView = () => import("#lib/catalog/ObjectView.svelte");
   const certifyForm = () => import("#lib/catalog/CertifyForm.svelte");
@@ -156,9 +158,15 @@
 
 <svelte:head>
   <title
-    >{branches ? m.tabBranches() : deleted ? m.deletedTitle() : newTable ? m.newTableTitle() : segments.at(-1)} · {inWorkspace(
-      ws,
-    )}{f.productName()}</title
+    >{branches
+      ? m.tabBranches()
+      : deleted
+        ? m.deletedTitle()
+        : newTable
+          ? m.newTableTitle()
+          : live
+            ? m.liveTitle()
+            : segments.at(-1)} · {inWorkspace(ws)}{f.productName()}</title
   >
 </svelte:head>
 {#if branches}
@@ -177,6 +185,12 @@
   <Lazy load={addData} loading={Loading}>
     {#snippet children(AddData)}
       {#key ws}<AddData {ws} />{/key}
+    {/snippet}
+  </Lazy>
+{:else if live}
+  <Lazy load={liveWizard} loading={Loading}>
+    {#snippet children(LiveWizard)}
+      {#key `${ws} ${page.url.searchParams.get("connection")}`}<LiveWizard {ws} />{/key}
     {/snippet}
   </Lazy>
 {:else}

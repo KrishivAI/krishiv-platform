@@ -277,15 +277,25 @@ test("without an expected cost the sizes without a rate are named, a young month
   page,
 }) => {
   const none = { ...FORECAST, expected: null, pace_days: null };
+  // The server sends no cost so far either while a size has no rate.
+  const unpriced = { ...none, spent: null, reason: "no_rate" };
   const read = `GET ${API}/usage/forecast`;
   const overrides: Overrides = {
     [READ]: { json: { ...USAGE, ...UNPRICED } },
-    [read]: { json: { ...none, reason: "no_rate", cost_missing_sizes: ["L", "XL"] } },
+    [read]: { json: { ...unpriced, cost_missing_sizes: ["L", "XL"] } },
   };
   await open(page, overrides);
   await expect(page.getByText("because these sizes have no rate: L and XL."), "said once").toHaveCount(1);
   await expect(page.getByText("The cost and the expected cost are not known")).toBeVisible();
+
+  // The two answers are of different moments: no size is left out, and a cost that is known is not called unknown.
+  overrides[read] = { json: { ...unpriced, cost_missing_sizes: ["XL", "XXL"] } };
+  await page.reload();
+  await expect(page.getByText("because these sizes have no rate: L, XL, and XXL."), "said once").toHaveCount(1);
   delete overrides[READ];
+  await page.reload();
+  await expect(page.getByText("The expected cost is not known, because these sizes have no rate: XL")).toBeVisible();
+  await expect(page.getByText("Cost 825,000, at today's rates")).toBeVisible();
   const quiet = [{ json: { ...none, reason: "month_too_young" } }, { status: 400, json: ERROR("invalid_request") }];
   for (const answer of quiet) {
     overrides[read] = answer;

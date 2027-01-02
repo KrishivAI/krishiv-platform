@@ -54,9 +54,10 @@ test("a two-task job with a daily schedule, its next run in its time zone", asyn
   await expect(page).toHaveURL(/\/w\/acme\/jobs\/new$/);
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("New job");
   await fields(page, "Settings").getByLabel("Name", { exact: true }).fill("nightly_stats");
-  // It runs every day at 02:00 from the start, here in another time zone.
+  // It runs every day at 02:00 from the start. The next run follows the chosen time zone.
+  await expect(page.getByText("Next run:")).toHaveText("Next run: Sun, Nov 29, 02:00");
   await page.getByLabel("Time zone").selectOption("Asia/Kolkata");
-  await expect(page.getByText("Next run:")).toHaveText("Next run: Fri, Nov 27, 02:00 (Thu, Nov 26, 20:30 UTC)");
+  await expect(page.getByText("Next run:")).toHaveText("Next run: Sun, Nov 29, 02:00 (Sat, Nov 28, 20:30 UTC)");
 
   // The new step's name takes focus, and it runs after the last one.
   await page.getByRole("button", { name: "Add a step" }).click();
@@ -1221,10 +1222,19 @@ for (const [how, at] of [
   });
 }
 
+/** From a job's page to the list, by the link a phone has: the menu has no entry for it yet. */
+async function toList(page: Page) {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("main").getByRole("link", { name: "Jobs", exact: true }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+  if (size) await page.setViewportSize(size);
+}
+
 test("the window for a query asks before what is typed is lost; Stay keeps it", async ({ page }) => {
   // From another page of the console: "New" takes the place of the list in the history, so Back leads there.
   await open(page, "/w/acme/jobs/daily_device_stats");
-  await page.getByRole("navigation").getByRole("link", { name: "Jobs", exact: true }).first().click();
+  await toList(page);
   await page.getByRole("link", { name: "New", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "New job" });
   const ask = page.getByRole("dialog", { name: "Leave without saving?" });
@@ -1262,7 +1272,7 @@ test("the window for a query asks before what is typed is lost; Stay keeps it", 
 
 test("the browser's Back, asked and confirmed, leaves the form behind in the history", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats");
-  await page.getByRole("navigation").getByRole("link", { name: "Jobs", exact: true }).first().click();
+  await toList(page);
   await page.getByRole("link", { name: "New", exact: true }).click();
   await page.getByRole("dialog", { name: "New job" }).getByRole("link", { name: "Several steps" }).click();
   await expect(page).toHaveURL(/\/jobs\/new$/);

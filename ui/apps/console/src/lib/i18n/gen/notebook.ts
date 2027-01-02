@@ -29,6 +29,7 @@ export const takenOverNoName = (): string => msg("notebook", "takenOverNoName", 
 export const beingEdited = (values: { name: string | number }): string => msg("notebook", "beingEdited", "{name} is editing: you can read this notebook and run its cells.", values);
 export const readOnlyRights = (): string => msg("notebook", "readOnlyRights", "Read-only: you can read this notebook but not change it.");
 export const readOnlyNewer = (): string => msg("notebook", "readOnlyNewer", "Read-only: this notebook was saved by a newer version of Krishiv.");
+export const readOnlyNoSaving = (): string => msg("notebook", "readOnlyNoSaving", "Read-only: saving this notebook is not there yet.");
 export const readOnlyLarge = (): string => msg("notebook", "readOnlyLarge", "Read-only: this notebook is over 16 MiB.");
 export const readOnlyNotNotebook = (): string => msg("notebook", "readOnlyNotNotebook", "This file is not a notebook this page can read.");
 export const idsNote = (): string => msg("notebook", "idsNote", "Outputs follow cell order until the file is saved.");

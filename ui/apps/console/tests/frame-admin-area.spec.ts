@@ -118,8 +118,8 @@ for (const [edition, workspaces] of [
     await open(page, { ...workspaces, ...MEMBER, ...person(false) }, "/w/acme");
     const menu = workspaceMenu(page);
     // What waits for an answer stays in reach.
-    await expect(menu.getByRole("link")).toContainText(["Home", "Data", "SQL", "Jobs", "Activity", "Settings"]);
-    await expect(menu.getByRole("link")).toHaveCount(6);
+    await expect(menu.getByRole("link")).toContainText(["Home", "Data", "SQL", "Activity", "Settings"]);
+    await expect(menu.getByRole("link")).toHaveCount(5);
     await menu.getByRole("link", { name: "Settings" }).click();
     await expect(page).toHaveURL(/\/w\/acme\/settings$/);
     await expect(main(page).getByRole("link")).toHaveText(["Computes"]);

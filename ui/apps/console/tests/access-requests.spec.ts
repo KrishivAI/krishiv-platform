@@ -246,15 +246,20 @@ servedTest("Give access gives what was asked for, once, and the details keep the
   ]);
 });
 
-/** The list with a clock that runs, and what the page reads when the person comes back to it after a while. */
+/** The list with a clock that runs, and what the page reads when the person comes back to it after a while, or `soon`:
+ *  before what was read is old. */
 async function watched(page: Page, pages: Overrides) {
   await runningClock(page);
   const stubs = await stubApi(page, pages);
   await page.goto(LIST);
   await stubs.settled();
-  return async () => {
-    await nextPoll(page);
+  return async (soon = false) => {
+    // Who is signed in is asked too. The next return must not find that read on its way: it would not ask again.
+    const me = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/me");
+    if (!soon) await nextPoll(page);
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+    await me;
+    await stubs.idle();
   };
 }
 
@@ -286,6 +291,23 @@ servedTest("a request answered here stays for the person who answered it, and fo
   // Another tab of the browser has signed in somebody else.
   pages["GET /api/v1/me"] = { json: { ...ME, id: "m-2", name: "Bea Lindqvist" } };
   await back();
+  await expect(side).toContainText("It is not here any more");
+  await expect(side).not.toContainText("fleet-health");
+});
+
+servedTest("somebody else who signed in a moment ago does not see the request answered here", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: answered("arq_1", "approved"),
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  pages[`GET ${REQUESTS}`] = { json: { items: [] } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(row(page, "fleet-health")).toHaveCount(0);
+  await expect(side.getByRole("status")).toContainText("Access given");
+  pages["GET /api/v1/me"] = { json: { ...ME, id: "m-2", name: "Bea Lindqvist" } };
+  await back(true);
   await expect(side).toContainText("It is not here any more");
   await expect(side).not.toContainText("fleet-health");
 });

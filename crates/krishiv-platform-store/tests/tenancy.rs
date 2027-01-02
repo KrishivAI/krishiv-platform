@@ -1341,6 +1341,47 @@ async fn a_cannot_point_a_foreign_key_at_a_row_of_b() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_workspace_snapshot_is_of_one_workspace_and_one_state_and_refuses_a_write() -> TestResult
+{
+    const NAME: &str = "SELECT name FROM workspaces";
+    let f = fixture().await?;
+    let mut snapshot = f.db.store.workspace_snapshot(f.a.0, f.a.1).await?;
+    let ws: Vec<Uuid> = sqlx::query_scalar("SELECT id FROM workspaces")
+        .fetch_all(&mut *snapshot)
+        .await?;
+    assert_eq!(ws, vec![f.a.1]);
+    let before: String = sqlx::query_scalar(NAME).fetch_one(&mut *snapshot).await?;
+
+    let mut tx = f.db.store.workspace(f.a.0, f.a.1).await?;
+    sqlx::query("UPDATE workspaces SET name = name || '-renamed'")
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    let still: String = sqlx::query_scalar(NAME).fetch_one(&mut *snapshot).await?;
+    assert_eq!(still, before);
+
+    let refused = sqlx::query("UPDATE workspaces SET name = name")
+        .execute(&mut *snapshot)
+        .await;
+    let code = refused
+        .as_ref()
+        .err()
+        .and_then(|e| e.as_database_error()?.code());
+    assert_eq!(code.as_deref(), Some("25006"), "{refused:?}");
+    snapshot.rollback().await?;
+
+    // The connection goes back to the pool as it was: the next transactions write.
+    for _ in 0..4 {
+        let mut tx = f.db.store.workspace(f.a.0, f.a.1).await?;
+        sqlx::query("UPDATE workspaces SET name = name")
+            .execute(&mut *tx)
+            .await?;
+        tx.rollback().await?;
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_workspace_transaction_sees_its_workspace_and_the_root_sees_no_workspace_table()
 -> TestResult {
     let f = fixture().await?;

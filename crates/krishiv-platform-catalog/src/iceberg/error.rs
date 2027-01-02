@@ -91,8 +91,8 @@ pub enum IcebergError {
     /// A properties update that both sets and removes these keys.
     #[error("keys both updated and removed: {}", .0.join(", "))]
     UpdatedAndRemoved(Vec<String>),
-    /// A write in the read-only `system` catalog.
-    #[error("the catalog `system` is read-only")]
+    /// A write in a catalog that takes none: `system` or a foreign one.
+    #[error("the catalog is read-only")]
     ReadOnlyCatalog,
     /// The request carries no credential the platform accepts.
     #[error("the request is not signed in")]

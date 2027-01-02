@@ -245,7 +245,7 @@ macro_rules! conformance {
     };
 }
 
-conformance! { lifecycle commands files task_end large_values deadline no_leftovers survival confinement }
+conformance! { lifecycle commands files output halted task_end large_values deadline no_leftovers survival confinement }
 
 /// The backend claims no more than it does.
 #[tokio::test]

@@ -5,7 +5,7 @@ description: "How a job's SQL task runs its statements: one session, at most one
 # SQL tasks
 
 `platformd` runs jobs when computes are configured; without them a run stays `queued`. SQL tasks need engine 0.4.0 or
-later. On a compute that still runs an earlier engine every SQL task run fails: restart the compute.
+later. With an earlier engine every SQL task run fails, and the console does not offer Jobs.
 
 The compute policy of a job's run-as principal limits the size of its job computes. A run that needs a new compute of a
 size the policy does not allow ends `failed` with `KRISHIV_COMPUTE_POLICY_VIOLATION`; `auto` takes the smallest size,

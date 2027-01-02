@@ -241,6 +241,10 @@ struct ToRead {
     reader_kind: String,
     /// The head's bytes are not at the file's path yet.
     copy_pending: bool,
+    /// The head is a staged object with no recorded `ETag` to compare it with.
+    unchecked: bool,
+    /// The `ETag` recorded for the object at the path; `None` while the copy is pending.
+    etag: Option<String>,
 }
 
 /// The routes' state: the database, the store that holds the volumes' objects, and the access question a listing asks.
@@ -458,10 +462,33 @@ impl<B: StorageBackend> Files<B> {
                 .await
                 .map_err(failed)?
                 .ok_or_else(ApiError::not_found)?;
-        tx.commit().await.map_err(failed)?;
         let at_path = format!("{}/{}", handles::folder(&volume.location), path.as_str());
+        let copy_pending = file.head_object != at_path;
+        // The `ETag` of the object `head_object` names: a save's staged object until its copy, else the object last
+        // copied to the path, which a rename has yet to move. A staged object's is on its write handle, which goes
+        // some days after the commit also while the copy keeps failing: another object's never stands in for it.
+        let staged = file
+            .head_object
+            .starts_with(&format!("{}/.staging/", handles::folder(&volume.location)));
+        let etag: Option<String> = sqlx::query_scalar(
+            "SELECT CASE WHEN $2 THEN (SELECT h.staged_etag FROM file_write_handles h \
+                                       WHERE h.file_id = f.id AND h.staging_key = $3) \
+                         ELSE f.copied_etag END \
+             FROM volume_files f WHERE f.id = $1",
+        )
+        .bind(file.file_id)
+        .bind(staged)
+        // The object the URL names, also when the file has another head by now.
+        .bind(&file.head_object)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(failed)?
+        .flatten();
+        tx.commit().await.map_err(failed)?;
         Ok(ToRead {
-            copy_pending: file.head_object != at_path,
+            copy_pending,
+            unchecked: staged && etag.is_none(),
+            etag,
             reader: principal(caller.principal_id, &kind, name).map_err(failed)?,
             reader_kind: kind,
             file,
@@ -472,8 +499,16 @@ impl<B: StorageBackend> Files<B> {
     /// The download URL of one file for another module's route, good for `seconds`, with the record a download
     /// leaves. The caller of this has already checked that `caller` may read the volume's files: this does not.
     ///
+    /// With it the `ETag` recorded for the object the URL reads, the file's path or a save's staged object: an object
+    /// with another was written over, and its bytes are not this version's. `None` only for a file at its path whose
+    /// object the catalog never recorded; a staged object with none is refused.
+    ///
     /// # Errors
     /// As `GET /volumes/{vol}/files/{path}`.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the caller, the place, the file expected there and the recorder are each separate"
+    )]
     pub async fn download(
         &self,
         caller: Caller,
@@ -481,10 +516,34 @@ impl<B: StorageBackend> Files<B> {
         volume_id: Uuid,
         path: &str,
         seconds: u32,
+        file_id: Option<Uuid>,
         recorder: &Recorder,
-    ) -> Result<FileRead, ApiError> {
-        self.read_for(caller, workspace_id, volume_id, path, seconds, recorder)
-            .await
+    ) -> Result<(FileRead, Option<String>), ApiError> {
+        self.read_for(
+            (caller, workspace_id, volume_id),
+            path,
+            seconds,
+            Some(file_id),
+            recorder,
+        )
+        .await
+    }
+
+    /// The file at `path` as [`Files::download`] describes it, with no URL and nothing recorded. The same rights
+    /// are the caller's to check.
+    ///
+    /// # Errors
+    /// The file is not there, or the database failed.
+    pub async fn current(
+        &self,
+        caller: Caller,
+        workspace_id: Uuid,
+        volume_id: Uuid,
+        path: &str,
+    ) -> Result<FileEntry, ApiError> {
+        let path = FilePath::new(path).map_err(|e| path_refusal(&e))?;
+        let found = self.to_read(caller, workspace_id, volume_id, &path).await?;
+        Ok(entry(found.file, &found.writers))
     }
 
     async fn read(
@@ -496,19 +555,22 @@ impl<B: StorageBackend> Files<B> {
         recorder: &Recorder,
     ) -> Result<FileRead, ApiError> {
         let seconds = MAX_PART_URL_SECS;
-        self.read_for(caller, workspace_id, volume_id, path, seconds, recorder)
+        let of = (caller, workspace_id, volume_id);
+        self.read_for(of, path, seconds, None, recorder)
             .await
+            .map(|(read, _)| read)
     }
 
+    /// With `checked`, a staged object that has no `ETag` to compare it with is refused, and so is a path that
+    /// holds another file than the one it names, before anything is recorded.
     async fn read_for(
         &self,
-        caller: Caller,
-        workspace_id: Uuid,
-        volume_id: Uuid,
+        (caller, workspace_id, volume_id): (Caller, Uuid, Uuid),
         path: &str,
         seconds: u32,
+        checked: Option<Option<Uuid>>,
         recorder: &Recorder,
-    ) -> Result<FileRead, ApiError> {
+    ) -> Result<(FileRead, Option<String>), ApiError> {
         let path = FilePath::new(path).map_err(|e| path_refusal(&e))?;
         let mut found = self.to_read(caller, workspace_id, volume_id, &path).await?;
         if found.copy_pending {
@@ -527,11 +589,23 @@ impl<B: StorageBackend> Files<B> {
             tokio::time::sleep(wait).await;
             found = self.to_read(caller, workspace_id, volume_id, &path).await?;
         }
+        if let Some(Some(file_id)) = checked
+            && found.file.file_id != file_id
+        {
+            return Err(ApiError::not_found());
+        }
+        if checked.is_some() && found.unchecked {
+            return Err(ApiError::new(
+                ErrorCode::NotReady,
+                "The file's last save is not stored yet, so its content cannot be checked.",
+            ));
+        }
         let ToRead {
             file,
             writers,
             reader,
             reader_kind,
+            etag,
             ..
         } = found;
         // The head's own key: the path, or the staged object of a copy that takes longer.
@@ -567,10 +641,11 @@ impl<B: StorageBackend> Files<B> {
             of,
         )
         .await?;
-        Ok(FileRead {
+        let read = FileRead {
             file: entry(file, &writers),
             url: url.into_string(),
-        })
+        };
+        Ok((read, etag))
     }
 
     async fn delete(

@@ -155,6 +155,9 @@ code needs `MANAGE`.
 The page of a connection shows its port, when it was created and the name of the secret that holds the password. The
 password itself is never shown.
 
+A PostgreSQL database can be [registered](load-data.md#register-a-database) as a catalog. It is marked
+**External database**, and its schemas and tables are read from the database each time, not copied.
+
 ### Go back to an earlier snapshot
 
 On **History**, choose **Restore…** next to an earlier change. The console gives you the statement to run in the SQL editor;
@@ -235,9 +238,9 @@ The **Access** tab lists:
 **Permissions one by one** opens the list of single grants, where you can give or take one verb. Without `MANAGE` you
 can read the tab but change nothing.
 
-Computes, jobs, volumes, connections, external databases and tags have the same tab. Secrets have none in this release,
-because the secrets page is not served yet. The Access tab is not on dashboards, alerts, notebooks, saved queries,
-pipelines, apps and deployments: one of them cannot be shared by itself yet.
+Computes, jobs, volumes, connections, external databases and tags have the same tab. For a secret, open **Access** in its
+**…** menu on the secrets page. The Access tab is not on dashboards, alerts, notebooks, saved queries, pipelines, apps
+and deployments: one of them cannot be shared by itself yet.
 
 > **Draft.** The `platformd` binary does not serve grants on catalogs, schemas, tables and volumes yet, only on the
 > workspace itself.
@@ -262,7 +265,8 @@ they get access from.
 ## Late and unusual loads
 
 Krishiv watches the loads of each managed Iceberg table and records an event when one is late or looks wrong. There is
-nothing to set up. The console has no page for these events yet and nothing is sent: read them through the API.
+nothing to set up. The events are on [Activity](index.md#activity), under **Alerts** and **All**: each row leads to its
+table, and one that closed says "No longer open". Nothing is sent.
 
 | Event | When it opens | When it closes |
 |---|---|---|

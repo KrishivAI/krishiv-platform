@@ -4,13 +4,13 @@
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/computes", ready: "Computes", controls: 14, part: ".k-page .k-list" },
+  { path: "/w/acme/computes", ready: "Computes", controls: 13, part: ".k-page .k-list" },
   {
     path: "/w/acme/computes?open=etl-m",
     ready: /^(Computes|etl-m)$/,
     longReady: /^(\[.*\]|etl-m)$/,
-    controls: 20,
+    controls: 19,
     part: ".rd-set",
   },
-  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 24 },
+  { path: "/w/acme/computes/etl-m", ready: "etl-m", longReady: "etl-m", controls: 23 },
 ]);

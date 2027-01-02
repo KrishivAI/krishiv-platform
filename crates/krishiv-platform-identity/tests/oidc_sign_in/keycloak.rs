@@ -17,7 +17,7 @@ use krishiv_platform_identity::secret_ref::{SecretFuture, SecretSource};
 use krishiv_platform_outbound::client::tls_config;
 use krishiv_platform_outbound::resolve::ResolveFuture;
 use krishiv_platform_outbound::{
-    Client, Dial, DialFuture, Limits, Request as Outgoing, Resolve, Response, Rules,
+    Client, Dial, DialFuture, Http, Limits, Request as Outgoing, Resolve, Response, Rules,
 };
 use krishiv_platform_types::clock::SystemClock;
 use krishiv_platform_types::{OrgId, Secret};
@@ -105,7 +105,7 @@ impl Realm {
         );
         let carrier = Carrier(Client::with_parts(
             Rules {
-                allow_http: true,
+                http: Http::Always,
                 ..Rules::default()
             },
             Limits {

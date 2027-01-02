@@ -117,10 +117,13 @@ replaced or the compute is deleted.
 
 ## Signing in
 
-- **One person per install.** 0.1 has no way to invite or remove people. The recovery below adds an account for the same
-  person.
-- **Setup and every sign-in need a browser with passkeys**, on `http://localhost:8470` (not `127.0.0.1`). 0.1 takes no
-  one-time codes from an authenticator app and no recovery codes: a lost passkey is replaced on the machine.
+- **More people** join by invitation: an organization admin adds them under **Admin > People**
+  ([Administration](../console/admin.md#add-people)).
+- **Setup takes a password and a second step**: a passkey, or an authenticator app where the install has a
+  [root key](#the-root-key). A passkey needs `http://localhost:8470` (not `127.0.0.1`) and a browser that has them.
+- **After the password, sign-in takes** a passkey, a one-time code from the authenticator app or a recovery code
+  ([Passwords and the second step](identity/index.md#passwords-and-the-second-step)). With none of them
+  left, [a new admin account is made on the machine](#a-lost-passkey).
 
 ### A lost passkey
 
@@ -163,7 +166,8 @@ modes. When `platformd` refuses the root key for its mode, mount the volume in a
 owner, and run `chmod 0400 /var/lib/krishiv/root.key`. The directory `/var/lib/krishiv/authority` needs mode `0700`
 and the files in it `0600`.
 
-An install from before the root key has no file yet and starts without one. Make it with
+An install from before the root key has no file yet and starts without one. Until it has one, creating a secret or
+replacing its value answers `503`. Make it with
 `./krishiv admin root-key add /var/lib/krishiv/root.key`, then restart `platformd`.
 
 To replace the root key:
@@ -317,6 +321,14 @@ whole volume) and a `mode`. `read` needs `READ` on the volume; `write_files` and
   `409 KRISHIV_FILE_URL_UNAVAILABLE`. Ask for the folder above, or move the files.
 
 A key that is refused is written to the audit log; each key that is given is recorded in the table `vended_keys`.
+
+### Volume files in a folder
+
+Where the files of volumes are a folder that a program reads and writes directly, one write can be lost. A program
+that has a volume file mapped into memory (shared and writable) can change it without changing the file's times, so
+the platform cannot see that write. From the moment the platform starts to replace or remove the file, such a write
+to the old file is lost. The same holds for a program that opened the file before that moment and writes to it after
+the platform has looked at it for the last time.
 
 ## Managed tables in an object store
 

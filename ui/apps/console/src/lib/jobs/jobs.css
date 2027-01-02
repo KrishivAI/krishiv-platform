@@ -11,7 +11,8 @@
   width: clamp(150px, 20cqi, 300px);
   height: 28px;
 }
-.jb-bar {
+.jb-bar,
+.jb-took-bar {
   flex: 0 1 calc((100% - 27px) / 10);
   height: 100%;
   border-radius: 3px 3px 0 0;
@@ -64,15 +65,7 @@
   border-bottom: 1px solid var(--border);
 }
 .jb-took-bar {
-  flex: 0 1 24px;
-  border-radius: 3px 3px 0 0;
-  background: var(--muted);
-}
-.jb-took-bar.jb-bar--err {
-  background: var(--err);
-}
-.jb-took-bar.jb-bar--busy {
-  background: var(--border-strong);
+  flex-basis: 24px;
 }
 .jb-took-days {
   display: flex;
@@ -97,21 +90,6 @@
   height: 8px;
   border-radius: 50%;
   background: var(--err);
-}
-.jb-set {
-  margin: 0 0 var(--space-3);
-}
-.jb-set > div {
-  padding: var(--space-3) 0;
-  border-bottom: 1px solid var(--border);
-}
-.jb-set dt {
-  color: var(--text-2);
-}
-.jb-set dd {
-  margin: 0;
-  font-weight: 600;
-  overflow-wrap: anywhere;
 }
 /* The filter's label is its touch target (U6: 44 px). */
 .jb-check {
@@ -184,7 +162,7 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
-.jb-set .jb-set-note {
+.rd-set .jb-set-note {
   color: var(--text-2);
   font-size: 13px;
   font-weight: 400;

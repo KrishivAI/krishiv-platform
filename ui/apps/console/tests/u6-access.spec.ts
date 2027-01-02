@@ -7,26 +7,26 @@ import { WAITING_UPDATE } from "./stubs-proposals";
 import { pageGates } from "./page-gates";
 
 pageGates([
-  { path: "/w/acme/access", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 29 : 28 },
+  { path: "/w/acme/access", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 28 : 27 },
   {
     path: "/w/acme/access?tab=reach&object=table/main.ops.readings",
     ready: "Access",
-    controls: ACCESS_REQUESTS_SERVED ? 23 : 22,
+    controls: ACCESS_REQUESTS_SERVED ? 22 : 21,
   },
-  { path: "/w/acme/access?tab=reach", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 17 : 16 },
-  { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 19 },
+  { path: "/w/acme/access?tab=reach", ready: "Access", controls: ACCESS_REQUESTS_SERVED ? 16 : 15 },
+  { path: "/w/acme/access/m-1", ready: "Asha Rao", longReady: "Asha Rao", controls: 18 },
   {
     path: `/w/acme/approvals/${WAITING_UPDATE}`,
     ready: "Update context item",
     longReady: "Update context item",
-    controls: 15,
+    controls: 14,
   },
   ...(ACCESS_REQUESTS_SERVED
     ? [
         {
           path: "/w/acme/access?tab=requests",
           ready: "Activity",
-          controls: 26,
+          controls: 24,
           overrides: { ...ACCESS_REQUESTS_PAGE, ...APPROVALS_OVERRIDES },
         },
       ]

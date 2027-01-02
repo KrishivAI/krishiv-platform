@@ -925,29 +925,9 @@
 {/snippet}
 
 <style>
-  .ad-said {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: var(--space-1) var(--space-3);
-  }
-  .ad-said > :global(.i) {
-    margin-top: 2px;
-    color: var(--ok);
-  }
-  .ad-said > p {
-    grid-column: 2;
-  }
-  h2 {
-    margin: 0;
-    font: 600 16px/22px var(--font-text);
-    overflow-wrap: anywhere;
-  }
   summary {
     color: var(--muted);
     cursor: pointer;
-  }
-  code {
-    overflow-wrap: anywhere;
   }
   @media (max-width: 767px) {
     summary {
