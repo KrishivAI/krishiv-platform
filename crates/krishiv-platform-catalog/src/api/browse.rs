@@ -42,7 +42,9 @@ use krishiv_platform_store::records::audit::{Object, PrincipalKind, RecordTable}
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::{Clock, SystemClock};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode, FieldProblem, Page, PageSize, PageToken};
+use krishiv_platform_types::{
+    ApiError, ConnectionId, ErrorCode, FieldProblem, Page, PageSize, PageToken, PlatformId as _,
+};
 use serde::Deserialize;
 use serde_json::Value;
 use uuid::Uuid;
@@ -57,6 +59,7 @@ use super::wire::{
 };
 use super::{columns, routes};
 use crate::Name;
+use crate::connections::listing::Listings;
 use crate::iceberg::address::CatalogRef;
 use crate::iceberg::commit::metadata::TableMetadata;
 use crate::iceberg::commit::route::{Commits, stored};
@@ -66,7 +69,9 @@ use crate::iceberg::store::{TableRow, resolve_catalog, table_by_id};
 use crate::names::name_key;
 use crate::trash::Trash;
 
+mod database;
 mod events;
+mod foreign;
 mod health;
 mod maintenance;
 mod search;
@@ -90,6 +95,7 @@ pub struct BrowseRoutes {
     files: Arc<dyn Commits>,
     clock: Arc<dyn Clock>,
     trash: Trash,
+    listings: Listings,
     /// Where the values of secrets are kept; without it a secret is neither made nor rotated.
     vault: Option<Arc<dyn secrets::SecretVault>>,
     /// Who may read the workspace's alerts; without it only an alert's creator sees its events' subject.
@@ -120,7 +126,10 @@ macro_rules! catalogs {
             micros!("c.created_at"),
             "created_at, ",
             micros!("c.updated_at"),
-            "updated_at, NULL::uuid AS personal_of, '{}' AS details, NULL::text AS secured, \
+            "updated_at, NULL::uuid AS personal_of, \
+             CASE WHEN c.kind = 'foreign' THEN jsonb_build_object('connection', c.connection_id, \
+                 'options', c.options, 'refreshed_at', (extract(epoch FROM c.refreshed_at) * 1000000)::bigint \
+             )::text ELSE '{}' END AS details, NULL::text AS secured, \
              c.id AS c_id, c.owner_id AS c_owner, c.name AS c_name, c.kind AS c_kind, \
              NULL::uuid AS s_id, NULL::uuid AS s_owner, NULL::text AS s_name, \
              NULL::uuid AS o_owner, NULL::text AS o_name \
@@ -233,6 +242,9 @@ pub(super) struct Row {
     s_name: Option<String>,
     o_owner: Option<Uuid>,
     o_name: Option<String>,
+    /// The caller may not manage the foreign catalog this is, so its answer leaves out how it is set up.
+    #[sqlx(skip)]
+    outline: bool,
 }
 
 impl Row {
@@ -269,6 +281,13 @@ impl Row {
         Ok(rights.may(need, &self.path()?, self.c_kind == "foreign"))
     }
 
+    /// Notes whether the caller sees how a foreign catalog is set up.
+    fn outlined(&mut self, rights: &dyn TrashRights) -> Result<(), ApiError> {
+        let catalog = self.c_kind == "foreign" && self.s_id.is_none();
+        self.outline = catalog && !self.may(rights, Need::Manage)?;
+        Ok(())
+    }
+
     /// The row filters and column masks that apply to the caller's read of it.
     async fn policed(
         &self,
@@ -292,7 +311,23 @@ impl Row {
     }
 
     fn catalog(self) -> Result<CatalogItem, ApiError> {
+        let foreign = (self.c_kind == "foreign")
+            .then(|| foreign::Stored::read(&self.details))
+            .transpose()?;
+        let (connection, mut options, refreshed) = foreign.map_or((None, None, None), |f| {
+            (Some(f.connection), Some(f.options), f.refreshed_at)
+        });
+        // The schemas it names are there whether or not the caller may see each.
+        if self.outline
+            && let Some(options) = &mut options
+        {
+            options.schemas = None;
+            options.settings = BTreeMap::new();
+        }
         Ok(CatalogItem {
+            connection: connection.map(|c| ConnectionId::from_uuid(c).to_string()),
+            options,
+            refreshed_at: refreshed.map(time_text).transpose()?,
             id: self.id.to_string(),
             name: self.c_name,
             kind: self.c_kind,
@@ -406,16 +441,21 @@ struct ListRequest {
 /// Why a request stopped: an answer, or a refusal of a caller who sees the object, which is recorded.
 pub(super) enum Stop {
     Answer(HttpError),
-    Denied {
-        message: &'static str,
-        action: &'static str,
-        privilege: &'static str,
-        /// The policies that made it, when the caller has the right.
-        policies: Vec<Uuid>,
-        party: (String, PrincipalKind),
-        /// The refused object's kind word ([`Refusal::kind`]).
-        kind: &'static str,
-    },
+    Denied(Box<Denial>),
+}
+
+/// A refusal that is recorded, and what its answer says.
+pub(super) struct Denial {
+    message: &'static str,
+    action: &'static str,
+    privilege: &'static str,
+    /// The policies that made it, when the caller has the right.
+    policies: Vec<Uuid>,
+    party: (String, PrincipalKind),
+    /// The refused object's kind word ([`Refusal::kind`]).
+    kind: &'static str,
+    /// The refused object, when it is not the one the request names.
+    on: Option<Uuid>,
 }
 
 impl Stop {
@@ -427,14 +467,15 @@ impl Stop {
         message: &'static str,
     ) -> Self {
         let (id, principal) = rights.party();
-        Self::Denied {
+        Self::Denied(Box::new(Denial {
             message,
             action,
             privilege,
             policies: Vec::new(),
             party: (id.to_owned(), principal),
             kind: kind.word(),
-        }
+            on: None,
+        }))
     }
 
     /// The refusal of a caller who may read the object, but not past the row filters and column masks `policies`.
@@ -446,14 +487,15 @@ impl Stop {
         policies: Vec<Uuid>,
     ) -> Self {
         let (id, principal) = rights.party();
-        Self::Denied {
+        Self::Denied(Box::new(Denial {
             message: "A row filter or a column mask applies to your reads of this table, so its statistics are not shown.",
             action,
             privilege,
             policies,
             party: (id.to_owned(), principal),
             kind: kind.word(),
-        }
+            on: None,
+        }))
     }
 }
 
@@ -488,6 +530,7 @@ impl BrowseRoutes {
     #[must_use]
     pub fn new(store: Store, gate: Arc<dyn TrashGate>, files: Arc<dyn Commits>) -> Self {
         Self {
+            listings: Listings::new(store.clone()),
             store,
             gate,
             files,
@@ -505,6 +548,19 @@ impl BrowseRoutes {
             holds: Some(holds),
             ..self
         }
+    }
+
+    /// What these routes know of the databases of the foreign catalogs. The routes to which the data plane answers
+    /// have to share it.
+    #[must_use]
+    pub fn listings(&self) -> Listings {
+        self.listings.clone()
+    }
+
+    /// These routes with the `listings` that others share.
+    #[must_use]
+    pub fn with_listings(self, listings: Listings) -> Self {
+        Self { listings, ..self }
     }
 
     /// The same routes, dropping by `trash`'s rules and hooks.
@@ -557,9 +613,10 @@ impl BrowseRoutes {
             // One row past the round says whether the list goes on.
             let ended = round.len() <= ROUND_ROWS;
             round.truncate(ROUND_ROWS);
-            for row in round {
+            for mut row in round {
                 after = Some((row.name_key.clone(), row.id));
                 if row.may(rights.as_ref(), Need::See)? {
+                    row.outlined(rights.as_ref())?;
                     if kept.len() == request.size {
                         break 'page;
                     }
@@ -925,14 +982,16 @@ impl BrowseRoutes {
         match result {
             Ok(answer) => Ok(answer),
             Err(Stop::Answer(e)) => Err(e),
-            Err(Stop::Denied {
-                message,
-                action,
-                privilege,
-                policies,
-                party,
-                kind,
-            }) => {
+            Err(Stop::Denied(denial)) => {
+                let Denial {
+                    message,
+                    action,
+                    privilege,
+                    policies,
+                    party,
+                    kind,
+                    on,
+                } = *denial;
                 Refusal {
                     org: caller.org_id,
                     workspace,
@@ -941,7 +1000,7 @@ impl BrowseRoutes {
                     policies: &policies,
                     party: &party,
                     kind,
-                    id: &id.to_string(),
+                    id: &on.unwrap_or(id).to_string(),
                     recorder,
                 }
                 .record(&self.store, self.clock.now())
@@ -1090,7 +1149,10 @@ pub(super) async fn seen(
     id: Uuid,
 ) -> Result<Row, Stop> {
     match found(tx, level, id).await? {
-        Some(row) if row.may(rights, Need::See)? => Ok(row),
+        Some(mut row) if row.may(rights, Need::See)? => {
+            row.outlined(rights)?;
+            Ok(row)
+        }
         _ => Err(ApiError::not_found().into()),
     }
 }
@@ -1411,8 +1473,8 @@ async fn listed<T>(
 pub(super) fn unrecorded(stop: Stop) -> HttpError {
     match stop {
         Stop::Answer(e) => e,
-        Stop::Denied { message, .. } => {
-            HttpError(ApiError::new(ErrorCode::PermissionDenied, message))
+        Stop::Denied(denial) => {
+            HttpError(ApiError::new(ErrorCode::PermissionDenied, denial.message))
         }
     }
 }
@@ -1430,6 +1492,8 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::CATALOGS,
         &routes::CATALOG,
         &routes::SCHEMAS,
+        &routes::FOREIGN_TABLES,
+        &routes::FOREIGN_TABLE,
         &routes::SCHEMA,
         &routes::OBJECTS,
         &routes::OBJECT,
@@ -1448,6 +1512,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &routes::ALERT_EVENTS,
         &routes::CATALOG_CREATE,
         &routes::CATALOG_PATCH,
+        &routes::CATALOG_REFRESH,
         &routes::CATALOG_DELETE,
         &routes::SCHEMA_CREATE,
         &routes::SCHEMA_PATCH,
@@ -1476,6 +1541,8 @@ where
     let router = mount_lists(router, browse)?;
     let router = mount_items(router, browse)?;
     let router = mount_writes(router, browse)?;
+    let router = foreign::mount(router, browse)?;
+    let router = database::mount(router, browse)?;
     let router = maintenance::mount(router, browse)?;
     secrets::mount(router, browse)
 }
@@ -1512,10 +1579,7 @@ where
                   Path((ws, id)): Path<(String, String)>,
                   RawQuery(raw): RawQuery,
                   ApiQuery(q): ApiQuery<PageQuery>| async move {
-                let request = id_of(&id).and_then(|id| {
-                    ListRequest::new(&schemas, Of::Schemas(id), raw.as_deref(), q.into())
-                });
-                listed(&schemas, caller, &ws, request, Row::schema).await
+                database::schemas(&schemas, caller, &ws, &id, raw.as_deref(), q).await
             },
         )?
         .mount(
@@ -1727,11 +1791,8 @@ where
             },
         )?;
     }
-    for (entry, level) in [
-        (&routes::CATALOG_PATCH, Level::Catalog),
-        (&routes::SCHEMA_PATCH, Level::Schema),
-    ] {
-        let browse = browse.clone();
+    {
+        let (entry, browse) = (&routes::SCHEMA_PATCH, browse.clone());
         router = router.mount(
             entry,
             move |caller: Who,
@@ -1751,17 +1812,12 @@ where
                         recorder: &recorder,
                         reservation: None,
                     };
-                    let row = browse.comment(&write, level, body, &if_match).await;
+                    let row = browse.comment(&write, body, &if_match).await;
                     let row = browse
                         .answered(row, &caller, workspace, id, &recorder)
                         .await?;
                     let version = row.version;
-                    Ok(match level {
-                        Level::Catalog => tagged(version, row.catalog().map_err(HttpError)?),
-                        Level::Schema | Level::Object => {
-                            tagged(version, row.schema().map_err(HttpError)?)
-                        }
-                    })
+                    Ok(tagged(version, row.schema().map_err(HttpError)?))
                 })
                 .await
             },
@@ -1818,7 +1874,6 @@ where
                         reservation: reservation.as_ref(),
                     };
                     let done = catalog.create_catalog(&write, body).await;
-                    // A refusal names the workspace it was refused in.
                     catalog
                         .answered(done, &caller, workspace, workspace, &recorder)
                         .await
@@ -1925,56 +1980,4 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_dotted_name_is_read_as_it_is_written() {
-        for name in [
-            &["main"][..],
-            &["main", "sales", "t"],
-            &["a.b", "x`y", "``", "é"],
-        ] {
-            let name: Vec<String> = name.iter().map(|p| (*p).to_owned()).collect();
-            assert_eq!(parts(&dotted(&name)), Some(name));
-        }
-        assert_eq!(parts("my-cat.é"), Some(vec!["my-cat".into(), "é".into()]));
-        for bad in [
-            "", ".", "a.", ".a", "a..b", "`a", "``", "`a`b", "a`b", "a.`",
-        ] {
-            assert_eq!(parts(bad), None, "{bad}");
-        }
-    }
-
-    #[test]
-    fn a_token_of_another_list_is_refused() {
-        let id = Uuid::from_u128(7).to_string();
-        let key = |k: Value| after_of(k.as_array().map_or(&[][..], Vec::as_slice));
-        let named = key(serde_json::json!(["bytes", "a", id]));
-        assert!(named.is_ok_and(|a| a.0 == "a"));
-        for bad in [
-            serde_json::json!([]),
-            serde_json::json!(["bytes"]),
-            serde_json::json!(["bytes", 1, id]),
-            serde_json::json!(["bytes", "a", "b"]),
-            serde_json::json!(["bytes", "a\0", id]),
-            serde_json::json!(["bytes", "a", id, id]),
-            serde_json::json!(["other", "a", id]),
-            serde_json::json!([1, id]),
-            serde_json::json!(["a", "b"]),
-        ] {
-            assert!(key(bad).is_err_and(|e| e == bad_token()));
-        }
-    }
-
-    #[test]
-    fn a_token_of_an_earlier_release_says_to_start_again() {
-        let id = Uuid::from_u128(7).to_string();
-        let nameless = after_of(&["bytes".into(), Value::Null, id.clone().into()]);
-        assert!(nameless.is_err_and(|e| e == page::no_longer_valid()));
-        for name in [Value::Null, "a".into(), "bytes".into()] {
-            let old = after_of(&[name, id.clone().into()]);
-            assert!(old.is_err_and(|e| e == page::no_longer_valid()));
-        }
-    }
-}
+mod tests;

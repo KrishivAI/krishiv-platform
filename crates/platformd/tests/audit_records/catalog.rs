@@ -36,7 +36,7 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 55] = [
+const OPERATIONS: [&str; 56] = [
     "abort_file_upload",
     "change_result_share",
     "complete_file_upload",
@@ -74,6 +74,7 @@ const OPERATIONS: [&str; 55] = [
     "purge_schema",
     "read_file",
     "read_result_share",
+    "refresh_catalog",
     "rename_object",
     "restore_file",
     "rotate_connection",
@@ -109,11 +110,11 @@ const WITHOUT_FAILED: [&str; 1] = [
 ];
 
 /// The catalog's writes over the REST API (drops, schema, catalog and volume create, comment changes of catalogs
-/// and schemas, rename), the maintenance settings and a branch's create and discard, which have no call here yet.
-/// `platformd`'s `browse_routes` and `branch_routes` tests hold the records of their allowed and refused calls. A
+/// and schemas, rename, refresh of a foreign catalog), the maintenance settings and a branch's create and discard, which have no call here yet.
+/// `platformd`'s `browse_routes`, `branch_routes` and `connection_routes` tests hold the records of their allowed and refused calls. A
 /// failed call of one (a stale `If-Match`, a name taken) leaves no record yet: when it does, its calls come here and
 /// this list goes.
-const CATALOG: [&str; 15] = [
+const CATALOG: [&str; 16] = [
     "create_branch",
     "create_catalog",
     "create_schema",
@@ -125,6 +126,7 @@ const CATALOG: [&str; 15] = [
     "mute_table_stats",
     "patch_catalog",
     "patch_schema",
+    "refresh_catalog",
     "rename_object",
     "set_table_maintenance",
     "set_workspace_maintenance",

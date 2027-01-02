@@ -457,6 +457,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("catalog.create", &["create_catalog"]),
     action("catalog.drop", &["drop_catalog"]),
     action("catalog.purge", &["purge_catalog"]),
+    action("catalog.refresh", &["refresh_catalog"]),
     action("catalog.undrop", &["undrop_catalog"]),
     action("catalog.update", &["patch_catalog"]),
     action("cdc_slot.unwatch", &["unwatch_cdc_slot"]),

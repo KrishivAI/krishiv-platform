@@ -8,6 +8,7 @@ use std::collections::HashMap;
 use std::fmt::{Debug, Write as _};
 use std::sync::{Mutex, PoisonError};
 
+use super::foreign::catalog_id;
 use super::*;
 use axum::http::StatusCode;
 use jiff::Timestamp;
@@ -28,6 +29,8 @@ use platformd::root_key::{RootKeyFiles, RootKeys};
 use tracing::field::{Field, Visit};
 use tracing_subscriber::layer::{Context, Layer, SubscriberExt};
 
+#[path = "test_route/listing.rs"]
+mod listing;
 #[path = "rotate_route.rs"]
 mod rotate_route;
 
@@ -89,7 +92,9 @@ async fn bench() -> Result<Bench, Box<dyn Error>> {
         &keys,
     )))));
     let secrets = RootConnectionSecrets::new(Some(Arc::clone(&keys)));
-    let external = External::new(w.db.store.clone(), Arc::new(secrets)).with_wait(Duration::ZERO);
+    let external = External::new(w.db.store.clone(), Arc::new(secrets))
+        .with_wait(Duration::ZERO)
+        .with_listings(w.listings.clone());
     let mut bench = Bench {
         w,
         keys,
@@ -605,6 +610,7 @@ async fn a_test_runs_from_the_request_to_its_checks() -> TestResult {
         ("user", json!("reader")),
         ("password", json!(MARK)),
         ("tls", json!("verify-full")),
+        ("statement_timeout_seconds", json!(300)),
     ] {
         assert_eq!(target[name], value, "{name}");
     }
