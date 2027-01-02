@@ -424,6 +424,43 @@ fn a_chmod_during_the_hash_stops_neither_a_copy_nor_a_removal() -> Result<(), St
     Ok(())
 }
 
+/// Another file renamed over the kept name while it is hashed: the unlink must not remove it.
+#[test]
+fn a_file_renamed_over_the_kept_name_during_the_hash_stays() -> Result<(), StorageError> {
+    let etag = hash_into(&mut &b"last 14"[..], std::io::sink())
+        .map_err(io("hash"))?
+        .etag();
+    for removal in [false, true] {
+        let v = Volume::new()?;
+        let folder = v.folder();
+        let mut first = true;
+        stop::set(move |point| {
+            if point == stop::Point::Hashed && std::mem::take(&mut first) {
+                let done = std::fs::read_dir(&folder).ok().and_then(|mut all| {
+                    all.find_map(|e| {
+                        let path = e.ok()?.path();
+                        let name = path.file_name()?.to_string_lossy().into_owned();
+                        name.starts_with(KEPT_PREFIX).then(|| {
+                            let other = folder.join("other");
+                            std::fs::write(&other, "outside 1")?;
+                            std::fs::rename(&other, &path)
+                        })
+                    })
+                });
+                assert!(matches!(done, Some(Ok(()))), "{done:?}");
+            }
+        });
+        if removal {
+            assert!(!delete_match_blocking(&v.root, &v.target, &etag)?);
+        } else {
+            assert!(changed(&v.copy("first", "last 14")));
+        }
+        assert_eq!(v.x(), "outside 1", "{removal}");
+        assert_eq!(v.kept(), Vec::<String>::new(), "{removal}");
+    }
+    Ok(())
+}
+
 /// A user's file that only looks like a kept name, or names a time far ahead, is listed.
 #[test]
 fn only_a_young_name_of_the_stores_own_form_is_hidden() {

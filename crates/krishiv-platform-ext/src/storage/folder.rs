@@ -43,6 +43,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use krishiv_platform_types::log::Cause;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use sha2::{Digest as _, Sha256};
@@ -445,11 +446,11 @@ fn made_at(rest: &str) -> Option<i128> {
     }
 }
 
-/// Says where an object that was not removed is now.
-fn warn_kept(key: &str, kept: &str) {
+/// Says under which name an object that was not removed is now. The name is one [`unique`] made; the key holds the
+/// user's file name, so it is not logged.
+fn warn_kept(kept: &str) {
     tracing::warn!(
-        key,
-        kept,
+        cause = %Cause::new("kept as ").plain(kept),
         "a file that could not be removed or put back safely is kept beside its key"
     );
 }
@@ -533,9 +534,9 @@ fn delete_match_blocking(root: &PathBuf, key: &Prefix, etag: &str) -> Result<boo
         // Back under its own name unless another object took it: then it stays under the kept one.
         match rustix::fs::renameat_with(&dir, tomb.as_str(), &dir, name, RenameFlags::NOREPLACE) {
             Ok(()) => {}
-            Err(Errno::EXIST) => warn_kept(key.as_str(), &tomb),
+            Err(Errno::EXIST) => warn_kept(&tomb),
             Err(e) => {
-                warn_kept(key.as_str(), &tomb);
+                warn_kept(&tomb);
                 return Err(errno(key.as_str())(e));
             }
         }
@@ -753,7 +754,7 @@ fn place(
             unused().map_err(errno(key))
         });
     if back.is_err() {
-        warn_kept(key, &kept);
+        warn_kept(&kept);
         // Best effort: the names are there either way.
         let _ = rustix::fs::fsync(dir);
         return back.and(Err(refusal));
@@ -816,9 +817,8 @@ const STEADY_TRIES: usize = 3;
 /// The SHA-256 of the regular file `name`, from a read during which it did not change; `None` when it changed during
 /// each of [`STEADY_TRIES`] reads, or is not a regular file. Size, mtime and ctime are compared before and after a
 /// read (ctime cannot be set back). A read starts once the file system's clock has left the file's ctime, so that a
-/// later write shows in it. A `chmod` changes the ctime alone, and the next read then succeeds.
+/// later write shows in it; a rename over the name shows in the ctime of the file it replaces. A `chmod` changes the ctime alone, and the next read then succeeds.
 fn steady_digest(dir: &OwnedFd, name: &str) -> std::io::Result<Option<[u8; 32]>> {
-    let mut file = open_to_read(dir, name)?;
     let look = |file: &File| -> std::io::Result<_> {
         let m = file.metadata()?;
         Ok((
@@ -829,6 +829,8 @@ fn steady_digest(dir: &OwnedFd, name: &str) -> std::io::Result<Option<[u8; 32]>>
         ))
     };
     for _ in 0..STEADY_TRIES {
+        // Opened for each read: a retry reads what has the name now, which is what an unlink would remove.
+        let mut file = open_to_read(dir, name)?;
         let first = look(&file)?;
         if !first.0 {
             return Ok(None);
@@ -836,7 +838,6 @@ fn steady_digest(dir: &OwnedFd, name: &str) -> std::io::Result<Option<[u8; 32]>>
         wait_past(first.3);
         // Looked at again: a write during the wait shows here.
         let before = look(&file)?;
-        file.rewind()?;
         let digest = hash_into(&mut file, std::io::sink())?.digest;
         stop::at(stop::Point::Hashed);
         if before == first && look(&file)? == before {
