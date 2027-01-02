@@ -153,7 +153,7 @@ A workspace setting, `mcp_data_tools`, decides what callers over the platform MC
 | `off` | No data tools. Today that leaves out `run_query` and `query_history`. |
 
 A tool that the setting leaves out is not listed, and a direct call of it answers `KRISHIV_MCP_TOOL_DISABLED`
-without running anything. A change applies from the next request.
+without running anything. A change applies from the next request, and to a call that still waits for its compute.
 
 When the value is not `on`, the SQL of a verified query is answered with every quoted string, number, `TRUE` and
 `FALSE` as `?` and without its comments. Where the end of a literal is in doubt (a backslash, a `$`, an unclosed quote

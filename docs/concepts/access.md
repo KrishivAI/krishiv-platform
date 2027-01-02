@@ -48,15 +48,16 @@ A **role** is a ready-made set of rights in one workspace:
 | Role | What it gives |
 |---|---|
 | `viewer` | See the workspace and its catalogs, except foreign ones, and run queries on its computes |
-| `operator` | The same, and make catalogs, computes and jobs, and run jobs |
+| `operator` | The same, and make catalogs, computes, jobs, saved queries, dashboards and branches, and run jobs |
 | `admin` | `MANAGE` on the workspace, and so on everything in it |
 
 A role does not hand out data by itself: a viewer or an operator still needs `USE` on a schema and `READ` on its tables.
 A member without a role can enter the workspace and sees only what was granted to them. A team can be the member, or
 hold the role: it then counts for everyone in the team.
 
-> **Draft.** Only an `admin` can make saved queries, dashboards and alerts for now. An operator gets `403`, and a grant
-> does not change that yet. A branch of a whole workspace needs `CREATE BRANCH` on the workspace, which can be granted.
+An admin can also grant the right to make one kind of object, such as saved queries, to anyone in the workspace.
+
+> **Draft.** Only an `admin` can make alerts for now. An operator gets `403`, and a grant does not change that yet.
 
 The **organization administrator** is a role of the organization. It manages people, teams and workspaces and gives no
 right to read data.
@@ -78,8 +79,8 @@ The console, the API and MCP clients all go through the same steps:
 
 Changes, sign-ins and refusals are written to the audit log, with who, what and when.
 
-> **Draft.** On computes and the workspace's own pages, only membership and roles count so far, a principal's own
-> and those of its teams. A grant on the workspace has no effect there yet.
+> **Draft.** On computes and the workspace's own pages, membership and roles count, a principal's own and those of
+> its teams. Of the grants on the workspace, only `CREATE` counts there yet.
 
 ## Find out why
 

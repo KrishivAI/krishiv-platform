@@ -20,6 +20,7 @@ use crate::job_grants::HeldOnJobs;
 use crate::mounts::PublicState;
 use crate::serve::sizes::size_rates;
 use crate::serve::{ServeError, log};
+use crate::volume_access::PublicCheck;
 
 /// The entries of jobs, pipelines and projects.
 pub(in crate::serve) fn entries() -> Vec<&'static RouteEntry> {
@@ -60,7 +61,7 @@ pub(in crate::serve) fn mount(
     // Project deployments. No module brings a kind of object yet, so a plan that declares a resource is refused.
     let projects = Projects::new(
         store.clone(),
-        Arc::new(RoleCheck::new(store.clone())),
+        Arc::new(PublicCheck::new(store)),
         Limits::default(),
     );
     Ok((mount_projects(router, &projects)?, run_logs))
@@ -70,7 +71,7 @@ pub(in crate::serve) fn mount(
 pub(in crate::serve) fn project_apply(store: &Store) -> Apply {
     Apply::new(
         store.clone(),
-        Arc::new(RoleCheck::new(store.clone())),
+        Arc::new(PublicCheck::new(store)),
         [],
         Arc::new(|deployment, error| log("project_apply", &format!("{deployment}: {error:?}"))),
     )

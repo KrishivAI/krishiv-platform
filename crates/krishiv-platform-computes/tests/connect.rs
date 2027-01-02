@@ -99,6 +99,19 @@ async fn a_repeat_attaches_another_text_is_known_and_a_released_one_abandoned() 
     Ok(())
 }
 
+/// Another attach of the operation ends the first call's stream: the engine has the statement and refused nothing.
+#[tokio::test]
+async fn a_submit_whose_stream_was_taken_over_is_known() -> TestResult {
+    let (fake, engine, target) = engine().await?;
+    fake.lock().refuse_text.insert(
+        "SELECT 1".to_owned(),
+        "INVALID_CURSOR.DISCONNECTED".to_owned(),
+    );
+    let answer = engine.submit(&submission(&target, "SELECT 1")).await?;
+    assert_eq!(answer, Submitted::Known);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_refusal_keeps_class_sqlstate_and_position() -> TestResult {
     let (_fake, engine, target) = engine().await?;
@@ -264,6 +277,47 @@ async fn a_statement_targets_every_call_carries_its_signed_assertion() -> TestRe
         st.assertions[before..]
             .iter()
             .all(|a| a.as_deref() == Some(write.as_str()))
+    );
+    Ok(())
+}
+
+/// A session whose id carries a mark of its principal's rights acts with one more group, made from the mark, in every
+/// call, and the signed assertion names the same groups as the header.
+#[tokio::test]
+async fn a_marked_session_acts_with_its_rights_group_in_every_call() -> TestResult {
+    let (fake, _, target) = engine().await?;
+    let engine = ConnectEngine::plain_signing(Arc::new(Spelling { refuse: false }), KEEP);
+    let act_as = ActAs {
+        statement_id: Uuid::now_v7(),
+        submitted: UNIX_EPOCH + Duration::from_secs(1_800_000_000),
+    };
+    let session = Uuid::from_u128(0x0190_0000_0000_8000_8000_0000_00ab_01ff);
+    let target = Target {
+        session_id: session,
+        act_as: Some(act_as),
+        ..target
+    };
+    engine.submit(&submission(&target, "RUNNING")).await?;
+    engine.progress(&target, Duration::ZERO).await?;
+    engine.cancel(&target).await?;
+    engine.release(&target).await;
+    let rights = "krishiv-platform-rights-00ab01ff";
+    let groups: Vec<&str> = STATEMENT_GROUPS.iter().copied().chain([rights]).collect();
+    let st = fake.lock();
+    assert!(st.identities.len() >= 4, "{:?}", st.identities);
+    let who = format!("{}|{}", target.principal, groups.join(","));
+    assert!(
+        st.identities.iter().all(|i| *i == who),
+        "{:?}",
+        st.identities
+    );
+    let signed = spelled(&target, act_as, &groups);
+    assert!(
+        st.assertions
+            .iter()
+            .all(|a| a.as_deref() == Some(signed.as_str())),
+        "{:?}",
+        st.assertions
     );
     Ok(())
 }

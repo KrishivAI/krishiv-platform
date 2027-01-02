@@ -21,7 +21,9 @@
 //! **Who sees what** ([`Viewer`]): a caller with `MANAGE` on the object sees every row and warning; any other
 //! caller who sees the object only the rows and warnings whose grantee is the caller or one of its teams, and the
 //! owner. `grantee=` keeps the rows and warnings of that principal and its teams, and the owner only when it is
-//! the owner. The route's handler decides `404` for a caller who cannot see the object, before this read.
+//! the owner; for a caller without `MANAGE` who asks about somebody else it keeps those of that principal alone, so
+//! the answer says nothing about that principal's teams. The route's handler decides `404` for a caller who cannot
+//! see the object, before this read.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -257,7 +259,8 @@ fn covers(path: &[Named], inherited: Verb, asked: Verb) -> bool {
             && !(asked == Verb::Write && path.iter().any(|n| n.node.kind == Kind::ForeignCatalog)))
 }
 
-/// The grants of `path`'s last node as `viewer` may see them, `grantee` (with its teams) only when given.
+/// The grants of `path`'s last node as `viewer` may see them, `grantee` (with its teams, when `viewer` may know
+/// them) only when given.
 ///
 /// # Errors
 /// The store's reads; [`StoreError::Schema`] for a stored verb, role or kind this module does not know.
@@ -285,8 +288,10 @@ pub async fn object_grants(
 
     let filter = match grantee {
         Some(g) => {
-            let mut set: BTreeSet<Uuid> = teams_of(tx, g).await?.into_iter().collect();
-            set.insert(g);
+            let mut set = BTreeSet::from([g]);
+            if viewer.manage || viewer.own.contains(&g) {
+                set.extend(teams_of(tx, g).await?);
+            }
             Some(set)
         }
         None => None,

@@ -13,7 +13,7 @@ use krishiv_platform_access::purge::purge_grants;
 use krishiv_platform_access::read::{Read, read_workspace_in};
 use krishiv_platform_api::{Caller, store_error};
 use krishiv_platform_jobs::granted::{
-    ForgetFuture, Granted, GrantedFuture, GrantedJob, JobGrants, jobs_by_id,
+    ForgetFuture, Granted, GrantedFuture, GrantedJob, JobGrants, job_named, jobs_by_id,
 };
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::{JobId, PlatformId as _};
@@ -38,6 +38,10 @@ fn named(workspace: Uuid, id: Uuid, job: &GrantedJob) -> Vec<Named> {
 }
 
 impl ObjectPath for JobObject {
+    fn is_id(&self, id: &str) -> bool {
+        id.parse::<JobId>().is_ok()
+    }
+
     fn path<'a>(
         &'a self,
         store: &'a Store,
@@ -46,10 +50,12 @@ impl ObjectPath for JobObject {
         id: &'a str,
     ) -> PathFuture<'a> {
         Box::pin(async move {
-            let Ok(id) = id.parse::<JobId>() else {
-                return Ok(None);
+            let id = match id.parse::<JobId>() {
+                Ok(id) => id.as_uuid(),
+                Err(_) => job_named(store, org, workspace, id)
+                    .await?
+                    .unwrap_or_default(),
             };
-            let id = id.as_uuid();
             let found = jobs_by_id(store, org, workspace, &[id]).await?;
             Ok(found.get(&id).map(|job| named(workspace, id, job)))
         })

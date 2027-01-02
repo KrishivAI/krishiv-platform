@@ -54,7 +54,7 @@ use crate::grant_routes::{
     AGENT_GRANT_NOT_ALLOWED, denial_minute, grantee_in, grantee_of, principal_party, problem,
     signed_in, write_denied,
 };
-use crate::grants::{self, Grant, GrantChange, GrantSource, ObjectGrants};
+use crate::grants::{self, Grant, GrantSource, ObjectGrants, OrgGrantChange};
 
 /// A verb of an org grant.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -158,7 +158,7 @@ fn org_object_of(object: &str) -> Result<OrgObject, ApiError> {
 }
 
 /// The body's verbs, each once: ones an object of `kind` takes, at least one, no `kind` and no `expires_at`.
-fn verbs_of(body: &GrantChange, kind: OrgKind) -> Result<BTreeSet<OrgVerb>, ApiError> {
+fn verbs_of(body: &OrgGrantChange, kind: OrgKind) -> Result<BTreeSet<OrgVerb>, ApiError> {
     let bad = |field: &str, what: &str| {
         ApiError::invalid_fields(
             "The verbs are not ones this object takes.",
@@ -429,7 +429,7 @@ impl OrgGrantRoutes {
         &self,
         caller: Caller,
         recorder: &Recorder,
-        body: GrantChange,
+        body: OrgGrantChange,
         entry: &'static RouteEntry,
     ) -> Result<Response, ApiError> {
         let object = org_object_of(&body.object)?;
@@ -602,7 +602,7 @@ where
             &grants::ORG_GRANT_ADD,
             move |caller: Option<Extension<Caller>>,
                   recorder: Recorder,
-                  ApiJson(body): ApiJson<GrantChange>| async move {
+                  ApiJson(body): ApiJson<OrgGrantChange>| async move {
                 let caller = signed_in(caller)?;
                 add.change(caller, &recorder, body, &grants::ORG_GRANT_ADD)
                     .await
@@ -613,7 +613,7 @@ where
             &grants::ORG_GRANT_REMOVE,
             move |caller: Option<Extension<Caller>>,
                   recorder: Recorder,
-                  ApiJson(body): ApiJson<GrantChange>| async move {
+                  ApiJson(body): ApiJson<OrgGrantChange>| async move {
                 let caller = signed_in(caller)?;
                 remove
                     .change(caller, &recorder, body, &grants::ORG_GRANT_REMOVE)

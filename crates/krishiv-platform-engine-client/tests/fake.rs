@@ -34,6 +34,7 @@ const IDS: Ids<'static> = Ids {
     operation_id: "0193a9a0-0000-7000-8000-000000000002",
     user_id: "0193a9a0-0000-7000-8000-0000000000aa",
     groups: &["team a,b", "zürich"],
+    rights_group: None,
     mode: SessionMode::Read,
     assertion: None,
     observed: None,

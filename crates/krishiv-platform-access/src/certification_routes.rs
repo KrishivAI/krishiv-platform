@@ -19,7 +19,7 @@ use krishiv_platform_api::{
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::{
-    ApiError, ErrorCode, HiddenObject, PageSize, PageToken, PlatformId, TagId, names::name_key,
+    ApiError, ErrorCode, PageSize, PageToken, PlatformId, TagId, names::name_key,
 };
 use serde::Deserialize;
 use serde_json::Value;
@@ -140,15 +140,6 @@ fn target_of<'a>(kind: &str, id: &'a str) -> Result<Target<'a>, ApiError> {
 
 fn certifiable(word: &str) -> Option<Kind> {
     Kind::from_word(word).filter(|k| CERTIFIABLE.contains(k))
-}
-
-/// The `404` of an object the caller does not see.
-fn hidden_target(target: &Target<'_>) -> ApiError {
-    ApiError::hidden_object(HiddenObject {
-        kind: target.kind.word(),
-        id: target.id.to_owned(),
-        privilege: "SELECT",
-    })
 }
 
 fn person_required() -> ApiError {
@@ -380,19 +371,29 @@ impl CertificationRoutes {
             .map_err(|e| failure(&e))?;
         let object_path = GrantRoutes::nodes(workspace, &target.object, found.as_deref());
         let on_object = decide_one(&mut tx, caller, workspace, Verb::Read, &object_path).await?;
-        let Some(path) = found.filter(|_| on_object != Outcome::Hidden) else {
-            return Err(hidden_target(target));
+        let Some(path) = found else {
+            return Err(self.objects.unseen(&target.object, None, "SELECT"));
         };
+        let object_wire = path.last().map_or(target.id, |n| n.wire.as_str());
+        if on_object == Outcome::Hidden {
+            return Err(self
+                .objects
+                .unseen(&target.object, Some(object_wire), "SELECT"));
+        }
         let tag_path = tag_nodes(workspace, tag, tag_owner);
         let on_tag = decide_one(&mut tx, caller, workspace, Verb::Write, &tag_path).await?;
         let person = is_person(&mut tx, caller.principal_id).await?;
         let tag_wire = TagId::from_uuid(tag).to_string();
         let refused = if !person {
-            Some(((target.kind.word(), target.id), "SELECT", person_required()))
+            Some((
+                (target.kind.word(), object_wire),
+                "SELECT",
+                person_required(),
+            ))
         } else if on_tag != Outcome::Allowed {
             Some((("tag", tag_wire.as_str()), "WRITE", denied()))
         } else if on_object != Outcome::Allowed {
-            Some(((target.kind.word(), target.id), "SELECT", denied()))
+            Some(((target.kind.word(), object_wire), "SELECT", denied()))
         } else {
             None
         };
@@ -423,7 +424,7 @@ impl CertificationRoutes {
         {
             Securable::Live | Securable::NoTrash => {}
             Securable::Gone | Securable::InTrash | Securable::ValueGone => {
-                return Err(hidden_target(target));
+                return Err(ApiError::not_found());
             }
         }
         // A change of the view's definition waits for this write, so its trigger finds the mark.
@@ -568,7 +569,7 @@ impl CertificationRoutes {
             table: RecordTable::Workspace,
             object: Object {
                 kind: target.kind.word(),
-                id: Some(target.id),
+                id: Some(&node_id),
                 name: None,
             },
             changes: &[],
@@ -611,12 +612,13 @@ impl CertificationRoutes {
                 &certifications::CERTIFICATION_REMOVE,
             )
             .await?;
+        let node_id = allowed.node_id();
         let mut attempt = Attempt::begin(tx).await.map_err(|e| e.0)?;
         let removed: Result<Option<(String, String)>, ApiError> = sqlx::query_as(
             "DELETE FROM certifications WHERE object_type = $1 AND object_id = $2 RETURNING status, note",
         )
         .bind(target.kind.word())
-        .bind(allowed.node_id())
+        .bind(&node_id)
         .fetch_optional(&mut **attempt.tx())
         .await
         .map_err(db);
@@ -626,7 +628,7 @@ impl CertificationRoutes {
             table: RecordTable::Workspace,
             object: Object {
                 kind: target.kind.word(),
-                id: Some(target.id),
+                id: Some(&node_id),
                 name: None,
             },
             changes: &[],

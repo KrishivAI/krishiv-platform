@@ -31,18 +31,22 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::ParseError;
-use crate::admission::Admission;
-use crate::claims::{ComputeKey, opt_time, time};
+use crate::claims::{opt_time, time};
 use crate::refusal::{KRISHIV_COMPUTE_START_QUEUE_FULL, KRISHIV_COMPUTE_START_QUEUE_TIMEOUT};
-use crate::start::{AskError, Asked, AskedStart, Gate, Outside, ask_start, gate_unlocked};
-use crate::start_queue::{self, EndedAs};
+use crate::start_queue::EndedAs;
 use crate::statement_history::{Ends, record_ends};
 
 mod held;
+mod place;
 
 use held::HeldRow;
 pub use held::{HeldOperation, NoReattach, Reattach, Reattached};
 pub(crate) use held::{appends_in_scope, open_in_scope};
+pub use place::{
+    ForStatement, Placement, Waiting, compute_named, placement, start_for_statement,
+    waiting_for_start,
+};
+pub(crate) use place::{compute_named_in, serves_statements, serving_member};
 
 /// How long after the row's commit a repeat may submit again with the same ids (well inside the engine's 30
 /// min memory of an operation id).
@@ -749,12 +753,13 @@ pub(crate) async fn alert_principal(
 /// What [`submitting`] found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Submitting {
-    /// The row had no member: `member_id` and the session's mode are recorded now. Submit.
+    /// The row had no member: `member_id`, the session and its mode are recorded now. Submit.
     Recorded,
     /// The row names this member already (a repeat to the same member). Submit again with the same ids: the
     /// engine attaches the same text to the operation it has and answers as the first submit. A refusal of the id
     /// means another text under it, which the platform never sends; the route's reattach then is a guard. The mode
-    /// is the row's, whatever this call asked: the session was opened with it.
+    /// is the row's, whatever this call asked: the session was opened with it. So is the session, which the caller
+    /// reads from the row.
     Same(SessionMode),
     /// The row names another member: a row's member is written once, so the route **never submits** to the
     /// one it has; it reattaches at the stored member, and when that member is gone the row ends
@@ -766,8 +771,8 @@ pub enum Submitting {
 
 /// The route is about to submit a `pending` row to `member_id`: written **before** the call, so a `pending` row
 /// with no member was never submitted ([`NOT_RUN`] past the window) and the reattach has one member to ask. The
-/// member and the session's `mode` are written **once**, together: a row that names one keeps both ([`Submitting::Same`] or [`Submitting::Other`]). The
-/// store holds the window's edge: a row at or past [`RESUBMIT_WINDOW`] from its commit by `at` is
+/// member, the `session_id` submitted under and its `mode` are written **once**, together: a row that names a
+/// member keeps all three ([`Submitting::Same`] or [`Submitting::Other`]). The store holds the window's edge: a row at or past [`RESUBMIT_WINDOW`] from its commit by `at` is
 /// [`Submitting::Closed`]. The row is locked, so this and the housekeeping's end of the row are ordered: either
 /// the member is recorded first (the housekeeping then never ends it [`NOT_RUN`]) or the end comes first and this
 /// answers `Closed`.
@@ -780,6 +785,7 @@ pub async fn submitting(
     owner: &Owner,
     id: Uuid,
     member_id: Uuid,
+    session_id: Uuid,
     mode: SessionMode,
     at: Timestamp,
 ) -> Result<Submitting, StoreError> {
@@ -815,7 +821,7 @@ pub async fn submitting(
     };
     if found == Submitting::Recorded {
         sqlx::query!(
-            "UPDATE console_statements SET member_id = $4, writes = $6, updated_at = to_timestamp($5::bigint / 1000000.0) \
+            "UPDATE console_statements SET member_id = $4, writes = $6, session_id = $7, updated_at = to_timestamp($5::bigint / 1000000.0) \
              WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND member_id IS NULL",
             owner.org_id,
             owner.workspace_id,
@@ -823,6 +829,7 @@ pub async fn submitting(
             member_id,
             at.as_microsecond(),
             writes,
+            session_id,
         )
         .execute(&mut *tx)
         .await?;
@@ -1065,6 +1072,10 @@ pub async fn page_read(
     Ok(done.rows_affected() == 1)
 }
 
+/// The class of a statement whose owner lost `RUN` on the compute while it waited for the compute's start.
+pub const RUN_REFUSED: &str = "KRISHIV_STATEMENT_RUN_REFUSED";
+/// The class of a load whose owner may still run on the compute, and lost the right to write while it waited.
+pub const WRITE_REFUSED: &str = "KRISHIV_STATEMENT_WRITE_REFUSED";
 /// The row's fixed message of a [`NOT_RUN`] end.
 pub const NOT_RUN_MESSAGE: &str =
     "the statement was never submitted: it did not run and is safe to run again";
@@ -1089,6 +1100,10 @@ pub enum NotRun {
     QueueTimeout,
     /// The queue of starts was full, or the start lost its place in it: `KRISHIV_COMPUTE_START_QUEUE_FULL`.
     QueueFull,
+    /// The owner lost `RUN` on the compute while the statement waited for it: [`RUN_REFUSED`].
+    NotAllowed,
+    /// The owner lost the right to write while an append waited for the compute: [`WRITE_REFUSED`].
+    MayNotWrite,
 }
 
 impl NotRun {
@@ -1099,6 +1114,8 @@ impl NotRun {
             Self::NoMember => NOT_RUN,
             Self::QueueTimeout => KRISHIV_COMPUTE_START_QUEUE_TIMEOUT,
             Self::QueueFull => KRISHIV_COMPUTE_START_QUEUE_FULL,
+            Self::NotAllowed => RUN_REFUSED,
+            Self::MayNotWrite => WRITE_REFUSED,
         }
     }
 
@@ -1112,6 +1129,12 @@ impl NotRun {
             }
             Self::QueueFull => {
                 "too many computes wait to start: the statement did not run; send it again later with a new Idempotency-Key"
+            }
+            Self::NotAllowed => {
+                "the right to run it ended while it waited for the compute: the statement did not run"
+            }
+            Self::MayNotWrite => {
+                "you may not write to tables in this workspace any more: the statement did not run"
             }
         }
     }
@@ -1249,290 +1272,6 @@ pub async fn row_too_large(
     .await?;
     tx.commit().await?;
     Ok(done.rows_affected() == 1)
-}
-
-/// The live compute named by `name_key` in the workspace: its id and its name as written. `None` for no such
-/// compute, or a deleted one.
-///
-/// # Errors
-/// The database.
-pub async fn compute_named(
-    store: &Store,
-    org_id: Uuid,
-    workspace_id: Uuid,
-    name_key: &str,
-) -> Result<Option<(Uuid, String)>, StoreError> {
-    let mut tx = store.workspace(org_id, workspace_id).await?;
-    let row = sqlx::query!(
-        "SELECT id, name FROM computes \
-         WHERE org_id = $1 AND workspace_id = $2 AND name_key = $3 AND deleted_at IS NULL",
-        org_id,
-        workspace_id,
-        name_key,
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(row.map(|r| (r.id, r.name)))
-}
-
-/// The live compute named by `name_key` in the workspace, read in the caller's transaction (whose policies keep it
-/// to the organization).
-///
-/// # Errors
-/// The database.
-pub(crate) async fn compute_named_in(
-    tx: &mut TenantTx,
-    workspace_id: Uuid,
-    name_key: &str,
-) -> Result<Option<Uuid>, StoreError> {
-    Ok(sqlx::query_scalar(
-        "SELECT id FROM computes WHERE workspace_id = $1 AND name_key = $2 AND deleted_at IS NULL",
-    )
-    .bind(workspace_id)
-    .bind(name_key)
-    .fetch_optional(&mut **tx)
-    .await?)
-}
-
-/// Where a statement's calls go: its compute's name (the answer's `compute`), and its member's in-cell address
-/// while the member is not gone (no row, or `stopped`/`failed`: a draining member serves until its grace
-/// ends).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Placement {
-    /// The compute's name (a deleted compute's too).
-    pub compute_name: String,
-    /// The member's address; `None` when the statement names no member or the member is gone.
-    pub member_address: Option<String>,
-    /// The member's catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6); `false`
-    /// when the member is gone.
-    pub member_act_as_statement: bool,
-}
-
-/// The [`Placement`] of a statement on `compute_id` with `member_id`. `None` when the compute row is gone.
-///
-/// # Errors
-/// The database.
-pub async fn placement(
-    store: &Store,
-    owner: &Owner,
-    compute_id: Uuid,
-    member_id: Option<Uuid>,
-) -> Result<Option<Placement>, StoreError> {
-    let mut tx = store.workspace(owner.org_id, owner.workspace_id).await?;
-    let row = sqlx::query!(
-        "SELECT c.name, m.address, coalesce(m.act_as_path = 'statement', false) AS \"act_as_statement!\" \
-         FROM computes c \
-         LEFT JOIN compute_members m ON m.org_id = c.org_id AND m.workspace_id = c.workspace_id \
-              AND m.compute_id = c.id AND m.id = $4 AND m.state NOT IN ('stopped', 'failed') \
-         WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3",
-        owner.org_id,
-        owner.workspace_id,
-        compute_id,
-        member_id,
-    )
-    .fetch_optional(&mut *tx)
-    .await?;
-    tx.commit().await?;
-    Ok(row.map(|r| Placement {
-        compute_name: r.name,
-        member_address: r.address,
-        member_act_as_statement: r.act_as_statement,
-    }))
-}
-
-/// What a statement route does with a compute before it submits.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum ForStatement {
-    /// A member takes sessions: submit to it, at its in-cell `address`.
-    Serving {
-        /// The member.
-        member_id: Uuid,
-        /// Its in-cell address.
-        address: String,
-        /// Its catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
-        act_as_statement: bool,
-    },
-    /// No member takes sessions: the start gate passed and the compute is starting (the row stays `pending`).
-    Starting(Asked),
-}
-
-/// The start gate for a statement, on every call: the compute row is read without a lock and, when it is live and
-/// should run, the gate is asked on it and the outside causes; then a member that takes sessions answers at once
-/// and nothing is written (a busy compute never takes a write and a pass per statement). A compute a person
-/// stopped or deleted is never served by a member the reconcile has not stopped yet. Otherwise [`ask_start`] with
-/// [`AskedStart::Statement`], whose locked read answers.
-///
-/// # Errors
-/// [`AskError::Refused`] (the caller answers with [`crate::refusal::GateRefusal::error_class`]),
-/// [`AskError::NotFound`], or the database.
-pub async fn start_for_statement(
-    store: &Store,
-    key: &ComputeKey,
-    outside: &Outside,
-    admission: &Admission,
-) -> Result<ForStatement, AskError> {
-    let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    if gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await? != Gate::Open {
-        tx.commit().await?;
-        return Ok(ForStatement::Starting(
-            ask_start(store, key, AskedStart::Statement, outside, admission).await?,
-        ));
-    }
-    let serving = serving_member(&mut tx, key).await?;
-    tx.commit().await?;
-    if let Some(ServingMember {
-        member_id,
-        address,
-        act_as_statement,
-    }) = serving
-    {
-        return Ok(ForStatement::Serving {
-            member_id,
-            address,
-            act_as_statement,
-        });
-    }
-    Ok(ForStatement::Starting(
-        ask_start(store, key, AskedStart::Statement, outside, admission).await?,
-    ))
-}
-
-/// For a statement that is not to start its compute: that a member takes sessions now, read without writing.
-///
-/// # Errors
-/// [`AskError::NotRunning`] when none does, [`AskError::Refused`] as the gate, or the database.
-pub(crate) async fn serves_statements(
-    store: &Store,
-    key: &ComputeKey,
-    outside: &Outside,
-) -> Result<(), AskError> {
-    let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    let gate = gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await?;
-    let serving = gate == Gate::Open && serving_member(&mut tx, key).await?.is_some();
-    tx.commit().await?;
-    if serving {
-        Ok(())
-    } else {
-        Err(AskError::NotRunning)
-    }
-}
-
-/// A member that takes sessions, as [`serving_member`] reads it.
-pub(crate) struct ServingMember {
-    pub(crate) member_id: Uuid,
-    pub(crate) address: String,
-    pub(crate) act_as_statement: bool,
-}
-
-/// The newest member of the compute that takes sessions, with its in-cell address and act-as path.
-pub(crate) async fn serving_member(
-    tx: &mut sqlx::PgConnection,
-    key: &ComputeKey,
-) -> Result<Option<ServingMember>, StoreError> {
-    let serving = sqlx::query!(
-        "SELECT id, address AS \"address!\", act_as_path = 'statement' AS \"act_as_statement!\" \
-         FROM compute_members \
-         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
-           AND state = 'running' AND accepts_new AND address IS NOT NULL \
-         ORDER BY created_at DESC, id LIMIT 1",
-        key.org_id,
-        key.workspace_id,
-        key.compute_id,
-    )
-    .fetch_optional(&mut *tx)
-    .await
-    .map_err(StoreError::Database)?;
-    Ok(serving.map(|m| ServingMember {
-        member_id: m.id,
-        address: m.address,
-        act_as_statement: m.act_as_statement,
-    }))
-}
-
-/// Where a start a statement waits on is, read **without writing**: the route that waits polls this, so a wait
-/// never takes a write a poll.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Waiting {
-    /// A member takes sessions: submit to it.
-    Serving {
-        /// The member.
-        member_id: Uuid,
-        /// Its in-cell address.
-        address: String,
-        /// Its catalog calls take a statement's signed assertion (`act_as_path = 'statement'`, C-6).
-        act_as_statement: bool,
-    },
-    /// The compute should run and the gate passes, but no member takes sessions yet.
-    Starting,
-    /// The gate passes and the compute's start waits for a start slot.
-    Queued,
-    /// The compute is no longer asked to run (a person stopped or deleted it, it is gone, or its start got no start
-    /// slot), or the gate refuses now: the statement will not run on this start.
-    Off(NotRun),
-}
-
-/// The [`Waiting`] of a compute a statement waits on: the start gate on the unlocked compute row and the
-/// outside causes, then the serving member.
-///
-/// # Errors
-/// The database.
-pub async fn waiting_for_start(
-    store: &Store,
-    key: &ComputeKey,
-    outside: &Outside,
-) -> Result<Waiting, StoreError> {
-    let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
-    let gate = match gate_unlocked(&mut tx, key, AskedStart::Statement, outside).await {
-        Ok(gate) => gate,
-        Err(
-            AskError::Refused(_)
-            | AskError::NotFound
-            | AskError::NotRunning
-            | AskError::Full(_)
-            | AskError::Quota(_),
-        ) => Gate::Closed,
-        Err(AskError::Store(e)) => return Err(e),
-    };
-    let serving = if gate == Gate::Open {
-        serving_member(&mut tx, key).await?
-    } else {
-        None
-    };
-    let ended = if gate == Gate::Closed {
-        ended_turn(&mut tx, key).await?
-    } else {
-        None
-    };
-    tx.commit().await?;
-    Ok(match (gate, serving) {
-        (Gate::Closed, _) => Waiting::Off(ended.map_or(NotRun::NoMember, NotRun::from)),
-        (Gate::Queued, _) => Waiting::Queued,
-        (Gate::Open, None) => Waiting::Starting,
-        (Gate::Open, Some(m)) => Waiting::Serving {
-            member_id: m.member_id,
-            address: m.address,
-            act_as_statement: m.act_as_statement,
-        },
-    })
-}
-
-/// Why the compute's last asked start got no start slot, until the next start is asked.
-async fn ended_turn(
-    tx: &mut sqlx::PgConnection,
-    key: &ComputeKey,
-) -> Result<Option<EndedAs>, StoreError> {
-    let stored = sqlx::query_scalar!(
-        "SELECT start_ended_as FROM compute_claims \
-         WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3",
-        key.org_id,
-        key.workspace_id,
-        key.compute_id,
-    )
-    .fetch_optional(&mut *tx)
-    .await?
-    .flatten();
-    start_queue::ended_as(stored.as_deref())
 }
 
 /// The statements' housekeeping, registered in the install's housekeeping loop: every [`HOUSEKEEPING_PERIOD`],

@@ -18,7 +18,7 @@
 //!    workspace (membership; a member does not see every catalog by it).
 //! 3. **Roles** are rights on the workspace (access model section 5): `viewer` holds `USE` on the workspace and on its catalogs (not foreign
 //!    catalogs, and no schema: the "why can't I?" example of section 7) and `RUN` on its computes; `operator` that and `CREATE CATALOG`,
-//!    `CREATE COMPUTE`, `CREATE JOB` on the workspace and `RUN` on its jobs; `admin` `MANAGE` on the workspace, which flows to everything in
+//!    `CREATE COMPUTE`, `CREATE JOB`, `CREATE BRANCH`, `CREATE SAVED QUERY`, `CREATE DASHBOARD` on the workspace and `RUN` on its jobs; `admin` `MANAGE` on the workspace, which flows to everything in
 //!    it. A workspace member with no role holds `USE` on the workspace only, and so does everyone in an active team
 //!    that is a member. **A person's own role counts only while it is a member itself**: a `role_bindings` row bound to
 //!    a person with no `workspace_members` row of its own gives nothing, also when a team of it is a member (a team's
@@ -112,6 +112,10 @@ pub enum Kind {
     Project,
     /// A zero-copy branch: the kind of `CREATE BRANCH` on the workspace. A branch holds no grants of its own.
     Branch,
+    /// A saved query: the kind of `CREATE SAVED_QUERY` on the workspace. It holds no grants of its own.
+    SavedQuery,
+    /// A dashboard: the kind of `CREATE DASHBOARD` on the workspace. It holds no grants of its own.
+    Dashboard,
     /// A governed tag (`tags`): a workspace object, a sibling of catalogs. `USE` sees it, `WRITE` assigns it, and
     /// `READ` on it is a tag-based grant; `READ` and `WRITE` are granted on the tag itself and never flow to it.
     Tag,
@@ -119,7 +123,7 @@ pub enum Kind {
 
 impl Kind {
     /// Every kind, in declaration order.
-    pub const ALL: [Kind; 25] = [
+    pub const ALL: [Kind; 27] = [
         Kind::Workspace,
         Kind::Catalog,
         Kind::ForeignCatalog,
@@ -144,6 +148,8 @@ impl Kind {
         Kind::App,
         Kind::Project,
         Kind::Branch,
+        Kind::SavedQuery,
+        Kind::Dashboard,
         Kind::Tag,
     ];
 
@@ -175,6 +181,8 @@ impl Kind {
             Kind::App => "app",
             Kind::Project => "project",
             Kind::Branch => "branch",
+            Kind::SavedQuery => "saved_query",
+            Kind::Dashboard => "dashboard",
             Kind::Tag => "tag",
         }
     }
@@ -311,7 +319,14 @@ impl Role {
                     || matches!(
                         (verb, kind),
                         (
-                            Verb::Create(Kind::Catalog | Kind::Compute | Kind::Job),
+                            Verb::Create(
+                                Kind::Catalog
+                                    | Kind::Compute
+                                    | Kind::Job
+                                    | Kind::Branch
+                                    | Kind::SavedQuery
+                                    | Kind::Dashboard
+                            ),
                             Kind::Workspace
                         ) | (Verb::Run, Kind::Job)
                     )

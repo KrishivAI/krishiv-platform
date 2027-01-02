@@ -15,6 +15,7 @@ use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::ApiError;
 use uuid::Uuid;
 
+use crate::jobs::checks::path_key;
 use crate::managed::OF_THE_USER;
 
 /// The jobs of a workspace a caller holds a verb on by grants.
@@ -65,6 +66,30 @@ pub struct GrantedJob {
     pub name: String,
     /// The principal that owns it.
     pub owner: Uuid,
+}
+
+/// The id of the job of `workspace` that `name` names, whatever its case.
+///
+/// # Errors
+/// The store failed.
+pub async fn job_named(
+    store: &Store,
+    org: Uuid,
+    workspace: Uuid,
+    name: &str,
+) -> Result<Option<Uuid>, StoreError> {
+    let Some(key) = path_key(name) else {
+        return Ok(None);
+    };
+    let mut tx = store.workspace(org, workspace).await?;
+    let id = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT id FROM jobs j WHERE name_key = $1 AND {OF_THE_USER}"
+    )))
+    .bind(key)
+    .fetch_optional(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    Ok(id)
 }
 
 /// The jobs of `workspace` among `ids`.

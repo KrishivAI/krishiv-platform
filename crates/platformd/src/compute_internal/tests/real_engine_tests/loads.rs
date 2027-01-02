@@ -65,6 +65,7 @@ async fn run(lab: &Lab, who: Uuid, load: LoadPlan) -> Result<Result<i64, String>
         operation_id: &operation,
         user_id: &user,
         groups: groups(mode),
+        rights_group: None,
         mode,
         assertion: None,
         observed: None,

@@ -40,7 +40,8 @@ use krishiv_platform_computes::settings::{IdleRange, Limits, WorkspaceDefaults};
 use krishiv_platform_computes::sizes::SizeList;
 use krishiv_platform_computes::start::{Outside, ask_stop};
 use krishiv_platform_computes::statement_api::{
-    ConnectEngine, ConnectSessions, KEEP_EVERY, RunDecision, StatementAccess,
+    ConnectEngine, ConnectSessions, KEEP_EVERY, RefusalRecord, RefusedAgain, RestsOn, RunDecision,
+    StatementAccess,
 };
 use krishiv_platform_engine_client::{AdminClient, fake, proto};
 use krishiv_platform_store::queue::housekeeping::{BoxFuture, Step};
@@ -1576,8 +1577,7 @@ async fn an_action_needs_its_right_and_a_refused_start_writes_nothing() -> TestR
 }
 
 #[tokio::test]
-async fn a_change_of_a_hidden_compute_is_recorded_and_one_of_a_missing_compute_is_not() -> TestResult
-{
+async fn a_change_of_a_hidden_compute_leaves_the_record_of_a_missing_one() -> TestResult {
     let w = World::new().await?;
     let id = w.compute("etl", "shared", 'e').await?;
     // Every right but `USE`: the handlers hide the compute, the route's own check lets the calls in.
@@ -1599,24 +1599,18 @@ async fn a_change_of_a_hidden_compute_is_recorded_and_one_of_a_missing_compute_i
                 w.json(method, &uri, body, None).await?
             };
             answer["error"]["support_id"] = Value::Null;
+            let all = audit(&w).await?.1;
+            assert_eq!(all.len(), left + answers.len() + 1, "{method} {uri}");
+            let record = all.last().ok_or("a record")?;
+            // By name only, so the record holds no compute.
+            assert_eq!(record["object"], serde_json::json!(["compute", null, null]));
+            assert_eq!(record["compute"], Value::Null);
             answers.push((status, answer));
-            let expected = left + usize::from(name == "etl");
-            assert_eq!(audit(&w).await?.1.len(), expected, "{method} {uri}");
         }
         assert_eq!(answers[0], answers[1], "{action}");
         assert_eq!(answers[0].0, StatusCode::NOT_FOUND, "{action}");
-        let (short, all) = audit(&w).await?;
-        assert_eq!(
-            short.last(),
-            Some(&serde_json::json!([action, "denied", "permission_denied"]))
-        );
-        let compute = ComputeId::from_uuid(id).to_string();
-        let record = all.last().ok_or("a record")?;
-        assert_eq!(
-            record["object"],
-            serde_json::json!(["compute", compute, "etl"])
-        );
-        assert_eq!(record["compute"], compute.as_str());
+        let refused = serde_json::json!([action, "denied", "permission_denied"]);
+        assert!(audit(&w).await?.0.ends_with(&[refused.clone(), refused]));
     }
     assert_eq!(w.claim(id).await?, before, "and nothing changed");
     Ok(())
@@ -4942,6 +4936,35 @@ impl StatementAccess for NoRun {
         _compute_id: Uuid,
     ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
         Box::pin(async { Ok(RunDecision::Hidden) })
+    }
+
+    fn run_again<'a>(
+        &'a self,
+        _owner: &'a krishiv_platform_computes::statements::Owner,
+        _compute_id: Uuid,
+        _record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<RunDecision, ApiError>> {
+        Box::pin(async { Ok(RunDecision::Hidden) })
+    }
+
+    fn still_rests<'a>(
+        &'a self,
+        _owner: &'a krishiv_platform_computes::statements::Owner,
+        _compute_id: Uuid,
+        _rests: &'a RestsOn,
+        _record: RefusalRecord,
+    ) -> BoxFuture<'a, Result<Option<RefusedAgain>, ApiError>> {
+        Box::pin(async { Ok(None) })
+    }
+
+    fn record_refusal<'a>(
+        &'a self,
+        _owner: &'a krishiv_platform_computes::statements::Owner,
+        _compute_id: Uuid,
+        _reason: &'static str,
+        _chain: Option<&'a Value>,
+    ) -> BoxFuture<'a, Result<(), ApiError>> {
+        Box::pin(async { Ok(()) })
     }
 
     fn record_hidden<'a>(

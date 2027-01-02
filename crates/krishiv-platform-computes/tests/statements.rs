@@ -416,6 +416,7 @@ async fn housekeeping_ends_old_pending_and_lost_rows_and_removes_only_expired_fi
             &o,
             old.id,
             live,
+            old.session_id,
             SessionMode::Read,
             old.created_at
         )
@@ -428,6 +429,7 @@ async fn housekeeping_ends_old_pending_and_lost_rows_and_removes_only_expired_fi
             &owner(&k, Uuid::new_v4()),
             never.id,
             live,
+            never.session_id,
             SessionMode::Read,
             t0
         )
@@ -494,7 +496,16 @@ async fn housekeeping_ends_old_pending_and_lost_rows_and_removes_only_expired_fi
 
     // Past the window, a reattach that finds the operation at the row's member follows it: running there.
     assert_eq!(
-        statements::submitting(&db.store, &o, fresh.id, live, SessionMode::Read, t0).await?,
+        statements::submitting(
+            &db.store,
+            &o,
+            fresh.id,
+            live,
+            fresh.session_id,
+            SessionMode::Read,
+            t0
+        )
+        .await?,
         Submitting::Recorded
     );
     let later = t0.checked_add(RESUBMIT_WINDOW)?;
@@ -558,6 +569,33 @@ async fn a_statement_starts_a_stopped_compute_and_takes_a_serving_member_as_it_i
     Ok(())
 }
 
+/// The session a submit names is written with the member, and only then: a repeat leaves the first one's.
+#[tokio::test]
+async fn a_rows_session_is_the_one_of_the_submit_that_recorded_its_member() -> TestResult {
+    let db = TestDb::new().await?;
+    let k = compute(&db, "wr1s").await?;
+    let o = owner(&k, Uuid::new_v4());
+    let (a, b) = (
+        member(&db, &k, "running").await?,
+        member(&db, &k, "running").await?,
+    );
+    let t0 = at(0)?;
+    let s = new_statement(&k, "k", 1, t0);
+    statements::insert(&db.store, &o, &s).await?;
+    let renewed = Uuid::new_v4();
+    for (member, session, got) in [
+        (a, renewed, Submitting::Recorded),
+        (a, Uuid::new_v4(), Submitting::Same(SessionMode::Read)),
+        (b, Uuid::new_v4(), Submitting::Other(a, SessionMode::Read)),
+    ] {
+        let mode = SessionMode::Read;
+        let found = statements::submitting(&db.store, &o, s.id, member, session, mode, t0).await?;
+        assert_eq!(found, got);
+        assert_eq!(read(&db, &o, s.id).await?.session_id, renewed);
+    }
+    Ok(())
+}
+
 /// The session's mode is written with the member and, like it, once: a repeat that asks for another gets the row's.
 /// A statement of the MCP route never writes.
 #[tokio::test]
@@ -579,7 +617,8 @@ async fn a_rows_mode_is_written_once_with_its_member() -> TestResult {
         (a, read_only, Submitting::Same(writes)),
         (b, read_only, Submitting::Other(a, writes)),
     ] {
-        let found = statements::submitting(&db.store, &o, s.id, member, asked, t0).await?;
+        let found =
+            statements::submitting(&db.store, &o, s.id, member, s.session_id, asked, t0).await?;
         assert_eq!(found, got);
     }
     assert_eq!(read(&db, &o, s.id).await?.mode, writes);
@@ -592,12 +631,12 @@ async fn a_rows_mode_is_written_once_with_its_member() -> TestResult {
     };
     statements::insert(&db.store, &o, &mcp).await?;
     assert!(
-        statements::submitting(&db.store, &o, mcp.id, a, writes, t0)
+        statements::submitting(&db.store, &o, mcp.id, a, mcp.session_id, writes, t0)
             .await
             .is_err()
     );
     assert_eq!(
-        statements::submitting(&db.store, &o, mcp.id, a, read_only, t0).await?,
+        statements::submitting(&db.store, &o, mcp.id, a, mcp.session_id, read_only, t0).await?,
         Submitting::Recorded
     );
     Ok(())
@@ -616,12 +655,21 @@ async fn a_rows_member_is_written_once_and_only_inside_the_window() -> TestResul
     let s = new_statement(&k, "k", 1, t0);
     statements::insert(&db.store, &o, &s).await?;
     assert_eq!(
-        statements::submitting(&db.store, &o, s.id, a, SessionMode::Read, t0).await?,
+        statements::submitting(&db.store, &o, s.id, a, s.session_id, SessionMode::Read, t0).await?,
         Submitting::Recorded
     );
     // A repeat after a switch to B never moves the row: the route reattaches at A instead of submitting.
     assert_eq!(
-        statements::submitting(&db.store, &o, s.id, b, SessionMode::Read, at(1)?).await?,
+        statements::submitting(
+            &db.store,
+            &o,
+            s.id,
+            b,
+            s.session_id,
+            SessionMode::Read,
+            at(1)?
+        )
+        .await?,
         Submitting::Other(a, SessionMode::Read)
     );
     assert!(
@@ -629,7 +677,16 @@ async fn a_rows_member_is_written_once_and_only_inside_the_window() -> TestResul
         "a submit's answer from another member is refused"
     );
     assert_eq!(
-        statements::submitting(&db.store, &o, s.id, a, SessionMode::Read, at(1)?).await?,
+        statements::submitting(
+            &db.store,
+            &o,
+            s.id,
+            a,
+            s.session_id,
+            SessionMode::Read,
+            at(1)?
+        )
+        .await?,
         Submitting::Same(SessionMode::Read)
     );
     assert_eq!(read(&db, &o, s.id).await?.member_id, Some(a));
@@ -643,6 +700,7 @@ async fn a_rows_member_is_written_once_and_only_inside_the_window() -> TestResul
             &o,
             late.id,
             a,
+            late.session_id,
             SessionMode::Read,
             t0.checked_add(RESUBMIT_WINDOW)?
         )
@@ -652,7 +710,8 @@ async fn a_rows_member_is_written_once_and_only_inside_the_window() -> TestResul
     // A load's session is no statement's: the row stays as it was.
     for step in [LoadStep::Preview, LoadStep::Append] {
         let load = SessionMode::Load(step);
-        let answer = statements::submitting(&db.store, &o, late.id, a, load, t0).await;
+        let answer =
+            statements::submitting(&db.store, &o, late.id, a, late.session_id, load, t0).await;
         assert!(matches!(answer, Err(StoreError::Refused(_))), "{answer:?}");
     }
     assert_eq!(read(&db, &o, late.id).await?.member_id, None);
@@ -661,7 +720,16 @@ async fn a_rows_member_is_written_once_and_only_inside_the_window() -> TestResul
     statements::insert(&db.store, &o, &done).await?;
     statements::finish(&db.store, &o, done.id, &End::Cancelled, t0).await?;
     assert_eq!(
-        statements::submitting(&db.store, &o, done.id, a, SessionMode::Read, t0).await?,
+        statements::submitting(
+            &db.store,
+            &o,
+            done.id,
+            a,
+            done.session_id,
+            SessionMode::Read,
+            t0
+        )
+        .await?,
         Submitting::Closed
     );
     let row = read(&db, &o, done.id).await?;
@@ -693,6 +761,7 @@ impl Reattach for RouteRaces {
                     &self.owner,
                     self.racing,
                     self.member,
+                    Uuid::new_v4(),
                     SessionMode::Read,
                     self.at,
                 )
@@ -725,7 +794,16 @@ async fn a_member_recorded_during_a_step_keeps_the_row_from_not_run() -> TestRes
     for s in [&first, &racing] {
         statements::insert(&db.store, &o, s).await?;
     }
-    statements::submitting(&db.store, &o, first.id, m, SessionMode::Read, old).await?;
+    statements::submitting(
+        &db.store,
+        &o,
+        first.id,
+        m,
+        first.session_id,
+        SessionMode::Read,
+        old,
+    )
+    .await?;
     let work = StatementHousekeeping::new(Arc::new(RouteRaces {
         store: db.store.clone(),
         owner: o,
@@ -809,7 +887,16 @@ async fn a_reattach_that_finds_an_end_ends_the_row_so_but_never_as_not_started()
     let old = t0.checked_sub(RESUBMIT_WINDOW)?;
     let done = new_statement(&k, "done", 1, old);
     statements::insert(&db.store, &o, &done).await?;
-    statements::submitting(&db.store, &o, done.id, m, SessionMode::Read, old).await?;
+    statements::submitting(
+        &db.store,
+        &o,
+        done.id,
+        m,
+        done.session_id,
+        SessionMode::Read,
+        old,
+    )
+    .await?;
     housekeeping(
         &db,
         &StatementHousekeeping::new(Arc::new(Answers(Reattached::Ended(End::Succeeded)))),
@@ -832,7 +919,8 @@ async fn a_reattach_that_finds_an_end_ends_the_row_so_but_never_as_not_started()
     };
     for s in [&console, &mcp] {
         statements::insert(&db.store, &o, s).await?;
-        statements::submitting(&db.store, &o, s.id, m, SessionMode::Read, old).await?;
+        statements::submitting(&db.store, &o, s.id, m, s.session_id, SessionMode::Read, old)
+            .await?;
     }
     housekeeping(
         &db,
@@ -918,7 +1006,16 @@ async fn left_open_is_ended_after_its_life(label: &str, origin: Origin) -> TestR
     for s in [&waiting, &submitting, &running, &ended] {
         statements::insert(&db.store, &o, s).await?;
     }
-    statements::submitting(&db.store, &o, submitting.id, m, SessionMode::Read, t0).await?;
+    statements::submitting(
+        &db.store,
+        &o,
+        submitting.id,
+        m,
+        submitting.session_id,
+        SessionMode::Read,
+        t0,
+    )
+    .await?;
     for s in [&running, &ended] {
         statements::submitted(&db.store, &o, s.id, m, None, t0).await?;
     }
@@ -1261,16 +1358,17 @@ async fn a_loads_row_keeps_its_kind_and_takes_no_statements_session() -> TestRes
             "{step:?}"
         );
         for other in [SessionMode::Read, SessionMode::Write] {
-            let answer = statements::submitting(&db.store, &o, load.id, m, other, t0).await;
+            let answer =
+                statements::submitting(&db.store, &o, load.id, m, load.session_id, other, t0).await;
             assert!(matches!(answer, Err(StoreError::Refused(_))), "{answer:?}");
         }
         assert_eq!(read(&db, &o, load.id).await?.member_id, None, "{step:?}");
         assert_eq!(
-            statements::submitting(&db.store, &o, load.id, m, mode, t0).await?,
+            statements::submitting(&db.store, &o, load.id, m, load.session_id, mode, t0).await?,
             Submitting::Recorded
         );
         assert_eq!(
-            statements::submitting(&db.store, &o, load.id, m, mode, t0).await?,
+            statements::submitting(&db.store, &o, load.id, m, load.session_id, mode, t0).await?,
             Submitting::Same(mode)
         );
         let row = read(&db, &o, load.id).await?;
@@ -1581,7 +1679,16 @@ async fn each_end_writes_its_state_and_an_unsubmitted_row_writes_none() -> TestR
     let refused = new_statement(&k, "r", 1, t0);
     statements::insert(&db.store, &o, &refused).await?;
     assert_eq!(
-        statements::submitting(&db.store, &o, refused.id, m, SessionMode::Read, t0).await?,
+        statements::submitting(
+            &db.store,
+            &o,
+            refused.id,
+            m,
+            refused.session_id,
+            SessionMode::Read,
+            t0
+        )
+        .await?,
         Submitting::Recorded
     );
     assert!(

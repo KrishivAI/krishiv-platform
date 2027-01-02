@@ -438,16 +438,21 @@ async fn a_workspace_branch_takes_create_branch_and_shows_to_every_member() -> T
 }
 
 #[tokio::test]
-async fn an_admin_holds_create_branch_by_role_and_an_operator_does_not() -> TestResult {
+async fn an_admin_and_an_operator_hold_create_branch_by_role_and_a_viewer_does_not() -> TestResult {
     let w = world().await?;
-    w.role(w.reader, "operator").await?;
-    w.admin(w.boss).await?;
+    w.role(w.reader, "viewer").await?;
     let (status, refused) = w.create(w.reader, &dev()).await?;
     assert_eq!(
         (status, &refused["error"]["code"]),
         (403, &json!("permission_denied"))
     );
-    let (status, made) = w.create(w.boss, &dev()).await?;
+    w.role(w.reader, "operator").await?;
+    let (status, made) = w.create(w.reader, &dev()).await?;
+    assert_eq!(status, 201, "{made}");
+    w.admin(w.boss).await?;
+    let mut other = dev();
+    other["name"] = json!("dev-of-the-admin");
+    let (status, made) = w.create(w.boss, &other).await?;
     assert_eq!(status, 201, "{made}");
     Ok(())
 }

@@ -31,7 +31,7 @@ use jiff::Timestamp;
 use krishiv_platform_api::placement::{
     ComputePlacement, Placement, PlacementRequest, PlacementWait,
 };
-use krishiv_platform_store::{CrossOrgTx, Store, StoreError};
+use krishiv_platform_store::{CrossOrgTx, Store, StoreError, rights_session};
 use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_types::{ApiError, PlatformId, RunId};
 use serde_json::json;
@@ -181,6 +181,7 @@ struct Place {
 #[derive(Debug)]
 struct Locked {
     state: RunState,
+    run_as: Uuid,
     compute_id: Option<Uuid>,
     held_by: Option<Uuid>,
 }
@@ -494,6 +495,13 @@ impl Dispatch<'_> {
                 (None, None) => continue,
             };
             start_run(&mut tx, holder, key.run_id, run, place).await?;
+            let session = match kind {
+                TaskKind::Sql => {
+                    let (org, workspace) = (holder.org_id, holder.workspace_id);
+                    Some(rights_session::new_in(&mut tx, org, workspace, run.run_as).await?)
+                }
+                _ => None,
+            };
             let claim = Claim {
                 holder: *holder,
                 attempt: key.clone(),
@@ -501,7 +509,7 @@ impl Dispatch<'_> {
                 kind: *kind,
                 job_version_id: *version,
                 compute_id: place.compute_id,
-                engine_session_id: matches!(kind, TaskKind::Sql).then(Uuid::new_v4),
+                engine_session_id: session,
             };
             let (claim, waited) = lease(&mut tx, self.copy, claim).await?;
             made.claimed.push(claim);
@@ -523,7 +531,7 @@ async fn lock_runs(
     let ids: Vec<Uuid> = candidates.iter().map(|c| c.attempt.run_id).collect();
     let held_by = held_by();
     let rows = sqlx::query(sqlx::AssertSqlSafe(format!(
-        "SELECT r.id, r.state, r.compute_id, {held_by} AS held_by FROM runs r \
+        "SELECT r.id, r.state, r.run_as_principal, r.compute_id, {held_by} AS held_by FROM runs r \
          WHERE r.org_id = $2 AND r.workspace_id = $3 AND r.id = ANY($1) AND r.state IN ('queued', 'waiting', 'running') AND r.cancel_requested_at IS NULL \
          ORDER BY r.id FOR UPDATE OF r SKIP LOCKED"
     )))
@@ -542,6 +550,7 @@ async fn lock_runs(
             row.try_get("id")?,
             Locked {
                 state,
+                run_as: row.try_get("run_as_principal")?,
                 compute_id: row.try_get("compute_id")?,
                 held_by: row.try_get("held_by")?,
             },

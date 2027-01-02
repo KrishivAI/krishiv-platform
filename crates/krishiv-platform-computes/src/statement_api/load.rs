@@ -16,7 +16,7 @@ use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::{Caller, HttpError};
 use krishiv_platform_engine_client::SessionMode;
 use krishiv_platform_engine_client::load::{LoadPlan, LoadStep};
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::{Store, StoreError, rights_session};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{ApiError, ErrorCode};
 use tokio::time::{Instant, sleep, timeout};
@@ -27,8 +27,8 @@ use super::engine::{
 };
 use super::mcp::outcome_unknown;
 use super::read::{PROGRESS_SLACK, release};
-use super::start_row::{NotAsked, ask_start, not_run, stopped_before};
-use super::{StatementApi, internal, store_internal};
+use super::start_row::{NotAsked, NotRenewed, Renewed, ask_start, not_run, renew, stopped_before};
+use super::{RefusalRecord, RestsOn, StatementApi, internal, store_internal};
 use crate::claims::ComputeKey;
 use crate::start::Outside;
 use crate::statement_history::keep_error;
@@ -64,6 +64,8 @@ pub struct TableLoad {
     pub start_time: Duration,
     /// How long it may run.
     pub time: Duration,
+    /// What the request rests on besides the person's `RUN`: its token and the file's volume.
+    pub rests: RestsOn,
 }
 
 /// Without the plan, which holds the file's path.
@@ -88,6 +90,8 @@ pub struct LoadPlace {
     pub outside: Outside,
     /// The caller's statements there may write.
     pub may_write: bool,
+    /// What the request rests on besides `RUN`.
+    pub rests: RestsOn,
 }
 
 /// The compute `name` of the workspace, once the caller's `RUN` on it is decided and recorded.
@@ -164,6 +168,7 @@ pub async fn run_load(api: &StatementApi, load: TableLoad) -> LoadEnd {
         request_hash,
         start_time,
         time,
+        rests,
     } = load;
     let mode = SessionMode::Load(plan.step());
     let work = Work {
@@ -176,6 +181,7 @@ pub async fn run_load(api: &StatementApi, load: TableLoad) -> LoadEnd {
         },
         id,
         mode,
+        rests,
     };
     let target = match work.reach(&outside, request_hash, start_time).await {
         Ok(target) => target,
@@ -200,6 +206,7 @@ struct Work<'a> {
     compute: ComputeKey,
     id: Uuid,
     mode: SessionMode,
+    rests: RestsOn,
 }
 
 impl Work<'_> {
@@ -212,11 +219,19 @@ impl Work<'_> {
     ) -> Result<Target, LoadEnd> {
         let api = self.api;
         let until = Instant::now() + start_time.min(LOAD_START_MAX);
+        let session_id = rights_session::new(
+            &api.store,
+            self.owner.org_id,
+            self.owner.workspace_id,
+            self.owner.principal,
+        )
+        .await
+        .map_err(|e| LoadEnd::NotRun(store_internal(e).0))?;
         let new = NewStatement {
             id: self.id,
             origin: Origin::Load,
             compute_id: self.compute.compute_id,
-            session_id: Uuid::now_v7(),
+            session_id,
             operation_id: Uuid::now_v7(),
             idempotency_key: self.id.to_string(),
             request_hash,
@@ -249,11 +264,13 @@ impl Work<'_> {
                 })
             })?;
         let (member_id, address, act_as_statement) = self.member(outside, until).await?;
+        let session_id = self.still_allowed(new.session_id).await?;
         match statements::submitting(
             &api.store,
             &self.owner,
             self.id,
             member_id,
+            session_id,
             self.mode,
             api.clock.now(),
         )
@@ -263,7 +280,7 @@ impl Work<'_> {
                 member_id,
                 address,
                 principal: self.owner.principal,
-                session_id: new.session_id,
+                session_id,
                 operation_id: new.operation_id,
                 mode: self.mode,
                 engine_handle: None,
@@ -280,6 +297,51 @@ impl Work<'_> {
                 Err(LoadEnd::NotRun(store_internal(e).0))
             }
         }
+    }
+
+    /// The session to load in, once the person's rights were read again ([`renew`]). A load that may not go on, an
+    /// append also without the right to write, ends its row.
+    async fn still_allowed(&self, session_id: Uuid) -> Result<Uuid, LoadEnd> {
+        let (api, compute) = (self.api, self.compute.compute_id);
+        let record = RefusalRecord::Decision;
+        let renewed = renew(
+            api,
+            &self.owner,
+            compute,
+            self.id,
+            session_id,
+            &self.rests,
+            record,
+        );
+        let error = match renewed.await {
+            Ok(Renewed {
+                session_id,
+                may_write,
+            }) => {
+                if may_write || self.mode != SessionMode::Load(LoadStep::Append) {
+                    return Ok(session_id);
+                }
+                not_run(api, &self.owner, self.id, NotRun::MayNotWrite).await;
+                let reason = ErrorCode::PermissionDenied.as_str();
+                // The decision allowed the run, so it recorded nothing.
+                let recorded = api
+                    .access
+                    .record_refusal(&self.owner, compute, reason, None)
+                    .await;
+                recorded.err().unwrap_or_else(|| {
+                    ApiError::permission_denied(
+                        "You cannot load into tables in this workspace any more.",
+                        serde_json::json!([]),
+                    )
+                })
+            }
+            Err(NotRenewed::Refused(refused)) => refused.answer,
+            Err(NotRenewed::Unanswered(error)) => {
+                not_run(api, &self.owner, self.id, NotRun::NoMember).await;
+                error
+            }
+        };
+        Err(LoadEnd::NotRun(error))
     }
 
     /// The member that serves, once there is one, and whether its catalogs act for a statement. A load that gets none

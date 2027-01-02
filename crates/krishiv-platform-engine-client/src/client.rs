@@ -56,6 +56,9 @@ pub struct Ids<'a> {
     /// The groups it acts with (`x-krishiv-act-as-groups`). The engine binds a session to them: every call of one
     /// session sends the same.
     pub groups: &'a [&'a str],
+    /// One more group of the same kind, whose name is made for the session: a mark of what the principal may do, so that
+    /// the engine does not serve it what it kept for the principal under other rights.
+    pub rights_group: Option<&'a str>,
     /// What the session may do. The engine binds a session to it as to the groups.
     pub mode: SessionMode,
     /// The statement's signed act-as assertion ([`ACT_AS_TOKEN`]), on a member whose catalogs act for the statement
@@ -182,7 +185,13 @@ impl Ids<'_> {
     /// and the header that asks for the session's mode, if it has one ([`SessionMode::header`]).
     fn act_as<T>(&self, message: T) -> Result<tonic::Request<T>, CallError> {
         let mut request = tonic::Request::new(message);
-        let groups: Vec<String> = self.groups.iter().map(|g| encoded(g)).collect();
+        let groups: Vec<String> = self
+            .groups
+            .iter()
+            .copied()
+            .chain(self.rights_group)
+            .map(encoded)
+            .collect();
         let who = [
             (ACT_AS_USER, encoded(self.user_id)),
             (ACT_AS_GROUPS, groups.join(",")),
