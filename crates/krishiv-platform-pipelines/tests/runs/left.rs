@@ -309,6 +309,36 @@ async fn a_start_without_an_answer_keeps_the_end_it_had_before_the_loss() -> Fal
 }
 
 #[tokio::test]
+async fn a_run_that_was_found_over_is_not_started_again_when_its_lineage_fails() -> Fallible {
+    for stopped in [false, true] {
+        let it = Running::new().await?;
+        let job_run = it.queued().await?;
+        assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+        it.work.shop().lost = true;
+        assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
+        it.work.says(0, "SUCCEEDED", vec![committed()])?;
+        it.work.shop().no_lineage = Some(ErrorCode::Unavailable);
+        assert!(it.try_step(job_run).await.is_err(), "no lineage");
+        {
+            let mut shop = it.work.shop();
+            shop.no_lineage = None;
+            shop.lost = false;
+            // The engine is gone with its compute, so nobody can say any more what became of the run.
+            shop.stopped = stopped;
+            shop.unreachable = stopped;
+        }
+        let ended = it.step(job_run).await?;
+        if stopped {
+            assert!(matches!(ended, Progress::Over { .. }), "{ended:?}");
+        } else {
+            assert_eq!(ended, COMPLETED);
+        }
+        assert_eq!(it.work.shop().asks.len(), 1, "it is not sent again");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_that_is_over_when_its_start_is_answered_ends_at_once() -> Fallible {
     let it = Running::new().await?;
     let job_run = it.queued().await?;

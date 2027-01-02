@@ -1028,21 +1028,7 @@ impl Pipelines {
             return Ok(now.progress());
         }
         match answer {
-            Ok(Answer::Run(engine)) => {
-                asks::started(&mut tx, now.pipeline, token, &engine).await?;
-                under_way(&mut tx, &now, &engine).await?;
-                // The id of the engine's run must stay, whatever fails after this.
-                tx.commit().await.map_err(store_error)?;
-                let Some(end) = RunEnd::of_engine(&engine.status) else {
-                    return Ok(Progress::Running);
-                };
-                let (tx, pipeline, now) = self.relock(run).await?;
-                if now.over().is_some() || now.engine_run.as_ref() != Some(&engine.run_id) {
-                    return Ok(now.progress());
-                }
-                let stop = is_to_end(&now, &pipeline, subject);
-                self.ended(tx, &now, &pipeline, &engine, end, stop).await
-            }
+            Ok(Answer::Run(engine)) => self.started(tx, &now, subject, token, &engine).await,
             Ok(Answer::Refused(e)) => {
                 asks::close(&mut tx, now.pipeline, token, Closed::Refused).await?;
                 let ending = if ends {
@@ -1082,6 +1068,31 @@ impl Pipelines {
             }
             Err(_) => waits(tx, &now, START_UNCONFIRMED).await,
         }
+    }
+
+    /// Writes down that the ask `token` of `run` started `engine`, and ends the run when that one is over already: the
+    /// next read may get no answer, and the run would end as one without its rights.
+    async fn started(
+        &self,
+        mut tx: TenantTx,
+        run: &Run,
+        subject: &Subject,
+        token: i64,
+        engine: &EngineRun,
+    ) -> Result<Progress, ApiError> {
+        asks::started(&mut tx, run.pipeline, token, engine).await?;
+        under_way(&mut tx, run, engine).await?;
+        // Whatever fails after this, the id of the engine's run must stay: without it, the run could be started again.
+        tx.commit().await.map_err(store_error)?;
+        let Some(end) = RunEnd::of_engine(&engine.status) else {
+            return Ok(Progress::Running);
+        };
+        let (tx, pipeline, now) = self.relock(run).await?;
+        if now.over().is_some() || now.engine_run.as_ref() != Some(&engine.run_id) {
+            return Ok(now.progress());
+        }
+        let stop = is_to_end(&now, &pipeline, subject);
+        self.ended(tx, &now, &pipeline, engine, end, stop).await
     }
 
     /// Stores the ask that an older process made at `last_us` without writing it down, so it is looked for like any other.
@@ -1140,18 +1151,7 @@ impl Pipelines {
             return Ok(now.progress());
         }
         match found {
-            Ok(Found::Run(engine)) => {
-                asks::started(&mut tx, now.pipeline, sent.token, &engine).await?;
-                under_way(&mut tx, &now, &engine).await?;
-                let Some(end) = RunEnd::of_engine(&engine.status) else {
-                    tx.commit().await.map_err(store_error)?;
-                    return Ok(Progress::Running);
-                };
-                // Stored with it: the next read may get no answer, and the run would end as one without its rights.
-                let (pipeline, now) = self.locked(&mut tx, run).await?;
-                let stop = is_to_end(&now, &pipeline, subject);
-                self.ended(tx, &now, &pipeline, &engine, end, stop).await
-            }
+            Ok(Found::Run(engine)) => self.started(tx, &now, subject, sent.token, &engine).await,
             Ok(Found::Never) => {
                 if !ask.stop_counts(asks::unproven(&mut tx, now.pipeline).await?) {
                     return waits(tx, &now, START_UNCONFIRMED).await;
