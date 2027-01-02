@@ -29,6 +29,7 @@
   import { locale, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { meQuery } from "#lib/session.ts";
   import { NotebookSaver, type NotebookSaveState } from "#lib/notebooks/autosave.ts";
+  import { EditTabs } from "#lib/notebooks/hold.ts";
   import {
     holderOf,
     openSession,
@@ -105,6 +106,7 @@
   const me = createQuery(() => meQuery());
   // Fixed for this page's life: a save or a release that ends after the person left is still this notebook's.
   const { ws, file } = untrack(() => ({ ws: props.ws, file: props.file }));
+  const tabs = new EditTabs(file);
 
   const usable = createQuery(() => usableComputesQuery(ws));
   const wsDefault = createQuery(() => defaultComputeQuery(ws));
@@ -129,6 +131,8 @@
   let gone = false;
   // Editing was given to an `open()` that has not taken it on, and it is this tab's to give back.
   let pending = false;
+  // The person held editing from outside this browser's tabs: this page then never gives it back.
+  let away = false;
 
   const editable = $derived(right === "edit" && nb !== undefined && nb.readOnly === undefined && !stoppedSaving());
   function stoppedSaving(): boolean {
@@ -420,8 +424,8 @@
   }
 
   /**
-   * The person holds editing already, so from another tab: a ticket only renews that hold, and this page must not
-   * give it back. Not known counts as held; a hold nobody renews lapses by itself.
+   * The person holds editing already, and no tab here wrote that it edits: so on another device. A ticket only
+   * renews that hold. Not known counts as held; a hold nobody renews lapses by itself.
    */
   async function heldByMe(): Promise<boolean> {
     try {
@@ -432,10 +436,16 @@
     }
   }
 
+  /** This tab stops editing; the hold goes back when no other tab or device of the person uses it. */
+  function letGo(): void {
+    tabs.drop();
+    if (!away && !tabs.others()) void releasePresence(ws, file);
+  }
+
   function giveBack(): void {
     if (!pending) return;
     pending = false;
-    void releasePresence(ws, file);
+    letGo();
   }
 
   async function open(): Promise<void> {
@@ -454,16 +464,18 @@
       // Nothing can be saved, so the page does not hold editing against other people.
       let r: TicketRight = "read";
       if (!doc.saving_unavailable) {
-        const elsewhere = right !== "edit" && (await heldByMe());
+        if (right !== "edit" && !tabs.others()) away = (await heldByMe()) && !tabs.others();
         if (gone) return;
+        tabs.mark();
         try {
           ticket = await ticketOf("edit");
           r = "edit";
-          pending = !elsewhere;
+          pending = true;
         } catch (e) {
           holder = holderOf(e);
           // Someone else edits, or the person may only read: the page stays read-only.
           if (holder === undefined && !(e instanceof ApiError && e.status === 403)) throw e;
+          tabs.drop();
         }
         // Another editor may have saved and left since the first read: what is edited is read while editing is held.
         if (r === "edit" && !gone) doc = await readRelayNotebook(file, ticket);
@@ -471,6 +483,7 @@
       if (gone) return giveBack();
       pending = false;
       right = r;
+      if (r !== "edit") tabs.drop();
       meta = doc;
       py?.dispose();
       py = new PythonKernel({ ws, file, pageTicket: () => ticket, onSql: onStoredSql });
@@ -513,6 +526,7 @@
     } catch (e) {
       if (pending) right = "read"; // given back here, so leaving does not do it again
       giveBack();
+      if (right !== "edit") tabs.drop();
       openError = e;
     } finally {
       loading = false;
@@ -549,6 +563,7 @@
   function startRenewal(r: TicketRight): void {
     clearInterval(renewTimer);
     renewTimer = setInterval(() => {
+      if (r === "edit") tabs.mark();
       void ticketOf(r).then(
         (t) => (ticket = t),
         (e) => {
@@ -558,6 +573,7 @@
             saver?.dispose();
             saveState = { kind: "taken-over", holder: h };
             right = "read";
+            tabs.drop();
             void ticketOf("read").then(
               (t) => (ticket = t),
               () => {},
@@ -799,7 +815,7 @@
     else giveBack();
     void (s ? s.flush() : Promise.resolve()).finally(() => {
       s?.dispose();
-      if (editing) void releasePresence(ws, file);
+      if (editing) letGo();
     });
   }
   onDestroy(() => leave());

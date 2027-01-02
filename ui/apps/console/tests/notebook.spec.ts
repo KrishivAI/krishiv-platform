@@ -585,6 +585,48 @@ test("a failed read under the edit ticket gives editing back and renews nothing"
   expect(relay.tickets).toHaveLength(tickets);
 });
 
+test("of two tabs that open at once, only the last to leave gives editing back", async ({ page }) => {
+  // Neither tab finds a holder, and both get the same hold.
+  let released: string[] = [];
+  await open(page, { before: async () => (released = await presence(page)) });
+  const second = await page.context().newPage();
+  let releasedBySecond: string[] = [];
+  await open(second, { before: async () => (releasedBySecond = await presence(second)) });
+
+  await page.getByRole("link", { name: "Home" }).first().click();
+  await expect(page.getByRole("heading", { level: 1, name: "late devices" })).toHaveCount(0);
+  await page.waitForTimeout(500);
+  expect(released).toHaveLength(0);
+
+  await second.getByRole("link", { name: "Home" }).first().click();
+  await expect.poll(() => releasedBySecond.length).toBe(1);
+});
+
+test("a reload that fails renews no ticket", async ({ page }) => {
+  await page.clock.install();
+  const relay = await open(page, {
+    refuseSave: { code: "KRISHIV_NOTEBOOK_CHANGED", class: "conflict", message: "changed" },
+  });
+  await page.getByRole("textbox", { name: "Cell 1 text" }).click();
+  await page.keyboard.insertText("x");
+  await page.clock.runFor(7_000);
+  await expect(page.getByRole("alert")).toContainText("This notebook changed since you opened it");
+  let failed = false;
+  await page.route(
+    (url) => url.pathname === `/k/notebooks/${FILE}`,
+    async (route: Route) => {
+      failed = true;
+      await route.fulfill({ status: 500, json: { error: { code: "internal", message: "no" } } });
+    },
+  );
+  await page.getByRole("button", { name: "Reload" }).click();
+  await expect.poll(() => failed).toBe(true);
+  await page.waitForTimeout(500);
+  const tickets = relay.tickets.length;
+  await page.clock.runFor(100_000);
+  expect(relay.tickets).toHaveLength(tickets);
+});
+
 test("someone else editing opens it read-only with their name", async ({ page }) => {
   const relay = await open(page, {
     ticket: {

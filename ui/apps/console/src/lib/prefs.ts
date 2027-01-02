@@ -4,7 +4,7 @@
 // secret: the last workspace, the compute chosen in each workspace's picker, each person's open tabs of the SQL
 // editor in each workspace (paths, never a query's text) and the jobs they made from the queries there (ids and times),
 // the level last given in the Share dialog for each kind of object, the columns chosen in each table, the widths of the
-// page's sections, the one-reload flag of a missing chunk, the workspaces whose setup page Home already opened since the
+// page's sections, which tabs edit a notebook (ids and times), the one-reload flag of a missing chunk, the workspaces whose setup page Home already opened since the
 // last sign-in, and the ids of the statements dashboards ran here.
 // Storage may be off (a private window, a policy), so every call survives an exception.
 
@@ -18,6 +18,7 @@ const COLUMNS = "krishiv.columns.";
 const SECTIONS = "krishiv.sections";
 const SETUP_SHOWN = "krishiv.setupShown";
 const DASHBOARD_RUNS = "krishiv.dashboardRuns";
+const EDIT_TABS = "krishiv.editTabs.";
 
 function read(store: () => Storage, key: string): string | null {
   try {
@@ -102,6 +103,23 @@ export function chosenColumns(table: string): string | null {
 /** `null` forgets the choice. */
 export function rememberColumns(table: string, stored: string | null): void {
   write(local, COLUMNS + table, stored);
+}
+
+/** The tab `tab` edits `file` since `at`, in milliseconds; `null` when it stops. */
+export function rememberEditTab(file: string, tab: string, at: number | null): void {
+  write(local, `${EDIT_TABS}${file}.${tab}`, at === null ? null : String(at));
+}
+
+/** The tabs of this browser that said they edit `file`, each with when it said so last. */
+export function editTabs(file: string): [tab: string, at: number][] {
+  const prefix = `${EDIT_TABS}${file}.`;
+  try {
+    return Object.keys(local())
+      .filter((k) => k.startsWith(prefix))
+      .map((k) => [k.slice(prefix.length), Number(read(local, k))]);
+  } catch {
+    return [];
+  }
 }
 
 /**
