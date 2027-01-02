@@ -8,11 +8,14 @@
   import { ApiError } from "#lib/api/client.ts";
   import { retryKey } from "#lib/api/retry-key.ts";
   import * as m from "#lib/i18n/gen/pipelines-edit.ts";
+  import * as s from "#lib/i18n/gen/pipelines-slots.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Field from "#lib/ui/Field.svelte";
   import { changedDatasets, datasetsOf, deployBody, problemsOf, undecided } from "./model.ts";
   import type { Decision, Pipeline, PipelinePlan } from "./model.ts";
   import { deployPipeline, deployStateQuery, pipelinesKey, resumeDeploy } from "./queries.ts";
+  import { confirmations, CONFIRMATION_REQUIRED } from "./slots.ts";
+  import SlotChanges from "./SlotChanges.svelte";
   import { changeText, kindText, stateText } from "./text.ts";
 
   let {
@@ -42,12 +45,16 @@
   const client = useQueryClient();
   let dialog: HTMLDialogElement | undefined = $state();
   let decisions = $state<Record<string, Decision>>({});
+  /** The slots on the source databases that the person agreed to, by `slotKey`. */
+  let ticked = $state.raw<Record<string, boolean>>({});
   let reason = $state("");
   let overDiverged = $state(false);
 
   const changed = $derived(changedDatasets(plan));
   const unchanged = $derived(plan.datasets.length - changed.length);
   const missing = $derived(undecided(plan, decisions));
+  const slots = $derived(plan.slots ?? []);
+  const unticked = $derived(slots.length - confirmations(slots, ticked).length);
 
   const reload = () => client.invalidateQueries({ queryKey: pipelinesKey(ws) });
   // A deploy whose answer was lost may still run: the next try of the same one must not start a second.
@@ -56,7 +63,7 @@
     mutationFn: (how: "deploy" | "resume") => {
       if (how === "resume") return resumeDeploy(ws, pipeline.id, key.headers({ how, pipeline: pipeline.id }));
       const body = {
-        ...deployBody(plan, decisions, overDiverged),
+        ...deployBody(plan, decisions, overDiverged, ticked),
         ...(reason.trim() ? { reason: reason.trim() } : {}),
       };
       return deployPipeline(ws, pipeline.id, body, key.headers({ how, pipeline: pipeline.id, body }));
@@ -78,7 +85,9 @@
 
   const refusal = $derived(send.error instanceof ApiError ? send.error.errorClass : undefined);
   const refused = $derived(send.error instanceof ApiError ? problemsOf(send.error.body?.details) : []);
-  const stale = $derived(refusal === "KRISHIV_PLAN_STALE" || refusal === "KRISHIV_PIPELINE_STATE_DECISION_REQUIRED");
+  const stale = $derived(
+    ["KRISHIV_PLAN_STALE", "KRISHIV_PIPELINE_STATE_DECISION_REQUIRED", CONFIRMATION_REQUIRED].includes(refusal ?? ""),
+  );
   const nothingOpen = $derived(refusal === "KRISHIV_PIPELINE_NO_OPEN_DEPLOY");
   const running = $derived(refusal === "KRISHIV_PIPELINE_DEPLOY_RUNNING");
   const taken = $derived(
@@ -94,6 +103,7 @@
         "KRISHIV_PIPELINE_CHECK_ACTION_UNSUPPORTED",
         "KRISHIV_PIPELINE_FLOW_UNSUPPORTED",
         "KRISHIV_PIPELINE_DEPLOY_UNAVAILABLE",
+        "KRISHIV_INGEST_SOURCE_ALREADY_READ",
       ].includes(refusal ?? "") ||
       refused.length > 0,
   );
@@ -101,6 +111,7 @@
   const interrupted = $derived(refusal === "KRISHIV_PIPELINE_DEPLOY_INTERRUPTED");
   const ready = $derived(
     missing === 0 &&
+      unticked === 0 &&
       !pending &&
       !checking &&
       !stale &&
@@ -116,6 +127,7 @@
     if (plan.fingerprint === seen) return;
     seen = plan.fingerprint;
     decisions = {};
+    ticked = {};
     overDiverged = false;
     untrack(() => send.reset());
   });
@@ -127,6 +139,7 @@
       if (pending) return;
       if (send.data) {
         decisions = {};
+        ticked = {};
         reason = "";
       }
       overDiverged = false;
@@ -162,9 +175,9 @@
   <div class="body stack">
     <p>{m.deployLead({ number: String(plan.version), owner })}</p>
     {#if !result}
-      {#if changed.length === 0}
+      {#if changed.length === 0 && slots.length === 0}
         <p>{m.deployNothing()}</p>
-      {:else}
+      {:else if changed.length > 0}
         <h3 id="{uid}-changed">{m.deployChanged()}</h3>
         <ul class="rows" aria-labelledby="{uid}-changed">
           {#each changed as d, i (d.name)}
@@ -209,6 +222,7 @@
         </ul>
       {/if}
       {#if unchanged > 0}<p class="muted">{m.deployUnchanged({ count: unchanged })}</p>{/if}
+      {#if slots.length > 0}<SlotChanges {slots} bind:ticked disabled={pending} />{/if}
       <Field label={m.deployReason()} id="{uid}-reason" hint={m.deployReasonHint()}>
         {#snippet control(at)}
           <input {...at} class="k-input" autocomplete="off" maxlength="1024" disabled={pending} bind:value={reason} />
@@ -253,7 +267,12 @@
       {:else if result}{result.state === "live"
           ? m.deployLive({ number: String(result.number) })
           : m.deployEnded({ state: stateText(result.state) })}
-      {:else if missing > 0}{m.deployMissing({ count: missing })}{/if}
+      {:else}
+        {[
+          ...(missing > 0 ? [m.deployMissing({ count: missing })] : []),
+          ...(unticked > 0 ? [s.missing({ count: unticked })] : []),
+        ].join(" · ")}
+      {/if}
     </p>
   </div>
   <footer>
