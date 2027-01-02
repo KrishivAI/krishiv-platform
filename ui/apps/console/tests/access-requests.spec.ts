@@ -260,8 +260,12 @@ async function watched(page: Page, pages: Overrides) {
   await page.goto(LIST);
   await stubs.settled();
   return async () => {
+    // Who is signed in is asked too. The next return must not find that read on its way: it would not ask again.
+    const me = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/me");
     await nextPoll(page);
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+    await me;
+    await stubs.idle();
   };
 }
 
