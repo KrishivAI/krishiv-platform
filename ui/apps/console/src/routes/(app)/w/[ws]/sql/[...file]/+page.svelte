@@ -19,6 +19,7 @@
      the person's last queries. The tables are the frame's left section and the
      history its right one; on a phone both open over the page, and the actions are a bar at the bottom. -->
 <script module lang="ts">
+  const LOGIN = "/(public)/login";
   // The ids of the saved queries read or made here, by workspace and path: a name may be another query's later. Of every
   // page, so an answer that comes after its page is gone knows that too.
   const ids: Record<string, string> = {};
@@ -44,12 +45,18 @@
   // Typing of the person before is not written for the one who signed in after them.
   onOtherPerson(() => {
     for (const path in ids) delete ids[path];
+    for (const w in warnedOf) delete warnedOf[w];
     asks = [];
   });
   // A new query's text is kept in this window only, also while another page shows. Text of the console's own is no loss.
+  const unsavedDraft = (w: string) => !!drafts[w]?.trim() && drafts[w] !== starterOf(w, "");
+  // By workspace, the text a person went to sign in with after the window said it may be lost: no second question there.
+  const warnedOf: Record<string, string | undefined> = {};
   globalThis.addEventListener?.("beforeunload", (e) => {
     if (leavesSession(null)) return;
-    if (Object.keys(drafts).some((w) => drafts[w]?.trim() && drafts[w] !== starterOf(w, ""))) e.preventDefault();
+    const signingIn = page.route.id === LOGIN;
+    if (Object.keys(drafts).some((w) => unsavedDraft(w) && !(signingIn && warnedOf[w] === drafts[w])))
+      e.preventDefault();
   });
 </script>
 
@@ -240,7 +247,12 @@
   const unknown = $derived(me.isError && !me.data);
   // Another person signed in elsewhere while the page is open: nothing typed is written for them (`+layout.svelte`
   // then starts the page afresh).
-  onDestroy(onOtherPerson(() => save?.drop()));
+  onDestroy(
+    onOtherPerson(() => {
+      save?.drop();
+      signedOut = undefined;
+    }),
+  );
   // Nor does anything run in their name.
   const same = samePerson();
   // The editor holds no text Run may send: opening, missing or failed to open.
@@ -626,6 +638,8 @@
   // A held Back or Forward played again: that history move is not held a second time.
   let passTo: string | undefined;
   const HOLD_SLOW_MS = 1500;
+  // The session ended while the new query shows with text that is not saved: how to go on to the sign-in page.
+  let signedOut = $state<() => unknown>();
 
   function holds(a: Autosave | undefined): a is Autosave {
     return !!a?.path && a.unsaved;
@@ -678,6 +692,13 @@
     passTo = undefined;
     // To the sign-in page, as the session ended: a write would be refused, and send the page there once more.
     const ended = leavesSession(to);
+    if (to?.route.id === LOGIN && !passing && file === DRAFT && unsavedDraft(ws)) {
+      cancel();
+      const url = to.url;
+      // eslint-disable-next-line svelte/no-navigation-without-resolve -- the move that was held: Kit resolved its URL already
+      signedOut = () => goto(url, { replaceState: true });
+      return;
+    }
     if (passing || replay || !holds(a) || here || !to) {
       if (!ended) void a?.flush();
       return;
@@ -1503,6 +1524,23 @@
     </section>
   </div>
 </div>
+
+{#if signedOut}
+  <Lazy load={() => import("#lib/sql/SignedOut.svelte")}>
+    {#snippet children(SignedOut)}
+      <SignedOut
+        text={() => drafts[ws] ?? ""}
+        onsignin={(warned) => {
+          if (warned) warnedOf[ws] = drafts[ws];
+          const move = signedOut;
+          signedOut = undefined;
+          if (move) pass(move);
+        }}
+        onclose={() => (signedOut = undefined)}
+      />
+    {/snippet}
+  </Lazy>
+{/if}
 
 {#if asking?.what === "save"}
   {@const asked = asking}

@@ -1,0 +1,9 @@
+{
+  "title": "You were signed out",
+  "lost": "This query is not saved. It is lost when you sign in, so copy it first.",
+  "maybeLost": "This query is not saved. It may be lost when you sign in, so copy it first.",
+  "signIn": "Sign in",
+  "copy": "Copy the query",
+  "copied": "Copied.",
+  "copyFailed": "Copying did not work. Close this window, select the query and copy it."
+}
