@@ -2651,7 +2651,7 @@ async fn a_pipeline_without_all_its_sources_recorded_refuses_the_policy_and_the_
     w.tag_table(0, &tag, json!({})).await?;
     let filter = json!({"kind": "row_filter", "expression": FILTER});
     let create = json!({"change": "create_policy", "policy": filter.clone()});
-    // A dataset that fills a table and, before its sources were all recorded, a temporary view that reads the source.
+    // A dataset that fills a table, and a temporary view that reads the source; that the one reads the other is not known.
     let view = w.dataset(From::Table(1), None, false).await?;
     let pipeline: Uuid = texts(&w, "SELECT id::text FROM pipelines").await?[0].parse()?;
     w.source(pipeline, Uuid::now_v7(), From::Table(0), None, false)
@@ -2677,7 +2677,7 @@ async fn a_pipeline_without_all_its_sources_recorded_refuses_the_policy_and_the_
             .is_empty()
     );
 
-    // The next deploy records that the dataset reads the source through the view, and no longer the other table.
+    // A pipeline that recorded it from the start: the dataset reads the source through the view, no longer the other.
     exec(
         &w.db,
         w.org,
@@ -2738,6 +2738,225 @@ async fn a_policy_on_the_table_of_such_a_pipeline_is_refused_when_it_has_another
     // The other dataset is known not to read it, and the table's own dataset is no copy of it.
     assert_eq!(w.blocks().await?, []);
     assert_eq!(w.reaching(0).await?, [policy]);
+    Ok(())
+}
+
+impl World {
+    async fn run(&self, statement: &'static str, binds: &[Uuid]) -> TestResult {
+        exec(&self.db, self.org, Some(self.ws), statement, binds).await
+    }
+
+    async fn pipeline_of(&self, dataset: Uuid) -> Result<Uuid, Box<dyn Error>> {
+        let mut tx = self.db.store.workspace(self.org, self.ws).await?;
+        let id = sqlx::query_scalar("SELECT pipeline_id FROM pipeline_datasets WHERE id = $1")
+            .bind(dataset)
+            .fetch_one(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(id)
+    }
+
+    /// A deleted pipeline of before all sources were recorded. Its dataset fills `into`, and a temporary view of it reads
+    /// the first table: that the dataset reads the view is not recorded. The pipeline's id and the dataset's.
+    async fn older(&self, into: Uuid) -> Result<(Uuid, Uuid), Box<dyn Error>> {
+        let dataset = self
+            .dataset(From::Id(Uuid::now_v7()), Some(into), false)
+            .await?;
+        let pipeline = self.pipeline_of(dataset).await?;
+        self.source(pipeline, Uuid::now_v7(), From::Table(0), None, false)
+            .await?;
+        self.run(
+            "UPDATE pipelines SET sources_complete = false, deleted_at = now() WHERE id = $1",
+            &[pipeline],
+        )
+        .await?;
+        Ok((pipeline, dataset))
+    }
+
+    /// Another table of the world's schema, by its id.
+    async fn another_table(&self) -> Result<Uuid, Box<dyn Error>> {
+        let id = Uuid::new_v4();
+        self.run(
+            "INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, owner_id, \
+                                  created_by) \
+             SELECT org_id, workspace_id, $1, id, 'table', 'relation', $1::text, $1::text, owner_id, owner_id \
+             FROM schemas",
+            &[id],
+        )
+        .await?;
+        Ok(id)
+    }
+
+    /// The table is gone for good.
+    async fn gone(&self, table: Uuid) -> TestResult {
+        self.run("DELETE FROM objects WHERE id = $1", &[table])
+            .await
+    }
+
+    /// Puts `tag` on the first table: the status.
+    async fn tagging(&self, tag: &str) -> Result<StatusCode, Box<dyn Error>> {
+        let uri = self.on("table", &self.table(0), tag);
+        let (status, answer) = self.send(self.admin, "PUT", &uri, Some(json!({}))).await?;
+        if status == StatusCode::CONFLICT {
+            assert_eq!(class(&answer), "KRISHIV_POLICY_HAS_DEPENDENT_DATASETS");
+        }
+        Ok(status)
+    }
+}
+
+#[tokio::test]
+async fn an_older_pipeline_refuses_until_it_is_deleted_and_its_tables_are_gone() -> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let table = w.another_table().await?;
+    let former = w.another_table().await?;
+    let (pipeline, dataset) = w.older(table).await?;
+    w.run(
+        "UPDATE pipeline_datasets SET former_table_ids = ARRAY[$2] WHERE id = $1",
+        &[dataset, former],
+    )
+    .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+    w.gone(table).await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT, "the former");
+    w.run(
+        "UPDATE objects SET deleted_at = now(), purge_after = now() + interval '7 days' WHERE id = $1",
+        &[former],
+    )
+    .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT, "in the trash");
+    w.gone(former).await?;
+    // It can be taken back and run, and then nobody knows what it reads.
+    w.run(
+        "UPDATE pipelines SET deleted_at = NULL WHERE id = $1",
+        &[pipeline],
+    )
+    .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT, "not deleted");
+    w.run(
+        "UPDATE pipelines SET deleted_at = now() WHERE id = $1",
+        &[pipeline],
+    )
+    .await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    Ok(())
+}
+
+/// A dataset of which only the sources are left has no row for a block; it refuses as long as its table is there.
+#[tokio::test]
+async fn a_dataset_without_a_row_refuses_until_its_table_is_gone() -> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let table = w.another_table().await?;
+    let (pipeline, _) = w.older(Uuid::now_v7()).await?;
+    w.source(pipeline, Uuid::now_v7(), From::Table(0), Some(table), true)
+        .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+    w.gone(table).await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    Ok(())
+}
+
+/// Nothing recorded leads from the source to a copy that another pipeline made of the older one's table.
+#[tokio::test]
+async fn an_older_pipeline_refuses_while_another_has_a_copy_of_its_table() -> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let (table, copy, copy_of_copy) = (
+        w.another_table().await?,
+        w.another_table().await?,
+        w.another_table().await?,
+    );
+    w.older(table).await?;
+    w.dataset(From::Id(table), Some(copy), true).await?;
+    w.dataset(From::Id(copy), Some(copy_of_copy), false).await?;
+    w.gone(table).await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+    w.gone(copy).await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT, "at any depth");
+    w.gone(copy_of_copy).await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    assert_eq!(w.blocks().await?, []);
+    Ok(())
+}
+
+/// A table that was renamed between two datasets, and made again under its name, before former tables were recorded.
+#[tokio::test]
+async fn an_older_pipeline_refuses_while_a_renamed_table_of_it_is_there() -> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let (table, renamed) = (w.another_table().await?, w.another_table().await?);
+    w.older(table).await?;
+    w.run(
+        "INSERT INTO lineage_edges (org_id, workspace_id, source_node, target_node, kind, source_kind, source_id, \
+                                    target_kind, target_id, target_name, first_seen_at, last_seen_at, event_count, \
+                                    last_event_id, last_principal_id) \
+         VALUES ($1, $2, 's', 't', 'pipeline', 'table', $2, 'table', $3, 'd', now(), now(), 1, $2, 'x')",
+        &[w.org, w.ws, renamed],
+    )
+    .await?;
+    w.gone(table).await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+
+    // Once a new pipeline is known to fill it, it is that one's.
+    let again = w.dataset(From::Table(0), Some(renamed), false).await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    assert_eq!(w.blocked().await?, [again]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_older_pipeline_refuses_while_a_table_with_the_name_of_its_dataset_is_there()
+-> TestResult {
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let (_, dataset) = w.older(Uuid::now_v7()).await?;
+    w.run(
+        "UPDATE pipeline_datasets SET name = 'C.s.T2' WHERE id = $1",
+        &[dataset],
+    )
+    .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+    w.gone(w.tables[1]).await?;
+    assert!(w.tagging(&tag).await?.is_success());
+    Ok(())
+}
+
+/// An older pipeline whose datasets read each other: the table between them was renamed, and the second one still
+/// counts as a copy of the source.
+#[tokio::test]
+async fn an_older_pipeline_refuses_after_the_table_between_its_datasets_was_renamed() -> TestResult
+{
+    let w = world().await?;
+    let (tag, _) = w.filtering(&[]).await?;
+    let (between, last) = (w.another_table().await?, w.another_table().await?);
+    let first = w.dataset(From::Table(0), Some(between), false).await?;
+    let pipeline = w.pipeline_of(first).await?;
+    // The second dataset read the renamed table, of which its pipeline has no record.
+    let renamed = Uuid::now_v7();
+    w.source(
+        pipeline,
+        Uuid::now_v7(),
+        From::Id(renamed),
+        Some(last),
+        false,
+    )
+    .await?;
+    w.run(
+        "UPDATE pipelines SET sources_complete = false WHERE id = $1",
+        &[pipeline],
+    )
+    .await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT);
+    w.run(
+        "UPDATE pipelines SET deleted_at = now() WHERE id = $1",
+        &[pipeline],
+    )
+    .await?;
+    w.gone(between).await?;
+    assert_eq!(w.tagging(&tag).await?, StatusCode::CONFLICT, "the second");
+    w.gone(last).await?;
+    assert!(w.tagging(&tag).await?.is_success());
     Ok(())
 }
 

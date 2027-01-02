@@ -8,9 +8,10 @@
 //! ([`super::blocks`]). The writes are a new policy, a tag put on an object or a column, a changed value, a tag taken
 //! off, because the assignment above it then holds, and a table that is made in or moved to a place with a tag.
 //!
-//! A pipeline that was deployed before its indirect sources were recorded (`pipelines.sources_complete` is false)
-//! refuses the write with a `409` until its next deploy or run records them: what reads the table through a temporary
-//! view or another dataset of it is not known. So does a dataset with a table and no row to write a block on.
+//! A pipeline that was made before all its sources were recorded (`pipelines.sources_complete` is false) refuses the
+//! write with a `409`: what reads the table through a temporary view or another dataset of it is not known, and a later
+//! deploy does not tell what its tables hold already. It refuses until it is deleted and its tables are gone, from the
+//! trash too ([`super::blocks`]). So does a dataset with a table and no row to write a block on.
 //!
 //! **What counts** is a row of `dataset_sources`, retired and indirect ones too, whose table is the one the policy
 //! reaches or whose path is that table's location, above it or below it, and then each dataset with a source that such
@@ -192,8 +193,8 @@ fn refused(datasets: usize) -> ApiError {
     )
     .with_class(HAS_DEPENDENTS, None)
     .with_hint(
-        "Deploy or run the pipelines that read it once more and try again, or put the filter or mask on a table that no \
-         pipeline reads.",
+        "A pipeline made with a development version before 0.2 has to be deleted together with its tables, renamed ones \
+         and those in the trash too, and made again. Or put the filter or mask on a table that no pipeline reads.",
     )
 }
 

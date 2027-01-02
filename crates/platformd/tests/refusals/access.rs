@@ -91,8 +91,8 @@ pub(crate) async fn fill(w: &mut World) -> TestResult {
         .plant(&format!(
             "WITH n AS (SELECT gen_random_uuid() AS id), \
              p AS (INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, owner_principal, storage_uri, \
-                                          current_version_id, created_by) \
-                   SELECT $1, $2, id, 'blocked', 'blocked', $3, 's3://b/blocked', id, $3 FROM n RETURNING id), \
+                                          current_version_id, created_by, sources_complete) \
+                   SELECT $1, $2, id, 'blocked', 'blocked', $3, 's3://b/blocked', id, $3, true FROM n RETURNING id), \
              v AS (INSERT INTO pipeline_versions (org_id, workspace_id, id, pipeline_id, number, files, source, \
                                                   created_by) \
                    SELECT $1, $2, id, id, 1, '[]', 'api', $3 FROM p) \

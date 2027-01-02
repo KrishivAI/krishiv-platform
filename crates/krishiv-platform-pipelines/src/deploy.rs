@@ -389,6 +389,7 @@ impl Pipelines {
         .ok_or_else(|| not_found(&subject.name))?;
         let newest: Uuid = found.try_get("id").map_err(sql_error)?;
         let state: String = found.try_get("state").map_err(sql_error)?;
+        complete_if_unused(&mut tx, subject.pipeline_id).await?;
         sqlx::query(
             "UPDATE pipeline_versions SET state = 'superseded', deploy_ended_at = now() \
              WHERE pipeline_id = $1 AND state = 'pending'",
@@ -649,9 +650,24 @@ impl Pipelines {
     }
 }
 
+/// Before a deploy of the pipeline begins: one that was made before all sources were recorded, and that was never
+/// deployed and has no source, has read nothing. From now on all it reads is recorded.
+async fn complete_if_unused(tx: &mut TenantTx, pipeline: Uuid) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE pipelines SET sources_complete = true WHERE id = $1 AND NOT sources_complete \
+         AND NOT EXISTS (SELECT 1 FROM dataset_sources WHERE pipeline_id = $1) \
+         AND NOT EXISTS (SELECT 1 FROM pipeline_versions WHERE pipeline_id = $1 AND deploy_started_at IS NOT NULL)",
+    )
+    .bind(pipeline)
+    .execute(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    Ok(())
+}
+
 /// Makes `dataset_sources` hold the sources of `planned`. A source that is no longer read keeps its row, retired, once
-/// a run has used it. The first time for a pipeline whose indirect sources were not recorded, it also keeps what its
-/// tables may hold rows of ([`keep_possible`]); from then on a policy can block its datasets.
+/// a run has used it. What an earlier run read without a record stays unknown, so this never sets
+/// `pipelines.sources_complete` ([`complete_if_unused`]).
 pub(crate) async fn write_sources(
     tx: &mut TenantTx,
     subject: &Subject,
@@ -659,13 +675,6 @@ pub(crate) async fn write_sources(
     sources: &[Source],
 ) -> Result<(), ApiError> {
     type Key = (String, String, Option<String>, Option<Uuid>);
-    let first: bool = sqlx::query_scalar(
-        "SELECT EXISTS (SELECT 1 FROM pipelines WHERE id = $1 AND NOT sources_complete)",
-    )
-    .bind(subject.pipeline_id)
-    .fetch_one(&mut **tx)
-    .await
-    .map_err(sql_error)?;
     let rows = sqlx::query(
         "SELECT id, dataset_id, dataset_name, source_name, source_path, source_table_id, \
          first_run_at IS NOT NULL AS used, retired_at IS NOT NULL AS retired \
@@ -686,23 +695,6 @@ pub(crate) async fn write_sources(
             )
         })
         .collect();
-    if first {
-        let mut changed = false;
-        for row in &rows {
-            if !row.try_get::<bool, _>("used").map_err(sql_error)? {
-                continue;
-            }
-            let key: Key = (
-                row.try_get("dataset_name").map_err(sql_error)?,
-                row.try_get("source_name").map_err(sql_error)?,
-                row.try_get("source_path").map_err(sql_error)?,
-                row.try_get("source_table_id").map_err(sql_error)?,
-            );
-            changed |=
-                row.try_get::<bool, _>("retired").map_err(sql_error)? || !wanted.contains(&key);
-        }
-        keep_possible(tx, subject.pipeline_id, number, changed).await?;
-    }
     // A dataset has one id for its whole life, also while it reads nothing.
     let mut ids: std::collections::BTreeMap<String, Uuid> =
         sqlx::query_as("SELECT name, id FROM pipeline_datasets WHERE pipeline_id = $1")
@@ -787,57 +779,6 @@ pub(crate) async fn write_sources(
         };
         query.execute(&mut **tx).await.map_err(sql_error)?;
     }
-    if first {
-        sqlx::query("UPDATE pipelines SET sources_complete = true WHERE id = $1")
-            .bind(subject.pipeline_id)
-            .execute(&mut **tx)
-            .await
-            .map_err(sql_error)?;
-    }
-    Ok(())
-}
-
-/// Keeps, retired and indirect, what the tables of a pipeline may hold rows of when its runs before indirect sources
-/// were recorded read something else than now: `changed` sources, or another version than `number`. That is each source
-/// that a run read, and the table of each other dataset. Which dataset read which of them is not known any more, so
-/// each dataset with a table gets all of them.
-async fn keep_possible(
-    tx: &mut TenantTx,
-    pipeline: Uuid,
-    number: i32,
-    changed: bool,
-) -> Result<(), ApiError> {
-    sqlx::query(
-        "WITH written AS ( \
-             SELECT d.id, d.name, t.id AS table_id FROM pipeline_datasets d \
-             CROSS JOIN LATERAL (SELECT d.table_id AS id UNION SELECT unnest(d.former_table_ids)) t \
-             WHERE d.pipeline_id = $1 AND t.id IS NOT NULL \
-             UNION SELECT s.dataset_id, s.dataset_name, s.target_table_id FROM dataset_sources s \
-             WHERE s.pipeline_id = $1 AND s.target_table_id IS NOT NULL \
-         ), possible AS ( \
-             SELECT s.source_name, s.source_path, s.source_table_id, s.connection_id, s.policy_version \
-             FROM dataset_sources s WHERE s.pipeline_id = $1 AND s.first_run_at IS NOT NULL \
-             UNION SELECT w.name, NULL, w.table_id, NULL, 0 FROM written w \
-         ) \
-         INSERT INTO dataset_sources (org_id, workspace_id, id, pipeline_id, dataset_id, dataset_name, source_name, \
-             source_path, source_table_id, connection_id, policy_version, version, indirect, first_run_at, retired_at) \
-         SELECT p.org_id, p.workspace_id, gen_random_uuid(), p.id, w.id, w.name, s.source_name, s.source_path, \
-             s.source_table_id, s.connection_id, s.policy_version, $2, true, now(), now() \
-         FROM pipelines p CROSS JOIN (SELECT DISTINCT id, name FROM written) w CROSS JOIN possible s \
-         WHERE p.id = $1 \
-           AND ($3 OR EXISTS (SELECT 1 FROM pipeline_versions v WHERE v.pipeline_id = p.id AND v.number <> $2 \
-               AND v.deploy_started_at IS NOT NULL)) \
-           AND NOT EXISTS (SELECT 1 FROM written own WHERE own.id = w.id AND own.table_id = s.source_table_id) \
-           AND NOT EXISTS (SELECT 1 FROM dataset_sources had WHERE had.dataset_id = w.id \
-               AND had.source_table_id IS NOT DISTINCT FROM s.source_table_id \
-               AND had.source_path IS NOT DISTINCT FROM s.source_path)",
-    )
-    .bind(pipeline)
-    .bind(number)
-    .bind(changed)
-    .execute(&mut **tx)
-    .await
-    .map_err(sql_error)?;
     Ok(())
 }
 

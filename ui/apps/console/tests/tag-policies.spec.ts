@@ -232,7 +232,7 @@ test.describe("a policy on data that views are built on", () => {
   });
 
   test("a refusal says what to do first", async ({ page }) => {
-    const hint = "Deploy or run the pipelines that read it once more and try again.";
+    const hint = "Put the filter or mask on a table that no pipeline reads.";
     const error = { error: { ...ERROR("KRISHIV_CONFLICT").error, hint } };
     const stubs = await open(page, { [`POST ${ASK}`]: { status: 409, json: error } });
     const { form, submit } = await creating(page);

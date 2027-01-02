@@ -38,27 +38,92 @@ pub(crate) struct Hit {
 }
 
 /// How many of the datasets of `hits` cannot be blocked so that no copy stays open: those of a pipeline whose sources
-/// are not all recorded yet (`pipelines.sources_complete`), because what else holds the rows is not known, and those with
-/// a table and no row to write on. A temporary view of a pipeline has sources, no table and no row: what reads through
-/// it is hit itself.
+/// are not all recorded (`pipelines.sources_complete`), because what else holds the rows is not known, and those with a
+/// table and no row to write on. A temporary view of a pipeline has sources, no table and no row: what reads through it
+/// is hit itself. A pipeline that is deleted, or has no row, and of which [`standing`] finds nothing holds no rows any
+/// more and refuses nothing.
 pub(crate) async fn refusing(tx: &mut TenantTx, hits: &BTreeSet<Hit>) -> Result<usize, ApiError> {
     if hits.is_empty() {
         return Ok(0);
     }
     let ids: BTreeSet<Uuid> = hits.iter().map(|h| h.dataset).collect();
-    let n: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM unnest($1::uuid[]) AS h(id) WHERE EXISTS ( \
-             SELECT 1 FROM pipelines p WHERE NOT p.sources_complete AND p.id IN ( \
-                 SELECT s.pipeline_id FROM dataset_sources s WHERE s.dataset_id = h.id \
-                 UNION SELECT d.pipeline_id FROM pipeline_datasets d WHERE d.id = h.id)) \
-         OR (NOT EXISTS (SELECT 1 FROM pipeline_datasets d WHERE d.id = h.id) AND EXISTS ( \
-             SELECT 1 FROM dataset_sources s WHERE s.dataset_id = h.id AND s.target_table_id IS NOT NULL))",
+    let unknown: Vec<(Uuid, Uuid, bool)> = sqlx::query_as(
+        "SELECT h.dataset_id, h.pipeline_id, p.id IS NULL OR p.deleted_at IS NOT NULL FROM ( \
+             SELECT dataset_id, pipeline_id FROM dataset_sources WHERE dataset_id = ANY($1) \
+             UNION SELECT id, pipeline_id FROM pipeline_datasets WHERE id = ANY($1) \
+         ) h LEFT JOIN pipelines p ON p.id = h.pipeline_id \
+         WHERE NOT p.sources_complete \
+            OR (NOT EXISTS (SELECT 1 FROM pipeline_datasets d WHERE d.id = h.dataset_id) AND EXISTS ( \
+                SELECT 1 FROM dataset_sources s WHERE s.dataset_id = h.dataset_id AND s.target_table_id IS NOT NULL))",
     )
     .bind(ids.into_iter().collect::<Vec<_>>())
-    .fetch_one(&mut **tx)
+    .fetch_all(&mut **tx)
     .await
     .map_err(db)?;
-    Ok(usize::try_from(n).unwrap_or(usize::MAX))
+    let deleted: BTreeSet<Uuid> = unknown.iter().filter(|u| u.2).map(|u| u.1).collect();
+    let standing = standing(tx, deleted).await?;
+    let refusing: BTreeSet<Uuid> = unknown
+        .iter()
+        .filter(|(_, pipeline, deleted)| !deleted || standing.contains(pipeline))
+        .map(|u| u.0)
+        .collect();
+    Ok(refusing.len())
+}
+
+/// Those of the deleted `pipelines` with a copy that may still be there. That is a table whose row is there, in the
+/// trash too, and that is one of these:
+///
+/// - a table that a dataset of the pipeline is known to fill or to have filled;
+/// - one that lineage saw a run write for a dataset of that name, or that has the dataset's name, unless it is known
+///   as the table of another pipeline;
+/// - a table of another pipeline's dataset that reads or read one of these, to any depth. Nothing else leads from the
+///   source to it: how the deleted pipeline read the source is not recorded. Of a pipeline whose own sources are not
+///   all recorded, each table counts.
+async fn standing(
+    tx: &mut TenantTx,
+    pipelines: BTreeSet<Uuid>,
+) -> Result<BTreeSet<Uuid>, ApiError> {
+    if pipelines.is_empty() {
+        return Ok(BTreeSet::new());
+    }
+    let found: Vec<Uuid> = sqlx::query_scalar(
+        "WITH RECURSIVE made AS ( \
+             SELECT pipeline_id, dataset_id, target_table_id AS table_id FROM dataset_sources \
+             WHERE target_table_id IS NOT NULL \
+             UNION SELECT pipeline_id, id, table_id FROM pipeline_datasets WHERE table_id IS NOT NULL \
+             UNION SELECT pipeline_id, id, unnest(former_table_ids) FROM pipeline_datasets \
+         ), named AS ( \
+             SELECT pipeline_id, dataset_name AS name FROM dataset_sources WHERE pipeline_id = ANY($1) \
+             UNION SELECT pipeline_id, name FROM pipeline_datasets WHERE pipeline_id = ANY($1) \
+         ), likely AS ( \
+             SELECT n.pipeline_id, e.target_id AS table_id FROM named n JOIN lineage_edges e \
+               ON e.kind = 'pipeline' AND e.target_kind = 'table' AND e.target_name = n.name \
+             UNION \
+             SELECT n.pipeline_id, o.id FROM objects o \
+             JOIN schemas s ON s.id = o.schema_id JOIN catalogs c ON c.id = s.catalog_id \
+             JOIN named n ON lower(n.name) = lower(c.name || '.' || s.name || '.' || o.name) \
+             WHERE o.kind = 'table' \
+         ), walk AS ( \
+             SELECT * FROM ( \
+                 SELECT pipeline_id AS root, table_id FROM made WHERE pipeline_id = ANY($1) \
+                 UNION \
+                 SELECT l.pipeline_id, l.table_id FROM likely l WHERE NOT EXISTS ( \
+                     SELECT 1 FROM made m WHERE m.table_id = l.table_id AND m.pipeline_id <> l.pipeline_id) \
+             ) first \
+             UNION \
+             SELECT w.root, m.table_id FROM walk w \
+             JOIN dataset_sources s ON s.source_table_id = w.table_id \
+             LEFT JOIN pipelines p ON p.id = s.pipeline_id \
+             JOIN made m ON m.pipeline_id = s.pipeline_id \
+              AND (m.dataset_id = s.dataset_id OR p.sources_complete IS NOT TRUE) \
+         ) \
+         SELECT DISTINCT w.root FROM walk w JOIN objects o ON o.id = w.table_id",
+    )
+    .bind(pipelines.into_iter().collect::<Vec<_>>())
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(db)?;
+    Ok(found.into_iter().collect())
 }
 
 /// Writes the entries of `hits` and their records, in the caller's transaction, which holds the lock on table

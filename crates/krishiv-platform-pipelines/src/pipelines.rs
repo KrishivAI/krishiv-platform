@@ -370,8 +370,8 @@ impl Pipelines {
         let version = Uuid::now_v7();
         sqlx::query(
             "INSERT INTO pipelines (org_id, workspace_id, id, name, name_key, description, owner_principal, \
-                                    storage_uri, current_version_id, created_by) \
-             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $7)",
+                                    storage_uri, current_version_id, created_by, sources_complete) \
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $7, true)",
         )
         .bind(caller.org_id)
         .bind(ws)

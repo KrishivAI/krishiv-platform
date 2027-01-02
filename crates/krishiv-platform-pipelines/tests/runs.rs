@@ -952,9 +952,9 @@ async fn a_commit_to_a_blocked_dataset_says_so_also_when_its_source_is_filtered(
     Ok(())
 }
 
-/// A run of the version that all runs before it had: nothing else was read, so nothing is kept.
+/// What earlier runs read without a record stays unknown, also when this run reads what the last one did.
 #[tokio::test]
-async fn the_first_run_that_records_all_sources_keeps_nothing_when_nothing_changed() -> Fallible {
+async fn a_run_does_not_complete_the_sources_of_an_older_pipeline() -> Fallible {
     let it = Running::new().await?;
     it.sql("UPDATE dataset_sources SET first_run_at = now()")
         .await?;
@@ -968,7 +968,7 @@ async fn the_first_run_that_records_all_sources_keeps_nothing_when_nothing_chang
     assert_eq!(
         it.texts("SELECT sources_complete::text FROM pipelines")
             .await?,
-        ["true"]
+        ["false"]
     );
     Ok(())
 }

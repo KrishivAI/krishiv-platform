@@ -6,5 +6,6 @@
 - Added: `GET /api/v1/w/{workspace}/datasets` lists the materialized views and streaming tables of the pipelines. The
   console has a page for them, warns before a policy or a tag blocks a view, and has **Release** on a blocked one.
 - Upgrade: the migration `20270101140010_pipeline_policy_blocks` adds a column each to `dataset_sources`,
-  `pipeline_datasets` and `pipelines`, and an index. A policy or a tag that would reach a source of a pipeline deployed
-  before the upgrade is refused with `KRISHIV_POLICY_HAS_DEPENDENT_DATASETS` until that pipeline is deployed or run once.
+  `pipeline_datasets` and `pipelines`, and an index. A policy or a tag that would reach a source of a pipeline made with a
+  development version before 0.2 is refused with `KRISHIV_POLICY_HAS_DEPENDENT_DATASETS`. Delete such a pipeline with
+  its tables, renamed ones too, and make it again.
