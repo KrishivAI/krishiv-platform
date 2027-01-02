@@ -1,0 +1,20 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* The mail server's page: a test above the form, the way to remove it below. */
+.ml-test {
+  margin-bottom: var(--space-8);
+}
+.ml-test:focus {
+  outline: none;
+}
+.ml-connection > .k-field {
+  flex: 1 1 8rem;
+  max-width: none;
+}
+.ml-help {
+  margin: var(--space-1) 0 0;
+  color: var(--muted);
+}
+.ml-remove {
+  margin-top: var(--space-8);
+}

@@ -12,7 +12,7 @@
   import { page } from "$app/state";
   import { createInfiniteQuery, createQuery } from "@tanstack/svelte-query";
   import { connectorsQuery, kindName, modeName } from "#lib/catalog/connectors.ts";
-  import { connectionsQuery } from "#lib/catalog/external.ts";
+  import { connectionsQuery } from "#lib/catalog/connections.ts";
   import { CONNECTION_TEST_SERVED, FOREIGN_CATALOGS_SERVED } from "#lib/catalog/served.ts";
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as n from "#lib/i18n/gen/connectors.ts";

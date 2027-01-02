@@ -31,12 +31,15 @@ function sameJson(a: unknown, b: unknown): boolean {
   return a === b;
 }
 
+/** A field's value; a step or parameter may be named `constructor`, which every object has. */
+const at = (of: Record<string, unknown>, k: string) => (Object.hasOwn(of, k) ? of[k] : undefined);
+
 function differingKeys(a: Record<string, unknown>, b: Record<string, unknown>): string[] {
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !sameJson(a[k], b[k])).sort();
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter((k) => !sameJson(at(a, k), at(b, k))).sort();
 }
 
 const differences = (a: Record<string, unknown>, b: Record<string, unknown>, prefix = ""): Difference[] =>
-  differingKeys(a, b).map((k) => ({ field: prefix + k, a: a[k], b: b[k] }));
+  differingKeys(a, b).map((k) => ({ field: prefix + k, a: at(a, k), b: at(b, k) }));
 
 /** The fields two definitions differ in: `compute`, `parameters.day`, `tasks.load.statements`, or a whole `tasks.load`. */
 export function definitionDifferences(a: Definition, b: Definition): Difference[] {

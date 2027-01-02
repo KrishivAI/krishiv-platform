@@ -37,23 +37,6 @@ export function nameRefusal(error: unknown, name: string): string | undefined {
   return error instanceof ApiError && error.status === 409 ? m.nameTaken({ name }) : undefined;
 }
 
-export const servicePrincipalsQuery = () => ({
-  queryKey: keys.servicePrincipals(),
-  // Every page: the search needs the whole list.
-  queryFn: async () => {
-    const items: ServicePrincipal[] = [];
-    let page_token: string | undefined;
-    do {
-      const page = body(
-        await api.GET("/api/v1/org/service-principals", { params: { query: { page_size: 1000, page_token } } }),
-      );
-      items.push(...page.items);
-      page_token = page.next_page_token;
-    } while (page_token);
-    return items;
-  },
-});
-
 /** One service principal, with the `version` a rename or delete is based on. */
 export const servicePrincipalQuery = (id: string) => ({
   queryKey: keys.servicePrincipal(id),

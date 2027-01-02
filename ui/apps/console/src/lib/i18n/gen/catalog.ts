@@ -19,7 +19,7 @@ export const tabBranches = (): string => msg("catalog", "tabBranches", "Branches
 export const tabGrants = (): string => msg("catalog", "tabGrants", "Access");
 export const deletedTitle = (): string => msg("catalog", "deletedTitle", "Recently deleted");
 export const liveTitle = (): string => msg("catalog", "liveTitle", "Copy live changes");
-export const newTableTitle = (): string => msg("catalog", "newTableTitle", "Load data");
+export const newTableTitle = (): string => msg("catalog", "newTableTitle", "Add data");
 export const deletedIntro = (values: { days: string | number }): string => msg("catalog", "deletedIntro", "Dropped objects stay here for {days} days.", values);
 export const deletedRules = (): string => msg("catalog", "deletedRules", "Catalogs, schemas, tables, views, functions and volumes are kept when they are dropped. Undrop brings each back with its grants.");
 export const deletedEmptyTitle = (): string => msg("catalog", "deletedEmptyTitle", "Nothing deleted");

@@ -20,5 +20,8 @@
   "sampleEmpty": "[Ñö röwš ·]",
   "sampleFirst": "[Fîršt {count} röwš ······]",
   "sampleHidden": "[Yöü çáñ šéé thîš táblé, büt ñöt îtš röwš ··············]",
-  "sampleHiddenBody": "[Åšk îtš öwñér för áççéšš tö thé dátá. ·············]"
+  "sampleHiddenBody": "[Åšk îtš öwñér för áççéšš tö thé dátá. ·············]",
+  "sampleHiddenAdmin": "[Thé ádmîñ rölé döéš ñöt îñçlüdé thé dátá. Yöü çáñ gîvé ýöüršélf \"Çáñ vîéw\". ····························]",
+  "sampleHiddenGive": "[Öpéñ Åççéšš ···]",
+  "sampleNotCancelled": "[Thé qüérý çöüld ñöt bé çáñçélléd áñd štîll rüñš. Trý ágáîñ. ······················]"
 }

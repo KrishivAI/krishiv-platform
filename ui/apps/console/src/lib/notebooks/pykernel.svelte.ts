@@ -45,6 +45,10 @@ export interface CellRun {
   state: "waiting" | "running" | "ok" | "error" | "aborted" | "unknown";
   /** The kernel's execution count (`[n]`), from its `execute_input`. */
   count?: number;
+  /** When it began, by the page's clock. */
+  started?: number;
+  /** How long it took, once it ended. */
+  ms?: number;
 }
 
 /** How often the page reads the session while the kernel starts (until `kernel.state` is on the stream). */
@@ -61,6 +65,16 @@ export interface PythonKernelOptions {
   open?: (url: string, protocol: string) => SocketLike;
 }
 
+/**
+ * When a run began, by the page's clock. A run this page sent begins now; one it hears of again after a while began
+ * when the kernel says.
+ */
+function startOf(run: CellRun | undefined, said: unknown): number {
+  if (run?.started !== undefined && run.state === "running") return run.started;
+  const at = typeof said === "string" ? Date.parse(said) : NaN;
+  return run?.state === "waiting" || !Number.isFinite(at) ? Date.now() : Math.min(at, Date.now());
+}
+
 const isGone = (e: unknown) => e instanceof ApiError && (e.status === 404 || e.status === 410);
 
 export class PythonKernel {
@@ -72,6 +86,8 @@ export class PythonKernel {
   busy = $state(false);
   /** The kernel said either on this connection: until then the page does not know whether a cell runs. */
   statusSeen = $state(false);
+  /** "Stop" was pressed for a run that the kernel has, with no connection: it goes out once there is one. */
+  stopsLater = $state(false);
   startError = $state<unknown>();
   outputs = $state<Record<string, CellOutput>>({});
   runs = $state<Record<string, CellRun>>({});
@@ -89,6 +105,12 @@ export class PythonKernel {
   #requests: Record<string, string> = {};
   /** Cell id -> its latest `execute_request`: only that one's reply ends the cell's run. */
   #latest: Record<string, string> = {};
+  /** Cell id -> the run that the kernel has, while a newer one of the cell still waits: it shows again when that one is
+   *  taken back. `id`: its request, when this page sent it. */
+  #earlier: Record<string, { id: string | undefined; run: CellRun }> = {};
+  /** Runs that wait for the kernel to start; one the person takes back leaves and is not sent. */
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- not shown on the page
+  #starters = new Set<string>();
   /** The last replay answer's cell table, by cell id. */
   #table: Record<string, CellTableRow> = {};
   /** `execute_request` msg id -> what its run's end calls, with whether it ended well. */
@@ -136,19 +158,61 @@ export class PythonKernel {
    */
   async run(cellId: string, code: string): Promise<boolean> {
     const req = executeRequest(this.#client, cellId, code);
+    const [before, last] = [this.runs[cellId], this.#latest[cellId]];
+    const has = last !== undefined && !this.#starters.has(last) && this.#conn && !this.#conn.waits(last);
+    if (before?.state === "running" || (before?.state === "waiting" && has))
+      this.#earlier[cellId] = { id: last, run: before };
     this.#requests[req.header.msg_id] = cellId;
     this.#latest[cellId] = req.header.msg_id;
     this.ranSource[req.header.msg_id] = code;
     this.runs[cellId] = { state: "waiting", count: this.runs[cellId]?.count };
+    this.#starters.add(req.header.msg_id);
     if (!(await this.ensure())) {
+      this.#starters.delete(req.header.msg_id);
       if (this.#latest[cellId] === req.header.msg_id) delete this.runs[cellId];
       return false;
     }
-    // The kernel may have stopped between its start and here.
-    if (!this.#conn) return false;
+    // The kernel may have stopped between its start and here, or the person took the run back.
+    if (!this.#starters.delete(req.header.msg_id) || !this.#conn) return false;
     const ended = new Promise<boolean>((resolve) => (this.#ends[req.header.msg_id] = resolve));
     this.#conn.send(req);
     return ended;
+  }
+
+  /**
+   * "Stop": the runs that the kernel has not got (it starts, or the socket is away) are not sent, and the kernel is
+   * interrupted; with no connection that waits for the next one (`stopsLater`).
+   */
+  stopRuns(): void {
+    for (const id of this.#starters) this.#forget(id);
+    this.#starters.clear();
+    for (const id of Object.keys(this.#ends)) {
+      if (!this.#conn?.unsend(id)) continue;
+      this.#forget(id);
+      this.#end(id, false);
+    }
+    if (this.interruptible) {
+      this.interrupt();
+      return;
+    }
+    const away = this.connection.kind === "connecting" || this.connection.kind === "reconnecting";
+    const has = Object.values(this.runs).some((r) => r.state === "waiting" || r.state === "running");
+    if (!this.#conn || !away || !has || this.stopsLater) return;
+    this.stopsLater = true;
+    this.interrupt();
+  }
+
+  /** The cell no longer waits for this run; a later run of the cell stays. */
+  #forget(msgId: string): void {
+    const cell = this.#requests[msgId];
+    if (cell === undefined || this.#latest[cell] !== msgId) return;
+    const earlier = this.#earlier[cell];
+    delete this.#earlier[cell];
+    delete this.#latest[cell];
+    delete this.runs[cell];
+    if (!earlier) return;
+    this.runs[cell] = earlier.run;
+    if (earlier.id !== undefined) this.#latest[cell] = earlier.id;
   }
 
   /**
@@ -185,6 +249,8 @@ export class PythonKernel {
       const cell = this.#requests[id];
       if (cell !== undefined && this.#latest[cell] === id) {
         this.runs[cell] = { state: "unknown", count: this.runs[cell]?.count };
+      } else if (cell !== undefined && this.#earlier[cell]?.id === id) {
+        this.#earlier[cell].run = { state: "unknown", count: this.#earlier[cell].run.count };
       }
       this.#end(id, false);
     }
@@ -197,6 +263,8 @@ export class PythonKernel {
 
   /** No run goes on (the kernel stopped, restarted or went): each waiting or running cell says aborted. */
   #abortRuns(keepCounts: boolean): void {
+    this.stopsLater = false;
+    this.#earlier = {};
     for (const [id, r] of Object.entries(this.runs)) {
       if (r.state === "waiting" || r.state === "running")
         this.runs[id] = keepCounts ? { state: "aborted", count: r.count } : { state: "aborted" };
@@ -295,6 +363,8 @@ export class PythonKernel {
         onState: (st) => {
           if (this.#conn !== conn) return;
           this.connection = st;
+          // The queue, and so the interrupt, goes out with "open".
+          if (st.kind === "open") this.stopsLater = false;
           if (st.kind === "gone") void this.#gone(k);
         },
         isGone,
@@ -391,18 +461,28 @@ export class PythonKernel {
     if (!cell) return;
     if (t === "execute_input" || t === "krishiv_execution_start") {
       const count = typeof m.content.execution_count === "number" ? m.content.execution_count : undefined;
-      this.runs[cell] = { state: "running", count: count ?? this.runs[cell]?.count };
+      const run: CellRun = {
+        state: "running",
+        count: count ?? this.runs[cell]?.count,
+        started: startOf(this.runs[cell], m.header.date),
+      };
+      this.runs[cell] = run;
+      if (parent !== undefined && this.#latest[cell] === parent) delete this.#earlier[cell];
+      else if (this.#earlier[cell]) this.#earlier[cell].run = run;
       this.#running[cell] = n?.execution ?? parent;
     } else if (t === "execute_reply") {
       const status = m.content.status;
-      const prev = this.runs[cell];
+      const endOf = (prev: CellRun | undefined): CellRun => ({
+        state: status === "ok" ? "ok" : status === "aborted" ? "aborted" : "error",
+        count: typeof m.content.execution_count === "number" ? m.content.execution_count : prev?.count,
+        ms: prev?.started === undefined ? undefined : Math.max(0, Date.now() - prev.started),
+      });
+      const earlier = this.#earlier[cell];
       // Only the cell's latest request ends its run: an earlier one's reply says nothing of a newer run.
       if (parent === undefined || this.#latest[cell] === parent) {
-        this.runs[cell] = {
-          state: status === "ok" ? "ok" : status === "aborted" ? "aborted" : "error",
-          count: typeof m.content.execution_count === "number" ? m.content.execution_count : prev?.count,
-        };
-      }
+        this.runs[cell] = endOf(this.runs[cell]);
+        delete this.#earlier[cell];
+      } else if (earlier && (earlier.id === undefined || earlier.id === parent)) earlier.run = endOf(earlier.run);
       if (parent !== undefined) this.#end(parent, status === "ok");
     }
     if (n) {

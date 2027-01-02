@@ -1,0 +1,8 @@
+- Fixed: the SQL page does not offer Run without text, and an emptied editor no longer shows the last error.
+- Fixed: a run on a deleted compute says that the compute was deleted, and the list of computes is read again.
+- Changed: without a compute, somebody who may add one gets the button New compute on the SQL page.
+- Fixed: a result that is gone because its compute was stopped says so, instead of naming the hour it is kept.
+- Changed: on a table's Data tab, an admin who may not read the rows is taken to Access to give themselves SELECT.
+- Fixed: the Data tab says when a query could not be cancelled and still runs.
+- Changed: a table's name that could not be copied is shown in a field to copy it by hand.
+- Changed: the SQL page keeps queries as saved queries only. The parts that stored them as files are gone.

@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- The SQL editor's file tabs (wireframe sql-editor.html; UI1-5b): one tab per open file of My
-     files, or the new query. A tablist with manual activation: the arrow keys, Home and End move the focus, Enter or
-     Space opens the tab (a file read, so not on every arrow press), Delete closes it. The close mark is for the
+<!-- The SQL editor's tabs (wireframe sql-editor.html; UI1-5b): one per open saved query, or the new
+     query. A tablist with manual activation: the arrow keys, Home and End move the focus, Enter or
+     Space opens the tab (a read, so not on every arrow press), Delete closes it. The close mark is for the
      pointer, as is the middle button; the keyboard closes with Delete. "+" opens a new query, and after a close the
      reopen button (Alt Shift T, also while the row is not shown: the browsers keep Ctrl Shift T for their own tabs) brings the last one back. -->
 <script lang="ts">
@@ -38,7 +38,7 @@
   let focusAt = $state<number | undefined>();
   const stop = $derived(focusAt !== undefined && focusAt < tabs.length ? focusAt : Math.max(0, tabs.indexOf(active)));
 
-  // After Delete the focus goes to the tab that shows once the close has gone through (it may open another file).
+  // After Delete the focus goes to the tab that shows once the close has gone through (it may open another query).
   let refocus = false;
   $effect(() => {
     const i = tabs.indexOf(active);

@@ -3,7 +3,7 @@
 // The parts every page is built from (src/lib/ui): the page head with its help, a field's help, and the filters above
 // a list, each on a page that uses it. Dialogs and row menus are in branches.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
-import { CAPABILITIES_CREATE_COMPUTE, NOW, stubApi, type Overrides, VOLUME_PAGE } from "./stubs";
+import { NOW, stubApi, type Overrides, VOLUME_PAGE } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const PHONE = { width: 360, height: 780 };
@@ -73,10 +73,10 @@ test("on a phone the fields are 16 px, so the browser does not zoom in", async (
 });
 
 test("filters stand in the row, and behind one button on a phone that counts those that are set", async ({ page }) => {
-  await open(page, "/w/acme/computes");
-  const group = page.getByRole("group", { name: "Filter computes" });
-  const status = group.getByLabel("State");
-  await status.selectOption("running");
+  await open(page, "/w/acme/pipelines");
+  const group = page.getByRole("group", { name: "Filter pipelines" });
+  const status = group.getByLabel("Owner");
+  await status.selectOption("me");
   await expect(group.getByRole("button")).toHaveCount(0);
 
   await page.setViewportSize(PHONE);
@@ -90,14 +90,9 @@ test("filters stand in the row, and behind one button on a phone that counts tho
   await fitsEverywhere(page, group);
 });
 
-const CAN_CREATE: Overrides = {
-  "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": { json: CAPABILITIES_CREATE_COMPUTE },
-};
-
 test("an error in a form's closed section opens it and takes the focus, clear of the buttons", async ({ page }) => {
   await page.setViewportSize(PHONE);
-  await open(page, "/w/acme/computes/new", CAN_CREATE);
-  await page.getByLabel("Name", { exact: true }).fill("reports-s");
+  await open(page, "/w/acme/computes/etl-m/edit");
   const more = page.getByRole("heading", { name: "Engine, limits and where it runs" });
   const field = page.getByLabel("Queries at once", { exact: true });
   await expect(field).toBeHidden();
@@ -105,7 +100,7 @@ test("an error in a form's closed section opens it and takes the focus, clear of
   await field.fill("0");
   await more.click();
   await expect(field).toBeHidden();
-  const save = page.getByRole("button", { name: "Create compute" });
+  const save = page.getByRole("button", { name: "Save" });
   await save.click();
   await expect(field).toBeVisible();
   await expect(field).toBeFocused();
@@ -115,11 +110,11 @@ test("an error in a form's closed section opens it and takes the focus, clear of
 });
 
 test("a form's buttons stay in the window, and the page fits every screen", async ({ page }) => {
-  await open(page, "/w/acme/computes/new", CAN_CREATE);
+  await open(page, "/w/acme/computes/etl-m/edit");
   await page.getByRole("heading", { name: "Engine, limits and where it runs" }).click();
   await page.setViewportSize(PHONE);
   await page.evaluate(() => window.scrollTo(0, 0));
-  await expect(page.getByRole("button", { name: "Create compute" })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("button", { name: "Save" })).toBeInViewport({ ratio: 1 });
   await expect(page.getByRole("link", { name: "Cancel" })).toBeInViewport({ ratio: 1 });
   // The form scrolls under its buttons, but a field that takes the focus stops clear of them, also when they take two
   // lines (a longer language, larger text).
@@ -130,7 +125,7 @@ test("a form's buttons stay in the window, and the page fits every screen", asyn
   expect((await bar.boundingBox())?.height).toBeGreaterThan(100);
   const covered = await page.locator(".k-formpage-cols").evaluate((cols) => {
     const buttons = document.querySelector(".k-formpage-actions");
-    const fields = [...cols.querySelectorAll<HTMLElement>("input, select, textarea, summary")];
+    const fields = [...cols.querySelectorAll<HTMLElement>("input:enabled, select:enabled, textarea, summary")];
     const under = fields.filter((field) => {
       window.scrollTo({ top: 0, behavior: "instant" });
       field.focus();

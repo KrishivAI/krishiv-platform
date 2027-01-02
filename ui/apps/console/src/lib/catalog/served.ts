@@ -23,7 +23,7 @@ export const USED_BY_SERVED: boolean = true;
 
 /**
  * `POST /api/v1/w/{ws}/table-loads` and `GET /api/v1/w/{ws}/table-loads/{operation}/preview`: a file loaded into a
- * table. Were it false, "+ New" and a volume's file rows would not lead to Load data, and its address would not be found.
+ * table. Were it false, "+ New" and a volume's file rows would not lead to Add data, and its address would not be found.
  */
 export const TABLE_LOADS_SERVED: boolean = true;
 

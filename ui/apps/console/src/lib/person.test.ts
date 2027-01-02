@@ -73,10 +73,46 @@ it("goes on when its own read is the first to say who is signed in", async () =>
   await same();
 });
 
+it("is for the first person known, also when another one signs in before its first call", async () => {
+  const same = person.samePerson();
+  person.personIs({ id: "asha" });
+  person.personIs({ id: "ben" });
+  await expect(same()).rejects.toThrow("Another person is signed in.");
+  person.personIs(null);
+  const unknown = person.samePerson();
+  person.personIs({ id: "asha" });
+  person.personIs({ id: "ben" });
+  await expect(unknown()).rejects.toThrow("Another person is signed in.");
+  // The first one is back.
+  person.personIs({ id: "asha" });
+  await Promise.all([same(), unknown()]);
+});
+
 it("does not call one that stopped", () => {
   let other = 0;
   person.onOtherPerson(() => other++)();
   person.personIs({ id: "asha" });
   person.personIs(null);
   expect([dropped, other]).toEqual([1, 0]);
+});
+
+it("hears of a sign-in and a sign-out in another tab, not of the same person there", async () => {
+  const other = new BroadcastChannel("krishiv-person");
+  const said: unknown[] = [];
+  other.onmessage = ({ data }) => said.push(data);
+  let heard = 0;
+  const stop = person.onOtherTab(() => heard++);
+  person.personIs({ id: "asha" });
+  person.personIs({ id: "asha" });
+  person.personIs(null);
+  person.personIs({ id: "asha" });
+  other.postMessage("asha");
+  other.postMessage("ben");
+  other.postMessage(null);
+  await vi.waitFor(() => expect([heard, said]).toEqual([2, ["asha", "asha"]]));
+  stop();
+  other.postMessage("ben");
+  await new Promise((done) => setTimeout(done, 20));
+  expect(heard).toBe(2);
+  other.close();
 });

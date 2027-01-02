@@ -204,6 +204,7 @@ test("the Queries tab lists this compute's queries and leads to all of them", as
     stubs.sent
       .filter((s) => s.method === "GET" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries")
       .map((s) => new URL(s.request.url()).searchParams.get("compute"));
+  // The link shows before the list is asked for.
   await expect.poll(() => reads().length).toBeGreaterThan(0);
   expect(new Set(reads()).size).toBe(1);
   expect(reads()[0]).toBeTruthy();
@@ -229,6 +230,8 @@ test("delete asks for the name first", async ({ page }) => {
   await page.getByRole("menuitem", { name: "Delete" }).click();
   const dialog = page.getByRole("dialog", { name: "Delete bi?" });
   await fitsEverywhere(page, dialog, { modal: true });
+  await expect(dialog).toContainText("are then ended. Open results are lost.");
+  await expect(dialog).toContainText("Its name is free again at once.");
   await expect(dialog.getByRole("button", { name: "Delete" })).toBeDisabled();
   await dialog.getByLabel("Name of the compute").fill("bi");
   await dialog.getByRole("button", { name: "Delete" }).click();
@@ -237,6 +240,19 @@ test("delete asks for the name first", async ({ page }) => {
     (s) => s.method === "DELETE" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi",
   );
   expect(del?.request.headers()["if-match"]).toBe('"4"');
+});
+
+test("deleting a registered server says that the server goes on", async ({ page }) => {
+  await open(page, "/w/acme/computes/bi", {
+    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/bi": {
+      json: { ...COMPUTES.items.find((c) => c.name === "bi"), backend: "registered", wake: null },
+    },
+  });
+  await page.getByRole("button", { name: "More actions: bi" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  const dialog = page.getByRole("dialog", { name: "Delete bi?" });
+  await expect(dialog).toContainText("The server itself and the queries on it go on.");
+  await expect(dialog).not.toContainText("Open results are lost.");
 });
 
 test("a compute that is not shared is not found", async ({ page }) => {

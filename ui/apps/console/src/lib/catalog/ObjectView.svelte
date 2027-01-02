@@ -264,8 +264,12 @@
     editing = false;
     if (plain) onclosed?.();
   }
+  // The menu can be used before the object is read: the request waits for it, and opens the field once.
+  const isRead = $derived(!!o);
+  let opened: typeof ask;
   $effect(() => {
-    if (ask?.what !== "comment") return;
+    if (ask?.what !== "comment" || !isRead || opened === ask) return;
+    opened = ask;
     untrack(startEdit);
     void tick().then(() => document.getElementById("o-comment")?.focus());
   });
@@ -514,7 +518,13 @@
     {:else if tab === "sample"}
       <Lazy load={sampleView} loading={Loading}>
         {#snippet children(SampleView)}
-          <SampleView {ws} parts={nameParts(o.full_name)} bind:runId={sampleRun} {allowed} />
+          <SampleView
+            {ws}
+            parts={nameParts(o.full_name)}
+            bind:runId={sampleRun}
+            {allowed}
+            accessHref={toTab("grants")}
+          />
         {/snippet}
       </Lazy>
     {:else}

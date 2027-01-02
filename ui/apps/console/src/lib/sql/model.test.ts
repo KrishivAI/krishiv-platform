@@ -33,6 +33,8 @@ import { planLines } from "./plan.ts";
 
 const base: Statement = { id: "st1", state: "running", compute: "default", submitted_at: "2026-11-29T10:00:00Z" };
 
+const on = (state: "starting" | "running") => [{ name: "default", state }];
+
 describe("statement states", () => {
   it("knows which states are final", () => {
     expect(["succeeded", "failed", "cancelled"].every((s) => isTerminal(s as Statement["state"]))).toBe(true);
@@ -42,11 +44,26 @@ describe("statement states", () => {
   });
 
   it("names the compute while it starts, with its time when known", () => {
-    expect(progressText({ ...base, state: "pending", compute_start_seconds: 20 }, "starting")).toBe(
+    expect(progressText({ ...base, state: "pending", compute_start_seconds: 20 }, on("starting"))).toBe(
       "Starting default, about 20 s",
     );
-    expect(progressText({ ...base, state: "pending" }, "starting")).toBe("Starting default");
-    expect(progressText({ ...base, state: "pending" }, "running")).toBe("Waiting for default");
+    expect(progressText({ ...base, state: "pending" }, on("starting"))).toBe("Starting default");
+    expect(progressText({ ...base, state: "pending" }, on("running"))).toBe("Waiting for default");
+  });
+
+  it("says what its own compute waits for before it can start, whichever one the picker shows", () => {
+    const start_waiting = {
+      reason: "backend_unavailable",
+      message: "the backend is unavailable: port_range_exhausted",
+      since: "2026-11-29T10:00:00Z",
+    };
+    const pending: Statement = { ...base, state: "pending", compute_start_seconds: 20 };
+    expect(progressText(pending, [{ name: "default", state: "starting", start_waiting }])).toBe(
+      "Starting default. This server already runs as many computes as it can. Stop another one.",
+    );
+    expect(progressText(pending, [{ name: "bi", state: "starting", start_waiting }, ...on("starting")])).toBe(
+      "Starting default, about 20 s",
+    );
   });
 
   it("says why a statement waits when its own compute failed, also while that one restarts", () => {
@@ -75,11 +92,11 @@ describe("statement states", () => {
   });
 
   it("shows the engine's stage while running, and the send before an id exists", () => {
-    expect(progressText({ ...base, stage: "Reading samples.fleet.readings" }, "running")).toBe(
+    expect(progressText({ ...base, stage: "Reading samples.fleet.readings" }, on("running"))).toBe(
       "Reading samples.fleet.readings",
     );
-    expect(progressText(base, "running")).toBe("Running");
-    expect(progressText(undefined, undefined)).toBe("Sending the statement");
+    expect(progressText(base, on("running"))).toBe("Running");
+    expect(progressText(undefined, [])).toBe("Sending the statement");
   });
 });
 

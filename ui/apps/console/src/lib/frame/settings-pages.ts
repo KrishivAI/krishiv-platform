@@ -18,6 +18,8 @@ export interface SettingsOf {
   readonly org: boolean;
   /** `severalWorkspaces()`. */
   readonly several: boolean | undefined;
+  /** Whether the server has a feature flag; without one the page is not listed. */
+  readonly flags?: boolean;
 }
 
 /** `path` is the whole path, before the console's own base is applied. */
@@ -44,7 +46,7 @@ export const overviewPath = (ws: string): string => `${workspaceBase(ws)}/settin
  * A page both sides have (the audit log) opens the workspace's side where the person may see it. Whoever does not
  * administer the organization has the workspace's own list of people under "People".
  */
-export function settingsPages({ ws, ids, org, several }: SettingsOf): SettingsPages {
+export function settingsPages({ ws, ids, org, several, flags }: SettingsOf): SettingsPages {
   const base = workspaceBase(ws ?? "");
   const own = new Set(
     ws === undefined
@@ -77,8 +79,9 @@ export function settingsPages({ ws, ids, org, several }: SettingsOf): SettingsPa
       settings && page("settings", "sliders", `${base}/settings/general`, m.general()),
       settings && SECRETS_SERVED && page("secrets", "key", `${base}/settings/secrets`, m.secrets()),
       settings && WEBHOOKS_SERVED && page("webhooks", "bell", `${base}/settings/webhooks`, m.webhooks()),
+      org && page("mail", "mail", "/org/mail", m.mail()),
       org && page("quotas", "usage", "/org/quotas", m.quotas()),
-      org && page("flags", "code", "/org/flags", m.flags()),
+      org && flags && page("flags", "code", "/org/flags", m.flags()),
       // With one workspace it is a tab of the general settings, for who may open those. Where the server does not say
       // what the person may open, those show no tabs.
       org &&

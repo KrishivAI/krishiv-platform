@@ -85,6 +85,25 @@ function languageMetadata(metadata: Record<string, unknown>, kind: CellKind): Re
   return meta;
 }
 
+/** The columns of a cell's chart, kept in `metadata.krishiv.chart`; without one its rows are a table. */
+export type CellChart = { x: string; y: string };
+
+export function cellChart(metadata: Record<string, unknown>): CellChart | undefined {
+  const chart = isRecord(metadata.krishiv) ? metadata.krishiv.chart : undefined;
+  if (!isRecord(chart)) return undefined;
+  const name = (v: unknown) => (typeof v === "string" ? v : "");
+  return { x: name(chart.x), y: name(chart.y) };
+}
+
+/** `metadata` with the cell's chart, or without one. */
+export function withChart(metadata: Record<string, unknown>, chart: CellChart | undefined): Record<string, unknown> {
+  const { krishiv: own, ...rest } = metadata;
+  const krishiv = isRecord(own) ? { ...own } : {};
+  if (chart) krishiv.chart = chart;
+  else delete krishiv.chart;
+  return Object.keys(krishiv).length > 0 ? { ...rest, krishiv } : rest;
+}
+
 /** The fields of a cell the page reads or sets itself; any other is kept as it came. */
 const OWN_FIELDS: readonly string[] = ["id", "cell_type", "metadata", "source", "outputs", "execution_count"];
 

@@ -27,7 +27,7 @@
   import Loading from "#lib/states/Loading.svelte";
   import MoreMenu from "#lib/ui/MoreMenu.svelte";
   import Details from "#lib/frame/RowDetails.svelte";
-  import { requestRow } from "./rows.ts";
+  import { requestStands } from "./rows.ts";
 
   let { ws, id, phone, list, close }: { ws: string; id: string; phone: boolean; list: string; close: () => void } =
     $props();
@@ -36,25 +36,27 @@
   const me = createQuery(() => meQuery());
   const requests = createInfiniteQuery(() => requestsQuery(ws));
   const listed = $derived(requests.data?.pages.flatMap((p) => p.items).find((x) => x.id === id));
-  /** The request this person answered, as it was then: their list does not have it any more. `late`: somebody else gave
-   *  the answer first. `unsure`: it was refused, and the list could not say whether the request is still open. Any other
-   *  request that left the list, and this one for another person, is not shown. */
-  let answered = $state.raw<{ request: AccessRequest; by: string; late: boolean; unsure?: boolean }>();
+  /** The request this person answered, as it was then: their list does not have it any more. `read` is there when the
+   *  answer was refused and the list could not say whether the request is still open: when the list had been read last
+   *  as the refusal came. Any other request that left the list, and this one for another person, is not shown. */
+  let answered = $state.raw<{ request: AccessRequest; by: string; read?: number }>();
   const own = $derived(answered && answered.by === me.data?.id ? answered : undefined);
   // A read that is older than the answer must not open the request again. A later version may: the person who asked can
-  // change an open request, and then only what it asks for now may be given.
-  const older = $derived(own && listed?.state === "open" && listed.version <= own.request.version);
+  // change an open request, and then only what it asks for now may be given. After a refusal nothing was answered here:
+  // what is read from then on counts, also at the same version.
+  const older = $derived(
+    own &&
+      listed?.state === "open" &&
+      listed.version <= own.request.version &&
+      !(own.read !== undefined && requests.dataUpdatedAt > own.read),
+  );
   const r = $derived(listed && !older ? listed : own?.request);
   const whole = $derived(
     requests.isSuccess && !requests.isFetching && !requests.hasNextPage && !requests.data.pages.at(-1)?.truncated,
   );
-  // A later read of the whole list without the request says what the one after the refusal could not.
-  const late = $derived(
-    own !== undefined && r === own.request && (own.late || (own.unsure === true && !listed && whole)),
-  );
   $effect(() => {
     if (
-      (!r || (own?.unsure && !listed)) &&
+      (!r || (own?.read !== undefined && !listed)) &&
       requests.isSuccess &&
       requests.hasNextPage &&
       !requests.isFetching &&
@@ -66,9 +68,13 @@
   $effect(() => {
     if (own && !older && listed?.state === "open") answered = undefined;
   });
-  // Said once, it stays said: the next read of the list may fail, or not reach its end.
+  // Nobody answered it here, and the whole list does not have it: somebody else did, or this person may not see it any
+  // more. Which of the two is not known, so nothing of it is shown, and the list alone says whether it comes back.
   $effect(() => {
-    if (late && own?.unsure) answered = { ...own, late: true, unsure: false };
+    if (own?.read === undefined || listed || !whole) return;
+    answered = undefined;
+    // What the refusal said can name the person who asked.
+    answer.reset();
   });
   const looking = $derived(requests.isPending || requests.isFetching || requests.hasNextPage);
 
@@ -86,7 +92,7 @@
   const mustPick = $derived(levels.length > 0 && !level);
   const others = $derived(levels.filter((l) => l !== level));
   const page = $derived(r && pageOf(ws, kindOf(r.object), r.name));
-  const mayAnswer = $derived(r?.state === "open" && !late && me.data !== undefined && r.requester.id !== me.data.id);
+  const mayAnswer = $derived(r?.state === "open" && me.data !== undefined && r.requester.id !== me.data.id);
   const time = (iso: string | null | undefined) => capital(atText(iso, Date.now(), locale()), locale());
 
   /** Set at once: `isPending` turns true a moment later, and a double click would answer twice. */
@@ -110,13 +116,13 @@
     mutationFn: ({ request: q, level: given, yes }: Answer) =>
       yes ? approve(ws, q.id, given ? [...verbsOf(kindOf(q.object), given)] : q.verbs) : decline(ws, q.id),
     // The list can lose the request before the answer is back.
-    onMutate: ({ request, by }: Answer) => (answered = { request, by, late: false }),
+    onMutate: ({ request, by }: Answer) => (answered = { request, by }),
     onSuccess: async (given: AccessRequest, { request: q, yes, by }: Answer) => {
       // A read that began before the answer would bring the request back as open.
       await client.cancelQueries({ queryKey: requestsKey(ws) });
       // With the rights that were given, which may be others than those asked for.
       const now = { ...q, ...given };
-      answered = { request: now, by, late: false };
+      answered = { request: now, by };
       client.setQueryData<Pages>(
         requestsKey(ws),
         (old) =>
@@ -129,16 +135,23 @@
       if (yes) void client.invalidateQueries({ queryKey: ["w", ws, "grant"] });
     },
     onError: async (error: unknown, { request: q, by }: Answer, mine) => {
+      const before = requests.dataUpdatedAt;
       // Somebody else has answered it, or the person who asked cannot be given anything now: the list knows which.
       const open = error instanceof ApiError && error.status === 409 ? await openNow(q.id) : true;
       if (answered !== mine) return;
-      // Still open, as far as anyone knows: the list alone says whether it is there.
-      answered = open === true ? undefined : { request: q, by, late: open === false, unsure: open === undefined };
+      // Known either way: the list alone says whether it is there.
+      answered = open === undefined ? { request: q, by, read: before } : undefined;
     },
     onSettled: () => {
       busy = false;
     },
   }));
+  /** Why the answer was not taken, also once the request is gone; for the person who gave it only. */
+  const refused = $derived(
+    answer.isError && answer.variables.request.id === id && answer.variables.by === me.data?.id
+      ? answer.error
+      : undefined,
+  );
   function send(yes: boolean, given?: Level) {
     const by = me.data?.id;
     if (busy || !r || !by || (yes && !given && mustPick)) return;
@@ -208,10 +221,8 @@
         </div>{/if}
     </dl>
     <p role="status">
-      {#if late && r.state === "open"}{m.answeredBefore()}
-      {:else if r.state !== "open" || !mayAnswer}{requestRow(r, me.data?.id).line}{:else if mustPick}{m.mustPick()}{/if}
+      {#if r.state !== "open" || !mayAnswer}{requestStands(r, me.data?.id)}{:else if mustPick}{m.mustPick()}{/if}
     </p>
-    {#if answer.isError}<ErrorState error={answer.error} title={m.answerFailed()} />{/if}
   {:else if requests.isError}
     <ErrorState read error={requests.error} onRetry={() => void requests.refetch()} />
   {:else if looking}
@@ -219,4 +230,5 @@
   {:else}
     <Empty title={m.gone()} body={m.goneBody()} />
   {/if}
+  {#if refused}<ErrorState error={refused} title={m.answerFailed()} />{/if}
 </Details>

@@ -35,7 +35,6 @@
   import CopyLink from "#lib/share/CopyLink.svelte";
   import { errorHint } from "#lib/sql/hint.ts";
   import { planLines } from "#lib/sql/plan.ts";
-  import { encodePath } from "#lib/sql/saved.ts";
   import Empty from "#lib/states/Empty.svelte";
   import { offerOf } from "#lib/requests/offer.ts";
   import Refused from "#lib/requests/Refused.svelte";
@@ -139,8 +138,9 @@
   const again = createMutation(() => ({
     // Read anew: the person may have lost the right to read it since the page was opened, and its text with it.
     mutationFn: async ({ read, w }: { read: typeof one; w: string }) =>
-      openMasked(w, (await client.fetchQuery({ ...read, staleTime: 0 })).statement_text),
-    onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
+      openMasked(w, (await client.fetchQuery({ ...read, staleTime: 0 })).statement_text, () =>
+        goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })),
+      ),
   }));
 </script>
 

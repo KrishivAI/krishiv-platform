@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 import { describe, expect, it } from "vitest";
 import {
+  cellChart,
   changeKind,
   codeKindNear,
   commandKey,
@@ -14,6 +15,7 @@ import {
   notebookName,
   parseNotebook,
   serializeNotebook,
+  withChart,
   type NotebookCell,
 } from "./model.ts";
 
@@ -278,5 +280,21 @@ describe("the header's name", () => {
     expect(notebookName("reports/daily.ipynb")).toBe("daily");
     expect(notebookName("x.IPYNB")).toBe("x");
     expect(notebookName(".ipynb")).toBe(".ipynb");
+  });
+});
+
+describe("a cell's chart", () => {
+  it("is read from the cell's metadata", () => {
+    expect(cellChart({})).toBeUndefined();
+    expect(cellChart({ krishiv: { chart: "bar" } })).toBeUndefined();
+    expect(cellChart({ krishiv: { chart: { x: "day", y: 3 } } })).toEqual({ x: "day", y: "" });
+  });
+  it("is set and taken away without touching the rest", () => {
+    const before = { tags: ["a"], krishiv: { kept: 1 } };
+    const chart = { x: "day", y: "total" };
+    expect(withChart(before, chart)).toEqual({ tags: ["a"], krishiv: { kept: 1, chart } });
+    expect(withChart(withChart(before, chart), undefined)).toEqual(before);
+    expect(withChart(withChart({}, chart), undefined)).toEqual({});
+    expect(before).toEqual({ tags: ["a"], krishiv: { kept: 1 } });
   });
 });

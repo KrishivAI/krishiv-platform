@@ -19,7 +19,8 @@
   import * as m from "#lib/i18n/gen/activity-details.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { atText } from "#lib/jobs/when.ts";
-  import { encodePath, openText } from "#lib/queries/again.ts";
+  import { openText } from "#lib/queries/again.ts";
+  import { sameSession } from "#lib/person.ts";
   import { may } from "#lib/rights.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -64,6 +65,7 @@
   class Changed extends Error {}
   const rows = createMutation(() => ({
     mutationFn: async (o: { query: string; version: number }) => {
+      const mine = sameSession();
       // The alert names its query; the server reads a version by the query's id.
       const { id: query } = await client.fetchQuery({ ...savedQueryQuery(ws, o.query), staleTime: 0 });
       // Asked after the name was looked up: a change before that lookup shows here, so the id is the alert's query.
@@ -74,9 +76,9 @@
       const same = now.saved_query_version === o.version && readAlert(now.document).query === o.query;
       if (now.query_changed || !same) throw new Changed();
       const version = await client.fetchQuery(queryVersionQuery(ws, query, o.version));
-      return openText(ws, `${readQuery(version.document).sql}\n`);
+      const move = () => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" }));
+      await openText(ws, `${readQuery(version.document).sql}\n`, move, mine);
     },
-    onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
   }));
 </script>
 

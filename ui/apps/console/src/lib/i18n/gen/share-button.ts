@@ -10,4 +10,4 @@ export const share = (): string => msg("share-button", "share", "Share");
 export const copyLink = (): string => msg("share-button", "copyLink", "Copy link");
 export const copied = (): string => msg("share-button", "copied", "Link copied");
 export const copyFailed = (): string => msg("share-button", "copyFailed", "The link could not be copied. Copy it from here:");
-export const nameCopyFailed = (): string => msg("share-button", "nameCopyFailed", "Copying did not work. Select the name and copy it.");
+export const nameCopyFailed = (): string => msg("share-button", "nameCopyFailed", "The name could not be copied. Copy it from here:");

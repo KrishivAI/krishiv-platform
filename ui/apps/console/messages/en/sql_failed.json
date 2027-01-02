@@ -1,9 +1,6 @@
 {
   "failedTitle": "The statement failed",
-  "divisionTitle": "Division by zero",
-  "columnTitle": "Column not found",
-  "objectTitle": "Table not found",
-  "syntaxTitle": "The statement cannot be read",
+  "didYouMean": "Did you mean {names}?",
   "failedLine": "Line {line}.",
   "failedAt": "Line {line}, column {column}",
   "useTryDivide": "Use {name}",

@@ -21,7 +21,6 @@
     "one": "[Îñvîtátîöñ réádý ·····]",
     "other": "[{count} îñvîtátîöñš réádý ········]"
   },
-  "send": "[Šéñd thîš lîñk tö {email}. Ît wörkš öñçé, üñtîl {date}. ····················]",
   "sendAll": "[Šéñd éáçh péršöñ théîr öwñ lîñk. Éáçh wörkš öñçé, üñtîl {date}. ························]",
   "linkFor": "[Îñvîtátîöñ lîñk för {name} ·········]",
   "copy": "[Çöpý ·]",
@@ -38,5 +37,14 @@
   "failedLine": "[{email}: {reason} ·····]",
   "joinFailed": "[Îñvîtéd, büt ñöt évérýthîñg wáš gîvéñ: ··············]",
   "joinFailedLine": "[{email}, {what}: {reason} ········]",
-  "whatData": "[áççéšš tö {name} ·····]"
+  "whatData": "[áççéšš tö {name} ·····]",
+  "readyAllSent": {
+    "one": "[Îñvîtátîöñ šéñt ····]",
+    "other": "[{count} îñvîtátîöñš šéñt ········]"
+  },
+  "sendSent": "[Éáçh wáš émáîléd. Îf öñé döéš ñöt árrîvé, šéñd thát lîñk ýöüršélf. Éáçh wörkš öñçé, üñtîl {date}. ·····································]",
+  "sendRest": "[Šéñd éáçh péršöñ whö göt ñö émáîl théîr öwñ lîñk. Éáçh wörkš öñçé, üñtîl {date}. ······························]",
+  "lineSent": "[Émáîléd ·]",
+  "lineNotSent": "[Ñöt émáîléd: {reason} ·······]",
+  "lineLate": "[Thé máîl šérvér dîd ñöt áñšwér îñ tîmé. Thé émáîl máý štîll árrîvé ·························]"
 }

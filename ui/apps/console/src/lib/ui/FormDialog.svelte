@@ -20,6 +20,7 @@
     wide = false,
     look,
     quiet = false,
+    danger = false,
     other,
     onsubmit,
     onback,
@@ -40,6 +41,8 @@
     look?: "window" | "small";
     /** Its last button only closes it: the main one stands among what it shows. */
     quiet?: boolean;
+    /** It deletes something. */
+    danger?: boolean;
     /** In place of Cancel: another button, or none (`null`) when there is nothing left to cancel. */
     other?: Snippet | null;
     onsubmit?: () => void;
@@ -54,7 +57,7 @@
 
   let dialog: HTMLDialogElement | undefined = $state();
   const id = $props.id();
-  const toWrong = () => dialog?.querySelector<HTMLElement>(".body [aria-invalid='true']")?.focus();
+  const toWrong = () => dialog?.querySelector<HTMLElement>(".body :is([aria-invalid='true'], [data-problem])")?.focus();
   // What only the server can tell is wrong comes with its answer, when the fields can be used again.
   $effect(() => {
     if (!busy) toWrong();
@@ -136,7 +139,9 @@
           {onback ? m.back() : m.cancel()}
         </button>
       {/if}
-      {#if action}<button class={["k-btn", !quiet && "k-btn--primary"]} disabled={busy}>{action}</button>{/if}
+      {#if action}<button class={["k-btn", danger ? "k-btn--danger" : !quiet && "k-btn--primary"]} disabled={busy}>
+          {action}
+        </button>{/if}
     </footer>
   </form>
 </dialog>

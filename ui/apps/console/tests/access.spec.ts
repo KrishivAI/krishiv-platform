@@ -471,6 +471,19 @@ test("a direct grant's end is changed or taken away; a refusal says why", async 
   await expect(page.getByText(/^The end of write for data-eng was not changed\. /)).toBeVisible();
 });
 
+test("a grant's end is not set once another person is signed in", async ({ page }) => {
+  const overrides: Overrides = {};
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`, overrides);
+  await page.getByRole("button", { name: "Change end of write for data-eng" }).click();
+  overrides["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben", name: "Ben Ito" } };
+  const asked = () => stubs.sent.filter((s) => s.path === "/api/v1/me").length;
+  const before = asked();
+  await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect.poll(asked).toBeGreaterThan(before);
+  await page.waitForTimeout(500);
+  expect(sentTo(stubs, "POST", GRANTS_API)).toEqual([]);
+});
+
 test("an end is not set on a grant that was removed, or ended, while the dialog was open", async ({ page }) => {
   const overrides: Overrides = {};
   const stubs = await open(page, `?tab=reach&object=${OBJECT}`, overrides);
@@ -517,6 +530,23 @@ test("an end is not set on a grant that was removed, or ended, while the dialog 
   await giveDialog(page).getByRole("button", { name: "Give access" }).click();
   await expect(page.getByRole("status")).toContainText("Granted read to data-eng");
   await expect(page.getByText("no longer has the grant")).toHaveCount(0);
+});
+
+test("an end is not set on a grant that ends while it is read who is signed in", async ({ page }) => {
+  const stubs = await open(page, `?tab=reach&object=${OBJECT}`);
+  await page.getByRole("button", { name: "Change end of write for data-eng" }).click();
+  await page.route(
+    (url) => url.pathname === "/api/v1/me",
+    async (route) => {
+      await page.clock.setFixedTime(new Date("2026-12-31T17:01:00Z"));
+      await route.fallback();
+    },
+  );
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Ends (optional)").fill("");
+  await dialog.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("alert")).toContainText("data-eng no longer has the grant of write");
+  expect(sentTo(stubs, "POST", GRANTS_API)).toEqual([]);
 });
 
 test("Back to another object shows that object's name and grants", async ({ page }) => {

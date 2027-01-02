@@ -10,6 +10,7 @@ import {
   BUDGET_STATUS,
   BUDGETS,
   CAPABILITIES,
+  COMPUTES,
   FORECAST,
   NOW,
   SIZE_ADVICE,
@@ -186,12 +187,20 @@ test("what is missing from the hours is named, and nothing is said when nothing 
 
 test("a compute that is not metered says so in place of its hours", async ({ page }) => {
   const own = { ...USAGE.totals, kind: "value", compute: "cmp_own", compute_name: "on-prem" };
-  const groups = [{ ...own, compute_hours: undefined, core_hours: undefined, cost: undefined }];
+  const groups = [
+    { ...own, compute_hours: undefined, core_hours: undefined, cost: undefined },
+    // Deleted: its name may be another compute's by now.
+    { ...own, compute: "cmp_gone", compute_name: "etl-m" },
+  ];
+  const listed = { ...COMPUTES, items: [...COMPUTES.items, { ...COMPUTES.items[0], id: "cmp_own", name: "on-prem" }] };
   const json = { ...USAGE, group_by: ["compute"], groups, not_metered_computes: [{ id: "cmp_own", name: "on-prem" }] };
-  await open(page, { [READ]: { json } }, "?by=compute");
-  await expect(usedBy(page).first()).toContainText("Not metered");
+  await open(page, { [READ]: { json }, [`GET ${API}/computes`]: { json: listed } }, "?by=compute");
+  await expect(usedBy(page).filter({ hasText: "on-prem" })).toContainText("Not metered");
   await expect(page.getByText("Not metered, so in no total here: on-prem.")).toBeVisible();
-  await expect(page.getByRole("link", { name: "on-prem" })).toHaveAttribute("href", "/w/acme/computes/cmp_own");
+  // The server finds a compute by its name only.
+  await expect(page.getByRole("link", { name: "on-prem" })).toHaveAttribute("href", "/w/acme/computes/on-prem");
+  await expect(usedBy(page).filter({ hasText: "etl-m" })).toBeVisible();
+  await expect(usedBy(page).getByRole("link", { name: "etl-m" })).toHaveCount(0);
 });
 
 test("a month whose hours are gone shows its queries, and says why", async ({ page }) => {

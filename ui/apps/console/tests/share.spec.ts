@@ -341,9 +341,8 @@ test("Copy name says it when the browser has no clipboard", async ({ page }) => 
   await page.evaluate(() => Object.defineProperty(navigator, "clipboard", { value: undefined, configurable: true }));
   await page.getByRole("button", { name: /^More actions/ }).click();
   await page.getByRole("menuitem", { name: "Copy name" }).click();
-  await expect(page.getByRole("main").getByRole("alert")).toHaveText(
-    "Copying did not work. Select the name and copy it.",
-  );
+  const name = page.getByRole("main").getByRole("alert").getByLabel("The name could not be copied. Copy it from here:");
+  await expect(name).toHaveValue("main.sales.order");
 });
 
 for (const [several, words] of [

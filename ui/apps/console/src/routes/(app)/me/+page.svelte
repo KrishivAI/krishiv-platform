@@ -20,6 +20,7 @@
   import { backTo } from "#lib/frame/back-to.ts";
   import * as auth from "#lib/i18n/gen/auth.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
+  import * as user from "#lib/i18n/gen/usermenu.ts";
   import * as m from "#lib/i18n/gen/profile.ts";
   import { locale, setTimeZone, timeZone } from "#lib/i18n/runtime.svelte.ts";
   import { resolve } from "$app/paths";
@@ -37,6 +38,7 @@
     sortSessions,
   } from "#lib/profile/model.ts";
   import type { Naming } from "#lib/profile/names.ts";
+  import { knowMe } from "#lib/frame-query.ts";
   import { keys } from "#lib/query.ts";
   import { meQuery, workspacesQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -229,7 +231,7 @@
       report("");
       applyTheme(next);
     },
-    onSuccess: (updated) => client.setQueryData(keys.me(), updated),
+    onSuccess: (updated) => knowMe(client, updated),
     onError: (error: unknown) => {
       applyTheme(theme);
       picked = theme;
@@ -241,9 +243,9 @@
     if (me.data && next !== theme) saveTheme.mutate(next);
   }
   function themeLabel(t: Theme): string {
-    if (t === "light") return frame.themeLight();
-    if (t === "dark") return frame.themeDark();
-    return frame.themeSystem();
+    if (t === "light") return user.themeLight();
+    if (t === "dark") return user.themeDark();
+    return user.themeSystem();
   }
 
   // Name and time zone: a merge patch of one field on the version read (`If-Match`); the frame reads `me` too.
@@ -264,7 +266,7 @@
       save: async (name) => {
         report("");
         const updated = await patchMe({ name });
-        client.setQueryData(keys.me(), updated);
+        knowMe(client, updated);
         report(m.nameSaved({ name: updated.name }));
       },
       refused: (error) => {
@@ -289,7 +291,7 @@
     mutationFn: (next: string) => patchMe({ time_zone: next === "" ? null : next }),
     onMutate: () => report(""),
     onSuccess: (updated: Me) => {
-      client.setQueryData(keys.me(), updated);
+      knowMe(client, updated);
       setTimeZone(updated.time_zone);
       report(updated.time_zone ? m.timeZoneSaved({ zone: updated.time_zone }) : m.timeZoneSavedBrowser());
     },

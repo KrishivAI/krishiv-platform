@@ -11,7 +11,7 @@
      The trial line comes with the cloud edition. -->
 <script lang="ts">
   /* eslint-disable svelte/no-navigation-without-resolve -- the menu's paths are built at run time through consolePath (nav.ts), which applies the base as resolve() does */
-  import { afterNavigate, goto } from "$app/navigation";
+  import { afterNavigate, beforeNavigate, goto } from "$app/navigation";
   import { page } from "$app/state";
   import { createQuery, useQueryClient } from "@tanstack/svelte-query";
   import type { Component, Snippet } from "svelte";
@@ -71,6 +71,8 @@
   $effect(() => {
     if (paletteOpen) paletteSeen = !(more = false);
   });
+  // A page that stops the move, to ask about what is not saved, asks in itself: it comes back into sight.
+  beforeNavigate(({ complete }) => void complete.catch(() => (more = false)));
   afterNavigate(() => {
     more = false;
     // Its message is about the page it was asked for on; the next page is whole.
@@ -89,8 +91,10 @@
 
   showSection("left", () => (area.kind === "me" ? { label: m.areaMe(), body: areaMenu } : undefined));
   const loadSections = () => import("./section-parts.ts");
-  /** Read once for both sections and their buttons, and only for a page that has one. */
-  const sectionParts = $derived(sections.left || sections.right ? loadPart(loadSections) : undefined);
+  const hasSection = $derived(!!(sections.left || sections.right));
+  /** Read once for both sections and their buttons, and only for a page that has one. It hangs on the yes or no alone: a
+   *  new promise builds the sections again, and a field in one loses the focus when its page changes the heading. */
+  const sectionParts = $derived(hasSection ? loadPart(loadSections) : undefined);
   const sayFailure = () => loadSections().then((all) => ({ default: all }));
 
   /**

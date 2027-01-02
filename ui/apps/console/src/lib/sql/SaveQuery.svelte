@@ -5,7 +5,7 @@
   import "#lib/computes/computes.css";
   import { createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { ApiError, workspaceIds } from "#lib/api/client.ts";
-  import { savingTo } from "#lib/computes/saving.ts";
+  import { NotKnown, pinnedTo } from "#lib/computes/saving.ts";
   import * as m from "#lib/i18n/gen/sql-save.ts";
   import Field from "#lib/ui/Field.svelte";
   import FormDialog from "#lib/ui/FormDialog.svelte";
@@ -27,7 +27,8 @@
     title: string;
     /** What the new query declares besides its text and title. */
     like?: Like;
-    onclose: () => void;
+    /** `sending`: a request is on its way, so an answer may still come. */
+    onclose: (sending: boolean) => void;
     /** `at`: what an address calls the workspace it was saved in: the name, or the id once another one has the name. */
     onsaved: (query: { id: string; name: string }, title: string, at: string) => void | Promise<void>;
   } = $props();
@@ -40,10 +41,8 @@
   const keys: CreateKeys = new Map();
   let open = $state(true);
   // The workspace the window was opened in: the query goes there, also when another one has the name by the save.
-  const idIn = savingTo();
-  // The save asks again when this fails.
   // svelte-ignore state_referenced_locally
-  void idIn(ws).catch(() => undefined);
+  const idIn = pinnedTo(ws);
 
   /** As it was when it was sent: the answer may come after this window has gone. */
   type Sent = { ws: string; name: string; sql: string; like?: Like; onsaved: typeof onsaved };
@@ -64,6 +63,7 @@
   const refused = $derived.by(() => {
     if (!save.isError) return "";
     const e = save.error;
+    if (e instanceof NotKnown) return m.saveWhere();
     if (!(e instanceof ApiError)) return m.saveFailed();
     if (e.status === 403) return m.adminOnly();
     if (e.errorClass === "KRISHIV_OBJECT_NAME_TAKEN") return m.namesTaken();
@@ -83,7 +83,7 @@
   action={save.isPending ? m.saving() : m.save()}
   busy={save.isPending}
   onsubmit={submit}
-  {onclose}
+  onclose={() => onclose(save.isPending)}
   notice={refused ? notice : undefined}
 >
   <Field label={m.name()} error={wrong}>

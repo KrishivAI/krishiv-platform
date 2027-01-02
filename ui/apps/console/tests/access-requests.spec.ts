@@ -64,11 +64,14 @@ const PLACES: { what: string; path: string; name: string; level: 1 | 2; override
     overrides: { [`GET ${W}/queries/q_nope`]: offered("saved_query/sqry_churn", "churn by region") },
   },
   {
-    what: "SQL file",
-    path: "/w/acme/sql/churn.sql",
-    name: "churn.sql",
+    what: "query in the SQL editor",
+    path: "/w/acme/sql/query:churn",
+    name: "churn by region",
     level: 2,
-    overrides: { [`POST ${W}/tickets`]: offered("file/fil_churn", "churn.sql") },
+    overrides: {
+      [`GET ${W}/saved-queries`]: { json: { items: [{ id: "sqry_churn", name: "churn", title: "churn by region" }] } },
+      [`GET ${W}/saved-queries/sqry_churn`]: offered("saved_query/sqry_churn", "churn by region"),
+    },
   },
   {
     what: "notebook",
@@ -253,15 +256,20 @@ servedTest("Give access gives what was asked for, once, and the details keep the
   ]);
 });
 
-/** The list with a clock that runs, and what the page reads when the person comes back to it after a while. */
+/** The list with a clock that runs, and what the page reads when the person comes back to it after a while, or `soon`:
+ *  before what was read is old. */
 async function watched(page: Page, pages: Overrides) {
   await runningClock(page);
   const stubs = await stubApi(page, pages);
   await page.goto(LIST);
   await stubs.settled();
-  return async () => {
-    await nextPoll(page);
+  return async (soon = false) => {
+    // Who is signed in is asked too. The next return must not find that read on its way: it would not ask again.
+    const me = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/me");
+    if (!soon) await nextPoll(page);
     await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange", { bubbles: true })));
+    await me;
+    await stubs.idle();
   };
 }
 
@@ -297,6 +305,23 @@ servedTest("a request answered here stays for the person who answered it, and fo
   await expect(side).not.toContainText("fleet-health");
 });
 
+servedTest("somebody else who signed in a moment ago does not see the request answered here", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: answered("arq_1", "approved"),
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  pages[`GET ${REQUESTS}`] = { json: { items: [] } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(row(page, "fleet-health")).toHaveCount(0);
+  await expect(side.getByRole("status")).toContainText("Access given");
+  pages["GET /api/v1/me"] = { json: { ...ME, id: "m-2", name: "Bea Lindqvist" } };
+  await back(true);
+  await expect(side).toContainText("It is not here any more");
+  await expect(side).not.toContainText("fleet-health");
+});
+
 servedTest("another level than the one asked for is in the menu", async ({ page }) => {
   const { posts } = await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,
@@ -308,7 +333,7 @@ servedTest("another level than the one asked for is in the menu", async ({ page 
   await expect.poll(posts).toEqual([{ path: "/access-requests/arq_1:approve", body: { verbs: ["READ"] } }]);
 });
 
-servedTest("a request somebody else answered says so, and the list is read again", async ({ page }) => {
+servedTest("an answer to a request that was decided already says why, and the list is read again", async ({ page }) => {
   await open(page, LIST, {
     ...ACCESS_REQUESTS_PAGE,
     [`POST ${REQUESTS}/arq_1:approve`]: {
@@ -321,7 +346,8 @@ servedTest("a request somebody else answered says so, and the list is read again
   await side.getByRole("button", { name: "Give access" }).click();
   await expect(side.getByRole("alert")).toContainText("The answer was not sent");
   await expect(side.getByRole("alert")).toContainText("The request has been decided already.");
-  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+  await expect(side).toContainText("It is not here any more");
+  await expect(side).not.toContainText("I am on call this week");
   await expect(row(page, "fleet-health")).toHaveCount(0);
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
 });
@@ -357,14 +383,50 @@ servedTest("a refused answer is no longer offered once the whole list does not h
   pages[`GET ${REQUESTS}`] = { json: { items: [] } };
   await back();
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
-  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+  // Somebody else answered it, or this person may not see it any more: nothing of it is shown, and neither is said.
+  await expect(side).toContainText("It is not here any more");
+  await expect(side).not.toContainText("I am on call this week");
+  await expect(side).not.toContainText("Ravi Shah");
+  await expect(side).not.toContainText("Somebody else");
   // A later read that does not reach the end of the list takes nothing of that back.
   const other = asked("arq_9", "notebook/nb_other", "pump-health", ["READ"]);
   pages[`GET ${REQUESTS}`] = { json: { items: [other], truncated: true } };
   await back();
   await expect(row(page, "pump-health")).toBeVisible();
   await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
-  await expect(side.getByRole("status")).toContainText("Somebody else has answered it.");
+  await expect(side).toContainText("It is not here any more");
+});
+
+servedTest("a request that was refused, left the list and is there again can be answered", async ({ page }) => {
+  const pages: Overrides = {
+    ...ACCESS_REQUESTS_PAGE,
+    [`POST ${REQUESTS}/arq_1:approve`]: { status: 409, json: ERROR("KRISHIV_CONFLICT") },
+  };
+  const back = await watched(page, pages);
+  const side = await openRequest(page, ASKS_RUN);
+  pages[`GET ${REQUESTS}`] = { json: { items: [], truncated: true } };
+  await side.getByRole("button", { name: "Give access" }).click();
+  await expect(side.getByRole("alert")).toContainText("The answer was not sent");
+  // The right to answer it is taken away, and given back: the request is the same as before.
+  pages[`GET ${REQUESTS}`] = { json: { items: [] } };
+  await back();
+  await expect(side.getByRole("button", { name: /Give access|Decline/ })).toHaveCount(0);
+  // It is on the second page now.
+  const all = (ACCESS_REQUESTS_PAGE[`GET ${REQUESTS}`] as { json: { items: { id: string }[] } }).json.items;
+  await page.route(
+    (url) => url.pathname === REQUESTS,
+    (route) =>
+      route.fulfill({
+        json: new URL(route.request().url()).searchParams.has("page_token")
+          ? { items: all.filter((r) => r.id === "arq_1") }
+          : { items: all.filter((r) => r.id !== "arq_1"), next_page_token: "p2" },
+      }),
+  );
+  await back();
+  await expect(side).toContainText("I am on call this week");
+  await expect(side.getByRole("button", { name: "Give access" })).toBeEnabled();
+  await expect(side.getByRole("button", { name: "Decline" })).toBeEnabled();
+  await expect(side).not.toContainText("Somebody else has answered it.");
 });
 
 servedTest("a request changed after an answer that was refused gives only what it asks for now", async ({ page }) => {

@@ -16,6 +16,7 @@ export const ICONS = {
   plus: [["path", { d: "M12 5v14M5 12h14" }]],
   cd: [["path", { d: "M6 9l6 6 6-6" }]],
   cr: [["path", { d: "M9 6l6 6-6 6" }]],
+  back: [["path", { d: "M19 12H5M11 6l-6 6 6 6" }]],
   dash: [
     ["rect", { x: "3", y: "3", width: "8", height: "10", rx: "1.5" }],
     ["rect", { x: "13", y: "3", width: "8", height: "6", rx: "1.5" }],
@@ -116,6 +117,7 @@ export const ICONS = {
   dots: [["path", { d: "M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01", "stroke-width": "3" }]],
   up: [["path", { d: "M6 15l6-6 6 6" }]],
   erase: [["path", { d: "M8 20h12M5.5 14.5l8-8 5 5-6.5 6.5H9.5z" }]],
+  mail: [["path", { d: "M3 5h18v14H3zM3 7l9 6 9-6" }]],
 } as const satisfies Record<string, readonly IconElement[]>;
 
 export type IconName = keyof typeof ICONS;

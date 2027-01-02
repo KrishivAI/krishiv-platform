@@ -30,5 +30,7 @@
   "systemFailing": "Something does not work",
   "systemOk": "Everything works",
   "systemUnavailable": "Its state is not known",
-  "title": "Settings"
+  "title": "Settings",
+  "mail": "Email",
+  "mailNone": "Not set up. You copy each link yourself"
 }

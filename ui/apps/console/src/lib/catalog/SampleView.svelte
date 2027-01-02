@@ -13,6 +13,7 @@
   import { defaultComputeQuery, usableComputesQuery } from "#lib/computes/queries.ts";
   import * as m from "#lib/i18n/gen/catalog.ts";
   import * as t from "#lib/i18n/gen/catalog_sample.ts";
+  import { capabilitiesQuery } from "#lib/session.ts";
   import { cellText, isNumeric, numberText } from "#lib/sql/cells.ts";
   import { cancelStatement, resultQuery, runStatement, statementQuery } from "#lib/sql/queries.ts";
   import { isTerminal } from "#lib/sql/statement.ts";
@@ -26,6 +27,7 @@
     parts,
     runId = $bindable(),
     allowed,
+    accessHref,
   }: {
     ws: string;
     parts: string[];
@@ -33,7 +35,13 @@
     runId?: string;
     /** Whether the person may read the rows; undefined while that is not known. */
     allowed: boolean | undefined;
+    /** The tab that gives access. */
+    accessHref: string;
   } = $props();
+
+  // The list of who has access is the admins' (`menu`), and with it the way to give it.
+  const caps = createQuery(() => capabilitiesQuery(ws));
+  const admin = $derived(caps.data?.menu.includes("access") ?? false);
 
   /** What the statement asks for. */
   const LIMIT = 100;
@@ -86,8 +94,15 @@
     }
   }
 
+  /** The run whose cancel failed: it goes on, and costs. */
+  let notCancelled = $state<string>();
   async function cancel(): Promise<void> {
-    if (runId) await cancelStatement(ws, runId).catch(() => undefined);
+    const id = runId;
+    notCancelled = undefined;
+    if (id)
+      await cancelStatement(ws, id).catch(() => {
+        notCancelled = id;
+      });
     await run.refetch();
   }
 
@@ -130,7 +145,16 @@
 
 <div class="s-wrap">
   {#if allowed === false}
-    <Empty title={t.sampleHidden()} body={t.sampleHiddenBody()} icon="lock" />
+    {#snippet giveAccess()}
+      <!-- eslint-disable svelte/no-navigation-without-resolve -- the same page, on another tab, already resolved -->
+      <a class="k-btn" href={accessHref}>{t.sampleHiddenGive()}</a>
+      <!-- eslint-enable svelte/no-navigation-without-resolve -->
+    {/snippet}
+    <Empty
+      title={t.sampleHidden()}
+      body={admin ? t.sampleHiddenAdmin() : t.sampleHiddenBody()}
+      actions={admin ? giveAccess : undefined}
+    />
   {:else if usable.isPending || wsDefault.isPending || allowed === undefined}
     <Loading />
   {:else if usable.isError}
@@ -144,6 +168,9 @@
         {t.sampleCancel()}
       </button>
     </div>
+    {#if !starting && notCancelled !== undefined && notCancelled === runId}
+      <p class="s-note" role="alert">{t.sampleNotCancelled()}</p>
+    {/if}
   {:else if stopped && ((confirm && lost) || (runId === undefined && !runError))}
     {@render startIt(compute.name)}
   {:else if runError}

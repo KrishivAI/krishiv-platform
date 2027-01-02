@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // A table's Data tab.
 import { expect, test, type Page } from "@playwright/test";
-import { COMPUTES, followLink, NOW } from "./stubs";
+import { CAPABILITIES, COMPUTES, followLink, NOW } from "./stubs";
 import { refusal, open, tab, shownPart, ORDER_PAGE, LOOKUP } from "./catalog-page";
 import { gate } from "./sql-page";
 
@@ -261,4 +261,64 @@ test.describe("Catalog explorer and object pages", () => {
     expect(runs(stubs)).toEqual([ASKED]);
     await expect(page.getByRole("button", { name: "Read again" })).toBeVisible();
   });
+
+  test("Data: a query that could not be cancelled is said to run on", async ({ page }) => {
+    const stubs = await open(page, ORDER_PAGE, {
+      ...SAMPLE,
+      [`GET ${API}/statements/st-9`]: { json: RUN },
+      [`POST ${API}/statements/st-9:cancel`]: {
+        status: 503,
+        json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } },
+      },
+    });
+    await dataTab(page);
+    const panel = shownPart(page);
+    await panel.getByRole("button", { name: "Cancel" }).click();
+    await expect(panel.getByRole("alert")).toHaveText("The query could not be cancelled and still runs. Try again.");
+    await expect(panel.getByRole("button", { name: "Cancel" })).toBeEnabled();
+    expect(runs(stubs)).toEqual([ASKED]);
+    // The run ends after all. While the next one is sent, the old failure is not said of it.
+    await page.route(
+      (url) => url.pathname === `${API}/statements/st-9`,
+      (route) => route.fulfill({ json: SAMPLE[`GET ${API}/statements/st-9`].json }),
+    );
+    await expect(panel.getByRole("table", { name: "Data" })).toBeVisible({ timeout: 10_000 });
+    const g = gate();
+    await page.route(
+      (url) => url.pathname === `${API}/statements`,
+      async (route) => {
+        await g.held;
+        return route.fallback();
+      },
+    );
+    await panel.getByRole("button", { name: "Read again" }).click();
+    await expect(panel.getByRole("button", { name: "Cancel" })).toBeDisabled();
+    await expect(panel.getByRole("alert")).toHaveCount(0);
+    g.open();
+    await expect(panel.getByRole("table", { name: "Data" })).toBeVisible();
+  });
+
+  for (const admin of [true, false]) {
+    test(`Data: ${admin ? "an admin" : "a person"} who may not read the rows is told what helps`, async ({ page }) => {
+      const pages = CAPABILITIES.pages.filter((p) => admin || p !== "access");
+      const stubs = await open(page, ORDER_PAGE, {
+        ...SAMPLE,
+        [`POST ${API}/access:explain`]: { json: { allowed: false, chain: [] } },
+        [`GET ${API}/me/capabilities`]: { json: { ...CAPABILITIES, pages } },
+      });
+      await dataTab(page);
+      const panel = shownPart(page);
+      await expect(panel.getByRole("heading", { name: "You can see this table, but not its rows" })).toBeVisible();
+      const give = panel.getByRole("link", { name: "Open Access" });
+      if (admin) {
+        await expect(panel).toContainText('You can give yourself "Can view".');
+        await give.click();
+        await expect(tab(page, "Access")).toHaveAttribute("aria-current", "page");
+      } else {
+        await expect(panel).toContainText("Ask its owner for access to the data.");
+        await expect(give).toHaveCount(0);
+      }
+      expect(runs(stubs)).toEqual([]);
+    });
+  }
 });

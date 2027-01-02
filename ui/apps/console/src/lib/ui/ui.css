@@ -147,13 +147,6 @@ code {
 .spacer {
   flex: 1;
 }
-.hide-phone {
-}
-@media (max-width: 767px) {
-  .hide-phone {
-    display: none !important;
-  }
-}
 
 /* ---------- Frame: top bar, menu, page ---------- */
 /* Widths: a line of text, a column of fields, and the column beside the thing itself, which grows with the screen. */
@@ -576,18 +569,6 @@ code {
     grid-column: span 2;
   }
 }
-/* The thing itself, and beside it what it is connected to; one column where two do not fit. */
-.k-cols {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: var(--space-4);
-  align-items: start;
-}
-@media (min-width: 1280px) {
-  .k-cols {
-    grid-template-columns: minmax(0, 1fr) var(--w-side);
-  }
-}
 .k-crumbs {
   display: flex;
   gap: 6px;
@@ -825,6 +806,10 @@ code {
   /* Its icon, not its 44 px button, ends where the page's content ends. */
   .k-page-head .actions:not(.actions--bar) > :last-child:has(> .k-btn--icon) {
     margin-right: -13px;
+  }
+  /* Nor does it make the title's row higher: the tabs under it stand at one height on every tab. */
+  .k-page-head--tabs .actions:not(.actions--bar):not(:has(> .k-btn)) {
+    margin-block: -6px;
   }
   :is(.k-page-head, form) .actions--bar {
     display: flex;
@@ -1728,9 +1713,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     justify-content: space-between;
     text-align: right;
   }
-  /* A row with nothing to do has no Actions line: `.p-actions` stays in the cell with no button in it. */
-  .k-grid--cards td:empty,
-  .k-grid--cards td:has(> .p-actions):not(:has(> .p-actions > *)) {
+  /* A row with nothing to do has no Actions line. */
+  .k-grid--cards td:empty {
     display: none;
   }
   .k-grid--cards td::before {
@@ -1832,10 +1816,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     display: flex;
     align-items: center;
     width: auto;
-  }
-  /* The row's action is a button with a word on it, not the menu's three dots. */
-  .k-grid--btn tbody tr {
-    padding-right: 104px;
   }
 }
 .k-grid-foot {
@@ -2111,10 +2091,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   color: var(--syn-com);
   font-style: italic;
 }
-.k-squiggle {
-  text-decoration: underline wavy var(--err);
-  text-underline-offset: 4px;
-}
 
 /* ---------- States: empty, loading, error ---------- */
 .k-empty {
@@ -2194,16 +2170,34 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-error.k-error > :is(h2, h3) {
   margin: 0;
   font: 600 16px/22px var(--font-text);
+  overflow-wrap: anywhere;
 }
 .k-error p {
   max-width: 66ch;
   color: var(--text-2);
+  /* A long name in the message breaks instead of widening the page. */
+  overflow-wrap: anywhere;
 }
 .k-error .cls {
   font: var(--t-data);
 }
 .k-error .acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
   margin-top: var(--space-3);
+}
+.k-error > details {
+  margin-top: 12px;
+  font-size: 13px;
+}
+.k-error > details > summary {
+  width: fit-content;
+  color: var(--muted);
+  cursor: pointer;
+}
+.k-error > details > p {
+  margin-top: 6px;
 }
 .k-support {
   display: inline-flex;
@@ -2651,31 +2645,23 @@ progress.k-bar::-moz-progress-bar {
 progress.k-heat {
   height: 10px;
 }
-progress.k-heat.h1::-webkit-progress-value {
-  background: var(--heat-1);
+progress.k-heat.h1 {
+  --heat: var(--heat-1);
 }
-progress.k-heat.h1::-moz-progress-bar {
-  background: var(--heat-1);
+progress.k-heat.h2 {
+  --heat: var(--heat-2);
 }
-progress.k-heat.h2::-webkit-progress-value {
-  background: var(--heat-2);
+progress.k-heat.h3 {
+  --heat: var(--heat-3);
 }
-progress.k-heat.h2::-moz-progress-bar {
-  background: var(--heat-2);
+progress.k-heat.h4 {
+  --heat: var(--heat-4);
 }
-progress.k-heat.h3::-webkit-progress-value {
-  background: var(--heat-3);
-}
-progress.k-heat.h3::-moz-progress-bar {
-  background: var(--heat-3);
-}
-progress.k-heat.h4::-webkit-progress-value {
-  background: var(--heat-4);
-}
-progress.k-heat.h4::-moz-progress-bar {
-  background: var(--heat-4);
+progress.k-heat::-moz-progress-bar {
+  background: var(--heat);
 }
 progress.k-heat::-webkit-progress-value {
+  background: var(--heat);
   border-radius: 4px;
 }
 .k-stats {
@@ -2721,55 +2707,6 @@ progress.k-heat::-webkit-progress-value {
     border-right: 0;
     border-bottom: 1px solid var(--border);
   }
-}
-
-/* ---------- Steps (a wizard is a real sequence, so it is numbered) ---------- */
-.k-steps {
-  display: flex;
-  gap: 8px;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  counter-reset: st;
-  flex-wrap: wrap;
-}
-.k-steps li {
-  counter-increment: st;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  color: var(--muted);
-  font-weight: 600;
-  font-size: 13px;
-}
-.k-steps li::before {
-  content: counter(st);
-  width: 24px;
-  height: 24px;
-  display: grid;
-  place-items: center;
-  border-radius: 50%;
-  border: 1px solid var(--border-strong);
-  font: 600 12px/1 var(--font-mono);
-}
-.k-steps li[aria-current="step"] {
-  color: var(--text);
-}
-.k-steps li[aria-current="step"]::before {
-  border-color: var(--gold);
-  color: var(--gold);
-}
-.k-steps li.done::before {
-  content: "✓";
-  color: var(--ok);
-  border-color: var(--ok);
-}
-.k-steps li + li::after {
-  order: -1;
-  content: "";
-  width: 24px;
-  height: 1px;
-  background: var(--border-strong);
 }
 
 /* ---------- Charts (inline SVG; sizes are attributes, so they pass style-src 'self') ---------- */
@@ -2861,9 +2798,6 @@ progress.k-heat::-webkit-progress-value {
 .auth-card .brand .k-mark {
   width: 34px;
   height: 29px;
-}
-.auth-card .brand .k-btn {
-  width: var(--ctl-h);
 }
 .auth-card .brand b {
   font: 900 22px/1 var(--font-display);

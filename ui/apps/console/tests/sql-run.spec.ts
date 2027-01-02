@@ -3,8 +3,8 @@
 // The SQL page: running, selecting, cancelling and typing in the editor.
 import { expect, test } from "@playwright/test";
 import { fitsEverywhere } from "./widths";
-import { COMPUTES } from "./stubs";
-import { statement, type Script, open, typeSql, gate } from "./sql-page";
+import { CAPABILITIES_CREATE_COMPUTE, COMPUTES } from "./stubs";
+import { statement, type Script, open, typeSql, gate, WS } from "./sql-page";
 
 test("a query runs on the picked compute and its rows show in the grid", async ({ page }) => {
   const calls = await open(page);
@@ -147,6 +147,42 @@ test("without a compute the editor is read-only and there is no Run", async ({ p
   await expect(page.getByRole("heading", { name: "No compute to run on" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Run", exact: true })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "SQL statement" })).toHaveAttribute("aria-readonly", "true");
+  await expect(page.getByText("You can read SQL here, but not run it. Ask an admin for a compute.")).toBeVisible();
+  await expect(page.getByRole("link", { name: "New compute" })).toHaveCount(0);
+});
+
+test("without a compute, a person who may add one is taken to the page that does", async ({ page }) => {
+  await open(
+    page,
+    {},
+    {
+      [`GET ${WS}/computes`]: { json: { items: [] } },
+      [`GET ${WS}/me/capabilities`]: { json: CAPABILITIES_CREATE_COMPUTE },
+    },
+  );
+  await expect(page.getByText("SQL runs on a compute. Add one to start.")).toBeVisible();
+  await page.getByRole("main").getByRole("link", { name: "New compute" }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/computes/);
+  await expect(page.getByRole("heading", { name: "New compute" })).toBeVisible();
+});
+
+test("with no text there is nothing to run, and the last error goes", async ({ page }) => {
+  const error = { class: "UNRESOLVED_COLUMN", sqlstate: "42703", message: "There is no column rgn." };
+  const calls = await open(page, { state: () => statement("failed", { error }) });
+  const run = page.getByRole("button", { name: "Run", exact: true });
+  await run.click();
+  await expect(page.getByRole("alert")).toContainText("There is no column rgn");
+  await page.getByRole("textbox", { name: "SQL statement" }).click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Delete");
+  await expect(run).toBeDisabled();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.keyboard.press("ControlOrMeta+Enter");
+  await page.keyboard.insertText("  ");
+  await expect(run).toBeDisabled();
+  await page.keyboard.insertText("SELECT 1");
+  await expect(run).toBeEnabled();
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
 });
 
 test("the picked compute runs the query, and is still picked on the next visit", async ({ page }) => {

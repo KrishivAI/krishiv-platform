@@ -75,22 +75,6 @@ test("a query of History answered after a newer run does not take its place", as
   expect(calls.filter((c) => c.path.includes("st-old"))).toEqual([]);
 });
 
-test("History that could not learn who is signed in asks for that again", async ({ page }) => {
-  const over: Overrides = {
-    ...lastList(lastRow()),
-    "GET /api/v1/me": { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "x" } } },
-  };
-  await open(page, {}, over);
-  const past = await history(page);
-  await expect(past.getByRole("alert")).toBeVisible({ timeout: 10_000 });
-  over["GET /api/v1/me"] = { json: ME };
-  await past.getByRole("button", { name: "Try again" }).click();
-  // Whoever it is may be another person: the page starts afresh, and History is closed.
-  await expect(past).toHaveCount(0);
-  await history(page);
-  await expect(past.getByRole("button", { name: LAST_TEXT })).toBeVisible();
-});
-
 test("History stays when a later read of who is signed in fails", async ({ page }) => {
   await page.clock.install({ time: new Date(NOW) });
   const over: Overrides = { ...lastList(lastRow()), "GET /api/v1/me": { json: ME } };
@@ -104,29 +88,19 @@ test("History stays when a later read of who is signed in fails", async ({ page 
   });
   await page.clock.fastForward(31_000);
   await page.evaluate(() => window.dispatchEvent(new Event("visibilitychange")));
-  // The read and its two more tries.
-  await expect.poll(() => failed, { timeout: 10_000 }).toBe(3);
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+  // The page's read and the cover's, each with its two more tries.
+  await expect.poll(() => failed, { timeout: 15_000 }).toBe(6);
+  over["GET /api/v1/me"] = { json: ME };
+  await page.getByRole("dialog", { name: "Loading" }).getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("dialog", { name: "Loading" })).toHaveCount(0);
   await expect(past.getByRole("alert")).toHaveCount(0);
   await expect(past.getByRole("button", { name: LAST_TEXT })).toBeVisible();
 });
 
 test("a text of History opens alone in a new query nobody typed in, on a server without files", async ({ page }) => {
-  // Who is signed in is known only after the editor shows: the console's own text comes in then.
-  const { held, open: answer } = gate();
-  await page.route(
-    (url) => url.pathname === "/api/v1/me",
-    async (route) => {
-      await held;
-      return route.fallback();
-    },
-  );
   const error = { class: "UNRESOLVED_COLUMN", sqlstate: "42703", message: "There is no column model." };
-  const opened = open(page, { state: () => statement("failed", { error }) }, lastList(lastRow({ state: "failed" })));
+  await open(page, { state: () => statement("failed", { error }) }, lastList(lastRow({ state: "failed" })));
   const editor = page.getByRole("textbox", { name: "SQL statement" });
-  await expect(editor).toBeVisible();
-  answer();
-  await opened;
   await expect(editor).toContainText("current_date()");
   const past = await history(page);
   await past.getByRole("button", { name: LAST_TEXT }).click();
@@ -180,6 +154,28 @@ test("History goes on past its first page, with the same week", async ({ page })
   await expect(past.locator(".sqlx-hist")).toBeFocused();
   expect(asked.map(([token]) => token)).toEqual([null, "p2", "p3", "p3"]);
   expect(new Set(asked.map(([, from]) => from)).size).toBe(1);
+});
+
+test("the end of History does not take the focus from where the person went on to", async ({ page }) => {
+  const last = gate();
+  await open(page, {}, lastList());
+  await page.route(
+    (url) => url.pathname === `${WS}/queries`,
+    async (route) => {
+      const first = !new URL(route.request().url()).searchParams.has("page_token");
+      if (!first) await last.held;
+      const row = lastRow({ id: `cmp-2/s-1/${first}`, statement_text: first ? "SELECT 1" : "SELECT 2" });
+      await route.fulfill({ json: { items: [row], next_page_token: first ? "p2" : null } });
+    },
+  );
+  const past = await history(page);
+  await past.getByRole("button", { name: "Show more" }).click();
+  const editor = page.getByRole("textbox", { name: "SQL statement" });
+  await editor.click();
+  last.open();
+  await expect(past.getByRole("button", { name: "SELECT 2" })).toBeVisible();
+  await expect(past.getByRole("button", { name: "Show more" })).toHaveCount(0);
+  await expect(editor).toBeFocused();
 });
 
 test("a kept query of History offers its text also to somebody who may use no compute any more", async ({ page }) => {
@@ -288,20 +284,19 @@ test("a query that ended while the list was read is one row, and one whose text 
 });
 
 test("text that cannot be opened says so, and can be asked for again", async ({ page }) => {
-  const calls = await open(
-    page,
-    {},
-    {
-      ...lastList(lastRow({ statement_id: null })),
-      [`POST ${WS}/tickets`]: { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "no" } } },
-    },
-  );
+  const over: Overrides = { ...lastList(lastRow({ statement_id: null })), "GET /api/v1/me": { json: ME } };
+  const calls = await open(page, {}, over);
   const past = await history(page);
   await past.getByRole("button", { name: LAST_TEXT }).click();
+  // The text goes into the new query of whoever is signed in, so that is asked first.
+  over["GET /api/v1/me"] = { status: 503, json: { error: { code: "KRISHIV_UNAVAILABLE", message: "x" } } };
   await past.getByRole("button", { name: "Open its text" }).click();
-  await expect(past.getByRole("alert")).toHaveCount(2);
+  await expect(past.getByRole("alert")).toHaveCount(2, { timeout: 10_000 });
   await expect(past.getByRole("button", { name: "Open its text" })).toBeEnabled();
   expect(calls.filter((c) => c.method === "POST")).toEqual([]);
+  over["GET /api/v1/me"] = { json: ME };
+  await past.getByRole("button", { name: "Open its text" }).click();
+  await expect(page.locator(".cm-content")).toContainText(LAST_TEXT);
 });
 
 test("History says when there is none, and when it cannot be read", async ({ page }) => {

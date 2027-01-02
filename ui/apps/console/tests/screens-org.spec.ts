@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The pictures of the Admin area: see `page-pictures.ts`.
 import { asks, asksTable } from "./people-stubs";
+import { mailSet } from "./mail-stubs";
 import { NOW } from "./stubs";
 import { pagePictures } from "./page-pictures";
 
@@ -29,6 +30,8 @@ pagePictures([
   },
   { name: "agent", path: "/org/agents/sp_01jde6x3rgf8xsrbaebxn7q5aa", ready: "sales-helper", at: NOW },
   { name: "sign-in", path: "/org/sign-in", ready: "Sign-in", at: NOW },
+  { name: "mail", path: "/org/mail", ready: "Email", at: NOW },
+  { name: "mail-set", path: "/org/mail", ready: "Email", at: NOW, overrides: mailSet() },
   { name: "workspaces", path: "/org/workspaces", ready: "Workspaces", at: NOW },
   { name: "workspace", path: "/org/workspaces/ws_01jde6x3rgf8xsrbaebxn7q37a", ready: "acme", at: NOW },
   { name: "org-settings", path: "/org/settings", ready: "Settings", at: NOW },

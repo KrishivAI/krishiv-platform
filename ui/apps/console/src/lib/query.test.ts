@@ -61,6 +61,39 @@ describe("makeQueryClient", () => {
     get.mockRestore();
   });
 
+  it("goes on when the read was ended because a newer one named the same person", async () => {
+    const client = makeQueryClient();
+    client.setQueryData(keys.me(), { id: "asha" });
+    const get = vi.spyOn(api, "GET").mockImplementation((() => new Promise(() => {})) as never);
+    const same = sameSession()();
+    // As the cover of the signed-in pages does it with its own answer.
+    await client.cancelQueries({ queryKey: keys.me(), exact: true });
+    client.setQueryData(keys.me(), { id: "asha" });
+    await same;
+    expect(get).toHaveBeenCalledOnce();
+    get.mockRestore();
+  });
+
+  it("knows the person also from an answer that did not come from the read of it", async () => {
+    // A page just loaded: nobody is known yet.
+    vi.resetModules();
+    const [fresh, { api: calls }, person] = await Promise.all([
+      import("./frame-query"),
+      import("./api/client"),
+      import("./person.ts"),
+    ]);
+    const client = fresh.makeQueryClient();
+    const get = vi.spyOn(calls, "GET").mockImplementation((() => Promise.resolve({ data: { id: "ben" } })) as never);
+    const typed = person.samePerson();
+    fresh.knowMe(client, { id: "asha" } as never);
+    const [page, save] = [person.samePerson(), person.sameSession()];
+    await expect(save()).rejects.toThrow("The session ended.");
+    await expect(page()).rejects.toThrow("Another person is signed in.");
+    expect(get).toHaveBeenCalledOnce();
+    await expect(typed()).rejects.toThrow("Another person is signed in."); // asha was the first known, so it is hers
+    get.mockRestore();
+  });
+
   it("asks who is signed in also when nothing is held any more", async () => {
     const client = makeQueryClient();
     let id = "asha";

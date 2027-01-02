@@ -7,9 +7,9 @@
 //! **The code** is an opaque secret of [`crate::opaque`]'s form with prefix [`PREFIX`] (`kinv`): the organization's
 //! id in the text says which organization's rows to look in, so the public read opens that organization's
 //! transaction and nothing else. The table keeps only [`hash`], a SHA-256 under this module's own domain, so a code
-//! never matches a token's or a session's hash. A code is good 7 days ([`LIFETIME`]) and once; it is shown once,
-//! in the change's answer, as [`OneUseCode`] with the console's page `<origin>/invite/<code>`
-//! (the origin is the console's, [`AuthApi`]'s, which may be `http://`).
+//! never matches a token's or a session's hash. An invitation is good 7 days ([`INVITE_LIFETIME`]), a reset 24 hours
+//! ([`RESET_LIFETIME`]), and each once; the code is shown once, in the change's answer, as [`OneUseCode`] with the
+//! console's page `<origin>/invite/<code>` (the origin is the console's, [`AuthApi`]'s, which may be `http://`).
 //!
 //! **One live row a person** (index `invitations_live`): `issue` first marks the person's live row used, in the
 //! same transaction, so a second add, a reinvite or a second reset voids the earlier code.
@@ -28,7 +28,7 @@ use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::{ApiJson, HttpError};
-use krishiv_platform_store::{Store, StoreError};
+use krishiv_platform_store::{Store, StoreError, ways_in};
 use krishiv_platform_types::{ApiError, Secret};
 use sha2::Digest as _;
 use sqlx::PgConnection;
@@ -42,8 +42,12 @@ use crate::routes::{AuthApi, Caller, internal, store_failure};
 /// The prefix of a code's text.
 pub const PREFIX: &str = "kinv";
 
-/// How long a code is good, as a Postgres interval.
-pub const LIFETIME: &str = "7 days";
+/// How long an invitation is good, as a Postgres interval.
+pub const INVITE_LIFETIME: &str = "7 days";
+
+/// How long the code of a reset is good, as a Postgres interval: it replaces credentials of an account in use, and an
+/// admin can make another at once.
+pub const RESET_LIFETIME: &str = "24 hours";
 
 /// The hash's domain: no other secret's hash shares it.
 const DOMAIN: &[u8] = b"krishiv invitation code v1\0";
@@ -72,9 +76,9 @@ pub fn page(origin: &str, code: &Secret) -> Secret {
     Secret::new(format!("{origin}/invite/{}", code.expose()))
 }
 
-/// Stores `code` for the principal as a code of `purpose`, good [`LIFETIME`], after voiding the principal's live
-/// code and ending their sessions, which an earlier code may have opened; in `conn`'s organization transaction, which
-/// holds the principal's row. The answer is the code as the admin sees it once.
+/// Stores `code` for the principal as a code of `purpose`, good [`INVITE_LIFETIME`] or [`RESET_LIFETIME`], after
+/// voiding the principal's live code and ending their sessions, which an earlier code may have opened; in
+/// `conn`'s organization transaction, which holds the principal's row. The answer is the code as the admin sees it once.
 ///
 /// # Errors
 /// The database.
@@ -93,9 +97,9 @@ pub(crate) async fn issue(
         .bind(principal_id)
         .execute(&mut *conn)
         .await?;
-    let kind = match purpose {
-        InvitationPurpose::Invite => "invite",
-        InvitationPurpose::Reset => "reset",
+    let (kind, lifetime) = match purpose {
+        InvitationPurpose::Invite => ("invite", INVITE_LIFETIME),
+        InvitationPurpose::Reset => ("reset", RESET_LIFETIME),
     };
     let expires_at: String = sqlx::query_scalar(
         "INSERT INTO invitations (org_id, hash, kind, principal_id, invited_by, expires_at) \
@@ -107,7 +111,7 @@ pub(crate) async fn issue(
     .bind(kind)
     .bind(principal_id)
     .bind(invited_by)
-    .bind(LIFETIME)
+    .bind(lifetime)
     .fetch_one(&mut *conn)
     .await?;
     let url = page(origin, &code);
@@ -135,6 +139,28 @@ pub(crate) async fn void(
     )
     .bind(org_id)
     .bind(principal_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+/// Marks the live codes of every reset of only a second step used: the `reset` codes of people who still have their
+/// password, which such a code asks for. For a change to sign-in methods without passwords; in `conn`'s organization
+/// transaction.
+///
+/// # Errors
+/// The database.
+pub(crate) async fn void_second_step(
+    conn: &mut PgConnection,
+    org_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "UPDATE invitations i SET used_at = clock_timestamp() \
+         WHERE i.org_id = $1 AND i.kind = 'reset' AND i.used_at IS NULL \
+           AND EXISTS (SELECT 1 FROM credentials c WHERE c.org_id = i.org_id \
+                       AND c.principal_id = i.principal_id AND c.kind = 'password')",
+    )
+    .bind(org_id)
     .execute(&mut *conn)
     .await?;
     Ok(())
@@ -195,7 +221,12 @@ pub async fn find(
         && crate::accept::password_of(&mut tx, org_id, person)
             .await?
             .is_some();
+    let passwords = ways_in::methods(&mut tx, org_id).await? == ways_in::DEFAULT_METHODS;
     tx.rollback().await?;
+    // Nobody can give that password where no password signs in: `accept` refuses the code too.
+    if keeps_password && !passwords {
+        return Ok(None);
+    }
     let purpose = if kind == "reset" {
         InvitationPurpose::Reset
     } else {

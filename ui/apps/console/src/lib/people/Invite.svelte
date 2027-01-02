@@ -19,10 +19,12 @@
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import Radios from "#lib/ui/Radios.svelte";
+  import { mayArrive, reasonOf } from "#lib/mail/reason.ts";
   import CopyLink from "./CopyLink.svelte";
   import DataFields from "./DataFields.svelte";
   import { giveData, type Gift } from "./give.ts";
-  import { joinSteps, joinStepWord, MAX_LINES, parseLines } from "./adding.ts";
+  import LinkToSend from "./LinkToSend.svelte";
+  import { joinSteps, joinStepWord, lineOf, MAX_LINES, parseLines } from "./adding.ts";
   import { type AddedPerson, addRoleWord, type NewPerson, personQuery } from "./model.ts";
   import { placesOf, placesQuery } from "#lib/people/places.ts";
 
@@ -138,7 +140,7 @@
       copied = false;
       sent = false;
       // The ones that failed stay in the field, to fix and send again.
-      text = result.bad.map(({ person }) => `${person.name} <${person.email}>`).join(", ");
+      text = result.bad.map(({ person }) => lineOf(person)).join(", ");
       if (result.ok.length > 0) {
         open = false;
         readyOpen = true;
@@ -168,6 +170,18 @@
       Date.parse(added[0]?.invitation.expires_at ?? "") || 0,
     ),
   );
+  // What became of the emails, where a mail server is set up.
+  const emailed = $derived(added.filter((a) => a.invitation.email.outcome === "sent").length);
+  const allSent = $derived(added.length > 0 && emailed === added.length);
+  const lead = $derived.by(() => {
+    if (allSent) return m.sendSent({ date: until });
+    return emailed > 0 ? m.sendRest({ date: until }) : m.sendAll({ date: until });
+  });
+  function emailLine({ outcome, reason: why }: AddedPerson["invitation"]["email"]): string | undefined {
+    if (outcome === "sent") return m.lineSent();
+    if (outcome !== "failed") return undefined;
+    return mayArrive(why) ? m.lineLate() : m.lineNotSent({ reason: reasonOf(why).what });
+  }
   async function copyAll() {
     const all = added.map((a) => m.copyAllLine({ name: a.person.name, email: a.person.email, url: a.invitation.url }));
     try {
@@ -277,30 +291,38 @@
 <FormDialog
   bind:open={readyOpen}
   look="small"
-  quiet
+  quiet={!allSent}
   other={null}
-  title={m.ready({ count: added.length })}
+  title={allSent ? m.readyAllSent({ count: added.length }) : m.ready({ count: added.length })}
   action={m.done()}
   onsubmit={() => (readyOpen = false)}
   onclose={() => (added = [])}
 >
   {#if added.length === 1 && added[0]}
-    <p>{m.send({ email: added[0].person.email, date: until })}</p>
-    <CopyLink url={added[0].invitation.url} label={m.linkFor({ name: added[0].person.name })} main />
+    <LinkToSend
+      code={added[0].invitation}
+      name={added[0].person.name}
+      email={added[0].person.email}
+      label={m.linkFor({ name: added[0].person.name })}
+      date={until}
+      invitation
+      note={m.once()}
+    />
   {:else if added.length > 1}
-    <p>{m.sendAll({ date: until })}</p>
+    <p>{lead}</p>
     <ul class="g-links">
       {#each added as a (a.person.id)}
         <li>
           <span class="k-label">{a.person.email}</span>
           <CopyLink url={a.invitation.url} label={m.linkFor({ name: a.person.name })} />
+          {#if emailLine(a.invitation.email)}<p class="help">{emailLine(a.invitation.email)}</p>{/if}
         </li>
       {/each}
     </ul>
-    <button type="button" class="k-btn k-btn--primary" onclick={copyAll}>
+    <button type="button" class={["k-btn", !allSent && "k-btn--primary"]} onclick={copyAll}>
       <Icon name={copied ? "check" : "copy"} />{copied ? m.copied() : m.copyAll()}
     </button>
   {/if}
-  <p class="muted">{added.length === 1 ? m.once() : m.onceAll()}</p>
+  {#if added.length !== 1}<p class="muted">{m.onceAll()}</p>{/if}
   {#if readyOpen}{@render refusals()}{/if}
 </FormDialog>

@@ -11,7 +11,9 @@ import {
   endText,
   find,
   horizon,
+  lettersIn,
   proposalRow,
+  queryName,
   queryRow,
   queuedFrom,
   requestRow,
@@ -19,6 +21,7 @@ import {
   runRow,
   runsOf,
   sectionsOf,
+  startOf,
   type Row,
 } from "./rows.ts";
 
@@ -56,11 +59,18 @@ const query = (more: Partial<QuerySummary>): QuerySummary => ({
 describe("queryRow", () => {
   it("shows the start of a long query, up to a whole word", () => {
     const text = "SELECT region, percentile(temp_c, 0.95) FROM main.ops.device_stats GROUP BY region";
-    expect(queryRow(query({ text }), "en").name).toBe("SELECT region, percentile(temp_c, 0.95) FROM…");
+    expect(queryName(query({ text }))).toBe("SELECT region, percentile(temp_c, 0.95) FROM…");
     // Nothing to end at: the text is cut inside the word. What a person searches is still the whole text.
     const word = `SELECT ${"x".repeat(80)}`;
-    expect(queryRow(query({ text: word }), "en").name).toBe(`SELECT ${"x".repeat(52)}…`);
+    expect(queryName(query({ text: word }))).toBe(`SELECT ${"x".repeat(52)}…`);
     expect(queryRow(query({ text: word }), "en").words).toContain(word);
+  });
+
+  it("shows as much of a query as the list is wide", () => {
+    expect([0, 358, 1000, 1499, 1500, 9000].map(lettersIn)).toEqual([60, 60, 94, 152, 65, 300]);
+    const long = `SELECT ${"a, ".repeat(60)}b`;
+    expect(queryRow(query({ text: long }), "en").name).toBe(long);
+    expect(startOf(long, 94).length).toBeLessThanOrEqual(94);
   });
 
   it("says who and how long, and never the rows it read as if they were its result", () => {
@@ -143,6 +153,27 @@ describe("runRow", () => {
     expect(runsOf([was], [is, other])).toEqual([is, other]);
   });
 
+  it("is as far as either read saw it: an old page of a list read again later does not take it back", () => {
+    const at = (state: string, repair_pass = 0) => run({ state, repair_pass });
+    for (const [far, behind] of [
+      [at("running"), at("queued")],
+      [at("running"), at("waiting")],
+      [at("cancelling"), at("running")],
+      [at("succeeded"), at("running")],
+      [at("queued", 1), at("failed")],
+    ] as const) {
+      expect(runsOf([far], [behind]), `${far.state} over ${behind.state}`).toEqual([far]);
+      expect(runsOf([behind], [far]), `${behind.state} then ${far.state}`).toEqual([far]);
+    }
+    // Neither is behind: the newer read stands.
+    for (const [was, is] of [
+      [at("queued"), at("waiting")],
+      [at("running"), at("resting")],
+      [at("resting"), at("running")],
+    ] as const)
+      expect(runsOf([was], [is])).toEqual([is]);
+  });
+
   it("shows a state this console does not know without calling it a problem", () => {
     expect(runRow(run({ state: "dreaming" }), "en")).toMatchObject({ bad: false, now: false });
   });
@@ -204,10 +235,10 @@ const request = (more: Partial<AccessRequest>): AccessRequest => ({
 });
 
 describe("requestRow", () => {
-  it("says who asks for what, and that it waits for the reader", () => {
+  it("says who asks for what, and why, for one that waits for the reader", () => {
     expect(requestRow(request({}), "usr_me")).toMatchObject({
       name: "Mira Sand asks to read market.trades",
-      line: "Waits for you",
+      line: "I build the weekly volume report",
       waits: true,
     });
   });
@@ -249,7 +280,7 @@ describe("proposalRow", () => {
     expect(row).toMatchObject({
       // A sign that would turn the text around is shown, not obeyed.
       name: "report-agent asks: “Tidy\\u202e up”",
-      line: "Waits for you, drop table",
+      line: "Drop table",
       waits: true,
     });
     expect(proposalRow({ ...proposal, summary: " " }, NOW).name).toBe("report-agent asks to make a change");
@@ -288,12 +319,12 @@ describe("sectionsOf", () => {
     ]);
   });
 
-  it("puts what has waited since before today first of all", () => {
+  it("puts all that waits first of all once something has waited since before today", () => {
     expect(
       shape([row("a", {}), row("new", { waits: true }), row("late", { waits: true, at: NOW - 50 * 3_600_000 })]),
     ).toEqual([
-      ["waits", ["late"]],
-      ["day0", ["a", "new"]],
+      ["waits", ["new", "late"]],
+      ["day0", ["a"]],
     ]);
   });
 

@@ -123,10 +123,10 @@ test("Cancel on a page a command opened leads back to where the person was", asy
   await expect(page).toHaveURL(/\/alerts\/new$/);
   await page.getByRole("link", { name: "Cancel" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/catalog\/main\/sales$/);
-  // Opened by its address there is no page to go back to: the list.
-  await page.goto("/w/acme/computes/new");
+  // Opened by its address there is no page to go back to: the compute.
+  await page.goto("/w/acme/computes/etl-m/edit");
   await page.getByRole("link", { name: "Cancel" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/computes$/);
+  await expect(page).toHaveURL(/\/w\/acme\/computes\/etl-m$/);
 });
 
 test("? lists the keys, and is a character while a person types", async ({ page }) => {

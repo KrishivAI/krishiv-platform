@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- What stands under "History": the queries this person ran in the last week, newest first. A row shows the query's result
-     while it is kept; when it is not, the row offers the text, which opens as a new file (the record's text is masked,
+     while it is kept; when it is not, the row offers the text, which goes into the new query (the record's text is masked,
      so it is never run from here). Loaded when it is first opened. -->
 <script lang="ts">
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
@@ -37,12 +37,14 @@
   const me = createQuery(() => meQuery());
   const recent = createInfiniteQuery(() => recentQuery(ws, me.data?.id));
 
-  let list: HTMLElement;
+  let list = $state<HTMLElement>();
   async function more(): Promise<void> {
     if (recent.isFetchingNextPage) return;
+    const pressed = document.activeElement;
     const read = await recent.fetchNextPage();
-    // The button goes with the last page, and must not take the focus along.
-    if (!read.hasNextPage) list.focus();
+    // The button goes with the last page, and must not take the focus along; a focus that moved on stays there.
+    const now = document.activeElement;
+    if (!read.hasNextPage && (now === pressed || now === document.body)) list?.focus();
   }
 
   // The statement is read before the panel turns to it: it may have expired since the list was read.

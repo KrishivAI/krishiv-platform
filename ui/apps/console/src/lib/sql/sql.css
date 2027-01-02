@@ -208,6 +208,9 @@
 .sqlx-qs {
   margin-top: var(--space-4);
 }
+.sqlx-qs--bare {
+  margin-top: 0;
+}
 .sqlx-qs ul,
 .sqlx-hist ul {
   margin: 0;
@@ -305,6 +308,7 @@
 }
 .sqlx-res > .k-empty,
 .sqlx-res > .k-error,
+.sqlx-panel .k-error,
 .sqlx-failed {
   margin: 16px;
 }
@@ -337,18 +341,6 @@
   height: 4px;
   margin: 0 12px 12px;
   accent-color: var(--accent);
-}
-.sqlx-support {
-  margin-top: 12px;
-  font-size: 13px;
-}
-.sqlx-support > summary {
-  width: fit-content;
-  color: var(--muted);
-  cursor: pointer;
-}
-.sqlx-support > p {
-  margin-top: 6px;
 }
 .sqlx-gridwrap {
   margin: 0 var(--space-6);
@@ -536,7 +528,8 @@
   gap: 8px 16px;
 }
 .sqlx-chart-by .k-field {
-  flex: 0 1 220px;
+  flex: 1 1 120px;
+  max-width: 220px;
   min-width: 0;
 }
 .sqlx-chart .db-plot {

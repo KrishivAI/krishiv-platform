@@ -2,7 +2,9 @@
 // Copyright 2026 Krishiv AI
 // The SQL page: an engine error, the line it marks, and an expired result.
 import { expect, test } from "@playwright/test";
-import { statement, type Script, open, typeSql } from "./sql-page";
+import { COMPUTES, nextPoll, runningClock } from "./stubs";
+import { statement, type Script, open, typeSql, WS } from "./sql-page";
+import { fitsEverywhere } from "./widths";
 
 test("an engine error says what and where, marks the line, and keeps its class and SQLSTATE for support", async ({
   page,
@@ -24,13 +26,12 @@ test("an engine error says what and where, marks the line, and keeps its class a
   await typeSql(page, "SELECT\n  device_rgn\nFROM samples.fleet.devices");
   await page.keyboard.press("ControlOrMeta+Enter");
   const alert = page.getByRole("alert");
-  await expect(alert.getByRole("heading")).toHaveText("Column not found");
-  await expect(alert).toContainText("A column with name `rgn` cannot be resolved.");
+  await expect(alert.getByRole("heading")).toHaveText("A column with name `rgn` cannot be resolved");
   await expect(alert).toContainText("UNRESOLVED_COLUMN.WITH_SUGGESTION");
   await expect(alert).toContainText("42703");
   await expect(alert).toContainText("sup-42");
   await expect(alert).toContainText("Correct the statement: check the spelling");
-  await expect(alert).toContainText("Line 2. A column");
+  await expect(alert).toContainText("Line 2.");
   await expect(alert.getByText("sup-42")).toBeHidden();
   await alert.getByText("Details for support").click();
   await expect(alert.getByText("sup-42")).toBeVisible();
@@ -66,8 +67,33 @@ test("the server's own hint replaces the class hint, and a class without advice 
       error: { code: "KRISHIV_STATEMENT_FAILED", class: "SOMETHING_NEW", message: "Something else went wrong." },
     });
   await page.keyboard.press("ControlOrMeta+Enter");
-  await expect(alert).toContainText("Something else went wrong.");
+  await expect(alert).toContainText("Something else went wrong");
   await expect(alert.locator("p.muted")).toHaveCount(0);
+});
+
+test("names the engine suggests become one question, without the general advice", async ({ page }) => {
+  await open(page, {
+    state: () =>
+      statement("failed", {
+        error: {
+          code: "KRISHIV_STATEMENT_FAILED",
+          class: "UNRESOLVED_COLUMN.WITH_SUGGESTION",
+          sqlstate: "42703",
+          message:
+            "A column, variable, or function parameter with name `device` cannot be resolved. Did you mean one of the following? [`device_id`, `seen_at`].",
+          position: { start: 7, stop: 12 },
+        },
+      }),
+  });
+  await typeSql(page, "SELECT device FROM samples.fleet.devices");
+  await page.keyboard.press("ControlOrMeta+Enter");
+  const alert = page.getByRole("alert");
+  await expect(alert.getByRole("heading")).toHaveText(
+    "A column, variable, or function parameter with name `device` cannot be resolved",
+  );
+  await expect(alert).toContainText("Line 1. Did you mean device_id or seen_at?");
+  await expect(alert).not.toContainText("Correct the statement");
+  await fitsEverywhere(page, alert);
 });
 
 test("a division by zero is corrected from the page: the text changes as one step and runs again", async ({ page }) => {
@@ -163,6 +189,57 @@ test("an expired result says so and runs again", async ({ page }) => {
   const posts = calls.filter((c) => c.method === "POST");
   expect(posts[1]?.body?.text).toBe(posts[0]?.body?.text);
   expect(posts[1]?.body?.text).not.toBe("SELECT 'something else'");
+});
+
+test("a result whose compute was stopped says that, not that an hour has passed", async ({ page }) => {
+  const items = COMPUTES.items.map((c) => (c.name === "default" ? { ...c, state: "stopped" } : c));
+  const entry = { json: COMPUTES as unknown };
+  await runningClock(page);
+  await open(
+    page,
+    {
+      result: () => {
+        entry.json = { ...COMPUTES, items };
+        return { status: 410, json: { error: { code: "KRISHIV_STATEMENT_EXPIRED", message: "expired" } } };
+      },
+    },
+    { [`GET ${WS}/computes`]: entry },
+  );
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(
+    page.getByText("A result is kept for an hour after its last page was read, and only while its compute runs."),
+  ).toBeVisible();
+  // The list of computes is read again when the page is.
+  await nextPoll(page);
+  await expect(page.getByRole("heading", { name: "The compute no longer holds these rows" })).toBeVisible();
+  await expect(page.getByText("It was stopped, and a stopped compute keeps no results.")).toBeVisible();
+});
+
+test("a compute that is gone since the page read it: the page says so and reads the list again", async ({ page }) => {
+  const entry = { json: COMPUTES as unknown };
+  const calls = await open(
+    page,
+    {
+      refuse: {
+        status: 404,
+        json: { error: { code: "not_found", message: "not found" } },
+      },
+    },
+    { [`GET ${WS}/computes`]: entry },
+  );
+  const bar = page.getByRole("toolbar", { name: "Query actions" });
+  await expect(bar.getByRole("button", { name: /default/ })).toBeVisible();
+  entry.json = { ...COMPUTES, items: COMPUTES.items.filter((c) => c.name !== "default") };
+  await page.getByRole("button", { name: "Run", exact: true }).click();
+  await expect(page.getByRole("alert")).toHaveText(
+    "This compute is no longer there, or you can no longer use it. Choose another one.",
+  );
+  await expect(bar.getByRole("button", { name: /default/ })).toHaveCount(0);
+  expect(calls.filter((c) => c.method === "POST")).toHaveLength(1);
+  // On a phone the message has the choice right below it.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(page.locator(".sqlx-strip")).toContainText("Runs on");
+  await expect(page.locator(".sqlx-strip").getByRole("button")).toBeVisible();
 });
 
 /** A promise the test settles: `open()` lets a held call answer. */

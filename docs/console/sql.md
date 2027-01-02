@@ -1,5 +1,5 @@
 ---
-description: "Write and run SQL in the Krishiv console: the editor and its files, choosing a compute, reading results, and the history of queries."
+description: "Write and run SQL in the Krishiv console: the editor and its saved queries, choosing a compute, reading results, and the history of queries."
 ---
 
 # SQL editor and queries
@@ -19,10 +19,10 @@ The SQL itself is the engine's, which follows Spark SQL: see the
 
 - `Ctrl Enter` (`Cmd Enter` on a Mac) or **Run** runs the statement. With text selected, only the selection runs.
   While the list of computes is still loading, the statement waits and runs once it is there.
-- A new query is not saved by itself yet: the server does not take files from the editor. Its text stays while you move
-  about in the console, and the browser asks before you close or refresh the page. Choose **Save** to keep it.
-- Each open file has a tab. `Alt Shift T` opens the tab you closed last.
-- If someone else saved the file after you opened it, your text is not saved over theirs. Open their version, or save
+- A new query is not saved by itself. Its text stays while you move about in the console, and the browser asks before you
+  close or refresh the page. Choose **Save** to keep it as a saved query.
+- Each open query has a tab. `Alt Shift T` opens the tab you closed last.
+- If someone else saved the query after you opened it, your text is not saved over theirs. Open their version, or save
   yours as a copy.
 - A query that a project manages changes only with that project. Your changes to it are not saved: save them as a copy,
   or drop them.
@@ -67,14 +67,15 @@ other people find the job under **Jobs**.
 
 With one compute that you may use, queries run on it and nothing is asked. Its name stands beside **Run**, with its
 state when it is not running. With two or more, the name is a picker. It starts at the compute you chose last in this
-workspace, or at the workspace's default. With no compute shared with you, the editor is read-only: ask a workspace
-admin for one.
+workspace, or at the workspace's default. With no compute that you may use, the editor is read-only: ask a
+workspace admin for one, or add one with **New compute** if you may. If the chosen compute is no
+longer there, or you can no longer use it, the page says so and you choose another one.
 
 A statement sent to a stopped compute starts it and waits. While it waits, the results area says what for:
 
 | What you see                         | What it means                                                                                                                                         |
 | ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Starting                             | The compute is starting. The usual time shows when it is known                                                                                        |
+| Starting                             | The compute is starting. The usual time shows when it is known; when it cannot start yet, the line says what it waits for                             |
 | Waiting for the compute              | The statement is queued                                                                                                                               |
 | The compute failed and is restarting | The platform is starting it again. The statement waits                                                                                                |
 | The compute failed                   | It could not start or it stopped. The reason is shown below, and the statement still waits. **Cancel** ends it, and you can run it on another compute |
@@ -91,12 +92,12 @@ the rows already read.
 Above the rows are their number and the statement's time. While the end of the result is not read yet, it gives
 the rows read so far, for example **First 10,000 rows**, and says that there may be more: scroll down to read on.
 
-| Limit                     | Value                                        |
-| ------------------------- | -------------------------------------------- |
-| Rows the console holds    | The first 100,000                            |
-| One page of rows          | 10,000 rows or 16 MiB, whichever comes first |
-| How long a result is kept | One hour after its last page was read        |
-| How many results are kept | Your 50 most recent on each compute          |
+| Limit                     | Value                                                                  |
+| ------------------------- | ---------------------------------------------------------------------- |
+| Rows the console holds    | The first 100,000                                                      |
+| One page of rows          | 10,000 rows or 16 MiB, whichever comes first                           |
+| How long a result is kept | One hour after its last page was read, and only while its compute runs |
+| How many results are kept | Your 50 most recent on each compute                                    |
 
 A single row larger than 16 MiB is shown alone. When a result has expired, or newer statements have replaced it, run the statement again.
 
@@ -112,7 +113,7 @@ before you scroll.
 | CSV     | UTF-8 text with a header row. `NULL` is an empty field, an empty string is `""` |
 | Parquet | The columns with the engine's own types                                         |
 
-Download within an hour of reading the last page; a download reads the result too, so the hour starts again. The compute
+Download within an hour of reading the last page, while the compute still runs; a download reads the result too, so the hour starts again. The compute
 keeps a large result (more than about 10 MiB) only from the last page read. After you scroll past its first page, or
 download it once, a download is refused: run the statement again and download before you scroll. A download of such a
 result also ends scrolling through it.
@@ -126,10 +127,11 @@ audit log.
 **Chart** draws the rows, **Plan** shows the physical plan once the query's record is written, and **Messages** the
 statement's steps with their times and figures. **Rows** leads back to the result.
 
-A failed statement says what went wrong. When the engine names the place, the line is marked in the editor and a button
+A failed statement has the engine's reason as its title, and below it the line, the rest of the message and the names it
+may have meant. When the engine names the place, the line is marked in the editor and a button
 goes to it. For a division by zero the button is **Use try_divide**: it rewrites that division as `try_divide(a, b)`,
 which gives an empty value where the divisor is zero. Run the statement again to use it; `Ctrl Z` takes the change
-back. **Details for support** holds the error class and the support id.
+back. A plan that cannot be read says so in its title, with the reason below. **Details for support** holds the error class and the support id, here and where a plan cannot be read.
 
 On a phone the same menu has **Choose the compute**, which shows the choice again after a run.
 
@@ -137,7 +139,7 @@ On a phone the same menu has **Choose the compute**, which shows the choice agai
 lists older ones.
 
 A query goes on when you leave the page. When you come back, click it in the history: its result shows while it is
-kept. When it is not, or when the query failed or was cancelled, **Open its text** opens the text as a new file. The
+kept. When it is not, or when the query failed or was cancelled, **Open its text** opens the text as a new query. The
 text has its values masked, so put the values back before you run it.
 
 ## Share a result

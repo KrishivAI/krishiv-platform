@@ -63,42 +63,6 @@ test("a query that cannot be stopped says why", async ({ page }) => {
   await expect(side.getByRole("alert")).toContainText("The compute is not reachable.");
 });
 
-/** My files on the data plane for a test that only creates: tickets, then `PUT` with `If-None-Match: *`. */
-
-async function myFiles(page: Page, taken: readonly string[] = []) {
-  const files = new Map<string, string>(taken.map((p) => [p, ""]));
-  const puts: { path: string; text: string }[] = [];
-  await page.route(
-    (url) => url.pathname === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets",
-    async (route) => {
-      const path = encodeURIComponent(String((route.request().postDataJSON() as { path: string }).path));
-      await route.fulfill({
-        json: { ticket: "tk-1", url: `/data/v1/acme/me.files/${path}`, expires_at: "2026-11-29T18:00:00Z" },
-      });
-    },
-  );
-  await page.route(
-    (url) => url.pathname.startsWith("/data/v1/acme/me.files/"),
-    async (route) => {
-      const req = route.request();
-      const path = decodeURIComponent(new URL(req.url()).pathname.slice("/data/v1/acme/me.files/".length));
-      if (req.method() === "GET") {
-        const text = files.get(path);
-        return text === undefined
-          ? route.fulfill({ status: 404, json: { error: { code: "KRISHIV_NOT_FOUND", message: "gone" } } })
-          : route.fulfill({ body: text, headers: { "Content-Type": "text/plain", ETag: '"v1"' } });
-      }
-      const text = req.postData() ?? "";
-      if (files.has(path))
-        return route.fulfill({ status: 409, json: { error: { code: "KRISHIV_FILE_CHANGED", message: "taken" } } });
-      puts.push({ path, text });
-      files.set(path, text);
-      return route.fulfill({ json: { file_id: `fil-${path}`, path, version: "s1", version_token: "v1" } });
-    },
-  );
-  return puts;
-}
-
 test("a query's page shows its tag, and a query without one shows none", async ({ page }) => {
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");
   await page.clock.setFixedTime(new Date(NOW));
@@ -133,15 +97,15 @@ test("Open in SQL opens a query's text in the editor, and never runs the masked 
   const stubs = await stubApi(page, {
     "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
   });
-  // The person's own "Untitled.sql" is there already: the text takes the next free name.
-  const puts = await myFiles(page, ["Untitled.sql"]);
   await page.goto("/w/acme/queries");
   await stubs.settled();
   await (await openRow(page, CX)).getByRole("button", { name: "Open in SQL" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/sql\/Untitled%202\.sql$/);
+  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
   const masked = "-- The text as the query's record keeps it: its values are masked. Check them before you run it.";
-  expect(puts).toEqual([{ path: "Untitled 2.sql", text: `${masked}\n${text}\n` }]);
-  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
+  const editor = page.getByRole("textbox", { name: /SQL/ });
+  await expect(editor).toContainText(masked);
+  await expect(editor).toContainText(text);
+  await expect(page.getByRole("alert")).toHaveCount(0);
   // Nothing ran: the person checks the text and runs it there.
   expect(
     stubs.sent.some((s) => s.method === "POST" && s.path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/statements"),
@@ -160,7 +124,6 @@ for (const where of ["its page", "the panel"])
     const answers: NonNullable<Parameters<typeof stubApi>[1]> = { [at]: { json: cx } };
     await page.clock.setFixedTime(new Date(NOW));
     const stubs = await stubApi(page, answers);
-    const puts = await myFiles(page);
     const own = where === "its page";
     await page.goto(own ? "/w/acme/queries/q_cx1" : "/w/acme/queries");
     await stubs.settled();
@@ -174,34 +137,13 @@ for (const where of ["its page", "the panel"])
     await expect(place).toContainText(own ? "No such query" : "It is not here any more");
     await expect(button).toHaveCount(0);
     await expect(page).toHaveURL(/\/w\/acme\/queries/);
-    expect(puts).toEqual([]);
+    // Nor does its text wait in the editor.
+    await followLink(page, "/w/acme/sql");
+    await expect(page.getByRole("textbox", { name: /SQL/ })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: /SQL/ })).not.toContainText("orders_10gb");
   });
 
-test("Open in SQL on a server without files opens the text in a new tab of the editor, and shows no error", async ({
-  page,
-}) => {
-  const text = "DELETE FROM main.ops.readings WHERE day < ?";
-  const cx = QUERIES.find((r) => r.query_id === "q_cx1");
-  await page.clock.setFixedTime(new Date(NOW));
-  const stubs = await stubApi(page, {
-    "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/queries/q_cx1": { json: { ...cx, statement_text: text } },
-    "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/tickets": {
-      status: 404,
-      json: { error: { code: "not_found", message: "not found", support_id: "s-404" } },
-    },
-  });
-  await page.goto("/w/acme/queries");
-  await stubs.settled();
-  await (await openRow(page, CX)).getByRole("button", { name: "Open in SQL" }).click();
-  await expect(page).toHaveURL(/\/w\/acme\/sql$/);
-  await expect(page.getByRole("textbox", { name: /SQL/ })).toContainText(text);
-  await expect(page.getByRole("alert")).toHaveCount(0);
-  expect(stubs.sent.filter((s) => s.method === "POST" && s.path.endsWith("/statements"))).toEqual([]);
-});
-
-test("Open in SQL on a server without files shows the text, not the saved query that was open last", async ({
-  page,
-}) => {
+test("Open in SQL shows the text, not the saved query that was open last", async ({ page }) => {
   const text = "DELETE FROM main.ops.readings WHERE day < ?";
   const cx = QUERIES.find((r) => r.query_id === "q_cx1");
   await page.clock.setFixedTime(new Date(NOW));
@@ -230,21 +172,18 @@ test("a text asked for by one person is not put in the editor of the next one", 
   };
   const stubs = await stubApi(page, answers);
   await page.route(
-    (url) => url.pathname.endsWith("/tickets"),
+    (url) => url.pathname.endsWith("/queries/q_cx1"),
     (route) => {
       // Somebody else signs in in another tab while the first request is on its way.
       answers["GET /api/v1/me"] = { json: { ...ME, id: "usr_ben" } };
-      return route.fulfill({ status: 404, json: { error: { code: "not_found", message: "not found" } } });
+      return route.fallback();
     },
   );
   await page.goto("/w/acme/queries");
   await stubs.settled();
-  const me = page.waitForResponse(
-    async (r) => new URL(r.url()).pathname === "/api/v1/me" && (await r.text()).includes("usr_ben"),
-  );
+  const anew = page.waitForEvent("load"); // the page is loaded anew for the other person
   await (await openRow(page, CX)).getByRole("button", { name: "Open in SQL" }).click();
-  await me;
-  await page.evaluate(() => new Promise((r) => setTimeout(r, 500)));
+  await anew;
   await followLink(page, "/w/acme/sql");
   await expect(page.getByRole("textbox", { name: /SQL/ })).toBeVisible();
   await expect(page.getByRole("textbox", { name: /SQL/ })).not.toContainText("DELETE");

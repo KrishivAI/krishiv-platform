@@ -4,13 +4,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   AUTOSAVE_IDLE_MS,
   Autosave,
-  copyName,
   encodePath,
-  FilesNotServed,
   isChanged,
   pathProblem,
   tabName,
-  untitledName,
   type SaveState,
   type Written,
 } from "./saved.ts";
@@ -40,15 +37,9 @@ describe("file paths", () => {
     expect(pathProblem("é".repeat(256) + "a")).toBe("long");
   });
 
-  it("names new and copied files", () => {
-    expect(untitledName(1)).toBe("Untitled.sql");
-    expect(untitledName(3)).toBe("Untitled 3.sql");
-    expect(copyName("late devices.sql", 1)).toBe("late devices (copy).sql");
-    expect(copyName("q/late.sql", 2)).toBe("q/late (copy 2).sql");
-    expect(copyName("notes", 1)).toBe("notes (copy)");
-    expect(copyName(".hidden", 1)).toBe(".hidden (copy)");
-    expect(tabName(undefined)).toBe("Untitled");
+  it("names a file without its folders", () => {
     expect(tabName("q/late devices.sql")).toBe("late devices.sql");
+    expect(tabName("late.sql")).toBe("late.sql");
   });
 
   it("encodes each segment of the editor route, not the slashes", () => {
@@ -128,30 +119,25 @@ describe("autosave", () => {
     expect(h.calls).toEqual([]);
   });
 
-  it("never saves an untouched starter; the first save creates the first free Untitled name", async () => {
-    const h = harness((c, n) => {
-      if (n < 3) throw changed; // Untitled.sql and Untitled 2.sql are taken
-      return { path: c.path, version_token: "t1" };
-    });
+  it("never writes a new query, and counts what was typed in it as unsaved", async () => {
+    const h = harness();
     expect(h.save.state).toBe("idle");
+    expect(h.save.unsaved).toBe(false);
+    h.save.change("SELECT 2");
+    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS * 3);
     await h.save.flush();
     expect(h.calls).toEqual([]);
-    h.save.change("SELECT 2");
-    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
-    expect(h.calls.map((c) => [c.path, c.token])).toEqual([
-      ["Untitled.sql", undefined],
-      ["Untitled 2.sql", undefined],
-      ["Untitled 3.sql", undefined],
-    ]);
-    expect(h.paths).toEqual(["Untitled 3.sql"]);
-    expect(h.save.path).toBe("Untitled 3.sql");
-    expect(h.save.state).toBe("saved");
+    expect(h.save.state).toBe("dirty");
+    expect(h.save.unsaved).toBe(true);
+    h.save.change("SELECT 1");
+    expect(h.save.state).toBe("idle");
+    expect(h.save.unsaved).toBe(false);
   });
 
   it("a changed file stops saving and keeps the text until the person decides", async () => {
     const h = harness((c) => {
-      if (c.path === "a.sql") throw changed;
-      return { path: c.path, version_token: "c1" };
+      if (c.token !== undefined) throw changed;
+      return { path: "a (copy).sql", version_token: "c1" };
     });
     h.save.opened("a.sql", "SELECT 1", "t0");
     h.save.change("SELECT 2");
@@ -162,7 +148,7 @@ describe("autosave", () => {
     expect(h.calls).toHaveLength(1); // nothing is retried blindly
     expect(h.save.unsaved).toBe(true);
     await h.save.saveCopy();
-    expect(h.calls[1]).toEqual({ path: "a (copy).sql", text: "SELECT 3", token: undefined });
+    expect(h.calls[1]).toEqual({ path: "a.sql", text: "SELECT 3", token: undefined });
     expect(h.save.path).toBe("a (copy).sql");
     expect(h.paths).toEqual(["a (copy).sql"]);
     expect(h.save.state).toBe("saved");
@@ -200,23 +186,6 @@ describe("autosave", () => {
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
     expect(h.save.state).toBe("saved");
     expect(h.calls[1]?.token).toBe("t0");
-  });
-
-  it("a server without files: no Couldn't save, no further writes, and the text counts as unsaved (rc.1 audit, EX-P1)", async () => {
-    const h = harness(() => {
-      throw new FilesNotServed();
-    });
-    h.save.change("SELECT 2");
-    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
-    expect(h.calls).toHaveLength(1);
-    expect(h.save.state).toBe("unserved");
-    expect(h.states).not.toContain("failed");
-    expect(h.save.unsaved).toBe(true);
-    h.save.change("SELECT 22");
-    await h.save.flush();
-    await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS * 3);
-    expect(h.calls).toHaveLength(1);
-    expect(h.save.state).toBe("unserved");
   });
 
   it("edits during a write are saved after it, one write at a time", async () => {
@@ -272,8 +241,8 @@ describe("autosave", () => {
   it("typing or a flush during Save as a copy goes to the copy after it, never to the changed file", async () => {
     let release: (() => void) | undefined;
     const h = harness((c) => {
-      if (c.path === "a.sql") throw changed;
-      const w = { path: c.path, version_token: `c${c.text.length}` };
+      if (c.token === "t0") throw changed;
+      const w = { path: "a (copy).sql", version_token: `c${c.text.length}` };
       if (c.text === "SELECT 2") return new Promise<Written>((ok) => (release = () => ok(w)));
       return w;
     });
@@ -286,13 +255,13 @@ describe("autosave", () => {
     h.save.change("SELECT 33");
     const flushed = h.save.flush();
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
-    expect(h.calls.map((c) => c.path)).toEqual(["a.sql", "a (copy).sql"]);
+    expect(h.calls.map((c) => c.path)).toEqual(["a.sql", "a.sql"]);
     release?.();
     await copy;
     await flushed;
     await vi.advanceTimersByTimeAsync(AUTOSAVE_IDLE_MS);
     expect(h.calls.slice(1)).toEqual([
-      { path: "a (copy).sql", text: "SELECT 2", token: undefined },
+      { path: "a.sql", text: "SELECT 2", token: undefined },
       { path: "a (copy).sql", text: "SELECT 33", token: "c8" },
     ]);
     expect(h.save.state).toBe("saved");
@@ -370,32 +339,38 @@ describe("autosave", () => {
   });
 
   it("typing dropped before its write was sent is not sent", async () => {
-    for (const path of ["a.sql", undefined]) {
-      const h = harness();
-      if (path) h.save.opened(path, "SELECT 1", "t0");
-      h.save.change("SELECT 2");
-      const flushed = h.save.flush();
-      h.save.drop();
-      await flushed;
-      expect(h.calls).toHaveLength(0);
-    }
+    const h = harness();
+    h.save.opened("a.sql", "SELECT 1", "t0");
+    h.save.change("SELECT 2");
+    const flushed = h.save.flush();
+    h.save.drop();
+    await flushed;
+    expect(h.calls).toHaveLength(0);
   });
 
-  it("a copy whose text was dropped is not sent, nor under the next name", async () => {
-    for (const taken of [false, true]) {
-      const h = harness((c) => {
-        if (c.path === "a.sql") return Promise.reject(changed);
-        h.save.drop();
-        return Promise.reject(changed);
-      });
-      h.save.opened("a.sql", "SELECT 1", "t0");
-      h.save.change("SELECT 2");
-      await h.save.flush();
-      const copied = h.save.saveCopy();
-      if (!taken) h.save.drop();
-      await copied;
-      expect(h.calls.map((c) => c.path)).toEqual(taken ? ["a.sql", "a (copy).sql"] : ["a.sql"]);
-    }
+  it("a copy whose text was dropped is not sent: its create is told so before each request", async () => {
+    const told: string[] = [];
+    const save: Autosave = new Autosave({
+      starter: "SELECT 1",
+      io: {
+        write: async (_path, _text, token, mine) => {
+          if (token !== undefined) throw changed;
+          await mine?.();
+          told.push("first name");
+          save.drop();
+          await mine?.();
+          told.push("next name");
+          return { path: "a (copy).sql", version_token: "t1" };
+        },
+      },
+      onState: () => {},
+    });
+    save.opened("a.sql", "SELECT 1", "t0");
+    save.change("SELECT 2");
+    await save.flush();
+    expect(save.state).toBe("conflict");
+    await save.saveCopy();
+    expect(told).toEqual(["first name"]);
   });
 
   it("typing whose page was left while it is checked is still written", async () => {
@@ -410,9 +385,9 @@ describe("autosave", () => {
 
   it("a query that a project manages is not written again: its text can be saved as a copy", async () => {
     const h = harness((c) =>
-      c.path === "a.sql"
+      c.token !== undefined
         ? Promise.reject({ status: 409, errorClass: "KRISHIV_OBJECT_MANAGED_BY_PROJECT" })
-        : Promise.resolve({ path: c.path, version_token: "t1" }),
+        : Promise.resolve({ path: "a (copy).sql", version_token: "t1" }),
     );
     h.save.opened("a.sql", "SELECT 1", "t0");
     h.save.change("SELECT 2");

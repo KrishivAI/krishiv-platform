@@ -19,7 +19,8 @@
 //!
 //! **A reset of only the second step** (`:reset-second-step`) keeps the password, so its `reset` code asks for that
 //! password and does not change it ([`crate::person::reset_second_step`]); the full reset deletes the password, so
-//! its codes set a new one.
+//! its codes set a new one. Where nobody signs in with a password it cannot be asked for, so such a code answers the
+//! `404` there; a change of `sign_in.methods` uses it up (`crate::invitation::void_second_step`).
 //!
 //! **Twice at once.** The password is hashed outside any transaction; then one transaction locks the
 //! person's row and the code's, in the order a new code does, and uses the code up. So of two requests with one code
@@ -42,7 +43,7 @@ use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome as RecordOutcome, Party, PrincipalKind, RecordTable, write_record,
 };
 use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
-use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_store::{StoreError, TenantTx, ways_in};
 use krishiv_platform_types::{ApiError, ErrorCode, PersonId, PlatformId as _, SupportId};
 use sha2::{Digest as _, Sha256};
 use sqlx::PgConnection;
@@ -102,7 +103,8 @@ pub(crate) async fn accept(
         _ => None,
     };
     tx.rollback().await.map_err(|e| store_failure(&e))?;
-    if coded.is_none() {
+    // A code that needs the current password opens nothing without it.
+    if coded.is_none() || (kept.is_some() && method != PASSWORD_METHOD) {
         return Err(not_found());
     }
     let accepting = Accepting {
@@ -370,9 +372,13 @@ impl Accepting<'_> {
         commit(tx).await
     }
 
-    /// The organization's transaction, in which the sign-in setting is still `method`.
+    /// The organization's transaction, in which the sign-in setting is still `method` and stays so to its end: no
+    /// restricted session is opened for a method that has just changed.
     async fn begin(&self, method: &str) -> Result<TenantTx, HttpError> {
         let mut tx = organization(self.api, self.org_id).await?;
+        ways_in::hold_methods(&mut tx, self.org_id)
+            .await
+            .map_err(database)?;
         if methods(&mut tx, self.org_id).await.map_err(database)? != method {
             return Err(HttpError(ApiError::new(
                 ErrorCode::Conflict,

@@ -64,11 +64,11 @@ pageGates([
   { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
   ...(TABLE_LOADS_SERVED
     ? [
-        { path: "/w/acme/catalog/__new-table", ready: "Load data", controls: 19 },
+        { path: "/w/acme/catalog/__new-table", ready: "Add data", controls: 17 },
         {
           path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
-          ready: "Load data",
-          controls: 27,
+          ready: "Add a file",
+          controls: 21,
           overrides: {
             "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
               json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },

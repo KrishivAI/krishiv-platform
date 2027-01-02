@@ -621,7 +621,9 @@
               typedLabel={m.deleteConfirmLabel()}
               onconfirm={() => lifecycle.mutate("delete")}
             >
-              <p>{m.deleteBody()}</p>
+              <p>{registered ? m.deleteBodyRegistered() : m.deleteBody()}</p>
+              <!-- The server keeps `default` for the compute setup makes, also after that one is gone. -->
+              <p>{c.name === "default" ? m.deleteNameDefault() : m.deleteNameFree()}</p>
             </Confirm>
           {/if}
         {/snippet}

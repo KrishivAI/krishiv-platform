@@ -1282,11 +1282,12 @@ export const explained = (sent: { principal: string; verb: string; object: strin
     : { allowed: false, chain: [link, { object: sent.object, verb: sent.verb, held_by: "missing" }] };
 };
 
-/** `:reset-credentials`' answer: the reset link, shown once, good 7 days. */
+/** `:reset-credentials`' answer: the reset link, shown once, good 24 hours. */
 export const RESET_CODE = {
   code: "rst-priya",
   url: "https://console.example.com/invite/rst-priya",
-  expires_at: "2026-12-08T09:00:00Z",
+  expires_at: "2026-11-29T17:41:00Z",
+  email: { outcome: "not_requested" },
 };
 
 /** `POST /api/v1/org/people`'s answer for a `NewPerson`: the pending person and their invitation (7 days on). */
@@ -1306,6 +1307,7 @@ export const addedPerson = (sent: { name: string; email: string }) => ({
     code: `inv-${sent.email}`,
     url: `https://console.example.com/invite/inv-${sent.email.replace(/\W/g, "")}`,
     expires_at: "2026-12-05T17:41:00Z",
+    email: { outcome: "not_configured" },
   },
 });
 
@@ -2241,7 +2243,7 @@ export type Stubs = {
   idle: () => Promise<void>;
 };
 
-export type Answer = { status?: number; json?: unknown };
+export type Answer = { status?: number; json?: unknown; headers?: Record<string, string> };
 /**
  * Answers of their own, by `METHOD /path` (`GET /api/v1/me`); the status is 200 unless given; no `json`, no body (a 204).
  * A key with the request's query (`…/lookup?name=a`) goes before the one without.
@@ -2273,11 +2275,11 @@ export const runningClock = (page: Page) => page.clock.install({ time: new Date(
 /** Passes the half minute after which an open page reads what it watches again (`WATCH_POLL_MS`). */
 export const nextPoll = (page: Page) => page.clock.fastForward(31_000);
 
-/** A job's run as a job's list holds it (`recent_runs`), `i` days before NOW. */
+/** A job's run as a job's list holds it (`recent_runs`), at 02:00 `i + 1` days before NOW. */
 const recentRun = (job: string, i: number, state: string) => ({
   id: `run_${job}_${i}`,
   state,
-  queued_at: new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString(),
+  queued_at: `${new Date(Date.parse(NOW) - (i + 1) * 86_400_000).toISOString().slice(0, 10)}T02:00:00Z`,
 });
 
 /** The newest of them that ended and was not skipped, as a job's `last_ended_run` has it. */
@@ -2290,7 +2292,7 @@ const lastEnded = (runs: ReturnType<typeof recentRun>[]) => {
 const ASHA_P = { kind: "person", id: "usr_asha", name: "Asha Rao" };
 const PRIYA_P = { kind: "person", id: "usr_priya", name: "Priya Shah" };
 
-/** A job as the server's `GET …/jobs` and `GET …/jobs/{job}` answer it, with `recent_runs` the console proposes. */
+/** A job as the server's `GET …/jobs` and `GET …/jobs/{job}` answer it; its runs ended in the order they were queued. */
 export const job = (name: string, states: string[], extra: Record<string, unknown> = {}) => ({
   id: `job_${name}`,
   name,
@@ -2392,12 +2394,43 @@ export const DAILY = job("daily_device_stats", ["failed", "succeeded"], {
   },
 });
 
-/** `GET …/jobs/fires/preview`: every day at 02:00 in Asia/Kolkata, from 27 November. */
-export const FIRES_PREVIEW = {
-  items: [27, 28, 29, 30, 31].map((d) => {
-    const day = new Date(Date.UTC(2026, 10, d - 1, 20, 30));
-    return { fire_time: day.toISOString().replace(".000Z", "Z"), local_time: "", dst: "none" };
-  }),
+/** Whether a cron field takes a number: a star, a number, a range, a list, or one of these with a step. */
+const cronTakes = (field: string, n: number) =>
+  field.split(",").some((part) => {
+    const [range = "*", step] = part.split("/");
+    const [from = 0, to = from] = range === "*" ? [0, 59] : range.split("-").map(Number);
+    return n >= from && n <= to && (n - from) % Number(step ?? 1) === 0;
+  });
+
+/** `GET …/jobs/fires/preview`: the next five times of the asked schedule in the asked zone, after `NOW`. For zones
+ * without a change of their clock in those days. */
+export const firesPreviewFor = (params: URLSearchParams) => {
+  const [minute = "*", hour = "*", day = "*", month = "*", weekday = "*"] = (params.get("expression") ?? "").split(" ");
+  const zone = new Intl.DateTimeFormat("en", {
+    timeZone: params.get("time_zone") ?? "UTC",
+    timeZoneName: "longOffset",
+  });
+  const offset =
+    zone
+      .formatToParts(new Date(NOW))
+      .find((p) => p.type === "timeZoneName")
+      ?.value.slice(3) || "+00:00";
+  const ahead = Date.parse(`2026-01-01T00:00:00Z`) - Date.parse(`2026-01-01T00:00:00${offset}`);
+  const items = [];
+  const start = Math.floor(Date.parse(NOW) / 60_000) + 1;
+  for (let at = start; items.length < 5 && at < start + 366 * 24 * 60; at++) {
+    const local = new Date(at * 60_000 + ahead);
+    const fits =
+      cronTakes(minute, local.getUTCMinutes()) &&
+      cronTakes(hour, local.getUTCHours()) &&
+      cronTakes(day, local.getUTCDate()) &&
+      cronTakes(month, local.getUTCMonth() + 1) &&
+      cronTakes(weekday, local.getUTCDay());
+    if (!fits) continue;
+    const fire_time = new Date(at * 60_000).toISOString().replace(".000Z", "Z");
+    items.push({ fire_time, local_time: local.toISOString().slice(0, 19) + offset, dst: "none" });
+  }
+  return { items };
 };
 
 /** `GET …/runs/run_212`: the failed run of `JOB_RUNS`. */
@@ -2472,13 +2505,16 @@ export const logFor = (params: URLSearchParams) => {
   const last =
     attempt === 1
       ? { message: "The table main.ops.readings does not exist.", error_class: "TABLE_OR_VIEW_NOT_FOUND" }
-      : { message: "Division by zero in amount / units.", error_class: "DIVIDE_BY_ZERO", query_id: "q_8a02" };
+      : { message: "Division by zero in amount / units.", error_class: "DIVIDE_BY_ZERO" };
+  const [first, second] = attempt === 1 ? ["q_7f3a90", "q_7f3a91"] : ["q_8a01", "q_8a02"];
   const items = [
-    line(1, { message: "Statement 1 started", statement: 1, sql: "SELECT 1" }),
-    line(2, { message: "Statement 1 finished: 1 row", statement: 1 }),
-    line(3, { ...last, level: "error", statement: 2, sql: "SELECT 2" }),
+    line(1, { message: "the statement starts", statement: 1, sql: "SELECT 1", query_id: first }),
+    line(2, { message: "the statement finished", statement: 1, query_id: first }),
+    line(3, { message: "the statement starts", statement: 2, sql: "SELECT 2", query_id: second }),
+    // As the server closes a log: the error names no statement.
+    line(4, { ...last, level: "error" }),
   ].filter((l) => l.offset > after);
-  return { items, next_after: 300, repair_pass: 0, attempt, ended: true };
+  return { items, next_after: 400, repair_pass: 0, attempt, ended: true };
 };
 
 export const JOB_RUNS = {
@@ -2550,6 +2586,7 @@ const WORKSPACE_READS = ["/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilitie
 
 /** Follows a link inside the open page, as a link on the page would: the router moves, the page is not reloaded. */
 export async function followLink(page: Page, href: string): Promise<void> {
+  await page.locator(".k-main").waitFor({ state: "attached" }); // a page that is being loaded anew has none yet
   await page.evaluate((to) => {
     const link = document.createElement("a");
     link.href = to;
@@ -2628,6 +2665,7 @@ export async function stubApi(page: Page, overrides: Overrides = {}): Promise<St
         ? route.fulfill({ status: override.status ?? 200 })
         : route.fulfill({
             status: override.status ?? 200,
+            ...(override.headers && { headers: override.headers }),
             json: typeof override.json === "function" ? override.json(url.searchParams) : override.json,
           }));
       answer(url);
@@ -2881,7 +2919,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
         if (!(url.searchParams.get("job") ?? "job_").startsWith("job_")) return undefined;
         return { items: JOB_RUNS.items.filter((r) => r.state === (url.searchParams.get("state") ?? r.state)) };
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/jobs/fires/preview":
-        return FIRES_PREVIEW;
+        return firesPreviewFor(url.searchParams);
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212":
         return RUN_212;
       case "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/runs/run_212/tasks":
@@ -2943,7 +2981,9 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   }
   if (
     method === "POST" &&
-    /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/computes\/[^/]+(:start|:stop|\/sessions\/[^/]+:close)$/.test(path)
+    /^\/api\/v1\/w\/ws_01jde6x3rgf8xsrbaebxn7q37a\/computes\/[^/]+(:start|:stop|:resize|\/sessions\/[^/]+:close)$/.test(
+      path,
+    )
   )
     return { id: "op-1", kind: "compute.start", state: "pending", created_at: NOW, finished_at: null };
   if (method === "POST" && path === "/api/v1/me/tokens")
@@ -3140,7 +3180,7 @@ function answerFor(method: string, url: URL, request: Request, decisions: Decisi
   // By name for the one table the Access page asks about, and by id for any page of the catalog (its owner's name).
   if (path === "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/grants")
     return method === "POST" ||
-      /^(table\/main\.ops\.readings|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
+      /^(table\/main\.ops\.readings|compute\/cmp-\d|(catalog|schema|table|view|metric_view|function|volume|secret)\/[a-z]+_\w+)$/.test(
         url.searchParams.get("object") ?? "",
       )
       ? GRANTS

@@ -57,14 +57,15 @@ export function runStateView(text: string): { state: RunState; word: string; ton
 }
 
 /** The list's filters, in the address (U4): `q=` the start of a name, `failing=1`, `compute=` as a definition
- *  names it (`auto`, `shared:<name>`, `job:<size>`; "" for any). */
-export type JobFilters = { q: string; failing: boolean; compute: string };
+ *  names it (`auto`, `shared:<name>`, `job:<size>`; "" for any), `mine=1` for the jobs the person owns. */
+export type JobFilters = { q: string; failing: boolean; compute: string; mine: boolean };
 
 export function parseJobFilters(params: Pick<URLSearchParams, "get">): JobFilters {
   return {
     q: (params.get("q") ?? "").trim(),
     failing: params.get("failing") === "1",
     compute: params.get("compute") ?? "",
+    mine: params.get("mine") === "1",
   };
 }
 
@@ -73,6 +74,7 @@ export function jobFilterSearch(f: JobFilters): string {
   if (f.q.trim()) out.set("q", f.q.trim());
   if (f.failing) out.set("failing", "1");
   if (f.compute) out.set("compute", f.compute);
+  if (f.mine) out.set("mine", "1");
   const text = out.toString();
   return text ? `?${text}` : "";
 }
@@ -85,6 +87,12 @@ export function recentRuns(job: Job): RunBrief[] {
 /** A job's last run, the newest of its recent runs. */
 export function lastRun(job: Job): RunBrief | undefined {
   return job.recent_runs?.[0];
+}
+
+/** The step of the definition that an attempt belongs to: an item of a "for each" step runs as `<step>.<n>`, and no
+ *  step's own key has a dot. */
+export function stepOf(taskKey: string): string {
+  return taskKey.replace(/\.\d+$/, "");
 }
 
 /** Who a principal is in words: its display name, else its id (the server sends no name yet). */
@@ -115,6 +123,14 @@ export function nextRun(job: Job, fire: JobFire | undefined, complete: boolean):
   return complete ? { kind: "far" } : { kind: "unknown" };
 }
 
+/** What starts a job that has no schedule. */
+export function unscheduledText(triggers: readonly Trigger[]): string {
+  const kinds = new Set<string>(triggers.map((t) => t.kind));
+  if (kinds.size === 0) return m.noTriggers();
+  if (kinds.size > 1) return m.leadOther();
+  return kinds.has("file_arrived") ? m.leadFile() : m.leadJob();
+}
+
 /** How many of the jobs' triggers are not schedules: they have no fire to list ahead. */
 export function otherTriggers(jobs: readonly Job[]): number {
   return jobs.reduce((n, j) => n + (j.definition.triggers ?? []).filter((t) => t.kind !== "cron").length, 0);
@@ -134,20 +150,6 @@ export function triggerKindText(kind: string): string {
   if (kind === "cron") return m.triggerCron();
   if (kind === "backfill") return m.triggerBackfill();
   return kind === "manual" ? m.triggerManual() : kind;
-}
-
-/** A trigger in words: the cron expression and its zone, and what happens to an overlapping run. */
-export function triggerText(t: Trigger): string {
-  if (t.kind !== "cron") return t.kind;
-  const overlap =
-    t.overlap === "skip"
-      ? m.overlapSkip()
-      : t.overlap === "queue"
-        ? m.overlapQueue()
-        : t.overlap === "replace"
-          ? m.overlapReplace()
-          : "";
-  return [m.cronLine({ expression: t.expression, zone: t.time_zone }), overlap].filter(Boolean).join(" ");
 }
 
 /** A run's time from its start to its end (or to `now` while it moves); none before it starts. */
@@ -185,7 +187,7 @@ export function attemptStateView(text: string): { word: string; tone: Tone; busy
     case "pending":
       return { word: m.attemptPending(), tone: "plain", busy: true };
     case "upstream_failed":
-      return { word: m.attemptUpstreamFailed(), tone: "warn", busy: false };
+      return { word: m.attemptUpstreamFailed(), tone: "plain", busy: false };
     case "excluded":
       return { word: m.attemptExcluded(), tone: "plain", busy: false };
     case "lost":
@@ -221,7 +223,7 @@ export function waitReasonText(reason: string): string {
  */
 export function firstFailure(
   attempts: readonly Attempt[],
-  pass = Math.max(...attempts.map((a) => a.repair_pass)),
+  pass = attempts.reduce((newest, a) => Math.max(newest, a.repair_pass), 0),
 ): Attempt | undefined {
   const last = new Map<string, Attempt>();
   for (const a of attempts) {

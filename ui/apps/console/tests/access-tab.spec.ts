@@ -22,11 +22,12 @@ async function open(page: Page, path: string, overrides: Overrides = {}) {
   await stubs.settled();
   return stubs;
 }
-/** The tab: a link on most pages, a tab in the row of a compute's page. */
+/** The tab: a link on most pages, a tab in the row of a compute's page, a link in the settings beside a job. */
 const accessTab = (page: Page) => {
   const main = page.getByRole("main");
   const name = { name: "Access", exact: true };
-  return main.getByRole("link", name).or(main.getByRole("tab", name));
+  const beside = page.getByRole("complementary", { name: "Settings" }).getByRole("link", { name: "See who" });
+  return main.getByRole("link", name).or(main.getByRole("tab", name)).or(beside);
 };
 const people = (page: Page) => page.getByRole("list", { name: "People with access" });
 const elsewhere = (page: Page) => page.getByRole("list", { name: "Access from elsewhere" });

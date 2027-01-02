@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
-// The calls of Load data: the file's version, the load (a preview, or a write) and its operation, and the
+// The calls of Add data: the file's version, the load (a preview, or a write) and its operation, and the
 // preview's rows. A load names one version of the file, so the rows checked are the rows loaded: a file changed in
 // between is refused (`KRISHIV_FILE_CHANGED`), never loaded unseen.
 import { ApiError, api, body } from "#lib/api/client.ts";

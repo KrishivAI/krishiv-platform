@@ -22,7 +22,7 @@
   import * as m from "#lib/i18n/gen/data-table.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { nodeKey, usedByQuery } from "#lib/lineage/lineage.ts";
-  import { encodePath, openText } from "#lib/queries/again.ts";
+  import { openText } from "#lib/queries/again.ts";
   import { capabilitiesQuery } from "#lib/session.ts";
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
@@ -80,10 +80,9 @@
   const mayQuery = $derived(asksSql && !reads.isPending && reads.data !== false);
   const query = createMutation(() => ({
     mutationFn: (of: { ws: string; names: readonly string[] }) =>
-      openText(of.ws, `SELECT * FROM ${qualified(...of.names)} LIMIT 100;\n`),
-    onSuccess: async (path: string, of) => {
-      if (of.ws === ws) await goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) }));
-    },
+      openText(of.ws, `SELECT * FROM ${qualified(...of.names)} LIMIT 100;\n`, async () => {
+        if (of.ws === ws) await goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" }));
+      }),
   }));
 </script>
 

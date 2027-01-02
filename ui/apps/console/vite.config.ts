@@ -64,7 +64,7 @@ export default defineConfig({
                 // compressed badly. They are scoped to their component, so loading them all changes no other page.
                 {
                   name: "scoped",
-                  test: /[\\/]src[\\/](routes[\\/].*\+page|lib[\\/](?!ui[\\/](?!flow))[^\\/]+[\\/].*)\.svelte\?.*lang\.css$/,
+                  test: /[\\/]src[\\/](routes[\\/].*\+page|lib[\\/](?!ui[\\/](?!flow|Com))[^\\/]+[\\/].*)\.svelte\?.*lang\.css$/,
                 },
               ],
             },

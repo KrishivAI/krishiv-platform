@@ -24,6 +24,7 @@ export const byCompute = (): string => msg("activity", "byCompute", "Reported by
 export const byPlatform = (): string => msg("activity", "byPlatform", "Not reported by the compute");
 export const takeOff = (values: { filter: string | number }): string => msg("activity", "takeOff", "Remove the filter: {filter}", values);
 export const waitsHead = (): string => msg("activity", "waitsHead", "Waits for you");
+export const waitsLine = (values: { why: string | number }): string => msg("activity", "waitsLine", "Waits for you. {why}", values);
 export const nowHead = (): string => msg("activity", "nowHead", "Running now");
 export const todayHead = (): string => msg("activity", "todayHead", "Today");
 export const yesterdayHead = (): string => msg("activity", "yesterdayHead", "Yesterday");

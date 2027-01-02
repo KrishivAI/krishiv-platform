@@ -8,26 +8,27 @@
   import { page } from "$app/state";
   import { createQuery } from "@tanstack/svelte-query";
   import AreaFrame from "#lib/frame/AreaFrame.svelte";
-  import Hidden from "#lib/frame/Hidden.svelte";
   import { severalWorkspaces } from "#lib/frame/several.svelte.ts";
   import { meQuery } from "#lib/session.ts";
   import ErrorState from "#lib/states/ErrorState.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import Loading from "#lib/states/Loading.svelte";
 
   let { children } = $props();
-  const me = createQuery(meQuery);
+  const me = createQuery(() => meQuery());
+  const hidden = () => import("#lib/frame/Hidden.svelte");
   const several = $derived(severalWorkspaces());
   const ofWorkspaces = $derived(page.route.id?.startsWith("/(app)/org/workspaces") ?? false);
 </script>
 
-{#if me.data && (!me.data.organization_admin || (ofWorkspaces && several === false))}
-  <Hidden />
-{:else if me.data}
-  <AreaFrame area={{ kind: "org" }}>
-    {#if several || !ofWorkspaces}{@render children()}{:else}<div class="k-page"><Loading /></div>{/if}
-  </AreaFrame>
-{:else}
+{#if !me.data}
   <main class="k-page" id="main">
     {#if me.isError}<ErrorState error={me.error} onRetry={() => me.refetch()} />{:else}<Loading />{/if}
   </main>
+{:else if !me.data.organization_admin || (ofWorkspaces && several === false)}
+  <Lazy load={hidden}>{#snippet children(Hidden)}<Hidden />{/snippet}</Lazy>
+{:else}
+  <AreaFrame area={{ kind: "org" }}>
+    {#if several || !ofWorkspaces}{@render children()}{:else}<div class="k-page"><Loading /></div>{/if}
+  </AreaFrame>
 {/if}

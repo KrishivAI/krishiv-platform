@@ -68,7 +68,7 @@ describe("the workspace menu", () => {
     for (const page of ["queries/q1", "alerts/new", "monitoring"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("activity");
     expect(currentEntry("/w/acme/approvals/p1", base, WORKSPACE_MENU)).toBe("activity");
-    for (const page of ["access", "usage/budgets/b1", "audit", "settings/tags", "computes/new"])
+    for (const page of ["access", "usage/budgets/b1", "audit", "settings/tags", "computes/etl-m"])
       expect(currentEntry(`/w/acme/${page}`, base, WORKSPACE_MENU), page).toBe("admin");
     const at = (search: string, entries = WORKSPACE_MENU) => currentEntry("/w/acme/access", base, entries, search);
     expect(at("?tab=requests")).toBe("activity");

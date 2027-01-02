@@ -19,7 +19,10 @@ export const queryTag = (): string => msg("sql", "queryTag", "Query tag");
 export const queryTagHint = (): string => msg("sql", "queryTagHint", "Shown in the query list; usage and cost can be grouped by it.");
 export const priceLine = (values: { price: string | number }): string => msg("sql", "priceLine", "{price} an hour while running", values);
 export const noComputeTitle = (): string => msg("sql", "noComputeTitle", "No compute to run on");
-export const noComputeBody = (): string => msg("sql", "noComputeBody", "You can read and edit SQL here, but no compute in this workspace is shared with you. Ask an admin for a compute.");
+export const noComputeBody = (): string => msg("sql", "noComputeBody", "You can read SQL here, but not run it. Ask an admin for a compute.");
+export const noComputeAdd = (): string => msg("sql", "noComputeAdd", "SQL runs on a compute. Add one to start.");
+export const newCompute = (): string => msg("sql", "newCompute", "New compute");
+export const computeGone = (): string => msg("sql", "computeGone", "This compute is no longer there, or you can no longer use it. Choose another one.");
 export const readOnlyNote = (): string => msg("sql", "readOnlyNote", "Read-only: ask an admin for a compute to run queries.");
 export const resultRows = (): string => msg("sql", "resultRows", "Result rows");
 export const rowNumber = (): string => msg("sql", "rowNumber", "#");
@@ -34,6 +37,7 @@ export const lastTextFailed = (): string => msg("sql", "lastTextFailed", "The te
 export const submitting = (): string => msg("sql", "submitting", "Sending the statement");
 export const startingCompute = (values: { compute: string | number; seconds: string | number }): string => msg("sql", "startingCompute", "Starting {compute}, about {seconds} s", values);
 export const startingComputeNoTime = (values: { compute: string | number }): string => msg("sql", "startingComputeNoTime", "Starting {compute}", values);
+export const startingComputeWaits = (values: { compute: string | number; reason: string | number }): string => msg("sql", "startingComputeWaits", "Starting {compute}. {reason}", values);
 export const queued = (values: { compute: string | number }): string => msg("sql", "queued", "Waiting for {compute}", values);
 export const computeFailed = (values: { compute: string | number }): string => msg("sql", "computeFailed", "The compute {compute} failed. The statement still waits for it.", values);
 export const computeFailedReason = (values: { reason: string | number }): string => msg("sql", "computeFailedReason", "Reason: {reason}", values);
@@ -56,7 +60,6 @@ export const elapsed = (values: { time: string | number }): string => msg("sql",
 export const noComputeShort = (): string => msg("sql", "noComputeShort", "No compute");
 export const cost = (values: { count: number }): string => plural("sql", "cost", {"one":"{count} credit","other":"{count} credits"} as { other: string }, values);
 export const savedOk = (): string => msg("sql", "savedOk", "Saved");
-export const savedTitle = (): string => msg("sql", "savedTitle", "Saved to My files");
 export const notSavedYet = (): string => msg("sql", "notSavedYet", "Not saved yet");
 export const saving = (): string => msg("sql", "saving", "Saving…");
 export const saveFailed = (): string => msg("sql", "saveFailed", "Couldn't save");
@@ -77,6 +80,7 @@ export const planLoading = (): string => msg("sql", "planLoading", "Reading the 
 export const planPending = (): string => msg("sql", "planPending", "The plan is not stored yet. It shows here once the query record is written.");
 export const planNone = (): string => msg("sql", "planNone", "Query plans are not shown here yet.");
 export const planNoQuery = (): string => msg("sql", "planNoQuery", "This statement has no query record, so it has no plan.");
+export const planFailed = (): string => msg("sql", "planFailed", "The plan could not be read");
 export const planLabel = (): string => msg("sql", "planLabel", "Physical plan, the root first");
 export const planRepeat = (): string => msg("sql", "planRepeat", "(shared, shown above)");
 export const msgSubmitted = (values: { compute: string | number }): string => msg("sql", "msgSubmitted", "Sent to {compute}.", values);
@@ -85,7 +89,6 @@ export const msgStarted = (): string => msg("sql", "msgStarted", "Started runnin
 export const msgFinished = (values: { time: string | number }): string => msg("sql", "msgFinished", "Finished in {time}.", values);
 export const msgRows = (values: { count: number }): string => plural("sql", "msgRows", {"one":"{count} row.","other":"{count} rows."} as { other: string }, values);
 export const openQueries = (): string => msg("sql", "openQueries", "Open queries");
-export const newQueryTab = (): string => msg("sql", "newQueryTab", "New query");
 export const newQueryTabLabel = (): string => msg("sql", "newQueryTabLabel", "New query tab");
 export const closeTab = (values: { name: string | number }): string => msg("sql", "closeTab", "Close {name}", values);
 export const reopenTab = (): string => msg("sql", "reopenTab", "Reopen closed tab");

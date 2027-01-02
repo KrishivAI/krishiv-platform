@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- Markdown read by `markdown.ts`, rendered as elements (never as HTML): a Python cell's `text/markdown` output. -->
+<!-- Markdown read by `markdown.ts`, rendered as elements (never as HTML): a text cell, and a Python
+     cell's `text/markdown` output, whose headings stand one level lower. -->
 <script lang="ts">
   import type { Block, Inline } from "#lib/notebooks/markdown.ts";
 
-  let { blocks }: { blocks: Block[] } = $props();
+  let { blocks, under = 2 }: { blocks: Block[]; under?: number } = $props();
 </script>
 
 {#snippet inl(list: Inline[])}
@@ -26,7 +27,7 @@
 {#snippet blk(list: Block[])}
   {#each list as b, i (i)}
     {#if b.t === "h"}
-      <svelte:element this={`h${Math.min(b.level + 2, 6)}`} class="nb-md-h">{@render inl(b.c)}</svelte:element>
+      <svelte:element this={`h${Math.min(b.level + under, 6)}`} class="nb-md-h">{@render inl(b.c)}</svelte:element>
     {:else if b.t === "p"}
       <p>{@render inl(b.c)}</p>
     {:else if b.t === "pre"}

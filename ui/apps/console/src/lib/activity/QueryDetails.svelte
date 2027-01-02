@@ -14,7 +14,7 @@
   import * as m from "#lib/i18n/gen/activity-details.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { atText, longText } from "#lib/jobs/when.ts";
-  import { cancelQuery, encodePath, openMasked } from "#lib/queries/again.ts";
+  import { cancelQuery, openMasked } from "#lib/queries/again.ts";
   import { LIVE_POLL_MS } from "#lib/queries/live.ts";
   import { stateView, summaryOf } from "#lib/queries/model.ts";
   import { detailOf, ranInSearch, ranOn, type QueryRecord } from "#lib/queries/record.ts";
@@ -24,6 +24,7 @@
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
   import Details from "#lib/frame/RowDetails.svelte";
+  import Icon from "#lib/ui/Icon.svelte";
   import { keyParts, ownVisit, readOne } from "./one-query.ts";
   import { queryWho } from "./rows.ts";
   import { sqlParts } from "./sql-parts.ts";
@@ -101,8 +102,9 @@
   const again = createMutation(() => ({
     // Read anew: the person may have lost the right to read it since the panel was opened, and its text with it.
     mutationFn: async ({ read, w }: { read: typeof one; w: string }) =>
-      openMasked(w, (await client.fetchQuery({ ...read, staleTime: 0 })).statement_text),
-    onSuccess: (path: string) => goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: encodePath(path) })),
+      openMasked(w, (await client.fetchQuery({ ...read, staleTime: 0 })).statement_text, () =>
+        goto(resolve("/(app)/w/[ws]/sql/[...file]", { ws, file: "" })),
+      ),
   }));
 </script>
 
@@ -142,6 +144,7 @@
     {#if q.reported}<p class="muted">{m.reported()}</p>{/if}
     {#if q.error}
       <div class="k-error" role="note">
+        <Icon name="err" />
         <h3>{m.queryFailed()}</h3>
         <p>{q.error.message || q.error.error_class}</p>
       </div>

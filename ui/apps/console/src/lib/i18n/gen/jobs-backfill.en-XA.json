@@ -4,7 +4,7 @@
     "one": "[Štárt {count} rüñ ·····]",
     "other": "[Štárt {count} rüñš ······]"
   },
-  "backfillAppends": "[Théšé táškš ádd röwš wîth ÎÑŠÉRT ÎÑTÖ: {tasks}. Å dáý thát álréádý ráñ gétš îtš röwš twîçé. ···································]",
+  "backfillAppends": "[Théšé štépš ádd röwš wîth ÎÑŠÉRT ÎÑTÖ: {tasks}. Å dáý thát álréádý ráñ gétš îtš röwš twîçé. ···································]",
   "backfillAtOnce": "[Rüñš át thé šámé tîmé ·······]",
   "backfillAtOnceRange": "[Éñtér á whölé ñümbér fröm 1 tö {max}. ·············]",
   "backfillBar": "[Rüñš thát áré övér ······]",

@@ -69,7 +69,7 @@ async function sequence(page: Page, method: string, answers: { status?: number; 
 
 test("after a save the list shows the new value (the whole compute branch is read again)", async ({ page }) => {
   let saved = false;
-  const stubs = await open(page, "/w/acme/computes");
+  const stubs = await open(page, "/w/acme/computes?open=etl-m");
   await page.route("**/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes?*", async (route) => {
     if (!saved || new URL(route.request().url()).searchParams.get("usable") === "1") return route.fallback();
     await route.fulfill({
@@ -81,15 +81,19 @@ test("after a save the list shows the new value (the whole compute branch is rea
     saved = true;
     await route.fulfill({ json: { ...ETL, idle_timeout: null, generation: 8 } });
   });
-  const row = page.getByRole("region", { name: "Computes" }).getByRole("row").nth(1);
-  await expect(row.getByRole("cell").nth(4)).toHaveText("after 15 min");
+  const idle = page
+    .getByRole("complementary", { name: "etl-m" })
+    .getByRole("definition")
+    .filter({ hasText: /^(15 minutes|Never)$/ });
+  await expect(idle).toHaveText("15 minutes");
   await page.goto("/w/acme/computes/etl-m/edit");
   await stubs.settled();
   await page.getByRole("radio", { name: /^Never/ }).check();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/computes\/etl-m$/);
   await page.getByRole("main").getByRole("link", { name: "Computes", exact: true }).click();
-  await expect(row.getByRole("cell").nth(4)).toHaveText("Never");
+  await page.getByRole("main").getByRole("button", { name: "etl-m", exact: true }).click();
+  await expect(idle).toHaveText("Never");
 });
 
 test("a 412 from a start between the open and the save is sent again on the new version", async ({ page }) => {
@@ -134,7 +138,6 @@ test("a 412 from a change to a field this person did not touch shows it, and the
     CONFLICT,
     { json: { ...theirs, idle_timeout: null, generation: 10 } },
   ]);
-  await expect(page.getByLabel("Queries at once", { exact: true })).toHaveValue("8");
   await page.getByRole("radio", { name: /^Never/ }).check();
   await page.getByRole("button", { name: "Save" }).click();
   await expect(page.getByRole("alert")).toHaveText(
@@ -146,4 +149,30 @@ test("a 412 from a change to a field this person did not touch shows it, and the
   await expect(page).toHaveURL(/\/w\/acme\/computes\/etl-m$/);
   expect(patches.map((p) => p.headers()["if-match"])).toEqual(['"7"', '"9"']);
   expect(patches[1]?.postDataJSON()).toEqual({ idle_timeout: null });
+});
+
+test("a refusal of a field in the closed section opens it and takes the focus", async ({ page }) => {
+  await open(page, "/w/acme/computes/etl-m/edit", {
+    "PATCH /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/computes/etl-m": {
+      status: 422,
+      json: {
+        error: {
+          code: "KRISHIV_COMPUTE_ENGINE_VERSION_UNAVAILABLE",
+          message: "Version 0.3.9 is not available.",
+          support_id: "req_3",
+        },
+      },
+    },
+  });
+  const section = page.getByRole("heading", { name: "Engine, limits and where it runs" });
+  const version = page.getByLabel("Version", { exact: true });
+  const pin = page.getByRole("radio", { name: "Pin a version" });
+  if (!(await pin.isVisible())) await section.click();
+  await pin.check();
+  await version.fill("0.3.9");
+  await section.click();
+  await expect(version).toBeHidden();
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByText("Version 0.3.9 is not available.")).toBeVisible();
+  await expect(version).toBeFocused();
 });

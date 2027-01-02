@@ -9,7 +9,7 @@ import { DRAFT } from "./tabs.ts";
 import type { QueryValues } from "./query-values.svelte.ts";
 
 /**
- * A new query's text until its first save makes it a file, per workspace, kept across navigation within the
+ * A new query's text until it is saved under a name, per workspace, kept across navigation within the
  * console. Not in browser storage: SQL may hold what storage must not.
  */
 export const drafts: Record<string, string> = {};
@@ -143,7 +143,7 @@ export function startDraft(ws: string, text: string, starter: string, values?: Q
   return other;
 }
 
-/** The text of a new query nobody has typed in yet, which is never saved as a file. */
+/** The text of a new query nobody has typed in yet. */
 export function starterOf(ws: string, starter: string): string {
   const text = started[ws];
   return text !== undefined && drafts[ws] === text ? text : starter;

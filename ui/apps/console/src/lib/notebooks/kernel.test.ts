@@ -134,6 +134,22 @@ describe("KernelConnection", () => {
     expect(s2.frames()).toEqual([{ ticket: "t2" }, "krishiv_replay_request"]);
   });
 
+  it("takes back a message that waits for the socket, and only that one", async () => {
+    const { c, sockets } = setup();
+    c.start();
+    const [a, b] = [message("p", "shell", "execute_request", {}), message("p", "shell", "kernel_info_request", {})];
+    c.send(a);
+    c.send(b);
+    expect(c.unsend(a.header.msg_id)).toBe(true);
+    expect(c.unsend(a.header.msg_id)).toBe(false);
+    const s = sockets[0] as FakeSocket;
+    s.open();
+    await flush();
+    s.receive(reply);
+    expect(s.frames().slice(2)).toEqual(["kernel_info_request"]);
+    expect(c.unsend(b.header.msg_id)).toBe(false);
+  });
+
   it("waits longer after each failed attempt", async () => {
     const { c, sockets } = setup();
     c.start();

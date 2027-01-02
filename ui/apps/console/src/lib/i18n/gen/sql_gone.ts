@@ -7,11 +7,12 @@ import { msg, plural, register } from "../runtime.svelte";
 register("sql_gone", { "en-XA": () => import("./sql_gone.en-XA.json") });
 
 export const expiredTitle = (): string => msg("sql_gone", "expiredTitle", "This result has expired");
-export const expiredBody = (): string => msg("sql_gone", "expiredBody", "A result is kept for an hour after its last page was read. Run the statement again to see it.");
+export const expiredBody = (): string => msg("sql_gone", "expiredBody", "A result is kept for an hour after its last page was read, and only while its compute runs. Run the statement again to see it.");
 export const goneTitle = (): string => msg("sql_gone", "goneTitle", "The compute no longer holds these rows");
 export const goneBody = (): string => msg("sql_gone", "goneBody", "Run the statement again to see its result.");
-export const fileMissingTitle = (): string => msg("sql_gone", "fileMissingTitle", "This file is not in your files");
-export const fileMissingBody = (): string => msg("sql_gone", "fileMissingBody", "It may have been moved or deleted. Start a new query, or find it in Files.");
+export const stoppedBody = (): string => msg("sql_gone", "stoppedBody", "It was stopped, and a stopped compute keeps no results. Run the statement again.");
+export const queryMissingTitle = (): string => msg("sql_gone", "queryMissingTitle", "This query is not there");
+export const queryMissingBody = (): string => msg("sql_gone", "queryMissingBody", "It may have been deleted. Open another one from the list, or start a new query.");
 export const pageGone = (): string => msg("sql_gone", "pageGone", "The compute no longer holds the next rows. Run the statement again to read them.");
 export const pageFailed = (): string => msg("sql_gone", "pageFailed", "The next rows could not be read.");
 export const stateCancelled = (): string => msg("sql_gone", "stateCancelled", "Cancelled");

@@ -18,14 +18,6 @@ type Page<T> = { items: T[]; next_page_token?: string | null };
 const next = <T>(last: Page<T>) => last.next_page_token ?? undefined;
 const paged = (page_token: string | undefined) => ({ page_size: "100", page_token });
 
-export const connectionsQuery = (ws: string) => ({
-  queryKey: keys.connections(ws),
-  initialPageParam: undefined as string | undefined,
-  getNextPageParam: next<Connection>,
-  queryFn: async ({ pageParam }: { pageParam: string | undefined }) =>
-    body(await api.GET("/api/v1/w/{ws}/connections", { params: { path: { ws }, query: paged(pageParam) } })),
-});
-
 export const connectionQuery = (ws: string, con: string) => ({
   queryKey: keys.connection(ws, con),
   queryFn: async () => body(await api.GET("/api/v1/w/{ws}/connections/{con}", { params: { path: { ws, con } } })),

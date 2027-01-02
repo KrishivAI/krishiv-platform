@@ -17,6 +17,7 @@ describe("the pages of the settings", () => {
     expect(new Set(all).size).toBe(all.length);
     expect(all).toContain("/w/acme/settings/general");
     expect(all).not.toContain("/org/workspaces");
+    expect(all).toContain("/org/mail");
   });
   it("are the workspace's own for who administers only that", () => {
     const pages = of(false, false);
@@ -52,6 +53,11 @@ describe("the pages of the settings", () => {
   });
   it("open the organization's audit log for an administrator who may not see the workspace's", () => {
     expect(paths(of(true, true, ["home"]).running)).toEqual(["/org/audit", "/org/system"]);
+  });
+  it("have the feature flags only where the server has one, for who administers the organization", () => {
+    const has = (org: boolean, flags?: boolean) =>
+      paths(settingsPages({ ws: "acme", ids: ALL, org, several: false, flags }).more).includes("/org/flags");
+    expect([has(true, true), has(true, false), has(true), has(false, true)]).toEqual([true, false, false, false]);
   });
   it("are the organization's only where there is no workspace", () => {
     const pages = settingsPages({ ws: undefined, ids: undefined, org: true, several: false });
