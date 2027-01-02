@@ -763,20 +763,6 @@ async fn starting(w: &World) -> TestResult {
     Ok(())
 }
 
-/// Waits until the one submit of the row is on its way, then makes the row `running` as another process's follow does.
-async fn taken_on(w: &World, id: &str) -> TestResult {
-    w.submits(1).await?;
-    let member = w.stored(id).await?.1.ok_or("the row names no member")?;
-    let owner = Owner {
-        org_id: w.key.org_id,
-        workspace_id: w.key.workspace_id,
-        principal: w.principal,
-    };
-    let (id, at) = (id.parse::<StatementId>()?.as_uuid(), w.clock.now());
-    assert!(statements::submitted(&w.db.store, &owner, id, member, Some("h1"), at).await?);
-    Ok(())
-}
-
 async fn member(w: &World, state: &str) -> Result<Uuid, Box<dyn Error>> {
     member_at(w, state, "127.0.0.1:15003").await
 }
@@ -1792,7 +1778,8 @@ async fn a_repeat_waits_for_the_answer_of_the_first_submit() -> TestResult {
     {
         let mut script = w.engine.script();
         script.hold_first = Some(hold.clone());
-        script.progress = Some(Progress::Running);
+        // It has not reached the engine yet.
+        script.progress = Some(Progress::Unknown);
     }
     let id = w.run_sent_with(Some(("x-test-token", first))).await?;
     *held(&w.access.rests.only) = Some(repeat);
@@ -3059,8 +3046,7 @@ async fn a_repeats_reattach_is_never_cancelled_by_the_first_submit() -> TestResu
     assert_eq!(id_of(&again)?, id);
     serving(&w).await?;
 
-    // The repeat waits; another process that follows the row makes it `running`; then the first answers.
-    taken_on(&w, &id).await?;
+    // The repeat sends nothing; its reattach makes the row `running`; then the first answers.
     w.state_until(&id, |b| b["state"] == "running").await?;
     assert!(
         Arc::strong_count(&w.engine) > w.engine_refs,
@@ -3100,8 +3086,7 @@ async fn a_late_acceptance_never_releases_a_succeeded_rows_results() -> TestResu
     assert_eq!(id_of(&again)?, id);
     serving(&w).await?;
 
-    // Another process that follows the row makes it `running` and a read settles it; then the submit answers.
-    taken_on(&w, &id).await?;
+    // The repeat follows the operation to its end; then the submit answers.
     w.state_until(&id, |b| b["state"] == "succeeded").await?;
     assert!(
         Arc::strong_count(&w.engine) > w.engine_refs,

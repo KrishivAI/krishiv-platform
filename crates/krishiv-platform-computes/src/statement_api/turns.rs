@@ -5,7 +5,8 @@
 //!
 //! A repeat of an `Idempotency-Key` has a task of its own, in case the first one is gone, and its request may rest on
 //! another token or session than the first. The task that holds the row's [`Turn`] decides whether the row goes on, and
-//! holds it until the row says what came of its submit; the others wait for it and then find what it left. The first
+//! holds it until the row says what came of its submit; the others wait for it, follow a statement
+//! that is on its way, and then find what it left. The first
 //! request takes the turn before its row can be seen, so no repeat is ever before it. The turns are this process's, and
 //! one process serves an installation: a row whose process ended is taken on by its next repeat.
 

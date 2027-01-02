@@ -564,6 +564,28 @@ impl Task {
         }
     }
 
+    /// The turn, once the tasks before have given it up. A submit has no time limit, so meanwhile a row that names its
+    /// member is followed there: an answer that got lost does not leave it `pending`. That sends and decides nothing.
+    /// `None`: the row is not `pending` any more.
+    async fn wait_for_turn(&self) -> Option<Turn> {
+        let api = &self.api;
+        let mut turn = std::pin::pin!(api.turns.wait(self.row.id));
+        loop {
+            if let Ok(turn) = tokio::time::timeout(api.start_poll, &mut turn).await {
+                return Some(turn);
+            }
+            match statements::get(&api.store, &self.owner, self.row.id).await {
+                Ok(Some(row)) if row.state == StatementState::Pending => {
+                    if let Some(member) = row.member_id {
+                        reattach(api, &self.owner, &row, member, Sent::Maybe).await;
+                    }
+                }
+                Ok(_) => return None,
+                Err(_) => {}
+            }
+        }
+    }
+
     /// The row as the task before this one left it, asked until the store answers or `edge` passes. `None`: nothing is
     /// left to submit.
     async fn left(&self, edge: Timestamp) -> Option<Statement> {
@@ -584,7 +606,10 @@ impl Task {
             return;
         };
         if self.turn.is_none() {
-            self.turn = Some(self.api.turns.wait(self.row.id).await);
+            let Some(turn) = self.wait_for_turn().await else {
+                return;
+            };
+            self.turn = Some(turn);
             let Some(row) = self.left(edge).await else {
                 return;
             };

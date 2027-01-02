@@ -256,7 +256,7 @@ pub async fn find(conn: &mut PgConnection, text: &str) -> Result<Option<Live>, C
 ///
 /// # Errors
 /// The database.
-pub(crate) async fn held(
+pub async fn held(
     conn: &mut PgConnection,
     org_id: Uuid,
     principal_id: Uuid,
@@ -273,32 +273,6 @@ pub(crate) async fn held(
     .fetch_optional(conn)
     .await?;
     Ok(found.is_some())
-}
-
-/// Whether the session `id` of the person still serves: it is there, not past its end and not idle too long, as [`find`]
-/// asks of a request. It is only read: work that outlives its request does not keep a session alive.
-///
-/// # Errors
-/// The database.
-pub async fn is_live(
-    conn: &mut PgConnection,
-    org_id: Uuid,
-    principal_id: Uuid,
-    id: SessionId,
-) -> Result<bool, sqlx::Error> {
-    sqlx::query_scalar(concat!(
-        "SELECT EXISTS (SELECT 1 FROM sessions WHERE org_id = $1 AND principal_id = $2 AND id = $3 \
-           AND expires_at > clock_timestamp() \
-           AND last_seen_at > clock_timestamp() - make_interval(mins => coalesce(",
-        crate::common::org_setting_text!("session.idle_minutes"),
-        "::int, $4)))",
-    ))
-    .bind(org_id)
-    .bind(principal_id)
-    .bind(id.as_uuid())
-    .bind(IDLE_MINUTES)
-    .fetch_one(conn)
-    .await
 }
 
 /// Where a page of [`list`] starts: after the session opened at `created_at` (RFC 3339 with microseconds, as

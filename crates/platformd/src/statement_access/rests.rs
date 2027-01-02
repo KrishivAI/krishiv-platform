@@ -153,13 +153,14 @@ async fn token_lives(tx: &mut TenantTx, owner: &Owner, token: TokenId) -> Result
     .await?)
 }
 
-/// Whether the browser session still serves its person. A sign-out and a revoke delete it.
+/// Whether the browser session of the person is there and not past its end: a sign-out and a revoke delete it. How long
+/// it was idle does not count: who waits for a compute has not left.
 async fn session_lives(
     tx: &mut TenantTx,
     owner: &Owner,
     session: SessionId,
 ) -> Result<bool, StoreError> {
-    Ok(session::is_live(tx, owner.org_id, owner.principal, session).await?)
+    Ok(session::held(tx, owner.org_id, owner.principal, session).await?)
 }
 
 /// The workspace's agent settings, whether agents may come in and which data tools they have, while the call's token
@@ -409,38 +410,29 @@ mod tests {
     #[tokio::test]
     async fn a_browser_session_that_ended_refuses() -> TestResult {
         let w = World::new().await?;
-        let ids: [Uuid; 4] = std::array::from_fn(|_| Uuid::now_v7());
-        let [live, past, idle, none] = ids;
+        let (live, past, none) = (Uuid::now_v7(), Uuid::now_v7(), Uuid::now_v7());
         let session = |id: Uuid| RestsOn {
             session: Some(CallerSession(id)),
             ..RestsOn::default()
         };
-        for id in [live, past, idle] {
+        for id in [live, past] {
             w.exec(
                 "INSERT INTO sessions (org_id, id, hash, principal_id, created_at, last_seen_at, expires_at) \
-                 SELECT $1, $3, uuid_send($3), $4, now() - interval '1 day', now() - interval '20 minutes', \
+                 SELECT $1, $3, uuid_send($3), $4, now() - interval '1 day', now() - interval '13 hours', \
                         now() + interval '1 hour' WHERE $2 <> $3",
                 &[id, w.owner.principal],
             )
             .await?;
             w.holds(&session(id)).await?;
         }
-        for (sql, id) in [
-            (
-                "UPDATE sessions SET expires_at = now() - interval '1 second' \
-                 WHERE org_id = $1 AND id = $3 AND $2 <> $3",
-                past,
-            ),
-            (
-                "UPDATE sessions SET last_seen_at = now() - interval '13 hours' \
-                 WHERE org_id = $1 AND id = $3 AND $2 <> $3",
-                idle,
-            ),
-        ] {
-            w.exec(sql, &[id]).await?;
-        }
+        w.exec(
+            "UPDATE sessions SET expires_at = now() - interval '1 second' \
+             WHERE org_id = $1 AND id = $3 AND $2 <> $3",
+            &[past],
+        )
+        .await?;
         let gone = ErrorCode::Unauthenticated;
-        for id in [past, idle, none] {
+        for id in [past, none] {
             w.refused_as(&session(id), gone, "compute", SESSION_ENDED)
                 .await?;
         }
@@ -454,31 +446,6 @@ mod tests {
             .still_rests(&stranger, w.compute, &session(live), RefusalRecord::Caller)
             .await?;
         assert_eq!(asked.map(|refused| refused.answer.code()), Some(gone));
-        // Asking did not count as a use of it.
-        let mut admin = w.db.connect_admin().await?;
-        let untouched: bool = sqlx::query_scalar(
-            "SELECT last_seen_at < now() - interval '19 minutes' FROM sessions WHERE id = $1",
-        )
-        .bind(live)
-        .fetch_one(&mut admin)
-        .await?;
-        assert!(untouched);
-
-        // The organization's own limit counts.
-        w.exec(
-            "INSERT INTO org_settings (org_id, key, value, set_by) \
-             SELECT $1, 'session.idle_minutes', '15', $3 WHERE $2 <> $3",
-            &[w.owner.principal],
-        )
-        .await?;
-        w.refused_as(&session(live), gone, "compute", SESSION_ENDED)
-            .await?;
-        w.exec(
-            "DELETE FROM org_settings WHERE org_id = $1 AND $2 <> $1",
-            &[],
-        )
-        .await?;
-        w.holds(&session(live)).await?;
         w.exec(
             "DELETE FROM sessions WHERE org_id = $1 AND id = $3 AND $2 <> $3",
             &[live],
