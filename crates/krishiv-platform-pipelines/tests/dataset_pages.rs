@@ -157,6 +157,36 @@ async fn a_deployed_dataset_tells_its_state_and_its_pipeline() -> Fallible<()> {
 }
 
 #[tokio::test]
+async fn a_pipeline_that_takes_no_run_offers_none_to_who_may_change_it() -> Fallible<()> {
+    let case = Case::new().await?;
+    case.deployed().await?;
+    in_the_catalog(&case).await?;
+    for (change, may_run) in [
+        ("mode = 'continuous'", false),
+        ("mode = 'triggered'", true),
+        ("deleted_at = now()", false),
+    ] {
+        let mut tx = case
+            .db
+            .store
+            .workspace(case.place.org, case.place.ws)
+            .await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE pipelines SET {change}"
+        )))
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let state = get(&case, "state").await?;
+        assert_eq!(state.body["pipeline"]["may_run"], may_run, "{change}");
+        let list = listed(&case, "").await?;
+        let item = &list.body["items"][0];
+        assert_eq!(item["pipeline"]["may_run"], may_run, "{change}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn the_state_needs_a_right_on_the_table_and_names_the_pipeline_only_to_its_readers()
 -> Fallible<()> {
     let case = Case::new().await?;

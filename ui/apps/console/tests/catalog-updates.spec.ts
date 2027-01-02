@@ -160,6 +160,44 @@ test.describe("the updates of a materialized view", () => {
     }
     await expect(older).toHaveCount(0);
   });
+
+  test("older updates still come when the state changes while they are read", async ({ page }) => {
+    let again = false;
+    let release = () => {};
+    const held = new Promise<void>((done) => (release = done));
+    const asked: (string | null)[] = [];
+    await open(page, DATASET_PATH, {
+      ...DATASET_PAGE,
+      [STATE_API]: { json: () => ({ ...STATE, seen_at: `2026-11-28T17:${again ? "20" : "10"}:00Z` }) },
+      [UPDATES_API]: {
+        json: (query: URLSearchParams) => {
+          const token = query.get("page_token");
+          asked.push(token);
+          return token === null ? { items: UPDATES.slice(0, 2), next_page_token: "next" } : { items: UPDATES.slice(2) };
+        },
+      },
+    });
+    await expect(rows(page)).toHaveCount(2);
+    await page.route(/\/refreshes\?.*page_token=next/, async (route) => {
+      await held;
+      await route.fallback();
+    });
+    const reading = page.waitForRequest(/page_token=next/);
+    await part(page).getByRole("button", { name: "Show older updates" }).click();
+    await reading;
+    again = true;
+    const told = page.waitForResponse((r) => r.url().endsWith("orders_by_day/state"));
+    await page.clock.runFor(61_000);
+    await told;
+    await page.clock.runFor(100);
+    // Nothing takes the place of the page that is being read.
+    expect(asked).toEqual([null]);
+    release();
+    await expect(rows(page)).toHaveCount(4);
+    // Then all of them are read again, for what the state told.
+    await expect.poll(() => asked).toEqual([null, "next", null, "next"]);
+    await expect(rows(page)).toHaveCount(4);
+  });
 });
 
 const tab = (page: Page) => page.getByRole("link", { name: "Updates", exact: true });

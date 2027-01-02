@@ -173,6 +173,7 @@ struct Listed {
     pipeline_id: Uuid,
     pipeline_name: String,
     owner_principal: Uuid,
+    takes_runs: bool,
 }
 
 /// What one run did with the dataset.
@@ -315,7 +316,9 @@ impl Pipelines {
         }
         let pipeline = by_id(&mut tx, found.pipeline_id).await?;
         let sees = self.may(caller, "read", ws, pipeline.owner).await?;
-        let may_run = sees && self.may(caller, "write", ws, pipeline.owner).await?;
+        let may_run = sees
+            && self.may(caller, "write", ws, pipeline.owner).await?
+            && takes_runs(&mut tx, pipeline.id).await?;
         let mut facts = stand(&mut tx, &[found.id]).await?;
         let blocks = self.blocks(&mut tx, caller, found.id).await?;
         tx.rollback().await.map_err(store_error)?;
@@ -399,7 +402,7 @@ impl Pipelines {
         };
         let mut rows: Vec<Listed> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT * FROM (SELECT d.id, d.table_id, {FULL_NAME} AS full_name, d.pipeline_id, \
-             p.name AS pipeline_name, p.owner_principal {NAMED} AND ($1::text IS NULL OR d.kind = $1)) l \
+             p.name AS pipeline_name, p.owner_principal, {TAKES_RUNS} AS takes_runs {NAMED} AND ($1::text IS NULL OR d.kind = $1)) l \
              WHERE ($2::text IS NULL OR strpos(lower(full_name), lower($2)) > 0) \
              AND ($3::text IS NULL OR (full_name COLLATE \"C\", id) > ($3 COLLATE \"C\", $4::uuid)) \
              ORDER BY full_name COLLATE \"C\", id LIMIT $5"
@@ -476,7 +479,7 @@ impl Pipelines {
                         id: PipelineId::from_uuid(row.pipeline_id).to_string(),
                         name: row.pipeline_name,
                         dataset,
-                        may_run: own || writes_all,
+                        may_run: row.takes_runs && (own || writes_all),
                     }),
                     usage: manages.then(|| used.remove(&row.id).unwrap_or_default()),
                     full_name: row.full_name,
@@ -682,6 +685,19 @@ impl Pipelines {
 
 /// The name of a dataset's table, `catalog.schema.name`, over [`NAMED`].
 const FULL_NAME: &str = "c.name || '.' || s.name || '.' || o.name";
+
+/// Whether the pipeline `p` takes a run: a continuous one and one in the trash refuse it.
+const TAKES_RUNS: &str = "(p.mode <> 'continuous' AND p.deleted_at IS NULL)";
+
+async fn takes_runs(tx: &mut TenantTx, pipeline: Uuid) -> Result<bool, ApiError> {
+    sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT {TAKES_RUNS} FROM pipelines p WHERE p.id = $1"
+    )))
+    .bind(pipeline)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)
+}
 
 /// The datasets that fill a table of the catalog now.
 const NAMED: &str = "FROM pipeline_datasets d JOIN pipelines p ON p.org_id = d.org_id \

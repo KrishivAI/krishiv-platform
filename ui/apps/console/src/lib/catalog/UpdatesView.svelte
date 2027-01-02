@@ -4,7 +4,6 @@
      last updates with how and why each was done. An answer that could not be read again is not shown as the state of
      now. Its own chunk. -->
 <script lang="ts">
-  import { untrack } from "svelte";
   import { createInfiniteQuery, createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import { resolve } from "$app/paths";
   import { ago } from "#lib/ago.ts";
@@ -71,11 +70,37 @@
   // The end of an update comes with the state, when the list is no longer read again. One that failed again between
   // two answers changes only when it was seen.
   let seen: string | undefined;
+  let stale = $state(false);
   $effect(() => {
     const at = s && `${s.refreshing} ${s.last_refresh_at} ${s.state} ${s.seen_at}`;
-    if (seen !== undefined && at !== undefined && at !== seen) untrack(() => void list.refetch());
+    if (seen !== undefined && at !== undefined && at !== seen) stale = true;
     seen = at ?? seen;
   });
+  // After what is being read, never in its place: that would throw away the page "Show older updates" asked for.
+  $effect(() => {
+    if (!stale || list.isFetching) return;
+    stale = false;
+    void list.refetch({ cancelRefetch: false });
+  });
+  const older = {
+    get error() {
+      return list.error;
+    },
+    get hasNextPage() {
+      return list.hasNextPage;
+    },
+    get isFetchingNextPage() {
+      return list.isFetchingNextPage;
+    },
+    get isFetchNextPageError() {
+      return list.isFetchNextPageError;
+    },
+    fetchNextPage() {
+      // The next page takes the place of a read of them all, which is then still to be done.
+      if (list.isFetching) stale = true;
+      return list.fetchNextPage();
+    },
+  };
 
   const key = retryKey();
   const update = createMutation(() => ({
@@ -236,7 +261,7 @@
             </ListRow>
           {/each}
         </ul>
-        <More {list} label={m.older()} />
+        <More list={older} label={m.older()} />
       {/if}
     </div>
   {/if}
