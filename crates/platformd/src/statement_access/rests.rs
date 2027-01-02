@@ -11,6 +11,7 @@ use krishiv_platform_computes::statement_api::{AgentCall, RefusalRecord, Refused
 use krishiv_platform_computes::statements::Owner;
 use krishiv_platform_mcp::DataTools;
 use krishiv_platform_mcp::errors::{TOKEN_NOT_LIVE, invalid_argument, tool_disabled};
+use krishiv_platform_store::records::denials::HIDDEN_REASON;
 use krishiv_platform_store::{StoreError, TenantTx};
 use krishiv_platform_types::{ApiError, ErrorCode, PlatformId, TokenId, VolumeId, WorkspaceId};
 use uuid::Uuid;
@@ -46,8 +47,7 @@ impl DecisionStatements {
             Some(volume) if !self.reads(owner, volume).await? => {
                 let compute = compute_id;
                 let source = Refused::Source { volume, compute };
-                let reason = ErrorCode::PermissionDenied.as_str();
-                Some((reason, source, ApiError::not_found()))
+                Some((HIDDEN_REASON, source, ApiError::not_found()))
             }
             _ => None,
         };
@@ -499,8 +499,7 @@ mod tests {
             &[],
         )
         .await?;
-        let denied = ErrorCode::PermissionDenied.as_str();
-        w.refused_as(&rests, ErrorCode::NotFound, "volume", denied)
+        w.refused_as(&rests, ErrorCode::NotFound, "volume", HIDDEN_REASON)
             .await
     }
 

@@ -1194,11 +1194,15 @@ async fn an_agents_call_that_ended_while_the_compute_started_did_not_run() -> Te
 #[tokio::test]
 async fn a_refusal_that_no_client_received_is_recorded_as_it_was_decided() -> TestResult {
     let chain = json!([{"missing": "RUN"}]);
-    for (label, sent) in [("mcp26", false), ("mcp29", true)] {
+    let denied = RunDecision::Denied {
+        chain: chain.clone(),
+    };
+    for (label, sent, decision, reason, chain) in [
+        ("mcp26", false, denied, "permission_denied", Some(chain)),
+        ("mcp29", true, RunDecision::Hidden, "hidden_object", None),
+    ] {
         let w = World::serving(label, Vec::new()).await?;
-        w.access.now(RunDecision::Denied {
-            chain: chain.clone(),
-        });
+        w.access.now(decision);
         *held(&w.access.slow) = Duration::from_millis(500);
         let asked = async {
             while held(&w.access.asked).is_empty() {
@@ -1232,11 +1236,7 @@ async fn a_refusal_that_no_client_received_is_recorded_as_it_was_decided() -> Te
             ("failed", Some(RUN_REFUSED), None),
             "{label}"
         );
-        assert_eq!(
-            *held(&w.access.recorded),
-            [("permission_denied", Some(chain.clone()))],
-            "{label}"
-        );
+        assert_eq!(*held(&w.access.recorded), [(reason, chain)], "{label}");
         assert_eq!(*held(&w.access.asked), [RefusalRecord::Caller], "{label}");
         let script = w.engine.script();
         assert!(script.submitted.is_empty() && script.queried.is_empty());

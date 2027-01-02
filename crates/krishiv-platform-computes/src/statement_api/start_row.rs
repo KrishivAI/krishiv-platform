@@ -5,6 +5,7 @@
 //! themselves: the MCP statement's and the table load's; a refused start ends the row, which nothing was submitted for.
 //! And its owner's rights once the member serves ([`renew`]), by every runner that waited.
 
+use krishiv_platform_store::records::denials::HIDDEN_REASON;
 use krishiv_platform_store::{StoreError, rights_session};
 use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
@@ -115,7 +116,7 @@ async fn allowed_now(
         RunDecision::Hidden => {
             return Ok(AllowedNow::Refused(RefusedAgain {
                 answer: ApiError::not_found(),
-                reason: ErrorCode::PermissionDenied.as_str(),
+                reason: HIDDEN_REASON,
                 chain: None,
             }));
         }
