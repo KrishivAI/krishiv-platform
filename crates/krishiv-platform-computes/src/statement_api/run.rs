@@ -22,7 +22,9 @@ use uuid::Uuid;
 use super::engine::{ActAs, CANCEL_CALL, SUBMIT_CALL, Submission, Submitted, Target};
 use super::load::LoadPlace;
 use super::params;
-use super::read::{PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release};
+use super::read::{
+    Followed, PROGRESS_SLACK, Sent, console_row, follow, reattach, refusal_text, release,
+};
 use super::start_row::{NotRenewed, renew};
 use super::turns::Turn;
 use super::{
@@ -599,6 +601,29 @@ impl Task {
         }
     }
 
+    /// Follows a row that the task before this one submitted without an answer: what the engine has of it was allowed
+    /// then. `true` when nothing was submitted, or when it may go again, which then rests on this request: a read that
+    /// the engine says it does not know. Without that answer the engine is asked again, until `edge` leaves the row to
+    /// the housekeeping.
+    async fn follow_first(&mut self, edge: Timestamp) -> bool {
+        while let Some(member) = self.row.member_id {
+            let found = reattach(&self.api, &self.owner, &self.row, member, Sent::Maybe).await;
+            let Some(row) = self.left(edge).await else {
+                return false;
+            };
+            self.row = row;
+            if found == Followed::NotThere {
+                // One that may have written is never sent again.
+                return self.row.mode != SessionMode::Write;
+            }
+            if self.api.clock.now() >= edge {
+                return false;
+            }
+            tokio::time::sleep(self.api.start_poll).await;
+        }
+        true
+    }
+
     /// Waits for a serving member and submits to it; past the edge, or when the start is off, the row ends
     /// with the [`NotRun`] class of why (only while it names no member: a member recorded elsewhere is that caller's).
     async fn drive(mut self) {
@@ -614,14 +639,8 @@ impl Task {
                 return;
             };
             self.row = row;
-            if let Some(member) = self.row.member_id {
-                // It was submitted, and the answer did not come: what the engine has of it was allowed then. Only one
-                // that it does not know may go again, and that rests on this request.
-                reattach(&self.api, &self.owner, &self.row, member, Sent::Maybe).await;
-                let Some(row) = self.left(edge).await else {
-                    return;
-                };
-                self.row = row;
+            if !self.follow_first(edge).await {
+                return;
             }
         }
         loop {
