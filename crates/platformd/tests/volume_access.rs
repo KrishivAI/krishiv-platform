@@ -517,7 +517,8 @@ async fn a_volume_under_a_foreign_catalog_takes_the_foreign_catalogs_grants() ->
     let w = world().await?;
     w.exec(
         Some(w.ws),
-        "UPDATE catalogs SET kind = 'foreign', connection_id = gen_random_uuid() WHERE id = $1",
+        "UPDATE catalogs SET kind = 'foreign', connection_id = gen_random_uuid(), \
+         options = '{\"database\": \"db\"}'::jsonb WHERE id = $1",
         &[w.catalog],
     )
     .await?;

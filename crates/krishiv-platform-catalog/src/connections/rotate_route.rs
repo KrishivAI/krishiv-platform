@@ -32,7 +32,7 @@ use super::binding::BindingKind;
 use super::object::object_in;
 use super::rotation::{self, NewValue, SealingKey};
 use super::routes::{Asked, MANAGER, changed, connection_of, manifest_of, object};
-use super::tasks::{self, NewTask, ROTATE, SECRET_UNAVAILABLE};
+use super::tasks::{self, Kind, NewTask, ROTATE, SECRET_UNAVAILABLE};
 use super::test_route::{PER_MINUTE, TESTED, WAITING, too_many};
 use super::{Connections, Right, RightsView, db_failed, field, internal, store_failed};
 use crate::api::secrets::{SECRET_TOO_LARGE, VALUE_MAX_BYTES};
@@ -257,8 +257,10 @@ impl Connections {
                 "A rotation of the connection's secret has not ended yet.",
             )));
         }
-        tasks::count_alone(tx, tenant).await.map_err(failed)?;
-        let full = tasks::full_queue(tx, tenant, id, WAITING)
+        tasks::count_alone(tx, tenant, Kind::TEST)
+            .await
+            .map_err(failed)?;
+        let full = tasks::full_queue(tx, tenant, id, Kind::TEST, WAITING)
             .await
             .map_err(failed)?;
         if let Some(seconds) = full {
@@ -267,7 +269,7 @@ impl Connections {
                 "Two tests of this connection are waiting already.",
             )));
         }
-        let full = tasks::full_minute(tx, tenant, PER_MINUTE)
+        let full = tasks::full_minute(tx, tenant, Kind::TEST, PER_MINUTE)
             .await
             .map_err(failed)?;
         if let Some(seconds) = full {
@@ -298,7 +300,8 @@ impl Connections {
         .await
         .map_err(HttpError)?;
         let task = NewTask {
-            operation: made.id.as_uuid(),
+            kind: Kind::Test,
+            id: made.id.as_uuid(),
             connection: id,
             connection_version: row.version,
             options: &manifest.answered(&row.options, true),

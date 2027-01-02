@@ -5463,10 +5463,12 @@ export interface components {
       warnings: string[];
       identity_by_address?: boolean;
     };
-    /** @description Sessions one compute holds on the database now. */
+    /** @description Sessions held on the database now, by a compute or by Krishiv itself. */
     ConnectionSession: {
-      /** @description The compute's name. */
-      compute: string;
+      id: string;
+      /** @description The compute's name; null for a session of Krishiv itself. */
+      compute?: string | null;
+      /** @description check or listing; open value. */
       kind: string;
       slots: number;
       granted_at: string;
@@ -5501,6 +5503,8 @@ export interface components {
     };
     /** @description A table of a registered database, as the database lists it now. */
     ForeignTable: {
+      /** @description Its name: an external table has no other id. */
+      id: string;
       name: string;
       /** @description table or view; open value. */
       kind: string;
@@ -5512,9 +5516,13 @@ export interface components {
     ForeignTableList: {
       items: components["schemas"]["ForeignTable"][];
       next_page_token?: string | null;
+      /** @description The database has more tables than one listing holds. */
+      truncated?: boolean;
     };
     /** @description One table with its columns. No column value and no value statistic is in it. */
     ForeignTableDetail: {
+      /** @description Its name: an external table has no other id. */
+      id: string;
       name: string;
       /** @description table or view; open value. */
       kind: string;
@@ -5522,8 +5530,17 @@ export interface components {
       /** @description The database's own estimate. */
       estimated_rows?: number | null;
       has_primary_key?: boolean;
-      last_analyzed_at?: string | null;
-      columns: components["schemas"]["CatalogColumn"][];
+      /** @description Absent for a caller without READ on the table. */
+      columns?: components["schemas"]["ForeignColumn"][];
+    };
+    ForeignColumn: {
+      name: string;
+      /** @description As the database writes it. */
+      type: string;
+      nullable: boolean;
+      comment?: string | null;
+      /** @description Its place in the primary key, from 1. */
+      key_position?: number | null;
     };
     ObjectPatch: {
       /** @description null clears it. */

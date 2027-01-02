@@ -35,7 +35,7 @@ use super::routes::{
     Asked, ConnectionOptions, USER, allowed, changed, connection_of, manifest_of, object,
     put_secrets, reads_all, secrets,
 };
-use super::tasks::{self, NewTask, TEST};
+use super::tasks::{self, Kind, NewTask, TEST};
 use super::{Connections, Need, Right, db_failed, field, internal, store};
 
 /// The kind of connection that has a test.
@@ -230,8 +230,10 @@ impl Connections {
                 "The connection's secret is gone. Give the connection another one.",
             ));
         };
-        tasks::count_alone(tx, tenant).await.map_err(db_failed)?;
-        if let Some(seconds) = tasks::full_queue(tx, tenant, id, WAITING)
+        tasks::count_alone(tx, tenant, Kind::TEST)
+            .await
+            .map_err(db_failed)?;
+        if let Some(seconds) = tasks::full_queue(tx, tenant, id, Kind::TEST, WAITING)
             .await
             .map_err(db_failed)?
         {
@@ -240,7 +242,7 @@ impl Connections {
                 "Two tests of this connection are waiting already.",
             ));
         }
-        if let Some(seconds) = tasks::full_minute(tx, tenant, PER_MINUTE)
+        if let Some(seconds) = tasks::full_minute(tx, tenant, Kind::TEST, PER_MINUTE)
             .await
             .map_err(db_failed)?
         {
@@ -259,7 +261,8 @@ impl Connections {
         )
         .await?;
         let task = NewTask {
-            operation: made.id.as_uuid(),
+            kind: Kind::Test,
+            id: made.id.as_uuid(),
             connection: id,
             connection_version: row.version,
             options: &manifest.answered(&new.options, true),
