@@ -26,8 +26,9 @@
 //! in an exchange has a name the sweep removes**: it is unlinked only when it is known to be the named object or
 //! this copy's own untouched file, and else stays under its kept name, which `list` shows (once it is
 //! [`KEPT_HIDDEN_FOR`] old) and `read` reads. So a wrong guess leaves a file behind and loses nothing. Still
-//! open: a write through a descriptor opened before an exchange, or through a memory map, made after the last
-//! look at the file.
+//! open: a write through a descriptor opened before an exchange or a removal, made after the last look at the file;
+//! and through a shared writable memory map any such write from the exchange or the removal on, because it may
+//! change neither mtime nor ctime, so no look can see it.
 //! A crash between the create and the unlink of a temporary file still leaves one, which `list` hides from orphan
 //! removal, so housekeeping calls [`FolderBackend::sweep_temp`] to remove those older than [`TEMP_MAX_AGE`]
 //! (ST-T4 part 1).
@@ -425,15 +426,23 @@ fn hidden(name: &str) -> bool {
     if name.starts_with(TEMP_PREFIX) {
         return true;
     }
-    let Some(made) = name
-        .strip_prefix(KEPT_PREFIX)
-        .and_then(|rest| rest.split('-').nth(1))
-        .and_then(|nanos| nanos.parse::<i128>().ok())
-    else {
+    let Some(made) = name.strip_prefix(KEPT_PREFIX).and_then(made_at) else {
         return false;
     };
     let age = jiff::Timestamp::now().as_nanosecond().saturating_sub(made);
-    age < i128::try_from(KEPT_HIDDEN_FOR.as_nanos()).unwrap_or(i128::MAX)
+    let limit = i128::try_from(KEPT_HIDDEN_FOR.as_nanos()).unwrap_or(i128::MAX);
+    // A time further ahead than that is not one this store's clock gave.
+    age < limit && age > -limit
+}
+
+/// The time in the rest of a name as [`unique`] writes it, `<pid>-<nanoseconds>-<count>`, all digits.
+fn made_at(rest: &str) -> Option<i128> {
+    let parts: Vec<&str> = rest.split('-').collect();
+    let digits = |p: &&str| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit());
+    match parts.as_slice() {
+        [_, nanos, _] if parts.iter().all(digits) => nanos.parse().ok(),
+        _ => None,
+    }
 }
 
 /// Says where an object that was not removed is now.
@@ -801,9 +810,13 @@ fn digest_of(dir: &OwnedFd, name: &str) -> std::io::Result<[u8; 32]> {
     hash_into(&mut open_to_read(dir, name)?, std::io::sink()).map(|h| h.digest)
 }
 
-/// The SHA-256 of the regular file `name`, when it did not change while it was read; `None` when it did, or is not
-/// a regular file. Size, mtime and ctime are compared before and after the read (ctime cannot be set back). The
-/// read starts once the file system's clock has left the file's ctime, so that a later write shows in it.
+/// How often [`steady_digest`] reads a file that changes while it is read.
+const STEADY_TRIES: usize = 3;
+
+/// The SHA-256 of the regular file `name`, from a read during which it did not change; `None` when it changed during
+/// each of [`STEADY_TRIES`] reads, or is not a regular file. Size, mtime and ctime are compared before and after a
+/// read (ctime cannot be set back). A read starts once the file system's clock has left the file's ctime, so that a
+/// later write shows in it. A `chmod` changes the ctime alone, and the next read then succeeds.
 fn steady_digest(dir: &OwnedFd, name: &str) -> std::io::Result<Option<[u8; 32]>> {
     let mut file = open_to_read(dir, name)?;
     let look = |file: &File| -> std::io::Result<_> {
@@ -815,16 +828,22 @@ fn steady_digest(dir: &OwnedFd, name: &str) -> std::io::Result<Option<[u8; 32]>>
             (m.ctime(), m.ctime_nsec()),
         ))
     };
-    let first = look(&file)?;
-    if !first.0 {
-        return Ok(None);
+    for _ in 0..STEADY_TRIES {
+        let first = look(&file)?;
+        if !first.0 {
+            return Ok(None);
+        }
+        wait_past(first.3);
+        // Looked at again: a write during the wait shows here.
+        let before = look(&file)?;
+        file.rewind()?;
+        let digest = hash_into(&mut file, std::io::sink())?.digest;
+        stop::at(stop::Point::Hashed);
+        if before == first && look(&file)? == before {
+            return Ok(Some(digest));
+        }
     }
-    wait_past(first.3);
-    // Looked at again: a write during the wait shows here.
-    let before = look(&file)?;
-    let digest = hash_into(&mut file, std::io::sink())?.digest;
-    stop::at(stop::Point::Hashed);
-    Ok((before == first && look(&file)? == before).then_some(digest))
+    Ok(None)
 }
 
 /// Waits until a write would give a file another ctime than `(seconds, nanoseconds)`: one tick of the file
@@ -844,16 +863,21 @@ fn wait_past((seconds, nanos): (i64, i64)) {
 
 /// Takes `ours` off the target again after [`place`] found another object than the named one, which is at
 /// `kept`. One exchange puts that object back; when what comes off is not this call's untouched copy, it is a
-/// newer write and one more exchange puts it on the target again. `true` only when `kept` holds `ours`, the one
-/// thing to unlink. What cannot be read is not exchanged again and is not taken for `ours`.
+/// newer write and one more exchange puts it on the target again. When that one takes off something else than the
+/// first object, a still newer write came in, and a last exchange puts it back. `true` only when `kept` holds
+/// `ours`, the one thing to unlink. What cannot be read is not exchanged again and is not taken for `ours`.
 fn back(dir: &OwnedFd, kept: &str, name: &str, ours: Seen) -> std::io::Result<bool> {
     let exchange = || rustix::fs::renameat_with(dir, kept, dir, name, RenameFlags::EXCHANGE);
+    let (first, _) = Seen::identity(dir, kept)?;
     exchange()?;
     stop::at(stop::Point::Returned);
     if ours.is_at(dir, kept)? {
         return Ok(true);
     }
     exchange()?;
+    if Seen::identity(dir, kept)?.0 != first {
+        exchange()?;
+    }
     Ok(false)
 }
 
@@ -1595,8 +1619,10 @@ mod tests {
                 .flatten()
                 .flatten()
             {
-                let mode = std::fs::Permissions::from_mode(0o644);
-                assert!(std::fs::set_permissions(e.path(), mode).is_ok());
+                if e.file_type().is_ok_and(|t| t.is_file()) {
+                    let mode = std::fs::Permissions::from_mode(0o644);
+                    assert!(std::fs::set_permissions(e.path(), mode).is_ok());
+                }
             }
         }
 
@@ -1702,8 +1728,8 @@ mod tests {
         });
         assert!(changed(&v.copy("first", "last 14")));
         assert_eq!(exchanges.get(), 1);
-        assert_eq!(v.x(), "outside two");
-        assert_eq!(v.kept(), ["outside three"]);
+        assert_eq!(v.x(), "outside three");
+        assert_eq!(v.kept(), ["outside two"]);
         Ok(())
     }
 
@@ -1861,6 +1887,63 @@ mod tests {
         let key = Prefix::key(&format!("o/a/w/b/v/v1/{old}"))?;
         assert_eq!(backend.read(&key, 10).await?, b"kept");
         Ok(())
+    }
+
+    /// Changes the mode of the kept file: its ctime moves and its bytes do not.
+    fn chmod_kept(folder: &std::path::Path) {
+        use std::os::unix::fs::PermissionsExt as _;
+        let done = std::fs::read_dir(folder).ok().and_then(|mut all| {
+            all.find_map(|e| {
+                let path = e.ok()?.path();
+                let name = path.file_name()?.to_string_lossy().into_owned();
+                let mode = std::fs::Permissions::from_mode(0o600);
+                name.starts_with(KEPT_PREFIX)
+                    .then(|| std::fs::set_permissions(path, mode))
+            })
+        });
+        assert!(matches!(done, Some(Ok(()))), "{done:?}");
+    }
+
+    /// A `chmod` while the old object is hashed changes no byte: the copy and the removal still happen.
+    #[test]
+    fn a_chmod_during_the_hash_stops_neither_a_copy_nor_a_removal() -> Result<(), StorageError> {
+        let etag = hash_into(&mut &b"last 14"[..], std::io::sink())
+            .map_err(io("hash"))?
+            .etag();
+        for removal in [false, true] {
+            let v = Volume::new()?;
+            let folder = v.folder();
+            let mut first = true;
+            stop::set(move |point| {
+                if point == stop::Point::Hashed && std::mem::take(&mut first) {
+                    chmod_kept(&folder);
+                }
+            });
+            if removal {
+                assert!(delete_match_blocking(&v.root, &v.target, &etag)?);
+                assert_eq!(v.x(), "");
+            } else {
+                v.copy("first", "last 14")?;
+                assert_eq!(v.x(), "first");
+            }
+            assert_eq!(v.kept(), Vec::<String>::new());
+        }
+        Ok(())
+    }
+
+    /// A user's file that only looks like a kept name, or names a time far ahead, is listed.
+    #[test]
+    fn only_a_young_name_of_the_stores_own_form_is_hidden() {
+        assert!(hidden(&kept_name()));
+        for name in [
+            "report-9999999999999999999-1",
+            "1-9999999999999999999999-1",
+            "x-1-y",
+        ] {
+            assert!(!hidden(&format!("{KEPT_PREFIX}{name}")), "{name}");
+        }
+        let now = jiff::Timestamp::now().as_nanosecond();
+        assert!(!hidden(&format!("{KEPT_PREFIX}report-{now}-1")));
     }
 
     /// A removal that finds another object once the name is away puts it back, or keeps it when the name is taken;

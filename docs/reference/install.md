@@ -322,6 +322,14 @@ whole volume) and a `mode`. `read` needs `READ` on the volume; `write_files` and
 
 A key that is refused is written to the audit log; each key that is given is recorded in the table `vended_keys`.
 
+### Volume files in a folder
+
+Where the files of volumes are a folder that a program reads and writes directly, one write can be lost. A program
+that has a volume file mapped into memory (shared and writable) can change it without changing the file's times, so
+the platform cannot see that write. From the moment the platform starts to replace or remove the file, such a write
+to the old file is lost. The same holds for a program that opened the file before that moment and writes to it after
+the platform has looked at it for the last time.
+
 ## Managed tables in an object store
 
 `KRISHIV_STORAGE_ROOT` names where managed tables are kept. It is a folder of the machine

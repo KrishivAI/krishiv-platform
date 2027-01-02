@@ -144,6 +144,13 @@ pub enum CopyError {
         /// The staging key.
         key: String,
     },
+    /// The store did not copy over, or remove, an object that is still the named one (a file's mode changed while
+    /// it was read, say): it is no outside write. A later call tries again.
+    #[error("{key:?} is unchanged, and the store did not write over it or remove it")]
+    Refused {
+        /// The key.
+        key: String,
+    },
     /// The target was taken and then gone [`ABSENT_RACES`] times running.
     #[error("the copy to {key:?} raced an outside writer {ABSENT_RACES} times")]
     Raced {
@@ -276,7 +283,7 @@ struct Worker<'a, B> {
 ///
 /// # Errors
 /// [`CopyError::Unsupported`]; [`CopyError::StagingGone`];
-/// [`CopyError::Raced`]; the store of objects or the database failed. The row stays `pending` on every error.
+/// [`CopyError::Raced`]; [`CopyError::Refused`]; the store of objects or the database failed. The row stays `pending` on every error.
 pub async fn copy_next<B: StorageBackend>(
     store: &Store,
     org_id: Uuid,
@@ -388,8 +395,23 @@ impl<B: StorageBackend> Worker<'_, B> {
         {
             return Ok(Step::Moved(version.seq));
         }
-        let removed = self.backend.delete_match(&path, etag).await?;
+        let removed = self.remove(&path, etag).await?;
         self.deleted(version, false, removed).await
+    }
+
+    /// Removes the object at `path` while it holds `etag`: whether it did. One that is still there afterwards is
+    /// [`CopyError::Refused`], so the step is not recorded as done.
+    async fn remove(&self, path: &Prefix, etag: &str) -> Result<bool, CopyError> {
+        if self.backend.delete_match(path, etag).await? {
+            return Ok(true);
+        }
+        let there = self.backend.stat(path).await?;
+        if there.is_some_and(|found| found.etag == etag) {
+            return Err(CopyError::Refused {
+                key: path.as_str().to_owned(),
+            });
+        }
+        Ok(false)
     }
 
     /// Where the store keeps no version of the object at the path: copies it to `.versions/<file id>/s<seq>`, the
@@ -504,7 +526,9 @@ impl<B: StorageBackend> Worker<'_, B> {
                 .map_or(TargetCondition::Absent, TargetCondition::Etag),
             metadata: vec![(COPY_MARK.to_owned(), self.keys.mark(&mark))],
         };
+        let mut unchanged = false;
         for _ in 0..ABSENT_RACES {
+            unchanged = false;
             match self.backend.copy_with(&request).await {
                 Ok(copied) => {
                     let etag = copied.etag.ok_or_else(|| StorageError::BadResponse {
@@ -537,6 +561,11 @@ impl<B: StorageBackend> Worker<'_, B> {
                             )
                             .await;
                     }
+                    // Still the object this file put there: nobody wrote it, so copy again.
+                    if version.copied_etag.as_deref() == Some(found.etag.as_str()) {
+                        unchanged = true;
+                        continue;
+                    }
                     return self
                         .adopt(version, staging, PathFind::OutsideWrite(found))
                         .await;
@@ -548,8 +577,11 @@ impl<B: StorageBackend> Worker<'_, B> {
                 None => {}
             }
         }
-        Err(CopyError::Raced {
-            key: version.store_key.clone(),
+        let key = version.store_key.clone();
+        Err(if unchanged {
+            CopyError::Refused { key }
+        } else {
+            CopyError::Raced { key }
         })
     }
 
