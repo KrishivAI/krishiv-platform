@@ -374,7 +374,7 @@ async fn start(deps: &Deps, settings: &SandboxSettings) -> Result<Option<Manager
         .map(|service| service.at.clone())
         .collect();
     let identities = IdentityMaker::new(
-        Arc::new(OwnerRights::new(&deps.store)),
+        Arc::new(OwnerRights::new(&deps.store, Arc::clone(&deps.clock))),
         Arc::clone(&deps.tokens),
         IdentityConfig {
             services: built.services,

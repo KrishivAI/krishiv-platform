@@ -14,7 +14,7 @@ use super::start::{LOOK_EVERY, put_identity};
 use super::{Inner, after, agent_time};
 use crate::backend::{AnyBackend, within};
 use crate::cause;
-use crate::due::{due, metered_end};
+use crate::due::{due, hard_stop, metered_end};
 use crate::row::{FAILED, Row, TIMEOUT, problem};
 use crate::seams::{Agent, AgentError, IdentityError};
 use crate::state::Event;
@@ -175,7 +175,8 @@ impl Inner {
                 fenced
                     .ended(status.end, agent_time(status.ended_at_ms, now))
                     .await?;
-                fenced.take(Event::Ended).await?;
+                let event = at_limit(fenced.row(), status.end).unwrap_or(Event::Ended);
+                fenced.take(event).await?;
                 return fenced.commit().await.map(Some);
             }
         }
@@ -183,7 +184,10 @@ impl Inner {
             && matches!(o.state, ObservedState::Ended | ObservedState::Absent)
         {
             fenced.ended(o.end, o.finished_at).await?;
-            fenced.take(Event::Stop(StopReason::BackendLost)).await?;
+            let event = at_limit(fenced.row(), o.end);
+            fenced
+                .take(event.unwrap_or(Event::Stop(StopReason::BackendLost)))
+                .await?;
             return fenced.commit().await.map(Some);
         }
         match self.due(fenced.row()) {
@@ -592,6 +596,12 @@ impl Inner {
             ended = Some(id);
         }
     }
+}
+
+/// The stop of a sandbox whose own agent ended its code at the hard limit, before a look found the limit passed;
+/// `None` when the code ended in another way.
+fn at_limit(row: &Row, end: Option<End>) -> Option<Event> {
+    (end == Some(End::Deadline)).then(|| hard_stop(row.deadline))
 }
 
 /// Destroys a sandbox, by its id when its start did not record it. One that is gone already is destroyed.

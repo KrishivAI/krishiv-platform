@@ -17,6 +17,7 @@ use krishiv_platform_api::sandboxes::{RequestedBy, SandboxKey};
 use krishiv_platform_api::workspace_token::{JobAttempt, SandboxRun, Subject};
 use krishiv_platform_api::{Caller, store_cause};
 use krishiv_platform_computes::compute_api::{ComputeAccess, Privilege};
+use krishiv_platform_computes::statement_api::RunDecision;
 use krishiv_platform_identity::compute_token::SignerSlot;
 use krishiv_platform_identity::signer::SandboxIdentity;
 use krishiv_platform_sandbox_backend::Profile;
@@ -30,12 +31,14 @@ use krishiv_platform_sandboxes::seams::{
 use krishiv_platform_sandboxes::store::SessionLimits;
 use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_tenancy::sandbox_settings::{SandboxSettingsError, sandbox_settings};
+use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ComputeId, OrgId, PlatformId, WorkspaceId};
+use krishiv_platform_types::{ApiError, ComputeId, ErrorCode, OrgId, PlatformId, WorkspaceId};
 use krishiv_sandbox_protocol::Sensitive;
 use uuid::Uuid;
 
 use crate::computes_mount::RoleComputes;
+use crate::statement_access::DecisionStatements;
 
 /// How many sessions may live at once: of one principal in the organization, and of one workspace.
 const SESSIONS: SessionLimits = SessionLimits {
@@ -46,10 +49,12 @@ const SESSIONS: SessionLimits = SessionLimits {
 /// The rights of the owner of a sandbox, read from the store each time.
 ///
 /// The owner must be active and still in the workspace. The owner of a session that has a compute must also still hold
-/// `USE` on it, and the owner of a task `RUN`: on the compute it has **now**, as a right lost on an earlier one ends
-/// nothing.
+/// `USE` on it, and the owner of a task `RUN`, as the placement of its run asked: on the compute it has **now**, as a
+/// right lost on an earlier one ends nothing.
 pub(crate) struct OwnerRights {
+    store: Store,
     check: RoleCheck,
+    runs: DecisionStatements,
     computes: Arc<dyn ComputeAccess>,
 }
 
@@ -63,8 +68,10 @@ impl fmt::Debug for OwnerRights {
 
 impl OwnerRights {
     /// The rights `store` has.
-    pub(crate) fn new(store: &Store) -> Self {
+    pub(crate) fn new(store: &Store, clock: Arc<dyn Clock>) -> Self {
         Self {
+            store: store.clone(),
+            runs: DecisionStatements::new(store.clone(), clock),
             check: RoleCheck::new(store.clone()),
             computes: Arc::new(RoleComputes::new(store.clone())),
         }
@@ -90,25 +97,73 @@ impl OwnerRights {
         let Some(compute) = compute else {
             return Ok(());
         };
-        let needed = match profile {
-            Profile::Session => Privilege::Use,
-            // What the run's placement asked.
-            Profile::Task => Privilege::Run,
+        let may = match profile {
+            Profile::Session => self
+                .computes
+                .privileges(&caller, workspace, compute.as_uuid())
+                .await
+                .map(|held| held.contains(&Privilege::Use)),
+            Profile::Task => self.task_may_run(&caller, workspace, compute).await,
         };
-        let held = self
-            .computes
-            .privileges(&caller, workspace, compute.as_uuid())
-            .await
-            .map_err(|error| match error.cause() {
+        match may {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(IdentityError::Refused),
+            Err(error) => Err(match error.cause() {
                 Some(cause) => undecided(cause),
                 None => undecided(&Cause::new("the rights on the compute cannot be read")),
-            })?;
-        if held.contains(&needed) {
-            Ok(())
-        } else {
-            Err(IdentityError::Refused)
+            }),
         }
     }
+
+    /// What the placement of the task's run asked, asked again: `RUN` in the workspace for a compute that was made for
+    /// the run, as the run-as person owns that one whatever their role, and `RUN` on any other. Never on a compute
+    /// that is deleted.
+    async fn task_may_run(
+        &self,
+        caller: &Caller,
+        workspace: Uuid,
+        compute: ComputeId,
+    ) -> Result<bool, ApiError> {
+        let kind = live_kind(&self.store, caller.org_id, workspace, compute)
+            .await
+            .map_err(|error| {
+                ApiError::new(ErrorCode::Internal, "the compute cannot be read")
+                    .with_cause(store_cause(&error))
+            })?;
+        match kind.as_deref() {
+            None => Ok(false),
+            Some("job") => self.runs.runs_in(caller, workspace).await,
+            Some(_) => {
+                let answer = self
+                    .runs
+                    .may_run(caller, workspace, compute.as_uuid())
+                    .await?;
+                Ok(matches!(answer, RunDecision::Allowed { .. }))
+            }
+        }
+    }
+}
+
+/// The kind of a compute that is not deleted.
+async fn live_kind(
+    store: &Store,
+    org: Uuid,
+    workspace: Uuid,
+    compute: ComputeId,
+) -> Result<Option<String>, StoreError> {
+    let mut tx = store.workspace(org, workspace).await?;
+    let kind = sqlx::query_scalar(
+        "SELECT kind FROM computes \
+         WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND deleted_at IS NULL",
+    )
+    .bind(org)
+    .bind(workspace)
+    .bind(compute.as_uuid())
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(StoreError::Database)?;
+    tx.commit().await?;
+    Ok(kind)
 }
 
 fn undecided(cause: &Cause) -> IdentityError {
@@ -270,7 +325,8 @@ mod tests {
     use krishiv_platform_sandbox_backend::{AllowedHost, Isolation, SandboxSize};
     use krishiv_platform_store::queue::housekeeping::BoxFuture;
     use krishiv_platform_testkit::TestDb;
-    use krishiv_platform_types::{ApiError, ErrorCode, JobId, RunId, SandboxId};
+    use krishiv_platform_types::clock::SystemClock;
+    use krishiv_platform_types::{JobId, RunId, SandboxId};
 
     use super::*;
 
@@ -417,7 +473,7 @@ mod tests {
             "UPDATE principals SET state = 'deactivated' WHERE org_id = $1 AND $2::uuid IS NOT NULL AND id = $3",
         ] {
             let w = world().await?;
-            let owners = OwnerRights::new(&w.db.store);
+            let owners = OwnerRights::new(&w.db.store, Arc::new(SystemClock));
             let cases = [
                 (Profile::Session, compute),
                 (Profile::Session, None),
@@ -437,30 +493,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_session_needs_use_and_a_task_run_on_the_compute_it_has_now() -> TestResult {
+    async fn a_session_needs_use_on_the_compute_it_has_now() -> TestResult {
         let w = world().await?;
-        let mut owners = OwnerRights::new(&w.db.store);
-        // `USE` on the compute of the nil id, `RUN` too on that of id 1, and nothing on any other.
+        let mut owners = OwnerRights::new(&w.db.store, Arc::new(SystemClock));
+        // `USE` on the compute of the nil id, and nothing on any other.
         owners.computes = Arc::new(Computes(|compute| {
             Ok(match compute.as_u128() {
                 0 => vec![Privilege::Use],
-                1 => vec![Privilege::Use, Privilege::Run],
                 _ => Vec::new(),
             })
         }));
-        let [kept, runs, lost] =
-            [Uuid::nil(), Uuid::from_u128(1), Uuid::max()].map(|id| Some(ComputeId::from_uuid(id)));
-        for (profile, compute, may) in [
-            (Profile::Session, kept, Ok(())),
-            (Profile::Session, lost, Err(IdentityError::Refused)),
-            (Profile::Session, None, Ok(())),
-            (Profile::Task, runs, Ok(())),
-            (Profile::Task, kept, Err(IdentityError::Refused)),
-            (Profile::Task, lost, Err(IdentityError::Refused)),
-            (Profile::Task, None, Ok(())),
+        let [kept, lost] = [Uuid::nil(), Uuid::max()].map(|id| Some(ComputeId::from_uuid(id)));
+        for (compute, may) in [
+            (kept, Ok(())),
+            (lost, Err(IdentityError::Refused)),
+            (None, Ok(())),
         ] {
-            let got = owners.decide(&w.key, w.asha, profile, compute).await;
-            assert_eq!(got, may, "{profile:?} {compute:?}");
+            let got = owners
+                .decide(&w.key, w.asha, Profile::Session, compute)
+                .await;
+            assert_eq!(got, may, "{compute:?}");
         }
         owners.computes = Arc::new(Computes(|_| {
             Err(ApiError::new(ErrorCode::Internal, "no").with_cause(Cause::new("a timeout")))
@@ -473,50 +525,157 @@ mod tests {
         Ok(())
     }
 
-    /// The rights as they are stored: a grant taken away ends the task, and the compute made for a run is the run-as
-    /// person's own, whatever their role.
+    const SHARED: &str = "00000000-0000-0000-0000-000000000001";
+    const OWN: &str = "00000000-0000-0000-0000-000000000002";
+
+    impl World {
+        /// Adds a compute of somebody else ([`SHARED`]) and one made for a run of asha ([`OWN`]), which asha owns.
+        async fn computes(&self) -> TestResult {
+            self.run(
+                "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, \
+                                       profile, backend, spark_version, owner_principal, created_by) \
+                 SELECT $1, $2, '00000000-0000-0000-0000-000000000001', 's', 's', 'aaaaaaaaaaaaaaaaaaaaaaaaaa', \
+                        'shared', 'S', 'sql', 'local', '4.1', gen_random_uuid(), $3",
+            )
+            .await?;
+            self.run(
+                "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, \
+                                       profile, backend, spark_version, owner_principal, created_by, job_run_id) \
+                 VALUES ($1, $2, '00000000-0000-0000-0000-000000000002', 'j', 'j', 'bbbbbbbbbbbbbbbbbbbbbbbbbb', \
+                         'job', 'S', 'batch', 'local', '4.1', $3, $3, gen_random_uuid())",
+            )
+            .await
+        }
+
+        /// Whether a task of asha may go on, on the compute `id`.
+        async fn task(&self, id: &str) -> Result<Result<(), IdentityError>, Box<dyn Error>> {
+            let compute = Some(ComputeId::from_uuid(id.parse()?));
+            Ok(OwnerRights::new(&self.db.store, Arc::new(SystemClock))
+                .decide(&self.key, self.asha, Profile::Task, compute)
+                .await)
+        }
+
+        /// Gives asha `RUN` in the whole workspace by a role.
+        async fn viewer(&self) -> TestResult {
+            self.run(
+                "INSERT INTO role_bindings (org_id, workspace_id, principal_id, role, bound_by) \
+                 VALUES ($1, $2, $3, 'viewer', $3)",
+            )
+            .await
+        }
+    }
+
     #[tokio::test]
-    async fn a_task_goes_on_while_its_owner_may_run_on_the_compute() -> TestResult {
+    async fn a_task_goes_on_while_its_owner_holds_run_on_the_shared_compute() -> TestResult {
         let w = world().await?;
-        let owners = OwnerRights::new(&w.db.store);
-        let may = |compute: Uuid| {
-            let compute = Some(ComputeId::from_uuid(compute));
-            owners.decide(&w.key, w.asha, Profile::Task, compute)
-        };
-        let [shared, own] = [Uuid::from_u128(1), Uuid::from_u128(2)];
-        w.run(
-            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
-                                   backend, spark_version, owner_principal, created_by) \
-             SELECT $1, $2, '00000000-0000-0000-0000-000000000001', 's', 's', 'aaaaaaaaaaaaaaaaaaaaaaaaaa', 'shared', \
-                    'S', 'sql', 'local', '4.1', gen_random_uuid(), $3",
-        )
-        .await?;
-        w.run(
-            "INSERT INTO computes (org_id, workspace_id, id, name, name_key, endpoint_label, kind, size, profile, \
-                                   backend, spark_version, owner_principal, created_by, job_run_id) \
-             VALUES ($1, $2, '00000000-0000-0000-0000-000000000002', 'j', 'j', 'bbbbbbbbbbbbbbbbbbbbbbbbbb', 'job', \
-                     'S', 'batch', 'local', '4.1', $3, $3, gen_random_uuid())",
-        )
-        .await?;
-        assert_eq!(may(shared).await, Err(IdentityError::Refused), "no grant");
-        assert_eq!(may(own).await, Ok(()));
+        w.computes().await?;
+        assert_eq!(
+            w.task(SHARED).await?,
+            Err(IdentityError::Refused),
+            "no grant"
+        );
         w.run(
             "INSERT INTO grants (org_id, workspace_id, id, object_type, object_id, verb, kind, grantee_id, granted_by) \
              VALUES ($1, $2, gen_random_uuid(), 'compute', '00000000-0000-0000-0000-000000000001', 'RUN', '', $3, $3)",
         )
         .await?;
-        assert_eq!(may(shared).await, Ok(()));
+        assert_eq!(w.task(SHARED).await?, Ok(()));
+        // The grant is on that compute only, and a run's own compute asks for the workspace's.
+        assert_eq!(w.task(OWN).await?, Err(IdentityError::Refused));
         w.run("DELETE FROM grants WHERE org_id = $1 AND workspace_id = $2 AND grantee_id = $3")
             .await?;
-        assert_eq!(may(shared).await, Err(IdentityError::Refused), "taken away");
-        assert_eq!(may(own).await, Ok(()));
+        assert_eq!(
+            w.task(SHARED).await?,
+            Err(IdentityError::Refused),
+            "taken away"
+        );
+        Ok(())
+    }
+
+    /// The compute made for a run is the run-as person's own, and that alone gives them no `RUN`.
+    #[tokio::test]
+    async fn a_task_on_its_runs_own_compute_needs_run_in_the_workspace() -> TestResult {
+        let w = world().await?;
+        w.computes().await?;
+        w.viewer().await?;
+        assert_eq!(w.task(OWN).await?, Ok(()));
+        w.run(
+            "DELETE FROM role_bindings WHERE org_id = $1 AND workspace_id = $2 AND principal_id = $3",
+        )
+        .await?;
+        assert_eq!(
+            w.task(OWN).await?,
+            Err(IdentityError::Refused),
+            "taken away"
+        );
+        let member = OwnerRights::new(&w.db.store, Arc::new(SystemClock));
+        assert_eq!(
+            member.decide(&w.key, w.asha, Profile::Task, None).await,
+            Ok(()),
+            "still a member"
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn a_task_ends_with_its_compute_whatever_its_owner_may_run() -> TestResult {
+        let w = world().await?;
+        w.computes().await?;
+        w.viewer().await?;
+        for (id, delete) in [
+            (
+                SHARED,
+                "UPDATE computes SET deleted_at = now(), desired_state = 'stopped', stop_reason = 'Delete', \
+                 start_refusal = 'deleted' \
+                 WHERE org_id = $1 AND workspace_id = $2 AND $3::uuid IS NOT NULL AND kind = 'shared'",
+            ),
+            (
+                OWN,
+                "UPDATE computes SET deleted_at = now(), desired_state = 'stopped', stop_reason = 'Delete', \
+                 start_refusal = 'deleted' \
+                 WHERE org_id = $1 AND workspace_id = $2 AND owner_principal = $3 AND kind = 'job'",
+            ),
+        ] {
+            assert_eq!(w.task(id).await?, Ok(()), "{id}");
+            w.run(delete).await?;
+            assert_eq!(w.task(id).await?, Err(IdentityError::Refused), "{id}");
+        }
+        assert_eq!(
+            w.task("00000000-0000-0000-0000-000000000003").await?,
+            Err(IdentityError::Refused),
+            "never there"
+        );
+        Ok(())
+    }
+
+    /// Neither the compute nor the rights on it: what cannot be read is not decided, and no refusal.
+    #[tokio::test]
+    async fn a_task_whose_rights_cannot_be_read_is_not_refused() -> TestResult {
+        let w = world().await?;
+        w.computes().await?;
+        w.viewer().await?;
+        let mut admin = w.db.connect_admin().await?;
+        for table in ["grants", "computes"] {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "ALTER TABLE {table} RENAME TO {table}_gone"
+            )))
+            .execute(&mut admin)
+            .await?;
+            for id in [SHARED, OWN] {
+                let got = w.task(id).await?;
+                assert!(
+                    matches!(got, Err(IdentityError::Unavailable(_))),
+                    "{table} {id}: {got:?}"
+                );
+            }
+        }
         Ok(())
     }
 
     #[tokio::test]
     async fn a_store_that_does_not_answer_decides_nothing() -> TestResult {
         let w = world().await?;
-        let owners = OwnerRights::new(&w.db.store);
+        let owners = OwnerRights::new(&w.db.store, Arc::new(SystemClock));
         let mut admin = w.db.connect_admin().await?;
         for table in ["principals", "workspace_settings"] {
             sqlx::query(sqlx::AssertSqlSafe(format!(
@@ -699,7 +858,7 @@ mod tests {
     #[tokio::test]
     async fn the_owner_of_a_row_is_the_one_who_is_asked_about() -> TestResult {
         let w = world().await?;
-        let owners = OwnerRights::new(&w.db.store);
+        let owners = OwnerRights::new(&w.db.store, Arc::new(SystemClock));
         let mut row = a_row(None, Timestamp::now());
         row.key = w.key;
         let by = RequestedBy::Notebook(Uuid::nil());

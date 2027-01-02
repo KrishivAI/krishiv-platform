@@ -46,11 +46,7 @@ pub fn due(t: &Times, manager_since: Timestamp, now: Timestamp) -> Option<Event>
         return None;
     }
     if now >= t.hard_limit_at {
-        return Some(Event::Stop(if t.deadline {
-            StopReason::Deadline
-        } else {
-            StopReason::Lifetime
-        }));
+        return Some(hard_stop(t.deadline));
     }
     if now >= t.lease_until.max(after(manager_since, LEASE)) {
         return Some(Event::Stop(StopReason::Lease));
@@ -67,6 +63,16 @@ pub fn due(t: &Times, manager_since: Timestamp, now: Timestamp) -> Option<Event>
         }
         _ => None,
     }
+}
+
+/// The stop of a sandbox at its hard limit: `deadline` says whether that is the caller's own deadline.
+#[must_use]
+pub const fn hard_stop(deadline: bool) -> Event {
+    Event::Stop(if deadline {
+        StopReason::Deadline
+    } else {
+        StopReason::Lifetime
+    })
 }
 
 /// When the metered time ended: the backend's own record, kept between the start and now (its clock may differ from

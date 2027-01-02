@@ -33,7 +33,7 @@ use super::fakes::{
     FakeAgents, FakeBackend, FakeIdentities, FakeResults, FakeSettings, Object, World, running,
 };
 use crate::credential::ControlKey;
-use crate::manager::{Config, Manager, Parts, invalid};
+use crate::manager::{Config, Manager, Parts, TASK_LIMIT, invalid};
 use crate::network::WorkspaceNetwork;
 use crate::row::{RESTORED, Row};
 use crate::seams::{IdentityError, SettingsUnavailable};
@@ -1236,6 +1236,50 @@ async fn the_hard_limit_holds_however_often_it_is_kept() -> TestResult {
     bench.advance(10);
     pass(&manager).await?;
     assert_eq!(manager.get(session).await?.stop, Some(StopReason::Lifetime));
+    Ok(())
+}
+
+/// The agent ends the code at the hard limit by itself, and a look comes later: the agent still answers, or only the
+/// backend does.
+#[tokio::test]
+async fn code_that_its_agent_ended_at_the_limit_has_the_limit_as_its_stop() -> TestResult {
+    for answers in [true, false] {
+        for (deadline, stop) in [
+            (Duration::from_secs(600), StopReason::Deadline),
+            (TASK_LIMIT + Duration::from_secs(60), StopReason::Lifetime),
+        ] {
+            let case = format!("{answers} {stop:?}");
+            let bench = Bench::new().await?;
+            let manager = bench.manager();
+            let request = CreateSandbox {
+                deadline: Some(deadline),
+                ..bench.task()
+            };
+            let key = bench.start(&manager, request).await?;
+            let ended = bench.now() + SignedDuration::from_secs(5);
+            {
+                let mut state = bench.world.state();
+                if answers {
+                    state.status.state = UserState::Ended;
+                    state.status.end = Some(End::Deadline);
+                    state.status.ended_at_ms = Some(ended.as_millisecond());
+                } else {
+                    state.agent_down = true;
+                    let object = state.objects.get_mut(&key.id).ok_or("not made")?;
+                    object.observed.state = ObservedState::Ended;
+                    object.observed.end = Some(End::Deadline);
+                    object.observed.finished_at = Some(ended);
+                }
+            }
+            // Its limit has not passed by the manager's clock.
+            bench.advance(10);
+            pass(&manager).await?;
+            let view = manager.get(key).await?;
+            assert_eq!(view.state, SandboxState::Destroyed, "{case}");
+            assert_eq!(view.end, Some(End::Deadline), "{case}");
+            assert_eq!(view.stop, Some(stop), "{case}");
+        }
+    }
     Ok(())
 }
 
