@@ -6,7 +6,7 @@
 //! A run is a job run (see [`crate::seams::Queue`]): this module writes down what is asked, and `advance` carries it
 //! out. A pipeline has at most one run under way and one that waits; asking again adds to the one that waits.
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc, time::Duration};
 
 use axum::{
     http::StatusCode,
@@ -33,6 +33,7 @@ use crate::{
     api::{DatasetRefresh, PipelineRun, RunPipeline, StoppedRuns},
     checks::{after_of, bad_field, internal, object_body, principal, sql_error},
     deploy::{MAX_REASON, refused, subject_of},
+    engine_calls::Calls,
     measure,
     owner::{owner_inactive, run_owner},
     pause::may_start,
@@ -70,7 +71,7 @@ pub const NOT_DEPLOYED: &str = "KRISHIV_PIPELINE_NOT_DEPLOYED";
 /// What runs need besides what a deploy needs.
 #[derive(Clone)]
 pub(crate) struct Working {
-    pub(crate) runs: Arc<dyn Runs>,
+    pub(crate) runs: Calls,
     pub(crate) queue: Arc<dyn Queue>,
     pub(crate) lineage: Arc<dyn LineageSink>,
 }
@@ -144,9 +145,20 @@ impl Pipelines {
         lineage: Arc<dyn LineageSink>,
     ) -> Self {
         self.runs = Some(Working {
-            runs,
+            runs: Calls::new(runs),
             queue,
             lineage,
+        });
+        self
+    }
+
+    /// The same, where no call to an engine about a run is waited for longer than `most`. Without this each has the
+    /// limit that suits it.
+    #[must_use]
+    pub fn with_engine_answers_within(mut self, most: Duration) -> Self {
+        self.runs = self.runs.map(|working| Working {
+            runs: working.runs.at_most(most),
+            ..working
         });
         self
     }

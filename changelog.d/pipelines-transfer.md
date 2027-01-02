@@ -20,3 +20,5 @@
   A deploy that stopped half-way is not finished for such a pipeline either.
   An engine that does not say whether a dataset runs user code is refused as before. Pipelines of plain SQL are not
   affected.
+- Changed: a call to a compute's engine about a run is given up after at most 30 seconds. The run then waits with the
+  reason `compute_unreachable` or `start_unconfirmed`, and the next step asks again.

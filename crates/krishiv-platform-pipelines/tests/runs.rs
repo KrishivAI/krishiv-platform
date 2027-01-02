@@ -86,6 +86,8 @@ struct Shop {
     /// Another attempt takes the task over while the engine starts the run.
     taken_over: bool,
     unreachable: bool,
+    /// The engine takes this call, and never answers it.
+    hangs: Option<&'static str>,
     /// The class the engine refuses to read a run with.
     unread: Option<&'static str>,
     /// The compute of every run is confirmed as stopped.
@@ -170,6 +172,14 @@ impl Work {
         Ok(())
     }
 
+    /// Never ends when the engine does not answer `call`.
+    async fn answers(&self, call: &str) {
+        let hangs = self.shop().hangs == Some(call);
+        if hangs {
+            std::future::pending::<()>().await;
+        }
+    }
+
     fn shop(&self) -> MutexGuard<'_, Shop> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -214,6 +224,7 @@ impl Runs for Work {
         Box::pin(async move {
             self.shop().runs_as = Some(subject.owner);
             let answer = self.answer(ask);
+            self.answers("start").await;
             let held = self.shop().held.take();
             if let Some(held) = held {
                 held.asked.notify_one();
@@ -225,6 +236,7 @@ impl Runs for Work {
 
     fn find<'a>(&'a self, _subject: &'a Subject, ask: &'a SentAsk) -> SeamFuture<'a, Found> {
         Box::pin(async move {
+            self.answers("find").await;
             let shop = self.shop();
             assert!(ask.asked_us > 0 && ask.token > 0);
             let run = shop.runs.get(&ask.request_id);
@@ -247,6 +259,7 @@ impl Runs for Work {
         run_id: &'a str,
     ) -> SeamFuture<'a, Option<EngineRun>> {
         Box::pin(async move {
+            self.answers("read").await;
             let mut shop = self.shop();
             if shop.unreachable || std::mem::take(&mut shop.misses) {
                 return Err(no_answer());
@@ -262,6 +275,7 @@ impl Runs for Work {
     fn stop<'a>(&'a self, _subject: &'a Subject, run_id: &'a str) -> SeamFuture<'a, ()> {
         Box::pin(async move {
             self.shop().stops.push(run_id.to_owned());
+            self.answers("stop").await;
             Ok(())
         })
     }

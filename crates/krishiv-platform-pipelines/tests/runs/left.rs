@@ -3,7 +3,7 @@
 
 //! Nothing works with the rights of an owner who may not act any more, also where nobody gave the pipeline to another.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use krishiv_platform_pipelines::{Carried, OWNER_MAY_NOT_USE_COMPUTE, PLAN_STALE, RUN_ACTIVE};
 use tokio::sync::Semaphore;
@@ -249,7 +249,7 @@ async fn a_run_that_somebody_stopped_is_still_asked_for_its_rights() -> Fallible
 }
 
 #[tokio::test]
-async fn a_start_without_an_answer_is_asked_for_its_rights_before_it_is_looked_for() -> Fallible {
+async fn a_start_without_an_answer_is_asked_for_its_rights_when_it_is_not_found() -> Fallible {
     for left in LOSSES {
         let it = Running::new().await?;
         let job_run = it.queued().await?;
@@ -263,6 +263,8 @@ async fn a_start_without_an_answer_is_asked_for_its_rights_before_it_is_looked_f
         assert_eq!(it.last("cancel").await?, "false", "{left:?}");
 
         it.work.shop().no_right = None;
+        let token = it.token().await?;
+        assert_eq!(it.may_commit(token).await?, Ok(()), "{left:?}");
         taken(&it, left).await?;
         let waits = Progress::Waiting("compute_unreachable");
         assert_eq!(it.step(job_run).await?, waits, "{left:?}");
@@ -272,6 +274,10 @@ async fn a_start_without_an_answer_is_asked_for_its_rights_before_it_is_looked_f
         // To get it back does not save the run, which is stopped once it is found.
         it.work.shop().no_right = None;
         it.sql(ACTIVE).await?;
+        if left == Some(REMOVED) {
+            it.owned().await?;
+        }
+        assert_eq!(it.may_commit(token).await?, Err(RUN_STALE.to_owned()));
         it.work.shop().unreachable = false;
         assert_eq!(it.step(job_run).await?, Progress::Running, "found");
         assert_eq!(it.step(job_run).await?, Progress::Running, "told");
@@ -281,6 +287,60 @@ async fn a_start_without_an_answer_is_asked_for_its_rights_before_it_is_looked_f
         let why = left.map_or(failed(OWNER_MAY_NOT_USE_COMPUTE), |_| CANCELLED);
         assert_eq!(ended, why, "{left:?}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_start_without_an_answer_keeps_the_end_it_had_before_the_loss() -> Fallible {
+    let it = Running::new().await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    it.work.shop().lost = true;
+    assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
+    it.work.says(0, "SUCCEEDED", vec![committed()])?;
+    it.work.shop().no_right = Some(ErrorCode::Conflict);
+    assert_eq!(it.step(job_run).await?, Progress::Running, "found");
+    assert_eq!(it.last("lost").await?, "false");
+    assert_eq!(it.step(job_run).await?, COMPLETED);
+    assert_eq!(it.datasets().await?, ["orders completed"]);
+    Ok(())
+}
+
+/// How long the engine gets for an answer where it gives none.
+const SOON: Duration = Duration::from_millis(200);
+
+#[tokio::test]
+async fn a_loss_is_stored_while_the_engine_keeps_an_answer_back() -> Fallible {
+    for call in ["stop", "read"] {
+        let mut it = Running::new().await?;
+        it.pipelines = it.pipelines.with_engine_answers_within(SOON);
+        let job_run = it.started().await?;
+        cancel(&it, job_run).await?;
+        it.work.shop().hangs = Some(call);
+        it.step(job_run).await?;
+        assert_eq!(it.last("lost").await?, "false", "{call}");
+        // The catalog goes by `lost`, because one that somebody only stopped may finish its dataset.
+        it.work.shop().no_right = Some(ErrorCode::Conflict);
+        it.step(job_run).await?;
+        assert_eq!(it.last("lost").await?, "true", "{call}");
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_loss_is_stored_while_the_engine_keeps_back_what_became_of_a_start() -> Fallible {
+    let mut it = Running::new().await?;
+    it.pipelines = it.pipelines.with_engine_answers_within(SOON);
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, Progress::Running, "resolved");
+    it.work.shop().hangs = Some("start");
+    assert_eq!(it.step(job_run).await?, UNCONFIRMED, "no answer");
+    it.work.shop().hangs = Some("find");
+    it.work.shop().no_right = Some(ErrorCode::Conflict);
+    let waits = Progress::Waiting("compute_unreachable");
+    assert_eq!(it.step(job_run).await?, waits);
+    assert_eq!(it.last("lost").await?, "true");
+    assert_eq!(it.work.shop().asks.len(), 1, "it is not sent again");
     Ok(())
 }
 

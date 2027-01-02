@@ -8,6 +8,7 @@
 //! - [`EngineRuns`] asks the compute's engine, over its admin service, to run, to stop and how far it is.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use krishiv_platform_api::{Caller, store_error};
 use krishiv_platform_computes::compute_api::{AdminMember, MemberAdmin};
@@ -44,6 +45,9 @@ use crate::statement_access::DecisionStatements;
 
 /// How many of a pipeline's newest runs are searched for one whose start was not answered.
 const NEWEST: i32 = 10;
+
+/// How long an engine may take to say that it can take a run: half of what the whole start is given.
+const READY: Duration = Duration::from_secs(15);
 
 /// How the engine names a run that the platform started for the pipeline's owner.
 const BY_PLATFORM: &str = "admin";
@@ -488,9 +492,11 @@ impl EngineRuns {
 
     /// Asks the engine once to start what `ask` says. An error is no answer: the run may be under way.
     async fn begin(&self, subject: &Subject, ask: &RunAsk) -> Result<Answer, ApiError> {
-        let (client, id) = match self.ready(subject, ask).await {
-            Ok(ready) => ready,
-            Err(error) => return Ok(not_started(error)),
+        // An engine that says nothing here was not asked to start, which the caller could not tell once it gives up.
+        let (client, id) = match tokio::time::timeout(READY, self.ready(subject, ask)).await {
+            Ok(Ok(ready)) => ready,
+            Ok(Err(error)) => return Ok(not_started(error)),
+            Err(_) => return Ok(not_started(no_engine())),
         };
         let started = client
             .run_pipeline(RunPipelineRequest {

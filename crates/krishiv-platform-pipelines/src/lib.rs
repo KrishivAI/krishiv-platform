@@ -15,6 +15,7 @@ mod dataset_state;
 mod dataset_use;
 mod datasets;
 mod deploy;
+mod engine_calls;
 mod events;
 mod expectations;
 mod feed;

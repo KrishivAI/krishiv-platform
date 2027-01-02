@@ -912,9 +912,6 @@ impl Pipelines {
         }
         if let Some(ask) = asks::unclosed(&mut tx, now.id).await?.pop() {
             drop(tx);
-            // The engine may have begun it, and for the catalog it is under way.
-            self.may_go_on(&run, subject, ask.sent.generation.compute_id)
-                .await?;
             return self.look_for(&run, subject, &ask).await;
         }
         if let Some(last_us) = now.asked_last_us
@@ -1116,7 +1113,14 @@ impl Pipelines {
         ask: &Ask,
     ) -> Result<Progress, ApiError> {
         let sent = &ask.sent;
-        let found = match self.working()?.runs.find(subject, sent).await {
+        let found = self.working()?.runs.find(subject, sent).await;
+        // One that is over keeps its end, as in `follow`. Any other may be at work, and for the catalog it is under way.
+        let is_over = matches!(&found, Ok(Found::Run(e)) if RunEnd::of_engine(&e.status).is_some());
+        if !is_over {
+            self.may_go_on(run, subject, sent.generation.compute_id)
+                .await?;
+        }
+        let found = match found {
             Err(e) if e.code() == ErrorCode::Internal => return Err(e),
             other => other,
         };
