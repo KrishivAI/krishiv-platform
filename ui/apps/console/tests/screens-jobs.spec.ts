@@ -13,6 +13,13 @@ pagePictures([
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW, overrides: CAN_CREATE },
   { name: "pipelines", path: "/w/acme/pipelines", ready: "Pipelines", at: NOW },
   { name: "pipeline", path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", at: NOW },
+  { name: "pipeline-copy", path: "/w/acme/pipelines/pl_copy", ready: "orders_daily, Asha Rao", at: NOW },
+  {
+    name: "pipeline-copy-table",
+    path: "/w/acme/pipelines/pl_copy?table=main.sales.orders_raw",
+    ready: "main.sales.orders_raw",
+    at: NOW,
+  },
   { name: "pipeline-run", path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, at: NOW },
   {
     name: "pipeline-run-continuous",

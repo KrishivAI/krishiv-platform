@@ -12,7 +12,7 @@ const CAN_CREATE = {
 pageGates([
   { path: "/w/acme/jobs", ready: "Jobs", controls: 18, overrides: CAN_CREATE },
   { path: "/w/acme/pipelines", ready: "Pipelines", controls: 20 },
-  { path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", longReady: "orders_daily", controls: 33 },
+  { path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", longReady: "orders_daily", controls: 35 },
   { path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, longReady: /./, controls: 19 },
   {
     path: "/w/acme/pipelines/pl_orders?tab=settings",

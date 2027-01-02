@@ -43,6 +43,74 @@ export interface paths {
     patch: operations["update_pipeline"];
     trace?: never;
   };
+  "/api/v1/w/{ws}/pipelines/{pipeline}/copies": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** List the copies of a pipeline that you may see */
+    get: operations["list_pipeline_copies"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}/diff": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    /** Compare what a copy built with production, for the datasets that you may read */
+    get: operations["diff_pipeline_copy"];
+    put?: never;
+    post?: never;
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}:copy": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Make your own copy of a pipeline, to try a change on it */
+    post: operations["copy_pipeline"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
+  "/api/v1/w/{ws}/pipelines/{pipeline}:extend": {
+    parameters: {
+      query?: never;
+      header?: never;
+      path?: never;
+      cookie?: never;
+    };
+    get?: never;
+    put?: never;
+    /** Keep a copy 14 days longer, at most 90 days after it was made */
+    post: operations["extend_pipeline_copy"];
+    delete?: never;
+    options?: never;
+    head?: never;
+    patch?: never;
+    trace?: never;
+  };
   "/api/v1/w/{ws}/pipelines/{pipeline}/plan": {
     parameters: {
       query?: never;
@@ -11207,6 +11275,8 @@ export interface components {
        * @description The version of this record, for `If-Match`. It is not the version of the files.
        */
       version: number;
+      /** @description What it is a copy of: only on a copy. */
+      copy?: components["schemas"]["PipelineCopy"];
     };
     /** @description What differs between the newest version and the live one, for someone who may only read the pipeline. */
     PipelineChanges: {
@@ -12364,6 +12434,120 @@ export interface components {
        */
       subject_kind: string;
     };
+    /** @description How what a copy has deployed differs from what its pipeline has. It never holds values of rows. */
+    PipelineDiff: {
+      /**
+       * @description The datasets that the copy builds or no longer has, by name: those with tables that the caller may read, both
+       *     the copy's and production's.
+       */
+      datasets: components["schemas"]["DatasetDiff"][];
+      /** @description What the list leaves out. The same sentence every time, also when nothing was left out. */
+      note: string;
+      /** @description The pipeline it was made from, `pl_…`. */
+      of: string;
+      /**
+       * @description Whether another version of that pipeline is live by now than the one the copy's files were compared with. The
+       *     `change` of a dataset is then the one of that earlier version; a deploy of the copy compares again.
+       */
+      production_moved: boolean;
+      /** @description How much of the production data the copy reads: absent when it reads all of it. With it there are no row counts. */
+      sampled?: components["schemas"]["PipelineSample"];
+    };
+    /** @description One dataset in a copy and in production. */
+    DatasetDiff: {
+      /** @description How its definition changed. `unchanged` for one that is built because it reads a changed one, or was chosen. */
+      change: components["schemas"]["DatasetClass"];
+      /** @description The columns that differ, by name. Empty when only one side has the dataset. */
+      columns: components["schemas"]["ColumnDiff"][];
+      /** @description The table that the copy writes instead: absent when the copy's files no longer have the dataset. */
+      copy?: string;
+      /** @description Its name in production. */
+      name: string;
+      /**
+       * @description How many rows its tables have: absent when that is not known for each of them, or when the caller may not read
+       *     every row.
+       */
+      rows?: components["schemas"]["RowCounts"];
+    };
+    /** @description A column that is not the same in a copy and in production. */
+    ColumnDiff: {
+      /** @description What differs. */
+      change: components["schemas"]["ColumnChange"];
+      /** @description Its Iceberg type in the copy. */
+      copy_type?: unknown;
+      /** @description Its name. */
+      name: string;
+      /** @description Its Iceberg type in production. */
+      production_type?: unknown;
+    };
+    /** @description How a column of a copy differs from production. */
+    ColumnChange: ("added" | "removed" | "type_changed") | string;
+    /** @description The rows of a dataset's tables. */
+    RowCounts: {
+      /**
+       * Format: int64
+       * @description Those of the copy's table: absent when the copy does not have the dataset.
+       */
+      copy?: number;
+      /**
+       * Format: int64
+       * @description Those of production's table: absent when production does not have the dataset.
+       */
+      production?: number;
+    };
+    /** @description The part of the production data that a copy reads. */
+    PipelineSample: {
+      /**
+       * Format: double
+       * @description The share of the rows of each input, in percent.
+       */
+      percent?: number;
+      /** @description Only the rows from this time on, RFC 3339. */
+      since?: string;
+    };
+    /**
+     * @description The copy to make. It writes to schemas of its own and reads everything that it does not build from production. It
+     *     needs the right to change the pipeline, because the copy shows its files.
+     */
+    CopyPipeline: {
+      /** @description Builds every dataset. */
+      full?: boolean;
+      /** @description Whom it is for. */
+      isolate: components["schemas"]["Isolate"];
+      /**
+       * Format: double
+       * @description The percentage of the rows to read from each production table, above 0 and below 100. All of them without it.
+       */
+      sample?: number | null;
+      /**
+       * @description The datasets to build, by name; a `+` at the end of one takes everything that reads it too. Without any, and
+       *     without `full`, the copy builds what differs from production and everything that reads it.
+       */
+      select?: string[];
+    };
+    /**
+     * @description Whom a copy of a pipeline is for.
+     * @enum {string}
+     */
+    Isolate: "per-user";
+    /** @description What makes a pipeline a copy of another. */
+    PipelineCopy: {
+      /** @description When it is deleted with its schemas, RFC 3339 in UTC. */
+      expires_at: string;
+      /** @description `per_user` for a person's own copy, `per_pr` for the copy of a pull request. */
+      kind: string;
+      /** @description When it was last deployed or changed, RFC 3339 in UTC. */
+      last_update_at: string;
+      /** @description The pipeline it was made from, `pl_…`. */
+      of: string;
+      /**
+       * Format: int32
+       * @description The number of the pull request: only on a `per_pr` copy.
+       */
+      pr?: number;
+      /** @description How much of the production data it reads: absent when it reads all of it. */
+      sampled?: components["schemas"]["PipelineSample"];
+    };
   };
   responses: never;
   parameters: never;
@@ -12579,6 +12763,193 @@ export interface operations {
         headers: {
           /** @description The resource's `version`. */
           ETag?: string;
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Pipeline"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  list_pipeline_copies: {
+    parameters: {
+      query?: {
+        /** @description Items on the page (default 50). */
+        page_size?: number;
+        /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, newest first, id. */
+        page_token?: string;
+      };
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description A page of copies. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": {
+            /** @description The items, in the list's stated total order. */
+            items: components["schemas"]["Pipeline"][];
+            /** @description The token for the next page; absent on the last. */
+            next_page_token?: components["schemas"]["PageToken"];
+          };
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  diff_pipeline_copy: {
+    parameters: {
+      query?: never;
+      header?: never;
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The differences. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["PipelineDiff"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  copy_pipeline: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody: {
+      content: {
+        "application/json": components["schemas"]["CopyPipeline"];
+      };
+    };
+    responses: {
+      /** @description The copy you have already. */
+      200: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Pipeline"];
+        };
+      };
+      /** @description The operation that builds the copy. */
+      202: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["Operation"];
+        };
+      };
+      /** @description An error: `code` is what a program branches on. */
+      default: {
+        headers: {
+          /** @description The request's support id. */
+          "X-Request-Id"?: string;
+          [name: string]: unknown;
+        };
+        content: {
+          "application/json": components["schemas"]["ErrorEnvelope"];
+        };
+      };
+    };
+  };
+  extend_pipeline_copy: {
+    parameters: {
+      query?: never;
+      header?: {
+        /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+        "Idempotency-Key"?: string;
+        /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+        "X-Krishiv-Csrf"?: string;
+      };
+      path: {
+        /** @description The workspace's id, not its name. */
+        ws: string;
+        /** @description The id, not a name. */
+        pipeline: string;
+      };
+      cookie?: never;
+    };
+    requestBody?: never;
+    responses: {
+      /** @description The copy. */
+      200: {
+        headers: {
           /** @description The request's support id. */
           "X-Request-Id"?: string;
           [name: string]: unknown;

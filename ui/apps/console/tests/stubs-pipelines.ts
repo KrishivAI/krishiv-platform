@@ -48,6 +48,69 @@ export const GONE: Schemas["Pipeline"] = {
   deleted_at: "2026-11-27T10:00:00Z",
 };
 
+/** The signed-in person's copy of `orders_daily`, to test a change. */
+export const COPY: Schemas["Pipeline"] = {
+  ...ORDERS,
+  id: "pl_copy",
+  name: "orders_daily_asha_rao_1f3c",
+  description: "",
+  storage: "main.sales_asha_rao_1f3c._pipelines/orders_daily",
+  current_version: 1,
+  created_at: "2026-11-26T09:00:00Z",
+  updated_at: "2026-11-28T09:04:00Z",
+  copy: {
+    of: "pl_orders",
+    kind: "per_user",
+    last_update_at: "2026-11-28T09:04:00Z",
+    expires_at: "2026-12-12T09:04:00Z",
+  },
+};
+
+export const PRIYAS_COPY: Schemas["Pipeline"] = {
+  ...COPY,
+  id: "pl_copy_2",
+  name: "orders_daily_priya_shah_77ab",
+  owner: PRIYA,
+  run_as: PRIYA,
+  copy: {
+    of: "pl_orders",
+    kind: "per_user",
+    last_update_at: "2026-11-20T09:04:00Z",
+    expires_at: "2026-12-04T09:04:00Z",
+  },
+};
+
+export const DIFF: Schemas["PipelineDiff"] = {
+  of: "pl_orders",
+  production_moved: false,
+  note: "Tables that the caller may not read are left out.",
+  datasets: [
+    {
+      name: "main.sales.orders_raw",
+      copy: "main.sales_asha_rao_1f3c.orders_raw",
+      change: "definition_changed" as Schemas["DatasetClass"],
+      columns: [
+        {
+          name: "amount",
+          change: "type_changed" as Schemas["ColumnChange"],
+          copy_type: "double",
+          production_type: "decimal(10, 2)",
+        },
+        { name: "channel", change: "added" as Schemas["ColumnChange"], copy_type: "string" },
+        { name: "note", change: "removed" as Schemas["ColumnChange"], production_type: "string" },
+      ],
+      rows: { copy: 9120, production: 9125 },
+    },
+    {
+      name: "main.sales.orders_by_day",
+      copy: "main.sales_asha_rao_1f3c.orders_by_day",
+      change: "unchanged" as Schemas["DatasetClass"],
+      columns: [],
+      rows: { copy: 365, production: 365 },
+    },
+  ],
+};
+
 export const PROJECT_TEXT =
   "name: orders_daily\nstorage: main.sales._pipelines/orders_daily\nlibraries:\n  - glob:\n      include: sql/**\n";
 export const ORDERS_SQL =
@@ -196,6 +259,32 @@ export const GRAPH: Schemas["PipelineGraph"] = {
   ],
 };
 
+const COPY_GRAPH: Schemas["PipelineGraph"] = {
+  version: 1,
+  hidden: false,
+  datasets: [
+    {
+      name: "main.sales_asha_rao_1f3c.orders_raw",
+      kind: "streaming_table",
+      reads: [{ name: "main.sales.orders", dataset: false }],
+    },
+    {
+      name: "main.sales_asha_rao_1f3c.orders_by_day",
+      kind: "materialized_view",
+      reads: [{ name: "main.sales_asha_rao_1f3c.orders_raw", dataset: true }],
+    },
+  ],
+};
+
+/** The update that built the copy. */
+export const BUILT = run("run_9", {
+  requested_by: ASHA,
+  version: 1,
+  queued_at: "2026-11-28T09:02:00Z",
+  started_at: "2026-11-28T09:02:02Z",
+  ended_at: "2026-11-28T09:04:00Z",
+});
+
 const event = (
   runId: string,
   seq: number,
@@ -259,6 +348,24 @@ export function pipelineAnswer(path: string, params: URLSearchParams): unknown {
       return MANAGED;
     case "/pl_old":
       return GONE;
+    case "/pl_copy":
+      return COPY;
+    case "/pl_orders/copies":
+      return { items: [COPY, PRIYAS_COPY] };
+    case "/pl_devices/copies":
+      return { items: [] };
+    case "/pl_copy/diff":
+      return DIFF;
+    case "/pl_copy/versions":
+      return { items: [version(1, "live")] };
+    case "/pl_copy/updates":
+      return { items: [BUILT] };
+    case "/pl_copy/updates/run_9":
+      return BUILT;
+    case "/pl_copy/graph":
+      return COPY_GRAPH;
+    case "/pl_copy/triggers":
+      return { triggers: [] };
     case "/pl_orders/versions":
     case "/pl_old/versions":
       return { items: VERSIONS };

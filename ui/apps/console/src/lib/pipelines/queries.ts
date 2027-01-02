@@ -17,7 +17,7 @@ export const isList = (key: readonly unknown[]) => key[3] === "list" && typeof k
 /** A read of pipelines. A 403 or 404 to it takes away what was read before: the person may not read it any more, and it
  *  must not come back when a later read fails in another way. A 403, and a list's 404, are about the whole workspace,
  *  another 404 about one pipeline. */
-const readOf =
+export const readOf =
   <T>(ws: string, read: (pageParam: string | undefined) => Promise<T>) =>
   async (of: {
     client: QueryClient;
@@ -257,11 +257,10 @@ export const patchPipeline = async (
   );
 
 export const deletePipeline = async (ws: string, p: Pick<Pipeline, "id" | "version">): Promise<void> => {
-  body(
-    await api.DELETE("/api/v1/w/{ws}/pipelines/{pipeline}", {
-      params: { path: { ws, pipeline: p.id }, header: ifMatch(p.version) },
-    }),
-  );
+  // Its answer has no body: 204.
+  await api.DELETE("/api/v1/w/{ws}/pipelines/{pipeline}", {
+    params: { path: { ws, pipeline: p.id }, header: ifMatch(p.version) },
+  });
 };
 
 export const restorePipeline = async (ws: string, pipeline: string): Promise<Pipeline> =>
@@ -366,6 +365,20 @@ export const graphQuery = (ws: string, pipeline: string) => ({
   queryFn: readOf<Schemas["PipelineGraph"]>(ws, async () =>
     body(await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/graph", { params: { path: { ws, pipeline } } })),
   ),
+});
+
+/** The copies people made of a pipeline to test a change, newest first, a page at a time. */
+export const copiesQuery = (ws: string, pipeline: string) => ({
+  queryKey: [...pipelinesKey(ws), pipeline, "copies"] as const,
+  queryFn: readOf(ws, async (pageParam) =>
+    body(
+      await api.GET("/api/v1/w/{ws}/pipelines/{pipeline}/copies", {
+        params: { path: { ws, pipeline }, query: { page_size: 50, ...(pageParam ? { page_token: pageParam } : {}) } },
+      }),
+    ),
+  ),
+  initialPageParam: undefined as string | undefined,
+  getNextPageParam: (last: { next_page_token?: string | null }) => last.next_page_token ?? undefined,
 });
 
 /** What happened in the runs of the last 30 days, newest first, a page at a time. */

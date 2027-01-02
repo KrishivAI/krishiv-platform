@@ -128,6 +128,9 @@
   color: var(--muted);
   font-size: 13px;
 }
+.k-list + .jb-quiet {
+  margin-top: var(--space-3);
+}
 .jb-name {
   font-weight: 600;
   margin-right: 8px;

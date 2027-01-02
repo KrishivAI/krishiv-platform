@@ -18,6 +18,7 @@
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as jobText from "#lib/i18n/gen/jobs.ts";
+  import * as copyText from "#lib/i18n/gen/pipelines-copy.ts";
   import * as flow from "#lib/i18n/gen/pipelines-flow.ts";
   import * as l from "#lib/i18n/gen/pipelines-list.ts";
   import * as t from "#lib/i18n/gen/pipelines-page.ts";
@@ -28,6 +29,7 @@
   import { heldText } from "#lib/pipelines/flow-text.ts";
   import { managedBy, type Pipeline } from "#lib/pipelines/model.ts";
   import {
+    copiesQuery,
     graphQuery,
     idAt,
     keepPipeline,
@@ -88,6 +90,10 @@
   const live = $derived(listed ?? (deployed ? graph.data?.version : undefined));
   const held = $derived(heldText(p?.state));
   const triggers = createQuery(() => ({ ...triggersQuery(ws, id), enabled: deployed }));
+  // The copies people made of it to test a change; one cannot be copied again.
+  const copies = createInfiniteQuery(() => ({ ...copiesQuery(ws, id), enabled: deployed && !p?.copy }));
+  const copyList = $derived(copies.data?.pages.flatMap((c) => c.items) ?? []);
+  const own = $derived(copyList.find((c) => c.owner.id === me.data?.id));
   const next = $derived(nextRun(triggers.data?.triggers ?? []));
 
   // What the page opens with: its code is asked for with the page, not after the updates are read.
@@ -112,8 +118,10 @@
           ? t.seeSettings()
           : undefined,
   );
-  showSection("left", () => ({ label: jobText.title(), body: jobs }));
-  showSection("right", () => (p ? { label: m.tabSettings(), body: settings, phone: true } : undefined));
+  /** A copy's page has no lists and no settings beside it. */
+  const copyPage = $derived(viewTitle === undefined ? p?.copy : undefined);
+  showSection("left", () => (copyPage ? undefined : { label: jobText.title(), body: jobs }));
+  showSection("right", () => (p && !copyPage ? { label: m.tabSettings(), body: settings, phone: true } : undefined));
 
   /** The list stands beside the page: no way back to it above the title. */
   const beside = new MediaQuery("(min-width: 1024px)", true);
@@ -145,12 +153,14 @@
   let queued = $state<string | undefined>();
   let confirming = $state(false);
   let asked = $state(false);
+  let copying = $state(false);
+  let askedCopy = $state(false);
   // The page stays when another pipeline is chosen beside it, or gets this name: what was asked and said is about the one before.
   $effect.pre(() => {
     void [ws, at, id];
     untrack(() => {
       failed = queued = undefined;
-      confirming = asked = false;
+      confirming = asked = copying = askedCopy = false;
     });
   });
   const isShown = (of: Of) => of.ws === ws && of.id === id;
@@ -189,7 +199,9 @@
         ? flow.pauseFailed()
         : verb === "resume"
           ? flow.resumeFailed()
-          : l.restoreFailed({ name: p?.name ?? "" });
+          : p?.copy
+            ? copyText.backFailed()
+            : l.restoreFailed({ name: p?.name ?? "" });
 
   // A pipeline that got a new owner starts again only when that owner says so.
   const resumable = $derived(
@@ -245,8 +257,30 @@
     {#if editable}
       <MoreMenu name={p.name}>
         {#snippet items(close: () => void)}
-          <a role="menuitem" href="{path}?tab=settings" onclick={close}>{m.rename()}</a>
-          {#if deployed && p.state === "active"}
+          <!-- A copy has its name from the pipeline, and only a person starts its updates. -->
+          {#if !p.copy}
+            <a role="menuitem" href="{path}?tab=settings" onclick={close}>{m.rename()}</a>
+            {#if own}
+              <a
+                role="menuitem"
+                href={resolve("/(app)/w/[ws]/pipelines/[pipeline]", { ws, pipeline: own.id })}
+                onclick={close}
+              >
+                {copyText.openYours()}
+              </a>
+            {:else if deployed && copies.isSuccess}
+              <button
+                role="menuitem"
+                onclick={() => {
+                  close();
+                  copying = askedCopy = true;
+                }}
+              >
+                {copyText.start()}
+              </button>
+            {/if}
+          {/if}
+          {#if deployed && p.state === "active" && !p.copy}
             <button
               role="menuitem"
               disabled={act.isPending}
@@ -284,10 +318,27 @@
   {/if}
 {/snippet}
 
+{#snippet said()}
+  <div role="status">
+    {#if queued}
+      <p class="k-callout jb-said">
+        {t.updateQueued()}
+        <a href={resolve("/(app)/w/[ws]/pipelines/[pipeline]/runs/[run]", { ws, pipeline: id, run: queued })}>
+          {t.openUpdate()}
+        </a>
+      </p>
+    {/if}
+    {#if p?.deleted_at && !copyPage}
+      <p>{m.deletedOn({ time: atText(p.deleted_at, now, loc) })} {m.deleteBack()}</p>
+    {/if}
+  </div>
+  {#if failed}<ErrorState error={failed.error} title={failedTitle(failed.verb)} />{/if}
+{/snippet}
+
 <div class="k-page">
   {#if p && viewTitle}
     <PageHead title={viewTitle} back={{ href: path, label: p.name }} />
-  {:else}
+  {:else if !copyPage}
     <PageHead
       title={missing ? m.notFoundTitle() : (p?.name ?? l.title())}
       back={beside.current ? undefined : { href: list, label: m.backToList() }}
@@ -307,22 +358,39 @@
   {:else if !p}
     <Loading lines={6} />
   {:else}
-    <div role="status">
-      {#if queued}
-        <p class="k-callout jb-said">
-          {t.updateQueued()}
-          <a href={resolve("/(app)/w/[ws]/pipelines/[pipeline]/runs/[run]", { ws, pipeline: id, run: queued })}>
-            {t.openUpdate()}
-          </a>
-        </p>
-      {/if}
-      {#if p.deleted_at}
-        <p>{m.deletedOn({ time: atText(p.deleted_at, now, loc) })} {m.deleteBack()}</p>
-      {/if}
-    </div>
-    {#if failed}<ErrorState error={failed.error} title={failedTitle(failed.verb)} />{/if}
+    {#if !copyPage}{@render said()}{/if}
 
-    {#if tab === "updates"}
+    {#if copyPage}
+      {@const copy = copyPage}
+      {#if runs.isPending}
+        <Loading lines={6} />
+      {:else if runs.isError && runList.length === 0}
+        <ErrorState read error={runs.error} onRetry={() => void runs.refetch()} />
+      {:else}
+        {#key p.id}
+          <Lazy load={() => import("#lib/pipelines/CopyPage.svelte")} loading={Loading}>
+            {#snippet children(CopyPage)}
+              <CopyPage
+                {ws}
+                pipeline={p}
+                {copy}
+                me={me.data?.id}
+                {deployed}
+                {editable}
+                runs={runList}
+                {now}
+                busy={act.isPending}
+                {badge}
+                {actions}
+                {said}
+                onrun={() => send("run")}
+                onrestore={() => send("restore")}
+              />
+            {/snippet}
+          </Lazy>
+        {/key}
+      {/if}
+    {:else if tab === "updates"}
       {#if p.description}<p class="pp-about">{p.description}</p>{/if}
       {#if project}
         <p>
@@ -363,6 +431,11 @@
           {/snippet}
         </Lazy>
       {/if}
+      {#if copyList.length > 0}
+        <Lazy load={() => import("#lib/pipelines/Copies.svelte")}>
+          {#snippet children(Copies)}<Copies {ws} pipeline={p} me={me.data?.id} {now} />{/snippet}
+        </Lazy>
+      {/if}
     {:else if tab === "settings"}
       {#key p.id}
         <Lazy load={() => import("#lib/pipelines/Settings.svelte")} loading={Loading}>
@@ -394,9 +467,16 @@
         {/snippet}
       </Lazy>
     {/if}
+    {#if askedCopy}
+      {#await import("#lib/pipelines/NewCopy.svelte") then { default: NewCopy }}
+        <NewCopy {ws} pipeline={p} bind:open={copying} />
+      {:catch error}
+        <ErrorState {error} onRetry={() => location.reload()} />
+      {/await}
+    {/if}
     {#if asked}
       {#await import("#lib/pipelines/DeletePipeline.svelte") then { default: DeletePipeline }}
-        <DeletePipeline {ws} pipeline={p} bind:open={confirming} />
+        <DeletePipeline {ws} pipeline={p} me={me.data?.id} bind:open={confirming} />
       {:catch error}
         <ErrorState {error} onRetry={() => location.reload()} />
       {/await}

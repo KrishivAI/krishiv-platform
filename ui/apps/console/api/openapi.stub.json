@@ -481,6 +481,396 @@
         }
       }
     },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/copies": {
+      "get": {
+        "operationId": "list_pipeline_copies",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order created_at, newest first, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/Pipeline"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of copies.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List the copies of a pipeline that you may see",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}/diff": {
+      "get": {
+        "operationId": "diff_pipeline_copy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PipelineDiff"
+                }
+              }
+            },
+            "description": "The differences.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Compare what a copy built with production, for the datasets that you may read",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:copy": {
+      "post": {
+        "operationId": "copy_pipeline",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CopyPipeline"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pipeline"
+                }
+              }
+            },
+            "description": "The copy you have already.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Operation"
+                }
+              }
+            },
+            "description": "The operation that builds the copy.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Make your own copy of a pipeline, to try a change on it",
+        "x-krishiv-needs": {
+          "resource_kind": "pipeline",
+          "verb": "create"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/pipelines/{pipeline}:extend": {
+      "post": {
+        "operationId": "extend_pipeline_copy",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "pipeline",
+            "required": true,
+            "schema": {
+              "pattern": "^pl_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Pipeline"
+                }
+              }
+            },
+            "description": "The copy.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Keep a copy 14 days longer, at most 90 days after it was made",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
     "/api/v1/w/{ws}/pipelines/{pipeline}/plan": {
       "get": {
         "operationId": "get_pipeline_plan",
@@ -42146,6 +42536,10 @@
             "format": "int64",
             "minimum": 0,
             "type": "integer"
+          },
+          "copy": {
+            "$ref": "#/components/schemas/PipelineCopy",
+            "description": "What it is a copy of: only on a copy."
           }
         },
         "required": [
@@ -44398,6 +44792,201 @@
           }
         },
         "required": ["id", "kind", "fired_at", "subject_kind", "subject_hidden"],
+        "type": "object"
+      },
+      "PipelineDiff": {
+        "description": "How what a copy has deployed differs from what its pipeline has. It never holds values of rows.",
+        "properties": {
+          "datasets": {
+            "description": "The datasets that the copy builds or no longer has, by name: those with tables that the caller may read, both\nthe copy's and production's.",
+            "items": {
+              "$ref": "#/components/schemas/DatasetDiff"
+            },
+            "type": "array"
+          },
+          "note": {
+            "description": "What the list leaves out. The same sentence every time, also when nothing was left out.",
+            "type": "string"
+          },
+          "of": {
+            "description": "The pipeline it was made from, `pl_…`.",
+            "type": "string"
+          },
+          "production_moved": {
+            "description": "Whether another version of that pipeline is live by now than the one the copy's files were compared with. The\n`change` of a dataset is then the one of that earlier version; a deploy of the copy compares again.",
+            "type": "boolean"
+          },
+          "sampled": {
+            "$ref": "#/components/schemas/PipelineSample",
+            "description": "How much of the production data the copy reads: absent when it reads all of it. With it there are no row counts."
+          }
+        },
+        "required": ["of", "production_moved", "note", "datasets"],
+        "type": "object"
+      },
+      "DatasetDiff": {
+        "description": "One dataset in a copy and in production.",
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/DatasetClass",
+            "description": "How its definition changed. `unchanged` for one that is built because it reads a changed one, or was chosen."
+          },
+          "columns": {
+            "description": "The columns that differ, by name. Empty when only one side has the dataset.",
+            "items": {
+              "$ref": "#/components/schemas/ColumnDiff"
+            },
+            "type": "array"
+          },
+          "copy": {
+            "description": "The table that the copy writes instead: absent when the copy's files no longer have the dataset.",
+            "type": "string"
+          },
+          "name": {
+            "description": "Its name in production.",
+            "type": "string"
+          },
+          "rows": {
+            "$ref": "#/components/schemas/RowCounts",
+            "description": "How many rows its tables have: absent when that is not known for each of them, or when the caller may not read\nevery row."
+          }
+        },
+        "required": ["name", "change", "columns"],
+        "type": "object"
+      },
+      "ColumnDiff": {
+        "description": "A column that is not the same in a copy and in production.",
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/ColumnChange",
+            "description": "What differs."
+          },
+          "copy_type": {
+            "description": "Its Iceberg type in the copy."
+          },
+          "name": {
+            "description": "Its name.",
+            "type": "string"
+          },
+          "production_type": {
+            "description": "Its Iceberg type in production."
+          }
+        },
+        "required": ["name", "change"],
+        "type": "object"
+      },
+      "ColumnChange": {
+        "anyOf": [
+          {
+            "enum": ["added", "removed", "type_changed"],
+            "type": "string"
+          },
+          {
+            "type": "string"
+          }
+        ],
+        "description": "How a column of a copy differs from production.",
+        "x-krishiv-open": true
+      },
+      "RowCounts": {
+        "description": "The rows of a dataset's tables.",
+        "properties": {
+          "copy": {
+            "description": "Those of the copy's table: absent when the copy does not have the dataset.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "production": {
+            "description": "Those of production's table: absent when production does not have the dataset.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "PipelineSample": {
+        "additionalProperties": false,
+        "description": "The part of the production data that a copy reads.",
+        "properties": {
+          "percent": {
+            "description": "The share of the rows of each input, in percent.",
+            "format": "double",
+            "type": "number"
+          },
+          "since": {
+            "description": "Only the rows from this time on, RFC 3339.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "CopyPipeline": {
+        "additionalProperties": false,
+        "description": "The copy to make. It writes to schemas of its own and reads everything that it does not build from production. It\nneeds the right to change the pipeline, because the copy shows its files.",
+        "properties": {
+          "full": {
+            "description": "Builds every dataset.",
+            "type": "boolean"
+          },
+          "isolate": {
+            "$ref": "#/components/schemas/Isolate",
+            "description": "Whom it is for."
+          },
+          "sample": {
+            "description": "The percentage of the rows to read from each production table, above 0 and below 100. All of them without it.",
+            "format": "double",
+            "type": ["number", "null"]
+          },
+          "select": {
+            "description": "The datasets to build, by name; a `+` at the end of one takes everything that reads it too. Without any, and\nwithout `full`, the copy builds what differs from production and everything that reads it.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["isolate"],
+        "type": "object"
+      },
+      "Isolate": {
+        "description": "Whom a copy of a pipeline is for.",
+        "enum": ["per-user"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "PipelineCopy": {
+        "description": "What makes a pipeline a copy of another.",
+        "properties": {
+          "expires_at": {
+            "description": "When it is deleted with its schemas, RFC 3339 in UTC.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`per_user` for a person's own copy, `per_pr` for the copy of a pull request.",
+            "type": "string"
+          },
+          "last_update_at": {
+            "description": "When it was last deployed or changed, RFC 3339 in UTC.",
+            "type": "string"
+          },
+          "of": {
+            "description": "The pipeline it was made from, `pl_…`.",
+            "type": "string"
+          },
+          "pr": {
+            "description": "The number of the pull request: only on a `per_pr` copy.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "sampled": {
+            "$ref": "#/components/schemas/PipelineSample",
+            "description": "How much of the production data it reads: absent when it reads all of it."
+          }
+        },
+        "required": ["of", "kind", "last_update_at", "expires_at"],
         "type": "object"
       }
     }

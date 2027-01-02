@@ -388,6 +388,7 @@ test.describe("a pipeline", () => {
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText("Its tables and their data stay");
     await dialog.getByRole("button", { name: /^Delete/ }).click();
+    await expect(dialog).toBeHidden();
     await expect(page.getByRole("button", { name: "Restore" })).toBeVisible();
     await expect(page.getByRole("button", { name: "Update now" })).toHaveCount(0);
     expect(stubs.sent.filter((s) => s.method === "DELETE")).toHaveLength(1);
