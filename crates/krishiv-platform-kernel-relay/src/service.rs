@@ -28,11 +28,10 @@ use axum::response::{IntoResponse as _, Response};
 use axum::routing::get;
 use krishiv_notebook_format::{CellId, CellKey, CellRun, Document};
 use krishiv_platform_http::{FrameConfig, HttpError, RouteSlot, frame};
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ErrorCode, FileId, PlatformId as _};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::json;
-use uuid::Uuid;
 
 use crate::budget::{Budget, Share};
 use crate::condition::version as version_tag;
@@ -212,10 +211,16 @@ impl Relay {
             .await
             .map_err(refusal::files)?;
         held.shrink(opened.bytes.len());
+        let saves = self.files.saves();
         let bytes = blocking(held, move || {
             NotebookView::new(opened.place, opened.version, &opened.bytes, embedded)
                 .map_err(|e| refusal::notebook(&e))
-                .and_then(|view| encoded(&view))
+                .and_then(|mut view| {
+                    if !saves {
+                        view.without_saving();
+                    }
+                    encoded(&view)
+                })
         })
         .await?;
         Ok(json_bytes(bytes))
@@ -362,8 +367,8 @@ impl Relay {
             return Err(denied("This ticket is not valid from here."));
         }
         // A Git copy's ticket opens no notebook: its conflicts have their own route.
-        match Uuid::try_parse(file) {
-            Ok(file) if ticket.subject == Subject::File(file) => Ok(ticket),
+        match file.parse::<FileId>() {
+            Ok(file) if ticket.subject == Subject::File(file.as_uuid()) => Ok(ticket),
             _ => Err(ApiError::not_found()),
         }
     }

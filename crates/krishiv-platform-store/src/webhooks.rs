@@ -57,14 +57,20 @@ pub struct Endpoint {
     pub url: String,
     /// The event types it asked for.
     pub event_types: Vec<String>,
-    /// The signing secret's name in the secrets store.
-    pub secret_ref: String,
-    /// The previous secret's name, while a rotation lasts.
-    pub previous_secret_ref: Option<String>,
+    /// The sealed signing secret; `None` in a row that no create of this release made.
+    pub signing_sealed: Option<Vec<u8>>,
+    /// The generation the sealed bytes are bound to.
+    pub signing_generation: Option<i64>,
+    /// The sealed secret before it, while a rotation lasts.
+    pub previous_sealed: Option<Vec<u8>>,
+    /// The generation of the previous one.
+    pub previous_generation: Option<i64>,
     /// The last outbox position sent or passed over.
     pub position: i64,
     /// Whose view decides what is sent (D 4 b).
     pub owner_id: Uuid,
+    /// The row's version; each change of the endpoint raises it.
+    pub version: i64,
 }
 
 /// What an endpoint has not been sent yet.
@@ -79,11 +85,11 @@ pub struct Pending {
     pub skipped: bool,
 }
 
-/// The attempts so far to send one event to one endpoint.
+/// The failed attempts to send one event to one endpoint since its last `2xx`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Progress {
-    /// The number of the last attempt.
-    pub attempts: u32,
+    /// How many there are.
+    pub failures: u32,
     /// How long ago the last was recorded, by the database's clock.
     pub since_last: Duration,
 }
@@ -103,12 +109,33 @@ pub struct Current {
 pub struct Attempt {
     /// The event.
     pub event_id: Uuid,
-    /// Its number, from 1.
-    pub number: u32,
+    /// The event's position in the outbox.
+    pub position: i64,
     /// The receiver's status; `None` when it gave none.
     pub status: Option<u16>,
     /// How long it took.
     pub duration_ms: i64,
+}
+
+/// What [`record`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Recorded {
+    /// The attempt's number, from 1.
+    pub number: u32,
+    /// What it means for the endpoint.
+    pub outcome: Outcome,
+}
+
+/// What an attempt did to its endpoint.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// The receiver took the event, and the endpoint's position is now there.
+    Moved,
+    /// The attempt failed, and the event is to be tried again within the retry window.
+    Waiting,
+    /// The position stays and no retry begins: the endpoint is no longer `active`, was changed since the sender read
+    /// it, or is past the event already, because another sender delivered it.
+    Unchanged,
 }
 
 /// Why the sender stops an endpoint.
@@ -127,10 +154,12 @@ pub enum Halt {
 pub async fn active_endpoints(tx: &mut CrossOrgTx) -> Result<Vec<Endpoint>, StoreError> {
     let endpoints = sqlx::query_as!(
         Endpoint,
-        "SELECT org_id, workspace_id, id, url, event_types, secret_ref, \
-                CASE WHEN previous_secret_until > statement_timestamp() THEN previous_secret_ref END \
-                    AS previous_secret_ref, \
-                position, owner_id \
+        "SELECT org_id, workspace_id, id, url, event_types, signing_sealed, signing_generation, \
+                CASE WHEN previous_valid_until > statement_timestamp() THEN previous_sealed END \
+                    AS previous_sealed, \
+                CASE WHEN previous_valid_until > statement_timestamp() THEN previous_generation END \
+                    AS previous_generation, \
+                position, owner_id, version \
          FROM webhook_endpoints WHERE state = 'active' ORDER BY position"
     )
     .fetch_all(&mut **tx)
@@ -147,10 +176,12 @@ pub async fn current(
     endpoint: &Endpoint,
 ) -> Result<Option<Current>, StoreError> {
     let row = sqlx::query!(
-        "SELECT url, event_types, secret_ref, \
-                CASE WHEN previous_secret_until > statement_timestamp() THEN previous_secret_ref END \
-                    AS previous_secret_ref, \
-                position, owner_id, \
+        "SELECT url, event_types, signing_sealed, signing_generation, \
+                CASE WHEN previous_valid_until > statement_timestamp() THEN previous_sealed END \
+                    AS previous_sealed, \
+                CASE WHEN previous_valid_until > statement_timestamp() THEN previous_generation END \
+                    AS previous_generation, \
+                position, owner_id, version, \
                 (extract(epoch FROM statement_timestamp() - failing_since) * 1000000)::bigint AS failing_us \
          FROM webhook_endpoints \
          WHERE org_id = $1 AND workspace_id = $2 AND id = $3 AND state = 'active'",
@@ -164,10 +195,13 @@ pub async fn current(
         endpoint: Endpoint {
             url: r.url,
             event_types: r.event_types,
-            secret_ref: r.secret_ref,
-            previous_secret_ref: r.previous_secret_ref,
+            signing_sealed: r.signing_sealed,
+            signing_generation: r.signing_generation,
+            previous_sealed: r.previous_sealed,
+            previous_generation: r.previous_generation,
             position: r.position,
             owner_id: r.owner_id,
+            version: r.version,
             ..endpoint.clone()
         },
         failing_for: r.failing_us.map(age),
@@ -180,6 +214,9 @@ fn age(us: i64) -> Duration {
 }
 
 /// Up to `limit` events `endpoint` has not been sent.
+///
+/// An event's `created_at` is when its change began. A change that began before the endpoint was created and ended
+/// after it has a later position, and is not sent: the endpoint is for what happens after its creation.
 ///
 /// # Errors
 /// The database.
@@ -210,6 +247,8 @@ pub async fn pending(
          FROM outbox \
          WHERE org_id = $1 AND workspace_id = $2 AND type = ANY ($3) AND position > $4 AND position <= $5 \
            AND subject_type <> 'notice' \
+           AND created_at >= (SELECT e.created_at FROM webhook_endpoints e \
+                              WHERE e.org_id = $1 AND e.workspace_id = $2 AND e.id = $7) \
          ORDER BY position LIMIT $6",
         endpoint.org_id,
         endpoint.workspace_id,
@@ -217,6 +256,7 @@ pub async fn pending(
         endpoint.position,
         newest,
         i64::from(limit),
+        endpoint.id,
     )
     .fetch_all(&mut **tx)
     .await?;
@@ -236,7 +276,8 @@ pub async fn pending(
     })
 }
 
-/// The attempts recorded for `event_id` to `endpoint`; `None` before the first.
+/// The failed attempts recorded for `event_id` to `endpoint` since its last `2xx`; `None` when there are none. An
+/// event that was delivered is still due when the endpoint was changed during the delivery.
 ///
 /// # Errors
 /// The database; [`StoreError::Refused`] for a stored number or time that does not fit.
@@ -245,24 +286,27 @@ pub async fn progress(
     endpoint: &Endpoint,
     event_id: Uuid,
 ) -> Result<Option<Progress>, StoreError> {
-    let row = sqlx::query!(
-        "SELECT max(attempt) AS attempts, \
-                (extract(epoch FROM statement_timestamp() - max(at)) * 1000000)::bigint AS since_last_us \
+    let (failures, last): (i64, Option<i64>) = sqlx::query_as(
+        "SELECT count(*), \
+                (extract(epoch FROM statement_timestamp() - max(at)) * 1000000)::bigint \
          FROM webhook_deliveries \
-         WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4",
-        endpoint.org_id,
-        endpoint.workspace_id,
-        endpoint.id,
-        event_id,
+         WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4 \
+           AND attempt > (SELECT coalesce(max(attempt), 0) FROM webhook_deliveries \
+                          WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4 \
+                            AND status BETWEEN 200 AND 299)",
     )
+    .bind(endpoint.org_id)
+    .bind(endpoint.workspace_id)
+    .bind(endpoint.id)
+    .bind(event_id)
     .fetch_one(&mut **tx)
     .await?;
-    let (Some(attempts), Some(last)) = (row.attempts, row.since_last_us) else {
+    let Some(last) = last else {
         return Ok(None);
     };
     Ok(Some(Progress {
-        attempts: u32::try_from(attempts)
-            .map_err(|_| StoreError::Refused("webhooks: a negative attempt number".into()))?,
+        failures: u32::try_from(failures)
+            .map_err(|_| StoreError::Refused("webhooks: too many attempts".into()))?,
         since_last: age(last),
     }))
 }
@@ -280,52 +324,81 @@ async fn hold(tx: &mut CrossOrgTx, org: &str, workspace: &str) -> Result<(), Sto
     Ok(())
 }
 
-/// Records one attempt, and starts or ends the endpoint's retry window with its outcome.
+/// Records one attempt under the event's next number. A `2xx` moves the endpoint's position to the event and ends
+/// its retry window; anything else starts the window, unless it runs already.
+///
+/// The number is given here, with the endpoint's row locked, and not by the sender: a sender that lost its lock can
+/// end a delivery that another sender makes too. Both are recorded then. The position moves in the same transaction,
+/// so it alone tells whether the event was delivered to the endpoint as it is now: a `2xx` of an endpoint that was
+/// changed meanwhile, which can have another address, does not move it, and only ends the retry window. A failure of
+/// such an endpoint leaves the window as it is.
 ///
 /// # Errors
-/// The database: a repeated attempt number among them.
+/// The database; [`StoreError::Refused`] for a stored number that does not fit.
 pub async fn record(
     tx: &mut CrossOrgTx,
     endpoint: &Endpoint,
     attempt: &Attempt,
-) -> Result<(), StoreError> {
-    let number = i32::try_from(attempt.number)
-        .map_err(|_| StoreError::Refused("webhooks: too many attempts".into()))?;
+) -> Result<Recorded, StoreError> {
     hold(
         tx,
         &endpoint.org_id.to_string(),
         &endpoint.workspace_id.to_string(),
     )
     .await?;
-    sqlx::query!(
+    sqlx::query("SELECT id FROM webhook_endpoints WHERE id = $1 FOR UPDATE")
+        .bind(endpoint.id)
+        .execute(&mut **tx)
+        .await?;
+    // A statement of its own, so that it sees what was recorded while this one waited for the row.
+    let number: i32 = sqlx::query_scalar(
         "INSERT INTO webhook_deliveries \
              (org_id, workspace_id, endpoint_id, event_id, attempt, status, duration_ms) \
-         VALUES ($1, $2, $3, $4, $5, $6, $7)",
-        endpoint.org_id,
-        endpoint.workspace_id,
-        endpoint.id,
-        attempt.event_id,
-        number,
-        attempt.status.map(i32::from),
-        attempt.duration_ms,
+         SELECT $1, $2, $3, $4, coalesce(max(attempt), 0) + 1, $5, $6 \
+         FROM webhook_deliveries \
+         WHERE org_id = $1 AND workspace_id = $2 AND endpoint_id = $3 AND event_id = $4 \
+         RETURNING attempt",
     )
-    .execute(&mut **tx)
+    .bind(endpoint.org_id)
+    .bind(endpoint.workspace_id)
+    .bind(endpoint.id)
+    .bind(attempt.event_id)
+    .bind(attempt.status.map(i32::from))
+    .bind(attempt.duration_ms)
+    .fetch_one(&mut **tx)
     .await?;
-    let delivered = attempt.status.is_some_and(|s| (200..300).contains(&s));
-    sqlx::query!(
-        "UPDATE webhook_endpoints SET failing_since = \
-             CASE WHEN $2 THEN NULL ELSE coalesce(failing_since, statement_timestamp()) END \
-         WHERE id = $1 AND state = 'active'",
-        endpoint.id,
-        delivered,
+    let accepted = attempt.status.is_some_and(|s| (200..300).contains(&s));
+    // Whether the endpoint is the one that was sent to; no row when it is stopped or past the event.
+    let same: Option<bool> = sqlx::query_scalar(
+        "UPDATE webhook_endpoints SET \
+             position = CASE WHEN $4 AND version = $3 THEN $2 ELSE position END, \
+             failing_since = CASE WHEN $4 THEN NULL \
+                                  WHEN version = $3 THEN coalesce(failing_since, statement_timestamp()) \
+                                  ELSE failing_since END \
+         WHERE id = $1 AND state = 'active' AND position < $2 \
+         RETURNING version = $3",
     )
-    .execute(&mut **tx)
+    .bind(endpoint.id)
+    .bind(attempt.position)
+    .bind(endpoint.version)
+    .bind(accepted)
+    .fetch_optional(&mut **tx)
     .await?;
-    hold(tx, "", "").await
+    let outcome = match (same == Some(true), accepted) {
+        (false, _) => Outcome::Unchanged,
+        (true, true) => Outcome::Moved,
+        (true, false) => Outcome::Waiting,
+    };
+    hold(tx, "", "").await?;
+    Ok(Recorded {
+        number: u32::try_from(number)
+            .map_err(|_| StoreError::Refused("webhooks: a negative attempt number".into()))?,
+        outcome,
+    })
 }
 
-/// Moves an `active` endpoint's position forward to `position`; `false` when it is no longer `active` or is
-/// already there.
+/// Moves an `active` endpoint's position forward to `position`; `false` when it is no longer `active`, is already
+/// there, or was changed since `endpoint` was read. What was passed over then was judged by its old event types.
 ///
 /// # Errors
 /// The database.
@@ -341,9 +414,11 @@ pub async fn advance(
     )
     .await?;
     let done = sqlx::query!(
-        "UPDATE webhook_endpoints SET position = $2 WHERE id = $1 AND state = 'active' AND position < $2",
+        "UPDATE webhook_endpoints SET position = $2 \
+         WHERE id = $1 AND state = 'active' AND position < $2 AND version = $3",
         endpoint.id,
         position,
+        endpoint.version,
     )
     .execute(&mut **tx)
     .await?;
@@ -352,11 +427,18 @@ pub async fn advance(
 }
 
 /// Stops an `active` endpoint: `failing`, or `paused` with the reason `owner_gone`. `false` when it was no longer
-/// `active`, so its admins are told once.
+/// `active`, so its admins are told once, and when it was changed or its position moved since `endpoint` was read:
+/// what was judged then no longer holds. For [`Halt::Failing`] the endpoint must also have been failing for `window` by
+/// now: a `2xx` that another sender recorded meanwhile ends the retry window without moving the position.
 ///
 /// # Errors
 /// The database.
-pub async fn halt(tx: &mut CrossOrgTx, endpoint: &Endpoint, why: Halt) -> Result<bool, StoreError> {
+pub async fn halt(
+    tx: &mut CrossOrgTx,
+    endpoint: &Endpoint,
+    why: Halt,
+    window: Duration,
+) -> Result<bool, StoreError> {
     let (state, reason) = match why {
         Halt::Failing => ("failing", "retries_exhausted"),
         Halt::OwnerGone => ("paused", "owner_gone"),
@@ -367,14 +449,19 @@ pub async fn halt(tx: &mut CrossOrgTx, endpoint: &Endpoint, why: Halt) -> Result
         &endpoint.workspace_id.to_string(),
     )
     .await?;
-    let done = sqlx::query!(
+    let done = sqlx::query(
         "UPDATE webhook_endpoints SET state = $2, state_reason = $3, version = version + 1, \
              failing_since = NULL, updated_at = statement_timestamp() \
-         WHERE id = $1 AND state = 'active'",
-        endpoint.id,
-        state,
-        reason,
+         WHERE id = $1 AND state = 'active' AND version = $4 AND position = $5 \
+           AND (NOT $6 OR failing_since <= statement_timestamp() - $7 * interval '1 microsecond')",
     )
+    .bind(endpoint.id)
+    .bind(state)
+    .bind(reason)
+    .bind(endpoint.version)
+    .bind(endpoint.position)
+    .bind(why == Halt::Failing)
+    .bind(i64::try_from(window.as_micros()).unwrap_or(i64::MAX))
     .execute(&mut **tx)
     .await?;
     hold(tx, "", "").await?;

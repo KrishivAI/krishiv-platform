@@ -134,6 +134,7 @@ describe("a refusal", () => {
 
   it("of a delete says why", () => {
     expect(notDeleted(api(412), "pg")).toMatch(/not deleted/);
+    expect(notDeleted(api(404), "pg")).toMatch(/no longer exists, or you can no longer see it/);
     expect(notDeleted(api(403), "pg")).toMatch(/Only the owner/);
     expect(notDeleted(api(400), "pg")).toBe("pg was not deleted. no room");
     for (const e of [new TypeError("Failed to fetch"), api(502)])

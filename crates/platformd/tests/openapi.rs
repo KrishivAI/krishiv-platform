@@ -345,7 +345,8 @@ fn reaches_secret(
 /// `ANSWER_NOT_STORED`, and every entry there is such a route: the frame would otherwise keep the secret in
 /// `idempotency_keys.answer` for 24 hours. A `Public` `POST` (no `Idempotency-Key`) whose success answer carries a
 /// secret is in `PUBLIC_SECRET_ANSWERS`, and every entry there is such a route (the 4f409a7 review's finding 1):
-/// the frame never keys a `Public` entry, and that list names what depends on it.
+/// the frame never keys a `Public` entry, and that list names what depends on it. A `RouteEntry::secret_request` is in
+/// neither: the frame never keys it, so it stores no answer.
 #[test]
 fn an_answer_with_a_secret_is_never_stored() -> Result<(), String> {
     // Every entry, also one `serve` does not mount yet: the lists must hold before a route is served.
@@ -355,6 +356,11 @@ fn an_answer_with_a_secret_is_never_stored() -> Result<(), String> {
     let schemas = &doc["components"]["schemas"];
     let mut found = std::collections::BTreeSet::new();
     let mut found_public = std::collections::BTreeSet::new();
+    let never_keyed: Vec<_> = platformd::entries()
+        .into_iter()
+        .filter(|e| e.secret_request)
+        .filter_map(|e| e.doc.as_ref().map(|d| d.operation_id))
+        .collect();
     for item in doc["paths"].as_object().ok_or("no paths")?.values() {
         let Some(op) = item.get("post") else { continue };
         let keyed = op["parameters"]
@@ -375,7 +381,7 @@ fn an_answer_with_a_secret_is_never_stored() -> Result<(), String> {
                 .to_owned();
             if keyed {
                 found.insert(id);
-            } else {
+            } else if !never_keyed.contains(&id.as_str()) {
                 found_public.insert(id);
             }
         }
@@ -408,9 +414,9 @@ fn an_answer_with_a_secret_is_never_stored() -> Result<(), String> {
     }
 }
 
-/// An authenticated `POST` (one that takes an `Idempotency-Key`) whose request body reaches `format: password` is in
-/// `REQUEST_NOT_HASHED`, and every entry there is such a route: the frame would otherwise keep a plain SHA-256 of
-/// the password in `idempotency_keys.request_hash` for 24 hours.
+/// An authenticated `POST` whose request body reaches `format: password` is a `RouteEntry::secret_request`, which has no
+/// `Idempotency-Key`, and every such entry is one of these routes: the frame would otherwise keep a plain SHA-256 of the
+/// password in `idempotency_keys.request_hash` for 24 hours.
 #[test]
 fn a_request_with_a_secret_is_never_hashed() -> Result<(), String> {
     // Every entry, also one `serve` does not mount yet: the lists must hold before a route is served.
@@ -418,7 +424,7 @@ fn a_request_with_a_secret_is_never_hashed() -> Result<(), String> {
         .map_err(|p| format!("{p:?}"))?;
     let doc = document(&table, Surface::Public).map_err(|p| format!("{p:?}"))?;
     let schemas = &doc["components"]["schemas"];
-    let mut found = std::collections::BTreeSet::new();
+    let (mut found, mut unmarked) = (std::collections::BTreeSet::new(), Vec::new());
     for item in doc["paths"].as_object().ok_or("no paths")?.values() {
         let Some(op) = item.get("post") else { continue };
         let keyed = op["parameters"]
@@ -427,27 +433,26 @@ fn a_request_with_a_secret_is_never_hashed() -> Result<(), String> {
         let secret = op
             .pointer("/requestBody/content/application~1json/schema")
             .is_some_and(|s| reaches_secret(s, schemas, &mut Default::default()));
+        let id = op["operationId"].as_str().ok_or("no operationId")?;
         if keyed && secret {
-            found.insert(
-                op["operationId"]
-                    .as_str()
-                    .ok_or("no operationId")?
-                    .to_owned(),
-            );
+            unmarked.push(id.to_owned());
+        }
+        if secret {
+            found.insert(id.to_owned());
         }
     }
-    let listed: std::collections::BTreeSet<String> = krishiv_platform_identity::REQUEST_NOT_HASHED
-        .iter()
-        .map(|s| (*s).to_owned())
+    let stray: Vec<_> = platformd::entries()
+        .into_iter()
+        .filter(|e| e.secret_request)
+        .map(|e| e.doc.as_ref().map_or(e.path, |d| d.operation_id))
+        .filter(|id| !found.contains(*id))
         .collect();
-    let unlisted: Vec<_> = found.difference(&listed).collect();
-    let stray: Vec<_> = listed.difference(&found).collect();
-    if unlisted.is_empty() && stray.is_empty() {
+    if unmarked.is_empty() && stray.is_empty() {
         Ok(())
     } else {
         Err(format!(
-            "keyed requests with a secret not in REQUEST_NOT_HASHED: {unlisted:?}; listed but carrying no \
-             secret: {stray:?}"
+            "requests with a secret that are no `secret_request`: {unmarked:?}; marked but carrying no secret: \
+             {stray:?}"
         ))
     }
 }

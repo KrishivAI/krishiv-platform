@@ -19,7 +19,7 @@ use http::header::{AUTHORIZATION, CONTENT_TYPE};
 use http::{HeaderMap, HeaderValue, Method, StatusCode, Uri};
 use krishiv_platform_outbound::client::tls_config;
 use krishiv_platform_outbound::{
-    Client, Dial, Egress, Limits, Request, Resolve, Rules, SystemResolver, TcpDial,
+    Client, Dial, Egress, Http, Limits, Request, Resolve, Rules, SystemResolver, TcpDial,
 };
 use rustls::RootCertStore;
 use rustls::pki_types::CertificateDer;
@@ -109,7 +109,7 @@ impl HttpPost {
                 cell_ranges: Vec::new(),
                 allow_private_hosts: vec![host.trim_end_matches('.').to_ascii_lowercase()],
             },
-            allow_http: false,
+            http: Http::Never,
         };
         let limits = Limits {
             deadline: DEADLINE,

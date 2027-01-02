@@ -60,7 +60,7 @@ const WITHOUT_FAILED: [&str; 3] = [
     "update_flag",
 ];
 
-/// A webhook, put in as the create would: the server here has no secrets store to make its secret.
+/// A webhook, put in as the create would: the server here has no root key to seal its secret.
 async fn webhook(run: &mut Run<'_>, ravi: Uuid) -> TestResult {
     let webhook = Uuid::now_v7();
     let mut tx = run.w.db.store.workspace(run.w.org, run.w.ws).await?;

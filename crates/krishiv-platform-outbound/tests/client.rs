@@ -16,7 +16,7 @@ use http::header::{AUTHORIZATION, COOKIE, PROXY_AUTHORIZATION};
 use http::{HeaderMap, HeaderValue, StatusCode};
 use krishiv_platform_outbound::client::{self, DialFuture, tls_config, webpki_roots};
 use krishiv_platform_outbound::{
-    Client, Dial, Egress, Limits, OutboundError, Request, Resolve, ResolveFuture, Rules,
+    Client, Dial, Egress, Http, Limits, OutboundError, Request, Resolve, ResolveFuture, Rules,
 };
 use rustls::RootCertStore;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
@@ -164,7 +164,7 @@ struct Setup {
 fn setup(
     server: &Server,
     roots: RootCertStore,
-    allow_http: bool,
+    http: Http,
     limits: Limits,
 ) -> Result<Setup, Box<dyn Error>> {
     let public: IpAddr = PUBLIC.parse()?;
@@ -179,7 +179,7 @@ fn setup(
     });
     let rules = Rules {
         egress: Egress::default(),
-        allow_http,
+        http,
     };
     let client = Client::with_parts(
         rules,
@@ -213,7 +213,7 @@ async fn https_goes_to_the_checked_address_and_verifies_the_name() -> TestResult
         vec![("/.well-known/openid-configuration", ok("{\"a\":1}"))],
     )
     .await?;
-    let setup = setup(&server, test_roots()?, false, Limits::default())?;
+    let setup = setup(&server, test_roots()?, Http::Never, Limits::default())?;
 
     let answer = setup
         .client
@@ -243,7 +243,7 @@ async fn https_goes_to_the_checked_address_and_verifies_the_name() -> TestResult
 async fn an_untrusted_certificate_or_another_name_is_refused() -> TestResult {
     let server = Server::start(true, vec![("/", ok("x"))]).await?;
 
-    let public_roots = setup(&server, webpki_roots(), false, Limits::default())?;
+    let public_roots = setup(&server, webpki_roots(), Http::Never, Limits::default())?;
     let untrusted = public_roots
         .client
         .send(&Request::get("https://idp.test/"))
@@ -253,7 +253,7 @@ async fn an_untrusted_certificate_or_another_name_is_refused() -> TestResult {
         "{untrusted:?}"
     );
 
-    let ours = setup(&server, test_roots()?, false, Limits::default())?;
+    let ours = setup(&server, test_roots()?, Http::Never, Limits::default())?;
     let other = ours.client.send(&Request::get("https://other.test/")).await;
     assert!(matches!(other, Err(OutboundError::Tls(_))), "{other:?}");
     assert!(server.heads().is_empty(), "no request went out");
@@ -263,7 +263,7 @@ async fn an_untrusted_certificate_or_another_name_is_refused() -> TestResult {
 #[tokio::test]
 async fn a_refused_address_is_never_dialed() -> TestResult {
     let server = Server::start(false, vec![("/", ok("x"))]).await?;
-    let setup = setup(&server, test_roots()?, true, Limits::default())?;
+    let setup = setup(&server, test_roots()?, Http::Always, Limits::default())?;
     for url in [
         "http://inside.test/",
         "http://127.0.0.1/",
@@ -288,7 +288,7 @@ async fn a_refused_address_is_never_dialed() -> TestResult {
 
 impl Setup {
     fn setup_without_http(&self, server: &Server) -> Result<Setup, Box<dyn Error>> {
-        setup(server, test_roots()?, false, Limits::default())
+        setup(server, test_roots()?, Http::Never, Limits::default())
     }
 }
 
@@ -309,7 +309,7 @@ async fn a_redirect_is_an_answer_unless_followed_and_each_hop_is_checked() -> Te
         ],
     )
     .await?;
-    let setup = setup(&server, test_roots()?, true, Limits::default())?;
+    let setup = setup(&server, test_roots()?, Http::Always, Limits::default())?;
 
     let once = setup
         .client
@@ -387,7 +387,7 @@ async fn a_redirect_is_an_answer_unless_followed_and_each_hop_is_checked() -> Te
 #[tokio::test]
 async fn a_hop_never_leaves_https() -> TestResult {
     let server = Server::start(true, vec![("/down", redirect("http://idp.test/c"))]).await?;
-    let setup = setup(&server, test_roots()?, true, Limits::default())?;
+    let setup = setup(&server, test_roots()?, Http::Always, Limits::default())?;
     let down = setup
         .client
         .get_following("https://idp.test/down", &HeaderMap::new())
@@ -433,7 +433,7 @@ async fn a_name_that_changes_its_answer_is_resolved_once_per_exchange() -> TestR
         let client = Client::with_parts(
             Rules {
                 egress: Egress::default(),
-                allow_http: true,
+                http: Http::Always,
             },
             Limits::default(),
             resolver.clone(),
@@ -485,7 +485,7 @@ async fn the_body_limit_and_the_deadline_hold() -> TestResult {
         deadline: Duration::from_millis(300),
         max_body: 10,
     };
-    let setup = setup(&server, test_roots()?, true, limits)?;
+    let setup = setup(&server, test_roots()?, Http::Always, limits)?;
 
     for path in ["/declared", "/chunked"] {
         let long = setup

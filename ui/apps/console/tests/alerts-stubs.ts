@@ -2,7 +2,7 @@
 // Copyright 2026 Krishiv AI
 // Alerts in each state, one with its evaluations, and the saved query it runs a copy of.
 import { MEERA, WS } from "./dashboards-stubs";
-import { CAPABILITIES, ME, type Overrides } from "./stubs";
+import { CAPABILITIES, ME, OBJECT_ORDER, type Overrides } from "./stubs";
 
 export { WS };
 export const LATE = "alr_01jf0late";
@@ -94,6 +94,49 @@ export const text = (number: number) => ({
   parameters,
 });
 
+const finding = (id: number, change: object) => ({
+  id,
+  kind: "table_late",
+  fired_at: "2026-11-28T15:10:00Z",
+  resolved_at: null,
+  rule_id: "tbl_order",
+  rule_name: "Late",
+  subject_kind: "table",
+  subject_id: "tbl_order",
+  subject_hidden: false,
+  figures: { last_commit_at: "2026-11-28T12:10:00Z", median_interval_seconds: 3600, late_after_seconds: 10_800 },
+  ...change,
+});
+const parcels = { rule_id: "tbl_parcels", subject_id: "tbl_parcels" };
+/** What the workspace's rules found, newest first: on tables, on one the caller may not see, and an alert's own. */
+export const EVENTS = [
+  finding(5, {}),
+  finding(4, {
+    ...parcels,
+    kind: "table_volume_drop",
+    rule_name: "Volume drop",
+    fired_at: "2026-11-28T09:30:00Z",
+    figures: { operations: ["overwrite"], rows_before: 48_200, rows_after: 1_150 },
+  }),
+  finding(3, { rule_id: LATE, rule_name: "late_orders", kind: "alert", subject_kind: "alert", subject_id: LATE }),
+  finding(2, {
+    rule_id: undefined,
+    rule_name: undefined,
+    subject_id: undefined,
+    subject_hidden: true,
+    figures: undefined,
+    fired_at: "2026-11-27T10:00:00Z",
+  }),
+  finding(1, {
+    ...parcels,
+    kind: "table_small_load",
+    rule_name: "Small load",
+    fired_at: "2026-11-27T08:00:00Z",
+    resolved_at: "2026-11-27T09:00:00Z",
+    figures: { appended_rows: 12, median_appended_rows: 2_000 },
+  }),
+];
+
 /** The alert pages: the list, one alert (with `change` applied), its evaluations, and its saved query at `at`. */
 export function alertPages(change: object = {}, at = 2): Overrides {
   const verbs = { ...CAPABILITIES.verbs, alert: ["CREATE"] };
@@ -103,6 +146,10 @@ export function alertPages(change: object = {}, at = 2): Overrides {
   return {
     [`GET ${WS}/me/capabilities`]: { json: { ...CAPABILITIES, verbs, pages: [...CAPABILITIES.pages, "alerts"] } },
     [`GET ${WS}/alerts`]: { json: { items: ALERTS } },
+    [`GET ${WS}/alert-events`]: { json: { items: EVENTS } },
+    [`GET ${WS}/objects/tbl_parcels`]: {
+      json: { ...OBJECT_ORDER, id: "tbl_parcels", name: "parcels", full_name: "main.sales.parcels" },
+    },
     [`GET ${WS}/alerts/${LATE}`]: { json: held(change) },
     [`GET ${WS}/alerts/${LATE}/evaluations`]: { json: { items: EVALUATIONS } },
     [`GET ${WS}/saved-queries`]: { json: { items: [query(at)] } },
