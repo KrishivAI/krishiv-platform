@@ -46,6 +46,13 @@ test("while a save is pending the fields take no typing, and come back with its 
   await expect(page.getByRole("radio", { name: /^Never/ })).toBeEnabled();
 });
 
+/** Opens etl-m's form and waits until it holds the compute as first read: `settled` waits only for the frame, and a
+ * first read that came after `sequence` would take the other person's version for the one this person opened. */
+async function openForm(page: Page) {
+  await open(page, "/w/acme/computes/etl-m/edit");
+  await expect(page.getByRole("radio", { name: "15 minutes" })).toBeChecked();
+}
+
 /** Answers one method of etl-m in turn: each call takes the next answer (the last one repeats). Returns the
  * requests it answered (the stubs' `sent` does not see a route added after them). */
 
@@ -86,7 +93,7 @@ test("after a save the list shows the new value (the whole compute branch is rea
 });
 
 test("a 412 from a start between the open and the save is sent again on the new version", async ({ page }) => {
-  await open(page, "/w/acme/computes/etl-m/edit");
+  await openForm(page);
   await sequence(page, "GET", [{ json: { ...ETL, state: "stopped", generation: 9 } }]);
   const patches = await sequence(page, "PATCH", [CONFLICT, { json: { ...ETL, idle_timeout: null, generation: 10 } }]);
   await page.getByRole("radio", { name: /^Never/ }).check();
@@ -99,7 +106,7 @@ test("a 412 from a start between the open and the save is sent again on the new 
 test("a 412 from a change to the same field keeps what was typed, names their value; the next save goes on the new version", async ({
   page,
 }) => {
-  await open(page, "/w/acme/computes/etl-m/edit");
+  await openForm(page);
   await sequence(page, "GET", [{ json: { ...ETL, idle_timeout: 3600, generation: 9 } }]);
   const patches = await sequence(page, "PATCH", [CONFLICT, { json: { ...ETL, idle_timeout: null, generation: 10 } }]);
   await page.getByRole("radio", { name: /^Never/ }).check();
@@ -120,7 +127,7 @@ test("a 412 from a change to the same field keeps what was typed, names their va
 test("a 412 from a change to a field this person did not touch shows it, and the next save sends only this person's change", async ({
   page,
 }) => {
-  await open(page, "/w/acme/computes/etl-m/edit");
+  await openForm(page);
   const theirs = { ...ETL, limits: { ...ETL.limits, concurrency: 12 }, generation: 9 };
   await sequence(page, "GET", [{ json: theirs }]);
   const patches = await sequence(page, "PATCH", [

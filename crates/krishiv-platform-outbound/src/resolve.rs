@@ -7,7 +7,8 @@
 //! `http://0x7f.1/` is the IPv4 address it means and is judged as one, never handed to a resolver as a name.
 //! **Every address a name resolves to must pass**: an answer that mixes a public and a refused address is refused,
 //! so the choice among them cannot be steered. A URL with a user or password is refused (it would be sent).
-//! `https` is the only scheme unless the caller allows `http` ([`Rules::allow_http`]).
+//! `https` is the only scheme unless the caller allows `http` ([`Rules::http`]), for every host or only
+//! for those the policy names.
 
 use std::fmt;
 use std::future::Future;
@@ -77,13 +78,25 @@ pub enum OutboundError {
     TooLarge(usize),
 }
 
+/// Which `http` URLs are requested besides `https` ones.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Http {
+    /// None.
+    #[default]
+    Never,
+    /// Those of a host the admin named ([`Egress::allow_private_hosts`]).
+    NamedHosts,
+    /// All of them (a test).
+    Always,
+}
+
 /// What a request may reach: the egress policy and whether `http` is allowed besides `https`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Rules {
     /// The address policy.
     pub egress: Egress,
-    /// Whether an `http` URL is requested (a test, or an admin's named private host); `https` otherwise only.
-    pub allow_http: bool,
+    /// Which `http` URLs are requested; `https` otherwise only.
+    pub http: Http,
 }
 
 /// A URL checked against [`Rules`]: the address to connect to and the name to present.
@@ -105,6 +118,15 @@ pub fn is_host(text: &str) -> bool {
 }
 
 impl Rules {
+    /// Whether the `http` address `url` is requested.
+    fn requests_http(&self, url: &Url) -> bool {
+        match self.http {
+            Http::Never => false,
+            Http::NamedHosts => url.host_str().is_some_and(|host| self.egress.names(host)),
+            Http::Always => true,
+        }
+    }
+
     /// Parses `text`, resolves its host once with `resolver` and judges every address.
     ///
     /// # Errors
@@ -120,7 +142,7 @@ impl Rules {
         let url = Url::parse(text).map_err(|error| OutboundError::BadUrl(format!("{error}")))?;
         match url.scheme() {
             "https" => {}
-            "http" if self.allow_http => {}
+            "http" if self.requests_http(&url) => {}
             other => {
                 return Err(OutboundError::BadUrl(format!(
                     "the scheme {other:?} is not requested"
@@ -276,7 +298,7 @@ mod tests {
     async fn numeric_hosts_are_addresses() -> Result<(), Box<dyn std::error::Error>> {
         let resolver = Fixed::default();
         let rules = Rules {
-            allow_http: true,
+            http: Http::Always,
             ..Rules::default()
         };
         for url in [
@@ -341,6 +363,46 @@ mod tests {
             "10.1.2.3:443".parse()?
         );
         assert!(refused(rules.check("https://other.corp/", &resolver).await));
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn http_for_the_named_hosts_only() -> Result<(), Box<dyn std::error::Error>> {
+        let resolver = fixed(&[
+            ("hooks.corp", &["10.1.2.3"]),
+            ("idp.example", &["93.184.216.34"]),
+        ])?;
+        let mut rules = Rules {
+            http: Http::NamedHosts,
+            ..Rules::default()
+        };
+        rules.egress.allow_private_hosts = vec!["hooks.corp".to_owned(), "10.1.2.4".to_owned()];
+        for url in [
+            "http://hooks.corp/",
+            "http://Hooks.Corp.:8080/",
+            "http://10.1.2.4/",
+        ] {
+            assert!(rules.check(url, &resolver).await.is_ok(), "{url}");
+        }
+        for url in [
+            "http://idp.example/",
+            "http://93.184.216.34/",
+            "http://a.hooks.corp/",
+        ] {
+            assert!(
+                matches!(
+                    rules.check(url, &resolver).await,
+                    Err(OutboundError::BadUrl(_))
+                ),
+                "{url}"
+            );
+        }
+        assert!(rules.check("https://idp.example/", &resolver).await.is_ok());
+        rules.http = Http::Never;
+        assert!(matches!(
+            rules.check("http://hooks.corp/", &resolver).await,
+            Err(OutboundError::BadUrl(_))
+        ));
         Ok(())
     }
 

@@ -19,4 +19,4 @@ pub use address::{
     classify,
 };
 pub use client::{Client, Dial, DialFuture, Limits, Request, Response, TcpDial};
-pub use resolve::{Checked, OutboundError, Resolve, ResolveFuture, Rules, SystemResolver};
+pub use resolve::{Checked, Http, OutboundError, Resolve, ResolveFuture, Rules, SystemResolver};

@@ -3,9 +3,9 @@
 //! The webhook routes under `/api/v1/w/{ws}/webhooks` (`api.md` section 8a): list, create, read, change (which
 //! pauses and resumes), delete, and the delivery list. Each asks for `manage` on the workspace.
 //!
-//! **The signing secret** is made by a [`MintSecrets`] and shown once, in the answer of the create. The install has
-//! no secrets store yet, so `serve` gives [`NoSecrets`] and a create answers `503`. For the same reason a create
-//! stores no idempotency answer (it would keep the secret), and a repeat of it is a `409` for the name.
+//! **The signing secret** is made by a [`MintSecrets`] and shown once, in the answer of the create; the row keeps it
+//! sealed. An install without a root key has [`NoSecrets`], and a create answers `503`. A create stores no
+//! idempotency answer (it would keep the secret), and a repeat of it is a `409` for the name.
 //!
 //! **The address** is checked as the sender's client checks it: `https`, no user or password, and no address the
 //! egress policy refuses. `http` is taken only for a host the install's policy names.
@@ -33,7 +33,8 @@ use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, RouteEntry, store_error,
 };
-use krishiv_platform_outbound::{OutboundError, Resolve, Rules};
+use krishiv_platform_catalog::api::browse::secrets::VaultError;
+use krishiv_platform_outbound::{Egress, Http, OutboundError, Resolve, Rules};
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
 use krishiv_platform_store::{Store, StoreError, TenantTx, onboarding, outbox};
 use krishiv_platform_types::names::resource_name_key;
@@ -46,7 +47,6 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use self::rows::Row;
-use crate::webhook_sender::SecretsUnavailable;
 
 /// The most event types of one endpoint.
 pub const MAX_EVENT_TYPES: usize = 100;
@@ -57,32 +57,45 @@ pub const MAX_URL: usize = 2048;
 /// The longest a host name is looked up for.
 const LOOKUP_LIMIT: Duration = Duration::from_secs(5);
 
-/// A new signing secret: where the sender will find it, and the value to show once.
+/// A new signing secret: the sealed bytes the sender will open, and the value to show once.
 #[derive(Debug)]
 pub struct Minted {
-    /// Its name in the secrets store.
-    pub secret_ref: String,
+    /// The sealed secret.
+    pub sealed: Vec<u8>,
+    /// The version of the organization's key it is sealed under.
+    pub org_key_version: i32,
+    /// The generation it is bound to.
+    pub generation: i64,
     /// The secret itself.
     pub shown: Secret,
 }
 
 /// What [`MintSecrets::mint`] answers.
-pub type MintFuture<'a> =
-    Pin<Box<dyn Future<Output = Result<Minted, SecretsUnavailable>> + Send + 'a>>;
+pub type MintFuture<'a> = Pin<Box<dyn Future<Output = Result<Minted, VaultError>> + Send + 'a>>;
 
-/// Makes and keeps an endpoint's signing secret.
+/// Makes and seals an endpoint's signing secret.
 pub trait MintSecrets: Send + Sync + fmt::Debug {
-    /// A new secret for the endpoint `id` of a workspace.
+    /// The first secret of the new endpoint `id` of a workspace. Called with no transaction open.
     fn mint(&self, org_id: Uuid, workspace_id: Uuid, id: Uuid) -> MintFuture<'_>;
 }
 
-/// The secrets of an install that has no secrets store: none can be made.
+/// The secrets of an install without a root key: none can be made.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct NoSecrets;
 
 impl MintSecrets for NoSecrets {
     fn mint(&self, _: Uuid, _: Uuid, _: Uuid) -> MintFuture<'_> {
-        Box::pin(async { Err(SecretsUnavailable) })
+        Box::pin(async { Err(VaultError::NotSet) })
+    }
+}
+
+/// Where a webhook may go under the install's egress policy: an `https` address, or an `http` one of a host the
+/// admin named. The routes ask it when an address is saved and the sender at each delivery.
+#[must_use]
+pub fn rules(egress: &Egress) -> Rules {
+    Rules {
+        egress: egress.clone(),
+        http: Http::NamedHosts,
     }
 }
 
@@ -212,8 +225,8 @@ pub static CREATE: RouteEntry = RouteEntry::new(
 .phase(2)
 .doc(Doc {
     operation_id: "create_webhook",
-    summary: "Adds a webhook. The signing secret is in this answer only. `503` while the server has no secrets \
-              store.",
+    summary: "Adds a webhook. The signing secret is in this answer only. `503` while the install has no root \
+              key.",
     request: Some(schema::<NewWebhook>),
     answers: &[Answer::json(
         201,
@@ -517,12 +530,7 @@ impl Webhooks {
         {
             return Err(not_an_address());
         }
-        // `http` passes the parse here and is then held to the hosts the policy names.
-        let rules = Rules {
-            allow_http: true,
-            ..self.rules.clone()
-        };
-        let lookup = rules.check(url, self.resolver.as_ref());
+        let lookup = self.rules.check(url, self.resolver.as_ref());
         let checked = tokio::time::timeout(LOOKUP_LIMIT, lookup)
             .await
             .map_err(|_| bad_field("url", "has a host name that did not resolve in time"))?
@@ -533,17 +541,11 @@ impl Webhooks {
                 OutboundError::Refused { .. } => {
                     bad_field("url", "names an address that webhooks may not reach")
                 }
+                OutboundError::BadUrl(_) if url.starts_with("http://") => {
+                    bad_field("url", "is not an `https` address")
+                }
                 _ => not_an_address(),
             })?;
-        let named = self
-            .rules
-            .egress
-            .allow_private_hosts
-            .iter()
-            .any(|host| host.eq_ignore_ascii_case(&checked.host));
-        if checked.url.scheme() == "http" && !named {
-            return Err(bad_field("url", "is not an `https` address"));
-        }
         let url = String::from(checked.url);
         if url.len() > MAX_URL {
             return Err(bad_field("url", "has at most 2048 characters"));
@@ -652,9 +654,12 @@ async fn create(
         change("events", None, events.as_deref()),
     ];
     let on = changed(&wire, name, &changes);
-    let url = api.check_url(&body.url).await;
+    let ready = ready(&api, &caller, ws, id, &body).await;
     let mut attempt = Attempt::begin(api.workspace(&caller, ws).await?).await?;
-    let made = add(&api, attempt.tx(), &caller, ws, id, &body, url).await;
+    let made = match ready {
+        Ok(ready) => add(attempt.tx(), &caller, ws, id, &body.name, ready).await,
+        Err(refused) => Err(HttpError(refused)),
+    };
     let made = match made {
         Ok(created) => recorder
             .record(attempt.tx(), &CREATE, &on)
@@ -677,53 +682,64 @@ async fn create(
         .into_response())
 }
 
-/// The create's change: checks, mints the secret and adds the row.
-async fn add(
+/// What a create needs before its transaction.
+struct Ready {
+    name_key: String,
+    events: Vec<String>,
+    url: String,
+    minted: Minted,
+}
+
+/// Checks the body, then mints the secret: a sealed value is made with no transaction open, and none for a body that
+/// is refused.
+async fn ready(
     api: &Webhooks,
-    tx: &mut TenantTx,
     caller: &Caller,
     ws: Uuid,
     id: Uuid,
     body: &NewWebhook,
-    url: Result<String, ApiError>,
+) -> Result<Ready, ApiError> {
+    Ok(Ready {
+        name_key: name_of(&body.name)?,
+        events: events_of(&body.events)?,
+        url: api.check_url(&body.url).await?,
+        minted: api.secrets.mint(caller.org_id, ws, id).await?,
+    })
+}
+
+/// The create's change: adds the row.
+async fn add(
+    tx: &mut TenantTx,
+    caller: &Caller,
+    ws: Uuid,
+    id: Uuid,
+    name: &str,
+    ready: Ready,
 ) -> Result<(Row, Secret), HttpError> {
-    let name_key = name_of(&body.name).map_err(HttpError)?;
-    let events = events_of(&body.events).map_err(HttpError)?;
-    let url = url.map_err(HttpError)?;
-    if rows::name_taken(tx, &name_key, id).await.map_err(failure)? {
-        return Err(HttpError(taken(&body.name)));
-    }
-    let minted = api.secrets.mint(caller.org_id, ws, id).await.map_err(|_| {
-        HttpError(
-            ApiError::new(
-                ErrorCode::Unavailable,
-                "This server cannot make a webhook's signing secret.",
-            )
-            .with_hint("It has no secrets store yet."),
-        )
-    })?;
     // From now: an endpoint is not sent what happened before it existed.
     let position = outbox::start_position(tx).await.map_err(failure)?;
     let new = rows::New {
         org_id: caller.org_id,
         workspace_id: ws,
         id,
-        name: &body.name,
-        name_key: &name_key,
-        url: &url,
-        event_types: &events,
-        secret_ref: &minted.secret_ref,
+        name,
+        name_key: &ready.name_key,
+        url: &ready.url,
+        event_types: &ready.events,
+        signing_sealed: &ready.minted.sealed,
+        signing_org_key_version: ready.minted.org_key_version,
+        signing_generation: ready.minted.generation,
         position,
         owner_id: caller.principal_id,
     };
     if !rows::insert(tx, &new).await.map_err(failure)? {
-        return Err(HttpError(taken(&body.name)));
+        return Err(HttpError(taken(name)));
     }
     let row = rows::get(tx, id)
         .await
         .map_err(failure)?
         .ok_or_else(|| HttpError(ApiError::not_found()))?;
-    Ok((row, minted.shown))
+    Ok((row, ready.minted.shown))
 }
 
 /// `PATCH /api/v1/w/{ws}/webhooks/{webhook}`.
