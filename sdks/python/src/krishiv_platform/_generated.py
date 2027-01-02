@@ -3611,6 +3611,32 @@ class ProjectDeploymentResource(TypedDict):
     state: Required[str]
 
 
+class ProjectDrift(TypedDict):
+    """What differs in the workspace from what was last deployed to a target."""
+
+    checked_at: Required[str]
+    deployment: NotRequired[Union["ProjectDeployment", None]]
+    items: Required[list["ProjectDriftItem"]]
+
+
+class ProjectDriftField(TypedDict):
+    """A field that differs."""
+
+    deployed: Required[Any]
+    hidden: Required[bool]
+    name: Required[str]
+    now: Required[Any]
+
+
+class ProjectDriftItem(TypedDict):
+    """An object that was changed outside the project since it was last deployed."""
+
+    address: Required[str]
+    change: Required[str]
+    fields: Required[list["ProjectDriftField"]]
+    object_id: NotRequired[Union[str, None]]
+
+
 class ProjectPlan(TypedDict):
     """A plan, as `deployments:plan` answers it."""
 
@@ -5885,6 +5911,9 @@ __all__ = [
     "ProjectDeployment",
     "ProjectDeploymentDetail",
     "ProjectDeploymentResource",
+    "ProjectDrift",
+    "ProjectDriftField",
+    "ProjectDriftItem",
     "ProjectPlan",
     "ProjectPrincipal",
     "ProjectTarget",
@@ -6293,6 +6322,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "get_platform_keys": ("GET", "/api/v1/auth/keys"),
     "get_project_deployment": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}"),
     "get_project_deployment_bundle": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}/bundle"),
+    "get_project_drift": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}/drift"),
     "get_project_target": ("GET", "/api/v1/w/{ws}/projects/{project}/targets/{target}"),
     "get_proposal": ("GET", "/api/v1/w/{ws}/proposals/{proposal}"),
     "get_query": ("GET", "/api/v1/w/{ws}/queries/{query_id}"),
