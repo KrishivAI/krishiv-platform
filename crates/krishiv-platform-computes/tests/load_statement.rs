@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use jiff::Timestamp;
-use krishiv_platform_api::CallerToken;
+use krishiv_platform_api::CallerSession, CallerToken;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_computes::claims::ComputeKey;
 use krishiv_platform_computes::start::Outside;
@@ -736,6 +736,7 @@ async fn a_load_whose_token_or_volume_ended_while_it_waited_did_not_run() -> Tes
         let rests = RestsOn {
             token: Some(CallerToken(TokenId::from_uuid(Uuid::from_u128(5)))),
             volume: Some(Uuid::from_u128(6)),
+            session: Some(CallerSession(Uuid::from_u128(7))),
             ..RestsOn::default()
         };
         let load = TableLoad {
