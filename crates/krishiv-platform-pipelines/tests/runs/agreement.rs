@@ -190,6 +190,30 @@ async fn whom_the_engine_names_later_counts_more_than_whom_it_was_asked_for() ->
 }
 
 #[tokio::test]
+async fn a_run_for_somebody_else_that_is_over_by_then_is_not_stopped() -> Fallible {
+    for status in ["SUCCEEDED", "FAILED", "CANCELLED"] {
+        let it = Running::new().await?;
+        it.work.shop().silent = true;
+        let job_run = it.started().await?;
+        let other = Uuid::now_v7().to_string();
+        it.work.says(0, status, vec![committed()])?;
+        for run in it.work.shop().runs.values_mut() {
+            run.run_as = Some(other.clone());
+        }
+        assert!(
+            !matches!(it.step(job_run).await?, Progress::Running),
+            "{status}"
+        );
+        assert_eq!(it.texts("SELECT run_as FROM updates").await?, [other]);
+        assert!(
+            it.work.shop().stops.is_empty(),
+            "a stop of {status} could end the next run"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_run_nobody_heard_the_owner_of_is_still_asked_for_when_its_compute_is_gone() -> Fallible {
     let it = Running::new().await?;
     it.owned().await?;

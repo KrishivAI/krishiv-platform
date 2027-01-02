@@ -1191,9 +1191,12 @@ impl Pipelines {
             _ => None,
         };
         let mut asked = stop;
+        // The engine stops the whole pipeline, so asking for a run that is over could end the one after it.
+        let going =
+            matches!(&read, Ok(Some(engine)) if RunEnd::of_engine(&engine.status).is_none());
         if let Some(who) = who.filter(|who| run.ran_as.as_ref() != Some(who))
             && self.works_as(&run, subject, &who).await?
-            && !lost
+            && going
             && !asked
         {
             let _ = working.runs.stop(subject, id).await;
