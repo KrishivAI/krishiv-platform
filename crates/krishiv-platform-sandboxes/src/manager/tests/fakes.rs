@@ -64,6 +64,8 @@ pub(super) struct State {
     pub gone: BTreeSet<SandboxId>,
     /// The next calls to halt a sandbox that fail.
     pub halt_fails: u32,
+    /// The next questions to the backend how a sandbox is that fail.
+    pub observe_fails: u32,
     /// What the backend says of the code once its sandbox was halted, and not before.
     pub end_once_halted: Option<krishiv_sandbox_protocol::End>,
     /// The backend does not read the output.
@@ -137,6 +139,7 @@ impl World {
             printed_last: Vec::new(),
             gone: BTreeSet::new(),
             halt_fails: 0,
+            observe_fails: 0,
             end_once_halted: None,
             output_fails: false,
             output_hangs: false,
@@ -296,7 +299,14 @@ impl SandboxBackend for FakeBackend {
 
     async fn observe(&self, r: &SandboxRef) -> Result<Observed, SandboxError> {
         let id = id_of(r)?;
-        Ok(self.0.state().objects.get(&id).map_or(
+        let mut state = self.0.state();
+        if state.observe_fails > 0 {
+            state.observe_fails -= 1;
+            return Err(SandboxError::Unavailable {
+                reason: "no answer".to_owned(),
+            });
+        }
+        Ok(state.objects.get(&id).map_or(
             Observed {
                 state: ObservedState::Absent,
                 finished_at: None,

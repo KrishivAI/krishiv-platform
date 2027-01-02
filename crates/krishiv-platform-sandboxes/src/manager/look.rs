@@ -28,6 +28,9 @@ const GRACE: Duration = Duration::from_secs(10);
 /// neither the agent nor the backend gave it. Shorter than a runner waits for a
 /// sandbox that ended, so the output that comes after it is still in front of the log's last line.
 const RESULTS_AGAIN: Duration = Duration::from_secs(20);
+/// How long after a sandbox began to stop, or failed, its backend is asked again how its code ended, when nothing of
+/// it runs any more and the backend gave no answer. Longer than one look takes, so that there is a second one.
+const END_AGAIN: Duration = Duration::from_secs(120);
 /// How long a backend may take to say how a sandbox is.
 const OBSERVE_LIMIT: Duration = Duration::from_secs(10);
 /// How long a backend may take to halt or to destroy a sandbox.
@@ -463,16 +466,29 @@ impl Inner {
                     tokio::time::sleep(HALT_AGAIN).await;
                 }
             }
-            if unknown && let Some(seen) = self.observe(&row).await {
-                // Also when the halt gave no answer: it may have worked.
-                over |= seen.state == ObservedState::Ended;
-                // Code that the halt ended has no end of its own, and the backend says `Unknown` of it.
-                if seen.end.is_some_and(|end| end != End::Unknown) {
-                    let Some(mut fenced) = self.fence(claim).await? else {
+            if unknown {
+                match self.observe(&row).await {
+                    Some(seen) => {
+                        // Also when the halt gave no answer: it may have worked.
+                        over |= seen.state == ObservedState::Ended;
+                        // Code that the halt ended has no end of its own, and the backend says `Unknown` of it.
+                        if seen.end.is_some_and(|end| end != End::Unknown) {
+                            let Some(mut fenced) = self.fence(claim).await? else {
+                                return Ok(());
+                            };
+                            fenced.ended(seen.end, seen.finished_at).await?;
+                            row = fenced.commit().await?;
+                        }
+                    }
+                    // The backend forgets the end with the sandbox, and nothing runs in it: the next look asks again.
+                    None if (closed || over) && self.now() < after(row.state_since, END_AGAIN) => {
+                        let Some(fenced) = self.fence(claim).await? else {
+                            return Ok(());
+                        };
+                        fenced.finish(after(self.now(), LOOK_EVERY)).await?;
                         return Ok(());
-                    };
-                    fenced.ended(seen.end, seen.finished_at).await?;
-                    row = fenced.commit().await?;
+                    }
+                    None => {}
                 }
             }
             if (closed || over) && self.ships(&row) {
