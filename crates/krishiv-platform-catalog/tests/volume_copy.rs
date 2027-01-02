@@ -544,6 +544,8 @@ struct Racing<'a> {
     file: Uuid,
     /// The other worker's delete of the old key is not done yet.
     back: bool,
+    /// Copies to the path and removals are refused and change nothing.
+    refuses: bool,
 }
 
 impl StorageBackend for Racing<'_> {
@@ -586,7 +588,18 @@ impl StorageBackend for Racing<'_> {
     async fn delete(&self, key: &Prefix) -> Result<(), StorageError> {
         self.folder.backend.delete(key).await
     }
+    async fn delete_match(&self, key: &Prefix, etag: &str) -> Result<bool, StorageError> {
+        if self.refuses {
+            return Ok(false);
+        }
+        self.folder.backend.delete_match(key, etag).await
+    }
     async fn copy_with(&self, request: &CopyRequest) -> Result<Copied, StorageError> {
+        if self.refuses && request.target.as_str() == PATH_KEY {
+            return Err(StorageError::TargetChanged {
+                key: PATH_KEY.to_owned(),
+            });
+        }
         if request.target.as_str().contains("/.versions/") {
             let moved = async {
                 let mut tx = self
@@ -726,6 +739,7 @@ async fn a_failed_adoption_recheck_keeps_the_staging_object() -> TestResult {
         vol: &v,
         file: Uuid::nil(),
         back: false,
+        refuses: false,
     };
     let one = v.save(&lake, b"one", false).await?;
     lake.file = one.file_id;
@@ -736,6 +750,54 @@ async fn a_failed_adoption_recheck_keeps_the_staging_object() -> TestResult {
         lake.bytes(&one.staging_key).await?.as_deref(),
         Some(&b"one"[..])
     );
+    Ok(())
+}
+
+/// A store that refuses to write over or remove the file's own unchanged object: nothing is adopted and nothing
+/// is recorded, and a later call does the step.
+#[tokio::test]
+async fn a_refusal_over_an_unchanged_object_is_tried_again() -> TestResult {
+    let v = volume().await?;
+    let mut lake = Racing {
+        folder: Folder::new(),
+        vol: &v,
+        file: Uuid::nil(),
+        back: false,
+        refuses: false,
+    };
+    // `lake.file` stays nil, so the wrapper's other race changes no row.
+    let file = v.save(&lake, b"one", false).await?.file_id;
+    v.step(&lake, file).await?;
+
+    v.save(&lake, b"two", false).await?;
+    lake.refuses = true;
+    let r = v.step(&lake, file).await;
+    assert!(matches!(r, Err(CopyError::Refused { .. })), "{r:?}");
+    assert_eq!(v.versions(file).await?[1].1, "pending");
+    lake.refuses = false;
+    assert_eq!(
+        v.step(&lake, file).await?,
+        Step::Copied {
+            seq: 2,
+            own_copy: false
+        }
+    );
+    assert_eq!(lake.bytes(PATH_KEY).await?.as_deref(), Some(&b"two"[..]));
+
+    v.delete().await?;
+    lake.refuses = true;
+    let r = v.step(&lake, file).await;
+    assert!(matches!(r, Err(CopyError::Refused { .. })), "{r:?}");
+    assert!(!v.delete_done(file).await?);
+    lake.refuses = false;
+    assert_eq!(
+        v.step(&lake, file).await?,
+        Step::Deleted {
+            seq: 3,
+            removed: true
+        }
+    );
+    assert_eq!(lake.bytes(PATH_KEY).await?, None);
     Ok(())
 }
 
@@ -787,6 +849,7 @@ async fn a_rename_recorded_by_another_run_is_left_to_it() -> TestResult {
             vol: &v,
             file: Uuid::nil(),
             back,
+            refuses: false,
         };
         let file = v.save(&lake, b"one", false).await?.file_id;
         v.step(&lake, file).await?;

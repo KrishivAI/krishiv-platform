@@ -58,14 +58,14 @@ else may have seen a link that is not used yet, run `krishiv setup --print` agai
 
 ## Passwords and the second step
 
-A password is never enough on its own. After it, the person must give a passkey. A new person has 24 hours to add
-one: they can sign in with the password alone, and that session lasts 15 minutes and can only add a passkey. With the
-first passkey they also get ten recovery codes.
+A password is never enough on its own. After it, the person must give a second step: a passkey, or a one-time code from
+an authenticator app (TOTP). A new person has 24 hours to set one up: they can sign in with the password alone, and that
+session lasts 15 minutes and can only do that. With the first passkey or authenticator app they also get ten recovery
+codes. A recovery code replaces a lost second step, and each works once.
 
-> **Draft.** No sign-in page takes a recovery code yet, and one-time codes from an authenticator app (TOTP) are not
-> served yet. So add a second passkey on another device. If the only administrator loses their passkey, whoever runs the
-> server makes a [recovery link](#the-first-sign-in-the-setup-link), which adds another administrator with another
-> email address.
+An authenticator app needs the install's [root key](../install.md#the-root-key). If the only administrator loses every
+second step and the recovery codes too, whoever runs the server makes a
+[recovery link](#the-first-sign-in-the-setup-link), which adds another administrator with another email address.
 
 Passwords are 8 characters or longer and at most 1,024 bytes. An unknown name and a wrong password get the same answer
 after the same time. Tries are limited for each email address and for each caller's address. Behind a reverse proxy
@@ -87,10 +87,12 @@ form when recovery codes are left out; the server refuses the code.
 | Routes | What they do |
 |---|---|
 | `POST /api/v1/auth/password`, `/auth/passkey:begin`, `/auth/passkey:finish` | Sign in. The answer's `state` is `signed_in`, `second_step` or `enrol`. |
+| `POST /api/v1/auth/totp` | The second step with a one-time code or a recovery code. |
 | `GET /api/v1/auth/methods` | The sign-in methods the organization allows. |
 | `/api/v1/me/credentials`, `.../passkey:begin`, `.../passkey:finish`, `.../{credential}` | List your credentials, add a passkey, rename or remove one. |
+| `POST /api/v1/me/credentials/totp:begin`, `.../totp:finish` | Add an authenticator app. |
 | `POST /api/v1/me/credentials/password:change` | Change your password. |
-| `POST /api/v1/me/credentials/recovery:regenerate` | Ten new recovery codes; the old ones stop working. `409` without a passkey. |
+| `POST /api/v1/me/credentials/recovery:regenerate` | Ten new recovery codes; the old ones stop working. `409` without a passkey or an authenticator app. |
 | `GET /api/v1/auth/keys` | The public keys that the platform's own tokens are signed with, as a JWKS. A token names its key in `kid`; read the set again when it names one you do not have. |
 | `POST /api/v1/auth/sign-out` | Sign out. |
 

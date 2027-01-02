@@ -44,6 +44,21 @@ static WAITS: RouteEntry = RouteEntry::new(
 )
 .deadline(Duration::from_millis(1_000));
 
+/// The same with a name in its path, and the route below it, which sets none.
+static WAITS_FOR: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/auth/waits-for/{name}",
+    Credential::Public,
+    Audit::ReadNotRecorded,
+)
+.deadline(Duration::from_millis(1_000));
+static WAITS_BELOW: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/auth/waits-for/{name}/below",
+    Credential::Public,
+    Audit::ReadNotRecorded,
+);
+
 /// The same, with a handler slower than its deadline.
 static WAITS_TOO_LONG: RouteEntry = RouteEntry::new(
     Method::Get,
@@ -158,13 +173,22 @@ fn long_router() -> Router {
 }
 
 fn app() -> Result<Router, Box<dyn Error>> {
-    let table = RouteTable::new(vec![&OPEN, &MARKED, &WAITS, &WAITS_TOO_LONG])
-        .map_err(|p| format!("{p:?}"))?;
+    let table = RouteTable::new(vec![
+        &OPEN,
+        &MARKED,
+        &WAITS,
+        &WAITS_TOO_LONG,
+        &WAITS_FOR,
+        &WAITS_BELOW,
+    ])
+    .map_err(|p| format!("{p:?}"))?;
     Ok(ApiRouter::<()>::new(table, Listener::Public)
         .authenticate(axum::middleware::from_fn(bearer))
         .mount(&OPEN, seen)?
         .mount(&MARKED, marked)?
         .mount(&WAITS, patient)?
+        .mount(&WAITS_FOR, patient)?
+        .mount(&WAITS_BELOW, patient)?
         .mount(&WAITS_TOO_LONG, slow)?
         .protocol(Protocol::new("/proto", protocol_router(), proto_error))?
         .protocol(
@@ -441,6 +465,10 @@ async fn a_route_with_its_own_deadline_keeps_the_envelope() -> TestResult {
     // 400 ms: past the frame's 200 ms, inside the route's second.
     let in_time = call("GET", "/api/v1/auth/waits", &[]).await?;
     assert_eq!(in_time.status, StatusCode::OK);
+    let in_time = call("GET", "/api/v1/auth/waits-for/one", &[]).await?;
+    assert_eq!(in_time.status, StatusCode::OK);
+    let below = call("GET", "/api/v1/auth/waits-for/one/below", &[]).await?;
+    assert_eq!(below.status, StatusCode::SERVICE_UNAVAILABLE);
     let late = call("GET", "/api/v1/auth/waits-too-long", &[]).await?;
     assert_eq!(late.status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(late.body["error"]["code"], "unavailable", "{}", late.body);

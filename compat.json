@@ -3,7 +3,7 @@
   "platform_version": "0.1.0",
   "previous_minor": null,
   "engine_versions": [
-    "0.4.0"
+    "0.3.2"
   ],
   "kubernetes_min": null,
   "kubernetes_tested": [

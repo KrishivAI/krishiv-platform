@@ -1222,10 +1222,19 @@ for (const [how, at] of [
   });
 }
 
+/** From a job's page to the list, by the link a phone has: the menu has no entry for it yet. */
+async function toList(page: Page) {
+  const size = page.viewportSize();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("main").getByRole("link", { name: "Jobs", exact: true }).click();
+  await expect(page).toHaveURL(/\/w\/acme\/jobs$/);
+  if (size) await page.setViewportSize(size);
+}
+
 test("the window for a query asks before what is typed is lost; Stay keeps it", async ({ page }) => {
   // From another page of the console: "New" takes the place of the list in the history, so Back leads there.
   await open(page, "/w/acme/jobs/daily_device_stats");
-  await page.getByRole("navigation").getByRole("link", { name: "Jobs", exact: true }).first().click();
+  await toList(page);
   await page.getByRole("link", { name: "New", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "New job" });
   const ask = page.getByRole("dialog", { name: "Leave without saving?" });
@@ -1263,7 +1272,7 @@ test("the window for a query asks before what is typed is lost; Stay keeps it", 
 
 test("the browser's Back, asked and confirmed, leaves the form behind in the history", async ({ page }) => {
   await open(page, "/w/acme/jobs/daily_device_stats");
-  await page.getByRole("navigation").getByRole("link", { name: "Jobs", exact: true }).first().click();
+  await toList(page);
   await page.getByRole("link", { name: "New", exact: true }).click();
   await page.getByRole("dialog", { name: "New job" }).getByRole("link", { name: "Several steps" }).click();
   await expect(page).toHaveURL(/\/jobs\/new$/);

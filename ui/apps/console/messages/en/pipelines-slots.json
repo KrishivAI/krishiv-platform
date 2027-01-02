@@ -1,0 +1,27 @@
+{
+  "title": "On the source database",
+  "create": "Makes the replication slot {slot}",
+  "drop": "Drops the replication slot {slot}",
+  "inDatabase": "In the database {database} on {server}.",
+  "tables": "It reads {tables}.",
+  "tablesMore": {
+    "one": "It reads {tables} and {count} more table.",
+    "other": "It reads {tables} and {count} more tables."
+  },
+  "provided": "It uses the publication {publication}, which is there already.",
+  "managed": "Krishiv makes the publication {publication} too.",
+  "managedDrop": "Krishiv drops its publication {publication} too.",
+  "limit": "The database keeps at most {bytes} of its log for it. Past that, changes are lost.",
+  "noLimit": "No limit is known for the log that the database keeps for it, so its disk can fill when nothing reads the slot.",
+  "dropLoses": "Later changes do not reach the tables. To read them again, the tables are copied from the start.",
+  "allowCreate": "Make this slot",
+  "allowDrop": "Drop this slot",
+  "missing": "Slots still to confirm: {count}",
+  "pauseTitle": "Pause “{name}”?",
+  "pause": "Pause",
+  "pauseBody": "While it is paused, the database keeps its log for the replication slot {slot}. That can fill the disk, or lose changes when the log reaches its limit; the tables must then be copied again.",
+  "deleteBody": "Krishiv also drops the replication slot {slot} on the source database.",
+  "held": "It holds back {bytes} now.",
+  "lossAt": "At the present pace, changes are lost from {time}.",
+  "typeName": "Type {name} to confirm"
+}

@@ -153,6 +153,27 @@ describe("runRow", () => {
     expect(runsOf([was], [is, other])).toEqual([is, other]);
   });
 
+  it("is as far as either read saw it: an old page of a list read again later does not take it back", () => {
+    const at = (state: string, repair_pass = 0) => run({ state, repair_pass });
+    for (const [far, behind] of [
+      [at("running"), at("queued")],
+      [at("running"), at("waiting")],
+      [at("cancelling"), at("running")],
+      [at("succeeded"), at("running")],
+      [at("queued", 1), at("failed")],
+    ] as const) {
+      expect(runsOf([far], [behind]), `${far.state} over ${behind.state}`).toEqual([far]);
+      expect(runsOf([behind], [far]), `${behind.state} then ${far.state}`).toEqual([far]);
+    }
+    // Neither is behind: the newer read stands.
+    for (const [was, is] of [
+      [at("queued"), at("waiting")],
+      [at("running"), at("resting")],
+      [at("resting"), at("running")],
+    ] as const)
+      expect(runsOf([was], [is])).toEqual([is]);
+  });
+
   it("shows a state this console does not know without calling it a problem", () => {
     expect(runRow(run({ state: "dreaming" }), "en")).toMatchObject({ bad: false, now: false });
   });

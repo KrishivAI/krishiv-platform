@@ -184,7 +184,7 @@
     {/if}
   </div>
   {#if leftOut.length > 0}
-    <div class="raised">
+    <div class="ad-said warn">
       <Icon name="warn" />
       <p>{m.leftOut({ count: leftOut.length, columns: leftOut.join(", ") })}</p>
     </div>
@@ -193,7 +193,7 @@
     {@const b = bad[i]}
     {#if b?.example}
       <div>
-        <div class="raised">
+        <div class="ad-said warn">
           <Icon name="warn" />
           <h2 id="{id}-{i}">{m.badTitle({ count: b.count, column: c.name, type: c.type })}</h2>
           <p>
@@ -249,27 +249,6 @@
     -webkit-box-orient: vertical;
     -webkit-line-clamp: 2;
     line-clamp: 2;
-  }
-  .muted {
-    color: var(--muted);
-  }
-  .raised {
-    display: grid;
-    grid-template-columns: auto minmax(0, 1fr);
-    gap: var(--space-1) var(--space-3);
-    margin-bottom: var(--space-4);
-  }
-  .raised > :global(.i) {
-    margin-top: 2px;
-    color: var(--warn);
-  }
-  .raised > :not(:global(.i)) {
-    grid-column: 2;
-  }
-  h2 {
-    margin: 0;
-    font: 600 16px/22px var(--font-text);
-    overflow-wrap: anywhere;
   }
   @media (max-width: 767px) {
     .k-check {

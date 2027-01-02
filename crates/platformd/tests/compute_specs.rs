@@ -772,7 +772,7 @@ async fn a_statement_member_exchanges_the_assertion_at_the_listener_and_reads_no
     };
     let engine = |statements| MemberEngine {
         artifact: EngineArtifact::Binary("/usr/local/bin/krishiv".into()),
-        version: "0.4.0".into(),
+        version: "0.3.2".into(),
         member_id: true,
         catalogs: true,
         access_check: false,

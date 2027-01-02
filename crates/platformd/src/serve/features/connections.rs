@@ -14,7 +14,9 @@ use krishiv_platform_catalog::storage::locations::mount_external_locations;
 use krishiv_platform_store::Store;
 
 use crate::connection_access::ConnectionGrants;
+use crate::connection_secrets::RootConnectionSecrets;
 use crate::mounts::PublicState;
+use crate::root_key::RootKeys;
 use crate::serve::{ServeConfig, ServeError};
 use crate::storage_access::StorageGrants;
 
@@ -26,13 +28,16 @@ pub(in crate::serve) fn entries() -> Vec<&'static RouteEntry> {
     entries
 }
 
-/// Mounts the connections', the storage credentials' and the external locations' routes.
+/// Mounts the connections', the storage credentials' and the external locations' routes. The new passwords of the
+/// connections are stored under `root_keys`.
 pub(in crate::serve) fn mount(
     router: ApiRouter<PublicState>,
     config: &ServeConfig,
     store: &Store,
+    root_keys: Option<Arc<RootKeys>>,
 ) -> Result<ApiRouter<PublicState>, ServeError> {
-    let connections = Connections::new(store.clone(), Arc::new(ConnectionGrants));
+    let connections = Connections::new(store.clone(), Arc::new(ConnectionGrants))
+        .with_secrets(Arc::new(RootConnectionSecrets::new(root_keys)));
     let router = mount_connections(router, &connections)?;
     // An external location never lies in the platform's own bucket. The storage folder needs no such check: a location
     // is on S3, and the folder is not.

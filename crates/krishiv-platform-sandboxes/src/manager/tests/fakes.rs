@@ -11,8 +11,9 @@ use std::time::Duration;
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{HomePath, RequestedBy, SandboxKey};
 use krishiv_platform_sandbox_backend::{
-    EgressEnforcement, Endpoint, ImageKind, InstallId, Isolation, Listed, Observed, ObservedState,
-    SandboxBackend, SandboxCaps, SandboxError, SandboxRef, SandboxSpec,
+    EgressEnforcement, Endpoint, ImageKind, InstallId, Isolation, KeptOutput, Listed, Observed,
+    ObservedState, Output, OutputLine, OutputPiece, OutputPlace, SandboxBackend, SandboxCaps,
+    SandboxError, SandboxRef, SandboxSpec,
 };
 use krishiv_platform_types::{OrgId, SandboxId, WorkspaceId};
 use krishiv_sandbox_protocol::{
@@ -55,6 +56,24 @@ pub(super) struct State {
     pub taken: BTreeMap<PathBuf, String>,
     /// The agent takes the first bootstrap credential, and its answer is lost.
     pub lose_first: bool,
+    /// What the command has printed; the backend gives two lines a piece, and its place is their number.
+    pub printed: Vec<&'static str>,
+    /// What comes only once the agent was told to stop.
+    pub printed_last: Vec<&'static str>,
+    /// The sandboxes whose agent was told to stop: their output is complete.
+    pub gone: BTreeSet<SandboxId>,
+    /// The next calls to halt a sandbox that fail.
+    pub halt_fails: u32,
+    /// The backend does not read the output.
+    pub output_fails: bool,
+    /// The backend does not answer for the output while this is set.
+    pub output_hangs: bool,
+    /// The log of the task, line by line.
+    pub log: Vec<String>,
+    /// The log takes no more lines than these.
+    pub log_full: usize,
+    /// How often the log was asked for its end.
+    pub log_asked: usize,
     /// No agent answers.
     pub agent_down: bool,
     /// The agent never answers.
@@ -110,6 +129,15 @@ impl World {
             list_fails: false,
             taken: BTreeMap::new(),
             lose_first: false,
+            printed: Vec::new(),
+            printed_last: Vec::new(),
+            gone: BTreeSet::new(),
+            halt_fails: 0,
+            output_fails: false,
+            output_hangs: false,
+            log: Vec::new(),
+            log_full: usize::MAX,
+            log_asked: 0,
             agent_down: false,
             agent_hangs: false,
             status: Status {
@@ -232,6 +260,20 @@ impl SandboxBackend for FakeBackend {
         Err(SandboxError::NotFound)
     }
 
+    async fn halt(&self, r: &SandboxRef) -> Result<(), SandboxError> {
+        let id = id_of(r)?;
+        let mut state = self.0.state();
+        if state.halt_fails > 0 {
+            state.halt_fails -= 1;
+            return Err(SandboxError::Unavailable {
+                reason: "no answer".to_owned(),
+            });
+        }
+        state.said.push("halt".to_owned());
+        state.gone.insert(id);
+        Ok(())
+    }
+
     async fn destroy(&self, r: &SandboxRef) -> Result<(), SandboxError> {
         self.remove(id_of(r)?)
     }
@@ -273,6 +315,44 @@ impl SandboxBackend for FakeBackend {
             })
             .collect())
     }
+
+    async fn output(
+        &self,
+        r: &SandboxRef,
+        from: Option<&OutputPlace>,
+    ) -> Result<Output, SandboxError> {
+        let id = id_of(r)?;
+        while self.0.state().output_hangs {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let state = self.0.state();
+        if state.output_fails || !state.objects.contains_key(&id) {
+            return Err(SandboxError::NotFound);
+        }
+        let from: usize = from.map_or(0, |place| place.0.parse().unwrap_or(0));
+        let complete = state.gone.contains(&id);
+        let last = state.printed_last.iter().filter(|_| complete);
+        let all: Vec<&str> = state.printed.iter().chain(last).copied().collect();
+        let mut next = from;
+        let pieces = all.get(from..).unwrap_or_default().chunks(2).map(|lines| {
+            next += lines.len();
+            OutputPiece {
+                lost: false,
+                lines: lines
+                    .iter()
+                    .map(|line| OutputLine {
+                        at: None,
+                        text: line.as_bytes().to_vec(),
+                    })
+                    .collect(),
+                next: OutputPlace(next.to_string()),
+            }
+        });
+        Ok(Output {
+            pieces: pieces.collect(),
+            complete,
+        })
+    }
 }
 
 /// The agents: one per sandbox, which takes its bootstrap credential once.
@@ -283,7 +363,7 @@ impl Agents for FakeAgents {
     fn connect<'a>(
         &'a self,
         channel: &'a Endpoint,
-        _: SandboxId,
+        id: SandboxId,
         credential: Credential,
     ) -> SeamFuture<'a, Box<dyn Agent>, AgentError> {
         Box::pin(async move {
@@ -294,7 +374,7 @@ impl Agents for FakeAgents {
                 return Err(AgentError::Unavailable("not a socket".to_owned()));
             };
             let mut state = self.0.state();
-            if state.agent_down {
+            if state.agent_down || state.gone.contains(&id) {
                 return Err(AgentError::Unavailable("no answer".to_owned()));
             }
             match credential {
@@ -321,7 +401,7 @@ impl Agents for FakeAgents {
                     }
                 }
             }
-            Ok(Box::new(FakeAgent(self.0.clone())) as Box<dyn Agent>)
+            Ok(Box::new(FakeAgent(self.0.clone(), id)) as Box<dyn Agent>)
         })
     }
 
@@ -346,13 +426,16 @@ impl Agents for FakeAgents {
     fn get_file<'a>(
         &'a self,
         _: &'a Endpoint,
-        _: SandboxId,
+        id: SandboxId,
         path: &'a HomePath,
         max_size: u64,
     ) -> SeamFuture<'a, Option<Vec<u8>>, AgentError> {
         Box::pin(async move {
             let mut state = self.0.state();
             state.said.push(format!("get {}", path.as_str()));
+            if state.gone.contains(&id) {
+                return Err(AgentError::Unavailable("no answer".to_owned()));
+            }
             state.lost(path)?;
             let content = state.home.get(path.as_str()).cloned();
             if content.as_ref().is_some_and(|c| c.len() as u64 > max_size) {
@@ -364,6 +447,16 @@ impl Agents for FakeAgents {
 }
 
 impl State {
+    fn log_end(&self) -> KeptOutput {
+        let lines = self.log.len();
+        KeptOutput {
+            at: u64::try_from(lines).unwrap_or(u64::MAX),
+            place: (lines > 0).then(|| OutputPlace(lines.to_string())),
+            closed_at: None,
+            full: lines >= self.log_full,
+        }
+    }
+
     fn lost(&mut self, path: &HomePath) -> Result<(), AgentError> {
         if self.lose_file.take_if(|p| *p == path.as_str()).is_some() {
             return Err(AgentError::Unavailable("no answer".to_owned()));
@@ -408,9 +501,40 @@ impl Results for FakeResults {
             Ok(())
         })
     }
+
+    fn output_end<'a>(
+        &'a self,
+        _: SandboxKey,
+        _: &'a RequestedBy,
+    ) -> SeamFuture<'a, KeptOutput, ResultsUnavailable> {
+        Box::pin(async move {
+            let mut state = self.0.state();
+            state.log_asked += 1;
+            Ok(state.log_end())
+        })
+    }
+
+    fn append_output<'a>(
+        &'a self,
+        _: SandboxKey,
+        _: &'a RequestedBy,
+        from: &'a KeptOutput,
+        piece: &'a OutputPiece,
+    ) -> SeamFuture<'a, Option<KeptOutput>, ResultsUnavailable> {
+        Box::pin(async move {
+            let mut state = self.0.state();
+            if *from != state.log_end() {
+                return Ok(None);
+            }
+            let lines = piece.lines.iter();
+            let lines = lines.map(|line| String::from_utf8_lossy(&line.text).into_owned());
+            state.log.extend(lines);
+            Ok(Some(state.log_end()))
+        })
+    }
 }
 
-struct FakeAgent(World);
+struct FakeAgent(World, SandboxId);
 
 impl Agent for FakeAgent {
     fn put_identity(&mut self, identity: PutIdentity) -> SeamFuture<'_, (), AgentError> {
@@ -437,6 +561,7 @@ impl Agent for FakeAgent {
         Box::pin(async move {
             let mut state = self.0.state();
             state.said.push("stop".to_owned());
+            state.gone.insert(self.1);
             Ok(state.status.clone())
         })
     }

@@ -2,6 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- A job's settings in the section at the right (under the page on a phone), and the ways to what they leave out. -->
 <script lang="ts">
+  import "#lib/frame/row-details.css";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { computeText } from "#lib/jobs/compute-choice.ts";
@@ -16,7 +17,7 @@
 </script>
 
 <!-- eslint-disable svelte/no-navigation-without-resolve -- the page resolved it -->
-<dl class="jb-set">
+<dl class="rd-set jb-set">
   <div>
     <dt>{m.setStarts()}</dt>
     {#each startsText(triggers, locale()) as line, i (i)}<dd>{line}</dd>{/each}

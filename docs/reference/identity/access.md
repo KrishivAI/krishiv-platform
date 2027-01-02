@@ -164,7 +164,7 @@ exist. A grant on a child does not make its parent visible.
   "pages": ["home", "catalog", "sql", "computes", "queries", "usage"],
   "closed": [
     { "page": "access", "reason": "role" },
-    { "page": "notebooks", "reason": "phase" }
+    { "page": "jobs", "reason": "phase" }
   ]
 }
 ```
@@ -200,9 +200,8 @@ write:
 - **Either session** refuses a file path (`` SELECT * FROM parquet.`/…` ``), `SET` and temporary views. Where writing is
   allowed the class is `KRISHIV_STATEMENT_NOT_ALLOWED`, and client code (a Python function) is refused with it. Each
   statement runs in a session of its own, so a setting or a temporary view would not last to the next statement.
-- The request's `catalog` and `schema` say where the statement's short names are looked up. A schema that is not there
-  is refused with `SCHEMA_NOT_FOUND`. A compute that still runs an engine before 0.4.0 refuses a statement that has
-  either field: restart it, or name each table in full (`catalog.schema.table`).
+- Leave out the request's `catalog` and `schema`: engine 0.3.2 refuses a statement that has one with
+  `KRISHIV_STATEMENT_READ_ONLY`. Name each table in full (`catalog.schema.table`).
 - The compute's `system.queries` and `system.sessions` show you your own statements only.
 - The compute's engine must confirm the limits of each statement's session. On one that does not, the statement is
   refused with `KRISHIV_COMPUTE_ENGINE_NOT_READ_ONLY`, before its text is sent. Whoever runs the installation

@@ -2,6 +2,7 @@
 <!-- Copyright 2026 Krishiv AI -->
 <!-- What a run ran with, in the section at the right (under the page on a phone). -->
 <script lang="ts">
+  import "#lib/frame/row-details.css";
   import { resolve } from "$app/paths";
   import * as m from "#lib/i18n/gen/jobs.ts";
   import * as d from "#lib/i18n/gen/run-details.ts";
@@ -34,7 +35,7 @@
   const parameters = $derived(Object.entries(run.parameters).sort(([a], [b]) => a.localeCompare(b)));
 </script>
 
-<dl class="jb-set">
+<dl class="rd-set jb-set">
   {#each items as item (item.label)}
     <div>
       <dt>{item.label}</dt>

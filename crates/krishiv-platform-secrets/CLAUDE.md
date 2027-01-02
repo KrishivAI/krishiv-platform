@@ -15,7 +15,8 @@ returns `false` or `None`, and the caller starts again. Lock order: `org_keys`, 
 `Secrets::seal` runs before the caller opens a transaction (it takes a connection of its own).
 
 **State:** `platformd` builds the `Secrets` from its root key files (`crates/platformd/src/root_key.rs`), checks them at
-the start and runs the rotations every hour. No route creates or reads a secret yet.
+the start and runs the rotations every hour. The catalog's secrets routes write through
+`crates/platformd/src/secret_vault.rs`; no route reads a value.
 
 ## Layout
 - `src/lib.rs`: the crate doc and re-exports.

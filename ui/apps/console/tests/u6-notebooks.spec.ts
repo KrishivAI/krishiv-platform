@@ -12,7 +12,7 @@ pageGates([
     path: "/w/acme/notebooks/fil_01jf0nbdaily",
     ready: "late devices",
     longReady: "late devices",
-    controls: ACCESS_REQUESTS_SERVED ? 36 : 35,
+    controls: ACCESS_REQUESTS_SERVED ? 35 : 34,
     overrides: { [MY_FILES_LOOKUP]: MY_FILES_PAGE[MY_FILES_LOOKUP] ?? [], [FILES]: MY_FILES_PAGE[FILES] ?? [] },
   },
 ]);

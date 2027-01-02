@@ -4,8 +4,8 @@ description: "The console's Pipelines pages: write a pipeline's files, check the
 
 # Pipelines
 
-> **Draft.** The menu has no **Pipelines** entry yet: this release cannot deploy a pipeline, and a
-> deploy answers `KRISHIV_PIPELINE_DEPLOY_UNAVAILABLE`. The pages open by address, for example
+> **Draft.** The menu has no **Pipelines** entry yet: a deploy needs an engine later than the one this release is built
+> against, and answers `KRISHIV_PIPELINE_DEPLOY_UNAVAILABLE` until then. The pages open by address, for example
 > `/w/sales/pipelines` for the workspace `sales`.
 
 A pipeline is a set of files that define datasets, such as materialized views and streaming tables, and what each one
@@ -31,6 +31,15 @@ deploy the project again, not here.
    | `catalog`, `database` | Where a dataset goes when its name has no catalog or schema. `schema` means the same as `database`. |
    | `configuration` | Spark settings, one value for each. |
    | `libraries` | The files that belong to the pipeline: a list of `glob` entries, each with an `include`. |
+
+   Of the engine's settings (`spark.`, `krishiv.`, `hive.`, `fs.`) a pipeline may use these: `spark.sql.adaptive.*`,
+   `spark.sql.ansi.enabled`, `spark.sql.autoBroadcastJoinThreshold`, `spark.sql.files.maxPartitionBytes`,
+   `spark.sql.legacy.timeParserPolicy`, `spark.sql.mapKeyDedupPolicy`, `spark.sql.session.timeZone`,
+   `spark.sql.shuffle.partitions`, `spark.sql.storeAssignmentPolicy`, `spark.sql.timestampType`, and for streaming
+   `krishiv.stream.recovery.closeTimeout`, `krishiv.stream.recovery.maxAncestors`,
+   `krishiv.stream.recovery.maxFailedStarts`, `krishiv.stream.recovery.onCorruptCheckpoint` and
+   `krishiv.stream.recovery.verifyState`. Any other is refused with
+   `KRISHIV_PIPELINE_CONF_NOT_SETTABLE`, in `configuration` and after `SET` in a SQL file, also in a comment there.
 
 3. Add your files with **New file**. A new pipeline includes everything under `transformations/`, for example
    `transformations/orders.sql`. A path ends in `.sql`, `.py`, `.yml` or `.yaml`.

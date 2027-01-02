@@ -2645,31 +2645,23 @@ progress.k-bar::-moz-progress-bar {
 progress.k-heat {
   height: 10px;
 }
-progress.k-heat.h1::-webkit-progress-value {
-  background: var(--heat-1);
+progress.k-heat.h1 {
+  --heat: var(--heat-1);
 }
-progress.k-heat.h1::-moz-progress-bar {
-  background: var(--heat-1);
+progress.k-heat.h2 {
+  --heat: var(--heat-2);
 }
-progress.k-heat.h2::-webkit-progress-value {
-  background: var(--heat-2);
+progress.k-heat.h3 {
+  --heat: var(--heat-3);
 }
-progress.k-heat.h2::-moz-progress-bar {
-  background: var(--heat-2);
+progress.k-heat.h4 {
+  --heat: var(--heat-4);
 }
-progress.k-heat.h3::-webkit-progress-value {
-  background: var(--heat-3);
-}
-progress.k-heat.h3::-moz-progress-bar {
-  background: var(--heat-3);
-}
-progress.k-heat.h4::-webkit-progress-value {
-  background: var(--heat-4);
-}
-progress.k-heat.h4::-moz-progress-bar {
-  background: var(--heat-4);
+progress.k-heat::-moz-progress-bar {
+  background: var(--heat);
 }
 progress.k-heat::-webkit-progress-value {
+  background: var(--heat);
   border-radius: 4px;
 }
 .k-stats {
@@ -2807,9 +2799,6 @@ progress.k-heat::-webkit-progress-value {
   width: 34px;
   height: 29px;
 }
-.auth-card .brand .k-btn {
-  width: var(--ctl-h);
-}
 .auth-card .brand b {
   font: 900 22px/1 var(--font-display);
   letter-spacing: -0.03em;
@@ -2837,6 +2826,7 @@ progress.k-heat::-webkit-progress-value {
   line-height: 1.25;
 }
 
+/* A key-value list: the compute and person pages. */
 .kv {
   display: grid;
   grid-template-columns: auto 1fr;

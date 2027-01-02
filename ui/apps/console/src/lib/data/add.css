@@ -24,6 +24,30 @@
   margin: 0;
   overflow-wrap: anywhere;
 }
+.ad-page h2 {
+  margin: 0;
+  font: 600 16px/22px var(--font-text);
+  overflow-wrap: anywhere;
+}
+/* An icon, and its words beside it. */
+.ad-said {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-1) var(--space-3);
+}
+.ad-said > .i {
+  margin-top: 2px;
+  color: var(--ok);
+}
+.ad-said.warn {
+  margin-bottom: var(--space-4);
+}
+.ad-said.warn > .i {
+  color: var(--warn);
+}
+.ad-said > p {
+  grid-column: 2;
+}
 .ad-page .err {
   color: var(--err);
 }

@@ -8,19 +8,27 @@ use std::collections::VecDeque;
 use std::error::Error;
 use std::io;
 use std::net::SocketAddr;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use jiff::Timestamp;
 use krishiv_platform_outbound::client::{DialFuture, tls_config, webpki_roots};
-use krishiv_platform_outbound::{
-    Client, Dial, Egress, Limits, Resolve, ResolveFuture, Rules, webhook,
-};
+use krishiv_platform_outbound::{Client, Dial, Egress, Limits, Resolve, ResolveFuture, webhook};
+use krishiv_platform_secrets::Purpose;
+use krishiv_platform_secrets::file_root::create_root_key_file;
+use krishiv_platform_secrets::webhook::generate_signing_secret;
 use krishiv_platform_store::clock::Clock;
 use krishiv_platform_store::outbox::relay::Relay;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::webhooks::{Endpoint, Halt};
+use krishiv_platform_telemetry::metrics::Metrics;
 use krishiv_platform_testkit::{ManualClock, TestDb};
 use krishiv_platform_types::Secret;
+use platformd::root_key::{RootKeyFiles, RootKeys};
+use platformd::webhook_routes::{MintSecrets as _, rules};
+use platformd::webhook_secrets::RootSigning;
 use platformd::webhook_sender::{OpenFuture, Report, SecretsUnavailable, Sender, SigningSecrets};
 use sqlx::Row as _;
 use sqlx::postgres::PgConnection;
@@ -50,6 +58,28 @@ impl Dial for ToLocal {
     }
 }
 
+/// Ends the sender while it connects; the connection is made only if `connects`.
+#[derive(Debug)]
+struct StopsWhileDialing {
+    stop: tokio::sync::watch::Sender<bool>,
+    connects: bool,
+    addr: SocketAddr,
+}
+
+impl Dial for StopsWhileDialing {
+    fn dial(&self, _: SocketAddr) -> DialFuture<'_> {
+        Box::pin(async move {
+            self.stop.send_replace(true);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if self.connects {
+                TcpStream::connect(self.addr).await
+            } else {
+                Err(io::ErrorKind::ConnectionRefused.into())
+            }
+        })
+    }
+}
+
 #[derive(Debug)]
 struct Fixed(bool);
 
@@ -59,7 +89,28 @@ impl SigningSecrets for Fixed {
             if self.0 {
                 Ok(vec![Secret::new(SECRET)])
             } else {
-                Err(SecretsUnavailable)
+                Err(SecretsUnavailable("a test".into()))
+            }
+        })
+    }
+}
+
+/// Ends the sender while it opens the secrets of a delivery; they open only if `opens`.
+#[derive(Debug)]
+struct StopsMeanwhile {
+    stop: tokio::sync::watch::Sender<bool>,
+    opens: bool,
+}
+
+impl SigningSecrets for StopsMeanwhile {
+    fn open<'a>(&'a self, _: &'a Endpoint) -> OpenFuture<'a> {
+        Box::pin(async move {
+            self.stop.send_replace(true);
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            if self.opens {
+                Ok(vec![Secret::new(SECRET)])
+            } else {
+                Err(SecretsUnavailable("the key is not here".to_owned()))
             }
         })
     }
@@ -71,6 +122,8 @@ impl SigningSecrets for Fixed {
 struct Receiver {
     /// Run as the database's admin when the next request arrives, before it is answered.
     on_request: Arc<tokio::sync::Mutex<Option<(PgConnection, &'static str)>>>,
+    /// Set when a request has arrived, before `on_request` runs.
+    arrived: Arc<AtomicBool>,
     statuses: Arc<Mutex<VecDeque<u16>>>,
     requests: Arc<Mutex<Vec<String>>>,
 }
@@ -110,6 +163,7 @@ impl Receiver {
                 })
                 .unwrap_or(0);
             if body.len() >= length {
+                self.arrived.store(true, Ordering::Release);
                 if let Some((mut admin, sql)) = self.on_request.lock().await.take()
                     && sqlx::query(sql).execute(&mut admin).await.is_err()
                 {
@@ -226,9 +280,13 @@ impl World {
     }
 
     async fn publish(&mut self, seq: i64) -> Result<Uuid, Box<dyn Error>> {
+        self.publish_a("table.committed", seq).await
+    }
+
+    async fn publish_a(&mut self, kind: &str, seq: i64) -> Result<Uuid, Box<dyn Error>> {
         let event = NewEvent {
             id: Uuid::new_v4(),
-            kind: "table.committed".into(),
+            kind: kind.into(),
             workspace_id: Some(self.ws),
             subject_type: "table".into(),
             subject_id: Uuid::new_v4(),
@@ -245,24 +303,42 @@ impl World {
     }
 
     async fn pass(&self, secrets: bool) -> Result<Report, Box<dyn Error>> {
+        Ok(self.sender(Arc::new(Fixed(secrets)))?.pass().await?)
+    }
+
+    fn sender(&self, secrets: Arc<dyn SigningSecrets>) -> Result<Sender, Box<dyn Error>> {
+        self.sender_over(secrets, Arc::new(ToLocal(self.addr)))
+    }
+
+    fn sender_over(
+        &self,
+        secrets: Arc<dyn SigningSecrets>,
+        dial: Arc<dyn Dial>,
+    ) -> Result<Sender, Box<dyn Error>> {
         let client = Client::with_parts(
-            Rules {
-                egress: Egress::default(),
-                allow_http: true,
-            },
+            rules(&Egress {
+                allow_private_hosts: vec!["hooks.example.com".to_owned()],
+                ..Egress::default()
+            }),
             Limits::default(),
             Arc::new(Public),
-            Arc::new(ToLocal(self.addr)),
+            dial,
             tls_config(webpki_roots())?,
         );
-        let sender = Sender::new(self.db.store.clone(), client, Arc::new(Fixed(secrets)));
-        Ok(sender.pass().await?)
+        Ok(Sender::new(self.db.store.clone(), client, secrets))
     }
 
     async fn run(&self, sql: &'static str) -> TestResult {
         let mut admin = self.db.connect_admin().await?;
         sqlx::query(sql).execute(&mut admin).await?;
         Ok(())
+    }
+
+    /// How many endpoints are in a retry window.
+    async fn failing(&self) -> Result<i64, Box<dyn Error>> {
+        let mut admin = self.db.connect_admin().await?;
+        let sql = "SELECT count(*) FROM webhook_endpoints WHERE failing_since IS NOT NULL";
+        Ok(sqlx::query_scalar(sql).fetch_one(&mut admin).await?)
     }
 
     /// Runs `sql` while the receiver holds its next request.
@@ -310,6 +386,29 @@ impl World {
             .map(|r| Ok((r.try_get(0)?, r.try_get(1)?)))
             .collect()
     }
+}
+
+/// The install's own secrets, over a new root key in `dir`.
+fn root_signing(w: &World, dir: &Path) -> Result<RootSigning, Box<dyn Error>> {
+    let current = dir.join("root.key");
+    create_root_key_file(&current)?;
+    let files = RootKeyFiles {
+        current,
+        old: Vec::new(),
+    };
+    let keys = RootKeys::new(w.db.store.clone(), files, Arc::new(Metrics::new()));
+    Ok(RootSigning(Arc::new(keys)))
+}
+
+/// Waits up to 20 seconds for `count` requests.
+async fn received(w: &World, count: usize) -> TestResult {
+    for _ in 0..400 {
+        if w.receiver.requests().len() >= count {
+            return Ok(());
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    Err(format!("{} of {count} requests", w.receiver.requests().len()).into())
 }
 
 fn header<'a>(request: &'a str, name: &str) -> Option<&'a str> {
@@ -460,6 +559,159 @@ async fn an_owner_deactivated_during_a_pass_is_sent_no_more() -> TestResult {
 }
 
 #[tokio::test]
+async fn a_type_added_during_a_pass_is_sent_from_where_the_endpoint_was() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish_a("run.finished", 1).await?;
+    w.publish(2).await?;
+    w.during_the_next_request(
+        "UPDATE webhook_endpoints SET event_types = '{table.committed,run.finished}', version = version + 1",
+    )
+    .await?;
+    w.pass(true).await?;
+    assert_eq!(w.receiver.requests().len(), 1);
+    assert!(!w.state().await?.2, "the position is past the added type");
+
+    // The event that was sent during the change is sent again, after its wait.
+    w.age(11).await?;
+    assert_eq!(w.pass(true).await?.delivered, 2);
+    let requests = w.receiver.requests();
+    let types: Vec<_> = requests
+        .iter()
+        .map(|r| r.contains("run.finished"))
+        .collect();
+    assert_eq!(types, [false, true, false]);
+    assert!(w.state().await?.2);
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_http_address_of_a_host_the_policy_does_not_name_is_sent_nothing() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.run("UPDATE webhook_endpoints SET url = 'http://other.example.com/in'")
+        .await?;
+    w.publish(1).await?;
+    assert_eq!(w.pass(true).await?.failed, 1);
+    assert!(w.receiver.requests().is_empty());
+    assert_eq!(w.attempts().await?, [(1, None)]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_copy_that_loses_the_lock_during_a_pass_begins_no_delivery() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    w.publish(2).await?;
+    // The receiver holds the first event while the lock's session ends and the copy finds that out.
+    w.during_the_next_request(
+        "SELECT pg_terminate_backend(l.pid), pg_sleep(6) FROM pg_locks l \
+         CROSS JOIN hashtextextended('webhook-sender:00000000-0000-0000-0000-000000000000', 0) AS k(key) \
+         WHERE l.locktype = 'advisory' AND l.objsubid = 1 AND l.granted \
+           AND l.database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+           AND (l.classid::bigint << 32) | l.objid::bigint = k.key",
+    )
+    .await?;
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let sender = w.sender(Arc::new(Fixed(true)))?;
+    let copy = tokio::spawn(sender.run(async move {
+        let _ = stopped.wait_for(|s| *s).await;
+    }));
+    // The copy has the lock when its first request arrives; until then nobody else asks for it.
+    for _ in 0..400 {
+        if w.receiver.arrived.load(Ordering::Acquire) {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert!(w.receiver.arrived.load(Ordering::Acquire), "no request");
+    // Another copy takes the lock as soon as it is free.
+    let mut other = None;
+    for _ in 0..100 {
+        other =
+            w.db.store
+                .session_lock("webhook-sender", Uuid::nil())
+                .await?;
+        if other.is_some() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    let other = other.ok_or("the lock did not get free")?;
+    received(&w, 1).await?;
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert_eq!(w.receiver.requests().len(), 1);
+    assert_eq!(w.attempts().await?, [(1, Some(200))]);
+
+    other.release().await;
+    received(&w, 2).await?;
+    stop.send(true)?;
+    tokio::time::timeout(Duration::from_secs(20), copy).await??;
+    assert_eq!(w.receiver.requests().len(), 2);
+    Ok(())
+}
+
+/// A stop while the secrets are opened: nothing is sent and no attempt is recorded, whether they open or not.
+async fn ends_while_the_secrets_are_opened(opens: bool) -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let sender = w.sender(Arc::new(StopsMeanwhile { stop, opens }))?;
+    let run = sender.run(async move {
+        let _ = stopped.wait_for(|s| *s).await;
+    });
+    tokio::time::timeout(Duration::from_secs(20), run).await?;
+    assert!(w.receiver.requests().is_empty());
+    assert_eq!(w.attempts().await?, []);
+    // The next sender sends it, as the first attempt.
+    assert_eq!(w.pass(true).await?.delivered, 1);
+    assert_eq!(w.attempts().await?, [(1, Some(200))]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delivery_whose_pass_ended_before_its_post_is_not_sent_and_is_no_attempt() -> TestResult {
+    ends_while_the_secrets_are_opened(true).await
+}
+
+#[tokio::test]
+async fn secrets_that_fail_to_open_after_the_pass_ended_are_no_attempt() -> TestResult {
+    ends_while_the_secrets_are_opened(false).await
+}
+
+/// A stop while the connection is made: nothing is written and no attempt is recorded, whether it is made or not.
+async fn ends_while_connecting(connects: bool) -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    let (stop, mut stopped) = tokio::sync::watch::channel(false);
+    let dial = StopsWhileDialing {
+        stop,
+        connects,
+        addr: w.addr,
+    };
+    let sender = w.sender_over(Arc::new(Fixed(true)), Arc::new(dial))?;
+    let run = sender.run(async move {
+        let _ = stopped.wait_for(|s| *s).await;
+    });
+    tokio::time::timeout(Duration::from_secs(20), run).await?;
+    assert!(w.receiver.requests().is_empty());
+    assert_eq!(w.attempts().await?, []);
+    // The next sender sends it, as the first attempt.
+    assert_eq!(w.pass(true).await?.delivered, 1);
+    assert_eq!(w.attempts().await?, [(1, Some(200))]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delivery_whose_pass_ended_while_it_connected_is_not_sent_and_is_no_attempt() -> TestResult
+{
+    ends_while_connecting(true).await
+}
+
+#[tokio::test]
+async fn a_connection_that_fails_after_the_pass_ended_is_no_attempt() -> TestResult {
+    ends_while_connecting(false).await
+}
+
+#[tokio::test]
 async fn the_retry_window_is_the_endpoints_and_a_resume_starts_a_new_one() -> TestResult {
     let mut w = World::new("admin", "active").await?;
     w.receiver.answer(&[500, 500, 500]);
@@ -476,5 +728,295 @@ async fn the_retry_window_is_the_endpoints_and_a_resume_starts_a_new_one() -> Te
     let report = w.pass(true).await?;
     assert_eq!((report.failed, report.halted), (1, vec![]));
     assert_eq!(w.state().await?.0, "active");
+    Ok(())
+}
+
+/// Another sender's attempt at the one event, recorded with its effect on the endpoint while this sender's request is
+/// on its way.
+const OTHER_FAILED: &str = "WITH sent AS (\
+     INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, status, duration_ms) \
+     SELECT e.org_id, e.workspace_id, e.id, o.id, 1, NULL, 5 FROM webhook_endpoints e \
+     JOIN outbox o ON o.org_id = e.org_id AND o.workspace_id = e.workspace_id) \
+     UPDATE webhook_endpoints SET failing_since = statement_timestamp()";
+const OTHER_DELIVERED: &str = "WITH sent AS (\
+     INSERT INTO webhook_deliveries (org_id, workspace_id, endpoint_id, event_id, attempt, status, duration_ms) \
+     SELECT e.org_id, e.workspace_id, e.id, o.id, 1, 200, 5 FROM webhook_endpoints e \
+     JOIN outbox o ON o.org_id = e.org_id AND o.workspace_id = e.workspace_id) \
+     UPDATE webhook_endpoints e SET position = o.position, failing_since = NULL FROM outbox o \
+     WHERE o.org_id = e.org_id AND o.workspace_id = e.workspace_id";
+
+#[tokio::test]
+async fn a_delivery_that_ends_after_another_senders_failure_is_recorded_and_not_sent_again()
+-> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.publish(1).await?;
+    w.during_the_next_request(OTHER_FAILED).await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.delivered, report.failed), (1, 0));
+    assert_eq!(w.attempts().await?, [(1, None), (2, Some(200))]);
+    w.age(60 * 60).await?;
+    assert_eq!(w.pass(true).await?, Report::default());
+    assert_eq!(w.receiver.requests().len(), 1);
+    assert_eq!(w.failing().await?, 0);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_failure_that_ends_after_another_senders_delivery_starts_no_retry() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.receiver.answer(&[500]);
+    w.publish(1).await?;
+    w.during_the_next_request(OTHER_DELIVERED).await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.delivered, report.failed), (0, 1));
+    assert_eq!(w.attempts().await?, [(1, Some(200)), (2, Some(500))]);
+    assert_eq!(w.failing().await?, 0);
+    w.age(60 * 60).await?;
+    assert_eq!(w.pass(true).await?, Report::default());
+    assert_eq!(w.receiver.requests().len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_delivery_to_the_address_before_a_change_does_not_stand_for_the_new_one() -> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    w.receiver.answer(&[200, 500, 200]);
+    w.publish(1).await?;
+    w.during_the_next_request(NEW_ADDRESS).await?;
+    w.pass(true).await?;
+    // The new receiver fails: the event waits for its next attempt.
+    w.age(60 * 60).await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.delivered, report.failed), (0, 1));
+    assert!(!w.state().await?.2, "the position is past the event");
+    assert_eq!(w.failing().await?, 1);
+    w.age(60 * 60).await?;
+    assert_eq!(w.pass(true).await?.delivered, 1);
+    let requests = w.receiver.requests();
+    let new: Vec<_> = requests.iter().map(|r| r.contains("/new ")).collect();
+    assert_eq!(new, [false, true, true]);
+    assert_eq!(w.failing().await?, 0);
+    Ok(())
+}
+
+const NEW_ADDRESS: &str = "UPDATE webhook_endpoints SET url = url || '/new', version = version + 1";
+
+/// A world whose endpoint is changed by `change` during its last retry, which the receiver answers with `status`.
+async fn changed_during_the_last_retry(
+    change: &'static str,
+    status: u16,
+    then: u16,
+) -> Result<World, Box<dyn Error>> {
+    let mut w = World::new("admin", "active").await?;
+    w.receiver.answer(&[500, status, then]);
+    w.publish(1).await?;
+    assert_eq!(w.pass(true).await?.failed, 1);
+    w.age(24 * 60 * 60).await?;
+    w.during_the_next_request(change).await?;
+    assert_eq!(w.pass(true).await?.halted, []);
+    assert_eq!(w.state().await?.0, "active");
+    Ok(w)
+}
+
+#[tokio::test]
+async fn an_endpoint_changed_during_its_last_retry_is_sent_to_before_it_is_stopped() -> TestResult {
+    let renamed = "UPDATE webhook_endpoints SET name = 'n', name_key = 'n', version = version + 1";
+    for (change, status) in [
+        (NEW_ADDRESS, 200),
+        (renamed, 200),
+        (NEW_ADDRESS, 500),
+        (renamed, 500),
+    ] {
+        let w = changed_during_the_last_retry(change, status, 200).await?;
+        let report = w.pass(true).await?;
+        assert_eq!((report.delivered, report.halted), (1, vec![]), "{status}");
+        let requests = w.receiver.requests();
+        assert_eq!(requests.len(), 3);
+        assert_eq!(requests[2].contains("/new "), change == NEW_ADDRESS);
+        assert!(w.state().await?.2, "the event was delivered");
+        assert_eq!(w.failing().await?, 0);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_success_during_a_change_starts_a_new_window_and_a_failure_does_not() -> TestResult {
+    let w = changed_during_the_last_retry(NEW_ADDRESS, 200, 500).await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.failed, report.halted), (1, vec![]));
+    assert_eq!(w.state().await?.0, "active");
+
+    let w = changed_during_the_last_retry(NEW_ADDRESS, 500, 500).await?;
+    let report = w.pass(true).await?;
+    assert_eq!(
+        (report.failed, report.halted),
+        (1, vec![(w.endpoint, Halt::Failing)])
+    );
+    assert_eq!(w.state().await?.0, "failing");
+    Ok(())
+}
+
+/// The endpoint was changed before the last retry, and a delivery to it as it was ends during that retry.
+#[tokio::test]
+async fn a_success_during_the_last_retry_keeps_its_failure_from_stopping_the_endpoint() -> TestResult
+{
+    let mut w = World::new("admin", "active").await?;
+    w.receiver.answer(&[500, 500, 500]);
+    w.publish(1).await?;
+    assert_eq!(w.pass(true).await?.failed, 1);
+    w.age(24 * 60 * 60).await?;
+    w.during_the_next_request("UPDATE webhook_endpoints SET failing_since = NULL")
+        .await?;
+    let report = w.pass(true).await?;
+    assert_eq!((report.failed, report.halted), (1, vec![]));
+    assert_eq!(w.state().await?.0, "active");
+    // That failure began a window of its own, and the endpoint stops at its end.
+    assert_eq!(w.failing().await?, 1);
+    w.age(24 * 60 * 60).await?;
+    assert_eq!(w.pass(true).await?.halted, [(w.endpoint, Halt::Failing)]);
+    Ok(())
+}
+
+/// An endpoint as the sender reads it, with these sealed secrets.
+fn endpoint(
+    org_id: Uuid,
+    workspace_id: Uuid,
+    id: Uuid,
+    current: (&[u8], i64),
+    previous: Option<(&[u8], i64)>,
+) -> Endpoint {
+    Endpoint {
+        org_id,
+        workspace_id,
+        id,
+        url: "http://hooks.example.com/in".into(),
+        event_types: vec!["table.committed".into()],
+        signing_sealed: Some(current.0.to_vec()),
+        signing_generation: Some(current.1),
+        previous_sealed: previous.map(|p| p.0.to_vec()),
+        previous_generation: previous.map(|p| p.1),
+        position: 0,
+        owner_id: Uuid::new_v4(),
+        version: 1,
+    }
+}
+
+#[tokio::test]
+async fn sealed_bytes_open_in_their_own_row_and_generation_only() -> TestResult {
+    let w = World::new("admin", "active").await?;
+    let dir = tempfile::tempdir()?;
+    let signing = root_signing(&w, dir.path())?;
+    let (org, ws, id) = (w.org, w.ws, w.endpoint);
+    let minted = signing
+        .mint(org, ws, id)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let shown = minted.shown.expose().to_owned();
+    let sealed = minted.sealed.as_slice();
+    let other = Uuid::new_v4();
+
+    let own = signing
+        .open(&endpoint(org, ws, id, (sealed, 1), None))
+        .await?;
+    assert_eq!(own.iter().map(|s| s.expose()).collect::<Vec<_>>(), [&shown]);
+    for (what, planted) in [
+        ("organization", endpoint(other, ws, id, (sealed, 1), None)),
+        ("workspace", endpoint(org, other, id, (sealed, 1), None)),
+        ("endpoint", endpoint(org, ws, other, (sealed, 1), None)),
+        ("generation", endpoint(org, ws, id, (sealed, 2), None)),
+        ("bytes", endpoint(org, ws, id, (&sealed[1..], 1), None)),
+    ] {
+        assert!(signing.open(&planted).await.is_err(), "{what}");
+    }
+    // After a rotation both sign, the current one first; a previous one that does not open is left out.
+    let value = generate_signing_secret()?;
+    let keys = signing.0.secrets().await?.ok_or("no root key")?;
+    let rotated = keys
+        .seal(
+            org,
+            Purpose::WebhookSigning,
+            &[ws.as_bytes(), id.as_bytes(), &2_i64.to_be_bytes()],
+            &value,
+        )
+        .await?;
+    let newer = std::str::from_utf8(value.expose())?;
+    assert_ne!(newer, shown);
+    let rotated = rotated.as_bytes();
+    let both = signing
+        .open(&endpoint(org, ws, id, (rotated, 2), Some((sealed, 1))))
+        .await?;
+    assert_eq!(
+        both.iter().map(|s| s.expose()).collect::<Vec<_>>(),
+        [newer, shown.as_str()]
+    );
+    let stale = signing
+        .open(&endpoint(org, ws, id, (rotated, 2), Some((sealed, 7))))
+        .await?;
+    assert_eq!(
+        stale.iter().map(|s| s.expose()).collect::<Vec<_>>(),
+        [newer]
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn the_loop_sends_a_sealed_endpoints_events_once_from_one_of_two_copies_until_the_stop()
+-> TestResult {
+    let mut w = World::new("admin", "active").await?;
+    let dir = tempfile::tempdir()?;
+    let signing = Arc::new(root_signing(&w, dir.path())?);
+    let minted = signing
+        .mint(w.org, w.ws, w.endpoint)
+        .await
+        .map_err(|e| format!("{e:?}"))?;
+    let mut admin = w.db.connect_admin().await?;
+    sqlx::query(
+        "UPDATE webhook_endpoints SET secret_ref = NULL, signing_sealed = $1, signing_org_key_version = $2, \
+         signing_generation = $3",
+    )
+    .bind(&minted.sealed)
+    .bind(minted.org_key_version)
+    .bind(minted.generation)
+    .execute(&mut admin)
+    .await?;
+
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let mut copies = Vec::new();
+    for _ in 0..2 {
+        let mut stopped = stopped.clone();
+        let sender = w.sender(signing.clone())?;
+        copies.push(tokio::spawn(sender.run(async move {
+            let _ = stopped.wait_for(|s| *s).await;
+        })));
+    }
+    w.publish(1).await?;
+    received(&w, 1).await?;
+    w.publish(2).await?;
+    received(&w, 2).await?;
+    stop.send(true)?;
+    for copy in copies {
+        tokio::time::timeout(Duration::from_secs(20), copy).await??;
+    }
+    w.publish(3).await?;
+
+    let requests = w.receiver.requests();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(w.attempts().await?, [(1, Some(200)), (1, Some(200))]);
+    let (_, body) = requests[0].split_once("\r\n\r\n").ok_or("no body")?;
+    let at: i64 = header(&requests[0], "krishiv-timestamp")
+        .unwrap_or_default()
+        .parse()?;
+    let key = minted.shown.expose().as_bytes();
+    let signature = webhook::signature(&[key], at, body.as_bytes())?;
+    assert_eq!(
+        header(&requests[0], "krishiv-signature"),
+        Some(signature.as_str())
+    );
+    // The lock is free again.
+    let lock =
+        w.db.store
+            .session_lock("webhook-sender", Uuid::nil())
+            .await?;
+    lock.ok_or("the lock is still held")?.release().await;
     Ok(())
 }

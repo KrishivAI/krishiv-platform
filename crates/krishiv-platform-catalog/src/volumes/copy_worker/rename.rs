@@ -391,7 +391,7 @@ impl<B: StorageBackend> Worker<'_, B> {
     ) -> Result<Step, CopyError> {
         let there = self.backend.stat(source_key).await?;
         if there.is_some_and(|found| found.etag == etag) {
-            self.backend.delete_match(source_key, etag).await?;
+            self.remove(source_key, etag).await?;
         }
         let mut tx = self.store.workspace(self.org_id, self.workspace_id).await?;
         // Its bytes went to `.versions/` when the new key was another writer's.

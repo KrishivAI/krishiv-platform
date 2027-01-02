@@ -44,7 +44,6 @@ test("the menu holds its entries, and says how many requests wait", async ({ pag
     "Home",
     "Data",
     "SQL",
-    "Jobs",
     "Dashboards",
     "Activity 2",
     "Settings",
@@ -57,7 +56,7 @@ test("Activity opens with all of it, and the entry stays marked on each of its p
   await menu(page).getByRole("link", { name: "Activity" }).click();
   await expect(page).toHaveURL(/\/w\/acme\/activity$/);
   const tabs = page.getByRole("navigation", { name: "Activity" });
-  await expect(tabs.getByRole("link")).toHaveText(["All", "Queries", "Runs", "Alerts", "Requests"]);
+  await expect(tabs.getByRole("link")).toHaveText(["All", "Queries", "Alerts", "Requests"]);
   for (const [name, path] of [
     ["Queries", "queries"],
     ["Alerts", "alerts"],

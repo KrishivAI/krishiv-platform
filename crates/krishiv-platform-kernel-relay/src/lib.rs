@@ -41,7 +41,7 @@ pub use sql_output::{
 };
 pub use stored::{KernelOrder, STORED_FORMAT, StoredOutputs, fits_notebook};
 pub use ticket::{
-    KeyList, ListedKey, Right, Subject, TICKET_AUDIENCE, Ticket, TicketError, TicketKeys,
+    KeyList, ListedKey, Presented, Right, Subject, TICKET_AUDIENCE, Ticket, TicketError, TicketKeys,
 };
 pub use view::{EmbeddedOutputs, FilePlace, NotebookView, ReadVersion, Writer, saved_bytes};
 

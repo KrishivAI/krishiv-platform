@@ -55,6 +55,10 @@ pub(crate) fn files(error: FilesError) -> ApiError {
             "KRISHIV_NOTEBOOK_BEING_EDITED",
             "The notebook is being edited in another window or by somebody else.",
         ),
+        FilesError::OverQuota => ApiError::new(
+            ErrorCode::QuotaExceeded,
+            "The schema's storage quota is full, so the notebook was not saved.",
+        ),
         FilesError::TooLarge { bytes } => notebook(&NotebookError::TooLarge { bytes }),
         FilesError::Unavailable => unavailable(),
     }

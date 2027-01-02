@@ -2343,6 +2343,32 @@ async fn copy_probe_other_failures_name_the_key_or_the_endpoint() {
     );
 }
 
+#[test]
+fn a_public_address_is_signed_as_a_client_sends_it() {
+    for (given, named) in [
+        (
+            "https://Files.Example.com:443/",
+            "https://files.example.com",
+        ),
+        ("http://files.example.com:80", "http://files.example.com"),
+        (
+            "https://files.example.com:80",
+            "https://files.example.com:80",
+        ),
+        ("https://files.example.com./", "https://files.example.com"),
+        (
+            "https://files.example.com.:9000",
+            "https://files.example.com:9000",
+        ),
+        ("https://[::1]:443", "https://[::1]"),
+        ("https://[::1]", "https://[::1]"),
+    ] {
+        let script = Script::new(vec![]);
+        let backend = store(&script).with_public_endpoint(given).unwrap();
+        assert_eq!(backend.public_address().as_deref(), Some(named));
+    }
+}
+
 #[tokio::test]
 async fn signed_urls_name_the_public_address_and_one_object() {
     let script = Script::new(vec![]);
