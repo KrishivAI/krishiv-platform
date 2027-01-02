@@ -63,6 +63,7 @@ export const sessionsOwn = (): string => msg("external", "sessionsOwn", "Krishiv
 export const sessionsCheck = (): string => msg("external", "sessionsCheck", "Connection test");
 export const sessionsListing = (): string => msg("external", "sessionsListing", "Reading the lists");
 export const connectionRegister = (): string => msg("external", "connectionRegister", "Register a database with it");
+export const connectionTopic = (): string => msg("external", "connectionTopic", "Copy a topic");
 export const connections = (): string => msg("external", "connections", "Connections");
 export const external = (): string => msg("external", "external", "External database");
 export const externalTag = (): string => msg("external", "externalTag", "External");

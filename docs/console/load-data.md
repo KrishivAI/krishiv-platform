@@ -6,15 +6,14 @@ description: "Make a table from a file or add its rows to one, connect to Postgr
 
 ## Load a file into a table
 
-> **Draft.** Nothing yet lets you create a volume to hold the file, so a load needs a volume that is already there.
-
 **Load data** takes one CSV, JSON or Parquet file from a volume and makes a table of it. You choose the file, and then
 check its rows and load it on one page. To add the rows to a table that exists, see [Appends](#appends).
 
 There are two ways to start:
 
-- Choose **+ New**, then **Load data**.
-- In a volume, choose **Load into a table** next to a file. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
+- On **Data**, choose **Add data**. The file goes into a volume; if there is none yet, make one with **New volume** on
+  the **Files** tab.
+- In a volume, choose **Load into a table** on a file's row. Files whose names end in `.csv`, `.tsv`, `.tab`, `.json`,
   `.jsonl`, `.ndjson`, `.parquet` or `.pq` have it.
 
 ### What you need
@@ -237,11 +236,11 @@ a load that the compute refuses is there as `compute.run`.
 
 ## Connections
 
-> **Draft.** The console and the API list, create, change and drop connections, but a connection needs a secret with the
-> password, and nothing yet lets you create a secret, in the console or through the API. Nothing connects to the
-> database yet either. The API takes a [test](#test-one), but the part of the data plane that runs it is not in this
-> release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database can be [registered](#register-a-database) in the
-> catalog, but its schemas and tables are read by the same part, so opening it answers `KRISHIV_FOREIGN_NO_WORKER`.
+> **Draft.** The console and the API list, create, change and drop connections, and [store their
+> passwords](#store-a-password). Nothing connects to the database yet. The API takes a [test](#test-one), but the part of
+> the data plane that runs it is not in this release, so a test ends with `KRISHIV_CONNECTION_NO_WORKER`. A database can
+> be [registered](#register-a-database) in the catalog, but its schemas and tables are read by the same part, so opening
+> it answers `KRISHIV_FOREIGN_NO_WORKER`.
 > [Queries](#query-it-in-place) look a table up in the same lists, so they wait for that part too.
 
 A connection says how Krishiv signs in to one PostgreSQL database outside the platform: where the server is, which
@@ -255,7 +254,7 @@ who manage it also see the user, the read limits and which secrets it uses.
 
 - **`CREATE CONNECTION`** on the workspace. Workspace admins can grant it.
 - **A secret with the password**, with `READ` on it and `USE` on its catalog and schema. A request names the secret,
-  `catalog.schema.secret`, and never holds the password.
+  `catalog.schema.secret`, and never holds the password. [Store a password](#store-a-password) says how to create one.
 - **A database user that can only read.** Krishiv does not need more.
 
 ### Options
@@ -286,6 +285,47 @@ a form. `GET /api/v1/w/{ws}/connectors` lists the kinds of connection.
 | `replication_password` | no | The password for change data capture, kept apart from the one for reads |
 
 A change that leaves a slot out keeps its secret. `replication_password` sent as `null` is emptied.
+
+### Store a password
+
+A secret is an object of a schema, like a table. Its value is stored encrypted, and no call gives it back: a list, a
+secret's own entry, the audit log and the events name the secret and never its value. You need `CREATE SECRET` and `USE`
+on the schema, or to be a workspace admin. The schema cannot be one of a foreign catalog.
+
+In the console, **Settings > Secrets** lists the secrets that you may see. There you add one, replace its value, change
+its comment and drop it. The API does the same:
+
+`POST /api/v1/w/{ws}/secrets` creates one:
+
+```json
+{
+  "schema_id": "0197f0c2-7d3e-7c11-9a53-2f6b8f0e4c21",
+  "name": "orders_password",
+  "kind": "generic",
+  "value": "…",
+  "comment": "The reader of the orders database"
+}
+```
+
+| Field | What it is |
+|---|---|
+| `schema_id` | The schema's id, as `GET /api/v1/w/{ws}/catalogs/{cat}/schemas` lists it |
+| `kind` | `generic` for a password or a key, `git_credential` for a token of a Git server |
+| `host` | Only for a `git_credential`, and required there: the server, such as `git.example.com` or `git.example.com:8443`, without `https://`, user or path. The credential goes to this host and no other |
+| `value` | The value, at most 64 KiB |
+
+- **List them** with `GET /api/v1/w/{ws}/secrets`, which takes `schema` and `kind` as filters. It shows the secrets that
+  you may see, with the number of the current version and when it was last replaced.
+- **Replace the value** with `POST /api/v1/w/{ws}/secrets/{id}:rotate` and `{"value": "…"}`. You need `MANAGE` on the
+  secret, or to own it. The older values are deleted. A new `kind` or `host` is taken only here, together with a new
+  value, so nobody can point a stored credential at another server.
+- **Change the comment** with `PATCH /api/v1/w/{ws}/secrets/{id}`.
+- **Drop it** with `DELETE /api/v1/w/{ws}/objects/{id}`. A dropped secret does not go to **Recently deleted**.
+
+An answer `503` with the class `KRISHIV_SECRET_KEY_UNAVAILABLE` says that the install has no
+[root key](../reference/install.md#the-root-key), or cannot read it. With the class
+`KRISHIV_SECRET_KEY_REFUSED`, the key service that protects your organization's secrets refused to use the key: ask
+whoever manages it to allow it again. Nothing was stored in either case.
 
 ### Create one
 
@@ -382,6 +422,36 @@ connection that a catalog reads through cannot be dropped; the answer names the 
 
 When a person leaves, their connections go to the person named to take over their objects.
 
+### Live changes
+
+> **Draft.** Nothing checks a slot or copies changes yet: a slot that you watch stays at **Not checked yet**.
+
+A PostgreSQL connection has a **Live changes** tab. Copying the changes of a database as they happen needs a
+*replication slot* on its server. PostgreSQL keeps its log until every slot has read it, so a slot that nobody reads can
+fill the server's disk. A server that limits this with `max_slot_wal_keep_size` drops the slot's log instead, and the
+slot is lost.
+
+The tab lists the slots that Krishiv knows on this server and what is wrong with each:
+
+| It says | When | What to do |
+|---|---|---|
+| Log left before the server drops what it needs | Less than half of the limit, or less than two hours at the present pace. Red below a quarter or 30 minutes | Start what reads the slot, or raise `max_slot_wal_keep_size` |
+| No limit, so the disk can fill | More than 10 GiB held back on a server without a limit. Red above 40 GiB | Start what reads the slot, or drop the slot if nothing needs it |
+| Lost | The log is gone | What reads the slot has to start again from a full copy |
+| Last checked at a time | No answer from the server for three and a half minutes | See that Krishiv can reach the server |
+
+**Watch a slot** adds one that another program uses. Krishiv only reads it and never drops it. **Stop watching**, in the
+slot's menu, takes it off the list and leaves it on the server.
+
+**Write the script** gives the SQL that an admin of the database runs once: a role that may read changes, its rights on
+the tables you name, and a publication of them. Use a role of its own and not the connection's user, because a role that
+reads changes may drop any slot of the server. The admin puts the password in where the script says so. Krishiv does not
+run the script or keep it.
+
+Everybody who may use the connection sees the slots. The rest needs `MANAGE` on it. With the API:
+`GET /api/v1/w/{ws}/cdc/slots`, `POST …/connections/{con}/slots`, `DELETE …/connections/{con}/slots/{slot}` and
+`POST …/connections/{con}:cdc-script`.
+
 ## Register a database
 
 A registered database is a catalog of kind `foreign`. The catalog then shows the database's schemas, tables and
@@ -410,7 +480,8 @@ With the API, this is the body of `POST /api/v1/w/{ws}/catalogs`:
 
 `schemas` left out shows all of them. `settings` holds `read.` options of the connection that this catalog makes
 stricter; a value that is looser than the connection's is refused. `PATCH /api/v1/w/{ws}/catalogs/{cat}` changes the
-comment, `schemas` and `settings`, and needs `MANAGE` on the catalog. The connection and the database cannot change.
+comment, `schemas` and `settings`, and needs `MANAGE` on the catalog. To show a schema that the catalog does not show
+yet, you also need `CREATE FOREIGN CATALOG` on the connection. The connection and the database cannot change.
 
 ### Browse it
 
@@ -426,8 +497,11 @@ With the API, a schema and a table are named in the path, percent-encoded, becau
 - `GET /api/v1/w/{ws}/catalogs/{cat}/schemas/{schema}/tables/{table}`
 
 The lists are kept in memory for five minutes. **Read the lists again**, or `POST /api/v1/w/{ws}/catalogs/{cat}:refresh`,
-asks the database again, at most once in 10 seconds. A database with a very large number of tables is not listed
-whole; the answer then has `truncated` set to `true`.
+asks the database again, at most once in 10 seconds. A workspace may begin to read 20 databases a minute, and four
+catalogs of one connection may wait at once; past that the API answers `429`, and `Retry-After` says when to try again.
+
+A database with a very large number of tables is not listed whole. For someone who sees every table of the schema, the
+answer then has `truncated` set to `true`.
 
 ### Who sees what
 

@@ -5,8 +5,7 @@
 //! `openapi.json` serves it, `openapi.json` alone decides.
 //!
 //! An operation whose request body reaches `format: password` in either document is left out, whatever its mark: the
-//! server keeps a fast hash of a keyed body, which must not be made of a secret (`REQUEST_NOT_HASHED` in
-//! `krishiv-platform-identity`).
+//! server keeps a fast hash of a keyed body, which must not be made of a secret (`RouteEntry::secret_request`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;

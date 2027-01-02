@@ -269,10 +269,10 @@ test.describe("register an external Postgres and browse it", () => {
 
   test("the catalog's first page lists the connections with where they lead", async ({ page }) => {
     await open(page, "/w/acme/catalog", { ...ONE, ...CREATOR });
-    const list = page.getByRole("table", { name: "Connections" });
+    const list = page.getByRole("region", { name: "Connections" });
     await expect(list).toContainText(CONNECTION.options.host);
     await expect(list).toContainText(CONNECTION.options.database);
-    await page.getByRole("button", { name: "More actions: Catalog" }).click();
+    await page.getByRole("button", { name: "More actions: Data" }).click();
     await expect(
       page.getByRole("menuitem", { name: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection" }),
     ).toHaveAttribute("href", "/w/acme/catalog/__connect");
@@ -647,9 +647,8 @@ test.describe("register an external Postgres and browse it", () => {
   }) => {
     const all = { ...ONE, ...CRM, [`GET ${W}/catalogs`]: { json: { items: [FOREIGN] } } };
     await open(page, "/w/acme/catalog", all);
-    await expect(page.getByRole("table", { name: "Catalogs" })).toContainText("External database");
     await expect(
-      page.getByRole("table", { name: "Catalogs" }).getByRole("link", { name: "crm", exact: true }),
+      page.getByRole("region", { name: "Connected databases" }).getByRole("link", { name: "crm", exact: true }),
     ).toHaveAttribute("href", "/w/acme/catalog/__database/crm");
     await expect(page.getByRole("link", { name: "crm_pg" })).toHaveAttribute(
       "href",

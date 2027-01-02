@@ -7,7 +7,7 @@ use krishiv_platform_api::audited::{Changed, Recorder};
 use krishiv_platform_api::{HttpError, RouteEntry};
 use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::records::audit::{Change, Object, RecordTable};
-use krishiv_platform_types::{ComputeId, PlatformId};
+use krishiv_platform_types::{ApiError, ComputeId, HiddenObject, PlatformId};
 
 use super::internal;
 use crate::claims::ComputeKey;
@@ -63,4 +63,14 @@ pub(super) const fn attempted<'a>(id: Option<&'a str>, name: Option<&'a str>) ->
         details: &[],
         compute_id: id,
     }
+}
+
+/// The refusal of a caller who lacks `MANAGE` on the compute `id`, where the object asked for is another principal's:
+/// answered as one that is not there, and recorded on the compute with the privilege.
+pub(super) fn others(id: uuid::Uuid) -> HttpError {
+    HttpError(ApiError::hidden_object(HiddenObject {
+        kind: ComputeId::KIND.name,
+        id: ComputeId::from_uuid(id).to_string(),
+        privilege: "MANAGE",
+    }))
 }

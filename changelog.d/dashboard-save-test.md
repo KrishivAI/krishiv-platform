@@ -1,0 +1,1 @@
+- Internal: the browser test of leaving a dashboard while it is saved waits until the page knows of the click.

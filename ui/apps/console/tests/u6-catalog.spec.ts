@@ -19,6 +19,7 @@ import {
   NOW,
   METRIC_VIEW_PAGE,
   VOLUME_PAGE,
+  SLOTS,
 } from "./stubs";
 import { TABLE_HEALTH } from "./table-health";
 import { TABLE_HISTORY } from "./table-history";
@@ -27,12 +28,12 @@ import { LINEAGE_PATH, lineagePage, NARROW } from "./stubs-lineage";
 
 pageGates([
   // The catalog: the explorer, a schema's objects, a table, a volume's files, and what was dropped.
-  { path: "/w/acme/catalog", ready: "Data", controls: 19 },
+  { path: "/w/acme/catalog", ready: "Data", controls: 21, overrides: TABLE_HISTORY },
   {
     path: "/w/acme/catalog/main/sales",
     ready: "sales",
     longReady: "sales",
-    controls: 21,
+    controls: 24,
     part: ".k-grid",
     overrides: SCHEMA_PAGE,
   },
@@ -56,18 +57,18 @@ pageGates([
     path: "/w/acme/catalog/main/raw/landing",
     ready: "landing",
     longReady: "landing",
-    controls: 24,
+    controls: 23,
     part: ".o-panel input[type=file]",
     overrides: VOLUME_PAGE,
   },
-  { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 18, overrides: DROPPED_PAGE },
+  { path: "/w/acme/catalog/__deleted", ready: "Recently deleted", controls: 21, overrides: DROPPED_PAGE },
   ...(TABLE_LOADS_SERVED
     ? [
-        { path: "/w/acme/catalog/__new-table", ready: "Load data", controls: 16 },
+        { path: "/w/acme/catalog/__new-table", ready: "Load data", controls: 19 },
         {
           path: "/w/acme/catalog/__new-table?volume=main.raw.landing&path=incoming%2Forders.csv",
           ready: "Load data",
-          controls: 24,
+          controls: 27,
           overrides: {
             "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/lookup": {
               json: { items: [{ id: "vol_landing", kind: "volume", full_name: "main.raw.landing" }] },
@@ -80,7 +81,7 @@ pageGates([
   {
     path: "/w/acme/catalog/__branches",
     ready: "Branches",
-    controls: 14,
+    controls: 17,
     part: "table",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/branches": {
@@ -105,7 +106,7 @@ pageGates([
   {
     path: "/w/acme/catalog/__connect",
     ready: FOREIGN_CATALOGS_SERVED ? "Register a database" : "New connection",
-    controls: 13,
+    controls: 16,
     part: ".x-kinds",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
@@ -117,7 +118,7 @@ pageGates([
   {
     path: "/w/acme/catalog/__connect?kind=postgres",
     ready: "New Postgres connection",
-    controls: 28,
+    controls: 31,
     part: "[id$='-secret_refs.password']",
     overrides: {
       "GET /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/me/capabilities": {
@@ -129,7 +130,7 @@ pageGates([
   {
     path: "/w/acme/catalog/__connect?connection=con_crm",
     ready: "Register a database",
-    controls: CONNECTION_TEST_SERVED ? 20 : 19,
+    controls: CONNECTION_TEST_SERVED ? 23 : 22,
     part: "[id$='-schemas']",
     overrides: EXTERNAL,
   },
@@ -137,15 +138,23 @@ pageGates([
     path: "/w/acme/catalog/__connections/con_crm",
     ready: "crm_pg",
     longReady: "crm_pg",
-    controls: 18 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
+    controls: 22 + Number(CONNECTION_TEST_SERVED) + Number(FOREIGN_CATALOGS_SERVED),
     part: CONNECTION_SESSIONS_SERVED ? "table" : "h1",
     overrides: EXTERNAL,
+  },
+  {
+    path: "/w/acme/catalog/__connections/con_crm?tab=changes",
+    ready: "crm_pg",
+    longReady: "crm_pg",
+    controls: 26 + Number(FOREIGN_CATALOGS_SERVED),
+    part: ".k-list",
+    overrides: SLOTS,
   },
   {
     path: "/w/acme/catalog/__connections/con_crm/edit",
     ready: "Edit crm_pg",
     longReady: /^\[.*crm_pg.*\]$/,
-    controls: 27,
+    controls: 30,
     part: "[id$='-options.host']",
     overrides: EXTERNAL,
   },
@@ -188,7 +197,7 @@ pageGates([
     part: "#h-reasons",
     overrides: { ...lookedUp("tbl_order", "table", "main.sales.order"), ...TABLE_HISTORY, ...TABLE_HEALTH },
   },
-  { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 18, overrides: CRM },
+  { path: "/w/acme/catalog/__database/crm", ready: "crm", longReady: "crm", controls: 21, overrides: CRM },
   ...(LINEAGE_SERVED
     ? [
         {

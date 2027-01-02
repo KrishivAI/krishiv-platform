@@ -279,6 +279,69 @@ async fn a_change_keeps_what_it_leaves_out_and_needs_manage() -> TestResult {
     Ok(())
 }
 
+/// `MANAGE` on the catalog changes it and leaves schemas out. Another schema of the connection takes the right that
+/// making a catalog over it takes.
+#[tokio::test]
+async fn more_schemas_take_the_right_on_the_connection() -> TestResult {
+    let w = world().await?;
+    let path = w.registered(json!({"schemas": ["a", "b"]})).await?;
+    let made = w.get(w.maker, &path).await?;
+    let connection = made.body["connection"].as_str().ok_or("no connection")?;
+    let connection = connection.parse::<ConnectionId>()?.as_uuid();
+    let id = catalog_id(&path)?;
+    for verb in ["USE", "MANAGE"] {
+        w.grant(w.other, verb, "", "foreign_catalog", id).await?;
+    }
+    let schemas = |names: Value| json!({"options": {"schemas": names}});
+    let more = [json!(null), json!(["a", "c"]), json!(["a", "b", "c"])];
+    // First without sight of the connection, then with it.
+    for seen in [false, true] {
+        if seen {
+            w.grant(w.other, "USE", "", "connection", connection)
+                .await?;
+        }
+        for names in &more {
+            let refused = w.patch(w.other, &path, schemas(names.clone())).await?;
+            assert_eq!(code(&refused), (403, "permission_denied"), "{names}");
+        }
+    }
+    let kept = w.get(w.maker, &path).await?;
+    assert_eq!(kept.body["options"]["schemas"], json!(["a", "b"]));
+    let outcomes = w.outcomes("catalog.update").await?;
+    assert!(
+        outcomes.len() >= 6 && outcomes.iter().all(|o| o == "denied"),
+        "{outcomes:?}"
+    );
+    // The refusal is on the connection, by its id.
+    let mut tx = w.db.store.workspace(w.org, w.ws).await?;
+    let on_connection: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM audit_records WHERE action = 'catalog.update' \
+         AND object_kind = 'connection' AND object_id = $1 AND privilege = 'CREATE FOREIGN CATALOG'",
+    )
+    .bind(connection.to_string())
+    .fetch_one(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert!(on_connection > 0);
+
+    let settings = json!({"options": {"settings": {"read.max_estimated_rows": "5"}}});
+    for body in [settings, schemas(json!(["a"]))] {
+        let changed = w.patch(w.other, &path, body).await?;
+        assert_eq!(changed.status, 200, "{}", changed.body);
+    }
+    w.grant(
+        w.other,
+        "CREATE",
+        "foreign_catalog",
+        "connection",
+        connection,
+    )
+    .await?;
+    let changed = w.patch(w.other, &path, schemas(json!(null))).await?;
+    assert_eq!(changed.status, 200, "{}", changed.body);
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_refresh_counts_once_in_ten_seconds() -> TestResult {
     let w = world().await?;

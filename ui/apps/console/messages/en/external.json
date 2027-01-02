@@ -56,6 +56,7 @@
   "sessionsCheck": "Connection test",
   "sessionsListing": "Reading the lists",
   "connectionRegister": "Register a database with it",
+  "connectionTopic": "Copy a topic",
   "connections": "Connections",
   "external": "External database",
   "externalTag": "External",

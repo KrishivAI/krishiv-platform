@@ -31,6 +31,7 @@ use super::check::Manifest;
 use super::external::STATEMENT_TIMEOUT;
 use super::foreign::{ForeignOptions, hidden_schema, is_name};
 use super::tasks::{self, Kind, NewTask, Place, QUEUED, RUNS};
+use super::test_route::too_many;
 use super::verdict::{is_sqlstate, words};
 use super::{db_failed, field, internal, store};
 use crate::context::store::Tenant;
@@ -52,6 +53,12 @@ const MAX_COMMENT: usize = 4_096;
 
 /// How long a failed listing answers for the next ones, so that a page that asks again does not sign in again.
 const FAILED_FOR: Duration = Duration::from_secs(10);
+
+/// The listings that a workspace may begin in a minute. One that is kept, or that others wait for, is not begun.
+pub const PER_MINUTE: i64 = 20;
+
+/// The listings over one connection that may wait at once.
+pub const WAITING: i64 = 4;
 
 /// How often a waiting request looks at its task's row when nothing woke it.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
@@ -492,7 +499,8 @@ impl Listings {
     ///
     /// # Errors
     /// `404` when there is no such foreign catalog; `409` when its connection or the secret is gone, when no data
-    /// plane runs, and when another `platformd` got the answer; `503` when the database could not be read.
+    /// plane runs, and when another `platformd` got the answer; `429` when too many were begun or wait; `503` when
+    /// the database could not be read.
     pub async fn get(
         &self,
         tenant: Tenant,
@@ -552,13 +560,15 @@ impl Listings {
             .map_err(db_failed)?
             .ok_or_else(|| gone("The catalog's connection is gone."))?;
         let key = (tenant.org_id, tenant.workspace_id, catalog);
-        let here = self.kept().get(&key).and_then(|k| {
-            (k.generation == generation
-                && k.connection_version == row.version
-                && k.since.elapsed() < KEPT_FOR)
-                .then(|| Arc::clone(&k.listing))
-        });
-        if let Some(listing) = here {
+        let here = || {
+            self.kept().get(&key).and_then(|k| {
+                (k.generation == generation
+                    && k.connection_version == row.version
+                    && k.since.elapsed() < KEPT_FOR)
+                    .then(|| Arc::clone(&k.listing))
+            })
+        };
+        if let Some(listing) = here() {
             return Ok(Asked::Here(listing));
         }
         let manifest = Manifest::of(&row.kind)
@@ -605,20 +615,26 @@ impl Listings {
         {
             return Err(failed(&failure));
         }
-        tasks::insert(&mut tx, tenant, &task)
+        tasks::count_alone(&mut tx, tenant, Kind::LISTING)
             .await
             .map_err(db_failed)?;
-        let open: Option<Uuid> = sqlx::query_scalar(
-            "SELECT id FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND catalog_id = $3 \
-             AND generation = $4 AND kind = 'listing' AND state IN ('queued', 'claimed')",
-        )
-        .bind(tenant.org_id)
-        .bind(tenant.workspace_id)
-        .bind(catalog)
-        .bind(generation)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(db_failed)?;
+        let mut open = opened(&mut tx, tenant, catalog, generation)
+            .await
+            .map_err(db_failed)?;
+        if open.is_none() {
+            // One that was open may have ended since the first look. What it read is kept before it ends, so it is
+            // here by now.
+            if let Some(listing) = here() {
+                return Ok(Asked::Here(listing));
+            }
+            may_begin(&mut tx, tenant, connection).await?;
+            tasks::insert(&mut tx, tenant, &task)
+                .await
+                .map_err(db_failed)?;
+            open = opened(&mut tx, tenant, catalog, generation)
+                .await
+                .map_err(db_failed)?;
+        }
         tasks::commit(tx).await?;
         // Without an open one, the one that was in the way ended just now.
         let id = open.unwrap_or(task.id);
@@ -663,6 +679,52 @@ impl Listings {
             let _ = timeout(LOOK_EVERY, told).await;
         }
     }
+}
+
+/// The listing of the catalog that is waiting or read now.
+async fn opened(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    catalog: Uuid,
+    generation: i64,
+) -> Result<Option<Uuid>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT id FROM connection_tasks WHERE org_id = $1 AND workspace_id = $2 AND catalog_id = $3 \
+         AND generation = $4 AND kind = 'listing' AND state IN ('queued', 'claimed')",
+    )
+    .bind(tenant.org_id)
+    .bind(tenant.workspace_id)
+    .bind(catalog)
+    .bind(generation)
+    .fetch_optional(&mut *conn)
+    .await
+}
+
+/// Refuses a new listing over [`WAITING`] and [`PER_MINUTE`].
+async fn may_begin(
+    conn: &mut PgConnection,
+    tenant: Tenant,
+    connection: Uuid,
+) -> Result<(), ApiError> {
+    if let Some(seconds) = tasks::full_queue(conn, tenant, connection, Kind::LISTING, WAITING)
+        .await
+        .map_err(db_failed)?
+    {
+        return Err(too_many(
+            seconds,
+            "Four databases are waiting to be read over this connection already.",
+        ));
+    }
+    if let Some(seconds) = tasks::full_minute(conn, tenant, Kind::LISTING, PER_MINUTE)
+        .await
+        .map_err(db_failed)?
+    {
+        return Err(too_many(
+            seconds,
+            "The workspace began to read 20 databases within a minute.",
+        ));
+    }
+    Ok(())
 }
 
 /// Why the same listing failed a moment ago, if it did. Another version of the connection or the secret is not the

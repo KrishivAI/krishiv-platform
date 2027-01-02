@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Copyright 2026 Krishiv AI
 //! Which addresses a customer's database may be at, and the only way a socket is opened to one. Private ranges are
-//! where such a database is, so they are allowed; this machine, link-local, multicast and the cloud metadata
-//! addresses never are, and the deployment adds its own ranges, its internal addresses among them.
+//! where such a database is, so they are allowed; what [`classify`] never reaches and the cloud metadata addresses
+//! are not, and the deployment adds its own ranges, its internal addresses among them.
 
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::time::Duration;
 
-use krishiv_platform_outbound::Cidr;
+use krishiv_platform_outbound::{Cidr, Class, classify};
 use tokio::net::{TcpStream, lookup_host};
 
 use crate::reason::Reason;
@@ -55,24 +55,16 @@ impl Egress {
         if judged.is_loopback() {
             return self.allow_loopback;
         }
-        if judged.is_unspecified() || judged.is_multicast() {
+        if classify(judged) == Class::Never {
             return false;
         }
         match judged {
+            // Metadata: Alibaba's and Azure's. The others are link-local.
             IpAddr::V4(v4) => {
-                v4.octets()[0] != 0
-                    && !v4.is_link_local()
-                    // Metadata: Alibaba's and Azure's. The others are link-local.
-                    && v4 != Ipv4Addr::new(100, 100, 100, 200)
-                    && v4 != Ipv4Addr::new(168, 63, 129, 16)
+                v4 != Ipv4Addr::new(100, 100, 100, 200) && v4 != Ipv4Addr::new(168, 63, 129, 16)
             }
-            IpAddr::V6(v6) => {
-                !v6.is_unicast_link_local()
-                    // AWS metadata.
-                    && v6 != Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254)
-                    // NAT64 with a prefix of the network's own: where the IPv4 address sits is not known.
-                    && v6.segments()[..3] != [0x64, 0xff9b, 1]
-            }
+            // AWS metadata.
+            IpAddr::V6(v6) => v6 != Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254),
         }
     }
 
@@ -149,6 +141,14 @@ mod tests {
             "64:ff9b::a9fe:a9fe",
             "64:ff9b:1::808:808",
             "64:ff9b:1:ffff:ffff:ffff:a00:1",
+            "240.0.0.1",
+            "255.255.255.255",
+            "fec0::1",
+            // IPv4 in IPv6: 6to4, Teredo and SIIT.
+            "2002:7f00:1::",
+            "2002:a00:1::1",
+            "2001:0:4136:e378::1",
+            "::ffff:0:7f00:1",
         ] {
             assert!(!allowed(&egress, address), "{address}");
         }

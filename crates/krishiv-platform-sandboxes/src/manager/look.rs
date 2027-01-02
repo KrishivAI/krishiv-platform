@@ -24,10 +24,19 @@ use crate::store::{self, Claim, Fenced};
 const AGENT_LIMIT: Duration = Duration::from_secs(5);
 /// How long a sandbox's code has to end by itself.
 const GRACE: Duration = Duration::from_secs(10);
+/// How long after the end of a task a result that was not kept is asked for again, and the end of its processes when
+/// neither the agent nor the backend gave it. Shorter than a runner waits for a
+/// sandbox that ended, so the output that comes after it is still in front of the log's last line.
+const RESULTS_AGAIN: Duration = Duration::from_secs(20);
 /// How long a backend may take to say how a sandbox is.
 const OBSERVE_LIMIT: Duration = Duration::from_secs(10);
-/// How long a backend may take to destroy a sandbox.
+/// How long a backend may take to halt or to destroy a sandbox.
 const DESTROY_LIMIT: Duration = Duration::from_secs(20);
+/// How often one look tries to halt a sandbox whose code has ended. What is left of [`RESULTS_AGAIN`] does not count
+/// for these: the results may have used it up.
+const HALTS: u32 = 3;
+/// The time between two of them.
+const HALT_AGAIN: Duration = Duration::from_secs(1);
 /// When a starting sandbox whose agent does not answer is looked at again.
 const START_AGAIN: Duration = Duration::from_secs(2);
 
@@ -201,7 +210,19 @@ impl Inner {
                     .map(Some);
             }
         }
-        fenced.finish(after(self.now(), LOOK_EVERY)).await?;
+        if self.ships(fenced.row()) {
+            // Last: output that is slow to read or to store holds up neither the task's end nor a limit.
+            let row = fenced.commit().await?;
+            self.ship(&row).await;
+            let Some(again) = self.fence(claim).await? else {
+                return Ok(None);
+            };
+            fenced = again;
+            if fenced.row().state != SandboxState::Running {
+                return fenced.commit().await.map(Some);
+            }
+        }
+        fenced.finish(after(now, LOOK_EVERY)).await?;
         Ok(None)
     }
 
@@ -302,19 +323,44 @@ impl Inner {
         }
     }
 
+    /// Ends the processes of a sandbox that its agent did not end.
+    async fn halt(&self, row: &Row) -> Result<(), SandboxError> {
+        let parts = row.backend.as_deref().and_then(|kind| self.backend(kind));
+        let (Some(backend), Some(sandbox)) = (parts, &row.sandbox) else {
+            return Ok(());
+        };
+        match within(DESTROY_LIMIT, backend.halt(sandbox)).await {
+            Err(SandboxError::NotFound) => Ok(()),
+            answer => answer,
+        }
+    }
+
     /// Ends a sandbox that is stopping or failed: its code, then itself, then its usage.
     async fn end(&self, claim: &Claim, row: Row) -> Result<(), StoreError> {
         let mut row = row;
+        let mut stopped = false;
+        // Whether its code is known to have ended. Code that may still run is not left to print meanwhile.
+        let mut over = row.end.is_some() || row.finished_at.is_some();
+        // Whether none of its processes is left, so that its output has an end.
+        let mut closed = false;
+        // Whether a later look may still get a result from the agent.
+        let mut missed = false;
         if row.state == SandboxState::Stopping && row.sandbox.is_some() && row.end.is_none() {
             let stopping = async {
                 let mut agent = in_time(AGENT_LIMIT, self.connect(&row)).await?;
                 in_time(GRACE + AGENT_LIMIT, agent.stop(GRACE)).await
             };
+            stopped = true;
             let (end, finished_at) = match stopping.await {
-                Ok(status) => (status.end, agent_time(status.ended_at_ms, self.now())),
+                Ok(status) => {
+                    over = true;
+                    closed = true;
+                    (status.end, agent_time(status.ended_at_ms, self.now()))
+                }
                 Err(error) => {
                     tracing::info!(sandbox_id = %row.key.id, cause = %cause::of_agent(&error), "a sandbox's agent did not end it");
                     let seen = self.observe(&row).await;
+                    over = seen.is_some_and(|o| o.state == ObservedState::Ended);
                     (seen.and_then(|o| o.end), seen.and_then(|o| o.finished_at))
                 }
             };
@@ -330,7 +376,73 @@ impl Inner {
             let Some(mut fenced) = self.fence(claim).await? else {
                 return Ok(());
             };
-            fenced.kept(kept).await?;
+            missed = kept.missed;
+            fenced.kept(kept.names).await?;
+            row = fenced.commit().await?;
+        }
+        let now = self.now();
+        let again = |row: &Row, now| {
+            row.finished_at
+                .is_some_and(|ended| now < after(ended, RESULTS_AGAIN))
+        };
+        if missed && over && !stopped && again(&row, now) {
+            // The agent gives the results, and while it is there the output has no end: both wait for the next look.
+            let Some(fenced) = self.fence(claim).await? else {
+                return Ok(());
+            };
+            fenced.finish(after(now, LOOK_EVERY)).await?;
+            return Ok(());
+        }
+        if self.ships(&row) {
+            if !stopped {
+                // The output is complete once the agent, which holds it open, is gone. What it still has of the results
+                // is given up by now.
+                let stopping = async {
+                    let mut agent = in_time(AGENT_LIMIT, self.connect(&row)).await?;
+                    in_time(GRACE + AGENT_LIMIT, agent.stop(GRACE)).await
+                };
+                match stopping.await {
+                    Ok(_) => closed = true,
+                    Err(error) => {
+                        tracing::info!(sandbox_id = %row.key.id, cause = %cause::of_agent(&error), "an ended sandbox's agent does not stop");
+                    }
+                }
+            }
+            if !closed {
+                // What the agent does not end holds the output open, and its last line may still have no end.
+                // Code that may still run gets no second try: it is destroyed.
+                let mut tries = if over { HALTS } else { 1 };
+                loop {
+                    match self.halt(&row).await {
+                        Ok(()) => closed = true,
+                        Err(error) => {
+                            tracing::warn!(sandbox_id = %row.key.id, cause = %cause::of_backend(&error), "a sandbox was not halted");
+                        }
+                    }
+                    tries -= 1;
+                    // As after the results.
+                    let Some(fenced) = self.fence(claim).await? else {
+                        return Ok(());
+                    };
+                    let now = self.now();
+                    if !closed && tries == 0 && again(&row, now) {
+                        fenced.finish(after(now, LOOK_EVERY)).await?;
+                        return Ok(());
+                    }
+                    row = fenced.commit().await?;
+                    if closed || tries == 0 {
+                        break;
+                    }
+                    tokio::time::sleep(HALT_AGAIN).await;
+                }
+            }
+            if closed || over {
+                self.ship_rest(&row).await;
+            }
+            // As after the results.
+            let Some(fenced) = self.fence(claim).await? else {
+                return Ok(());
+            };
             row = fenced.commit().await?;
         }
         let destroyed = match row.backend.as_deref() {
@@ -371,6 +483,7 @@ impl Inner {
         let row = fenced.finish(now).await?;
         self.count_stop(&row);
         self.renewals.forget(row.key.id);
+        self.shipped.forget(row.key.id);
         Ok(())
     }
 

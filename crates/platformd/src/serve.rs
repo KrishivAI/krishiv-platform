@@ -130,6 +130,7 @@ use crate::program_engine::{Assertions, ProgramEngine};
 use crate::result_shares::StatementShares;
 use crate::root_key::RootKeys;
 use crate::sandbox_loop::{SandboxSettings, Setup};
+use crate::secret_vault::RootVault;
 use crate::seed_sealer::RootSeeds;
 use crate::table_loads;
 use crate::task_logs::VolumeLogs;
@@ -490,6 +491,7 @@ fn routes(
         events,
         records,
         sizes,
+        root_keys,
         ..
     } = prepared;
     let recorder = events.as_ref().map(|(events, ..)| Arc::clone(events));
@@ -535,6 +537,10 @@ fn routes(
         health: storage_health,
     } = ManagedStorage::open(config, store)?;
     let browse = crate::trash::browse_routes(store.clone(), Arc::clone(&commits));
+    let browse = match root_keys {
+        Some(root_keys) => browse.with_vault(Arc::new(RootVault(Arc::clone(root_keys)))),
+        None => browse,
+    };
     let iceberg_state = mounts::iceberg_state(store.clone(), commits);
     let branch_work = branch_work(&iceberg_state);
     // Runs need the job loops, so an installation without the compute loop has none.

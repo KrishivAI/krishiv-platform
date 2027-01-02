@@ -47,6 +47,11 @@ const NOT_READ: Answer = Answer::empty(
     "The database cannot be read now: no data plane runs, or the connection or its secret is gone or changed.",
 );
 
+const TOO_MANY: Answer = Answer::empty(
+    429,
+    "Too many databases are read in this workspace now. Retry-After says when to try again.",
+);
+
 const UNREACHED: Answer = Answer::empty(
     503,
     "The database could not be reached or refused the connection's user. The answer says which.",
@@ -296,6 +301,7 @@ pub static SCHEMAS: RouteEntry = RouteEntry::new(
         Answer::json(200, "A page of schemas.", page_of::<SchemaItem>),
         NOT_VISIBLE,
         NOT_READ,
+        TOO_MANY,
         UNREACHED,
     ],
 });
@@ -320,6 +326,7 @@ pub static FOREIGN_TABLES: RouteEntry = RouteEntry::new(
         Answer::empty(400, "The catalog is not a foreign one."),
         NOT_VISIBLE,
         NOT_READ,
+        TOO_MANY,
         UNREACHED,
     ],
 });
@@ -343,6 +350,7 @@ pub static FOREIGN_TABLE: RouteEntry = RouteEntry::new(
         Answer::empty(400, "The catalog is not a foreign one."),
         NOT_VISIBLE,
         NOT_READ,
+        TOO_MANY,
         UNREACHED,
     ],
 });
@@ -946,7 +954,8 @@ pub static CATALOG_PATCH: RouteEntry = RouteEntry::new(
 .doc(Doc {
     operation_id: "patch_catalog",
     summary: "Changes a catalog's comment, and which schemas a foreign catalog shows and how it reads; `If-Match` on \
-              its version. Needs `MANAGE` on it or ownership.",
+              its version. Needs `MANAGE` on it or ownership, and `CREATE FOREIGN CATALOG` on the connection to show a \
+              schema that it does not show yet.",
     request: Some(schema::<CatalogPatch>),
     answers: &[
         Answer::json(200, "The catalog after the change.", schema::<CatalogItem>),

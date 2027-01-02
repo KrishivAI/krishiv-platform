@@ -25,3 +25,9 @@ export const USED_BY_SERVED: boolean = true;
  * table. Were it false, "+ New" and a volume's file rows would not lead to Load data, and its address would not be found.
  */
 export const TABLE_LOADS_SERVED: boolean = true;
+
+/**
+ * Live changes of a PostgreSQL source beyond its watched slots: `:cdc-check`, the drop and "handled" of an orphaned slot,
+ * the streams of `/ingest/streams` with their re-sync, and the wizard that makes the pipeline that reads them.
+ */
+export const LIVE_CHANGES_SERVED: boolean = false;

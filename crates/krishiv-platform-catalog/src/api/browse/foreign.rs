@@ -21,7 +21,7 @@ use krishiv_platform_types::{ApiError, ConnectionId, ErrorCode, PlatformId as _}
 use serde::Deserialize;
 use uuid::Uuid;
 
-use super::super::trash_gate::{Need, TrashGate};
+use super::super::trash_gate::{Need, TrashGate, TrashRights};
 use super::super::wire::{
     CatalogPatch, CatalogRefresh, ForeignPatch, NewCatalogKind, SecurableKind,
 };
@@ -36,7 +36,7 @@ use crate::connections::store::{self as connections, ConnectionRow};
 use crate::context::store::Tenant;
 
 /// The kind word of a refusal on a connection.
-pub(super) const CONNECTION: &str = "connection";
+const CONNECTION: &str = "connection";
 
 /// The refusal of a caller who sees the catalog without `USE` on it: its database is not asked for them.
 pub(super) const NO_USE: &str = "You need `USE` on this catalog to read its database.";
@@ -108,15 +108,8 @@ pub(super) async fn register(
     match rights.may_register(row.id, row.owner_id) {
         Right::Hidden => return Err(no_connection().into()),
         Right::Denied => {
-            let (id, principal) = rights.party();
-            return Err(Stop::Denied {
-                message: "You may not create a foreign catalog over this connection.",
-                action: write.action(),
-                privilege: "CREATE FOREIGN CATALOG",
-                policies: Vec::new(),
-                party: (id.to_owned(), principal),
-                kind: CONNECTION,
-            });
+            let message = "You may not create a foreign catalog over this connection.";
+            return Err(not_over(write, rights.as_ref(), row.id, message));
         }
         Right::Allowed => {}
     }
@@ -125,6 +118,34 @@ pub(super) async fn register(
     }
     check(browse.gate.as_ref(), &row, options)?;
     Ok(())
+}
+
+/// The refusal of a caller who may not put this foreign catalog over its connection.
+fn not_over(
+    write: &Write<'_>,
+    rights: &dyn TrashRights,
+    connection: Uuid,
+    message: &'static str,
+) -> Stop {
+    let (id, principal) = rights.party();
+    Stop::Denied {
+        message,
+        action: write.action(),
+        privilege: "CREATE FOREIGN CATALOG",
+        policies: Vec::new(),
+        party: (id.to_owned(), principal),
+        kind: CONNECTION,
+        on: Some(connection),
+    }
+}
+
+/// Whether `next` shows a schema that `now` does not. `None` shows them all.
+fn shows_more(now: Option<&[String]>, next: Option<&[String]>) -> bool {
+    match (now, next) {
+        (None, _) => false,
+        (Some(_), None) => true,
+        (Some(now), Some(next)) => next.iter().any(|name| !now.contains(name)),
+    }
 }
 
 /// The connection's row, kept from a delete and a change until `tx` ends.
@@ -236,6 +257,13 @@ impl BrowseRoutes {
             let connection = held_connection(&mut tx, write, now.connection)
                 .await?
                 .ok_or_else(|| internal(Cause::new("a foreign catalog has no connection")))?;
+            // More of the connection takes what registering a catalog over it takes.
+            if shows_more(now.options.schemas.as_deref(), next.schemas.as_deref())
+                && rights.may_register(connection.id, connection.owner_id) != Right::Allowed
+            {
+                let message = "You may not show more schemas of this connection.";
+                return Err(not_over(write, rights.as_ref(), connection.id, message));
+            }
             check(self.gate.as_ref(), &connection, &next)?;
             if next.schemas != now.options.schemas {
                 changed.push("schemas");
@@ -433,6 +461,25 @@ mod tests {
         let want = [("read.y", "2"), ("read.z", "3")].map(|(k, v)| (k.to_owned(), v.to_owned()));
         assert_eq!(set, Some(BTreeMap::from(want)));
         assert!(read(r#"{"database":"other"}"#).is_err());
+    }
+
+    #[test]
+    fn a_schema_that_was_not_shown_is_more() {
+        let names = |names: &[&str]| names.iter().map(|n| (*n).to_owned()).collect::<Vec<_>>();
+        let (one, other, both) = (names(&["a"]), names(&["b"]), names(&["a", "b"]));
+        let (one, other, both) = (Some(&one[..]), Some(&other[..]), Some(&both[..]));
+        for (now, next, more) in [
+            (None, None, false),
+            (None, one, false),
+            (one, None, true),
+            (one, one, false),
+            (one, both, true),
+            (one, other, true),
+            (both, one, false),
+            (one, Some(&[][..]), false),
+        ] {
+            assert_eq!(shows_more(now, next), more, "{now:?} {next:?}");
+        }
     }
 
     #[test]

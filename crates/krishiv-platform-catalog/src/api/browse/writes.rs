@@ -239,6 +239,7 @@ impl BrowseRoutes {
                 policies: Vec::new(),
                 party: (id.to_owned(), principal),
                 kind: "workspace",
+                on: None,
             });
         }
         let writer = Writer {
