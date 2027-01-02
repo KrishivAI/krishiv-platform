@@ -294,6 +294,9 @@ pub struct CreateSandbox {
     pub results: Vec<ResultFile>,
     /// A task's timeout. The profile's hard limit caps it.
     pub deadline: Option<Duration>,
+    /// When the caller's own hold on the work ends: a new sandbox is not written down later than that, by the
+    /// database's clock, and the answer is `503 unavailable`. One that is there already is answered as ever.
+    pub not_after: Option<Timestamp>,
 }
 
 impl CreateSandbox {

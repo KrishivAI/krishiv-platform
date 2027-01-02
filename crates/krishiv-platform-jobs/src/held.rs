@@ -6,6 +6,7 @@
 use std::pin::pin;
 use std::time::Duration;
 
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_store::StoreError;
 use rustix::time::{ClockId, clock_gettime};
 use tokio::time::{sleep, timeout};
@@ -29,6 +30,10 @@ impl From<End> for Stop {
         Self::End(end, None)
     }
 }
+
+/// How long before the lease's end new work must be written down. It covers the commit, and the difference between this
+/// machine's clock and the database's: once the lease has ended, what is not there does not come any more.
+const STARTED_BY: SignedDuration = SignedDuration::from_secs(10);
 
 /// The time since boot, suspended time included: a paused machine does not stop it.
 pub(crate) fn now() -> Duration {
@@ -68,6 +73,14 @@ impl<'a> Held<'a> {
             .checked_sub(now())
             .filter(|left| !left.is_zero())
             .ok_or(Stop::Left(Left::NotRenewed))
+    }
+
+    /// Until when work may be started under the lease as it is now: [`STARTED_BY`] before its end.
+    pub(crate) fn starts_until(&self) -> Result<Timestamp, Stop> {
+        let end = Timestamp::now().checked_add(self.lease_left()?);
+        Ok(end
+            .and_then(|end| end.checked_sub(STARTED_BY))
+            .unwrap_or(Timestamp::MIN))
     }
 
     /// A read or write of the store, repeated after an error, for no longer than the lease.

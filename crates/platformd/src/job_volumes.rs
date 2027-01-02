@@ -21,6 +21,17 @@ pub struct JobVolumes {
     store: Store,
 }
 
+/// What a path names. The last two are one answer to the caller; only the audit log tells them apart.
+#[derive(Debug)]
+pub(crate) enum Named {
+    /// A volume the caller may read.
+    Readable(WatchedVolume),
+    /// A volume that is there and that the caller may not read.
+    Refused(Uuid),
+    /// No volume.
+    Absent,
+}
+
 /// The live volumes with their catalog and schema: a condition follows.
 const VOLUMES: &str = "SELECT c.id AS catalog_id, c.owner_id AS catalog_owner, s.id AS schema_id, \
             s.owner_id AS schema_owner, o.id AS volume_id, o.owner_id AS volume_owner \
@@ -101,8 +112,21 @@ impl JobVolumes {
         workspace_id: Uuid,
         path: &str,
     ) -> Result<Option<WatchedVolume>, ApiError> {
+        Ok(match self.look(caller, workspace_id, path).await? {
+            Named::Readable(volume) => Some(volume),
+            Named::Refused(_) | Named::Absent => None,
+        })
+    }
+
+    /// The volume `path` names, for a caller that records a refusal.
+    pub(crate) async fn look(
+        &self,
+        caller: &Caller,
+        workspace_id: Uuid,
+        path: &str,
+    ) -> Result<Named, ApiError> {
         let Ok(path) = VolumePath::parse(path) else {
-            return Ok(None);
+            return Ok(Named::Absent);
         };
         let mut tx = self
             .store
@@ -118,18 +142,21 @@ impl JobVolumes {
         .fetch_optional(&mut *tx)
         .await
         .map_err(failed)?;
-        let Some(row) = row else { return Ok(None) };
+        let Some(row) = row else {
+            return Ok(Named::Absent);
+        };
         let volume = Volume::from_row(workspace_id, &row).map_err(failed)?;
-        Ok(may(&mut tx, caller, workspace_id, &volume)
-            .await?
-            .then(|| WatchedVolume {
-                volume_id: volume.id,
-                prefix: path
-                    .file
-                    .as_ref()
-                    .map(|folder| folder.as_str().to_owned())
-                    .unwrap_or_default(),
-            }))
+        if !may(&mut tx, caller, workspace_id, &volume).await? {
+            return Ok(Named::Refused(volume.id));
+        }
+        Ok(Named::Readable(WatchedVolume {
+            volume_id: volume.id,
+            prefix: path
+                .file
+                .as_ref()
+                .map(|folder| folder.as_str().to_owned())
+                .unwrap_or_default(),
+        }))
     }
 
     async fn readable(

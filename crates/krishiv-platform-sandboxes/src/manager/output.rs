@@ -29,6 +29,8 @@ const SHIP_LIMIT: Duration = Duration::from_secs(5);
 const REST_LIMIT: Duration = Duration::from_secs(30);
 /// How long the rest is waited for when nothing new comes.
 const QUIET: Duration = Duration::from_secs(2);
+/// How long the rest is asked for again while the backend or the store of the logs fails.
+const FAILING: Duration = Duration::from_secs(10);
 /// The time between two reads of the rest.
 const READ_EVERY: Duration = Duration::from_millis(200);
 /// How long a backend may take for one read.
@@ -137,7 +139,8 @@ impl Inner {
                         heard = Instant::now();
                         continue;
                     }
-                    Ok(Pass::Nothing) | Err(_) if heard.elapsed() < QUIET => {}
+                    Ok(Pass::Nothing) if heard.elapsed() < QUIET => {}
+                    Err(_) if heard.elapsed() < FAILING => {}
                     Ok(Pass::Nothing) => return,
                     Err(cause) => {
                         tracing::warn!(sandbox_id = %row.key.id, %cause, "the rest of a task's output is not kept");

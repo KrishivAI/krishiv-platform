@@ -16,7 +16,7 @@ use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_api::Caller;
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::sandboxes::{HomePath, InputFile, MAX_FILES, SandboxFuture};
-use krishiv_platform_api::volumes::{FileHashes, VolumeFuture, VolumeReader as _, sha256_hex};
+use krishiv_platform_api::volumes::{FileHashes, VolumeFuture, sha256_hex};
 use krishiv_platform_catalog::volumes::route::Files;
 use krishiv_platform_ext::storage::StaticBackend;
 use krishiv_platform_ext::storage::folder::FolderBackend;
@@ -27,6 +27,7 @@ use uuid::Uuid;
 
 use crate::JobVolumes;
 use crate::job_container::SIZE;
+use crate::job_volumes::Named;
 use crate::s3_transport::StoreTransport;
 use crate::volume_files::VolumeStore;
 
@@ -78,6 +79,28 @@ impl TaskFiles {
             }
         }
     }
+
+    /// Records that `caller` may not read the volume.
+    async fn refused(
+        &self,
+        caller: Caller,
+        workspace_id: Uuid,
+        volume_id: Uuid,
+    ) -> Result<(), ApiError> {
+        let recorder = Recorder::default();
+        match self {
+            Self::Bucket(files) => {
+                files
+                    .refused(caller, workspace_id, volume_id, &recorder)
+                    .await
+            }
+            Self::Folder(files) => {
+                files
+                    .refused(caller, workspace_id, volume_id, &recorder)
+                    .await
+            }
+        }
+    }
 }
 
 /// Says what runs in a `python` task's sandbox.
@@ -117,11 +140,14 @@ impl PythonLaunch {
                 "This install has no store for volumes, where a python task's file lies.",
             ));
         };
-        let at = self
-            .volumes
-            .resolve(&caller, workspace_id, file)
-            .await?
-            .ok_or_else(absent)?;
+        let at = match self.volumes.look(&caller, workspace_id, file).await? {
+            Named::Readable(at) => at,
+            Named::Refused(volume_id) => {
+                files.refused(caller, workspace_id, volume_id).await?;
+                return Err(absent());
+            }
+            Named::Absent => return Err(absent()),
+        };
         if at.prefix.is_empty() {
             return Err(refused(format!("{file} is a volume, not a file in one.")));
         }
@@ -202,6 +228,7 @@ mod tests {
     use krishiv_platform_catalog::volumes::handles::{self, Cut, MAX_LIFETIME, Staged};
     use krishiv_platform_jobs::definition::file_in_volume;
     use krishiv_platform_jobs::scheduler::AttemptKey;
+    use krishiv_platform_types::{PersonId, PlatformId as _, VolumeId};
 
     use super::*;
     use crate::job_container::NoSandboxes;
@@ -249,8 +276,10 @@ mod tests {
                 .unwrap();
         tx.commit().await.unwrap();
         let at = root.join(head);
-        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
-        std::fs::write(at, CODE).unwrap();
+        tokio::fs::create_dir_all(at.parent().unwrap())
+            .await
+            .unwrap();
+        tokio::fs::write(at, CODE).await.unwrap();
     }
 
     fn request(v: &Owned, run_as: Uuid, work: TaskWork) -> LaunchRequest {
@@ -372,7 +401,9 @@ mod tests {
             .unwrap();
         tx.rollback().await.unwrap();
         // As long as the saved one, so its size says nothing.
-        std::fs::write(root.path().join(&head), b"print('olleh')\n").unwrap();
+        tokio::fs::write(root.path().join(&head), b"print('olleh')\n")
+            .await
+            .unwrap();
 
         let with = |sha256| TaskWork::Python {
             file: file.to_owned(),
@@ -398,7 +429,9 @@ mod tests {
         let files: Vec<_> = made.files.into_values().collect();
         assert_eq!(files, [InputFile(b"print('olleh')\n".to_vec())]);
 
-        std::fs::remove_file(root.path().join(head)).unwrap();
+        tokio::fs::remove_file(root.path().join(head))
+            .await
+            .unwrap();
         let gone = launch.sha256(&caller, v.ws, file).await.unwrap_err();
         assert!(
             gone.message().contains("is not there"),
@@ -431,5 +464,17 @@ mod tests {
             assert_eq!(refused.code(), ErrorCode::InvalidRequest, "{file}");
             assert!(refused.message().contains(says), "{}", refused.message());
         }
+        // The refusal is in the audit log, for the volume and the identity; what is not there was not refused.
+        let mut tx = v.db.store.workspace(v.org, v.ws).await.unwrap();
+        let denied: Vec<(String, String, String)> = sqlx::query_as(
+            "SELECT principal_id, object_kind, object_id FROM audit_records \
+             WHERE action = 'file.download' AND outcome = 'denied'",
+        )
+        .fetch_all(&mut *tx)
+        .await
+        .unwrap();
+        let outsider = PersonId::from_uuid(v.outsider).to_string();
+        let volume = VolumeId::from_uuid(v.volume).to_string();
+        assert_eq!(denied, [(outsider, "volume".to_owned(), volume)]);
     }
 }

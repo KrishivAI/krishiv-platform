@@ -9,7 +9,7 @@ use std::error::Error;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use jiff::Timestamp;
+use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::sandboxes::{
     CreateSandbox, RequestedBy, SandboxFuture, SandboxKey, SandboxOwner, SandboxProblem,
     SandboxService, SandboxState, SandboxView, StopReason,
@@ -147,6 +147,9 @@ impl SandboxService for Fake {
                 return Err(ApiError::new(ErrorCode::Unavailable, "busy"));
             }
             let id = create.id;
+            // Ten seconds before a lease of thirty ends, at the latest.
+            let latest = Timestamp::now() + SignedDuration::from_secs(20);
+            assert!(create.not_after.is_some_and(|until| until <= latest));
             manager.created.push(create);
             manager.made = Some(Timestamp::now());
             let view = view(id, SandboxState::Running);
@@ -589,12 +592,21 @@ async fn a_slow_answer_of_the_database_does_not_decide_whether_a_task_was_late()
         ),
     )
     .await?;
+    let started: Timestamp = texts(
+        &db,
+        w,
+        "SELECT to_char(started_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"') FROM task_attempts",
+    )
+    .await?
+    .first()
+    .ok_or("no attempt")?
+    .parse()?;
     {
         let mut manager = fake.lock();
         manager.looks = 0;
         // A second and a half before the timeout.
         let mut left = view(id, SandboxState::Running);
-        left.finished_at = Some(jiff::Timestamp::now() - jiff::SignedDuration::from_millis(11_500));
+        left.finished_at = Some(started + jiff::SignedDuration::from_millis(58_500));
         manager.sandboxes.insert(id, left);
     }
     let mut admin = db.connect_admin().await?;
@@ -697,6 +709,39 @@ async fn one_second(db: &TestDb, w: Workspace) -> TestResult {
         "UPDATE job_versions SET definition = definition || '{\"timeout_seconds\": 1}'",
     )
     .await
+}
+
+/// The run is cancelled after its timeout passed, while its sandbox is still being stopped: the last line of the log
+/// says what the attempt says.
+#[tokio::test]
+async fn a_cancel_during_the_stop_of_a_run_timeout_is_the_last_line_of_the_log() -> TestResult {
+    let (db, w) = run(json!([python("a")])).await?;
+    one_second(&db, w).await?;
+    let fake = Fake::new(Fate::Runs);
+    fake.lock().stuck = true;
+    let claim = claim_one(&db).await?;
+    let task = SandboxTask {
+        executor: executor(&db),
+        sandboxes: &fake,
+        launch: &fake,
+        timing: timing(),
+        keep_every: Duration::from_millis(1),
+        logs: Some(&fake),
+    };
+    let (left, asked) = tokio::join!(task.run(&claim), async {
+        created(&fake).await?;
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        exec(&db, w, "UPDATE runs SET cancel_requested_at = now()").await?;
+        fake.lock().stuck = false;
+        TestResult::Ok(())
+    });
+    asked?;
+    assert_eq!(left, Left::Ended);
+    assert_eq!(texts(&db, w, ATTEMPTS).await?, ["a 1 cancelled"]);
+    let manager = fake.lock();
+    let last = manager.logged.last().map(|(message, _)| message.as_str());
+    assert_eq!(last, Some("the task was cancelled"), "{:?}", manager.logged);
+    Ok(())
 }
 
 const OVER: &str =

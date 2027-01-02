@@ -572,6 +572,7 @@ impl Attempt<'_> {
                 files: launch.files,
                 results: launch.results,
                 deadline: Some(left(self.held.deadline)),
+                not_after: Some(self.held.starts_until()?),
             };
             match self
                 .held
@@ -710,8 +711,15 @@ impl Attempt<'_> {
         let log = TaskLog::new(self.task.logs, log);
         log.close(&end, self.taken_over, self.task.timing.lease / 4)
             .await;
-        if run_over && let Some(left) = self.end_run(&mut end).await {
-            return left;
+        if run_over {
+            if let Some(left) = self.end_run(&mut end).await {
+                return left;
+            }
+            if matches!(end, End::Cancelled) {
+                // The line above named the timeout, and the last one counts.
+                log.close(&end, self.taken_over, self.task.timing.lease / 4)
+                    .await;
+            }
         }
         match self
             .held

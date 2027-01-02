@@ -544,6 +544,35 @@ impl<B: StorageBackend> Files<B> {
         Ok(bytes)
     }
 
+    /// The record of a read that `caller` was refused, for the callers of [`Self::content`] and [`Self::download`],
+    /// who decide themselves. Equal ones within a minute are counted, not written.
+    ///
+    /// # Errors
+    /// The store's: the record is not written then.
+    pub async fn refused(
+        &self,
+        caller: Caller,
+        workspace_id: Uuid,
+        volume_id: Uuid,
+        recorder: &Recorder,
+    ) -> Result<(), ApiError> {
+        let call = upload_route::Call {
+            caller,
+            workspace_id,
+            volume_id,
+            support_id: new_support_id().to_string(),
+        };
+        let reason = ErrorCode::PermissionDenied.as_str();
+        let tx = self
+            .store
+            .workspace(caller.org_id, workspace_id)
+            .await
+            .map_err(failed)?;
+        records::write_denied(tx, &call, recorder, READ_ACTION, "READ", reason)
+            .await
+            .map_err(failed)
+    }
+
     async fn read(
         &self,
         caller: Caller,

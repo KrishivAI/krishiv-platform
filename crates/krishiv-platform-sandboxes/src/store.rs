@@ -11,6 +11,7 @@
 //! holder set; every write sets the row's own organization and workspace first.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use jiff::{SignedDuration, Timestamp};
 use krishiv_platform_api::audited::record_operation_end;
@@ -37,6 +38,9 @@ use crate::state::{self, Event, NotTaken};
 
 /// How long a claim holds without a write that renews it. Longer than the slowest call to a backend.
 pub const CLAIM: SignedDuration = SignedDuration::from_secs(60);
+
+/// How long a checked insert may wait for its commit.
+const COMMIT_WITHIN: Duration = Duration::from_secs(5);
 
 /// How many due rows one look tries for a claim, before it says that there is none.
 const CANDIDATES: i64 = 16;
@@ -69,6 +73,8 @@ pub enum Inserted {
     Known(Box<Row>),
     /// The id belongs to something else.
     Taken,
+    /// The caller's hold ended first: nothing is written.
+    Late,
 }
 
 /// Writes a requested sandbox, its audit record and the claim of the manager that took the request, in one
@@ -157,6 +163,12 @@ pub async fn insert(
     let details = [("profile", row::profile_word(request.profile))];
     record.details = &details;
     write_record(&mut tx, &record).await?;
+    if let Some(end) = request.not_after
+        && !in_time(&mut tx, end).await?
+    {
+        tx.rollback().await?;
+        return Ok(Inserted::Late);
+    }
     tx.commit().await?;
     Ok(Inserted::New(
         Claim {
@@ -166,6 +178,19 @@ pub async fn insert(
         },
         Box::new(row),
     ))
+}
+
+/// Whether `end` is still to come, asked last in a transaction: one whose client stands still is ended by the database
+/// after [`COMMIT_WITHIN`], so nothing is committed much later than `end`.
+async fn in_time(tx: &mut TenantTx, end: Timestamp) -> Result<bool, StoreError> {
+    Ok(sqlx::query_scalar(
+        "SELECT clock_timestamp() < to_timestamp($1::bigint / 1000000.0) \
+         FROM set_config('idle_in_transaction_session_timeout', $2, true)",
+    )
+    .bind(end.as_microsecond())
+    .bind(COMMIT_WITHIN.as_millis().to_string())
+    .fetch_one(&mut **tx)
+    .await?)
 }
 
 /// Reads a sandbox for a caller.
@@ -716,6 +741,29 @@ impl Fenced {
         .await?;
         self.row.end = end;
         self.row.finished_at = finished_at;
+        Ok(())
+    }
+
+    /// Writes down that nothing of the sandbox runs any more. The first time stays.
+    ///
+    /// # Errors
+    /// [`StoreError`].
+    pub async fn halted(&mut self, at: Timestamp) -> Result<(), StoreError> {
+        if self.row.halted_at.is_some() {
+            return Ok(());
+        }
+        let key = self.row.key;
+        sqlx::query!(
+            "UPDATE sandboxes SET halted_at = to_timestamp($4::bigint / 1000000.0)
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+            key.org.as_uuid(),
+            key.workspace.as_uuid(),
+            key.id.as_uuid(),
+            at.as_microsecond(),
+        )
+        .execute(&mut *self.tx)
+        .await?;
+        self.row.halted_at = Some(at);
         Ok(())
     }
 

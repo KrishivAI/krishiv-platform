@@ -150,6 +150,7 @@ impl Bench {
             files: BTreeMap::new(),
             results: Vec::new(),
             deadline: Some(Duration::from_secs(600)),
+            not_after: None,
         }
     }
 
@@ -910,6 +911,56 @@ async fn a_halted_sandbox_is_kept_until_its_backend_says_how_the_code_ended() ->
     Ok(())
 }
 
+/// That a halt worked is in the row: the next look needs neither a second halt nor an answer to keep the sandbox, also
+/// when another manager takes it.
+#[tokio::test]
+async fn a_halted_sandbox_is_kept_when_the_next_look_gets_no_answer_at_all() -> TestResult {
+    for (results, failed) in WITHOUT_AGENT {
+        for restarted in [false, true] {
+            let case = format!("{results} {failed} {restarted}");
+            let bench = Bench::new().await?;
+            let (mut manager, key) = to_end_without_agent(&bench, results, failed).await?;
+            {
+                let mut state = bench.world.state();
+                state.end_once_halted = Some(End::Exited(0));
+                state.observe_fails = u32::MAX;
+            }
+            first_end(&bench, &manager, key).await?;
+            assert!(bench.row(key).await?.halted_at.is_some(), "{case}");
+            if restarted {
+                let mut parts = bench.parts(Vec::new());
+                if !results {
+                    parts.results = None;
+                }
+                manager = Manager::new(parts);
+            }
+
+            bench.world.state().halt_fails = u32::MAX;
+            bench.advance(10);
+            pass(&manager).await?;
+            assert_ne!(
+                manager.get(key).await?.state,
+                SandboxState::Destroyed,
+                "{case}"
+            );
+            {
+                let mut state = bench.world.state();
+                assert!(state.objects.contains_key(&key.id), "{case}");
+                let halts = state.said.iter().filter(|s| *s == "halt").count();
+                assert_eq!((halts, state.halt_fails), (1, u32::MAX), "{case}");
+                state.observe_fails = 0;
+            }
+
+            bench.advance(10);
+            pass(&manager).await?;
+            let view = manager.get(key).await?;
+            assert_eq!(view.state, SandboxState::Destroyed, "{case}");
+            assert_eq!(view.end, Some(End::Exited(0)), "{case}");
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_backend_that_never_says_how_the_code_ended_is_not_asked_for_ever() -> TestResult {
     for (results, failed) in WITHOUT_AGENT {
@@ -918,7 +969,7 @@ async fn a_backend_that_never_says_how_the_code_ended_is_not_asked_for_ever() ->
         let (manager, key) = to_end_without_agent(&bench, results, failed).await?;
         bench.world.state().observe_fails = u32::MAX;
         first_end(&bench, &manager, key).await?;
-        let since = bench.row(key).await?.state_since;
+        let since = bench.row(key).await?.halted_at.ok_or("not halted")?;
         let mut waited = Duration::ZERO;
         for _ in 0..30 {
             pass(&manager).await?;
@@ -1096,6 +1147,30 @@ async fn a_lapsed_lease_ends_it_and_only_a_keep_renews_it() -> TestResult {
         bench.intervals().await?,
         [(started.as_microsecond(), Some(ended.as_microsecond()))]
     );
+    Ok(())
+}
+
+/// A caller that stood still for longer than its hold makes nothing new; what it made before is still answered.
+#[tokio::test]
+async fn a_sandbox_asked_for_after_the_callers_hold_is_not_made() -> TestResult {
+    let bench = Bench::new().await?;
+    let manager = bench.manager();
+    let past = Timestamp::now() - SignedDuration::from_secs(1);
+    let late = CreateSandbox {
+        not_after: Some(past),
+        ..bench.task()
+    };
+    let refused = manager.create(late.clone()).await.unwrap_err();
+    assert_eq!(refused.code(), ErrorCode::Unavailable);
+    let none = manager.get(late.key()).await.unwrap_err();
+    assert_eq!(none.code(), ErrorCode::NotFound);
+
+    let in_time = CreateSandbox {
+        not_after: Some(Timestamp::now() + SignedDuration::from_secs(60)),
+        ..late.clone()
+    };
+    manager.create(in_time).await?;
+    assert_eq!(manager.create(late.clone()).await?.id, late.key().id);
     Ok(())
 }
 

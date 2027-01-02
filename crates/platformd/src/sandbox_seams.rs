@@ -554,6 +554,7 @@ mod tests {
             operation: None,
             results: Vec::new(),
             results_kept: Vec::new(),
+            halted_at: None,
         }
     }
 
