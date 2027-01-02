@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
 <!-- New secret, or (with `secret`) a new value for one. The value is here only while it is typed and sent: the
-     mutation keeps nothing (`SECRET`), and the draft is emptied when the form closes. The server's answer never
-     holds it. -->
+     mutation keeps nothing (`SECRET`), and the draft is emptied before the form closes: a closed dialog is in the page
+     until its `close` event comes. The server's answer never holds it. -->
 <script lang="ts">
   import { createInfiniteQuery, createMutation, useQueryClient } from "@tanstack/svelte-query";
   import { onDestroy } from "svelte";
@@ -41,6 +41,11 @@
   let show = $state(false);
   let wrong = $state<Partial<Record<FieldName, string>>>({});
   let refused = $state("");
+  let open = $state(true);
+  function setOpen(now: boolean) {
+    if (!now) d.value = "";
+    open = now;
+  }
   onDestroy(() => (d.value = ""));
 
   const catalogs = createInfiniteQuery(() => ({ ...catalogsQuery(ws), enabled: !secret }));
@@ -93,7 +98,7 @@
 {/snippet}
 
 <FormDialog
-  open
+  bind:open={() => open, setOpen}
   wide
   title={secret ? m.replaceTitle({ name: secret.name }) : m.newTitle()}
   action={secret ? (save.isPending ? m.replacing() : m.replace()) : save.isPending ? m.creating() : m.create()}

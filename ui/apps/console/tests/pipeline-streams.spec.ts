@@ -276,13 +276,15 @@ test.describe("live changes", () => {
     expect(sent).toEqual([{ reason: "The key changed." }, { table_name: "main.sales.orders" }]);
   });
 
-  test("copying again names the slot it drops, also when the server warns of nothing", async ({ page }) => {
+  test("copying again names the slot and the publication it drops, also when the server warns of nothing", async ({
+    page,
+  }) => {
     const slot: components["schemas"]["PlannedSlot"] = {
       action: "drop",
       connection_id: "con_shop",
       database: "shop",
-      publication: "krishiv",
-      publication_mode: "provided",
+      publication: "krishiv_pl_orders",
+      publication_mode: "managed",
       server: "db.shop:5432",
       slot_name: "krishiv_orders",
       tables: [],
@@ -300,6 +302,7 @@ test.describe("live changes", () => {
     const sure = page.getByRole("dialog", { name: "Empty main.sales.orders and copy it again?" });
     await expect(sure.getByText("Drops the replication slot krishiv_orders")).toBeVisible();
     await expect(sure.getByText("In the database shop on db.shop:5432.")).toBeVisible();
+    await expect(sure.getByText("Krishiv drops its publication krishiv_pl_orders too.")).toBeVisible();
     await expect(sure.getByRole("checkbox")).toHaveCount(0);
     await fitsEverywhere(page, sure);
     expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
