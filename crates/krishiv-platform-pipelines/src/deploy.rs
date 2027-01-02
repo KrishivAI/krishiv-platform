@@ -27,7 +27,9 @@ use uuid::Uuid;
 
 use crate::api::DeployPipeline;
 use crate::checks::{bad_field, internal, not_found, sql_error};
-use crate::datasets::{bind_table, retire, write_datasets};
+use crate::copies::graph::{origin, schemas};
+use crate::copies::touch;
+use crate::datasets::{bind_table, now_live, retire, write_datasets};
 use crate::pipelines::{
     Pipelines, Row, Target, VERSION_SELECT, Which, denied, next_number, not_by_project, version_of,
 };
@@ -84,7 +86,7 @@ fn diverged() -> ApiError {
 }
 
 /// What a version keeps of `error`.
-fn kept(error: &ApiError) -> Value {
+pub(crate) fn kept(error: &ApiError) -> Value {
     json!({ "class": error.class(), "message": error.message() })
 }
 
@@ -143,7 +145,7 @@ impl Pipelines {
         ask: DeployPipeline,
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
-        self.change(by, ws, &pipeline, Some(ask), reservation).await
+        self.alone(by, ws, &pipeline, Some(ask), reservation).await
     }
 
     /// Takes the last two steps of a deploy that the engine has and that was refused after it.
@@ -154,17 +156,38 @@ impl Pipelines {
         pipeline: String,
         reservation: Option<idempotency::Reservation>,
     ) -> Result<Response, ApiError> {
-        self.change(by, ws, &pipeline, None, reservation).await
+        self.alone(by, ws, &pipeline, None, reservation).await
     }
 
-    /// A deploy of `ask`, or the rest of the open one without it.
-    async fn change(
+    /// [`Self::change`] with a lock of its own.
+    async fn alone(
         &self,
         by: By,
         ws: Uuid,
         pipeline: &str,
         ask: Option<DeployPipeline>,
         reservation: Option<idempotency::Reservation>,
+    ) -> Result<Response, ApiError> {
+        let mut held = None;
+        let made = self
+            .change(by, ws, pipeline, ask, reservation, &mut held)
+            .await;
+        if let Some(lock) = held {
+            lock.release().await;
+        }
+        made
+    }
+
+    /// A deploy of `ask`, or the rest of the open one without it. It runs under the deploy lock in `held`, or takes it
+    /// and leaves it there: the caller releases it.
+    pub(crate) async fn change(
+        &self,
+        by: By,
+        ws: Uuid,
+        pipeline: &str,
+        ask: Option<DeployPipeline>,
+        reservation: Option<idempotency::Reservation>,
+        held: &mut Option<SessionLock>,
     ) -> Result<Response, ApiError> {
         let mut tx = self
             .store
@@ -175,10 +198,9 @@ impl Pipelines {
         let row = self.deployable(&mut tx, &by.caller, ws, pipeline).await;
         tx.rollback().await.map_err(store_error)?;
 
-        let mut held = None;
         let made = match row {
             Ok(row) => {
-                self.up_to_last_step(&by.caller, ws, &row, ask.as_ref(), &mut held)
+                self.up_to_last_step(&by.caller, ws, &row, ask.as_ref(), held)
                     .await
             }
             Err(e) => Err(e),
@@ -219,9 +241,6 @@ impl Pipelines {
             by.end(attempt, entry, target.object(), made).await
         }
         .await;
-        if let Some(lock) = held {
-            lock.release().await;
-        }
         Ok(ended?.into_response())
     }
 
@@ -260,7 +279,10 @@ impl Pipelines {
         if ask.is_some_and(|ask| !ask.decisions.is_empty() && ask.fingerprint.is_none()) {
             return Err(bad_field("fingerprint", "is needed with decisions"));
         }
-        let lock = held.insert(self.free_of_deploys(row.id).await?);
+        let lock = match held {
+            Some(lock) => lock,
+            None => held.insert(self.free_of_deploys(row.id).await?),
+        };
         let subject = subject_of(caller.org_id, ws, row);
         let (standing, live) = self.settle(deploys, &subject).await?;
         let version = match (ask, standing) {
@@ -287,7 +309,8 @@ impl Pipelines {
                     .await?
             }
         };
-        self.bind(deploys, lock, &subject, &version).await?;
+        self.bind(deploys, lock, &subject, &version, caller.principal_id)
+            .await?;
         lock.check().await.map_err(store_error)?;
         Ok((subject, version))
     }
@@ -318,7 +341,7 @@ impl Pipelines {
         {
             Ok(planned) => planned,
             Err((error, planned)) => {
-                self.close(subject, version, &error, planned.as_ref())
+                self.close(subject, version, &error, planned.as_deref())
                     .await?;
                 return Err(error);
             }
@@ -457,7 +480,7 @@ impl Pipelines {
         ask: &DeployPipeline,
         files: &Files,
         parent: Option<u64>,
-    ) -> Result<Planned, (ApiError, Option<Planned>)> {
+    ) -> Result<Planned, (ApiError, Option<Box<Planned>>)> {
         let planned = self
             .checked_run(deploys, caller, subject, files)
             .await
@@ -476,7 +499,7 @@ impl Pipelines {
         };
         match fits() {
             Ok(()) => Ok(planned),
-            Err(e) => Err((e, Some(planned))),
+            Err(e) => Err((e, Some(Box::new(planned)))),
         }
     }
 
@@ -552,15 +575,16 @@ impl Pipelines {
     }
 
     /// Step 4: writes down the sources of `version` and makes its missing tables. It can be repeated. A refusal is kept
-    /// with the version, which waits for a person; any other error leaves it to the sweeper.
+    /// with the version, which waits for a person; any other error leaves it to the sweeper. `by` is who deploys it.
     pub(crate) async fn bind(
         &self,
         deploys: &Deploys,
         lock: &mut SessionLock,
         subject: &Subject,
         version: &Version,
+        by: Uuid,
     ) -> Result<(), ApiError> {
-        let made = self.bind_once(deploys, lock, subject, version).await;
+        let made = self.bind_once(deploys, lock, subject, version, by).await;
         let why = match &made {
             Ok(()) => None,
             Err(e) if refused(e) => Some(kept(e)),
@@ -590,6 +614,7 @@ impl Pipelines {
         lock: &mut SessionLock,
         subject: &Subject,
         version: &Version,
+        by: Uuid,
     ) -> Result<(), ApiError> {
         let planned = version
             .plan
@@ -607,6 +632,18 @@ impl Pipelines {
             .sources
             .hold(&mut tx, subject, &planned.sources)
             .await?;
+        if origin(&mut tx, subject).await?.is_some() {
+            // The plan asked too, but the right may have gone since, and the schemas are only made here.
+            self.copying()?
+                .targets
+                .make(
+                    &mut tx,
+                    &makers(by, subject),
+                    subject,
+                    &schemas(&planned.run)?,
+                )
+                .await?;
+        }
         write_datasets(&mut tx, subject, &planned.run.members).await?;
         write_sources(&mut tx, subject, version.number, &planned.sources).await?;
         let engine_id: Option<Uuid> =
@@ -641,6 +678,21 @@ impl Pipelines {
         }
         Ok(())
     }
+}
+
+/// Who needs the right to make the schemas of a copy that `by` deploys: that person, and the owner, who gets them.
+pub(crate) fn makers(by: Uuid, subject: &Subject) -> Vec<Caller> {
+    let mut makers = vec![by];
+    if by != subject.owner {
+        makers.push(subject.owner);
+    }
+    makers
+        .into_iter()
+        .map(|principal_id| Caller {
+            org_id: subject.org_id,
+            principal_id,
+        })
+        .collect()
 }
 
 /// Makes `dataset_sources` hold the sources of `planned`. A source that is no longer read keeps its row, retired, once
@@ -813,7 +865,8 @@ pub(crate) async fn go_live(
     if let Some(plan) = version.plan.clone() {
         retire(tx, subject.pipeline_id, &Planned::of(plan)?.run.members).await?;
     }
-    Ok(())
+    now_live(tx, subject.pipeline_id).await?;
+    touch(tx, subject.pipeline_id).await
 }
 
 async fn standing_version(tx: &mut TenantTx, id: Uuid) -> Result<Version, ApiError> {

@@ -3,6 +3,7 @@
 //! Table names: how they are read, which table one means, and how it is written in a copy.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 
 use super::wire::fields;
 use super::{Refusal, Target, check_setting, entry_key};
@@ -48,6 +49,20 @@ impl TableName {
         })
     }
 
+    /// The full name that `name` means where `catalog` and `schema` are the defaults; `None` for text that is no
+    /// table's name.
+    pub(crate) fn within(name: &str, catalog: &str, schema: &str) -> Option<Self> {
+        let mut found = parts(name).ok()?;
+        let table = found.pop()?;
+        let schema = found.pop().unwrap_or_else(|| schema.to_owned());
+        let catalog = found.pop().unwrap_or_else(|| catalog.to_owned());
+        found.is_empty().then_some(Self {
+            catalog,
+            schema,
+            table,
+        })
+    }
+
     pub(super) fn parts(&self) -> [String; 3] {
         [
             self.catalog.clone(),
@@ -57,12 +72,34 @@ impl TableName {
     }
 
     /// The name as Spark compares it, without regard to case.
-    pub(super) fn key(&self) -> Self {
+    pub(crate) fn key(&self) -> Self {
         Self {
             catalog: self.catalog.to_lowercase(),
             schema: self.schema.to_lowercase(),
             table: self.table.to_lowercase(),
         }
+    }
+}
+
+/// The name as people write it: a part is in backticks only where it needs them.
+impl fmt::Display for TableName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        for (index, part) in [&self.catalog, &self.schema, &self.table]
+            .iter()
+            .enumerate()
+        {
+            if index > 0 {
+                f.write_str(".")?;
+            }
+            let plain =
+                !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if plain {
+                f.write_str(part)?;
+            } else {
+                f.write_str(&quote(part))?;
+            }
+        }
+        Ok(())
     }
 }
 

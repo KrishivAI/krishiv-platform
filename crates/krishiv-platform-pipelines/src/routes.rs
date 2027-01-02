@@ -13,6 +13,7 @@ use axum::response::{IntoResponse, Response};
 use krishiv_platform_api::audited::Recorder;
 use krishiv_platform_api::idempotency::IdempotentRequest;
 use krishiv_platform_api::openapi::{Answer, Doc, QueryParam, page_of, request_schema, schema};
+use krishiv_platform_api::operation::Operation;
 use krishiv_platform_api::{
     ApiJson, ApiQuery, ApiRouter, Audit, Caller, Credential, ETag, HttpError, IfMatch, Method,
     MountError, RouteEntry, VersionField,
@@ -21,9 +22,9 @@ use krishiv_platform_types::ApiError;
 use krishiv_platform_types::log::Cause;
 
 use crate::api::{
-    CreatePipeline, DeployPipeline, PatchPipeline, Pipeline, PipelineChanges, PipelineEvent,
-    PipelineGraph, PipelinePlan, PipelineRun, PipelineTriggers, PipelineVersion, RunPipeline,
-    SetPipelineTriggers, StoppedRuns,
+    CopyPipeline, CreatePipeline, DeployPipeline, PatchPipeline, Pipeline, PipelineChanges,
+    PipelineDiff, PipelineEvent, PipelineGraph, PipelinePlan, PipelineRun, PipelineTriggers,
+    PipelineVersion, RunPipeline, SetPipelineTriggers, StoppedRuns,
 };
 use crate::checks::{internal, object_body, signed_in, workspace_of};
 use crate::dataset_pages::{DatasetRefreshEntry, DatasetState, DatasetUsage, UsageQuery};
@@ -147,6 +148,77 @@ pub(crate) static UNDELETE: RouteEntry = RouteEntry::new(
     summary: "Bring a deleted pipeline back, by its id",
     request: None,
     answers: &[Answer::json(200, "The pipeline.", schema::<Pipeline>)],
+});
+
+pub(crate) static COPIES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/pipelines/{pipeline}/copies",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.lists(&["created_at, newest first", "id"])
+.doc(Doc {
+    operation_id: "list_pipeline_copies",
+    summary: "List the copies of a pipeline that you may see",
+    request: None,
+    answers: &[Answer::json(200, "A page of copies.", page_of::<Pipeline>)],
+});
+
+pub(crate) static DIFF: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/pipelines/{pipeline}/diff",
+    WORKSPACE_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "diff_pipeline_copy",
+    summary: "Compare what a copy built with production, for the datasets that you may read",
+    request: None,
+    answers: &[Answer::json(
+        200,
+        "The differences.",
+        schema::<PipelineDiff>,
+    )],
+});
+
+pub(crate) static COPY: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/pipelines/{pipeline}:copy",
+    Credential::Needs {
+        verb: "create",
+        resource_kind: "pipeline",
+    },
+    Audit::Action("pipeline.copy"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "copy_pipeline",
+    summary: "Make your own copy of a pipeline, to try a change on it",
+    request: Some(schema::<CopyPipeline>),
+    answers: &[
+        Answer::json(200, "The copy you have already.", schema::<Pipeline>),
+        Answer::json(
+            202,
+            "The operation that builds the copy.",
+            schema::<Operation>,
+        ),
+    ],
+});
+
+pub(crate) static EXTEND: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/pipelines/{pipeline}:extend",
+    WORKSPACE_USE,
+    Audit::Action("pipeline.copy_extend"),
+)
+.phase(2)
+.doc(Doc {
+    operation_id: "extend_pipeline_copy",
+    summary: "Keep a copy 14 days longer, at most 90 days after it was made",
+    request: None,
+    answers: &[Answer::json(200, "The copy.", schema::<Pipeline>)],
 });
 
 pub(crate) static VERSIONS: RouteEntry = RouteEntry::new(
@@ -508,6 +580,10 @@ pub fn entries() -> Vec<&'static RouteEntry> {
         &PATCH,
         &DELETE,
         &UNDELETE,
+        &COPIES,
+        &DIFF,
+        &COPY,
+        &EXTEND,
         &VERSIONS,
         &VERSION,
         &VALIDATE,
@@ -574,6 +650,8 @@ where
         pipelines.clone(),
         pipelines.clone(),
     );
+    let (copies, copy, extend) = (pipelines.clone(), pipelines.clone(), pipelines.clone());
+    let diff = pipelines.clone();
     mount_datasets(router, pipelines)?
         .mount(
             &LIST,
@@ -657,6 +735,60 @@ where
                 let ws = workspace_of(&ws).map_err(HttpError)?;
                 undelete
                     .undelete(by, ws, &pipeline, reservation)
+                    .await
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &COPIES,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  RawQuery(raw): RawQuery,
+                  ApiQuery(query): ApiQuery<PageQuery>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                copies
+                    .copies(&caller, ws, &pipeline, &query, raw.as_deref())
+                    .await
+                    .map(|page| ApiJson(page).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &DIFF,
+            move |caller: Option<Extension<Caller>>,
+                  Path((ws, pipeline)): Path<(String, String)>| async move {
+                let caller = signed_in(caller).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                diff.diff(&caller, ws, &pipeline)
+                    .await
+                    .map(|found| ApiJson(found).into_response())
+                    .map_err(HttpError)
+            },
+        )?
+        .mount(
+            &COPY,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest,
+                  body: Bytes| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                let ask: CopyPipeline = object_body(&body, "a copy").map_err(HttpError)?;
+                to_the_end(copy.copy(by, ws, pipeline, ask, reservation)).await
+            },
+        )?
+        .mount(
+            &EXTEND,
+            move |caller: Option<Extension<Caller>>,
+                  recorder: Recorder,
+                  Path((ws, pipeline)): Path<(String, String)>,
+                  IdempotentRequest(reservation): IdempotentRequest| async move {
+                let by = By::of(caller, recorder).map_err(HttpError)?;
+                let ws = workspace_of(&ws).map_err(HttpError)?;
+                extend
+                    .extend(by, ws, &pipeline, reservation)
                     .await
                     .map_err(HttpError)
             },

@@ -855,6 +855,15 @@ class ClosedPage(TypedDict):
     reason: Required["ClosedReason"]
 
 
+class ColumnDiff(TypedDict):
+    """A column that is not the same in a copy and in production."""
+
+    change: Required["ColumnChange"]
+    copy_type: NotRequired[Any]
+    name: Required[str]
+    production_type: NotRequired[Any]
+
+
 class ColumnsOf(TypedDict):
     """Columns of one table."""
 
@@ -1266,6 +1275,16 @@ class ContextItem(TypedDict):
     version: Required[int]
 
 
+class CopyPipeline(TypedDict):
+    """The copy to make. It writes to schemas of its own and reads everything that it does not build from production. It
+    needs the right to change the pipeline, because the copy shows its files."""
+
+    full: NotRequired[bool]
+    isolate: Required["Isolate"]
+    sample: NotRequired[Union[float, None]]
+    select: NotRequired[list[str]]
+
+
 class CostTagKey(TypedDict):
     """One declared cost tag key."""
 
@@ -1535,6 +1554,16 @@ class DashboardVersion(TypedDict):
     note: NotRequired[Union[str, None]]
     number: Required[int]
     saved_at: Required[str]
+
+
+class DatasetDiff(TypedDict):
+    """One dataset in a copy and in production."""
+
+    change: Required["DatasetClass"]
+    columns: Required[list["ColumnDiff"]]
+    copy: NotRequired[str]
+    name: Required[str]
+    rows: NotRequired["RowCounts"]
 
 
 class DatasetPipeline(TypedDict):
@@ -3334,6 +3363,7 @@ class PersonPatch(TypedDict):
 class Pipeline(TypedDict):
     """A pipeline."""
 
+    copy: NotRequired["PipelineCopy"]
     created_at: Required[str]
     current_version: Required[int]
     deleted_at: NotRequired[str]
@@ -3370,6 +3400,27 @@ class PipelineCheck(TypedDict):
     passed_rows: NotRequired[int]
     reason: NotRequired[str]
     state: Required[str]
+
+
+class PipelineCopy(TypedDict):
+    """What makes a pipeline a copy of another."""
+
+    expires_at: Required[str]
+    kind: Required[str]
+    last_update_at: Required[str]
+    of: Required[str]
+    pr: NotRequired[int]
+    sampled: NotRequired["PipelineSample"]
+
+
+class PipelineDiff(TypedDict):
+    """How what a copy has deployed differs from what its pipeline has. It never holds values of rows."""
+
+    datasets: Required[list["DatasetDiff"]]
+    note: Required[str]
+    of: Required[str]
+    production_moved: Required[bool]
+    sampled: NotRequired["PipelineSample"]
 
 
 class PipelineEvent(TypedDict):
@@ -3444,6 +3495,13 @@ class PipelineRun(TypedDict):
     trigger: Required[str]
     version: NotRequired[int]
     wait_reason: NotRequired[str]
+
+
+class PipelineSample(TypedDict):
+    """The part of the production data that a copy reads."""
+
+    percent: NotRequired[float]
+    since: NotRequired[str]
 
 
 class PipelineTriggerState(TypedDict):
@@ -3970,6 +4028,13 @@ class Roles(TypedDict):
     """The body of `PUT …/role-bindings/{principal}`."""
 
     roles: Required[list[Literal["viewer", "operator", "admin", "org_admin"]]]
+
+
+class RowCounts(TypedDict):
+    """The rows of a dataset's tables."""
+
+    copy: NotRequired[int]
+    production: NotRequired[int]
 
 
 class RuleCoverage(TypedDict):
@@ -5090,6 +5155,8 @@ ChangeKind: TypeAlias = Union[Literal["added", "removed", "changed", "moved"], s
 
 ClosedReason: TypeAlias = Union[Literal["role", "phase"], str]
 
+ColumnChange: TypeAlias = Union[Literal["added", "removed", "type_changed"], str]
+
 ComputeId: TypeAlias = str
 
 ComputeMode: TypeAlias = Union[Literal["auto", "fixed"], str]
@@ -5167,6 +5234,8 @@ HealthUnknown: TypeAlias = Union[Literal["not_recorded", "inconsistent", "unread
 IdleBasis: TypeAlias = Union[Literal["inferred"], str]
 
 InvitationPurpose: TypeAlias = Union[Literal["invite", "reset"], str]
+
+Isolate: TypeAlias = Literal["per-user"]
 
 JobEnd: TypeAlias = Union[Literal["succeeded", "failed", "cancelled", "timed_out"], str]
 
@@ -5448,6 +5517,8 @@ __all__ = [
     "ClientRequest",
     "ClosedPage",
     "ClosedReason",
+    "ColumnChange",
+    "ColumnDiff",
     "ColumnsOf",
     "CommitGitCopy",
     "CommitItem",
@@ -5492,6 +5563,7 @@ __all__ = [
     "ContextDocument",
     "ContextItem",
     "ContextItemId",
+    "CopyPipeline",
     "CostTagKey",
     "CostTagKeys",
     "CostTags",
@@ -5528,6 +5600,7 @@ __all__ = [
     "DashboardRun",
     "DashboardVersion",
     "DatasetClass",
+    "DatasetDiff",
     "DatasetKind",
     "DatasetPipeline",
     "DatasetRefresh",
@@ -5625,6 +5698,7 @@ __all__ = [
     "Invitation",
     "InvitationPurpose",
     "InvitedWorkspace",
+    "Isolate",
     "IssuedToken",
     "Job",
     "JobAttribution",
@@ -5791,12 +5865,15 @@ __all__ = [
     "Pipeline",
     "PipelineChanges",
     "PipelineCheck",
+    "PipelineCopy",
+    "PipelineDiff",
     "PipelineEvent",
     "PipelineFile",
     "PipelineGraph",
     "PipelinePlan",
     "PipelinePrincipal",
     "PipelineRun",
+    "PipelineSample",
     "PipelineTrigger",
     "PipelineTriggerState",
     "PipelineTriggers",
@@ -5864,6 +5941,7 @@ __all__ = [
     "Role",
     "RoleBinding",
     "Roles",
+    "RowCounts",
     "RuleCoverage",
     "Run",
     "RunBrief",
@@ -6052,6 +6130,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "close_compute_session": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}:close"),
     "commit_git_copy": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:commit"),
     "complete_file_upload": ("POST", "/api/v1/w/{ws}/volumes/{vol}/files:complete"),
+    "copy_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:copy"),
     "create_access_request": ("POST", "/api/v1/w/{ws}/access-requests"),
     "create_agent": ("POST", "/api/v1/org/agents"),
     "create_agent_credential": ("POST", "/api/v1/org/agents/{agent}/credentials"),
@@ -6133,6 +6212,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "deny_device_request": ("POST", "/api/v1/me/device-requests/{user_code}:deny"),
     "deploy_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:deploy"),
     "diff_dashboard_versions": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/diff"),
+    "diff_pipeline_copy": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/diff"),
     "diff_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/diff"),
     "discard_branch": ("DELETE", "/api/v1/w/{ws}/branches/{branch}"),
     "discard_git_changes": ("POST", "/api/v1/w/{ws}/git-copies/{copy}:discard"),
@@ -6147,6 +6227,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "export_alert": ("GET", "/api/v1/w/{ws}/alerts/{alert}/export"),
     "export_dashboard": ("GET", "/api/v1/w/{ws}/dashboards/{dashboard}/export"),
     "export_saved_query": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/export"),
+    "extend_pipeline_copy": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:extend"),
     "find_principals": ("GET", "/api/v1/w/{ws}/principals"),
     "get_agent": ("GET", "/api/v1/org/agents/{agent}"),
     "get_agent_limits": ("GET", "/api/v1/w/{ws}/agents/{agent}/limits"),
@@ -6306,6 +6387,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_org_role_bindings": ("GET", "/api/v1/org/role-bindings"),
     "list_people": ("GET", "/api/v1/org/people"),
     "list_person_owned": ("GET", "/api/v1/org/people/{person}/owned"),
+    "list_pipeline_copies": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/copies"),
     "list_pipeline_events": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/events"),
     "list_pipeline_updates": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/updates"),
     "list_pipeline_versions": ("GET", "/api/v1/w/{ws}/pipelines/{pipeline}/versions"),

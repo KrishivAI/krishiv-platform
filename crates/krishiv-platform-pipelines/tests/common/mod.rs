@@ -3,7 +3,7 @@
 //! A workspace with the pipelines routes over it, and people who call them.
 
 use std::error::Error;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
@@ -14,8 +14,10 @@ use krishiv_platform_api::idempotency::Idempotency;
 use krishiv_platform_api::lineage::LineageSink;
 use krishiv_platform_api::volumes::VolumeReader;
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
+use krishiv_platform_pipelines::rewrite::SqlParser;
 use krishiv_platform_pipelines::seams::{
-    Calendar, Engine, Queue, Runs, SeamFuture, Sources, Storage, Tables, Watch,
+    Calendar, CopyGraphs, CopySchemas, CopyTargets, Engine, Queue, Runs, SeamFuture, Sources,
+    Storage, Tables, Watch,
 };
 use krishiv_platform_pipelines::storage::StorageUri;
 use krishiv_platform_pipelines::{Pipelines, entries, mount};
@@ -87,6 +89,44 @@ impl Storage for Folders {
         folder: &'a StorageUri,
     ) -> SeamFuture<'a, bool> {
         Box::pin(async move { Ok(folder.as_str().starts_with("s3://team/")) })
+    }
+}
+
+/// The schemas of copies: each has one, `scratch`, and every call is kept.
+#[derive(Debug, Default)]
+pub(crate) struct Scratch(Mutex<Vec<(&'static str, Uuid)>>);
+
+impl Scratch {
+    fn note(&self, what: &'static str, copy: Uuid) -> Vec<String> {
+        if let Ok(mut calls) = self.0.lock() {
+            calls.push((what, copy));
+        }
+        vec!["main.scratch".to_owned()]
+    }
+
+    /// What was asked so far.
+    pub(crate) fn calls(&self) -> Vec<(&'static str, Uuid)> {
+        self.0.lock().map(|calls| calls.clone()).unwrap_or_default()
+    }
+}
+
+impl CopySchemas for Scratch {
+    fn drop<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        copy: Uuid,
+        _by: Uuid,
+    ) -> SeamFuture<'a, Vec<String>> {
+        Box::pin(async move { Ok(self.note("drop", copy)) })
+    }
+
+    fn restore<'a>(
+        &'a self,
+        _tx: &'a mut TenantTx,
+        copy: Uuid,
+        _deleted_us: i64,
+    ) -> SeamFuture<'a, Vec<String>> {
+        Box::pin(async move { Ok(self.note("restore", copy)) })
     }
 }
 
@@ -185,6 +225,13 @@ impl Workspace {
 /// What a deploy asks: the engine, the sources and the tables.
 pub(crate) type Deploys = (Arc<dyn Engine>, Arc<dyn Sources>, Arc<dyn Tables>);
 
+/// What rewrites the graph of a copy, reads its SQL and makes its schemas.
+pub(crate) type Copying = (
+    Arc<dyn CopyGraphs>,
+    Arc<dyn SqlParser>,
+    Arc<dyn CopyTargets>,
+);
+
 /// The compute, the job queue and the lineage records behind the runs of a test.
 pub(crate) type Working = (Arc<dyn Runs>, Arc<dyn Queue>, Arc<dyn LineageSink>);
 
@@ -195,6 +242,8 @@ pub(crate) struct Setup {
     pub(crate) most_stored: Option<i64>,
     pub(crate) keys: Option<Idempotency>,
     pub(crate) deploys: Option<Deploys>,
+    pub(crate) copies: Option<Arc<Scratch>>,
+    pub(crate) copying: Option<Copying>,
     pub(crate) runs: Option<Working>,
     pub(crate) calendar: Option<Arc<dyn Calendar>>,
     pub(crate) events: Option<(Arc<dyn Watch>, Arc<dyn VolumeReader>)>,
@@ -208,6 +257,8 @@ impl Default for Setup {
             most_stored: None,
             keys: None,
             deploys: None,
+            copies: None,
+            copying: None,
             runs: None,
             calendar: None,
             events: None,
@@ -229,6 +280,12 @@ pub(crate) fn pipelines(db: &TestDb, setup: &Setup) -> Pipelines {
     }
     if let Some((engine, sources, tables)) = &setup.deploys {
         pipelines = pipelines.with_deploy(engine.clone(), sources.clone(), tables.clone());
+    }
+    if let Some(copies) = &setup.copies {
+        pipelines = pipelines.with_copies(copies.clone());
+    }
+    if let Some((graphs, parser, targets)) = &setup.copying {
+        pipelines = pipelines.with_copying(graphs.clone(), parser.clone(), targets.clone());
     }
     if let Some((runs, queue, lineage)) = &setup.runs {
         pipelines = pipelines.with_runs(runs.clone(), queue.clone(), lineage.clone());

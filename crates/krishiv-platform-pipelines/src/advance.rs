@@ -25,6 +25,7 @@ use uuid::Uuid;
 use crate::{
     asks::{self, Ask, Closed},
     checks::{internal, principal, sql_error},
+    copies::CopyRow,
     datasets::{Seen, emptied, held_by_another, release_holds, saw, take_holds, write_datasets},
     deploy::{refused, subject_of, write_sources},
     lease,
@@ -260,6 +261,14 @@ impl<'a> Ending<'a> {
             true,
         )
     }
+}
+
+/// Whether a run that the engine does not have is to end: somebody cancelled it, or its pipeline was deleted or is a copy
+/// past its end date, which starts nothing. One under way goes on in such a copy.
+fn is_to_end(run: &Run, pipeline: &Row) -> bool {
+    run.cancel
+        || pipeline.deleted_us.is_some()
+        || pipeline.copy.as_ref().is_some_and(CopyRow::is_over)
 }
 
 /// What became of an ask.
@@ -565,7 +574,7 @@ impl Pipelines {
         if !run.unstarted() {
             return Ok(run.progress());
         }
-        if run.cancel || pipeline.deleted_us.is_some() {
+        if is_to_end(&run, &pipeline) {
             return over(tx, &run, &run.stopped()).await;
         }
         if asks::unproven(&mut tx, run.pipeline).await? {
@@ -748,7 +757,7 @@ impl Pipelines {
         if !run.unstarted() {
             return Ok(run.progress());
         }
-        if run.cancel || pipeline.deleted_us.is_some() {
+        if is_to_end(&run, &pipeline) {
             return over(tx, &run, &run.stopped()).await;
         }
         let deploying: bool = sqlx::query_scalar(
@@ -879,7 +888,7 @@ impl Pipelines {
             drop(tx);
             return self.adopt_unstored(&run, subject, last_us).await;
         }
-        if now.cancel || pipeline.deleted_us.is_some() {
+        if is_to_end(&now, &pipeline) {
             return over(tx, &now, &now.stopped()).await;
         }
         if asks::unproven(&mut tx, now.pipeline).await? {
@@ -909,8 +918,7 @@ impl Pipelines {
         let (mut tx, pipeline, now) = self.relock(&run).await?;
         if now.state != "resolving"
             || now.request != run.request
-            || now.cancel
-            || pipeline.deleted_us.is_some()
+            || is_to_end(&now, &pipeline)
             || asks::unproven(&mut tx, now.pipeline).await?
             || asks::blocked(&mut tx, now.pipeline, now.id).await?
         {
@@ -1057,7 +1065,7 @@ impl Pipelines {
                     return waits(tx, &now, START_UNCONFIRMED).await;
                 }
                 asks::close(&mut tx, now.pipeline, sent.token, Closed::Stopped).await?;
-                if now.cancel || pipeline.deleted_us.is_some() {
+                if is_to_end(&now, &pipeline) {
                     return over(tx, &now, &now.stopped()).await;
                 }
                 tx.commit().await.map_err(store_error)?;

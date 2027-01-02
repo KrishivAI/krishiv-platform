@@ -19,7 +19,9 @@ use uuid::Uuid;
 
 use crate::api::{ChangedDataset, PipelineChanges, PipelinePlan, PlannedDataset};
 use crate::checks::{bad_field, internal, not_found, sql_error};
-use crate::deploy::{Deploys, subject_of};
+use crate::copies::Copied;
+use crate::copies::graph::{origin, schemas};
+use crate::deploy::{Deploys, makers, subject_of};
 use crate::pipelines::{Pipelines, Row, Target, Which, contents, denied, number_of};
 use crate::project::Files;
 use crate::record::By;
@@ -45,6 +47,9 @@ pub const FLOW_UNSUPPORTED: &str = "KRISHIV_PIPELINE_FLOW_UNSUPPORTED";
 pub(crate) struct Planned {
     pub(crate) run: DryRun,
     pub(crate) sources: Vec<Source>,
+    /// How its datasets stand to production: only for a copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) copied: Option<Copied>,
 }
 
 impl Planned {
@@ -156,7 +161,7 @@ pub(crate) fn decided(
 }
 
 /// Refuses what this release cannot run.
-fn supported(run: &DryRun) -> Result<(), ApiError> {
+pub(crate) fn supported(run: &DryRun) -> Result<(), ApiError> {
     for member in &run.members {
         if member.auto_cdc {
             return Err(ApiError::unprocessable(format!(
@@ -220,9 +225,24 @@ impl Pipelines {
         subject: &Subject,
         files: &Files,
     ) -> Result<Planned, ApiError> {
-        let mut run = deploys.engine.dry_run(caller, subject, files).await?;
-        supported(&run)?;
-        crate::expectations::attach(files, &mut run.members)?;
+        let mut tx = self
+            .store
+            .workspace(subject.org_id, subject.workspace_id)
+            .await
+            .map_err(store_error)?;
+        let origin = origin(&mut tx, subject).await?;
+        tx.rollback().await.map_err(store_error)?;
+        let (run, copied) = if let Some(origin) = &origin {
+            let (run, copied) = self
+                .copy_run(deploys, caller, subject, files, origin)
+                .await?;
+            (run, Some(copied))
+        } else {
+            let mut run = deploys.engine.dry_run(caller, subject, files).await?;
+            supported(&run)?;
+            crate::expectations::attach(files, &mut run.members)?;
+            (run, None)
+        };
         let names: Vec<String> = run
             .members
             .iter()
@@ -234,6 +254,18 @@ impl Pipelines {
             .workspace(subject.org_id, subject.workspace_id)
             .await
             .map_err(store_error)?;
+        if origin.is_some() {
+            // Only for the checks below, which look at the schemas: the transaction is rolled back.
+            self.copying()?
+                .targets
+                .make(
+                    &mut tx,
+                    &makers(caller.principal_id, subject),
+                    subject,
+                    &schemas(&run)?,
+                )
+                .await?;
+        }
         let engine_id: Option<Uuid> =
             sqlx::query_scalar("SELECT engine_pipeline_id FROM pipelines WHERE id = $1")
                 .bind(subject.pipeline_id)
@@ -264,6 +296,7 @@ impl Pipelines {
         Ok(Planned {
             run,
             sources: sources.into_iter().collect(),
+            copied,
         })
     }
 
@@ -550,6 +583,7 @@ mod tests {
             updated_us: 0,
             deleted_us: None,
             engine_state: None,
+            copy: None,
         };
         let by = |principal_id| Caller {
             org_id: Uuid::now_v7(),

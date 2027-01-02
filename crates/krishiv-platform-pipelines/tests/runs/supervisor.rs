@@ -347,6 +347,30 @@ async fn a_run_that_was_not_asked_for_yet_ends_with_a_pause() -> Fallible {
 }
 
 #[tokio::test]
+async fn a_continuous_copy_past_its_end_date_ends_its_run_and_starts_no_other() -> Fallible {
+    let it = continuous().await?;
+    let lease = claim(&it).await?;
+    step(&it, &lease).await?;
+    it.past_its_end().await?;
+    for _ in 0..2 {
+        let carried = it.pipelines.carry_on(&lease).await;
+        assert_eq!(
+            carried.map_err(|e| e.message().to_owned())?,
+            Carried::Nothing
+        );
+    }
+    assert_eq!(runs(&it).await?, ["manual cancelled"]);
+
+    // Nor does another supervisor take it up.
+    expire(&it).await?;
+    let mut next = Supervisor::new(it.pipelines.clone());
+    next.pass().await.map_err(|e| e.message().to_owned())?;
+    let epochs = "SELECT lease_epoch::text FROM pipeline_leases";
+    assert_eq!(it.texts(epochs).await?, ["1"]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn a_triggered_run_ends_before_the_first_continuous_one_begins() -> Fallible {
     let it = Running::new().await?;
     let job_run = it.started().await?;

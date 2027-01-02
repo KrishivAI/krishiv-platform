@@ -9,9 +9,12 @@ use super::{Area, Run, TestResult, leaves_its_records, stale, text, to, with};
 pub(crate) const AREA: Area = Area {
     name: "pipelines",
     operations: &OPERATIONS,
-    // No engine is joined to this installation: the module's `tests/deploy.rs` has the allowed calls.
+    // No engine is joined to this installation: the module's `tests/deploy.rs` has the allowed calls, and its
+    // `tests/copies.rs` and `tests/copy_route.rs` those on a copy.
     without_allowed: &[
+        "copy_pipeline",
         "deploy_pipeline",
+        "extend_pipeline_copy",
         "pause_pipeline",
         "resume_pipeline",
         "resume_pipeline_deploy",
@@ -29,10 +32,12 @@ fn each_operation_leaves_its_records() -> TestResult {
 }
 
 /// The served operations of the area that record and need a caller, by name.
-const OPERATIONS: [&str; 12] = [
+const OPERATIONS: [&str; 14] = [
+    "copy_pipeline",
     "create_pipeline",
     "delete_pipeline",
     "deploy_pipeline",
+    "extend_pipeline_copy",
     "pause_pipeline",
     "resume_pipeline",
     "resume_pipeline_deploy",
@@ -75,6 +80,13 @@ async fn walk(run: &mut Run<'_>) -> TestResult {
         .await?;
     run.fails_with(409, "resume_pipeline_deploy", to(&id))
         .await?;
+    run.fails_with(
+        409,
+        "copy_pipeline",
+        with(&id, json!({"isolate": "per-user"})),
+    )
+    .await?;
+    run.fails_with(409, "extend_pipeline_copy", to(&id)).await?;
     run.fails_with(409, "run_pipeline", with(&id, json!({})))
         .await?;
     run.fails_with(409, "pause_pipeline", to(&id)).await?;

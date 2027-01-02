@@ -467,7 +467,7 @@ impl Pipelines {
             let job_run: Option<Uuid> = run.try_get("job_run_id").map_err(sql_error)?;
             let text = PipelineUpdateId::from_uuid(id).to_string();
             if matches!(state.as_str(), "queued" | "waiting") {
-                cancel_waiting(tx, (by.caller.org_id, ws, id)).await?;
+                cancel_waiting(tx, id).await?;
                 stopped.cancelled = Some(text);
             } else {
                 sqlx::query(
@@ -673,27 +673,15 @@ impl Pipelines {
     }
 }
 
-/// Cancels a run that has not started. The caller cancels its job run.
-pub(crate) async fn cancel_waiting(
-    tx: &mut TenantTx,
-    (org, ws, id): (Uuid, Uuid, Uuid),
-) -> Result<(), ApiError> {
-    sqlx::query(
-        "UPDATE updates SET state = 'cancelled', wait_reason = NULL, cancel_requested_at = now(), \
-         ended_at = now() WHERE id = $1",
-    )
-    .bind(id)
-    .execute(&mut **tx)
-    .await
-    .map_err(sql_error)?;
-    event(
-        tx,
-        (org, ws, id),
-        "ended",
-        None,
-        &json!({"state": "cancelled"}),
-    )
-    .await
+/// Cancels a run that has not started, with its datasets: one that the engine did not take yet has some, and holds them.
+/// The caller cancels its job run, and holds the pipeline's row.
+pub(crate) async fn cancel_waiting(tx: &mut TenantTx, id: Uuid) -> Result<(), ApiError> {
+    sqlx::query("UPDATE updates SET cancel_requested_at = now() WHERE id = $1")
+        .bind(id)
+        .execute(&mut **tx)
+        .await
+        .map_err(sql_error)?;
+    end_unstarted(tx, id, &Ending::CANCELLED).await
 }
 
 /// The live version of a pipeline and its plan; a conflict where nothing is deployed.

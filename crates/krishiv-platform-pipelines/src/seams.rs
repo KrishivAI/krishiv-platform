@@ -3,7 +3,8 @@
 //! What this module asks of storage, the engine and the catalog. `platformd` implements the traits, so this crate
 //! depends on no other module.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
@@ -386,6 +387,17 @@ pub trait Tables: Send + Sync + 'static {
         names: &'a [String],
     ) -> SeamFuture<'a, Vec<String>>;
 
+    /// How many rows the table called `full_name` has. `None` when that is not known without reading it, when the name
+    /// is by now that of another table than `table_id`, and when `caller` may not read all of it: no right to, or a row
+    /// filter or a column mask that applies to them.
+    fn rows<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        full_name: &'a str,
+        table_id: Uuid,
+    ) -> SeamFuture<'a, Option<u64>>;
+
     /// Makes the empty table of `member`, owned by the pipeline's owner and tagged with `engine_pipeline_id`, and
     /// answers its id. A table that already has the tags is left as it is.
     ///
@@ -397,6 +409,90 @@ pub trait Tables: Send + Sync + 'static {
         engine_pipeline_id: Uuid,
         member: &'a Member,
     ) -> SeamFuture<'a, Uuid>;
+}
+
+/// The schemas a copy writes to. Each has the copy's id in `schemas.copy_of`, and only those are ever touched: a schema
+/// that merely has the name of one is somebody's own.
+pub trait CopySchemas: Send + Sync + 'static {
+    /// Drops the schemas of `copy` with everything in them, as `by`, at the time of the transaction, and answers their
+    /// names.
+    fn drop<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        copy: Uuid,
+        by: Uuid,
+    ) -> SeamFuture<'a, Vec<String>>;
+
+    /// Brings back the schemas of `copy` that were dropped with it at `deleted_us`, in microseconds, and answers their
+    /// names. One already past its time in the trash stays gone.
+    ///
+    /// # Errors
+    /// A `Conflict` when another schema has the name by now, `NotReady` when its catalog is in the trash.
+    fn restore<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        copy: Uuid,
+        deleted_us: i64,
+    ) -> SeamFuture<'a, Vec<String>>;
+}
+
+/// The definition of a registered graph.
+#[derive(Clone, PartialEq, Eq)]
+pub struct RegisteredGraph {
+    /// Its `PipelineCommand` messages, in order. They hold the author's code and literals: `Debug` leaves them out.
+    pub commands: Vec<Vec<u8>>,
+    /// The catalog that its names mean where they give none.
+    pub catalog: String,
+    /// The schema that its names mean where they give none.
+    pub schema: String,
+}
+
+impl fmt::Debug for RegisteredGraph {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RegisteredGraph")
+            .field("commands", &self.commands.len())
+            .field("catalog", &self.catalog)
+            .field("schema", &self.schema)
+            .finish()
+    }
+}
+
+/// The engine's graphs as a copy needs them: read, and registered again after the platform changed them.
+pub trait CopyGraphs: Send + Sync + 'static {
+    /// The definition of `graph`, which a dry run registered for `subject`.
+    fn registered<'a>(
+        &'a self,
+        caller: &'a Caller,
+        subject: &'a Subject,
+        graph: &'a str,
+    ) -> SeamFuture<'a, RegisteredGraph>;
+
+    /// Registers `commands` as the next graph of the copy `subject` and compares it with the copy's live version, as
+    /// [`Engine::dry_run`] does for files. Every dataset with a table is named in full.
+    fn register<'a>(
+        &'a self,
+        caller: &'a Caller,
+        subject: &'a Subject,
+        commands: &'a [Vec<u8>],
+    ) -> SeamFuture<'a, DryRun>;
+}
+
+/// The schemas that a copy is about to write to.
+pub trait CopyTargets: Send + Sync + 'static {
+    /// Makes those of `schemas`, each a catalog and a name, that are not there yet: owned by the owner of `subject`,
+    /// with its id in `schemas.copy_of`. One that is there must have that id already.
+    ///
+    /// # Errors
+    /// `PermissionDenied`, with the catalog, where one is missing and one of `callers` may not create a schema there:
+    /// whoever acts comes first, then the owner when that is somebody else. A `Conflict` of the class [`NAME_TAKEN`](crate::pipelines::NAME_TAKEN) when a schema that is not this copy's has
+    /// the name.
+    fn make<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        callers: &'a [Caller],
+        subject: &'a Subject,
+        schemas: &'a BTreeSet<(String, String)>,
+    ) -> SeamFuture<'a, ()>;
 }
 
 /// What a run asks of the engine.

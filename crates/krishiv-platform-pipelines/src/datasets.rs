@@ -68,6 +68,20 @@ pub(crate) async fn bind_table(
     Ok(())
 }
 
+/// Keeps the tables that the datasets have now as those of the version that has just become live. A later deploy binds
+/// others before its version is live.
+pub(crate) async fn now_live(tx: &mut TenantTx, pipeline: Uuid) -> Result<(), ApiError> {
+    sqlx::query(
+        "UPDATE pipeline_datasets SET live_table_id = CASE WHEN retired_at IS NULL THEN table_id END \
+         WHERE pipeline_id = $1",
+    )
+    .bind(pipeline)
+    .execute(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    Ok(())
+}
+
 /// Marks the datasets that the version now live no longer has.
 pub(crate) async fn retire(
     tx: &mut TenantTx,

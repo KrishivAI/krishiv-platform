@@ -182,7 +182,7 @@ impl Pipelines {
              ON l.org_id = p.org_id AND l.workspace_id = p.workspace_id AND l.pipeline_id = p.id \
              WHERE (l.lease_expires_at IS NULL OR l.lease_expires_at <= clock_timestamp()) \
              AND ((p.mode = 'continuous' AND p.engine_state = 'active' AND p.deleted_at IS NULL \
-             AND l.failed_class IS NULL) OR EXISTS (SELECT 1 FROM updates u WHERE u.org_id = p.org_id \
+             AND (p.copy_of IS NULL OR p.expires_at > now()) AND l.failed_class IS NULL) OR EXISTS (SELECT 1 FROM updates u WHERE u.org_id = p.org_id \
              AND u.workspace_id = p.workspace_id AND u.pipeline_id = p.id AND u.job_run_id IS NULL \
              AND (u.ended_at IS NULL OR (u.checks_state = 'pending' AND u.ended_at > now() - interval '1 day')))) \
              ORDER BY p.org_id, p.workspace_id, p.id",
@@ -195,10 +195,12 @@ impl Pipelines {
     }
 }
 
-/// Holds the pipeline and its lease, and reads both. `None` when the lease is no longer in force.
+/// Holds the pipeline and its lease, and reads both. `None` when the lease is no longer in force. A copy past its end
+/// date is not to run: it goes to the trash once its run is over.
 async fn standing(tx: &mut TenantTx, lease: &PipelineLease) -> Result<Option<Standing>, ApiError> {
     let pipeline = sqlx::query(
         "SELECT owner_principal, mode = 'continuous' AND deleted_at IS NULL \
+         AND (copy_of IS NULL OR expires_at > now()) \
          AND coalesce(engine_state = 'active', false) AS wanted FROM pipelines WHERE id = $1 FOR UPDATE",
     )
     .bind(lease.pipeline)
