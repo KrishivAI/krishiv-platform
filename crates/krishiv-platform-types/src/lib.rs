@@ -4,7 +4,8 @@
 //! the support id, and the paging types (`api.md` sections 1 and 2), the [`clock`] of decisions, the registry of
 //! audit actions ([`AUDIT_ACTIONS`]), the money and credit types, the [`log`] field list and content
 //! wrapper, what an event takes away ([`Revocation`]), the program certificates a compute member's engine takes
-//! ([`AdminTrust`]), and the closed registry of product-analytics [`events`].
+//! ([`AdminTrust`]), the closed registry of product-analytics [`events`], and the mask of the literals of an SQL text
+//! ([`sql_mask`]).
 //!
 //! No store, no HTTP, no async runtime, no I/O: every other platform crate and the closed repository share it.
 //! No floating-point arithmetic either: `clippy::float_arithmetic` is denied for the whole crate.
@@ -29,6 +30,7 @@ mod principal;
 mod revocation;
 mod secret;
 pub mod secret_match;
+pub mod sql_mask;
 mod support;
 
 pub use admin_trust::AdminTrust;

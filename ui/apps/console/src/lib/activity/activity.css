@@ -1,0 +1,40 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* Copyright 2026 Krishiv AI */
+/* Activity: its sections and the details of one row. */
+.ac-section > h2 {
+  margin: var(--space-8) 0 var(--space-2);
+  font: var(--t-section);
+}
+.ac-section:first-of-type > h2 {
+  margin-top: var(--space-4);
+}
+.k-filters + .ac-section > h2 {
+  margin-top: var(--space-6);
+}
+.ac-told {
+  margin-bottom: var(--space-4);
+}
+.ac-more {
+  margin-top: var(--space-4);
+}
+.ac-sql {
+  max-height: 320px;
+  margin: 0 0 var(--space-2);
+  overflow: auto;
+  font: var(--t-data);
+  line-height: 22px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.ac-word {
+  color: var(--syn-kw);
+}
+.ac-text {
+  color: var(--syn-str);
+}
+.ac-number {
+  color: var(--syn-num);
+}
+.ac-comment {
+  color: var(--syn-com);
+}

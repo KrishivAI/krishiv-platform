@@ -95,6 +95,8 @@
   const expected = $derived(everyones ? forecast.data : undefined);
 
   const noRate = $derived(expected?.reason === "no_rate" && expected.cost_missing_sizes.length > 0);
+  /** One line for both costs, with the sizes of both answers: they are read apart, so one may know a size more. */
+  const bothUnknown = $derived(noRate && usage.data?.totals.cost == null);
 
   const caps = createQuery(() => capabilitiesQuery(ws));
   const mayOpenAccess = $derived(caps.data?.menu.includes("access") ?? false);
@@ -179,7 +181,7 @@
     if (of.basis !== "hours") notes.push(m.noHours());
     if (of.cores_missing_sizes.length > 0) notes.push(m.coresMissing({ sizes: list.format(of.cores_missing_sizes) }));
     // One size without a rate leaves no cost at all. An admin reads it above, with the expected cost.
-    if (!noRate && of.cost_missing_sizes.length > 0)
+    if (!bothUnknown && of.cost_missing_sizes.length > 0)
       notes.push(m.costMissing({ sizes: list.format(of.cost_missing_sizes) }));
     if (of.not_metered_computes.length > 0)
       notes.push(m.notMeteredLine({ names: list.format(of.not_metered_computes.map((c) => c.name)) }));
@@ -236,7 +238,14 @@
         />
       </p>
     {:else if expected && noRate}
-      <p class="muted cost">{m.expectedNoRate({ sizes: list.format(expected.cost_missing_sizes) })}</p>
+      <p class="muted cost">
+        {#if bothUnknown}
+          {@const sizes = new Set([...(u?.cost_missing_sizes ?? []), ...expected.cost_missing_sizes])}
+          {m.costsMissing({ sizes: list.format(sizes) })}
+        {:else}
+          {m.expectedNoRate({ sizes: list.format(expected.cost_missing_sizes) })}
+        {/if}
+      </p>
     {/if}
     {#if u?.scope === "own"}<p class="muted">{m.ownOnly()}</p>{/if}
 

@@ -104,8 +104,7 @@ describe("summaryOf", () => {
   });
 
   it("cancels by the statement only a live query of my own console statement", () => {
-    // A live row has no client tags: the console's statement reads as other there.
-    const live = { phase: "live", state: "running", source: "other", statement_id: "stmt_1" } as const;
+    const live = { phase: "live", state: "running", source: "sql_editor", statement_id: "stmt_1" } as const;
     expect(row(live).cancel_by).toBe("stmt_1");
     expect(row({ ...live, statement_id: null }).cancel_by).toBeNull();
     expect(row({ ...live, phase: "history", state: "finished" }).cancel_by).toBeNull();
@@ -113,6 +112,8 @@ describe("summaryOf", () => {
     expect(row({ ...live, principal_id: "usr_priya" }).cancel_by).toBeNull();
     expect(row({ ...live, principal_id: "sp_bot", actor_id: "usr_asha" }).cancel_by).toBeNull();
     expect(row({ ...live, source: "agent" }).cancel_by).toBeNull();
+    // A load, an alert's look, lineage and checks run in the person's name too.
+    expect(row({ ...live, source: "other" }).cancel_by).toBeNull();
     expect(summaryOf(record(live), undefined, () => undefined).cancel_by).toBeNull();
   });
 

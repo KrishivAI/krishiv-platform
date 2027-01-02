@@ -23,7 +23,7 @@ pub(crate) const AREA: Area = Area {
     // Nothing here reaches a source: `platformd`'s `connection_routes` tests hold the records of their allowed calls.
     without_allowed: &["check_cdc_setup", "drop_cdc_slot"],
     without_failed: &WITHOUT_FAILED,
-    elsewhere: &[&FILES, &CATALOG, &RESULT_SHARES],
+    elsewhere: &[&FILES, &CATALOG, &RESULT_SHARES, &SECRETS],
 };
 
 #[test]
@@ -49,6 +49,7 @@ const OPERATIONS: [&str; 54] = [
     "create_external_location",
     "create_result_share",
     "create_schema",
+    "create_secret",
     "create_storage_credential",
     "create_volume",
     "delete_connection",
@@ -71,6 +72,7 @@ const OPERATIONS: [&str; 54] = [
     "patch_catalog",
     "patch_object",
     "patch_schema",
+    "patch_secret",
     "purge_catalog",
     "purge_object",
     "purge_schema",
@@ -78,6 +80,7 @@ const OPERATIONS: [&str; 54] = [
     "read_result_share",
     "rename_object",
     "restore_file",
+    "rotate_secret",
     "set_table_maintenance",
     "set_workspace_maintenance",
     "start_file_upload",
@@ -123,6 +126,10 @@ const CATALOG: [&str; 15] = [
     "set_workspace_maintenance",
     "unmute_table_stats",
 ];
+
+/// The secrets, which have no call here: this server has no root key, so none gets a value. `platformd`'s
+/// `secret_routes` tests hold the records of their allowed, refused and failed calls.
+const SECRETS: [&str; 3] = ["create_secret", "patch_secret", "rotate_secret"];
 
 /// The shared results, which have no call here: a share is made from a finished statement of a running compute, and
 /// this server has no compute. The catalog crate's `result_shares` tests hold the records of their allowed calls and of

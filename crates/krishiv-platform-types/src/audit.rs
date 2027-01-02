@@ -470,6 +470,7 @@ pub static AUDIT_ACTIONS: &[AuditAction] = &[
     action("client.register", &["register_mcp_client"]),
     action("compute.create", &["create_compute"]),
     action("compute.delete", &["delete_compute"]),
+    action("compute.query_cancel", &["cancel_compute_query"]),
     action(
         "compute.report_token_create",
         &["create_compute_report_token"],

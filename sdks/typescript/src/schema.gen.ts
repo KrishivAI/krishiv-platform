@@ -2532,6 +2532,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/computes/{compute}/queries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The queries running or queued on the compute, oldest first (RUN: the caller's own; MANAGE: everybody's). */
+        get: operations["list_compute_queries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/computes/{compute}/report-tokens": {
         parameters: {
             query?: never;
@@ -2578,6 +2595,23 @@ export interface paths {
         get: operations["list_compute_sessions"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Cancels a query running or queued on a compute (RUN: the caller's own; MANAGE: anybody's). */
+        post: operations["cancel_compute_query"];
         delete?: never;
         options?: never;
         head?: never;
@@ -5413,6 +5447,58 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The secrets the caller may see, by the names of their catalog, schema and themselves; no value in any item. */
+        get: operations["list_secrets"];
+        put?: never;
+        /** Creates a secret with its first value, kind and host. Needs `CREATE SECRET` and `USE` on the schema. `Idempotency-Key` is ignored, so that nothing of the value is kept: a repeat is `409`. */
+        post: operations["create_secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/secrets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** Changes a secret's comment; `If-Match` on its version. Never the kind or host. Needs `MANAGE` on it or ownership. */
+        patch: operations["patch_secret"];
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/secrets/{id}:rotate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replaces the value, and with it only, the kind or host; the older versions are deleted. Needs `MANAGE` on the secret or ownership. Takes no `If-Match`: a rotate replaces whatever value is current. `Idempotency-Key` is ignored, so that nothing of the value is kept. */
+        post: operations["rotate_secret"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/settings/agents": {
         parameters: {
             query?: never;
@@ -8198,6 +8284,41 @@ export interface components {
             kind: string;
             /** @description Its name. */
             name: string;
+        };
+        /** @description A query running or queued on a compute. */
+        ComputeQuery: {
+            /** @description The engine's id of it, unique within its session. */
+            id: string;
+            /** @description Who it runs as. */
+            principal: components["schemas"]["SessionPrincipal"];
+            /** @description The engine session it is in. */
+            session_id: string;
+            /**
+             * Format: date-time
+             * @description When it started to run; absent while it waits.
+             */
+            started_at?: string | null;
+            /** @description `queued` or `running`. */
+            state: string;
+            /** @description `READ`, `WRITE`, `DDL`, `SESSION` or `ADMIN`; absent while the engine has not classified it. */
+            statement_class?: string | null;
+            /**
+             * Format: date-time
+             * @description When it was submitted.
+             */
+            submitted_at?: string | null;
+            /**
+             * @description Its text, which the engine may have cut, with every literal as `?`; absent when the engine has none. A text
+             *     whose literals cannot be told apart, or that takes a value without quotes (`SET key=value`), is `?` as a whole.
+             */
+            text?: string | null;
+        };
+        /** @description A page of a compute's running and queued queries, the oldest first. */
+        ComputeQueryList: {
+            /** @description The queries. */
+            items: components["schemas"]["ComputeQuery"][];
+            /** @description The next page's token; absent on the last page. */
+            next_page_token?: string | null;
         };
         /** @description The body of `:resize`. */
         ComputeResize: {
@@ -13776,6 +13897,84 @@ export interface components {
         /** Format: password */
         Secret: string;
         /**
+         * @description `POST /secrets` body: a new secret and its first value. The console and the CLI send it; SQL from a console
+         *     cell is refused, as the value would sit in the query history.
+         */
+        SecretCreate: {
+            /** @description A comment. */
+            comment?: string | null;
+            /**
+             * @description A `git_credential`'s host (`example.com`, `example.com:8088`); required for that kind, refused for the other.
+             *     No scheme, user or path; an international name in its `xn--` form. It is kept in lower case, without port 443.
+             */
+            host?: string | null;
+            /**
+             * @description The kind; `generic` when left out.
+             * @enum {string}
+             */
+            kind?: "generic" | "git_credential";
+            /** @description Its name, one bare part. */
+            name: string;
+            /** @description The schema it goes in. */
+            schema_id: string;
+            /** @description The value. Never in an answer, a log line or an audit record. */
+            value: components["schemas"]["Secret"];
+        };
+        /** @description `GET /secrets` item and the answer of the writes: a secret's facts, **never its value**. */
+        SecretItem: {
+            /** @description The comment, if any. */
+            comment?: string | null;
+            /** @description When it was created. */
+            created_at: string;
+            /**
+             * Format: int64
+             * @description The version of the value the resolve reads; older ones are deleted at the rotate.
+             */
+            current_version: number;
+            /** @description The dotted name, `catalog.schema.name`, quoted as the wire module says. */
+            full_name: string;
+            /** @description A `git_credential`'s host, else `null`. */
+            host?: string | null;
+            /** @description The secret's id, an object's. */
+            id: string;
+            /** @description The kind. */
+            kind: components["schemas"]["SecretKind"];
+            /** @description Its name as created. */
+            name: string;
+            /** @description Its owner's principal id. */
+            owner: string;
+            /** @description When the value was last replaced; `null` before the first `:rotate`. */
+            rotated_at?: string | null;
+            /** @description The schema's id. */
+            schema_id: string;
+            /** @description When it last changed. */
+            updated_at: string;
+            /**
+             * Format: int64
+             * @description The row's version (`ETag`, TA4.5).
+             */
+            version: number;
+        };
+        /** @description What a secret is for: the store's `secrets.secret_kind`. */
+        SecretKind: ("generic" | "git_credential") | string;
+        /**
+         * @description `PATCH /secrets/{id}` body: a JSON merge patch of the comment only; takes `If-Match`. The kind and the host are
+         *     never changed here: read the body with [`SecretPatch::read`], which refuses them with
+         *     [`SECRET_BINDING_FIXED`] before any other field.
+         */
+        SecretPatch: {
+            /** @description The new comment; `null` removes it; left out, it stays. */
+            comment?: string | null;
+        };
+        /** @description `POST /secrets/{id}:rotate` body: a new value, and with it, only here, a new kind or host. */
+        SecretRotate: {
+            /** @description A new host, written as at the creation; left out, the current one when the kind stays `git_credential`. */
+            host?: string | null;
+            kind?: ("generic" | "git_credential") | null;
+            /** @description The new value. */
+            value: components["schemas"]["Secret"];
+        };
+        /**
          * @description What a securable of the catalog is: the two containers and every kind of the `objects` table (its `CHECK`; a test
          *     compares the two). The list is closed: a new kind is a new value here and in `openapi.json`.
          */
@@ -16404,8 +16603,6 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -16520,8 +16717,6 @@ export interface operations {
         parameters: {
             query?: never;
             header?: {
-                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
-                "Idempotency-Key"?: string;
                 /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
                 "X-Krishiv-Csrf"?: string;
             };
@@ -24305,6 +24500,49 @@ export interface operations {
             };
         };
     };
+    list_compute_queries: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order submitted_at, session_id, id. */
+                page_token?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of queries. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ComputeQueryList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_compute_report_tokens: {
         parameters: {
             query?: never;
@@ -24459,6 +24697,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ComputeSessionList"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    cancel_compute_query: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                compute: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                session: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                query: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The cancel's operation, whose end says whether the query was cancelled. */
+            202: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Operation"];
                 };
             };
             /** @description An error: `code` is what a program branches on. */
@@ -34069,6 +34354,328 @@ export interface operations {
             };
             /** @description No such securable, or the caller cannot see it. */
             404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_secrets: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order the names of its catalog, schema and itself, by their bytes, id. */
+                page_token?: string;
+                /** @description Only the secrets of this schema id; one the caller cannot see has none. */
+                schema?: string;
+                /** @description Only secrets of this kind. */
+                kind?: "generic" | "git_credential";
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of secrets. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["SecretItem"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    create_secret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretCreate"];
+            };
+        };
+        responses: {
+            /** @description The secret, without its value. */
+            201: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretItem"];
+                };
+            };
+            /** @description `invalid_request`: a `git_credential` without a host or with one that is not a host and a port, a host on a `generic` secret, or an empty value. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `permission_denied`: no `CREATE SECRET` or no `USE` on the schema. `quota_exceeded`: objects per schema. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such schema, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `conflict`: a live secret of the schema has the name. */
+            409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB. */
+            413: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `KRISHIV_SECRET_KEY_UNAVAILABLE`: the install has no root key, or it does not answer. `KRISHIV_SECRET_KEY_REFUSED`: the organization's root key refused. Nothing was changed. */
+            503: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    patch_secret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description The `ETag` the change is based on; a stale one is `412`. Without it the last write wins. */
+                "If-Match"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretPatch"];
+            };
+        };
+        responses: {
+            /** @description The secret after the change, without its value. */
+            200: {
+                headers: {
+                    /** @description The resource's `version`. */
+                    ETag?: string;
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretItem"];
+                };
+            };
+            /** @description `KRISHIV_SECRET_BINDING_FIXED`: the body names `kind` or `host` (change them with `:rotate` and a new value). `invalid_request`: the comment is longer than 4,000 characters or holds U+0000. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller sees the secret but has neither `MANAGE` on it nor owns it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such secret, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The secret changed since the version in `If-Match`. */
+            412: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    rotate_secret: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SecretRotate"];
+            };
+        };
+        responses: {
+            /** @description The secret after the rotate, without its value. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SecretItem"];
+                };
+            };
+            /** @description `invalid_request`: a `git_credential` without a host or with one that is not a host and a port, a host on a `generic` secret, or an empty value. */
+            400: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The caller sees the secret but has neither `MANAGE` on it nor owns it. */
+            403: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description No such secret, or the caller cannot see it. */
+            404: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `KRISHIV_SECRET_TOO_LARGE`: the value is past 64 KiB. */
+            413: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `KRISHIV_SECRET_KEY_UNAVAILABLE`: the install has no root key, or it does not answer. `KRISHIV_SECRET_KEY_REFUSED`: the organization's root key refused. Nothing was changed. */
+            503: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;

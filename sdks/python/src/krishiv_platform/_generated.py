@@ -1088,6 +1088,26 @@ class ComputePrincipal(TypedDict):
     name: Required[str]
 
 
+class ComputeQuery(TypedDict):
+    """A query running or queued on a compute."""
+
+    id: Required[str]
+    principal: Required["SessionPrincipal"]
+    session_id: Required[str]
+    started_at: NotRequired[Union[str, None]]
+    state: Required[str]
+    statement_class: NotRequired[Union[str, None]]
+    submitted_at: NotRequired[Union[str, None]]
+    text: NotRequired[Union[str, None]]
+
+
+class ComputeQueryList(TypedDict):
+    """A page of a compute's running and queued queries, the oldest first."""
+
+    items: Required[list["ComputeQuery"]]
+    next_page_token: NotRequired[Union[str, None]]
+
+
 class ComputeResize(TypedDict):
     """The body of `:resize`."""
 
@@ -4186,6 +4206,52 @@ class SearchAnswer(TypedDict):
     more: Required[bool]
 
 
+class SecretCreate(TypedDict):
+    """`POST /secrets` body: a new secret and its first value. The console and the CLI send it; SQL from a console
+    cell is refused, as the value would sit in the query history."""
+
+    comment: NotRequired[Union[str, None]]
+    host: NotRequired[Union[str, None]]
+    kind: NotRequired[Literal["generic", "git_credential"]]
+    name: Required[str]
+    schema_id: Required[str]
+    value: Required["Secret"]
+
+
+class SecretItem(TypedDict):
+    """`GET /secrets` item and the answer of the writes: a secret's facts, **never its value**."""
+
+    comment: NotRequired[Union[str, None]]
+    created_at: Required[str]
+    current_version: Required[int]
+    full_name: Required[str]
+    host: NotRequired[Union[str, None]]
+    id: Required[str]
+    kind: Required["SecretKind"]
+    name: Required[str]
+    owner: Required[str]
+    rotated_at: NotRequired[Union[str, None]]
+    schema_id: Required[str]
+    updated_at: Required[str]
+    version: Required[int]
+
+
+class SecretPatch(TypedDict):
+    """`PATCH /secrets/{id}` body: a JSON merge patch of the comment only; takes `If-Match`. The kind and the host are
+    never changed here: read the body with [`SecretPatch::read`], which refuses them with
+    [`SECRET_BINDING_FIXED`] before any other field."""
+
+    comment: NotRequired[Union[str, None]]
+
+
+class SecretRotate(TypedDict):
+    """`POST /secrets/{id}:rotate` body: a new value, and with it, only here, a new kind or host."""
+
+    host: NotRequired[Union[str, None]]
+    kind: NotRequired[Union[Literal["generic", "git_credential"], None]]
+    value: Required["Secret"]
+
+
 class ServicePrincipal(TypedDict):
     """A service principal."""
 
@@ -5273,6 +5339,8 @@ SecondStepKind: TypeAlias = Union[Literal["totp", "passkey"], str]
 
 Secret: TypeAlias = str
 
+SecretKind: TypeAlias = Union[Literal["generic", "git_credential"], str]
+
 SecurableKind: TypeAlias = Union[Literal["catalog", "schema", "table", "view", "metric_view", "materialized_view", "streaming_table", "function", "volume", "registered_model", "index", "model", "mcp_service", "space", "secret"], str]
 
 ServicePrincipalId: TypeAlias = str
@@ -5469,6 +5537,8 @@ __all__ = [
     "ComputePolicyList",
     "ComputePolicyPatch",
     "ComputePrincipal",
+    "ComputeQuery",
+    "ComputeQueryList",
     "ComputeResize",
     "ComputeSession",
     "ComputeSessionList",
@@ -5886,6 +5956,11 @@ __all__ = [
     "SearchAnswer",
     "SecondStepKind",
     "Secret",
+    "SecretCreate",
+    "SecretItem",
+    "SecretKind",
+    "SecretPatch",
+    "SecretRotate",
     "SecurableKind",
     "ServicePrincipal",
     "ServicePrincipalId",
@@ -6038,6 +6113,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "authorize_mcp_client": ("GET", "/api/v1/auth/authorize"),
     "backfill_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:backfill"),
     "cancel_backfill": ("POST", "/api/v1/w/{ws}/backfills/{backfill}:cancel"),
+    "cancel_compute_query": ("POST", "/api/v1/w/{ws}/computes/{compute}/sessions/{session}/queries/{query}:cancel"),
     "cancel_operation": ("POST", "/api/v1/w/{ws}/operations/{op}:cancel"),
     "cancel_org_operation": ("POST", "/api/v1/org/operations/{op}:cancel"),
     "cancel_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments/{deployment}:cancel"),
@@ -6079,6 +6155,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "create_result_share": ("POST", "/api/v1/w/{ws}/result-shares"),
     "create_saved_query": ("POST", "/api/v1/w/{ws}/saved-queries"),
     "create_schema": ("POST", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
+    "create_secret": ("POST", "/api/v1/w/{ws}/secrets"),
     "create_service_principal": ("POST", "/api/v1/org/service-principals"),
     "create_service_token": ("POST", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "create_statement_token": ("POST", "/api/v1/w/{ws}/computes/{compute}/statement-tokens"),
@@ -6273,6 +6350,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_compute_events": ("GET", "/api/v1/w/{ws}/computes/{compute}/events"),
     "list_compute_policies": ("GET", "/api/v1/w/{ws}/compute-policies"),
     "list_compute_policy_compliance": ("GET", "/api/v1/w/{ws}/compute-policies/compliance"),
+    "list_compute_queries": ("GET", "/api/v1/w/{ws}/computes/{compute}/queries"),
     "list_compute_report_tokens": ("GET", "/api/v1/w/{ws}/computes/{compute}/report-tokens"),
     "list_compute_sessions": ("GET", "/api/v1/w/{ws}/computes/{compute}/sessions"),
     "list_compute_sizes": ("GET", "/api/v1/w/{ws}/compute-sizes"),
@@ -6322,6 +6400,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "list_saved_queries": ("GET", "/api/v1/w/{ws}/saved-queries"),
     "list_saved_query_versions": ("GET", "/api/v1/w/{ws}/saved-queries/{saved_query}/versions"),
     "list_schemas": ("GET", "/api/v1/w/{ws}/catalogs/{cat}/schemas"),
+    "list_secrets": ("GET", "/api/v1/w/{ws}/secrets"),
     "list_service_principals": ("GET", "/api/v1/org/service-principals"),
     "list_service_tokens": ("GET", "/api/v1/org/service-principals/{service_principal}/tokens"),
     "list_shared": ("GET", "/api/v1/w/{ws}/shared"),
@@ -6347,6 +6426,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "patch_catalog": ("PATCH", "/api/v1/w/{ws}/catalogs/{cat}"),
     "patch_object": ("PATCH", "/api/v1/w/{ws}/objects/{id}"),
     "patch_schema": ("PATCH", "/api/v1/w/{ws}/schemas/{sch}"),
+    "patch_secret": ("PATCH", "/api/v1/w/{ws}/secrets/{id}"),
     "pause_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:pause"),
     "pause_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:pause"),
     "plan_project_deployment": ("POST", "/api/v1/w/{ws}/projects/{project}/targets/{target}/deployments:plan"),
@@ -6396,6 +6476,7 @@ OPERATIONS: dict[str, tuple[str, str]] = {
     "revoke_compute_report_token": ("DELETE", "/api/v1/w/{ws}/computes/{compute}/report-tokens/{token}"),
     "revoke_my_sessions": ("POST", "/api/v1/me/sessions:revoke-all"),
     "revoke_person_sessions": ("POST", "/api/v1/org/people/{person}/sessions:revoke-all"),
+    "rotate_secret": ("POST", "/api/v1/w/{ws}/secrets/{id}:rotate"),
     "run_dashboard": ("POST", "/api/v1/w/{ws}/dashboards/{dashboard}:run"),
     "run_job": ("POST", "/api/v1/w/{ws}/jobs/{job}:run"),
     "run_pipeline": ("POST", "/api/v1/w/{ws}/pipelines/{pipeline}:run"),

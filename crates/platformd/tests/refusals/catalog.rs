@@ -33,6 +33,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("create_external_location", [400, 400, 404, 201]),
     ("create_result_share", [404, 404, 404, 404]),
     ("create_schema", [404, 403, 404, 201]),
+    ("create_secret", [404, 404, 404, 503]),
     ("create_storage_credential", [403, 403, 404, 201]),
     ("create_volume", [404, 404, 404, 201]),
     ("delete_connection", [404, 404, 404, 404]),
@@ -77,6 +78,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("list_objects", [404, 404, 404, 200]),
     ("list_result_shares", [404, 404, 404, 404]),
     ("list_schemas", [404, 200, 404, 200]),
+    ("list_secrets", [200, 200, 404, 200]),
     ("list_storage_credentials", [200, 200, 404, 200]),
     ("list_table_commits", [404, 404, 404, 200]),
     ("load_table", [404, 404, 404, 404]),
@@ -87,6 +89,7 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("patch_catalog", [404, 403, 404, 412]),
     ("patch_object", [404, 404, 404, 412]),
     ("patch_schema", [404, 404, 404, 412]),
+    ("patch_secret", [404, 404, 404, 412]),
     ("purge_catalog", [404, 404, 404, 202]),
     ("purge_object", [404, 404, 404, 202]),
     ("purge_schema", [404, 404, 404, 202]),
@@ -94,6 +97,8 @@ const ANSWERS: &[(&str, [u16; 4])] = &[
     ("read_result_share", [404, 404, 404, 404]),
     ("rename_object", [404, 404, 404, 412]),
     ("restore_file", [404, 404, 404, 404]),
+    // This install has no root key, so no secret gets a value here.
+    ("rotate_secret", [404, 404, 404, 503]),
     ("search_names", [200, 200, 404, 200]),
     ("set_table_maintenance", [404, 404, 404, 412]),
     ("set_workspace_maintenance", [403, 403, 404, 412]),
@@ -116,6 +121,7 @@ const EMPTY: &[(&str, &[usize])] = &[
     ("list_catalogs", &[0]),
     ("list_dropped", &[0, 1]),
     ("list_schemas", &[1]),
+    ("list_secrets", &[0, 1]),
     ("search_names", &[0, 1]),
 ];
 
@@ -153,7 +159,7 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
         ))
         .await?;
     // The secret `create_connection` names.
-    w.plant(&format!(
+    let secret = w.plant(&format!(
         "WITH made AS (INSERT INTO objects (org_id, workspace_id, id, schema_id, kind, ns_class, name, name_key, \
                                             owner_id, created_by) \
                        VALUES ($1, $2, gen_random_uuid(), '{sch}', 'secret', 'secret', 'pg', 'pg', $3, $3) \
@@ -162,6 +168,8 @@ pub(crate) async fn fill(w: &mut World, boss: &str) -> TestResult {
          SELECT $1, $2, id, 'generic', 1, $3 FROM made RETURNING object_id"
     ))
     .await?;
+    w.name("rotate_secret.id", secret);
+    w.name("patch_secret.id", secret);
     // The storage credential `create_external_location` names; the paths name one that is not there.
     let lake = w
         .plant(
@@ -229,6 +237,11 @@ fn body(w: &World, operation: &str) -> Option<Value> {
     Some(match operation {
         "patch_object" | "patch_catalog" | "patch_schema" => json!({"comment": "changed"}),
         "create_catalog" | "create_schema" | "create_volume" => json!({"name": "walked"}),
+        "create_secret" => {
+            json!({"schema_id": w.named["sch"], "name": "walked", "value": "x"})
+        }
+        "rotate_secret" => json!({"value": "x"}),
+        "patch_secret" => json!({"comment": "changed"}),
         "rename_object" => json!({"name": "walked"}),
         "set_table_maintenance" | "set_workspace_maintenance" => {
             json!({"snapshot_expiry": {"keep_days": 30}})

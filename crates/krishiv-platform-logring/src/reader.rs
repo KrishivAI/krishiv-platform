@@ -9,7 +9,7 @@
 //! from the place. **A place below the oldest segment's first byte means lines not shipped were overwritten**:
 //! the gap is a subtraction of the totals ([`Batch::lost_bytes`], [`Batch::lost_lines`]) and the read starts at
 //! that segment's first line, a whole one. The drop counters and end mark come from the live segment's **second**
-//! header read only.
+//! header read only; [`Batch::drops_before`] has the counters of the first one.
 
 use std::fs::File;
 use std::io;
@@ -47,6 +47,9 @@ pub struct Batch {
     pub generation: Option<u64>,
     /// The live segment's drop counters from its second header read, when it was read and the header held.
     pub drops: Option<DropCounters>,
+    /// The same counters from its first header read, before any of `data` was read: what they count was dropped in front
+    /// of the end of `data`, unless `data` is as long as was asked.
+    pub drops_before: Option<DropCounters>,
     /// The live segment's end mark, from the same header.
     pub end: Option<End>,
 }
@@ -189,6 +192,7 @@ fn pass(
     out.lost_lines = 0;
     out.generation = None;
     out.drops = None;
+    out.drops_before = None;
     out.end = None;
 
     let mut segs: Vec<(usize, Header)> = Vec::with_capacity(2);
@@ -242,6 +246,7 @@ fn pass(
                 if is_live {
                     out.generation = Some(h.generation);
                     out.drops = Some(h.drops);
+                    out.drops_before = Some(first.drops);
                     out.end = h.end;
                 }
             }
