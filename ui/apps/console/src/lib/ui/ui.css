@@ -1386,16 +1386,7 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
   background: var(--info-bg);
   border-color: transparent;
 }
-.k-badge--live::before {
-  animation: k-pulse 1.6s ease-in-out infinite;
-}
-@keyframes k-pulse {
-  50% {
-    opacity: 0.25;
-  }
-}
 @media (prefers-reduced-motion: reduce) {
-  .k-badge--live::before,
   .k-spin,
   .k-skel {
     animation: none !important;
@@ -1676,15 +1667,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
 .k-grid td.num {
   font: var(--t-data);
 }
-.k-grid td.rn,
-.k-grid th.rn {
-  width: 1%;
-  color: var(--muted);
-  text-align: right;
-  font: 400 12px/20px var(--font-mono);
-  padding: 0 8px;
-  background: var(--bg-subtle);
-}
 .k-grid td .nul {
   color: var(--null);
   font-style: italic;
@@ -1746,9 +1728,8 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     justify-content: space-between;
     text-align: right;
   }
-  /* A row with nothing to do has no Actions line: `.p-actions` stays in the cell with no button in it. */
-  .k-grid--cards td:empty,
-  .k-grid--cards td:has(> .p-actions):not(:has(> .p-actions > *)) {
+  /* A row with nothing to do has no Actions line. */
+  .k-grid--cards td:empty {
     display: none;
   }
   .k-grid--cards td::before {
@@ -1769,9 +1750,6 @@ form:has(> .k-save-bar) :is(input, select, textarea, button) {
     max-width: none;
     white-space: normal;
     overflow-wrap: anywhere;
-  }
-  .k-grid--cards td.rn {
-    display: none;
   }
 }
 /* A list as a table: the row's "…" menu is its last cell, `td.acts`. On a phone each row is two lines: the name
@@ -2913,6 +2891,7 @@ progress.k-heat::-webkit-progress-value {
   line-height: 1.25;
 }
 
+/* A key-value list: the compute and person pages. */
 .kv {
   display: grid;
   grid-template-columns: auto 1fr;

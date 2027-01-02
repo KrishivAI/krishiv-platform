@@ -77,6 +77,7 @@ pub mod sandbox_loop;
 mod sandbox_seams;
 pub mod sandbox_wall;
 mod sandboxes_mount;
+pub mod secret_vault;
 mod seed_sealer;
 pub mod serve;
 mod session_grants;
@@ -97,6 +98,7 @@ mod view_lineage;
 pub mod volume_access;
 pub mod volume_files;
 pub mod webhook_routes;
+pub mod webhook_secrets;
 pub mod webhook_sender;
 
 pub use cli::run;
@@ -142,7 +144,6 @@ pub fn entries() -> Vec<&'static krishiv_platform_api::RouteEntry> {
     entries.extend(krishiv_platform_catalog::connections::routes::entries());
     entries.extend(krishiv_platform_catalog::storage::entries());
     entries.extend(krishiv_platform_catalog::proposals::routes::entries());
-    entries.extend(krishiv_platform_catalog::api::secrets::entries());
     entries.extend(krishiv_platform_records::queries::query_entries());
     entries.extend(krishiv_platform_records::lineage_graph::lineage_entries());
     entries.extend(krishiv_platform_cost::entries());

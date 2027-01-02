@@ -33,10 +33,10 @@
     openSession,
     readRelayNotebook,
     readSession,
-    releasePresence,
     requestTicket,
     saveRelayNotebook,
     switchCompute,
+    BEING_EDITED,
     CELL_RUNNING,
     clearOutputs,
     downloadWithMyOutputs,
@@ -125,7 +125,10 @@
   let renewTimer: ReturnType<typeof setInterval> | undefined;
   let gone = false;
 
-  const editable = $derived(right === "edit" && nb !== undefined && nb.readOnly === undefined && !stoppedSaving());
+  // Not while a read is on its way: what is typed then is in no notebook that gets saved.
+  const editable = $derived(
+    !loading && right === "edit" && nb !== undefined && nb.readOnly === undefined && !stoppedSaving(),
+  );
   function stoppedSaving(): boolean {
     return saveState.kind === "taken-over" || saveState.kind === "changed";
   }
@@ -365,7 +368,7 @@
       }
       const token = saver?.token ?? meta.version_token;
       if (token === undefined) return; // no head to restore over: `editable` hid the button
-      await restoreVersion(ws, meta.volume, meta.path, v.version, token);
+      await restoreVersion(ws, meta.volume_id, meta.path, v.version, token);
       viewing = undefined;
       versionsOpen = false;
       await reload();
@@ -414,22 +417,44 @@
     return a.ticket.ticket;
   }
 
+  async function write(text: string, token: string): Promise<string> {
+    const put = (): Promise<string> => saveRelayNotebook(file, ticket, text, token);
+    return put().catch(async (e: unknown) => {
+      if (!isNamed(e, BEING_EDITED)) throw e;
+      // The hold was released, by another client of this person. Once: refused again, or the ticket refused because
+      // someone else edits, and the page turns read-only. What they saved meanwhile is kept either way: the write
+      // names the version it read.
+      ticket = await ticketOf("edit");
+      return put();
+    });
+  }
+
   async function open(): Promise<void> {
     loading = true;
     openError = undefined;
     holder = undefined;
+    // A renewal of the read before would take editing again, also when this one fails.
+    clearInterval(renewTimer);
     try {
-      let r: TicketRight = "edit";
-      try {
-        ticket = await ticketOf("edit");
-      } catch (e) {
-        holder = holderOf(e);
-        // Someone else edits, or the person may only read: the page opens read-only.
-        if (holder === undefined && !(e instanceof ApiError && e.status === 403)) throw e;
-        r = "read";
-        ticket = await ticketOf("read");
+      // Read first, edit asked for after: a notebook that does not open is then never held against other people.
+      ticket = await ticketOf("read");
+      let doc = await readRelayNotebook(file, ticket);
+      // Left meanwhile: editing is not asked for.
+      if (gone) return;
+      // Nothing can be saved, so the page does not hold editing against other people.
+      let r: TicketRight = "read";
+      if (!doc.saving_unavailable) {
+        try {
+          ticket = await ticketOf("edit");
+          r = "edit";
+        } catch (e) {
+          holder = holderOf(e);
+          // Someone else edits, or the person may only read: the page stays read-only.
+          if (holder === undefined && !(e instanceof ApiError && e.status === 403)) throw e;
+        }
+        // Another editor may have saved and left since the first read: what is edited is read while editing is held.
+        if (r === "edit" && !gone) doc = await readRelayNotebook(file, ticket);
       }
-      const doc = await readRelayNotebook(file, ticket);
       if (gone) return;
       right = r;
       meta = doc;
@@ -446,8 +471,9 @@
         storedOutputs: doc.stored_outputs,
         readOnly: r === "read" || doc.read_only === true,
       });
+      if (doc.saving_unavailable) nb.readOnly ??= "no-saving";
       // The relay refuses saves of a format newer than it writes, also where the page could read it.
-      if (doc.read_only) nb.readOnly ??= "newer-format";
+      if (doc.read_only && !doc.saving_unavailable) nb.readOnly ??= "newer-format";
       loadIds = nb.idsAssigned ? nb.cells.map((c) => c.id) : undefined;
       stored = undefined;
       storedError = false;
@@ -460,7 +486,7 @@
         r === "edit" && nb.readOnly === undefined && doc.version_token !== undefined
           ? new NotebookSaver({
               write: async (text, token) => {
-                const t = await saveRelayNotebook(file, ticket, text, token);
+                const t = await write(text, token);
                 storedSaved = true;
                 return t;
               },
@@ -751,11 +777,9 @@
     const s = saver;
     // What the one before typed is not written in the next person's name.
     if (leavesSession(null)) return s?.dispose();
-    const editing = right === "edit";
-    void (s ? s.flush() : Promise.resolve()).finally(() => {
-      s?.dispose();
-      if (editing) void releasePresence(ws, file);
-    });
+    // Editing is not given back: the person's tabs and devices share the one hold, and a release from here would end
+    // the save of another of them. Nothing renews it from now on, so it lapses.
+    void (s ? s.flush() : Promise.resolve()).finally(() => s?.dispose());
   }
   onDestroy(() => leave());
 
@@ -783,6 +807,7 @@
     if (!nb) return undefined;
     if (nb.readOnly === "too-large") return m.readOnlyLarge();
     if (nb.readOnly === "newer-format") return m.readOnlyNewer();
+    if (nb.readOnly === "no-saving") return m.readOnlyNoSaving();
     if (nb.readOnly === "not-notebook") return m.readOnlyNotNotebook();
     if (saveState.kind === "taken-over")
       return saveState.holder ? m.takenOver({ name: saveState.holder.name }) : m.takenOverNoName();
@@ -823,7 +848,9 @@
           {:else if saveState.kind === "dirty"}
             {m.notSavedYet()}
           {:else if saveState.kind === "retrying"}
-            {m.retrying()}
+            {saveState.error instanceof ApiError && saveState.error.code === "quota_exceeded"
+              ? saveState.error.message
+              : m.retrying()}
           {/if}
         </span>
       {/if}
@@ -869,7 +896,7 @@
       <Versions
         bind:this={versionsPanel}
         {ws}
-        vol={meta.volume}
+        vol={meta.volume_id}
         path={meta.path}
         onOpen={(v) => void openVersion(v)}
         onClose={() => {

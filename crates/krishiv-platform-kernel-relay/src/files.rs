@@ -24,6 +24,11 @@ pub trait NotebookFiles: Send + Sync {
         limit: usize,
     ) -> FilesFuture<'a, OpenedFile>;
 
+    /// Whether [`NotebookFiles::save`] can save anything. Where it cannot, every notebook is read-only.
+    fn saves(&self) -> bool {
+        true
+    }
+
     /// Saves the notebook if its current version still has the token `base` and the ticket's generation is still the
     /// person's hold, both decided where the version is written. Answers the new version's token.
     fn save<'a>(
@@ -119,6 +124,9 @@ pub enum FilesError {
     /// Somebody else, or the same person in another window, holds the notebook now.
     #[error("the notebook is being edited elsewhere")]
     BeingEdited,
+    /// The save would take the schema past its storage quota.
+    #[error("the storage quota is full")]
+    OverQuota,
     /// Larger than the limit of the read.
     #[error("the notebook has {bytes} bytes")]
     TooLarge {

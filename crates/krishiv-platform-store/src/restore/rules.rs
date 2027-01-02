@@ -41,6 +41,9 @@ pub struct TableRule {
     pub(super) on_restore: &'static [&'static str],
     /// The statements of the release.
     pub(super) on_release: &'static [&'static str],
+    /// The other tables that the statements read or change. Row security hides the rows of any table that is not named
+    /// here or by a rule with statements of its own.
+    pub(super) also: &'static [&'static str],
 }
 
 const fn table(table: &'static str, rule: Rule) -> TableRule {
@@ -49,6 +52,7 @@ const fn table(table: &'static str, rule: Rule) -> TableRule {
         rule,
         on_restore: &[],
         on_release: &[],
+        also: &[],
     }
 }
 
@@ -60,6 +64,11 @@ impl TableRule {
 
     const fn release(mut self, statements: &'static [&'static str]) -> Self {
         self.on_release = statements;
+        self
+    }
+
+    const fn also(mut self, tables: &'static [&'static str]) -> Self {
+        self.also = tables;
         self
     }
 }
@@ -516,7 +525,12 @@ pub const RULES: &[TableRule] = &[
     table("saved_queries", Rule::Keep),
     table("schema_byte_deltas", Rule::Keep),
     table("schema_compat", Rule::Keep),
-    table("secret_versions", Rule::Keep),
+    // The versions in use stay. The password that a rotation tried goes: no task is left that keeps or deletes it.
+    table("secret_versions", Rule::Delete).restore(&[
+        "DELETE FROM secret_versions v USING secrets s \
+         WHERE s.org_id = v.org_id AND s.workspace_id = v.workspace_id AND s.object_id = v.secret_id \
+         AND v.version > s.current_version",
+    ]).also(&["secrets"]),
     table("secrets", Rule::Keep),
     // As the sessions they signed are gone, they only sign new ones.
     table("signing_keys", Rule::Keep),

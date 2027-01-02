@@ -1,0 +1,1 @@
+- Fixed: after a pipeline was deleted in the console, the dialog stayed open and said "Something went wrong" although the pipeline was gone.

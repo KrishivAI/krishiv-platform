@@ -8,10 +8,10 @@ import { pageGates } from "./page-gates";
 
 pageGates([
   // With a mail server set up: the 404 that says there is none is a line in the browser's console.
-  { path: "/w/acme/settings", ready: "Settings", controls: 25, overrides: mailSet() },
+  { path: "/w/acme/settings", ready: "Settings", controls: 27, overrides: mailSet() },
   { path: "/w/acme/settings/general", ready: "General settings", controls: 23 },
   // Not found until its routes are served (`secrets-unserved.spec.ts`).
-  ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 18 }] : []),
+  ...(SECRETS_SERVED ? [{ path: "/w/acme/settings/secrets", ready: "Secrets", controls: 16 }] : []),
   { path: "/w/acme/settings/tags", ready: "Tags", controls: 18 },
   { path: "/w/acme/settings/tags/tag_level", ready: "sensitivity", longReady: "sensitivity", controls: 20 },
   { path: "/w/acme/settings/webhooks", ready: "Webhooks", controls: 16 },

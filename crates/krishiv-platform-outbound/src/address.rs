@@ -198,6 +198,15 @@ fn host_name(text: &str) -> Option<String> {
 }
 
 impl Egress {
+    /// Whether the admin named `host` in [`Egress::allow_private_hosts`]; the case and a last dot do not count.
+    #[must_use]
+    pub fn names(&self, host: &str) -> bool {
+        let host = host.strip_suffix('.').unwrap_or(host);
+        self.allow_private_hosts
+            .iter()
+            .any(|named| named.eq_ignore_ascii_case(host))
+    }
+
     /// The policy from [`EGRESS_CELL_RANGES`] and [`EGRESS_PRIVATE_HOSTS`] as `var` reads them; an unset or empty
     /// variable is an empty list.
     ///

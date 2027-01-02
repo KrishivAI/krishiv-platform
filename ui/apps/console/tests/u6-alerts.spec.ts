@@ -13,7 +13,7 @@ pageGates([
     controls: ACCESS_REQUESTS_SERVED ? 14 : 13,
     overrides: MONITORING_OVERRIDES,
   },
-  { path: "/w/acme/alerts", ready: "Activity", controls: ACCESS_REQUESTS_SERVED ? 22 : 21, overrides: alertPages() },
+  { path: "/w/acme/alerts", ready: "Activity", controls: ACCESS_REQUESTS_SERVED ? 25 : 24, overrides: alertPages() },
   {
     path: "/w/acme/alerts/new",
     ready: "New alert",

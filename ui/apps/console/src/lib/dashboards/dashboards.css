@@ -89,12 +89,6 @@
   min-width: 0;
   max-width: 24ch;
 }
-.db-mine {
-  min-height: 44px;
-}
-.db-mine input {
-  margin: 0;
-}
 
 /* ---------- The grid ---------- */
 .db-grid {
