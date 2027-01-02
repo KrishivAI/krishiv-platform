@@ -66,10 +66,11 @@ use krishiv_platform_records::serve::{InProcess, IngestService};
 use krishiv_platform_records::write::Member;
 
 use crate::access_check::SessionAccess;
-use crate::compute_internal::{ICEBERG_ROOT, METRIC_VIEWS_ROOT, router_over};
+use crate::compute_internal::{FOREIGN_ROOT, ICEBERG_ROOT, METRIC_VIEWS_ROOT, router_over};
 use crate::managed::{ManagedCommits, StorageRoot};
 use crate::mounts::iceberg_state;
 
+mod foreign_reads;
 mod history;
 mod job_loops;
 mod load_route;
@@ -345,8 +346,9 @@ async fn start(
         ),
     ];
     for (key, value) in tls.into_iter().chain(trust).chain(settings) {
-        // The key of an object store is the server's own: it is given in the environment.
-        if key.starts_with("AWS_") {
+        // The key of an object store is the server's own: it is given in the environment, as is the authority that a
+        // test's database has.
+        if key.starts_with("AWS_") || key == "SSL_CERT_FILE" {
             command.env(key, value);
             continue;
         }
@@ -482,6 +484,8 @@ struct Lab {
     server: Server,
     /// The catalog settings the member was started with.
     settings: Vec<(String, String)>,
+    /// What the listener has for the foreign catalog `crm`, when the lab has it.
+    foreign: Option<foreign_reads::Foreign>,
     base: Folder,
     db: krishiv_platform_testkit::TestDb,
 }
@@ -498,6 +502,17 @@ impl Lab {
         catalogs: &[&str],
         samples: bool,
         metric_views: bool,
+    ) -> Result<Self, Box<dyn Error>> {
+        Self::assembled(catalogs, samples, metric_views, false).await
+    }
+
+    /// [`Self::started`], its member told of the foreign catalog `crm` when `foreign`: that needs an engine of 0.4.0
+    /// too. The catalog's rows are the test's to make.
+    async fn assembled(
+        catalogs: &[&str],
+        samples: bool,
+        metric_views: bool,
+        foreign: bool,
     ) -> Result<Self, Box<dyn Error>> {
         let db = krishiv_platform_testkit::TestDb::new().await?;
         let (org, ws, asha, member) = (
@@ -542,7 +557,20 @@ impl Lab {
         let commits = ManagedCommits::in_folder(&root)?;
         let writes = Arc::new(commits.writes());
         let knobs = writes::Knobs::default();
-        let state = iceberg_state(db.store.clone(), Arc::new(knobs.over(commits)));
+        let commits = Arc::new(knobs.over(commits));
+        let foreign = if foreign {
+            let folder = base.0.join("root-key");
+            std::fs::create_dir(&folder)?;
+            std::fs::set_permissions(&folder, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
+            Some(foreign_reads::Foreign::new(
+                &db.store,
+                commits.clone(),
+                &folder,
+            )?)
+        } else {
+            None
+        };
+        let state = iceberg_state(db.store.clone(), commits);
         if samples {
             bundle(&bundle_dir)?;
             let data = DirBundle::open(&bundle_dir, writes)?;
@@ -582,7 +610,7 @@ impl Lab {
             keys,
             FrameConfig::default(),
             None,
-            None,
+            foreign.as_ref().map(|foreign| foreign.reads.clone()),
         )?;
         let address = listen(router.clone(), &refusals, &knobs).await?;
 
@@ -599,10 +627,19 @@ impl Lab {
         let names: Vec<String> = catalogs.iter().map(|&c| c.to_owned()).collect();
         let metric_views_url =
             metric_views.then(|| format!("http://{address}{METRIC_VIEWS_ROOT}/{ws}"));
+        // The test's database is on a loopback address, which a member reaches only when it is named.
+        let (foreign_names, networks) = if foreign.is_some() {
+            (
+                vec!["crm".to_owned()],
+                vec!["127.0.0.1/32".to_owned(), "::1/128".to_owned()],
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let made = catalog_settings(&CatalogInputs {
-            foreign_root: "http://127.0.0.1:1/internal/compute/v1/foreign/",
-            foreign: &[],
-            networks: &[],
+            foreign_root: &format!("http://{address}{FOREIGN_ROOT}/"),
+            foreign: &foreign_names,
+            networks: &networks,
             iceberg_root: &format!("http://{address}{ICEBERG_ROOT}/"),
             workspace_name: "w",
             catalogs: &names,
@@ -623,6 +660,10 @@ impl Lab {
         tx.rollback().await?;
         let mut settings = made.settings.clone();
         settings.push(("krishiv.compute.id".to_owned(), compute.to_string()));
+        if foreign.is_some() {
+            let authority = std::env::var("KRISHIV_PLATFORM_TEST_FOREIGN_CA")?;
+            settings.push(("SSL_CERT_FILE".to_owned(), authority));
+        }
         let server = start(&authority, &engine_dir, settings, &token).await?;
         Ok(Self {
             org,
@@ -645,6 +686,7 @@ impl Lab {
             authority,
             server,
             settings: made.settings,
+            foreign,
             base,
             db,
         })
