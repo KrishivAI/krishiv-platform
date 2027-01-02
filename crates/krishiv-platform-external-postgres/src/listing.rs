@@ -17,9 +17,9 @@ use crate::reason::Reason;
 
 /// Most tables read from one schema.
 pub const TABLES_PER_SCHEMA: usize = 10_000;
-/// Most bytes one listing may hold, names, comments and a fixed charge for each row: what `platformd`'s cache holds in
-/// all.
-pub const MAX_BYTES: usize = 64 * 1024 * 1024;
+/// Most bytes one listing may hold, names, comments and a fixed charge for each row: what `platformd` keeps of one
+/// catalog.
+pub const MAX_BYTES: usize = 16 * 1024 * 1024;
 /// What a row costs besides its text, so that rows of empty values fill a listing too.
 const ROW_BYTES: usize = 64;
 /// Rows of one `FETCH`, so that a long listing is left as soon as it is full.
@@ -160,17 +160,14 @@ impl Assembler {
     fn column(&mut self, row: &[Option<&str>]) -> Result<bool, Reason> {
         let schema = required(row, 0)?;
         let name = required(row, 1)?;
-        // A schema created between the two statements is not listed.
-        let Some(at) = self.schemas.iter().position(|s| s.name == schema) else {
-            return Ok(true);
-        };
-        let same = self.last == Some(at)
-            && self.schemas[at]
-                .tables
-                .last()
-                .is_some_and(|table| table.name == name);
+        let at = self.schemas.iter().position(|s| s.name == schema);
+        let same = at.is_some_and(|at| {
+            let last = self.schemas[at].tables.last();
+            self.last == Some(at) && last.is_some_and(|table| table.name == name)
+        });
+        // Every row read counts, listed or not.
         if !self.take(row) {
-            if same {
+            if let Some(at) = at.filter(|_| same) {
                 self.schemas[at].tables.pop();
                 self.last = None;
             }
@@ -181,6 +178,10 @@ impl Assembler {
             }
             return Ok(false);
         }
+        // A schema created between the two statements is not listed.
+        let Some(at) = at else {
+            return Ok(true);
+        };
         if !same {
             self.finish_key();
             let table = Table {
@@ -399,6 +400,17 @@ mod tests {
         assert_eq!(tables[0].estimated_rows, None);
         assert!(!tables[0].columns[0].nullable);
         assert!(tables[1].primary_key.is_empty());
+    }
+
+    #[test]
+    fn rows_of_a_schema_that_is_not_listed_fill_the_listing() {
+        let row = column("between", "t", "x", None, None);
+        let bytes = ROW_BYTES + row.iter().flatten().map(|v| v.len()).sum::<usize>();
+        let mut assembler = with_schemas(ROW_BYTES + 2 + 2 * bytes, &["a"]);
+        let taken = [(); 3].map(|()| assembler.column(&row));
+        assert_eq!(taken, [Ok(true), Ok(true), Ok(false)]);
+        let schemas = assembler.finish();
+        assert_eq!((schemas.len(), schemas[0].tables.len()), (1, 0));
     }
 
     #[test]

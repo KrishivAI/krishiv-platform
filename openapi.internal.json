@@ -540,6 +540,13 @@
           "instance": {
             "description": "The instance that has the task.",
             "type": "string"
+          },
+          "receipt": {
+            "description": "The `receipt` that came with the password. A test cannot pass without it; a failure needs none.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -574,6 +581,16 @@
             "minimum": 0,
             "type": "integer"
           },
+          "receipt": {
+            "description": "What the report of a test that passed, or of a listing with schemas, has to repeat: it shows that the task was\ndone with this answer.",
+            "type": "string"
+          },
+          "statement_timeout_seconds": {
+            "description": "The most seconds that one statement may take.",
+            "format": "int64",
+            "minimum": 0,
+            "type": "integer"
+          },
           "tls": {
             "description": "How the server's certificate is checked: `verify-full` or `verify-ca`.",
             "type": "string"
@@ -590,7 +607,9 @@
           "user",
           "password",
           "tls",
-          "expires_in_seconds"
+          "statement_timeout_seconds",
+          "expires_in_seconds",
+          "receipt"
         ],
         "type": "object"
       },
@@ -604,12 +623,12 @@
             "type": "integer"
           },
           "kind": {
-            "description": "What to do: `test`.",
+            "description": "What to do: `test` or `listing`.",
             "type": "string"
           },
           "task": {
             "$ref": "#/components/schemas/OperationId",
-            "description": "The task: the id of its operation."
+            "description": "The task: for a test, the id of its operation. A listing has no operation."
           }
         },
         "required": [
@@ -704,6 +723,177 @@
         },
         "required": [
           "name"
+        ],
+        "type": "object"
+      },
+      "ListedColumn": {
+        "additionalProperties": false,
+        "description": "One column.",
+        "properties": {
+          "comment": {
+            "description": "The owner's comment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "data_type": {
+            "description": "The type, as the database writes it.",
+            "type": "string"
+          },
+          "name": {
+            "description": "The name in the database.",
+            "type": "string"
+          },
+          "nullable": {
+            "description": "Whether it may hold null.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "data_type",
+          "nullable"
+        ],
+        "type": "object"
+      },
+      "ListedKind": {
+        "description": "What a relation of the database is.",
+        "enum": [
+          "table",
+          "partitioned",
+          "view",
+          "materialized_view",
+          "foreign"
+        ],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "ListedSchema": {
+        "additionalProperties": false,
+        "description": "One schema.",
+        "properties": {
+          "comment": {
+            "description": "The owner's comment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "description": "The name in the database.",
+            "type": "string"
+          },
+          "tables": {
+            "description": "Its tables and views.",
+            "items": {
+              "$ref": "#/components/schemas/ListedTable"
+            },
+            "type": "array"
+          },
+          "truncated": {
+            "description": "Whether tables of it were left out.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "tables"
+        ],
+        "type": "object"
+      },
+      "ListedTable": {
+        "additionalProperties": false,
+        "description": "One table or view.",
+        "properties": {
+          "columns": {
+            "description": "The columns that the connection's user may read, in the table's order.",
+            "items": {
+              "$ref": "#/components/schemas/ListedColumn"
+            },
+            "type": "array"
+          },
+          "comment": {
+            "description": "The owner's comment.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "estimated_rows": {
+            "description": "The planner's estimate; left out for a table that was never analyzed.",
+            "format": "int64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/ListedKind",
+            "description": "What it is."
+          },
+          "name": {
+            "description": "The name in the database.",
+            "type": "string"
+          },
+          "primary_key": {
+            "description": "The names of the key's columns, in the key's order.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "columns"
+        ],
+        "type": "object"
+      },
+      "ListingReport": {
+        "additionalProperties": false,
+        "description": "What an instance of the data plane read for a listing, or why it could not.",
+        "properties": {
+          "instance": {
+            "description": "The instance that claimed the listing.",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why there are none: one of the words the platform knows.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "receipt": {
+            "description": "The `receipt` that came with the password. A listing cannot have schemas without it; a failure needs none.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schemas": {
+            "description": "The schemas. Exactly one of this and `reason` is there.",
+            "items": {
+              "$ref": "#/components/schemas/ListedSchema"
+            },
+            "type": [
+              "array",
+              "null"
+            ]
+          },
+          "sqlstate": {
+            "description": "The SQLSTATE of the server's refusal, when there was one.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "instance"
         ],
         "type": "object"
       },
@@ -1912,7 +2102,7 @@
                 }
               }
             },
-            "description": "The test passed, but its secret was never given out.",
+            "description": "The test passed, but the report does not have the receipt that came with its secret.",
             "headers": {
               "X-Request-Id": {
                 "description": "The request's support id.",
@@ -1949,6 +2139,109 @@
             "program:krishiv-dataplane:external"
           ],
           "object": "checked by the handler: a task that the instance in the body has claimed"
+        }
+      }
+    },
+    "/internal/v1/external/tasks/{op}:listing": {
+      "post": {
+        "operationId": "finish_external_listing",
+        "parameters": [
+          {
+            "description": "The id, not a name.",
+            "in": "path",
+            "name": "op",
+            "required": true,
+            "schema": {
+              "pattern": "^op_[0-7][0-9a-hjkmnp-tv-z]{25}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ListingReport"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "The listing has ended.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The body has not exactly one of `schemas` and `reason`, or it has an unknown reason.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The instance has no such listing.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The listing has schemas, but the report does not have the receipt that came with its secret.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Ends a claimed listing with the schemas, tables and columns that the connection's user may read, or with the reason why there are none. They are kept in memory only.",
+        "x-krishiv-callers": {
+          "kinds": [
+            "program:krishiv-dataplane:external"
+          ],
+          "object": "checked by the handler: a listing that the instance in the body has claimed"
         }
       }
     },

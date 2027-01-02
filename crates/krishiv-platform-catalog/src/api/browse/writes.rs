@@ -18,7 +18,7 @@ use krishiv_platform_store::TenantTx;
 use krishiv_platform_store::outbox::{self, NewEvent};
 use krishiv_platform_store::records::audit::{Object, RecordTable};
 use krishiv_platform_types::log::Cause;
-use krishiv_platform_types::{ApiError, ErrorCode};
+use krishiv_platform_types::{ApiError, ErrorCode, PlatformId};
 use serde_json::Value;
 use uuid::Uuid;
 
@@ -27,10 +27,14 @@ use super::super::wire::{
     CatalogCreate, DropAnswer, ObjectPatch, RenameRequest, SchemaCreate, SecurableKind,
     VolumeCreate,
 };
-use super::{BrowseRoutes, LOCK_WAIT, Level, MAX_COMMENT, Rights, Row, Stop, internal, refused};
+use super::{
+    BrowseRoutes, Denial, LOCK_WAIT, Level, MAX_COMMENT, Rights, Row, Stop, foreign, internal,
+    refused,
+};
 use crate::iceberg::error::IcebergError;
 use crate::iceberg::store::{
-    COMMENT_PROPERTY, Writer, catalog_by_id, create_managed_catalog, create_schema, find_schema,
+    COMMENT_PROPERTY, Writer, catalog_by_id, create_foreign_catalog, create_managed_catalog,
+    create_schema, find_schema,
 };
 use crate::trash::{OPEN_EDITION_PERIOD, TrashError};
 use crate::volumes::create::{CreateVolumeError, create_volume};
@@ -147,7 +151,7 @@ impl BrowseRoutes {
             )
             .into());
         }
-        if !rights.admin() && !rights.may_drop(&row.path()?) {
+        if !rights.admin() && !rights.may_drop(&row.path()?, row.c_kind == "foreign") {
             return Err(Stop::denied(
                 rights.as_ref(),
                 kind,
@@ -215,7 +219,7 @@ impl BrowseRoutes {
         stored(tx, write, StatusCode::OK, &answer).await
     }
 
-    /// `POST /catalogs`: a managed catalog of the workspace, owned by the caller.
+    /// `POST /catalogs`: a managed or a foreign catalog of the workspace, owned by the caller.
     pub(super) async fn create_catalog(
         &self,
         write: &Write<'_>,
@@ -225,26 +229,41 @@ impl BrowseRoutes {
         if let Some(text) = &body.comment {
             checked(text)?;
         }
+        let foreign = foreign::wanted(body.kind, body.connection.as_deref(), body.options)?;
         let (mut tx, rights) = self.locked(write).await?;
         if !rights.admin() && !rights.may_create(&[], SecurableKind::Catalog) {
             let (id, principal) = rights.party();
-            return Err(Stop::Denied {
+            return Err(Stop::Denied(Box::new(Denial {
                 message: "You may not create a catalog in this workspace.",
                 action: write.action(),
                 privilege: "CREATE CATALOG",
                 policies: Vec::new(),
                 party: (id.to_owned(), principal),
                 kind: "workspace",
-            });
+                on: None,
+            })));
         }
         let writer = Writer {
             org_id: write.caller.org_id,
             workspace_id: write.workspace,
             principal: write.caller.principal_id,
         };
-        let catalog = create_managed_catalog(&mut tx, writer, &body.name)
-            .await
-            .map_err(|e| create_refused(&e))?;
+        let foreign_connection = foreign.as_ref().map(|(connection, _)| *connection);
+        let made = match foreign {
+            None => create_managed_catalog(&mut tx, writer, &body.name).await,
+            Some((connection, options)) => {
+                foreign::register(self, &mut tx, &rights, write, connection, &options).await?;
+                create_foreign_catalog(
+                    &mut tx,
+                    writer,
+                    &body.name,
+                    connection.as_uuid(),
+                    &foreign::json_of(&options)?,
+                )
+                .await
+            }
+        };
+        let catalog = made.map_err(|e| create_refused(&e))?;
         if let Some(comment) = &body.comment {
             sqlx::query("UPDATE catalogs SET comment = $2 WHERE id = $1")
                 .bind(catalog.id)
@@ -254,6 +273,11 @@ impl BrowseRoutes {
         }
         let created = super::live(&mut tx, Level::Catalog, catalog.id).await?;
         let full_name = created.full_name();
+        let connection = foreign_connection.map(|c| c.to_string());
+        let details: Vec<(&str, &str)> = connection
+            .iter()
+            .map(|c| ("connection", c.as_str()))
+            .collect();
         trace(
             &mut tx,
             write,
@@ -263,7 +287,7 @@ impl BrowseRoutes {
                 id: catalog.id,
                 full_name: &full_name,
                 seq: created.version,
-                details: &[],
+                details: &details,
                 facts: serde_json::json!({}),
             },
         )
@@ -287,6 +311,13 @@ impl BrowseRoutes {
         let row = super::seen(&mut tx, rights.as_ref(), Level::Catalog, write.id).await?;
         if row.c_kind == "system" {
             return Err(ApiError::new(ErrorCode::PermissionDenied, SYSTEM).into());
+        }
+        if row.c_kind == "foreign" {
+            return Err(ApiError::new(
+                ErrorCode::InvalidRequest,
+                "This catalog takes no schema: it shows the schemas of its database.",
+            )
+            .into());
         }
         let path = row.path()?;
         if !rights.admin() && !rights.may_create(&path, SecurableKind::Schema) {
@@ -410,11 +441,10 @@ impl BrowseRoutes {
         stored(tx, write, StatusCode::CREATED, &item).await
     }
 
-    /// `PATCH` of a catalog's or a schema's comment.
+    /// `PATCH` of a schema's comment.
     pub(super) async fn comment(
         &self,
         write: &Write<'_>,
-        level: Level,
         patch: ObjectPatch,
         if_match: &IfMatch,
     ) -> Result<Row, Stop> {
@@ -422,7 +452,7 @@ impl BrowseRoutes {
             checked(text)?;
         }
         let (mut tx, rights) = self.locked(write).await?;
-        let mut row = Self::held(&mut tx, &rights, level, write.id).await?;
+        let mut row = Self::held(&mut tx, &rights, Level::Schema, write.id).await?;
         let kind = row.kind()?;
         if row.c_kind == "system" {
             return Err(ApiError::new(ErrorCode::PermissionDenied, SYSTEM).into());
@@ -438,16 +468,10 @@ impl BrowseRoutes {
         }
         if_match.check(version_of(&row)?)?;
         if let Some(comment) = patch.comment {
-            let (version, updated_at): (i64, i64) = sqlx::query_as(match level {
-                Level::Catalog => {
-                    "UPDATE catalogs SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 \
-                     RETURNING version, (extract(epoch FROM updated_at) * 1000000)::bigint"
-                }
-                Level::Schema | Level::Object => {
-                    "UPDATE schemas SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 \
-                     RETURNING version, (extract(epoch FROM updated_at) * 1000000)::bigint"
-                }
-            })
+            let (version, updated_at): (i64, i64) = sqlx::query_as(
+                "UPDATE schemas SET comment = $2, updated_at = now(), version = version + 1 WHERE id = $1 \
+                 RETURNING version, (extract(epoch FROM updated_at) * 1000000)::bigint",
+            )
             .bind(write.id)
             .bind(&comment)
             .fetch_one(&mut *tx)

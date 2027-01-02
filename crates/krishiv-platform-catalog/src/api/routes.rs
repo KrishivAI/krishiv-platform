@@ -18,22 +18,44 @@
 //!   or metric view), and a schema or catalog with such a row in the trash under it, is a workspace admin's; a
 //!   non-admin purges only rows without files, and owns every row it deletes.
 
+use std::time::Duration;
+
 use krishiv_platform_api::openapi::{Answer, Doc, page_of, schema};
 use krishiv_platform_api::operation::Operation;
 use krishiv_platform_api::{Audit, Credential, Method, QueryParam, RouteEntry, VersionField};
 
 use super::wire::{
-    AlertEventItem, BranchCreate, BranchItem, CatalogCreate, CatalogItem, CommitItem, DropAnswer,
-    DroppedList, LookupAnswer, Maintenance, MaintenanceUpdate, MuteAnswer, ObjectItem, ObjectPatch,
-    PurgeAnswer, RenameRequest, SchemaCreate, SchemaItem, SearchAnswer, TableHealth, TableStats,
-    UndropAnswer, UndropRequest, VolumeCreate,
+    AlertEventItem, BranchCreate, BranchItem, CatalogCreate, CatalogItem, CatalogPatch,
+    CatalogRefresh, CommitItem, DropAnswer, DroppedList, ForeignTableDetail, ForeignTableList,
+    LookupAnswer, Maintenance, MaintenanceUpdate, MuteAnswer, ObjectItem, ObjectPatch, PurgeAnswer,
+    RenameRequest, SchemaCreate, SchemaItem, SearchAnswer, TableHealth, TableStats, UndropAnswer,
+    UndropRequest, VolumeCreate,
 };
+use crate::connections::listing::WAITS;
 
 /// Any member of the workspace; the handler decides on the securable.
 const WS_USE: Credential = Credential::Needs {
     verb: "use",
     resource_kind: "workspace",
 };
+
+/// The deadline of a route that may wait until a database outside was read: that wait and a little more.
+const LISTING_WITHIN: Duration = Duration::from_secs(WAITS.as_secs() + 3);
+
+const NOT_READ: Answer = Answer::empty(
+    409,
+    "The database cannot be read now: no data plane runs, or the connection or its secret is gone or changed.",
+);
+
+const TOO_MANY: Answer = Answer::empty(
+    429,
+    "Too many databases are read in this workspace now. Retry-After says when to try again.",
+);
+
+const UNREACHED: Answer = Answer::empty(
+    503,
+    "The database could not be reached or refused the connection's user. The answer says which.",
+);
 
 /// The values of `?kind=` for a list of live objects: every kind of the `objects` table.
 pub const KINDS: &[&str] = &[
@@ -268,14 +290,68 @@ pub static SCHEMAS: RouteEntry = RouteEntry::new(
     Audit::ReadNotRecorded,
 )
 .phase(2)
+.deadline(LISTING_WITHIN)
 .lists(&["name", "id"])
 .doc(Doc {
     operation_id: "list_schemas",
-    summary: "The schemas of a catalog the caller may see, by name then id.",
+    summary: "The schemas of a catalog the caller may see, by name then id. A foreign catalog's are read from its \
+              database, when that was not done for 5 minutes.",
     request: None,
     answers: &[
         Answer::json(200, "A page of schemas.", page_of::<SchemaItem>),
         NOT_VISIBLE,
+        NOT_READ,
+        TOO_MANY,
+        UNREACHED,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables`.
+pub static FOREIGN_TABLES: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.deadline(LISTING_WITHIN)
+.lists(&["name", "id"])
+.doc(Doc {
+    operation_id: "list_foreign_tables",
+    summary: "The tables and views of a foreign catalog's schema that the caller may see, by name. `{sch}` is the \
+              schema's name in the database, percent-encoded. Reads the database when it was not read for 5 minutes.",
+    request: None,
+    answers: &[
+        Answer::json(200, "A page of tables.", schema::<ForeignTableList>),
+        Answer::empty(400, "The catalog is not a foreign one."),
+        NOT_VISIBLE,
+        NOT_READ,
+        TOO_MANY,
+        UNREACHED,
+    ],
+});
+
+/// `GET /api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables/{tbl}`.
+pub static FOREIGN_TABLE: RouteEntry = RouteEntry::new(
+    Method::Get,
+    "/api/v1/w/{ws}/catalogs/{cat}/schemas/{sch}/tables/{tbl}",
+    WS_USE,
+    Audit::ReadNotRecorded,
+)
+.phase(2)
+.deadline(LISTING_WITHIN)
+.doc(Doc {
+    operation_id: "get_foreign_table",
+    summary: "One table or view of a foreign catalog, with its columns for a caller who may `READ` it. `{sch}` and \
+              `{tbl}` are the names in the database, percent-encoded.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The table.", schema::<ForeignTableDetail>),
+        Answer::empty(400, "The catalog is not a foreign one."),
+        NOT_VISIBLE,
+        NOT_READ,
+        TOO_MANY,
+        UNREACHED,
     ],
 });
 
@@ -877,11 +953,13 @@ pub static CATALOG_PATCH: RouteEntry = RouteEntry::new(
 .versioned(VersionField::Version)
 .doc(Doc {
     operation_id: "patch_catalog",
-    summary: "Changes a catalog's comment; `If-Match` on its version. Needs `MANAGE` on it or ownership.",
-    request: Some(schema::<ObjectPatch>),
+    summary: "Changes a catalog's comment, and which schemas a foreign catalog shows and how it reads; `If-Match` on \
+              its version. Needs `MANAGE` on it or ownership, and `CREATE FOREIGN CATALOG` on the connection to show a \
+              schema that it does not show yet.",
+    request: Some(schema::<CatalogPatch>),
     answers: &[
         Answer::json(200, "The catalog after the change.", schema::<CatalogItem>),
-        BAD_COMMENT,
+        Answer::empty(400, "The comment or an option is not one the catalog takes."),
         SYSTEM_OR_DENIED,
         NOT_VISIBLE,
         STALE,
@@ -1041,13 +1119,35 @@ pub static CATALOG_CREATE: RouteEntry = RouteEntry::new(
 .phase(2)
 .doc(Doc {
     operation_id: "create_catalog",
-    summary: "CREATE CATALOG: a managed catalog, owned by the caller. Needs `CREATE CATALOG` on the workspace \
-              (a workspace admin has it).",
+    summary: "CREATE CATALOG: a managed catalog, or a foreign one that shows a database of a connection, owned by \
+              the caller. Needs `CREATE CATALOG` on the workspace (a workspace admin has it), and for a foreign \
+              one `CREATE FOREIGN CATALOG` on the connection too. Making one does not reach the database.",
     request: Some(schema::<CatalogCreate>),
     answers: &[
         Answer::json(201, "The new catalog.", schema::<CatalogItem>),
-        Answer::empty(400, "The name or the comment is not one a catalog takes."),
-        Answer::empty(403, "The caller may not create a catalog in the workspace."),
+        Answer::empty(400, "A field is not one a catalog takes, or the connection is none the caller sees."),
+        Answer::empty(403, "The caller may not create a catalog in the workspace, or not over the connection."),
         Answer::empty(409, "A live catalog of the workspace has this name."),
+    ],
+});
+
+/// `POST /api/v1/w/{ws}/catalogs/{cat}:refresh`.
+pub static CATALOG_REFRESH: RouteEntry = RouteEntry::new(
+    Method::Post,
+    "/api/v1/w/{ws}/catalogs/{cat}:refresh",
+    WS_USE,
+    Audit::Action("catalog.refresh"),
+)
+.phase(2)
+.records_own_denials()
+.doc(Doc {
+    operation_id: "refresh_catalog",
+    summary: "Makes the next look at a foreign catalog read its schemas and tables from the database again, for \
+              everybody. Does nothing when the last refresh is under 10 seconds old. Needs `USE` on the catalog.",
+    request: None,
+    answers: &[
+        Answer::json(200, "The catalog's refresh.", schema::<CatalogRefresh>),
+        Answer::empty(400, "The catalog is not a foreign one."),
+        NOT_VISIBLE,
     ],
 });

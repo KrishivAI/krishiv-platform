@@ -664,7 +664,7 @@ async fn finish(
     let (router, copies, contents) =
         Box::pin(files_routes(router, &store, volumes, shares, loads)).await?;
     let (router, context) = features::proposals::mount(router, &store, &iceberg_state)?;
-    let router = features::connections::mount(router, config, &store)?;
+    let router = features::connections::mount(router, config, &store, root_keys.clone())?;
     let mcp_reads = features::mcp::reads(
         &store,
         computes,
@@ -689,7 +689,8 @@ async fn finish(
     let external = External::new(
         store.clone(),
         Arc::new(RootConnectionSecrets::new(root_keys.clone())),
-    );
+    )
+    .with_listings(browse.listings());
     // Boxed: its future would otherwise add to this one's stack frame.
     let router_routes = Box::pin(start_router(config, &store, &metrics)).await?;
     // A plain function: the routers it assembles stay off this future's stack frame.

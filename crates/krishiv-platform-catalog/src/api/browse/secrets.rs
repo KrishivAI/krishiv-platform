@@ -461,7 +461,7 @@ impl On {
         let made = match tried {
             // Dropped, the attempt's transaction rolls back.
             Ok(None) => return Ok(None),
-            Err(refused @ Stop::Denied { .. }) => return Err(refused),
+            Err(refused @ Stop::Denied(_)) => return Err(refused),
             Ok(Some(item)) => Ok(item),
             Err(stop) => Err(unrecorded(stop)),
         };

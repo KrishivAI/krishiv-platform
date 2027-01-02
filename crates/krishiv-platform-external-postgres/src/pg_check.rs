@@ -216,14 +216,14 @@ pub async fn check(client: &Client, statement_timeout: Duration) -> Result<Check
     }))
 }
 
-/// Opens the transaction the statements run in. The search path is pinned, so that no function or operator of the
-/// customer's stands in for one the statements call.
+/// Opens the transaction the statements run in. The search path is pinned, so that no function, operator or relation
+/// of the customer's stands in for one the statements name; `pg_temp` comes first unless it is named.
 pub(crate) fn begin(statement_timeout: Duration) -> String {
     // Zero would be no limit.
     let millis = statement_timeout.as_millis().clamp(1, 2_147_483_647);
     format!(
         "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout = {millis}; \
-         SET LOCAL search_path = pg_catalog"
+         SET LOCAL search_path = pg_catalog, pg_temp"
     )
 }
 
