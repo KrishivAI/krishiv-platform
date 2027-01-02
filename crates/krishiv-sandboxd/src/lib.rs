@@ -46,7 +46,7 @@ use std::ffi::OsString;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
-use krishiv_sandbox_protocol::AgentConfig;
+use krishiv_sandbox_protocol::{AgentConfig, start_note};
 use rustix::event::{PollFd, PollFlags, Timespec};
 
 pub use deadline::DEADLINE;
@@ -89,7 +89,15 @@ pub fn files_main(args: impl IntoIterator<Item = OsString>) -> u8 {
 /// The command can still fill the pipe between the look and the write, and the write then waits for the reader. So
 /// the thread that ends the sandbox at its deadline never calls this.
 pub(crate) fn note(text: std::fmt::Arguments<'_>) {
-    let message = format!("krishiv-sandboxd: {text}\n");
+    write_note(&format!("krishiv-sandboxd: {text}\n"));
+}
+
+/// The note a launcher looks for. Nothing else has written yet, so there is room for it.
+fn first_note(line: &str) {
+    write_note(&format!("{line}\n"));
+}
+
+fn write_note(message: &str) {
     // As much as a pipe that has room takes without waiting (`PIPE_BUF`).
     let message = message.as_bytes();
     let message = message.get(..4096).unwrap_or(message);
@@ -126,7 +134,12 @@ fn run(file: &Path) -> u8 {
         return NOT_RUN;
     }
     match read_config(file).and_then(|config| Ok((config, own_path()?))) {
-        Ok((config, exe)) => agent::run(config, exe),
+        Ok((config, exe)) => {
+            if let Some(mark) = &config.start_mark {
+                first_note(&start_note(mark));
+            }
+            agent::run(config, exe)
+        }
         Err(e) => {
             note(format_args!("{e}"));
             NOT_RUN

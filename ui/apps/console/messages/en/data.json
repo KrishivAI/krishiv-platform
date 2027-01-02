@@ -1,0 +1,17 @@
+{
+  "tables": "Tables",
+  "addData": "Add data",
+  "noneTitle": "No tables yet",
+  "noneBody": "Add a file from this computer and it becomes a table.",
+  "noneBodyPhone": "Add a file from this phone and it becomes a table.",
+  "noneBodyRead": "The tables you may read show here.",
+  "noneSoFar": "No tables found so far.",
+  "moreSchemas": "Look in more schemas",
+  "moreCatalogs": "Look in more catalogs",
+  "moreTables": "Show more tables in {name}",
+  "databases": "Connected databases",
+  "databaseLine": "Read where it is, nothing is copied",
+  "moreConnections": "Show more connections",
+  "myFiles": "My files",
+  "treeLabel": "Data"
+}

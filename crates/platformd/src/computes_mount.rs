@@ -289,11 +289,14 @@ impl ComputeAccess for RoleComputes {
                 .await
                 .map_err(|e| failure(&e))?;
             Ok(match row {
-                Some((kind, name)) if kind == "service" => ComputePrincipal {
-                    kind: "service_principal".to_owned(),
-                    id: ServicePrincipalId::from_uuid(principal_id).to_string(),
-                    name,
-                },
+                // An agent is a service principal, as in identity's own answers.
+                Some((kind, name)) if matches!(kind.as_str(), "service" | "agent") => {
+                    ComputePrincipal {
+                        kind: "service_principal".to_owned(),
+                        id: ServicePrincipalId::from_uuid(principal_id).to_string(),
+                        name,
+                    }
+                }
                 Some((_, name)) => ComputePrincipal {
                     kind: "person".to_owned(),
                     id: PersonId::from_uuid(principal_id).to_string(),
@@ -427,5 +430,47 @@ mod tests {
             error.cause().map(Cause::as_str),
             Some("database: no row where one was expected")
         );
+    }
+
+    /// An agent is named as the service principal it is, not as a person.
+    #[tokio::test]
+    async fn an_agent_is_a_service_principal() -> Result<(), Box<dyn std::error::Error>> {
+        let db = krishiv_platform_testkit::TestDb::new().await?;
+        let org = Uuid::new_v4();
+        let mut tx = db.store.organization(org).await?;
+        sqlx::query("INSERT INTO organizations (id, name, name_key) VALUES ($1, 'o', 'o')")
+            .bind(org)
+            .execute(&mut *tx)
+            .await?;
+        let mut made = Vec::new();
+        for kind in ["agent", "service", "person"] {
+            let id = Uuid::new_v4();
+            sqlx::query(
+                "INSERT INTO principals (org_id, id, kind, name, name_key, email, email_key) \
+                 SELECT $1, $2, $3, $3, $3, a, a FROM (SELECT CASE $3 WHEN 'person' THEN 'a@example.com' END AS a) AS of",
+            )
+            .bind(org)
+            .bind(id)
+            .bind(kind)
+            .execute(&mut *tx)
+            .await?;
+            made.push((id, kind));
+        }
+        tx.commit().await?;
+        let names = RoleComputes::new(db.store.clone());
+        for (id, kind) in made {
+            let said = names.principal(org, id).await?;
+            let (as_kind, as_id) = if kind == "person" {
+                ("person", PersonId::from_uuid(id).to_string())
+            } else {
+                (
+                    "service_principal",
+                    ServicePrincipalId::from_uuid(id).to_string(),
+                )
+            };
+            assert_eq!((said.kind.as_str(), said.id), (as_kind, as_id), "{kind}");
+            assert_eq!(said.name, kind);
+        }
+        Ok(())
     }
 }
