@@ -35,7 +35,9 @@ use krishiv_platform_computes::backend::{
     BackendError, BackendRef, COMPUTE_INTERNAL_URL, EngineArtifact, MEMBER_TOKEN_PATH, MemberId,
     MemberSize, MemberSpec, MemberToken, TrustMaterial,
 };
-use krishiv_platform_computes::catalog_settings::{CatalogAuth, CatalogInputs, catalog_settings};
+use krishiv_platform_computes::catalog_settings::{
+    CatalogAuth, CatalogInputs, catalog_settings, declared_names,
+};
 use krishiv_platform_computes::claims::{ComputeKey, ComputeRow, MemberRow};
 use krishiv_platform_computes::customer_code::ActAsPath;
 use krishiv_platform_computes::local::{self, server_name};
@@ -55,11 +57,15 @@ use krishiv_platform_store::{Store, StoreError};
 use krishiv_platform_types::{ComputeId, PlatformId as _, ServicePrincipalId, WorkspaceId};
 use serde_json::Value;
 use sqlx::Row as _;
+use uuid::Uuid;
 
 use crate::access_check::{ACCESS_CHECK, confirmed_program};
 use crate::compute_internal::METRIC_VIEWS_ROOT;
 use crate::install_authority::ProgramCertificates;
 use crate::log_text::error_text;
+use crate::pipeline_runs::made_us;
+use crate::session_grants::LIFETIME_SECONDS;
+use crate::statement_exchange::open_statement;
 
 /// A member certificate is issued again when this much of it is left.
 pub const RENEW_LEFT: Duration = Duration::from_secs(14 * 24 * 3600);
@@ -454,6 +460,60 @@ async fn workspace_catalogs(
     Ok((name, catalogs))
 }
 
+/// Whether the platform holds open work on the member: an open statement; one that ended in the last five minutes and
+/// whose result nobody has read yet; one whose result was read in the last five minutes and has more pages; a task's
+/// open session; a pipeline's update or check; a client's session. `mcp`, `lineage` and `check` statements read their
+/// result before they end, and a load's append has none to read. `updated_at` is no sign of a read: the housekeeping
+/// moves it on too. A client that connects to the compute itself counts by its session's grant, and by a query of its
+/// own in the last ten minutes (its session keeps temporary views and settings between queries, and an engine may not
+/// ask for grants). A member of a run's own compute is always at work.
+const OPEN_WORK: &str = concat!(
+    "SELECT EXISTS (SELECT 1 FROM console_statements WHERE member_id = $1 AND workspace_id = $2 AND ((",
+    open_statement!(),
+    ") OR (state = 'succeeded' AND greatest(result_read_at, finished_at) > now() - interval '5 minutes' \
+           AND (page_cursor IS NOT NULL \
+                OR (result_read_at IS NULL AND origin NOT IN ('mcp', 'lineage', 'check') \
+                    AND NOT (origin = 'load' AND writes)))))) \
+     OR EXISTS (SELECT 1 FROM task_attempts WHERE engine_member_id = $1 AND workspace_id = $2 \
+                AND state = 'running' AND session_closed_at IS NULL) \
+     OR EXISTS (SELECT 1 FROM updates u JOIN runs r \
+                ON r.org_id = u.org_id AND r.workspace_id = u.workspace_id AND r.id = u.job_run_id \
+                JOIN compute_members m \
+                ON m.org_id = r.org_id AND m.workspace_id = r.workspace_id AND m.compute_id = r.compute_id \
+                WHERE m.id = $1 AND u.workspace_id = $2 AND u.state IN ('resolving', 'running') \
+                AND (u.compute_generation IS NULL OR u.compute_generation = ",
+    made_us!("m."),
+    ")) \
+     OR EXISTS (SELECT 1 FROM pipeline_checks WHERE member_id = $1 AND workspace_id = $2 AND expires_at > now()) \
+     OR EXISTS (SELECT 1 FROM session_grants WHERE member_id = $1 AND workspace_id = $2 AND closed_at IS NULL \
+                AND renewed_at > now() - make_interval(secs => $3)) \
+     OR EXISTS (SELECT 1 FROM query_history h WHERE h.member_id = $1::text AND h.workspace_id = $2 \
+                AND h.ended_at > now() - interval '10 minutes' AND h.job_run_id IS NULL \
+                AND NOT EXISTS (SELECT 1 FROM console_statements s WHERE s.org_id = h.org_id \
+                                AND s.workspace_id = h.workspace_id AND s.member_id = $1 \
+                                AND s.session_id::text = h.session_id)) \
+     OR EXISTS (SELECT 1 FROM compute_members m JOIN computes c \
+                ON c.org_id = m.org_id AND c.workspace_id = m.workspace_id AND c.id = m.compute_id \
+                WHERE m.id = $1 AND m.workspace_id = $2 AND c.job_run_id IS NOT NULL)"
+);
+
+/// [`OPEN_WORK`] of `member`, read in its workspace's own transaction.
+pub(crate) async fn has_open_work(
+    store: &Store,
+    key: &ComputeKey,
+    member: Uuid,
+) -> Result<bool, StoreError> {
+    let mut tx = store.workspace(key.org_id, key.workspace_id).await?;
+    let open: bool = sqlx::query_scalar(OPEN_WORK)
+        .bind(member)
+        .bind(key.workspace_id)
+        .bind(f64::from(LIFETIME_SECONDS))
+        .fetch_one(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(open)
+}
+
 /// The columns of one set of agent limits, in [`AgentLimits`]'s order, under the table alias `t`.
 macro_rules! limit_columns {
     ($t:literal) => {
@@ -747,6 +807,25 @@ impl Specs for PlatformSpecs {
                 newest_session: None,
             })
         }
+    }
+
+    async fn wanted_catalogs(&self, key: &ComputeKey) -> Result<Option<Vec<String>>, BackendError> {
+        let Some((store, _)) = &self.catalogs else {
+            return Ok(None);
+        };
+        let (_, catalogs) = workspace_catalogs(store, key)
+            .await
+            .map_err(|e| unavailable(error_text(&e)))?;
+        Ok(Some(declared_names(&catalogs)))
+    }
+
+    async fn open_work(&self, key: &ComputeKey, member: &MemberRow) -> Result<bool, BackendError> {
+        let Some((store, _)) = &self.catalogs else {
+            return Ok(true);
+        };
+        has_open_work(store, key, member.id)
+            .await
+            .map_err(|e| unavailable(error_text(&e)))
     }
 
     async fn wanted_engine_version(

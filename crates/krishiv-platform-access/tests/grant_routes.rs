@@ -519,7 +519,10 @@ async fn a_member_without_manage_is_refused_and_recorded_a_stranger_gets_404() -
     );
     // The reason is the one the flood counter keys on (Fable adbc678c6 nit 1).
     let reasons: Vec<Option<String>> = w.records().await?.into_iter().map(|r| r.2).collect();
-    assert_eq!(reasons, vec![Some("permission_denied".to_owned()); 3]);
+    assert_eq!(
+        reasons,
+        ["permission_denied", "permission_denied", "hidden_object"].map(|r| Some(r.to_owned()))
+    );
     Ok(())
 }
 

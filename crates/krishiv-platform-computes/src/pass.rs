@@ -21,10 +21,11 @@ use krishiv_platform_types::AdminTrust;
 use uuid::Uuid;
 
 use crate::backend::{
-    BackendError, BackendRef, ComputeBackend, MemberId, MemberSpec, MemberToken, Observed,
-    ObservedState, TrustMaterial, WriterLost,
+    BackendError, ComputeBackend, MemberId, MemberSpec, MemberToken, Observed, ObservedState,
+    TrustMaterial, WriterLost,
 };
 use crate::billing::{self, BillReason, StartRoute};
+use crate::catalog_settings;
 use crate::claims::{
     self, ComputeClaim, ComputeKey, ComputeRow, Fenced, FirstInterval, IdleMark, KILL_REFUSED,
     LEASE, MemberRow, NewMember, OpenInterval, STOP_SENT, Snapshot, StartCause, TIMER, Turn,
@@ -43,6 +44,8 @@ use crate::resource_groups::MemberGroups;
 use crate::start_queue::EndedAs;
 use krishiv_platform_api::operation::Outcome as OpOutcome;
 
+mod catalogs;
+mod drain;
 mod groups;
 mod starting;
 
@@ -166,6 +169,30 @@ pub trait Specs: Send + Sync {
             backend: "this platform's",
             operation: "resource groups",
         }))
+    }
+
+    /// The engine names of the catalogs a member started now would declare
+    /// ([`crate::catalog_settings::declared_names`]). `None` when members declare none. Asked on every pass of a running
+    /// member with an object, so it reads the store and nothing else; bounded by [`ACTIVITY_BOUND`]. An error leaves the
+    /// member as it is until the next pass.
+    fn wanted_catalogs(
+        &self,
+        key: &ComputeKey,
+    ) -> impl Future<Output = Result<Option<Vec<String>>, BackendError>> + Send {
+        let _ = key;
+        std::future::ready(Ok(None))
+    }
+
+    /// Whether the platform knows of open work on the member that its replacement would cut: a statement, a task's
+    /// session, a pipeline's update or check, a client's session, a result still being read. Asked only of a member that
+    /// lacks a catalog; bounded by [`ACTIVITY_BOUND`]. The default says yes, so nothing is replaced on a guess.
+    fn open_work(
+        &self,
+        key: &ComputeKey,
+        member: &MemberRow,
+    ) -> impl Future<Output = Result<bool, BackendError>> + Send {
+        let _ = (key, member);
+        std::future::ready(Ok(true))
     }
 
     /// The engine version a member started now would run: the compute's channel and pin, resolved. Asked only when
@@ -596,6 +623,10 @@ where
                 Some(m) => self.apply_groups(claim, snap, m).await,
                 None => Ok(Step::Next),
             },
+            Action::TakeCatalogs(id) => match member(id) {
+                Some(m) => self.take_catalogs(claim, snap, m).await,
+                None => Ok(Step::Next),
+            },
             Action::TimeOut(id) => match member(id) {
                 Some(m) => self.time_out(claim, snap, m).await,
                 None => Ok(Step::Next),
@@ -962,6 +993,12 @@ where
         // The member's user, from its row alone (never from `Specs`).
         spec.run_as = row.local_uid;
         if row.backend_ref.is_none() {
+            let Some(mut f) = self.fence(claim).await? else {
+                return Ok(Step::Lost);
+            };
+            f.declares(row.id, &catalog_settings::declared_in(&spec.engine_config))
+                .await?;
+            f.commit().await?;
             let Some(made) = self.guarded(claim, self.backend.create(&spec)).await? else {
                 return Ok(Step::Lost);
             };
@@ -1349,144 +1386,6 @@ where
         }
         self.commit_event(claim, snap, m, MemberEvent::Stop, None, "stopped")
             .await
-    }
-
-    /// Stops a running member with a drain: `draining` first (it refuses new sessions, and the router reads it),
-    /// then the backend's graceful stop ([`ComputeBackend::signal_stop`]), which is the engine's drain (E20: on
-    /// `local` the `SIGTERM` the engine drains on).
-    async fn drain(
-        &self,
-        claim: &ComputeClaim,
-        snap: &Snapshot,
-        m: &MemberRow,
-    ) -> Result<Step, StoreError> {
-        let step = self
-            .commit_event(claim, snap, m, MemberEvent::Stop, None, "draining")
-            .await?;
-        if step != Step::Next {
-            return Ok(step);
-        }
-        let Some(r) = m.backend_ref.clone() else {
-            return Ok(Step::Next);
-        };
-        let mut row = m.clone();
-        row.state = MemberState::Draining;
-        row.accepts_new = false;
-        row.state_reason = None;
-        row.updated_at = (self.clock)();
-        self.send_stop(claim, snap, &row, &r).await
-    }
-
-    /// What is left of the drain's grace, counted from the member's move into `draining` (its `updated_at`, which
-    /// no write during the drain moves).
-    fn grace_left(&self, m: &MemberRow) -> SignedDuration {
-        after(m.updated_at, self.policy.drain_grace).duration_since((self.clock)())
-    }
-
-    /// Delivers the graceful stop ([`ComputeBackend::signal_stop`], which answers once it is delivered and waits
-    /// for no grace), so a pass never waits out a drain. Delivered: recorded ([`STOP_SENT`]) and never sent again.
-    /// Retryable: the next pass sends it. Refused for good (a backend with no graceful stop): an event, and it is
-    /// recorded as sent, so the member is killed at the grace's end. No object: the next observation ends it.
-    async fn send_stop(
-        &self,
-        claim: &ComputeClaim,
-        snap: &Snapshot,
-        m: &MemberRow,
-        r: &BackendRef,
-    ) -> Result<Step, StoreError> {
-        let Some(answer) = self.guarded(claim, self.backend.signal_stop(r)).await? else {
-            return Ok(Step::Lost);
-        };
-        match answer {
-            Ok(()) => self.note_drain(claim, snap, m, STOP_SENT, None).await,
-            Err(e) if e.is_retryable() => Ok(Step::Next),
-            Err(BackendError::NotFound(_) | BackendError::ForeignRef { .. }) => Ok(Step::DueNow),
-            Err(e) => {
-                let message = format!("no graceful stop ({e}): killed at the grace's end");
-                self.note_drain(claim, snap, m, STOP_SENT, Some(&message))
-                    .await
-            }
-        }
-    }
-
-    /// Writes how far the member's stop went, with an event when `message` is given.
-    async fn note_drain(
-        &self,
-        claim: &ComputeClaim,
-        snap: &Snapshot,
-        m: &MemberRow,
-        word: &str,
-        message: Option<&str>,
-    ) -> Result<Step, StoreError> {
-        let Some(mut f) = self.fence(claim).await? else {
-            return Ok(Step::Lost);
-        };
-        f.note_drain(m.id, word).await?;
-        if let Some(message) = message {
-            f.event(
-                &snap.compute.name,
-                Some(m.id),
-                "MemberStopRefused",
-                message,
-                (self.clock)(),
-            )
-            .await?;
-        }
-        f.commit().await?;
-        Ok(Step::Next)
-    }
-
-    /// A draining member's pass: an ended process is `Drained`; a live one is seen, and gets the graceful stop
-    /// when none was delivered yet, or the stop with no grace once the grace is over (the backend kills it). A kill
-    /// refused for good is recorded once ([`KILL_REFUSED`], an event) and retried on the timer; a kill that ended it (or
-    /// found it gone) makes the member due now, so the next observation writes `Drained`.
-    async fn drain_step(
-        &self,
-        claim: &ComputeClaim,
-        snap: &Snapshot,
-        m: &MemberRow,
-        r: &BackendRef,
-        o: &Observed,
-    ) -> Result<Step, StoreError> {
-        if !o.state.is_alive() {
-            // A member `observe` ended because its log writer was gone is a writer loss, not a clean drain
-            // (`sandboxes.md` 6.4; Fable 11fded480, finding 3).
-            let (event, message) = match o.writer_lost {
-                Some(lost) => (MemberEvent::WriterLost, writer_lost_text(m, lost)),
-                None => (MemberEvent::Drained, "drained".to_owned()),
-            };
-            return self
-                .commit_event(claim, snap, m, event, Some(o), &message)
-                .await;
-        }
-        if self.mark_seen(claim, snap, m).await? == Step::Lost {
-            return Ok(Step::Lost);
-        }
-        let word = m.state_reason.as_deref();
-        if !matches!(word, Some(STOP_SENT | KILL_REFUSED)) {
-            return self.send_stop(claim, snap, m, r).await;
-        }
-        if self.grace_left(m).is_positive() {
-            return Ok(Step::Next);
-        }
-        let Some(killed) = self
-            .guarded(claim, self.backend.stop(r, Duration::ZERO))
-            .await?
-        else {
-            return Ok(Step::Lost);
-        };
-        match killed {
-            // Ended (or gone since this pass's observation): the next pass's observation writes `Drained`.
-            Ok(()) | Err(BackendError::NotFound(_) | BackendError::ForeignRef { .. }) => {
-                Ok(Step::DueNow)
-            }
-            Err(e) if !e.is_retryable() && word != Some(KILL_REFUSED) => {
-                let message = format!("the kill at the grace's end was refused: {e}");
-                self.note_drain(claim, snap, m, KILL_REFUSED, Some(&message))
-                    .await
-            }
-            _ => Ok(Step::Next),
-        }
     }
 
     /// Deletes a final member's object (stop with no grace, then delete; an absent object is deleted) and forgets

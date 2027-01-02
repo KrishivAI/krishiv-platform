@@ -663,6 +663,52 @@ async fn catalog_world(db: &TestDb) -> Result<(Uuid, Uuid, Uuid), Box<dyn Error>
     Ok((org, ws, other))
 }
 
+/// The names a running member is compared with are those a member started now declares: the live catalogs of its own
+/// workspace, by engine name, without the one the engine cannot declare.
+#[tokio::test]
+async fn the_wanted_catalogs_are_those_a_new_member_declares() -> TestResult {
+    let db = TestDb::new().await?;
+    let (org, ws, _other) = catalog_world(&db).await?;
+    let key = ComputeKey {
+        org_id: org,
+        workspace_id: ws,
+        compute_id: Uuid::new_v4(),
+    };
+    let bare = specs(&certificates()?, false);
+    assert_eq!(bare.wanted_catalogs(&key).await?, None, "none declared");
+    // nosemgrep: rust.lang.security.temp-dir.temp-dir
+    let storage = std::env::temp_dir().join(format!("platformd-specs-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&storage)?;
+    let specs = specs(&certificates()?, false).with_catalogs(
+        db.store.clone(),
+        CatalogWiring {
+            iceberg_root: "http://127.0.0.1:7443/internal/compute/v1/iceberg/".to_owned(),
+            storage_folder: storage.clone(),
+            listener_root: "http://127.0.0.1:7443".to_owned(),
+        },
+    );
+    let wanted = specs.wanted_catalogs(&key).await?;
+    assert_eq!(
+        wanted,
+        Some(["analytics", "main", "samples"].map(str::to_owned).to_vec())
+    );
+    let spec = specs
+        .member_spec(
+            &key,
+            &compute(local::KIND),
+            &member(Uuid::new_v4(), None, None),
+        )
+        .await?;
+    assert_eq!(
+        Some(krishiv_platform_computes::catalog_settings::declared_in(
+            &spec.engine_config
+        )),
+        wanted
+    );
+    std::fs::remove_dir_all(&storage)?;
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_member_declares_its_workspaces_live_catalogs_in_its_managed_folder() -> TestResult {
     let db = TestDb::new().await?;

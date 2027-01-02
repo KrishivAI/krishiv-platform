@@ -57,7 +57,11 @@ own reverse proxy with TLS in front: see [Behind a reverse proxy](../reference/r
 
 The platform records actions with who did them, on what and with which result. Refused requests are recorded too.
 Administrators read all records, others their own, under **Audit** or over the API at `/api/v1/w/{workspace}/audit`.
-When someone reads another person's record, that leaves a record as well.
+When someone reads another person's record, that leaves a record as well. A member's own list leaves out the requests
+that were answered with "This does not exist, or you cannot see it" because the object is hidden from them;
+administrators see those with the reason `hidden_object`. A request that gives a name, and an agent's tool call on a
+compute, leave the same record whether the object is hidden or does not exist: it stays in the member's own list and
+does not say which of the two it was.
 
 The **Audit** page opens with the last 24 hours. You can search by person, action, outcome and time, and under **More
 filters** by object and by agent or service. A change in the form does nothing until you choose **Search**. One search

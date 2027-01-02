@@ -4050,11 +4050,7 @@ mod engine_views {
         assert_eq!(lacked(&w).await?, [compute_manage(id)]);
         assert_eq!(
             audit(&w).await?.0,
-            [json!([
-                "compute.session_close",
-                "denied",
-                "permission_denied"
-            ])]
+            [json!(["compute.session_close", "denied", "hidden_object"])]
         );
         let (status, _, body) = w.post(&close("mine")).await?;
         assert!(status.is_success(), "{status}: {body}");
@@ -4135,11 +4131,7 @@ mod engine_views {
         let (short, records) = audit(&w).await?;
         assert_eq!(
             short,
-            [json!([
-                "compute.query_cancel",
-                "denied",
-                "permission_denied"
-            ])]
+            [json!(["compute.query_cancel", "denied", "hidden_object"])]
         );
         assert_eq!(records.len(), 1, "{records:?}");
         assert_eq!(lacked(&w).await?, [compute_manage(id)]);

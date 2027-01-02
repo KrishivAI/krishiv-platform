@@ -212,6 +212,8 @@ enum Writes {
 enum Ends {
     Succeeded,
     NotRun,
+    /// The right went while the load waited.
+    Refused,
     Failed,
     /// Whether it runs no more.
     Unknown(bool),
@@ -313,6 +315,9 @@ impl LoadSeat for Engine {
                 Ends::Succeeded => EngineEnd::Succeeded { rows: Some(3) },
                 Ends::NotRun => {
                     EngineEnd::NotRun(ApiError::new(ErrorCode::Unavailable, "No room to start."))
+                }
+                Ends::Refused => {
+                    EngineEnd::NotRun(ApiError::permission_denied("Not any more.", json!([])))
                 }
                 Ends::Failed => EngineEnd::Failed {
                     class: Some("CAST_INVALID_INPUT".to_owned()),
@@ -1062,6 +1067,19 @@ async fn a_caller_who_may_not_is_refused_and_recorded() -> TestResult {
         assert_eq!(b.count("operations").await?, 0, "{what}");
         assert_eq!(b.audited().await?, ["denied"], "{what}");
         assert!(b.engine.asked.lock().map_err(|e| e.to_string())?.is_empty());
+    }
+    Ok(())
+}
+
+/// A right that went after the accept ends the load, and the record of that end is a refusal, not a failure.
+#[tokio::test]
+async fn a_load_refused_after_its_accept_is_recorded_as_denied() -> TestResult {
+    for (ends, outcome) in [(Ends::Refused, "denied"), (Ends::NotRun, "failed")] {
+        for mode in ["create", "preview"] {
+            let b = Bench::new(Setup::of(Writes::Nothing, ends)).await?;
+            b.load(mode, "t").await?.is("failed", None);
+            assert_eq!(b.audited().await?, ["allowed", outcome], "{ends:?} {mode}");
+        }
     }
     Ok(())
 }

@@ -618,6 +618,9 @@ async fn forget_ended_turn(tx: &mut sqlx::PgConnection, k: &ComputeKey) -> Resul
 /// every member whatever its size (start.rs). With a real pending resize the new member of the new size then
 /// carries the cause `restart` and is shown as a restart's; both are a person's start (`start_kind` `person`),
 /// so its billing is the same.
+///
+/// A pending `platform_replace` stays too, under any start but a person's restart or resize: the member it brings
+/// serves the start asked meanwhile, and a replacement nobody asked for is billed as the platform's.
 async fn leave_cause(
     tx: &mut sqlx::PgConnection,
     k: &ComputeKey,
@@ -626,8 +629,8 @@ async fn leave_cause(
     sqlx::query!(
         "UPDATE compute_claims SET start_cause = $4 \
          WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
-             AND (start_cause IS NULL OR start_cause NOT IN ('resize', 'restart') \
-                  OR ($4 = 'restart' AND start_cause = 'resize'))",
+             AND (start_cause IS NULL OR start_cause NOT IN ('resize', 'restart', 'platform_replace') \
+                  OR ($4 = 'restart' AND start_cause IN ('resize', 'platform_replace')))",
         k.org_id,
         k.workspace_id,
         k.compute_id,

@@ -38,11 +38,12 @@ was deleted, tags and secrets, as far as you may use them.
 In the tree, open a catalog to see its schemas, and a schema to see its objects. If you know the name, type it under
 **Go to**, for example `main.sales.orders`.
 
-> **Draft.** A compute learns which catalogs there are when it starts. To use a new catalog in SQL on a compute that was
-> already running, [stop and start the compute](computes-and-cost.md#start-stop-and-delete). SQL can only use a catalog
-> whose name has the letters a to z (upper or lower case), digits and `_`, and does not start with a digit. The names
-> `spark_catalog`, `system`, `delegation` and `vended` do not work either. A catalog with another name, such as one with
-> a hyphen, is listed here, but no statement finds it.
+> **Draft.** A compute learns which catalogs there are when it starts. For a catalog made later, the platform replaces a
+> running compute by itself once nothing runs on it; [Computes and cost](computes-and-cost.md#start-stop-and-delete) says
+> when you have to stop and start it instead. SQL can only use a catalog whose name has the letters a to z (upper or
+> lower case), digits and `_`, and does not start with a digit. The names `spark_catalog`, `system`, `delegation` and
+> `vended` do not work either. A catalog with another name, such as one with a hyphen, is listed here, but no statement
+> finds it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/console/catalog/table-dark.png">

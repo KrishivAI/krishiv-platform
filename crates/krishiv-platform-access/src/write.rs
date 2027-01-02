@@ -8,7 +8,7 @@
 //! **In order**, in the caller's [`TenantTx`] (its organization and workspace):
 //! 1. **What the call may not say.** A row both added and removed, or added twice with different ends, is
 //!    [`WriteError::Both`]; an end on `MANAGE` is [`WriteError::EndOnManage`]. Rule 8's grant-time half (queue row
-//!    X6 / AM-T6): an add that would give a principal of kind `agent` `MANAGE`, `WRITE` or a secret's `READ`
+//!    X6 / AM-T6): an add that would give a principal of kind `agent` `MANAGE`, `WRITE`, `CREATE` or a secret's `READ`
 //!    ([`never_an_agents`]) refuses the whole call ([`WriteError::Agent`]); the decision's use-time half counts no
 //!    such right anyway. An add or a remove naming no principal of the organization is [`WriteError::NoGrantee`].
 //!    An end that is not after the database's clock is [`WriteError::PastEnd`]. Nothing is written yet.

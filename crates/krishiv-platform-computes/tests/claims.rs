@@ -507,6 +507,46 @@ async fn the_loops_stop_never_overwrites_a_newer_start() -> TestResult {
     Ok(())
 }
 
+/// Kept with its slot, the ask would read as the asked start of a stopped compute, and the compute would run again.
+#[tokio::test]
+async fn the_loops_stop_withdraws_its_own_replacement_and_keeps_a_persons_restart() -> TestResult {
+    let db = TestDb::new().await?;
+    for (label, cause, kept) in [
+        ("c8", StartCause::PlatformReplace, None),
+        ("c9", StartCause::Restart, Some(StartCause::Restart)),
+    ] {
+        let key = compute(&db, label).await?;
+        let mut tx = db.store.workspace(key.org_id, key.workspace_id).await?;
+        sqlx::query("UPDATE computes SET desired_state = 'running' WHERE id = $1")
+            .bind(key.compute_id)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("UPDATE compute_claims SET start_cause = $2 WHERE compute_id = $1")
+            .bind(key.compute_id)
+            .bind(cause.as_str())
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        let now = later(1)?;
+        let c = claimed(&db, Uuid::new_v4(), now).await?.ok_or("claim")?;
+        assert_eq!(c.key, key);
+        let mut f = claims::fence(&db.store, &c, now, LEASE)
+            .await?
+            .ok_or("fence")?;
+        assert!(f.take_slot(cause, now).await?);
+        let generation = f.snapshot(now).await?.ok_or("compute")?.compute.generation;
+        assert!(
+            f.stop_compute(generation, StopReason::IdleStop, None)
+                .await?
+        );
+        let snap = f.snapshot(now).await?.ok_or("compute")?;
+        assert_eq!(snap.asked, kept);
+        assert_eq!(snap.waits(), kept.is_some());
+        f.finish(later(600)?).await?;
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_start_asked_during_a_pass_keeps_its_wake_and_its_cause() -> TestResult {
     let db = TestDb::new().await?;

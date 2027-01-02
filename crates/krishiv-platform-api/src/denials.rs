@@ -15,7 +15,8 @@
 //! **A `404` that hides an object which is there** ([`ApiError::hidden`]) is a refusal too and leaves the same record,
 //! for every entry. One for an object that is not there leaves none: nothing was refused. Nothing in the answer may
 //! tell the two apart, so the second runs the same transaction and rolls it back: a record that cannot be written
-//! answers `503` for both.
+//! answers `503` for both. Its reason is [`HIDDEN_REASON`], and the audit search shows such a record to admins only: a
+//! member who read it among their own would learn that the object is there.
 //!
 //! **A `404` for a name** ([`ApiError::unseen_name`]) always leaves a record, the same one whether an object has the
 //! name or none has: a member reads the records of their own calls.
@@ -33,7 +34,7 @@ use jiff::Timestamp;
 use krishiv_platform_store::records::audit::{
     AuditRecord, Object, Outcome, Party, RecordTable, write_record,
 };
-use krishiv_platform_store::records::denials::{Denial, Verdict, count_denial};
+use krishiv_platform_store::records::denials::{Denial, HIDDEN_REASON, Verdict, count_denial};
 use krishiv_platform_store::{Store, StoreError, TenantTx};
 use krishiv_platform_types::clock::Clock;
 use krishiv_platform_types::log::Cause;
@@ -256,9 +257,15 @@ impl Denials {
                     .await?
             }
         };
-        let reason = refused
-            .class()
-            .unwrap_or(ErrorCode::PermissionDenied.as_str());
+        // A name's record is the same whether an object has it or none has, so its caller may read it.
+        let by_name = hidden.is_some_and(|object| object.id.is_none());
+        let reason = if refused.code() == ErrorCode::NotFound && !by_name {
+            HIDDEN_REASON
+        } else {
+            refused
+                .class()
+                .unwrap_or(ErrorCode::PermissionDenied.as_str())
+        };
         let chain = refused.chain().map(ToString::to_string);
         let mut record = AuditRecord::new(
             Uuid::new_v4(),

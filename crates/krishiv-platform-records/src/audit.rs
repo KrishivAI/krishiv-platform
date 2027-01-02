@@ -6,7 +6,9 @@
 //!
 //! **Who sees what.** An admin of the workspace or of the organization sees every record of the workspace's trail; any
 //! other member their own: for a person, the records where they are the principal, which includes what their agents did
-//! for them; for a service principal or an agent, the records where it is the principal or the actor. The
+//! for them; for a service principal or an agent, the records where it is the principal or the actor. A member's own
+//! refusals that were answered as a missing object ([`HIDDEN_REASON`]) are left out, and by id they answer like a
+//! record that is not there: they would tell the member that the object exists. The
 //! organization's trail is for its admins only. A search stays in one trail: a workspace's records are behind that
 //! workspace's row security, so `/org/audit` holds the organization's own records and no workspace's.
 //!
@@ -42,6 +44,7 @@ use krishiv_platform_api::{
     RouteEntry, TextParam, store_error, time_text,
 };
 use krishiv_platform_store::records::audit::{Object, RecordTable};
+use krishiv_platform_store::records::denials::HIDDEN_REASON;
 use krishiv_platform_store::{Store, TenantTx};
 use krishiv_platform_types::log::Cause;
 use krishiv_platform_types::{
@@ -686,6 +689,8 @@ fn page_sql(
         conditions.push(format!(
             "(principal_id = ANY({principal}) OR actor_id = {actor})"
         ));
+        let hidden = sql.text(Some(HIDDEN_REASON.to_owned()));
+        conditions.push(format!("reason_class IS DISTINCT FROM {hidden}"));
     }
     for (column, value) in [
         ("principal_id", &filters.principal),
@@ -1141,6 +1146,9 @@ impl AuditTrail {
             .pop()
             .ok_or_else(|| ApiError::not_found().with_cause(no_such_record(text)))?
             .entry;
+        if !seen.all && found.reason_class.as_deref() == Some(HIDDEN_REASON) {
+            return Err(ApiError::hidden().into());
+        }
         if !seen.owns(&found) || matches!(trail, Trail::Installation) {
             if !seen.all {
                 return Err(ApiError::hidden().into());

@@ -68,7 +68,7 @@ use crate::grants::{self, GrantChange};
 use crate::read::{decide_many, decide_many_in, lock_permissions, lock_principal, read_in};
 use crate::write::{self, Add, End, Entry, GrantOutcome, GrantWrite, WriteError};
 
-/// The class of `400` when an add would give an agent `MANAGE`, `WRITE` or a secret's `READ`
+/// The class of `400` when an add would give an agent `MANAGE`, `WRITE`, `CREATE` or a secret's `READ`
 /// (its error table).
 pub const AGENT_GRANT_NOT_ALLOWED: &str = "KRISHIV_AGENT_GRANT_NOT_ALLOWED";
 
@@ -700,7 +700,7 @@ impl GrantRoutes {
         .map_err(|error| match error {
             WriteError::Agent { .. } => ApiError::new(
                 ErrorCode::InvalidRequest,
-                "An agent is never granted MANAGE, WRITE or a secret's READ.",
+                "An agent is never granted MANAGE, WRITE, CREATE or a secret's READ.",
             )
             .with_class(AGENT_GRANT_NOT_ALLOWED, None),
             WriteError::NoGrantee(_) => ApiError::invalid_fields(

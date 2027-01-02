@@ -42,7 +42,8 @@
 //! - **No `${name}` in a statement's text.** The engine would replace it with that setting's value, this file's
 //!   folders and addresses among them; a statement cannot set a variable (its session only reads), so nothing is lost.
 //! - **Which catalogs.** The engine's declared catalogs are fixed at start (server mode), so the list is the
-//!   workspace's catalogs when the member starts, with `samples` always among them: a sample install after the start
+//!   workspace's catalogs when the member starts (a catalog made later gets the compute a new member once nothing
+//!   runs on it: `pass/catalogs.rs`), with `samples` always among them: a sample install after the start
 //!   is then readable without a restart (before it, the catalog answers not found). A catalog whose folded name the
 //!   engine cannot declare (it takes `[a-z_][a-z0-9_]*`, and refuses `spark_catalog`, `system`, `delegation`,
 //!   `vended`) is left out and named in [`CatalogSettings::skipped`]; another engine client reaches it by its
@@ -292,6 +293,37 @@ pub fn catalog_settings(
     Ok(CatalogSettings { settings, skipped })
 }
 
+/// The engine names a member of a workspace with these live catalogs declares, sorted: what [`catalog_settings`] writes
+/// for them, `samples` always among them and the names the engine cannot declare left out.
+#[must_use]
+pub fn declared_names(catalogs: &[String]) -> Vec<String> {
+    let mut names: Vec<String> = catalogs
+        .iter()
+        .map(|name| fold(name))
+        .chain([SAMPLES_CATALOG.to_owned()])
+        .filter(|name| declarable(name))
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
+/// The engine names of the catalogs `settings` declare, sorted.
+#[must_use]
+pub fn declared_in(settings: &[(String, String)]) -> Vec<String> {
+    let mut names: Vec<String> = settings
+        .iter()
+        .filter_map(|(key, _)| {
+            key.strip_prefix("krishiv.catalog.")?
+                .strip_suffix(".type")
+                .map(str::to_owned)
+        })
+        .collect();
+    names.sort();
+    names.dedup();
+    names
+}
+
 /// Whether the engine declares a catalog of this (folded) name.
 fn declarable(name: &str) -> bool {
     let mut chars = name.chars();
@@ -430,6 +462,24 @@ mod tests {
                 .iter()
                 .all(|(k, v)| !k.ends_with(".token") || v == "file:<member-token>"),
             "only the stand-in, never a token"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn the_names_wanted_are_the_names_the_settings_declare() -> Result<(), CatalogSettingsError> {
+        let folder = PathBuf::from("/lake/o/a/w/b");
+        for catalogs in [
+            &[][..],
+            &["main", "Analytics", "Sales-EU", "samples", "2024"][..],
+        ] {
+            let catalogs: Vec<String> = catalogs.iter().map(|&c| c.to_owned()).collect();
+            let s = catalog_settings(&inputs("https://p/iceberg/", &catalogs, &folder))?;
+            assert_eq!(declared_in(&s.settings), declared_names(&catalogs));
+        }
+        assert_eq!(
+            declared_names(&["Main".to_owned(), "Sales-EU".to_owned()]),
+            ["main", "samples"]
         );
         Ok(())
     }

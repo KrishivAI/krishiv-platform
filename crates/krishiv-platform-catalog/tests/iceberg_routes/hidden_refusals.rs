@@ -447,6 +447,15 @@ async fn hidden_refusals_are_capped() -> TestResult {
     clock.advance(SignedDuration::from_mins(1));
     call(&app, Method::DELETE, &uri, None).await?;
     assert_eq!(denied().await?, 11);
+    // The audit search shows a member none of them, by their reason.
+    let mut tx = c.w.db.store.workspace(c.w.org, c.w.ws).await?;
+    let reasons: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT DISTINCT reason_class FROM audit_records WHERE outcome = 'denied'",
+    )
+    .fetch_all(&mut *tx)
+    .await?;
+    tx.rollback().await?;
+    assert_eq!(reasons, [Some("hidden_object".to_owned())]);
     Ok(())
 }
 

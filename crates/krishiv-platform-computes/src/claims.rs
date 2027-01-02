@@ -117,7 +117,7 @@ pub enum StartCause {
     Resize,
     /// The new member of an upgrade.
     Upgrade,
-    /// A replacement the platform made (a lost log writer).
+    /// A replacement the platform made: a member that lacks a catalog made since its start.
     PlatformReplace,
     /// A scheduled start.
     Scheduled,
@@ -618,6 +618,17 @@ pub async fn next_starts(store: &Store, at: Timestamp) -> Result<Vec<ComputeKey>
     let next = start_queue::next(&mut tx, at).await?;
     tx.commit().await?;
     Ok(next)
+}
+
+/// Whether a start waits for a slot, of any organization ([`start_queue::counts`]). A read only.
+///
+/// # Errors
+/// The database.
+pub async fn starts_wait(store: &Store, at: Timestamp) -> Result<bool, StoreError> {
+    let mut tx = store.cross_organization().await?;
+    let counts = start_queue::counts(&mut tx, at).await?;
+    tx.commit().await?;
+    Ok(counts.queued > 0)
 }
 
 /// Claims one due compute whose lease is free or lapsed at `now`, for `lease`; the oldest due first. `None` when
@@ -1531,6 +1542,79 @@ impl Fenced {
         Ok(done.rows_affected() == 1)
     }
 
+    /// Records the engine names of the catalogs the member's settings declare: written once, before its object is made,
+    /// and kept for its life. A launch that is tried again may find the object of the first try, with the names of then;
+    /// names kept from a try that made none only replace the member once more. Only this column, as in
+    /// [`Fenced::groups_applied`].
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn declares(
+        &mut self,
+        member_id: Uuid,
+        catalogs: &[String],
+    ) -> Result<(), StoreError> {
+        let k = self.claim.key;
+        sqlx::query(
+            "UPDATE compute_members SET declared_catalogs = coalesce(declared_catalogs, $4) \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .bind(catalogs)
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(())
+    }
+
+    /// The catalogs the member was started with ([`Fenced::declares`]); `None` when they are not known or the row is
+    /// not there.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn declared_catalogs(
+        &mut self,
+        member_id: Uuid,
+    ) -> Result<Option<Vec<String>>, StoreError> {
+        let k = self.claim.key;
+        let row: Option<Option<Vec<String>>> = sqlx::query_scalar(
+            "SELECT declared_catalogs FROM compute_members \
+             WHERE org_id = $1 AND workspace_id = $2 AND id = $3",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(member_id)
+        .fetch_optional(&mut *self.tx)
+        .await?;
+        Ok(row.flatten())
+    }
+
+    /// Asks the replacement of the compute's member (the cause `platform_replace`), when no start is asked or queued,
+    /// no person's operation is in flight, and the compute still should run at `generation`, the snapshot's. `false`
+    /// when one of these no longer holds: nothing is written.
+    ///
+    /// # Errors
+    /// The database.
+    pub async fn ask_replace(&mut self, generation: i64) -> Result<bool, StoreError> {
+        let k = self.claim.key;
+        let done = sqlx::query(
+            "UPDATE compute_claims SET start_cause = $5 \
+             WHERE org_id = $1 AND workspace_id = $2 AND compute_id = $3 \
+               AND start_cause IS NULL AND start_turn IS NULL AND operation_id IS NULL \
+               AND EXISTS (SELECT 1 FROM computes c WHERE c.org_id = $1 AND c.workspace_id = $2 AND c.id = $3 \
+                           AND c.generation = $4 AND c.desired_state = 'running' AND c.deleted_at IS NULL)",
+        )
+        .bind(k.org_id)
+        .bind(k.workspace_id)
+        .bind(k.compute_id)
+        .bind(generation)
+        .bind(StartCause::PlatformReplace.as_str())
+        .execute(&mut *self.tx)
+        .await?;
+        Ok(done.rows_affected() == 1)
+    }
+
     /// Records that the live member's token file holds a token minted at `at`: only `token_minted_at`, so the
     /// generation and `updated_at` are kept, as in [`Fenced::seen`]. `false` when the row is not there or not live.
     ///
@@ -1757,7 +1841,8 @@ impl Fenced {
     }
 
     /// Stops the compute in intent (a missing certificate): `desired_state = stopped` with `reason`, and
-    /// `start_refusal` as the caller's projection computed it. Bumps the generation.
+    /// `start_refusal` as the caller's projection computed it. Bumps the generation. A replacement the platform asked
+    /// itself goes with it: kept with its slot, it would be a stopped compute's asked start ([`Snapshot::waits`]).
     ///
     /// Written only while the row is still at `generation`, the one the snapshot read: `false` when a person (a
     /// `:start`, a lifted cause) changed it since, and then nothing is written and the pass is due again at once.
@@ -1785,7 +1870,11 @@ impl Fenced {
         )
         .execute(&mut *self.tx)
         .await?;
-        Ok(done.rows_affected() == 1)
+        let stopped = done.rows_affected() == 1;
+        if stopped {
+            self.clear_asked(StartCause::PlatformReplace).await?;
+        }
+        Ok(stopped)
     }
 
     /// Commits the writes and keeps the claim (the pass goes on: a backend call follows). The router's rows follow

@@ -1803,6 +1803,79 @@ async fn a_repeat_waits_for_the_answer_of_the_first_submit() -> TestResult {
     Ok(())
 }
 
+/// A repeat decides and sends nothing for a statement whose first submit had no answer, until the engine says that it
+/// does not know it: not while the engine or the store gives no answer, and never for one that may have written.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeat_leaves_a_statement_alone_that_the_engine_may_have() -> TestResult {
+    let (first, repeat) = (Uuid::from_u128(5), Uuid::from_u128(6));
+    for (label, progress, writes, store_fails) in [
+        ("stmtrepdown", None, false, false),
+        ("stmtrepstore", Some(Progress::Running), false, true),
+        ("stmtrepwrote", Some(Progress::Unknown), true, false),
+    ] {
+        let w = World::new(label).await?;
+        w.access
+            .now(w.key.compute_id, RunDecision::Allowed { may_write: writes });
+        {
+            let mut script = w.engine.script();
+            script.takes_writes = writes;
+            script.silent_submits = true;
+            script.progress = progress;
+        }
+        serving(&w).await?;
+        let id = w.run_sent_with(Some(("x-test-token", first))).await?;
+        w.submits(1).await?;
+        w.tasks_ended().await?;
+        let mut admin = w.db.connect_admin().await?;
+        if store_fails {
+            sqlx::raw_sql(
+                "CREATE FUNCTION test_no_run() RETURNS trigger LANGUAGE plpgsql AS \
+                   $$ BEGIN RAISE EXCEPTION 'not now'; END $$; \
+                 CREATE TRIGGER test_no_run BEFORE UPDATE ON console_statements FOR EACH ROW \
+                   WHEN (NEW.state = 'running') EXECUTE FUNCTION test_no_run()",
+            )
+            .execute(&mut admin)
+            .await?;
+        }
+        *held(&w.access.rests.only) = Some(repeat);
+        *held(&w.access.rests.ended) = Some(ErrorCode::Unauthenticated);
+        let again = w.run_sent_with(Some(("x-test-token", repeat))).await?;
+        assert_eq!(again, id, "{label}: one row");
+        if writes {
+            w.tasks_ended().await?;
+        } else {
+            for _ in 0..250 {
+                if !w.engine.script().followed.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            // Long enough for the repeat's task to have asked about its token, had it gone on.
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        }
+        assert!(!w.engine.script().followed.is_empty(), "{label}");
+        assert_eq!(w.stored(&id).await?.0, "pending", "{label}");
+        if store_fails {
+            sqlx::raw_sql("DROP TRIGGER test_no_run ON console_statements")
+                .execute(&mut admin)
+                .await?;
+        }
+        if !writes {
+            w.engine.script().progress = Some(Progress::Running);
+            w.tasks_ended().await?;
+            assert_eq!(w.stored(&id).await?.0, "running", "{label}");
+        }
+        assert_eq!(w.engine.script().submitted.len(), 1, "{label}");
+        let asked: Vec<_> = {
+            let asked = held(&w.access.rests.asked);
+            asked.iter().map(|(rests, _)| rests.token).collect()
+        };
+        let named = Some(CallerToken(TokenId::from_uuid(first)));
+        assert_eq!(asked, [named], "{label}");
+    }
+    Ok(())
+}
+
 /// The end of a refused statement is written again after a store error, and a repeat does not take the row on
 /// meanwhile.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -2631,7 +2704,7 @@ async fn a_cancel_of_an_expired_or_foreign_statement_is_recorded_a_missing_one_i
         records,
         [
             &json!(["query.cancel", "allowed", null]),
-            &json!(["query.cancel", "denied", "permission_denied"]),
+            &json!(["query.cancel", "denied", "hidden_object"]),
             &json!(["query.cancel", "failed", "KRISHIV_STATEMENT_EXPIRED"]),
         ]
     );
@@ -2923,7 +2996,7 @@ async fn a_refused_download_is_recorded_and_a_missing_statement_is_not() -> Test
         records,
         [
             &json!(["result.download", "failed", NOT_FINISHED]),
-            &json!(["result.download", "denied", "permission_denied"]),
+            &json!(["result.download", "denied", "hidden_object"]),
             &json!(["result.download", "failed", "KRISHIV_STATEMENT_EXPIRED"]),
         ]
     );
@@ -3065,6 +3138,53 @@ async fn a_repeats_reattach_is_never_cancelled_by_the_first_submit() -> TestResu
     );
     let (_, body) = w.state(&id, 0).await?;
     assert_eq!(body["state"], "running", "{body}");
+    Ok(())
+}
+
+/// A cancel can find nothing on the engine while the submit is on its way. Whatever that submit then answers, the
+/// operation is cancelled there, and the row stays cancelled.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_statement_cancelled_before_the_engine_had_it_is_cancelled_there() -> TestResult {
+    let accepted = Submitted::Accepted {
+        engine_handle: Some("h1".to_owned()),
+    };
+    for (label, answer) in [
+        ("stmtcanaccept", accepted),
+        ("stmtcanknown", Submitted::Known),
+    ] {
+        let w = World::new(label).await?;
+        let hold = Arc::new(tokio::sync::Notify::new());
+        {
+            let mut script = w.engine.script();
+            script.hold_first = Some(hold.clone());
+            script.submits.push_back(answer);
+            script.progress = Some(Progress::Running);
+            script.cancel = Some(CancelAnswer::Unknown);
+        }
+        serving(&w).await?;
+        let (_, body) = w.run(select("SELECT 1"), Some("k")).await?;
+        let id = id_of(&body)?;
+        w.submits(1).await?;
+        w.cancel(&id).await?;
+        assert_eq!(w.stored(&id).await?.0, "cancelled", "{label}");
+        {
+            let mut script = w.engine.script();
+            script.cancelled.clear();
+            script.released.clear();
+            script.cancel = Some(CancelAnswer::Cancelled);
+        }
+        hold.notify_one();
+        w.tasks_ended().await?;
+        {
+            let script = w.engine.script();
+            let operation = script.submitted[0].target.operation_id;
+            let asked: Vec<_> = script.cancelled.iter().map(|t| t.operation_id).collect();
+            let released: Vec<_> = script.released.iter().map(|t| t.operation_id).collect();
+            assert_eq!(asked, [operation], "{label}");
+            assert_eq!(released, [operation], "{label}");
+        }
+        assert_eq!(w.stored(&id).await?.0, "cancelled", "{label}");
+    }
     Ok(())
 }
 

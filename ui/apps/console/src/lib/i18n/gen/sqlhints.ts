@@ -13,7 +13,7 @@ export const data = (): string => msg("sqlhints", "data", "A value in the data d
 export const internal = (): string => msg("sqlhints", "internal", "This is a fault in the engine, not in your statement. Report it to a workspace admin with the query id.");
 export const limit = (): string => msg("sqlhints", "limit", "The statement reached a limit on time, data read or result size. Filter it to less data, or ask a workspace admin about the limit.");
 export const memory = (): string => msg("sqlhints", "memory", "The statement needed more memory than the compute has. Filter it to less data, or run it on a larger compute.");
-export const namespace = (): string => msg("sqlhints", "namespace", "The name has more parts than expected. Write it as catalog.schema.table, with a catalog from the Catalog page as the first part.");
+export const namespace = (): string => msg("sqlhints", "namespace", "The name has more parts than expected. Write it as catalog.schema.table, with a catalog from the Catalog page as the first part. If the catalog is new, run the statement again after a minute: the compute takes it up when nothing runs on it. If it still fails, restart the compute.");
 export const network = (): string => msg("sqlhints", "network", "The machines of the compute could not reach each other. Run the statement again; if it fails again, tell a workspace admin.");
 export const notFound = (): string => msg("sqlhints", "notFound", "Nothing with this name exists, or you do not have access to it. Check the spelling, and write a table as catalog.schema.table.");
 export const statement = (): string => msg("sqlhints", "statement", "Correct the statement: check the spelling of its keywords, columns and functions, and the types it compares.");

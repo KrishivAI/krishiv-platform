@@ -39,8 +39,8 @@
 //!    visible node without the verb [`Outcome::Denied`] (`403`).
 //! 8. **Never an agent's** (at use; queue row X6 / AM-T6). For a principal of kind `agent` the decision counts
 //!    no `MANAGE` (by a row, ownership, the `admin` role or the organization admin), no `WRITE` (Q-AM1: none
-//!    until the engine knows the kind, AGN4), no `READ` of a secret, no `operator` or `admin` role and no team
-//!    (its rows and roles), whatever the store holds: a grant written before the grant-time refusal, or a row
+//!    until the engine knows the kind, AGN4), no `CREATE`, no `READ` of a secret, no `operator` or `admin` role and no
+//!    team (its rows and roles), whatever the store holds: a grant written before the grant-time refusal, or a row
 //!    the store kept, gives nothing. What is left is its own rows of the other verbs, its own `viewer` role and
 //!    membership. A right refused this way is a missing link.
 //! 9. **A grant on a tag** (design `platform-id2-governed-tags.md` section 3). A `READ` row on a governed tag, held by
@@ -253,12 +253,13 @@ impl Kind {
     }
 }
 
-/// Whether rule 8 keeps `verb` on an object of `kind` from an agent: `MANAGE`, `WRITE` and a secret's `READ`. The
+/// Whether rule 8 keeps `verb` on an object of `kind` from an agent: `MANAGE`, `WRITE`, `CREATE` of every kind (who
+/// makes an object owns it) and a secret's `READ`. The
 /// decision counts no such right of an agent at use, and [`crate::write::grant_write`] refuses to grant one (both
 /// halves).
 #[must_use]
 pub const fn never_an_agents(verb: Verb, kind: Kind) -> bool {
-    matches!(verb, Verb::Manage | Verb::Write)
+    matches!(verb, Verb::Manage | Verb::Write | Verb::Create(_))
         || (matches!(verb, Verb::Read) && matches!(kind, Kind::Secret))
 }
 
@@ -688,7 +689,9 @@ impl<'a> Held<'a> {
         let mut rows: Vec<HeldRow> = grants
             .iter()
             .filter(|row| row.at < path.len())
-            .filter(|row| !(subject.agent && matches!(row.verb, Verb::Manage | Verb::Write)))
+            .filter(|row| {
+                !(subject.agent && matches!(row.verb, Verb::Manage | Verb::Write | Verb::Create(_)))
+            })
             // Rule 9: a grant on a tag gives `READ` and nothing else.
             .filter(|row| row.tag.is_none() || row.verb == Verb::Read)
             .filter_map(|row| {
