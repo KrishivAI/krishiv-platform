@@ -25,7 +25,7 @@
 //! id belongs): a parameter counts only when it parses as an id of its kind, is a key on the list of settings or is the
 //! name of a compute, a job, a project or a target that is there, and the record holds its canonical form. With none, it names the next one before
 //! it in the path, and at last the caller or the organization. A name counts only in a `403` of the handler
-//! ([`Refuser::Handler`]), which looked at the object first: a refusal before it, and a `404`, leave the name out.
+//! (`Refuser::Handler`), which looked at the object first: a refusal before it, and a `404`, leave the name out.
 
 use std::str::FromStr;
 use std::sync::Arc;
