@@ -1016,6 +1016,10 @@ async fn a_reset_ends_every_way_in_and_a_second_voids_the_first_code() -> TestRe
     assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
     let first = text(&reset.body, "/code")?.to_owned();
     assert!(first.starts_with("kinv_"), "{first}");
+    let soon = "SELECT count(*) FROM invitations WHERE org_id = $1 AND principal_id = $2 AND kind = 'reset' \
+                AND used_at IS NULL AND expires_at > now() + interval '23 hours' \
+                AND expires_at <= now() + interval '24 hours'";
+    assert_eq!(w.count(None, soon, bo).await?, 1, "good for 24 hours");
     for (what, sql) in [
         ("credentials", CREDENTIALS),
         ("sessions", SESSIONS),
@@ -2089,6 +2093,10 @@ async fn a_second_step_reset_keeps_the_password_and_the_tokens() -> TestResult {
     let reset = w.call(&write, "POST", &path, None, None).await?;
     assert_eq!(reset.status, StatusCode::OK, "{}", reset.body);
     let code = text(&reset.body, "/code")?.to_owned();
+    let soon = "SELECT count(*) FROM invitations WHERE org_id = $1 AND principal_id = $2 AND kind = 'reset' \
+                AND used_at IS NULL AND expires_at > now() + interval '23 hours' \
+                AND expires_at <= now() + interval '24 hours'";
+    assert_eq!(w.count(None, soon, bo).await?, 1, "good for 24 hours");
     assert_eq!(w.count(None, CREDENTIALS, bo).await?, 1, "the password");
     assert_eq!(w.count(None, SESSIONS, bo).await?, 0);
     let approved = "SELECT count(*) FROM device_requests WHERE org_id = $1 AND principal_id = $2 \

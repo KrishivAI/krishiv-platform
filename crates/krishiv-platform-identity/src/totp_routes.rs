@@ -25,7 +25,7 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::authn::Signed;
-use crate::credential::passkey::{self, PASSKEY_ONLY, PasskeyError};
+use crate::credential::passkey::{self, PasskeyError};
 use crate::credential::totp::{self, Pending, SeedOf, SeedSealer, SeedUnavailable};
 use crate::me::{self, Credential, CredentialKind, Enrolled, TotpConfirm, TotpEnrolment};
 use crate::notice_routes::credential_enrolled;
@@ -33,7 +33,7 @@ use crate::own::{Context, second_step_not_allowed, session_required, signed};
 use crate::passkey_routes::{append_cookie, use_invitation};
 use crate::routes::{AuthApi, field, internal, store_failure};
 use crate::session::{self, Live, Origin, Stage};
-use crate::sign_in;
+use crate::sign_in::PASSWORD_METHOD;
 
 /// The entries this module mounts.
 #[must_use]
@@ -55,15 +55,16 @@ where
         .mount(&me::TOTP_ADD_FINISH, finish)
 }
 
-/// Whether a session at `stage` may add an app. Under `passkey_only` an `enrol` session takes a passkey only: an
-/// app would end it with a full session for a person who has none.
+/// Whether a session at `stage` may add an app. An `enrol` session may only under `password_and_second_step`: an app
+/// would end it with a full session, for a person without a passkey (`passkey_only`) or one whom the provider has not
+/// signed in (`oidc_only`).
 async fn app_allowed(
     conn: &mut PgConnection,
     org_id: Uuid,
     stage: Option<Stage>,
 ) -> Result<bool, sqlx::Error> {
-    Ok(ways_in::allowed(conn, org_id).await?.totp
-        && (stage != Some(Stage::Enrol) || sign_in::methods(conn, org_id).await? != PASSKEY_ONLY))
+    let (method, allowed) = ways_in::policy(conn, org_id).await?;
+    Ok(allowed.totp && (stage != Some(Stage::Enrol) || method == PASSWORD_METHOD))
 }
 
 /// `POST /api/v1/me/credentials/totp:begin`.
@@ -234,6 +235,8 @@ async fn finish(
     let mut attempt = context.attempt(&api).await?;
     let made = async {
         let tx = attempt.tx();
+        // The method stays as read until the full session is open.
+        ways_in::hold_methods(tx, org_id).await.map_err(database)?;
         if !app_allowed(tx, org_id, Some(stage))
             .await
             .map_err(database)?

@@ -269,7 +269,7 @@ pub struct OneUseCode {
     pub code: krishiv_platform_types::Secret,
     /// The page that takes it.
     pub url: krishiv_platform_types::Secret,
-    /// When it ends (RFC 3339), 7 days on.
+    /// When it ends (RFC 3339): an invitation 7 days on, a reset 24 hours on.
     #[schema(format = DateTime)]
     pub expires_at: String,
     /// What happened to the email with the link.
