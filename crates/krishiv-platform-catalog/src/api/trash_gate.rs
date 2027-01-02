@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use krishiv_platform_api::Caller;
 use krishiv_platform_store::records::audit::PrincipalKind;
 use krishiv_platform_store::{StoreError, TenantTx};
+use krishiv_platform_types::ApiError;
 use uuid::Uuid;
 
 use super::wire::SecurableKind;
@@ -127,6 +128,24 @@ pub trait TrashGate: Send + Sync {
         path: &'a [Step],
         foreign: bool,
     ) -> BoxFuture<'a, Result<Vec<Uuid>, StoreError>>;
+
+    /// Before the object moves to another schema: the policies that reach it where it is, for [`TrashGate::moved`].
+    /// Takes the lock that policies and runs share, so it comes before any lock on the object's row.
+    fn moving<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        object: Uuid,
+    ) -> BoxFuture<'a, Result<Vec<Uuid>, ApiError>>;
+
+    /// After the principal `by` moved the object: what was made from its rows is blocked for each policy that reaches
+    /// it only where it is now.
+    fn moved<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        by: Uuid,
+        object: Uuid,
+        before: &'a [Uuid],
+    ) -> BoxFuture<'a, Result<(), ApiError>>;
 
     /// The display names of the principals `ids`; one that is no longer in the organization is left out.
     fn names<'a>(

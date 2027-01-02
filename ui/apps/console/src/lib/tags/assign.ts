@@ -4,7 +4,7 @@
 import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/tags-assign.ts";
-import type { Tag } from "./model.ts";
+import { type Tag, Unasked } from "./model.ts";
 
 export type TagAssignment = components["schemas"]["TagAssignment"];
 export type TagAssignmentBody = components["schemas"]["TagAssignmentBody"];
@@ -104,6 +104,7 @@ const reasonOf = (error: unknown): string => (error instanceof Error ? error.mes
 
 /** Why the tag was not put on the data, or its value not changed. */
 export function assignRefusal(error: unknown, key: string, place: string): string {
+  if (error instanceof Unasked) return error.message;
   if (lost(error)) return m.lostAnswer();
   const status = error instanceof ApiError ? error.status : 0;
   if (status === 403) return m.mayNot({ key, place });
@@ -112,6 +113,7 @@ export function assignRefusal(error: unknown, key: string, place: string): strin
 
 /** Why the tag was not taken off. */
 export function removeRefusal(error: unknown, key: string, place: string): string {
+  if (error instanceof Unasked) return error.message;
   if (lost(error)) return m.removeLost({ key, place });
   if (error instanceof ApiError && error.status === 403) return m.mayNot({ key, place });
   return m.removeFailed({ key, place, reason: reasonOf(error) });

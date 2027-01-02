@@ -78,6 +78,11 @@ To see the policies of a tag, open the tag. You need `USE` on the tag. To create
 
 1. On the tag's page, under **Row filters and column masks**, select **New policy**.
 2. Fill in the form, and select **Create policy**.
+3. If pipelines have built views on the data, the console names the views that the policy blocks and the tables that it
+   does not cover. Select **Continue** to go on, or close the dialog to change nothing.
+
+The same warning comes when you put a tag with policies on data, change its value or take it off. What a block means and
+how to release it is under [Materialized views and streaming tables](catalog.md#materialized-views-and-streaming-tables).
 
 | Field | Rule |
 | --- | --- |

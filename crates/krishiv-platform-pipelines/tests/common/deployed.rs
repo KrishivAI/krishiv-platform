@@ -273,6 +273,7 @@ impl Fake {
                     path: Some(format!("s3://raw/{name}")),
                     policy_version: policy,
                     connection_id,
+                    indirect: false,
                 })
             })
             .collect())
@@ -344,6 +345,21 @@ impl Tables for Fake {
                 select,
                 manage,
             }))
+        })
+    }
+
+    fn rights_of<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        names: &'a [String],
+    ) -> SeamFuture<'a, Vec<Option<TableRights>>> {
+        Box::pin(async move {
+            let mut rights = Vec::new();
+            for name in names {
+                rights.push(self.rights(tx, caller, name).await?);
+            }
+            Ok(rights)
         })
     }
 

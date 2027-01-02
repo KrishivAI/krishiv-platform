@@ -3,6 +3,7 @@
 // The Updates tab of a materialized view: how it stands, updating it, and how and why each update was done.
 import { expect, test, type Page } from "@playwright/test";
 import { axe, LOOKUP, open, ORDER_PAGE, refusal } from "./catalog-page";
+import type { Overrides } from "./stubs";
 import {
   DATASET_PAGE,
   DATASET_PATH,
@@ -74,7 +75,7 @@ test.describe("the updates of a materialized view", () => {
 
   for (const [state, text] of [
     ["paused", "Its pipeline is paused."],
-    ["blocked_by_policy", "A policy on it or on its sources keeps it from being updated."],
+    ["blocked_by_policy", "Only people who may read all of that data can read it, and it is not updated."],
   ] as const) {
     test(`${state} says why, and has no button`, async ({ page }) => {
       await open(page, DATASET_PATH, stateIs({ state }));
@@ -187,4 +188,64 @@ test("a table whose state cannot be read keeps the tab, with the error in it", a
   });
   await tab(page).click();
   await expect(part(page).getByRole("button", { name: "Try again" })).toBeVisible();
+});
+
+test.describe("a view that policies block", () => {
+  const RELEASE = "POST /api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a/policy-blocks:release";
+  const since = "2026-11-28T15:10:00Z";
+  const blocks = [
+    { since, source: "tbl_order", source_name: "main.sales.orders", policy: "pol_1", may_release: true },
+    { since, source: "tbl_people", source_name: "main.sales.people", policy: "pol_2", may_release: false },
+    { since, may_release: false },
+  ];
+  const blocked = () => stateIs({ state: "blocked_by_policy", blocks });
+  const list = (page: Page) => part(page).getByRole("list", { name: "Blocked by policies" }).getByRole("listitem");
+  async function releasing(page: Page) {
+    await part(page).getByRole("button", { name: "Release the block from main.sales.orders" }).click();
+    const form = page.getByRole("dialog", { name: "Release this view?" });
+    await expect(form).toBeVisible();
+    return { form, submit: () => form.getByRole("button", { name: "Release" }).click() };
+  }
+
+  test("lists each block, and offers the release only to who may", async ({ page }) => {
+    await open(page, DATASET_PATH, blocked());
+    await expect(list(page)).toHaveCount(3);
+    await expect(list(page).nth(0)).toContainText("main.sales.orders");
+    await expect(list(page).nth(1)).toContainText("main.sales.people");
+    await expect(list(page).nth(2)).toContainText("Data that you may not see");
+    await expect(list(page).getByRole("button")).toHaveCount(1);
+    await fitsEverywhere(page, page.getByRole("main"));
+  });
+
+  test("a release takes a reason, sends which block, and reads the state again", async ({ page }) => {
+    const answers: Overrides = { ...blocked(), [RELEASE]: { status: 204 } };
+    const stubs = await open(page, DATASET_PATH, answers);
+    const { form, submit } = await releasing(page);
+    await submit();
+    await expect(form.getByText("Write why the view may be read")).toBeVisible();
+    await fitsEverywhere(page, form, { modal: true });
+    await form.getByRole("textbox", { name: "Reason" }).fill("  Holds totals only.  ");
+    answers[STATE_API] = { json: { ...STATE, blocks: blocks.slice(1) } };
+    await submit();
+    await expect(form).toHaveCount(0);
+    await expect(list(page)).toHaveCount(2);
+    const sent = stubs.sent.filter((s) => s.path.endsWith("policy-blocks:release"));
+    expect(sent.map((s) => s.request.postDataJSON())).toEqual([
+      { dataset_id: "pds_orders_by_day", source: "tbl_order", policy: "pol_1", reason: "Holds totals only." },
+    ]);
+  });
+
+  for (const [status, text] of [
+    [403, "takes MANAGE"],
+    [404, "already released"],
+    [502, "may have been released"],
+  ] as const)
+    test(`a ${status} is said in the form, and the reason kept`, async ({ page }) => {
+      await open(page, DATASET_PATH, { ...blocked(), [RELEASE]: refusal(status, "x") });
+      const { form, submit } = await releasing(page);
+      await form.getByRole("textbox", { name: "Reason" }).fill("Totals");
+      await submit();
+      await expect(form.getByRole("alert")).toContainText(text);
+      await expect(form.getByRole("textbox", { name: "Reason" })).toHaveValue("Totals");
+    });
 });

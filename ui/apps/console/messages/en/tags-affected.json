@@ -1,0 +1,19 @@
+{
+  "blocked": {
+    "one": "This blocks {count} view that is built on the data. Until someone who manages the data releases it, only people who may read all of that data can read the view.",
+    "other": "This blocks {count} views that are built on the data. Until someone who manages the data releases them, only people who may read all of that data can read the views."
+  },
+  "credentials": "Programs that already have access to a view's files keep it for up to {minutes} minutes.",
+  "uncovered": {
+    "one": "{count} table of the same pipelines holds rows from this data and is not covered. People who may read that table still see the rows there.",
+    "other": "{count} tables of the same pipelines hold rows from this data and are not covered. People who may read those tables still see the rows there."
+  },
+  "blockedList": "Views to be blocked",
+  "uncoveredList": "Tables not covered",
+  "unlisted": {
+    "one": "and {count} more that is not listed here",
+    "other": "and {count} more that are not listed here"
+  },
+  "unchecked": "The console could not find out which views this blocks, so nothing was changed. Try again.",
+  "goOn": "Continue"
+}

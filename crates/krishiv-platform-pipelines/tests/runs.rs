@@ -873,6 +873,56 @@ async fn a_commit_needs_a_run_under_way_and_sources_it_may_still_read() -> Falli
     Ok(())
 }
 
+/// Blocks `orders` by one policy since `since`, released when `released`.
+async fn block(it: &Running, since: &str, released: bool) -> Fallible {
+    let place = it.case.place;
+    let mut tx = it.case.db.store.workspace(place.org, place.ws).await?;
+    let done = sqlx::query(
+        "UPDATE pipeline_datasets SET policy_block = jsonb_build_array(jsonb_build_object( \
+         'source', gen_random_uuid(), 'policy', gen_random_uuid(), 'since', now() + $1::interval, \
+         'released_at', CASE WHEN $2 THEN now() END)) WHERE name = 'orders'",
+    )
+    .bind(since)
+    .bind(released)
+    .execute(&mut *tx)
+    .await?;
+    assert_eq!(done.rows_affected(), 1);
+    tx.commit().await?;
+    Ok(())
+}
+
+const BLOCKED: &str = "KRISHIV_PIPELINE_DATASET_BLOCKED";
+
+#[tokio::test]
+async fn a_run_that_started_before_a_block_commits_nothing_even_after_its_release() -> Fallible {
+    let it = Running::new().await?;
+    it.started().await?;
+    let token = it.token().await?;
+    assert_eq!(it.may_commit(token).await?, Ok(()));
+    block(&it, "0", false).await?;
+    assert_eq!(it.may_commit(token).await?, Err(BLOCKED.to_owned()));
+    block(&it, "0", true).await?;
+    assert_eq!(it.may_commit(token).await?, Err(BLOCKED.to_owned()));
+    // A block that was released before the run began is no reason.
+    block(&it, "-1 hour", true).await?;
+    assert_eq!(it.may_commit(token).await?, Ok(()));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_blocked_dataset_is_filled_by_no_new_run_until_its_release() -> Fallible {
+    let it = Running::new().await?;
+    block(&it, "-1 hour", false).await?;
+    let job_run = it.queued().await?;
+    assert_eq!(it.step(job_run).await?, failed(BLOCKED));
+    assert!(it.work.shop().asks.is_empty());
+
+    block(&it, "-1 hour", true).await?;
+    it.started().await?;
+    assert_eq!(it.may_commit(it.token().await?).await?, Ok(()));
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_run_that_read_a_changed_view_begins_again_as_a_new_request() -> Fallible {
     let it = Running::new().await?;

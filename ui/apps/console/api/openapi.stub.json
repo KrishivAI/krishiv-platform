@@ -30943,6 +30943,376 @@
           "required": true
         }
       }
+    },
+    "/api/v1/w/{ws}/datasets": {
+      "get": {
+        "operationId": "list_datasets",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Items on the page (default 50).",
+            "in": "query",
+            "name": "page_size",
+            "required": false,
+            "schema": {
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          },
+          {
+            "description": "The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order full_name, id.",
+            "in": "query",
+            "name": "page_token",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only those with this text in their full name, in any case: 1 to 320 characters.",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Only `materialized_view` or only `streaming_table`.",
+            "in": "query",
+            "name": "kind",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "description": "One page of a list answer.",
+                  "properties": {
+                    "items": {
+                      "description": "The items, in the list's stated total order.",
+                      "items": {
+                        "$ref": "#/components/schemas/DatasetSummary"
+                      },
+                      "type": "array"
+                    },
+                    "next_page_token": {
+                      "$ref": "#/components/schemas/PageToken",
+                      "description": "The token for the next page; absent on the last."
+                    }
+                  },
+                  "required": ["items"],
+                  "type": "object"
+                }
+              }
+            },
+            "description": "A page of materialized views and streaming tables.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "List the materialized views and streaming tables that the caller may see, with how each stands. A page can hold fewer than asked for, or none, and still name a next page.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/policy-blocks": {
+      "get": {
+        "operationId": "list_policy_blocks",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "The source table (`tbl_…`).",
+            "in": "query",
+            "name": "source",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyBlocks"
+                }
+              }
+            },
+            "description": "The open blocks.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "The views that are blocked because a policy reached this source of theirs; needs `MANAGE` on the source.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/policy-blocks:release": {
+      "post": {
+        "operationId": "release_policy_block",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PolicyBlockRelease"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Released.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Releases one block on a view: its rows can be read without the policy by everyone who may read the view, once no other block is left. Needs `MANAGE` on the source.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
+    },
+    "/api/v1/w/{ws}/tags/{tag}/affected-views": {
+      "post": {
+        "operationId": "list_affected_views",
+        "parameters": [
+          {
+            "description": "The workspace's id, not its name.",
+            "in": "path",
+            "name": "ws",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`).",
+            "in": "path",
+            "name": "tag",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "description": "Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "maxLength": 255,
+              "minLength": 1,
+              "pattern": "^[!-~]{1,255}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "`1`; required of a cookie session's state-changing request, with a console `Origin`.",
+            "in": "header",
+            "name": "X-Krishiv-Csrf",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AffectedViewsQuestion"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AffectedViews"
+                }
+              }
+            },
+            "description": "The views.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "default": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "An error: `code` is what a program branches on.",
+            "headers": {
+              "X-Request-Id": {
+                "description": "The request's support id.",
+                "schema": {
+                  "pattern": "^[0-9a-f]{32}$",
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "summary": "Which views of pipelines a new policy of the tag, or a change of where the tag is, would block. Changes nothing; needs what the change needs.",
+        "x-krishiv-needs": {
+          "resource_kind": "workspace",
+          "verb": "use"
+        }
+      }
     }
   },
   "components": {
@@ -46363,6 +46733,17 @@
       "DatasetState": {
         "description": "How a materialized view or a streaming table stands, as the platform last saw it.",
         "properties": {
+          "blocks": {
+            "description": "What blocks its reads, oldest first. Empty when nothing does.",
+            "items": {
+              "$ref": "#/components/schemas/DatasetBlock"
+            },
+            "type": "array"
+          },
+          "dataset_id": {
+            "description": "Its id in its pipeline, which the release of a block names.",
+            "type": "string"
+          },
           "filled": {
             "description": "Whether a refresh has filled it.",
             "type": "boolean"
@@ -46400,7 +46781,7 @@
             "type": "string"
           }
         },
-        "required": ["full_name", "kind", "state", "refreshing", "filled"],
+        "required": ["full_name", "kind", "state", "refreshing", "filled", "dataset_id", "blocks"],
         "type": "object"
       },
       "DatasetPipeline": {
@@ -46478,6 +46859,254 @@
           }
         },
         "required": ["id", "state", "queued_at", "reasons"],
+        "type": "object"
+      },
+      "AffectedViewsQuestion": {
+        "additionalProperties": false,
+        "description": "The body of `POST /api/v1/w/{ws}/tags/{tag}/affected-views`.",
+        "properties": {
+          "change": {
+            "$ref": "#/components/schemas/TagChange",
+            "description": "The change."
+          },
+          "column": {
+            "description": "A column of the object; absent for the object itself.",
+            "type": "string"
+          },
+          "object": {
+            "description": "The object (`<type>/<id>`), for `assign` and `unassign`.",
+            "type": "string"
+          },
+          "policy": {
+            "$ref": "#/components/schemas/NewTagPolicy",
+            "description": "The policy, for `create_policy`."
+          },
+          "value": {
+            "description": "The tag's value there, for `assign`.",
+            "type": "string"
+          }
+        },
+        "required": ["change"],
+        "type": "object"
+      },
+      "DatasetSummary": {
+        "description": "A materialized view or a streaming table in the list of a workspace.",
+        "properties": {
+          "full_name": {
+            "description": "`catalog.schema.name`.",
+            "type": "string"
+          },
+          "kind": {
+            "description": "`materialized_view` or `streaming_table`. More words may come.",
+            "type": "string"
+          },
+          "last_method": {
+            "description": "How that refresh was done, in the engine's words.",
+            "type": "string"
+          },
+          "last_refresh_at": {
+            "description": "When its content was last committed.",
+            "type": "string"
+          },
+          "pipeline": {
+            "$ref": "#/components/schemas/DatasetPipeline",
+            "description": "The pipeline that fills it, for a caller who may read that pipeline."
+          },
+          "refreshing": {
+            "description": "Whether a run refreshes it now or is about to.",
+            "type": "boolean"
+          },
+          "state": {
+            "description": "How it stands, in the words of `get_dataset_state`.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table it fills (`tbl_…`).",
+            "type": "string"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/DatasetUse",
+            "description": "Its use, for a caller who manages it or its pipeline."
+          }
+        },
+        "required": ["table", "full_name", "kind", "state", "refreshing"],
+        "type": "object"
+      },
+      "PolicyBlocks": {
+        "description": "`GET /api/v1/w/{ws}/policy-blocks`.",
+        "properties": {
+          "items": {
+            "description": "The open blocks, oldest first, at most 1,000.",
+            "items": {
+              "$ref": "#/components/schemas/PolicyBlock"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["items"],
+        "type": "object"
+      },
+      "DatasetBlock": {
+        "description": "A row filter or a column mask that reached a table the dataset is made from, and blocks its reads.",
+        "properties": {
+          "may_release": {
+            "description": "Whether the caller may release it: they manage the table it reached.",
+            "type": "boolean"
+          },
+          "policy": {
+            "description": "The policy (`tgp_…`), for a caller who may see that table; it may be deleted since.",
+            "type": "string"
+          },
+          "since": {
+            "description": "Since when.",
+            "type": "string"
+          },
+          "source": {
+            "description": "The table it reached (`tbl_…`), for a caller who may see that table.",
+            "type": "string"
+          },
+          "source_name": {
+            "description": "That table's name, `catalog.schema.name`, for a caller who may see it.",
+            "type": "string"
+          }
+        },
+        "required": ["since", "may_release"],
+        "type": "object"
+      },
+      "AffectedViews": {
+        "description": "What a change of a tag would block.",
+        "properties": {
+          "count": {
+            "description": "How many views it would block, those the caller may not see among them.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "credentials_valid_seconds": {
+            "description": "How long storage credentials that were handed out before the change can stay valid, in seconds.",
+            "format": "int32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "uncovered": {
+            "description": "The first 200 of those that the caller may see, by name.",
+            "items": {
+              "$ref": "#/components/schemas/AffectedView"
+            },
+            "type": "array"
+          },
+          "uncovered_count": {
+            "description": "How many tables of the same pipelines feed the tables it reaches and would **not** be filtered or masked: the\nrows can still be read there.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "views": {
+            "description": "The first 200 of them that the caller may see, by name.",
+            "items": {
+              "$ref": "#/components/schemas/AffectedView"
+            },
+            "type": "array"
+          }
+        },
+        "required": ["count", "views", "uncovered_count", "uncovered", "credentials_valid_seconds"],
+        "type": "object"
+      },
+      "PolicyBlock": {
+        "description": "An open block on a view.",
+        "properties": {
+          "dataset_id": {
+            "description": "The view's id in its pipeline, which a release names.",
+            "type": "string"
+          },
+          "policy": {
+            "description": "The policy that reached it (`tgp_…`); it may be deleted since.",
+            "type": "string"
+          },
+          "since": {
+            "description": "Since when.",
+            "format": "date-time",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source (`tbl_…`).",
+            "type": "string"
+          },
+          "view": {
+            "$ref": "#/components/schemas/AffectedView",
+            "description": "The view; absent when the caller may not see it."
+          }
+        },
+        "required": ["dataset_id", "source", "policy", "since"],
+        "type": "object"
+      },
+      "PolicyBlockRelease": {
+        "additionalProperties": false,
+        "description": "The body of `POST /api/v1/w/{ws}/policy-blocks:release`.",
+        "properties": {
+          "dataset_id": {
+            "description": "The view's id, as the list of blocks gives it.",
+            "type": "string"
+          },
+          "policy": {
+            "description": "The policy (`tgp_…`).",
+            "type": "string"
+          },
+          "reason": {
+            "description": "Why its rows may be read without the policy: 1 to 1,000 characters, kept in the audit log.",
+            "type": "string"
+          },
+          "source": {
+            "description": "The source (`tbl_…`).",
+            "type": "string"
+          }
+        },
+        "required": ["dataset_id", "source", "policy", "reason"],
+        "type": "object"
+      },
+      "DatasetUse": {
+        "description": "The use of a dataset in the last 30 days, added up over the days that are known.",
+        "properties": {
+          "days_known": {
+            "description": "On how many of the days the number of reads is known.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "last_read_at": {
+            "description": "When it was last read.",
+            "type": "string"
+          },
+          "reads": {
+            "description": "How many queries read it. Absent when no day tells it, which is not zero.",
+            "format": "int64",
+            "type": "integer"
+          },
+          "refresh_compute_ms": {
+            "description": "The processor time of its refreshes, in milliseconds. Absent when no day tells it.",
+            "format": "int64",
+            "type": "integer"
+          }
+        },
+        "required": ["days_known"],
+        "type": "object"
+      },
+      "TagChange": {
+        "description": "The change of a tag that is asked about.",
+        "enum": ["create_policy", "assign", "unassign"],
+        "type": "string",
+        "x-krishiv-open": true
+      },
+      "AffectedView": {
+        "description": "A table of a pipeline that the caller may see.",
+        "properties": {
+          "name": {
+            "description": "Its name: catalog, schema and table.",
+            "type": "string"
+          },
+          "table": {
+            "description": "The table (`tbl_…`).",
+            "type": "string"
+          }
+        },
+        "required": ["table", "name"],
         "type": "object"
       }
     }

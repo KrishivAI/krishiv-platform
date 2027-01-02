@@ -25,7 +25,10 @@ use uuid::Uuid;
 use crate::{
     asks::{self, Ask, Closed},
     checks::{internal, principal, sql_error},
-    datasets::{Seen, emptied, held_by_another, release_holds, saw, take_holds, write_datasets},
+    datasets::{
+        BLOCKED, Seen, blocked_since, emptied, held_by_another, release_holds, saw, take_holds,
+        unblocked, write_datasets,
+    },
     deploy::{refused, subject_of, write_sources},
     lease,
     measure::{self, Limits},
@@ -506,6 +509,13 @@ impl Pipelines {
             )
             .with_class(RUN_STALE, None));
         };
+        if blocked_since(tx, run.id).await? {
+            return Err(ApiError::new(
+                ErrorCode::Conflict,
+                "This run may not commit: a new row filter or column mask reached a table it reads after it started.",
+            )
+            .with_class(BLOCKED, None));
+        }
         let subject = subject_of(org, ws, &row);
         self.deploys()?
             .sources
@@ -796,6 +806,7 @@ impl Pipelines {
             .used_names(&mut tx, subject, &plan.run)
             .await?;
         write_datasets(&mut tx, subject, &plan.run.members).await?;
+        unblocked(&mut tx, run.pipeline, &filled).await?;
         take_holds(&mut tx, run.pipeline, run.id, &filled).await?;
         write_sources(&mut tx, subject, version.number, &sources).await?;
         sqlx::query(
@@ -1226,7 +1237,7 @@ impl Pipelines {
                 sources: run
                     .sources
                     .iter()
-                    .filter(|s| s.dataset == name)
+                    .filter(|s| s.dataset == name && !s.indirect)
                     .filter_map(node)
                     .collect(),
                 targets: vec![LineageNode {

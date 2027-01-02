@@ -11,6 +11,7 @@ use krishiv_platform_access::decision::Kind;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
+use krishiv_platform_access::policy_block_routes::{PolicyBlockRoutes, mount_policy_blocks};
 use krishiv_platform_access::policy_routes::{TagPolicyRoutes, mount_tag_policies};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
@@ -52,10 +53,10 @@ pub(crate) fn access_routes(
     let router = mount_roles(router, &RoleRoutes::new(store.clone()))?;
     let router = mount_tags(router, &TagRoutes::new(store.clone()))?;
     // Tag assignments resolve their objects with the grants' resolvers.
-    let router = mount_tag_assignments(
-        router,
-        &TagAssignmentRoutes::new(TagRoutes::new(store.clone()), grants.clone()),
-    )?;
+    let assignments = TagAssignmentRoutes::new(TagRoutes::new(store.clone()), grants.clone());
+    let router = mount_tag_assignments(router, &assignments)?;
+    // Which views a policy would block, and the release of a block.
+    let router = mount_policy_blocks(router, &PolicyBlockRoutes::new(assignments))?;
     let router = mount_tag_policies(router, &TagPolicyRoutes::new(TagRoutes::new(store.clone())))?;
     let router = mount_certifications(
         router,

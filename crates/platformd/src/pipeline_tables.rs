@@ -63,35 +63,38 @@ impl CatalogTables {
         &self,
         tx: &mut TenantTx,
         caller: &Caller,
-        full_name: &str,
-    ) -> Result<Option<TableRights>, ApiError> {
-        // A name of another form is no table's.
-        let Some(name) = TableName::parse(full_name) else {
-            return Ok(None);
-        };
-        let Some(found) = find(tx, &name).await? else {
-            return Ok(None);
-        };
+        names: &[String],
+    ) -> Result<Vec<Option<TableRights>>, ApiError> {
         let workspace_id = workspace(tx).await?;
         let view = sight(&self.state, caller, workspace_id)
             .await
             .map_err(refusal)?;
         let Some(view) = view else {
-            return Ok(None);
+            return Ok(vec![None; names.len()]);
         };
-        Ok(found.seen_table(view.as_ref()).map(|table| {
-            let object = Object::Table {
-                catalog: &found.catalog,
-                schema: &found.schema,
-                table,
+        let mut rights = Vec::with_capacity(names.len());
+        for name in names {
+            // A name of another form is no table's.
+            let found = match TableName::parse(name) {
+                Some(name) => find(tx, &name).await?,
+                None => None,
             };
-            TableRights {
-                table_id: table.id,
-                browse: true,
-                select: view.may(Verb::Read, object),
-                manage: view.may(Verb::Manage, object),
-            }
-        }))
+            rights.push(found.and_then(|found| {
+                let table = found.seen_table(view.as_ref())?;
+                let object = Object::Table {
+                    catalog: &found.catalog,
+                    schema: &found.schema,
+                    table,
+                };
+                Some(TableRights {
+                    table_id: table.id,
+                    browse: true,
+                    select: view.may(Verb::Read, object),
+                    manage: view.may(Verb::Manage, object),
+                })
+            }));
+        }
+        Ok(rights)
     }
 
     async fn made(
@@ -192,7 +195,19 @@ impl Tables for CatalogTables {
         caller: &'a Caller,
         full_name: &'a str,
     ) -> SeamFuture<'a, Option<TableRights>> {
-        Box::pin(self.rights_on(tx, caller, full_name))
+        Box::pin(async move {
+            let names = [full_name.to_owned()];
+            Ok(self.rights_on(tx, caller, &names).await?.pop().flatten())
+        })
+    }
+
+    fn rights_of<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        caller: &'a Caller,
+        names: &'a [String],
+    ) -> SeamFuture<'a, Vec<Option<TableRights>>> {
+        Box::pin(self.rights_on(tx, caller, names))
     }
 
     fn taken<'a>(

@@ -4,7 +4,7 @@
 // server finds wrong, refusals, tags that take none, and every width.
 import { expect, test, type Page } from "@playwright/test";
 import { ERROR } from "./auth-helpers";
-import { NOW, stubApi, TAG_POLICIES, TAGS, type Overrides } from "./stubs";
+import { NOTHING_AFFECTED, NOW, stubApi, TAG_POLICIES, TAGS, type Overrides } from "./stubs";
 import { fitsEverywhere } from "./widths";
 
 const W = "/api/v1/w/ws_01jde6x3rgf8xsrbaebxn7q37a";
@@ -177,4 +177,66 @@ test("the policies and the form fit every width, in light and dark", async ({ pa
   const { form, submit } = await creating(page);
   await submit();
   await fitsEverywhere(page, form, { modal: true });
+});
+
+test.describe("a policy on data that views are built on", () => {
+  const ASK = `${W}/tags/tag_level/affected-views`;
+  const WOULD = {
+    ...NOTHING_AFFECTED,
+    count: 3,
+    views: [
+      { table: "t1", name: "main.sales.orders_by_day" },
+      { table: "t2", name: "main.sales.a_rather_long_name_of_a_view_of_orders_by_region_and_month" },
+    ],
+    uncovered_count: 1,
+    uncovered: [{ table: "t3", name: "main.sales.orders_staging" }],
+  };
+  const proceed = (form: ReturnType<Page["getByRole"]>) => form.getByRole("button", { name: "Continue" });
+
+  test("names them first, and is created when it is sent again", async ({ page }) => {
+    const stubs = await open(page, { [`POST ${ASK}`]: { json: WOULD }, [`POST ${LIST}`]: { status: 201, json: MASK } });
+    const { form, submit } = await creating(page);
+    await form.getByRole("textbox", { name: "Value to show" }).fill("left(col, 2)");
+    await submit();
+    await expect(form.getByRole("alert")).toContainText("This blocks 3 views");
+    await expect(form.getByRole("alert")).toContainText("up to 15 minutes");
+    const views = form.getByRole("list", { name: "Views to be blocked" }).getByRole("listitem");
+    await expect(views).toHaveText([WOULD.views[0]!.name, WOULD.views[1]!.name, "and 1 more that is not listed here"]);
+    await expect(form.getByRole("list", { name: "Tables not covered" })).toContainText("main.sales.orders_staging");
+    expect(sentTo(stubs, "POST", LIST)).toHaveLength(0);
+    await fitsEverywhere(page, form, { modal: true });
+    // A long name wraps: the form scrolls down and never to the side.
+    await page.setViewportSize({ width: 360, height: 780 });
+    expect(await views.nth(1).evaluate((li) => li.scrollWidth - li.clientWidth)).toBeLessThanOrEqual(0);
+    await proceed(form).click();
+    await expect(form).toHaveCount(0);
+    const policy = { kind: "mask", expression: "left(col, 2)" };
+    expect(sentTo(stubs, "POST", ASK).map((s) => s.request.postDataJSON())).toEqual([
+      { change: "create_policy", policy },
+    ]);
+    expect(sentTo(stubs, "POST", LIST).map((s) => s.request.postDataJSON())).toEqual([policy]);
+  });
+
+  test("an edit asks again, about the policy as it is now", async ({ page }) => {
+    const stubs = await open(page, { [`POST ${ASK}`]: { json: WOULD } });
+    const { form, submit } = await creating(page);
+    await form.getByRole("textbox", { name: "Value to show" }).fill("left(col, 2)");
+    await submit();
+    await expect(proceed(form)).toBeVisible();
+    await form.getByRole("textbox", { name: "Value to show" }).fill("left(col, 1)");
+    await expect(proceed(form)).toHaveCount(0);
+    await submit();
+    await expect(proceed(form)).toBeVisible();
+    expect(sentTo(stubs, "POST", ASK)).toHaveLength(2);
+    expect(sentTo(stubs, "POST", LIST)).toHaveLength(0);
+  });
+
+  test("a question without an answer changes nothing and says so", async ({ page }) => {
+    const stubs = await open(page, { [`POST ${ASK}`]: { status: 502, json: ERROR("x") } });
+    const { form, submit } = await creating(page);
+    await form.getByRole("textbox", { name: "Value to show" }).fill("left(col, 2)");
+    await submit();
+    await expect(form.getByRole("alert")).toContainText("nothing was changed");
+    expect(sentTo(stubs, "POST", LIST)).toHaveLength(0);
+  });
 });

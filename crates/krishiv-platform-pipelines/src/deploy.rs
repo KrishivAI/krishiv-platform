@@ -725,15 +725,15 @@ pub(crate) async fn write_sources(
             .or_insert_with(Uuid::now_v7);
         let query = if standing.contains(&key) {
             sqlx::query(
-                "UPDATE dataset_sources SET version = $1, policy_version = $2, connection_id = $7 \
+                "UPDATE dataset_sources SET version = $1, policy_version = $2, connection_id = $7, indirect = $8 \
                  WHERE dataset_id = $3 AND source_name = $4 AND source_path IS NOT DISTINCT FROM $5 \
                  AND source_table_id IS NOT DISTINCT FROM $6 AND retired_at IS NULL",
             )
         } else {
             sqlx::query(
                 "INSERT INTO dataset_sources (version, policy_version, dataset_id, source_name, source_path, \
-                 source_table_id, connection_id, org_id, workspace_id, id, pipeline_id, dataset_name) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)",
+                 source_table_id, connection_id, indirect, org_id, workspace_id, id, pipeline_id, dataset_name) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)",
             )
         }
         .bind(number)
@@ -742,7 +742,8 @@ pub(crate) async fn write_sources(
         .bind(&source.name)
         .bind(&source.path)
         .bind(source.table_id)
-        .bind(source.connection_id);
+        .bind(source.connection_id)
+        .bind(source.indirect);
         let query = if standing.contains(&key) {
             query
         } else {

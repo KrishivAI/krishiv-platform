@@ -636,6 +636,49 @@ async fn a_source_with_a_row_filter_or_a_column_mask_is_refused() -> TestResult 
     Ok(())
 }
 
+/// What a dataset reads through a temporary view, or through another table of its own pipeline, is a source of it too.
+#[tokio::test]
+async fn a_source_behind_a_temporary_view_or_an_own_dataset_is_named_as_indirect() -> TestResult {
+    let world = World::new().await?;
+    let raw = world.table("main.sales.raw", Uuid::new_v4()).await?;
+    let clean = world.table("main.sales.clean", Uuid::new_v4()).await?;
+    let mut scratch = dataset("scratch", &["main.sales.raw"]);
+    scratch.kind = DatasetKind::TemporaryView;
+    let found = world
+        .resolve(vec![
+            scratch,
+            dataset("main.sales.clean", &["scratch"]),
+            dataset("main.sales.totals", &["main.sales.clean"]),
+        ])
+        .await?;
+    let of = |name: &str| -> Vec<(Option<Uuid>, bool)> {
+        let own = found.iter().filter(|s| s.dataset == name);
+        own.map(|s| (s.table_id, s.indirect)).collect()
+    };
+    assert_eq!(of("scratch"), [(Some(raw), false)]);
+    assert_eq!(of("main.sales.clean"), [(Some(raw), true)]);
+    assert!(of("main.sales.totals").contains(&(Some(clean), true)));
+    Ok(())
+}
+
+/// A table that is named and is also behind a temporary view is a source once, as named.
+#[tokio::test]
+async fn a_source_that_is_named_and_behind_a_view_is_one_source() -> TestResult {
+    let world = World::new().await?;
+    let raw = world.table("main.sales.raw", Uuid::new_v4()).await?;
+    let mut scratch = dataset("scratch", &["main.sales.raw"]);
+    scratch.kind = DatasetKind::TemporaryView;
+    let out = dataset("main.sales.out", &["scratch", "main.sales.raw"]);
+    let found = world.resolve(vec![scratch, out]).await?;
+    let of_out: Vec<_> = found
+        .iter()
+        .filter(|s| s.dataset == "main.sales.out")
+        .map(|s| (s.table_id, s.indirect))
+        .collect();
+    assert_eq!(of_out, [(Some(raw), false)]);
+    Ok(())
+}
+
 /// The owner and the caller read the table as it is; the pipeline's copy would be open to others.
 #[tokio::test]
 async fn a_source_with_a_policy_is_refused_when_the_owner_and_the_caller_are_excepted() -> TestResult

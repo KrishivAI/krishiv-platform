@@ -82,6 +82,11 @@ Open a dataset to see what it reads, what reads it, how the last run brought it 
 the last 30 days refreshed it. The panel has an address of its own, so you can send it to somebody. Datasets that you
 may not see are left out, and the page says so. **Open in the catalog** goes to the table itself.
 
+**Materialized views** on the **Pipelines** page lists the materialized views and streaming tables of all pipelines in
+the workspace that you may see: the state of each, how and when it was last updated, and its use in the last 30 days.
+You can search by name and filter by kind. A name opens the view's
+[Updates](catalog.md#materialized-views-and-streaming-tables) tab. The use is shown to those who manage the view.
+
 ## Run it
 
 **Run** on a pipeline's page brings the tables of the deployed version up to date, and opens the page of that run. A

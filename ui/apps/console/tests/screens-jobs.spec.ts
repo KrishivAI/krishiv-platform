@@ -2,6 +2,7 @@
 // Copyright 2026 Krishiv AI
 // The pictures of the jobs and run pages: see `page-pictures.ts`.
 import { CAPABILITIES_CREATE_JOB, COMPARE_PAGE, COMPUTES, NOW } from "./stubs";
+import { VIEWS_PAGE } from "./stubs-datasets";
 import { PIPELINES, RUNNING } from "./stubs-pipelines";
 import { pagePictures } from "./page-pictures";
 
@@ -12,6 +13,13 @@ const CAN_CREATE = {
 pagePictures([
   { name: "jobs", path: "/w/acme/jobs", ready: "Jobs", at: NOW, overrides: CAN_CREATE },
   { name: "pipelines", path: "/w/acme/pipelines", ready: "Pipelines", at: NOW },
+  {
+    name: "pipelines-views",
+    path: "/w/acme/pipelines/views",
+    ready: "Materialized views",
+    at: NOW,
+    overrides: VIEWS_PAGE,
+  },
   { name: "pipeline", path: "/w/acme/pipelines/pl_orders", ready: "orders_daily", at: NOW },
   { name: "pipeline-run", path: "/w/acme/pipelines/pl_orders/runs/run_3", ready: /^Run of/, at: NOW },
   {

@@ -3034,6 +3034,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/datasets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the materialized views and streaming tables that the caller may see, with how each stands. A page can hold fewer than asked for, or none, and still name a next page. */
+        get: operations["list_datasets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/datasets/{full_name}/refreshes": {
         parameters: {
             query?: never;
@@ -4418,6 +4435,40 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/w/{ws}/policy-blocks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The views that are blocked because a policy reached this source of theirs; needs `MANAGE` on the source. */
+        get: operations["list_policy_blocks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/w/{ws}/policy-blocks:release": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Releases one block on a view: its rows can be read without the policy by everyone who may read the view, once no other block is left. Needs `MANAGE` on the source. */
+        post: operations["release_policy_block"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/principals": {
         parameters: {
             query?: never;
@@ -5645,6 +5696,23 @@ export interface paths {
         patch: operations["update_tag"];
         trace?: never;
     };
+    "/api/v1/w/{ws}/tags/{tag}/affected-views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Which views of pipelines a new policy of the tag, or a change of where the tag is, would block. Changes nothing; needs what the change needs. */
+        post: operations["list_affected_views"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/w/{ws}/tags/{tag}/assignments": {
         parameters: {
             query?: never;
@@ -6079,6 +6147,45 @@ export interface components {
         AdmitAgent: {
             /** @description The agent. */
             agent: components["schemas"]["ServicePrincipalId"];
+        };
+        /** @description A table of a pipeline that the caller may see. */
+        AffectedView: {
+            /** @description Its name: catalog, schema and table. */
+            name: string;
+            /** @description The table (`tbl_…`). */
+            table: string;
+        };
+        /** @description What a change of a tag would block. */
+        AffectedViews: {
+            /** @description How many views it would block, those the caller may not see among them. */
+            count: number;
+            /**
+             * Format: int32
+             * @description How long storage credentials that were handed out before the change can stay valid, in seconds.
+             */
+            credentials_valid_seconds: number;
+            /** @description The first 200 of those that the caller may see, by name. */
+            uncovered: components["schemas"]["AffectedView"][];
+            /**
+             * @description How many tables of the same pipelines feed the tables it reaches and would **not** be filtered or masked: the
+             *     rows can still be read there.
+             */
+            uncovered_count: number;
+            /** @description The first 200 of them that the caller may see, by name. */
+            views: components["schemas"]["AffectedView"][];
+        };
+        /** @description The body of `POST /api/v1/w/{ws}/tags/{tag}/affected-views`. */
+        AffectedViewsQuestion: {
+            /** @description The change. */
+            change: components["schemas"]["TagChange"];
+            /** @description A column of the object; absent for the object itself. */
+            column?: string;
+            /** @description The object (`<type>/<id>`), for `assign` and `unassign`. */
+            object?: string;
+            /** @description The policy, for `create_policy`. */
+            policy?: components["schemas"]["NewTagPolicy"];
+            /** @description The tag's value there, for `assign`. */
+            value?: string;
         };
         /** @description An agent. */
         Agent: {
@@ -8910,6 +9017,19 @@ export interface components {
             /** @description When (RFC 3339). */
             saved_at: string;
         };
+        /** @description A row filter or a column mask that reached a table the dataset is made from, and blocks its reads. */
+        DatasetBlock: {
+            /** @description Whether the caller may release it: they manage the table it reached. */
+            may_release: boolean;
+            /** @description The policy (`tgp_…`), for a caller who may see that table; it may be deleted since. */
+            policy?: string;
+            /** @description Since when. */
+            since: string;
+            /** @description The table it reached (`tbl_…`), for a caller who may see that table. */
+            source?: string;
+            /** @description That table's name, `catalog.schema.name`, for a caller who may see it. */
+            source_name?: string;
+        };
         /** @description How a dataset differs from the engine's live version, as the engine's dry run says. */
         DatasetClass: ("unchanged" | "options_changed" | "format_changed" | "added" | "removed" | "definition_changed" | "key_changed") | string;
         /** @description What a dataset is. */
@@ -8969,6 +9089,10 @@ export interface components {
         };
         /** @description How a materialized view or a streaming table stands, as the platform last saw it. */
         DatasetState: {
+            /** @description What blocks its reads, oldest first. Empty when nothing does. */
+            blocks: components["schemas"]["DatasetBlock"][];
+            /** @description Its id in its pipeline, which the release of a block names. */
+            dataset_id: string;
             /** @description Whether a refresh has filled it. */
             filled: boolean;
             /** @description `catalog.schema.name`, as it was asked for. */
@@ -8990,6 +9114,27 @@ export interface components {
              *     source whose changes the platform does not see) or `unknown`. More words may come.
              */
             state: string;
+        };
+        /** @description A materialized view or a streaming table in the list of a workspace. */
+        DatasetSummary: {
+            /** @description `catalog.schema.name`. */
+            full_name: string;
+            /** @description `materialized_view` or `streaming_table`. More words may come. */
+            kind: string;
+            /** @description How that refresh was done, in the engine's words. */
+            last_method?: string;
+            /** @description When its content was last committed. */
+            last_refresh_at?: string;
+            /** @description The pipeline that fills it, for a caller who may read that pipeline. */
+            pipeline?: components["schemas"]["DatasetPipeline"];
+            /** @description Whether a run refreshes it now or is about to. */
+            refreshing: boolean;
+            /** @description How it stands, in the words of `get_dataset_state`. */
+            state: string;
+            /** @description The table it fills (`tbl_…`). */
+            table: string;
+            /** @description Its use, for a caller who manages it or its pipeline. */
+            usage?: components["schemas"]["DatasetUse"];
         };
         /** @description The use of a dataset over the last days. */
         DatasetUsage: {
@@ -9015,6 +9160,26 @@ export interface components {
             /**
              * Format: int64
              * @description The processor time of its refreshes, in milliseconds. Absent when it is not known.
+             */
+            refresh_compute_ms?: number;
+        };
+        /** @description The use of a dataset in the last 30 days, added up over the days that are known. */
+        DatasetUse: {
+            /**
+             * Format: int64
+             * @description On how many of the days the number of reads is known.
+             */
+            days_known: number;
+            /** @description When it was last read. */
+            last_read_at?: string;
+            /**
+             * Format: int64
+             * @description How many queries read it. Absent when no day tells it, which is not zero.
+             */
+            reads?: number;
+            /**
+             * Format: int64
+             * @description The processor time of its refreshes, in milliseconds. Absent when no day tells it.
              */
             refresh_compute_ms?: number;
         };
@@ -12275,6 +12440,38 @@ export interface components {
              */
             remaining: number;
         };
+        /** @description An open block on a view. */
+        PolicyBlock: {
+            /** @description The view's id in its pipeline, which a release names. */
+            dataset_id: string;
+            /** @description The policy that reached it (`tgp_…`); it may be deleted since. */
+            policy: string;
+            /**
+             * Format: date-time
+             * @description Since when.
+             */
+            since: string;
+            /** @description The source (`tbl_…`). */
+            source: string;
+            /** @description The view; absent when the caller may not see it. */
+            view?: components["schemas"]["AffectedView"];
+        };
+        /** @description The body of `POST /api/v1/w/{ws}/policy-blocks:release`. */
+        PolicyBlockRelease: {
+            /** @description The view's id, as the list of blocks gives it. */
+            dataset_id: string;
+            /** @description The policy (`tgp_…`). */
+            policy: string;
+            /** @description Why its rows may be read without the policy: 1 to 1,000 characters, kept in the audit log. */
+            reason: string;
+            /** @description The source (`tbl_…`). */
+            source: string;
+        };
+        /** @description `GET /api/v1/w/{ws}/policy-blocks`. */
+        PolicyBlocks: {
+            /** @description The open blocks, oldest first, at most 1,000. */
+            items: components["schemas"]["PolicyBlock"][];
+        };
         /** @description One principal the Share picker offers: nothing else of it (no state, credentials or bindings). */
         PrincipalChoice: {
             /** @description A person's address. */
@@ -14258,6 +14455,11 @@ export interface components {
             /** @description The scan stopped at its bound (1,000 assignments) before the page was full: the list ends here. */
             truncated?: boolean;
         };
+        /**
+         * @description The change of a tag that is asked about.
+         * @enum {string}
+         */
+        TagChange: "create_policy" | "assign" | "unassign";
         /** @description The body of `PATCH /api/v1/w/{ws}/tags/{tag}`: the fields to change; an absent one is kept. */
         TagPatch: {
             /**
@@ -25750,6 +25952,56 @@ export interface operations {
             };
         };
     };
+    list_datasets: {
+        parameters: {
+            query?: {
+                /** @description Items on the page (default 50). */
+                page_size?: number;
+                /** @description The previous page's `next_page_token`: with the same filters, for 24 hours. Items come in the order full_name, id. */
+                page_token?: string;
+                /** @description Only those with this text in their full name, in any case: 1 to 320 characters. */
+                q?: string;
+                /** @description Only `materialized_view` or only `streaming_table`. */
+                kind?: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of materialized views and streaming tables. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The items, in the list's stated total order. */
+                        items: components["schemas"]["DatasetSummary"][];
+                        /** @description The token for the next page; absent on the last. */
+                        next_page_token?: components["schemas"]["PageToken"];
+                    };
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     list_dataset_refreshes: {
         parameters: {
             query?: {
@@ -30523,6 +30775,88 @@ export interface operations {
             };
         };
     };
+    list_policy_blocks: {
+        parameters: {
+            query: {
+                /** @description The source table (`tbl_…`). */
+                source: string;
+            };
+            header?: never;
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open blocks. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyBlocks"];
+                };
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    release_policy_block: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PolicyBlockRelease"];
+            };
+        };
+        responses: {
+            /** @description Released. */
+            204: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
     find_principals: {
         parameters: {
             query: {
@@ -35152,6 +35486,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description An error: `code` is what a program branches on. */
+            default: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ErrorEnvelope"];
+                };
+            };
+        };
+    };
+    list_affected_views: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description Makes a repeat of this request safe for 24 hours: 1 to 255 visible ASCII characters. The same key with another request is `422 idempotency_mismatch`. */
+                "Idempotency-Key"?: string;
+                /** @description `1`; required of a cookie session's state-changing request, with a console `Origin`. */
+                "X-Krishiv-Csrf"?: string;
+            };
+            path: {
+                /** @description The workspace's id, not its name. */
+                ws: string;
+                /** @description Percent-encoded as one segment (`:` as `%3A`, `/` as `%2F`). */
+                tag: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AffectedViewsQuestion"];
+            };
+        };
+        responses: {
+            /** @description The views. */
+            200: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AffectedViews"];
+                };
             };
             /** @description An error: `code` is what a program branches on. */
             default: {

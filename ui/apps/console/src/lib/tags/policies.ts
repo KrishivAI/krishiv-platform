@@ -4,7 +4,7 @@
 import { ApiError } from "#lib/api/client.ts";
 import type { components } from "#lib/api/schema.gen.ts";
 import * as m from "#lib/i18n/gen/tag-policies.ts";
-import type { Tag } from "./model.ts";
+import { type Tag, Unasked } from "./model.ts";
 
 export type TagPolicy = components["schemas"]["TagPolicy"];
 export type NewTagPolicy = components["schemas"]["NewTagPolicy"];
@@ -78,6 +78,7 @@ const reasonOf = (error: unknown): string => (error instanceof Error ? error.mes
 
 /** Why the policy was not created; empty when a field says it. */
 export function createRefusal(error: unknown, key: string): string {
+  if (error instanceof Unasked) return error.message;
   if (lost(error)) return m.lostAnswer();
   if (Object.keys(foundWrong(error)).length > 0) return "";
   const status = error instanceof ApiError ? error.status : 0;

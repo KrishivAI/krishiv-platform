@@ -26,14 +26,17 @@
 //! warehouse. A token's scope and workspace limit are the routes' own (`krishiv_platform_catalog::iceberg::cap`).
 
 use krishiv_platform_access::decision::{Kind as NodeKind, Node, Outcome, Verb as AccessVerb};
+use krishiv_platform_access::policy::dependents::{leaving, placed};
 use krishiv_platform_access::policy::read::{applied, reaching};
 use krishiv_platform_access::read::{Children as Held, Read, read_workspace};
 use krishiv_platform_api::Caller;
+use krishiv_platform_catalog::iceberg::error::IcebergError;
 use krishiv_platform_catalog::iceberg::gate::{
-    Children, Gate, Kind, Object, PolicedFuture, Verb, View, ViewFuture,
+    Children, Gate, Kind, MovedFuture, Object, PolicedFuture, Verb, View, ViewFuture,
 };
 use krishiv_platform_catalog::iceberg::store::CatalogRow;
 use krishiv_platform_store::{Store, TenantTx};
+use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
 /// The gate: reads the caller's grants in the workspace once per request.
@@ -95,6 +98,31 @@ impl Gate for GrantGate {
             let path = path(workspace_id, object);
             Ok(reaching(tx, workspace_id, &path).await?)
         })
+    }
+
+    fn moving<'a>(&'a self, tx: &'a mut TenantTx, table: Uuid) -> PolicedFuture<'a> {
+        Box::pin(async move { leaving(tx, table).await.map_err(|e| unmoved(&e)) })
+    }
+
+    fn moved<'a>(
+        &'a self,
+        tx: &'a mut TenantTx,
+        by: Uuid,
+        table: Uuid,
+        before: &'a [Uuid],
+    ) -> MovedFuture<'a> {
+        Box::pin(async move { placed(tx, by, table, before).await.map_err(|e| unmoved(&e)) })
+    }
+}
+
+/// A move that is refused, or whose consequences the store did not take.
+fn unmoved(error: &ApiError) -> IcebergError {
+    if error.code() == ErrorCode::Conflict {
+        IcebergError::Forbidden(error.message().to_owned())
+    } else {
+        IcebergError::Store(sqlx::Error::Protocol(
+            "the policies on a moved table were not applied".to_owned(),
+        ))
     }
 }
 

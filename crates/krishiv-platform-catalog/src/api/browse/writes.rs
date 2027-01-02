@@ -511,6 +511,13 @@ impl BrowseRoutes {
             }
             None => None,
         };
+        let policies = match &into {
+            Some(_) => {
+                super::seen(&mut tx, rights.as_ref(), Level::Object, write.id).await?;
+                self.gate.moving(&mut tx, write.id).await?
+            }
+            None => Vec::new(),
+        };
         let row = Self::held(&mut tx, &rights, Level::Object, write.id).await?;
         let kind = row.kind()?;
         if row.c_kind == "system" {
@@ -570,6 +577,10 @@ impl BrowseRoutes {
             }
             Err(e) => return Err(e.into()),
         };
+        if to != from {
+            let by = write.caller.principal_id;
+            self.gate.moved(&mut tx, by, write.id, &policies).await?;
+        }
         let renamed = super::live(&mut tx, Level::Object, write.id).await?;
         let full_name = renamed.full_name();
         trace(

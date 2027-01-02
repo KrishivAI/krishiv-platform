@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: AGPL-3.0-only -->
 <!-- Copyright 2026 Krishiv AI -->
-<!-- A new mask or row filter for a tag. A policy is never edited, so the form only creates. -->
+<!-- A new mask or row filter for a tag. A policy is never edited, so the form only creates.
+     Where it blocks views, the form says which first, and creates it when it is sent again. -->
 <script lang="ts">
   import { createMutation, createQuery, useQueryClient } from "@tanstack/svelte-query";
   import * as m from "#lib/i18n/gen/tag-policies.ts";
@@ -9,6 +10,8 @@
   import FormDialog from "#lib/ui/FormDialog.svelte";
   import Icon from "#lib/ui/Icon.svelte";
   import Radios from "#lib/ui/Radios.svelte";
+  import Affected from "./Affected.svelte";
+  import { affectedBy, type AffectedViews, goOn } from "./affected.ts";
   import type { Tag } from "./model.ts";
   import {
     createRefusal,
@@ -30,9 +33,20 @@
   let wrong = $state.raw<PolicyProblems>({});
   const masks = $derived(draft.kind === "mask");
 
+  /** What the policy that was last sent would block. An edit makes it another policy, which is asked about again. */
+  let shown = $state.raw<{ of: string; would: AffectedViews } | undefined>();
+  const would = $derived(shown?.of === JSON.stringify(policyBody(draft, tag)) ? shown.would : undefined);
+
   const save = createMutation(() => ({
-    mutationFn: (policy: NewTagPolicy) => createPolicy(ws, tag.id, policy),
-    onSuccess: () => onsaved(),
+    mutationFn: async ({ policy, seen }: { policy: NewTagPolicy; seen: boolean }) => {
+      const blocks = seen ? undefined : await affectedBy(ws, tag.id, { change: "create_policy", policy });
+      if (!blocks) await createPolicy(ws, tag.id, policy);
+      return blocks;
+    },
+    onSuccess: (blocks: AffectedViews | undefined, { policy }: { policy: NewTagPolicy; seen: boolean }) => {
+      if (blocks) shown = { of: JSON.stringify(policy), would: blocks };
+      else onsaved();
+    },
     onError: (error: unknown) => {
       wrong = foundWrong(error);
       // The list shows a policy whose answer was lost.
@@ -43,14 +57,14 @@
 
   function submit() {
     wrong = policyProblems(draft);
-    if (Object.keys(wrong).length === 0) save.mutate(policyBody(draft, tag));
+    if (Object.keys(wrong).length === 0) save.mutate({ policy: policyBody(draft, tag), seen: would !== undefined });
   }
 </script>
 
 <FormDialog
   open
   title={m.newTitle({ key: tag.key })}
-  action={save.isPending ? m.saving() : m.create()}
+  action={save.isPending ? m.saving() : would ? goOn() : m.create()}
   busy={save.isPending}
   onsubmit={submit}
   {onclose}
@@ -122,6 +136,7 @@
         </div>{/if}
     </fieldset>
   {/if}
+  {#if would}<Affected {would} />{/if}
 </FormDialog>
 
 {#snippet notice()}

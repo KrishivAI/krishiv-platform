@@ -82,7 +82,7 @@ pub(crate) const VERSION_SELECT: &str = "SELECT v.id, v.number, v.state, v.sourc
 const LONGEST_SEARCH: usize = 320;
 
 /// The text to search names for, trimmed.
-fn searched(q: &str) -> Result<&str, ApiError> {
+pub(crate) fn searched(q: &str) -> Result<&str, ApiError> {
     let q = q.trim();
     if q.is_empty() || q.contains('\0') || q.chars().count() > LONGEST_SEARCH {
         return Err(bad_field("q", "has 1 to 320 characters, and no NUL"));

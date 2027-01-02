@@ -16,6 +16,8 @@ export const RUN_API = `POST ${WS}/pipelines/pl_orders:run`;
 export const DATASET_PATH = "/w/acme/catalog/main/sales/orders_by_day?tab=updates";
 
 export const STATE: Schemas["DatasetState"] = {
+  dataset_id: "pds_orders_by_day",
+  blocks: [],
   full_name: "main.sales.orders_by_day",
   kind: "materialized_view",
   state: "fresh",
@@ -93,3 +95,27 @@ export const DATASET_PAGE: Overrides = {
   [UPDATES_API]: { json: { items: UPDATES } },
   [USAGE_API]: { json: USAGE },
 };
+
+/** The list of materialized views and streaming tables. */
+export const VIEWS_API = `GET ${WS}/datasets`;
+export const VIEWS: Schemas["DatasetSummary"][] = [
+  {
+    table: "mv_1",
+    full_name: "main.sales.orders_by_day",
+    kind: "materialized_view",
+    state: "fresh",
+    refreshing: true,
+    last_refresh_at: "2026-11-28T16:41:12Z",
+    last_method: "incremental",
+    pipeline: { id: "pl_orders", name: "orders_daily", dataset: "main.Sales.orders_by_day", may_run: true },
+    usage: { refresh_compute_ms: 92_000, reads: 1234, days_known: 30, last_read_at: "2026-11-28T16:00:00Z" },
+  },
+  {
+    table: "st_1",
+    full_name: "main.sales.a_rather_long_name_of_a_streaming_table_of_device_events",
+    kind: "streaming_table",
+    state: "blocked_by_policy",
+    refreshing: false,
+  },
+];
+export const VIEWS_PAGE: Overrides = { [VIEWS_API]: { json: { items: VIEWS } } };

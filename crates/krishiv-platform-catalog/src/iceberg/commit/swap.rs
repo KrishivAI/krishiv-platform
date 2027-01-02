@@ -63,6 +63,17 @@ pub trait Recheck: Send + Sync {
     /// Hook (f): whether the workspace's tracking lease row, read `FOR SHARE`, has this epoch and is unexpired by
     /// `clock_timestamp()`.
     fn tracking_lease<'a>(&'a self, conn: &'a mut PgConnection, epoch: i64) -> TxFuture<'a, bool>;
+
+    /// The first of `tables` that takes no commit because a row filter or a column mask reached a source of it: it is
+    /// blocked, or was after the run that fills it started. What it read stays locked `FOR SHARE`. `None` where no
+    /// table is filled by a pipeline.
+    fn blocked<'a>(
+        &'a self,
+        _conn: &'a mut PgConnection,
+        _tables: &'a [Uuid],
+    ) -> TxFuture<'a, Option<Uuid>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// Who commits. A request's commit is [`Committer::Caller`]'s; only the platform's own work, which no route starts,
@@ -510,6 +521,14 @@ async fn lock(
             }
             Some(_) => {}
         }
+    }
+    let ids: Vec<Uuid> = tables.iter().map(Member::table_id).collect();
+    if let Some(id) = recheck.blocked(tx, &ids).await? {
+        let blocked = Stop::from(IcebergError::PolicyBlocked);
+        return Err(match tables.iter().find(|t| t.table_id() == id) {
+            Some(table) => blocked.in_table(commit, table),
+            None => blocked,
+        });
     }
     Ok(())
 }

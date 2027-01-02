@@ -21,10 +21,20 @@
   import Empty from "#lib/states/Empty.svelte";
   import ErrorState from "#lib/states/ErrorState.svelte";
   import Loading from "#lib/states/Loading.svelte";
+  import Lazy from "#lib/states/Lazy.svelte";
   import More from "#lib/states/More.svelte";
   import Facts from "#lib/ui/Facts.svelte";
   import ListRow from "#lib/ui/ListRow.svelte";
-  import { canUpdate, readsOf, stateText, updatesQuery, usageQuery, workedMs, type DatasetUpdate } from "./datasets.ts";
+  import {
+    canUpdate,
+    readsOf,
+    stateText,
+    updatesQuery,
+    usageQuery,
+    workedMs,
+    type DatasetBlock,
+    type DatasetUpdate,
+  } from "./datasets.ts";
   import { datasetKey, stateQuery } from "./queries.ts";
 
   let { ws, name }: { ws: string; name: string } = $props();
@@ -78,6 +88,10 @@
         client.invalidateQueries({ queryKey: pipelinesKey(of.ws) }),
       ]),
   }));
+
+  // The form is loaded when first opened, for the page's size budget.
+  const form = () => import("./ReleaseBlock.svelte");
+  let releasing = $state.raw<DatasetBlock | undefined>();
 
   /** What was done, how long it took and why. An update that did not complete says that first. */
   function lineOf(u: DatasetUpdate): string {
@@ -146,6 +160,43 @@
         ]}
       />
     </div>
+
+    {#if s.blocks.length > 0}
+      <div class="k-part">
+        <h2 id="u-blocks">{m.blocks()}</h2>
+        <ul class="k-list k-list--facts" aria-labelledby="u-blocks">
+          {#each s.blocks as block, i (i)}
+            {#snippet act()}
+              {#if block.may_release}
+                <button
+                  type="button"
+                  class="k-btn"
+                  aria-label={m.releaseNamed({ source: block.source_name ?? "" })}
+                  onclick={() => (releasing = block)}
+                >
+                  {m.release()}
+                </button>
+              {/if}
+            {/snippet}
+            <ListRow
+              icon="shield"
+              tone="warn"
+              name={block.source_name ?? m.hiddenSource()}
+              line={m.blockedSince({ when: startedText(block.since, now, locale()) })}
+              end={act}
+            />
+          {/each}
+        </ul>
+      </div>
+      {#if releasing}
+        {@const block = releasing}
+        <Lazy load={form}>
+          {#snippet children(ReleaseBlock)}
+            <ReleaseBlock {ws} {name} dataset={s.dataset_id} {block} onclose={() => (releasing = undefined)} />
+          {/snippet}
+        </Lazy>
+      {/if}
+    {/if}
 
     <div class="k-part">
       <h2 id="u-history">{m.history()}</h2>

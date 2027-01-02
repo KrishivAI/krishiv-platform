@@ -9,7 +9,7 @@
 //!
 //! **What an event drops** ([`Cache::on_event`], *mine; the drop is a superset, never finer than the event can
 //! name): `grant.changed`, `grant.revoked`, `membership.ended`, `role.changed`, `policy.created`,
-//! `policy.deleted`, `tag.assignment_changed` and `tag.deleted` (a grant on a tag reads what carries it) drop every
+//! `policy.deleted`, `policy.block_released`, `tag.assignment_changed` and `tag.deleted` (a grant on a tag reads what carries it) drop every
 //! entry of the event's workspace, or of the organization when the event names none; `team.member_removed` drops the
 //! organization's (a team holds grants in any workspace); `principal.state_changed` drops every entry of its subject, the principal,
 //! in every workspace. Any other kind drops nothing. A reader told to reload (the outbox's `Read::Reload`: it may
@@ -215,6 +215,7 @@ impl Cache {
             | "role.changed"
             | "policy.created"
             | "policy.deleted"
+            | "policy.block_released"
             | "tag.assignment_changed"
             | "tag.deleted" => match event.workspace_id {
                 Some(workspace) => {
@@ -541,6 +542,7 @@ mod tests {
             "role.changed",
             "policy.created",
             "policy.deleted",
+            "policy.block_released",
             "tag.assignment_changed",
             "tag.deleted",
         ] {

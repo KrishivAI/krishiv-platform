@@ -36,6 +36,7 @@ pub mod grant_routes;
 pub mod grants;
 pub mod org_grant_routes;
 pub mod policy;
+pub mod policy_block_routes;
 pub mod policy_routes;
 pub mod purge;
 pub mod read;
@@ -59,6 +60,7 @@ pub fn entries() -> Vec<&'static RouteEntry> {
     entries.extend(roles::entries());
     entries.extend(capabilities::entries());
     entries.extend(tags::entries());
+    entries.extend(policy_block_routes::entries());
     entries.extend(access_requests::entries());
     entries.extend(certifications::entries());
     entries

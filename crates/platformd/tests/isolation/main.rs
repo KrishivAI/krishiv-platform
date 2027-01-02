@@ -31,6 +31,7 @@ use krishiv_platform_access::decide::RoleCheck;
 use krishiv_platform_access::explain::mount_explain;
 use krishiv_platform_access::grant_routes::{GrantRoutes, mount_grants};
 use krishiv_platform_access::org_grant_routes::{OrgGrantRoutes, mount_org_grants};
+use krishiv_platform_access::policy_block_routes::{PolicyBlockRoutes, mount_policy_blocks};
 use krishiv_platform_access::policy_routes::{TagPolicyRoutes, mount_tag_policies};
 use krishiv_platform_access::role_routes::{RoleRoutes, mount_roles};
 use krishiv_platform_access::shared::mount_shared;
@@ -154,6 +155,9 @@ enum Class {
     /// A governed tag by id: the other organization's is absent, to a read, a change and a delete
     /// ([`access::the_other_organizations_tags_are_absent`]).
     Tag,
+    /// The blocks on the views of a source: the other organization's source is absent, to the list and to a release
+    /// ([`access::the_other_organizations_policy_blocks_are_absent`]).
+    PolicyBlocks,
     /// A job or run read: the other organization's workspace, job and run are absent
     /// ([`jobs::the_other_organizations_jobs_and_runs_are_absent`]).
     Jobs,
@@ -790,10 +794,9 @@ fn app(db: &TestDb) -> Result<Router, Box<dyn Error>> {
     let router = mount_roles(router, &RoleRoutes::new(db.store.clone()))?;
     let router = mount_access_requests(router, &grants)?;
     let router = mount_tags(router, &TagRoutes::new(db.store.clone()))?;
-    let router = mount_tag_assignments(
-        router,
-        &TagAssignmentRoutes::new(TagRoutes::new(db.store.clone()), grants.clone()),
-    )?;
+    let assignments = TagAssignmentRoutes::new(TagRoutes::new(db.store.clone()), grants.clone());
+    let router = mount_tag_assignments(router, &assignments)?;
+    let router = mount_policy_blocks(router, &PolicyBlockRoutes::new(assignments))?;
     let router = mount_tag_policies(
         router,
         &TagPolicyRoutes::new(TagRoutes::new(db.store.clone())),

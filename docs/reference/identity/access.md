@@ -104,6 +104,29 @@ No engine applies policies yet. Until one does, a table that a policy applies to
 `KRISHIV_POLICY_REQUIRES_ENGINE`, for reads and commits through the catalog and for its statistics. A storage key that
 was already handed out works to its own end, at most 15 minutes later.
 
+### Views of pipelines
+
+The table of a materialized view or a streaming table is a copy of what its pipeline read, and it carries no policy of
+its own. When a new policy, or a tag that carries one, reaches a table that such a view reads, directly or through other
+views, the view is **blocked**: there is one block for each pair of source table and policy, written together with the
+policy.
+
+- A blocked view answers `403` `KRISHIV_POLICY_REQUIRES_ENGINE` wherever its rows could be read, except to those who may
+  read every row and column of the source themselves.
+- A run that was under way when the block came commits nothing, and no new run fills the view. Both answer
+  `KRISHIV_PIPELINE_DATASET_BLOCKED`.
+- Deleting the policy or taking the tag off does not open the view.
+
+`POST /api/v1/w/{ws}/tags/{tag}/affected-views` tells beforehand which views a new policy or an assignment would block,
+and which other tables of their pipelines hold rows that the policy does not cover. It changes nothing and takes the
+rights the change itself takes. Its counts are complete; it names only what you may see.
+
+`GET /api/v1/w/{ws}/policy-blocks?source=` lists the open blocks of a source, and
+`POST /api/v1/w/{ws}/policy-blocks:release` ends one. Both take `MANAGE` on the source, not on the view. A release needs
+a `reason`, which the audit log keeps (`view.policy_released`; a new block is `view.policy_blocked`). The view opens when
+its last block is released. Everyone with `READ` on it can then read its rows without the policy. Its pipeline still
+cannot run while a policy reaches the source (`KRISHIV_PIPELINE_SOURCE_FILTERED`).
+
 ## Roles
 
 A role is a named set of grants. A role has no end: it holds until someone changes or removes it. A team's role in a

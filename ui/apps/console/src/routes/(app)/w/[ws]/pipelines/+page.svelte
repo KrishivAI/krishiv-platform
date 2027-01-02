@@ -17,6 +17,7 @@
   import { inWorkspace } from "#lib/frame/several.svelte.ts";
   import * as frame from "#lib/i18n/gen/frame.ts";
   import * as m from "#lib/i18n/gen/pipelines-list.ts";
+  import { link as viewsLink } from "#lib/i18n/gen/pipelines-views.ts";
   import { locale } from "#lib/i18n/runtime.svelte.ts";
   import { managedBy, type Pipeline } from "#lib/pipelines/model.ts";
   import { pipelinesKey, pipelinesQuery, restorePipeline } from "#lib/pipelines/queries.ts";
@@ -132,6 +133,7 @@
 <div class="k-page">
   <PageHead title={m.title()} help={m.help()}>
     {#snippet actions()}
+      <a class="k-btn" href={resolve("/(app)/w/[ws]/pipelines/views", { ws })}>{viewsLink()}</a>
       {#if canCreate}
         <button class="k-btn k-btn--primary" onclick={() => (creating = asked = true)}>
           <Icon name="plus" small />{m.newPipeline()}

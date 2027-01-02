@@ -3,7 +3,7 @@
 //! The rows of a pipeline's datasets: one id for the life of each, what was last seen of it, and which run holds it.
 
 use krishiv_platform_store::TenantTx;
-use krishiv_platform_types::ApiError;
+use krishiv_platform_types::{ApiError, ErrorCode};
 use uuid::Uuid;
 
 use crate::checks::sql_error;
@@ -51,14 +51,19 @@ pub(crate) async fn write_datasets(
     Ok(())
 }
 
-/// Records which table `name` fills.
+/// Records which table `name` fills. The one it filled before keeps its rows, so a policy's block holds on it too.
 pub(crate) async fn bind_table(
     tx: &mut TenantTx,
     pipeline: Uuid,
     name: &str,
     table: Uuid,
 ) -> Result<(), ApiError> {
-    sqlx::query("UPDATE pipeline_datasets SET table_id = $3 WHERE pipeline_id = $1 AND name = $2")
+    sqlx::query(
+        "UPDATE pipeline_datasets SET table_id = $3, former_table_ids = CASE \
+         WHEN table_id IS NULL OR table_id = $3 OR table_id = ANY(former_table_ids) THEN former_table_ids \
+         ELSE former_table_ids || table_id END \
+         WHERE pipeline_id = $1 AND name = $2",
+    )
         .bind(pipeline)
         .bind(name)
         .bind(table)
@@ -132,6 +137,60 @@ pub(crate) async fn take_holds(
     .await
     .map_err(sql_error)?;
     Ok(())
+}
+
+/// The class of the refusal of a run that fills a blocked dataset.
+pub(crate) const BLOCKED: &str = "KRISHIV_PIPELINE_DATASET_BLOCKED";
+
+/// Refuses when a policy's block on one of the datasets `names` is not released: a new filter or mask reaches what it
+/// reads, and nobody has decided yet that its rows may be made and read without it.
+pub(crate) async fn unblocked(
+    tx: &mut TenantTx,
+    pipeline: Uuid,
+    names: &[&str],
+) -> Result<(), ApiError> {
+    let blocked: Option<String> = sqlx::query_scalar(
+        "SELECT d.name FROM pipeline_datasets d WHERE d.pipeline_id = $1 AND d.name = ANY($2::text[]) \
+         AND EXISTS (SELECT 1 FROM jsonb_array_elements(d.policy_block) b WHERE b->>'released_at' IS NULL) \
+         ORDER BY d.name LIMIT 1",
+    )
+    .bind(pipeline)
+    .bind(names)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    let Some(name) = blocked else { return Ok(()) };
+    Err(ApiError::new(
+        ErrorCode::Conflict,
+        format!("`{name}` is blocked: a new row filter or column mask reaches a table it reads."),
+    )
+    .with_class(BLOCKED, None)
+    .with_hint("Someone who manages that table can release the block."))
+}
+
+/// Whether a policy blocked a dataset that `run` holds since it took its hold, released again or not, or blocks one now.
+/// The rows of the datasets stay locked until `tx` ends, so none is blocked before the run's commit is made.
+pub(crate) async fn blocked_since(tx: &mut TenantTx, run: Uuid) -> Result<bool, ApiError> {
+    let held: Vec<(Uuid,)> = sqlx::query_as(
+        "SELECT id FROM pipeline_datasets WHERE id IN (SELECT dataset_id FROM dataset_holds WHERE update_id = $1) \
+         ORDER BY id FOR SHARE",
+    )
+    .bind(run)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(sql_error)?;
+    let ids: Vec<Uuid> = held.into_iter().map(|d| d.0).collect();
+    sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM pipeline_datasets d JOIN dataset_holds h ON h.dataset_id = d.id \
+         CROSS JOIN LATERAL jsonb_array_elements(d.policy_block) b \
+         WHERE d.id = ANY($1) AND h.update_id = $2 \
+           AND (b->>'released_at' IS NULL OR (b->>'since')::timestamptz >= h.held_at))",
+    )
+    .bind(&ids)
+    .bind(run)
+    .fetch_one(&mut **tx)
+    .await
+    .map_err(sql_error)
 }
 
 /// Ends what `run` holds. Only once the engine's run is known to be over: until then it may still commit.

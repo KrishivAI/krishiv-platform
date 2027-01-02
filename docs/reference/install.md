@@ -364,7 +364,8 @@ one that writes too.
   files of that table, its metadata included, because MinIO's STS refuses the create-only condition. Give `WRITE` there
   only to those you trust with the whole table.
 - **A caller that a tag policy applies to gets no key for the table.** Its files hold every row and value, so a load of
-  the table, with or without the header, and `credentials` answer `403 KRISHIV_POLICY_REQUIRES_ENGINE`.
+  the table, with or without the header, and `credentials` answer `403 KRISHIV_POLICY_REQUIRES_ENGINE`. The same holds
+  for a pipeline's view that a policy on one of its sources blocked.
 - **The store needs an address that clients reach.** Without one no keys are offered, a table load answers without them,
   and `platformd` writes `table_keys_unavailable` to its log when it starts. The same holds, without the log line, in the
   `static` mode and for a root in a folder.
