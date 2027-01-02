@@ -2545,6 +2545,7 @@ dependencies = [
  "krishiv-notebook-format",
  "krishiv-platform-http",
  "krishiv-platform-kernel-relay",
+ "krishiv-platform-outbound",
  "krishiv-platform-telemetry",
  "krishiv-platform-types",
  "p256",

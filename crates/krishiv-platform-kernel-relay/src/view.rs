@@ -15,6 +15,8 @@ pub struct FilePlace {
     pub file_id: String,
     /// The volume's full name.
     pub volume: String,
+    /// The volume's id: what the catalog's file routes take.
+    pub volume_id: String,
     /// The path in the volume.
     pub path: String,
     /// Who wrote the version, when the catalog knows.
@@ -60,6 +62,8 @@ pub struct NotebookView {
     pub file_id: String,
     /// The volume's full name.
     pub volume: String,
+    /// The volume's id.
+    pub volume_id: String,
     /// The path in the volume.
     pub path: String,
     /// The token of the current version; absent for an earlier one.
@@ -73,6 +77,9 @@ pub struct NotebookView {
     /// The page cannot save this: an earlier version, a file that is too large, or one of a newer format.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub read_only: bool,
+    /// Why it is read-only: the relay cannot save any notebook yet.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub saving_unavailable: bool,
     /// Who wrote the version.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub written_by: Option<Writer>,
@@ -95,6 +102,12 @@ impl std::fmt::Debug for NotebookView {
 }
 
 impl NotebookView {
+    /// Marks the notebook read-only because no save of it would be kept.
+    pub const fn without_saving(&mut self) {
+        self.read_only = true;
+        self.saving_unavailable = true;
+    }
+
     /// The answer for a file's bytes.
     ///
     /// # Errors
@@ -121,9 +134,11 @@ impl NotebookView {
         Ok(Self {
             file_id: place.file_id,
             volume: place.volume,
+            volume_id: place.volume_id,
             path: place.path,
             read_only: version_token.is_none() || document.read_only().is_some(),
             version_token,
+            saving_unavailable: false,
             size: bytes.len(),
             stored_outputs: document.has_stored_outputs(),
             written_by: place.written_by,
@@ -161,6 +176,7 @@ mod tests {
         FilePlace {
             file_id: "f1".into(),
             volume: "main.default.files".into(),
+            volume_id: "vol_1".into(),
             path: "a/b.ipynb".into(),
             written_by: Some(Writer {
                 id: "u1".into(),

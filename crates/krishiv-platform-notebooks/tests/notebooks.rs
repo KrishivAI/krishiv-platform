@@ -16,8 +16,8 @@ use krishiv_platform_api::internal::{InternalAuth, InternalCaller, Program, Prog
 use krishiv_platform_api::{ApiRouter, Caller, FrameConfig, Listener, RouteEntry, RouteTable};
 use krishiv_platform_notebooks::routes::{entries, mount_notebooks};
 use krishiv_platform_notebooks::seams::{
-    ComputeFacts, ComputePick, Computes, Contents, FileFacts, Files, GitCopies, Presented,
-    SeamFuture, TicketClaims, TicketMint, TicketSubject,
+    ComputeFacts, ComputePick, Computes, Contents, ContentsRead, FileFacts, Files, GitCopies,
+    Presented, SeamFuture, TicketClaims, TicketMint, TicketSubject,
 };
 use krishiv_platform_notebooks::{Notebooks, internal};
 use krishiv_platform_store::TenantTx;
@@ -85,6 +85,7 @@ impl Files for Fakes {
                         id: *id,
                         volume: Uuid::nil(),
                         path: path.clone(),
+                        volume_name: "main.default.notes".to_owned(),
                         may_write: !around.readers.contains(&who),
                     })
                 })
@@ -190,9 +191,38 @@ impl Contents for Fakes {
         file: &'a FileFacts,
         seconds: u32,
         _recorder: &'a Recorder,
-    ) -> SeamFuture<'a, String> {
+    ) -> SeamFuture<'a, ContentsRead> {
         self.with(|around| around.read.push((caller.principal_id, file.id, seconds)));
-        Box::pin(async { Ok("https://bucket.example/notebook".to_owned()) })
+        Box::pin(async {
+            Ok(ContentsRead {
+                url: Some("https://bucket.example/notebook".to_owned()),
+                etag: Some("\"e1\"".to_owned()),
+                path: "a.ipynb".to_owned(),
+                size: 17,
+                version: "v1".to_owned(),
+                modified_at: "2026-12-30T00:00:00Z".to_owned(),
+                modified_by: None,
+            })
+        })
+    }
+
+    fn current<'a>(
+        &'a self,
+        _caller: &'a Caller,
+        _workspace: Uuid,
+        _file: &'a FileFacts,
+    ) -> SeamFuture<'a, ContentsRead> {
+        Box::pin(async {
+            Ok(ContentsRead {
+                url: None,
+                etag: None,
+                path: "a.ipynb".to_owned(),
+                size: 17,
+                version: "v1".to_owned(),
+                modified_at: "2026-12-30T00:00:00Z".to_owned(),
+                modified_by: None,
+            })
+        })
     }
 }
 
@@ -427,9 +457,20 @@ impl World {
         file: Uuid,
         ticket: &str,
     ) -> TestResult<(StatusCode, Value)> {
+        self.authorize(role, "read", file, ticket).await
+    }
+
+    /// The relay asks `verb` of `file` with `ticket`.
+    async fn authorize(
+        &self,
+        role: &'static str,
+        verb: &str,
+        file: Uuid,
+        ticket: &str,
+    ) -> TestResult<(StatusCode, Value)> {
         let body = json!({
             "file_id": FileId::from_uuid(file).to_string(),
-            "verb": "read",
+            "verb": verb,
             "ticket": ticket,
         });
         let request = Request::post("/internal/v1/notebook-files:authorize")
@@ -545,6 +586,20 @@ async fn a_ticket_reads_its_notebook_only_while_its_person_may() -> TestResult {
     let (status, answer) = world.read("relay", file, "anns").await?;
     assert_eq!(status, StatusCode::OK, "{answer}");
     assert_eq!(answer["url"], "https://bucket.example/notebook");
+    assert_eq!(answer["etag"], "\"e1\"");
+    assert_eq!(answer["volume"], "main.default.notes");
+    assert_eq!(answer["path"], "a.ipynb");
+    assert_eq!(answer["version"], "v1");
+    assert_eq!(answer["size"], 17);
+    // The check after the bytes hands out no URL and is no download.
+    let reads = world.fakes.with(|around| around.read.len());
+    let (status, checked) = world.authorize("relay", "check", file, "anns").await?;
+    assert_eq!(status, StatusCode::OK, "{checked}");
+    assert_eq!(checked["url"], Value::Null);
+    assert_eq!(checked["version"], "v1");
+    assert_eq!(world.fakes.with(|around| around.read.len()), reads);
+    let (status, _) = world.authorize("relay", "check", file, "dans").await?;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     assert_eq!(world.fakes.with(|a| a.read.clone()), [(ann, file, 300)]);
 
     for (role, ticket, expected) in [
