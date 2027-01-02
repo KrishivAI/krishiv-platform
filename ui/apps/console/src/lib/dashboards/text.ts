@@ -3,7 +3,7 @@
 // The dashboards' words: ranges, owners, numbers and times in the person's language.
 import type { components } from "#lib/api/schema.gen.ts";
 import { ApiError } from "#lib/api/client.ts";
-import * as m from "#lib/i18n/gen/dashboards.ts";
+import * as m from "#lib/i18n/gen/dashboards-panel.ts";
 import { readRange, type Unit } from "./choices.ts";
 import type { Refresh } from "./document.ts";
 import { change, type ChartData } from "./rows.ts";
@@ -33,6 +33,17 @@ const EVERY: Readonly<Record<Refresh, (() => string) | null>> = {
   one_hour: m.everyHour,
 };
 export const refreshText = (r: Refresh): string | null => EVERY[r]?.() ?? null;
+
+/** A moment of today as its clock, an earlier one with its day; 24 hours, no seconds. */
+export function clockText(at: number, now: number, locale?: string): string {
+  const today = new Date(at).toDateString() === new Date(now).toDateString();
+  return new Intl.DateTimeFormat(locale, {
+    ...(today ? {} : { month: "short", day: "numeric" }),
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+  }).format(at);
+}
 
 type Owner = components["schemas"]["ObjectSummary"]["created_by"];
 export const isMe = (owner: Owner, me: string | undefined): boolean => owner.kind === "person" && owner.id === me;

@@ -260,6 +260,38 @@ test("with several workspaces a request says which one it is about", async ({ pa
   await expect(page.getByRole("dialog").getByLabel("Workspace", { exact: true })).toHaveValue("acme");
 });
 
+test("an open request behind many answered ones is found, however many pages come first", async ({ page }) => {
+  await page.clock.setFixedTime(new Date(NOW));
+  const stubs = await stubApi(page, ONE_WORKSPACE);
+  const { json } = asks()[`GET ${REQUESTS}`] as { json: { items: object[] } };
+  const SCAN = 1000;
+  const answered = Array.from({ length: SCAN }, (_, i) =>
+    json.items.map((r) => ({ ...r, id: `arq_old_${i}`, state: "declined" })),
+  );
+  const all = [...answered.flat(), ...json.items];
+  // As the server: it reads at most SCAN rows for an answer, and names a next page only when those are more than asked.
+  await page.route(
+    (url) => url.pathname === REQUESTS,
+    async (route) => {
+      const asked = new URL(route.request().url()).searchParams;
+      const from = Number(asked.get("page_token") ?? "0");
+      const size = Number(asked.get("page_size") ?? "50");
+      const read = all.slice(from, from + SCAN);
+      const more = read.length > size;
+      await route.fulfill({
+        json: {
+          items: read.slice(0, size),
+          truncated: !more && from + SCAN < all.length,
+          ...(more && { next_page_token: String(from + size) }),
+        },
+      });
+    },
+  );
+  await page.goto("/org/people");
+  await stubs.settled();
+  await expect(rows(page).last()).toContainText("Asks to read Sales overview");
+});
+
 test("until the frame knows how many workspaces there are, no request is decided and nobody is invited", async ({
   page,
 }) => {

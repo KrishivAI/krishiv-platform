@@ -476,4 +476,4 @@ async fn found(
 }
 
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
