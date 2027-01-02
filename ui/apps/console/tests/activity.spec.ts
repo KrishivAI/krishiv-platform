@@ -128,6 +128,8 @@ test("what Krishiv found on the tables stands with the alerts, and leads to the 
   await row(page, "Went from").getByRole("link", { name: "parcels" }).click();
   await expect(page).toHaveURL("/w/acme/catalog/main/sales/parcels");
   await expect(page.getByRole("heading", { level: 1 })).toHaveText("parcels");
+  // The heading comes from the address; the columns only from the table that was read.
+  await expect(page.getByRole("main").getByRole("listitem").filter({ hasText: "order_id" })).toBeVisible();
 });
 
 test("a page of alerts' events holds no row back that was read, and Show more goes on behind it", async ({ page }) => {
