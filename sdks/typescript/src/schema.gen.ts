@@ -2232,7 +2232,7 @@ export interface paths {
         delete: operations["drop_catalog"];
         options?: never;
         head?: never;
-        /** Changes a catalog's comment, and which schemas a foreign catalog shows and how it reads; `If-Match` on its version. Needs `MANAGE` on it or ownership. */
+        /** Changes a catalog's comment, and which schemas a foreign catalog shows and how it reads; `If-Match` on its version. Needs `MANAGE` on it or ownership, and `CREATE FOREIGN CATALOG` on the connection to show a schema that it does not show yet. */
         patch: operations["patch_catalog"];
         trace?: never;
     };
@@ -9860,7 +9860,7 @@ export interface components {
             next_page_token?: components["schemas"]["PageToken"];
             /**
              * @description The schema holds more than the platform lists, and some tables are left out of every page. A grant and a query
-             *     still take their names.
+             *     still take their names. Told only to a caller who sees every table of the schema.
              */
             truncated: boolean;
         };
@@ -23151,6 +23151,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Too many databases are read in this workspace now. Retry-After says when to try again. */
+            429: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The database could not be reached or refused the connection's user. The answer says which. */
             503: {
                 headers: {
@@ -23315,6 +23324,15 @@ export interface operations {
                 };
                 content?: never;
             };
+            /** @description Too many databases are read in this workspace now. Retry-After says when to try again. */
+            429: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
             /** @description The database could not be reached or refused the connection's user. The answer says which. */
             503: {
                 headers: {
@@ -23386,6 +23404,15 @@ export interface operations {
             };
             /** @description The database cannot be read now: no data plane runs, or the connection or its secret is gone or changed. */
             409: {
+                headers: {
+                    /** @description The request's support id. */
+                    "X-Request-Id"?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Too many databases are read in this workspace now. Retry-After says when to try again. */
+            429: {
                 headers: {
                     /** @description The request's support id. */
                     "X-Request-Id"?: string;
