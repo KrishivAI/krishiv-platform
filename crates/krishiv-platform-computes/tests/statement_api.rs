@@ -1844,6 +1844,12 @@ async fn a_repeat_leaves_a_statement_alone_that_the_engine_may_have() -> TestRes
         if writes {
             w.tasks_ended().await?;
         } else {
+            for _ in 0..250 {
+                if !w.engine.script().followed.is_empty() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
             // Long enough for the repeat's task to have asked about its token, had it gone on.
             tokio::time::sleep(Duration::from_millis(300)).await;
         }

@@ -233,7 +233,8 @@ A load cannot be cancelled. Writing may take up to 60 minutes and a preview up t
 
 Each load is in the audit log as `table.load`, with the file, its version and the table. Refused loads are there too;
 a load that the compute refuses is there as `compute.run`. A load that was accepted has a second record for its end:
-`denied` when you lost the right while it waited for the compute, and `failed` after any other error.
+`denied` when you lost `RUN` or the right to write while it waited for the compute, and `failed` with the reason after
+any other error.
 
 ## Connections
 

@@ -194,8 +194,8 @@ const CANCELLED: &str = "cancelled";
 /// request (a loop of the platform), so the record has no token, client or support id; `details.operation` ties it to
 /// the first.
 ///
-/// A failed one gives the error's class as its reason, or its code when it has no class. One that ended because its
-/// principal may not do it any more (the code `permission_denied`) is recorded as `denied`.
+/// A failed one gives the error's class as its reason, or its code when it has no class. One that ended with
+/// the code `permission_denied`, because its principal may not do it any more, is recorded as `denied`.
 ///
 /// # Errors
 /// `503` when the database cannot be reached; `500` when it refuses the row. The caller then rolls back.
